@@ -17,7 +17,7 @@
   import DecisionActions from './DecisionActions.svelte'
   import DecisionText from './DecisionText.svelte'
   import Telescope from '@lucide/svelte/icons/telescope'
-  import { counts, researchTitle, statusLabels, type ResearchRun } from './research'
+  import { counts, researchTitle, researchLabel, type ResearchRun } from './research'
   import ExposureCard from './ExposureCard.svelte'
   import RefusalDetail from './RefusalDetail.svelte'
   import { refusalLine } from './refusal'
@@ -290,7 +290,7 @@
           <h4>{researchTitle(run)}</h4>
           <p class="small dim">{counts(run.counts.searches, run.counts.fetches)}</p>
           <div class="row actions">
-            <RunStatus status={run.status} label={statusLabels[run.status]}/>
+            <RunStatus status={run.status} label={researchLabel(run)}/>
             <button class="link open" onclick={() => research(run.number)}>Open <ArrowRight size={14}/></button>
           </div>
         </Card>

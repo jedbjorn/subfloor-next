@@ -47,7 +47,7 @@ WITH selected AS MATERIALIZED (
                       THEN substr(r.feature_context,strpos(r.feature_context,E'\n')+1)
                       ELSE coalesce(r.feature_context,'') END || coalesce(r.delivery->>'decisions','')) END AS delivery,
         CASE WHEN $4 IS NOT NULL THEN left(r.prompt,800) ELSE r.prompt END AS prompt,
-        r.input_open,r.live_message,r.lead_policy,r.route_reason,r.limited,r.commands,CASE WHEN $4 IS NOT NULL THEN left(r.answer,800) ELSE r.answer END AS answer,
+        r.input_open,r.live_message,r.lead_policy,r.route_reason,r.limited,r.resume,run_ms(r.resume_at) AS resume_ms,r.commands,CASE WHEN $4 IS NOT NULL THEN left(r.answer,800) ELSE r.answer END AS answer,
         CASE WHEN $4 IS NOT NULL THEN '[]'::jsonb ELSE COALESCE((
             SELECT jsonb_agg(jsonb_build_object('id',i.id,'body',i.body,'status',i.status,
                 'stage',i.stage,'round',i.round,'unit',i.unit,'provider',CASE
@@ -65,7 +65,7 @@ WITH selected AS MATERIALIZED (
             'live_message',f.live_message,'timing',run_clock(f),'cancel_requested',f.cancel_requested)
             FROM runs f WHERE f.job_parent=r.id AND f.conversation_id=r.conversation_id) AS job_followup,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('id',j.id,'label',j.label,'state',j.state,
-            'exit_code',j.exit_code,'cancel_requested',j.cancel_requested) ORDER BY j.id)
+            'exit_code',j.exit_code,'cancel_requested',j.cancel_requested,'restarts',j.restarts) ORDER BY j.id)
             FROM (SELECT * FROM background_jobs WHERE source_run=r.id
                 ORDER BY (state IN ('running','queued')) DESC,id DESC
                 LIMIT CASE WHEN $4 IS NOT NULL THEN 24 END) j),'[]') AS jobs,
@@ -95,7 +95,8 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
  SELECT jsonb_agg(jsonb_build_object('id',x.id,'number',x.seq,'title',
           CASE WHEN char_length(x.line)<=80 THEN x.line ELSE rtrim(left(x.line,79))||'…' END,
           'status',x.status,'failure',x.failure,'searches',x.searches,'fetches',x.fetches,
-          'lead',x.lead,'mode',x.mode) ORDER BY x.seq)
+          'lead',x.lead,'mode',x.mode,'restarts',nullif(x.restarts,0),
+          'wait_until',extract(epoch FROM x.wait_until)::bigint) ORDER BY x.seq)
  FROM (SELECT *,btrim(split_part(question,E'\n',1),E' \t\r') AS line FROM research_runs
        WHERE $4 IS NULL AND parent_run_id=page.id AND login=$3) x
 ),'records',(

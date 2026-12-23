@@ -100,6 +100,19 @@ marker="$SF_STATE/.subfloor-trial"
 adopt=false
 started_db=false
 local_db=true
+# A file from before this computer last started. After a reboot or a power cut
+# the process number in it can belong to another program by now.
+earlier_boot() { (( $(stat -c %Y -- "$1" 2>/dev/null || echo 0) < $(sed -n 's/^btime //p' /proc/stat) )); }
+our_postgres() { [[ /proc/$1/cwd -ef $pgdata && $(cat "/proc/$1/comm" 2>/dev/null) == postgres ]]; }
+# PostgreSQL clears what a dead process left, but refuses to start while
+# another program of this account has that number.
+clear_stale_db() {
+    local file dbpid
+    for file in "$pgdata/postmaster.pid" "$socket/.s.PGSQL.5432.lock"; do
+        [[ -f $file && ! -L $file ]] && read -r dbpid < "$file" && [[ $dbpid =~ ^[1-9][0-9]*$ ]] || continue
+        if [[ -d /proc/$dbpid ]] && ! our_postgres "$dbpid" && earlier_boot "$file"; then unlink "$file"; fi
+    done
+}
 if [[ -n ${SF_DATABASE_URL:-} ]]; then local_db=false; fi
 start_db() {
     if ! "$local_db"; then return; fi
@@ -121,6 +134,7 @@ work_mem = '2MB'
 jit = off
 PG
     fi
+    clear_stale_db
     if ! pg_ctl -D "$pgdata" status >/dev/null; then
         # The private socket directory is the only database listener.
         # pg_ctl invokes a shell for -o, so pass the path via the environment.
@@ -146,6 +160,7 @@ check_daemon() {
     [[ $pid =~ ^[1-9][0-9]*$ ]] || refuse "Invalid subfloord.pid. Check the running server and SF_STATE."
     [[ -e /proc/$pid/exe ]] || return 1
     # A stale PID may point to a different personal server, even from this build.
+    if earlier_boot "$pidfile" && ! grep -zFxq "SF_STATE=$SF_STATE" "/proc/$pid/environ"; then return 1; fi
     if ! grep -zFxq "SF_STATE=$SF_STATE" "/proc/$pid/environ" ||
        ! grep -zFxq "SF_PORT=$SF_PORT" "/proc/$pid/environ"; then
         refuse "Daemon PID $pid does not match SF_STATE and SF_PORT. Check the original settings and subfloord.pid."
@@ -176,7 +191,7 @@ check_trial_state() {
     fi
     if [[ -e $postmaster ]]; then
         read -r dbpid < "$postmaster" && [[ $dbpid =~ ^[1-9][0-9]*$ ]] &&
-            [[ ! -d /proc/$dbpid || ( /proc/$dbpid/cwd -ef $pgdata && $(<"/proc/$dbpid/comm") == postgres ) ]] ||
+            { [[ ! -d /proc/$dbpid ]] || our_postgres "$dbpid" || earlier_boot "$postmaster"; } ||
             refuse "PostgreSQL PID does not match the trial database. Check $postmaster."
     fi
 }

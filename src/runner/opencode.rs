@@ -1,5 +1,7 @@
 //! OpenCode 2.6.3, one ACP process per assignment. Native session IDs
-//! are opaque. The database holds only random, private profile handles.
+//! are opaque. The database holds only random, private profile handles. A
+//! session is stored under its handle from the start, so a turn the server
+//! went down with, or a usage limit paused, goes on in it (src/resume.rs).
 mod acp;
 mod approve;
 mod forms;
@@ -46,6 +48,21 @@ fn resume(directory: &Path, scope: &Value) -> Result<String> {
         .to_owned())
 }
 
+/// A new session's private data. Removed when its turn fails or is cancelled,
+/// kept when the turn goes on later.
+struct Fresh {
+    path: std::path::PathBuf,
+    keep: bool,
+}
+
+impl Drop for Fresh {
+    fn drop(&mut self) {
+        if !self.keep && !crate::resume::stopping() {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
 pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
     if let Some(child) = &job.research {
         return research::invoke(job, child, cwd, progress).await;
@@ -64,7 +81,8 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     let handle = job.session.unwrap_or_else(Uuid::new_v4);
     let durable = launch.home.join(handle.to_string());
     let scratch = process::scratch()?;
-    let fresh = scratch.path().join("session");
+    let awake = crate::resume::Awake::now();
+    let mut fresh = None;
     let ask = job.kind == "ask";
     let scope = json!({
         "model":model, "endpoint":account.upstream, "checkout":cwd,
@@ -73,15 +91,16 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     let (data, saved) = if job.session.is_some() {
         (durable.join("data"), Some(resume(&durable, &scope)?))
     } else {
-        ensure!(
-            launch.home.metadata()?.dev() == scratch.path().metadata()?.dev(),
-            "Store the private OpenCode profile on the Subfloor state filesystem"
-        );
-        let data = fresh.join("data");
+        let data = durable.join("data");
         fs::DirBuilder::new()
-            .recursive(true)
             .mode(0o700)
-            .create(&data)?;
+            .create(&durable)
+            .context("Could not store the private OpenCode session")?;
+        fresh = Some(Fresh {
+            path: durable.clone(),
+            keep: false,
+        });
+        fs::DirBuilder::new().mode(0o700).create(&data)?;
         (data, None)
     };
     // The lead tools for this run only; the lease dies with `daemon`.
@@ -107,23 +126,32 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     } else {
         "OpenCode is working in the conversation checkout"
     });
-    let (answer, usage) =
-        acp::prompt(&mut cli, &sid, model, &host, job, progress, &mut daemon).await?;
+    if fresh.is_some() {
+        fs::write(
+            durable.join("binding.json"),
+            serde_json::to_vec(&json!({"scope":scope,"session":sid}))?,
+        )?;
+    }
+    let reply = acp::prompt(
+        &mut cli,
+        (&sid, handle),
+        model,
+        &host,
+        job,
+        progress,
+        &mut daemon,
+    )
+    .await;
+    if let (Some(fresh), Err(error)) = (&mut fresh, &reply) {
+        fresh.keep = awake.slept() || error.is::<super::limits::Limited>();
+    }
+    let (answer, usage) = reply?;
     if let Some(inbox) = &job.inbox {
         inbox.close().await?;
     }
     cli.finish().await?;
-    if job.session.is_none() {
-        // Publish the handle only after the CLI has closed its database.
-        fs::write(
-            fresh.join("binding.json"),
-            serde_json::to_vec(&json!({"scope":scope,"session":sid}))?,
-        )?;
-        ensure!(
-            !durable.try_exists()?,
-            "OpenCode session handle already exists"
-        );
-        fs::rename(fresh, durable).context("Could not save the private OpenCode session")?;
+    if let Some(fresh) = &mut fresh {
+        fresh.keep = true;
     }
     Ok(Reply {
         answer,

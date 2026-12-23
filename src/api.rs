@@ -234,7 +234,7 @@ pub async fn state(
         SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND id=$3)
         SELECT c.id,(to_jsonb(c)-'owner_login')||jsonb_strip_nulls(to_jsonb(last_turn)) FROM threads c
         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
-        JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,CASE WHEN status='running' THEN id END AS running_id,
+        JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,CASE WHEN status='running' THEN id END AS running_id,paused,
             CASE WHEN NOT question_set_aside THEN question END AS question,
             CASE WHEN input_open THEN (SELECT q.id FROM pending_questions q WHERE q.run_id=r.id) END AS live_question_id,
             CASE WHEN input_open AND live_message<>'' THEN left(live_message,240)
@@ -242,7 +242,8 @@ pub async fn state(
                  WHEN length(answer)>480 THEN left(answer,240)||E'\n…\n'||right(answer,240)
                  ELSE answer END AS preview
             FROM (SELECT id,job_parent,status,kind,(setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0)) AS setup,
-                         question_set_aside,question,input_open,live_message,progress,answer
+                         question_set_aside,question,input_open,live_message,progress,answer,
+                         CASE WHEN status='blocked' AND delivery IS NULL AND resume_at IS NOT NULL THEN true END AS paused
                   FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) r
             LEFT JOIN LATERAL (
                 SELECT * FROM work_references WHERE run_id=coalesce(r.job_parent,r.id) LIMIT 1
@@ -1151,11 +1152,13 @@ pub async fn cancel(
 /// Cancel one of the operator's own runs. The route and DevOps share it.
 pub(crate) async fn cancel_run(app: &App, login: &str, id: Uuid) -> Api<()> {
     let changed: Option<Uuid> = sqlx::query_scalar("UPDATE runs SET cancel_requested=true,
-        progress=CASE status WHEN 'queued' THEN 'Cancelled' ELSE 'Stopping…' END,
-        finished_at=CASE status WHEN 'queued' THEN now() END,
-        status=CASE status WHEN 'queued' THEN 'cancelled' ELSE 'running' END
+        progress=CASE status WHEN 'running' THEN 'Stopping…' ELSE 'Cancelled' END,
+        finished_at=CASE WHEN status<>'running' THEN now() END,
+        question=CASE status WHEN 'blocked' THEN NULL ELSE question END,
+        status=CASE status WHEN 'running' THEN 'running' ELSE 'cancelled' END
         FROM conversations c
-        WHERE c.id=runs.conversation_id AND c.owner_login=$1 AND runs.id=$2 AND status IN ('queued','running')
+        WHERE c.id=runs.conversation_id AND c.owner_login=$1 AND runs.id=$2
+          AND (status IN ('queued','running') OR (status='blocked' AND resume_at IS NOT NULL))
           AND (EXISTS(SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=c.owner_login)
                OR (c.project_id IS NULL AND c.role='OPS' AND c.owner_login=$3))
         RETURNING runs.conversation_id")

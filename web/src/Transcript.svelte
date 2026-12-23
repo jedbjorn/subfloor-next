@@ -37,6 +37,8 @@
   import RecordReceipts from './RecordReceipts.svelte'
   import JobPanel from './JobPanel.svelte'
   import { jobLabel, wakeLabel } from './jobs'
+  import { resumeLine } from './resume'
+  import LimitPause from './LimitPause.svelte'
   import LiveQuestion from './LiveQuestion.svelte'
   import QuestionReceipt from './QuestionReceipt.svelte'
   import RoleMessage from './RoleMessage.svelte'
@@ -282,6 +284,7 @@
           </div>
         {/if}
         <article class={['reply', { pending, waiting: batch?.run_id === run.id, linked: run.id === turn }]}>
+          {#if resumeLine(run)}<p class="small dim">{resumeLine(run)}</p>{/if}
           {#if !unit && run.route_reason && run.route_reason !== run.progress}
             <p class="small dim">{run.route_reason}</p>
           {/if}
@@ -309,7 +312,10 @@
               <Cancel {run}/>
             </div>
           {:else if run.progress && (!run.answer || warning || ['failed','blocked'].includes(run.status))}
-            <p class={['progress', run.status === 'failed' ? 'bad' : warning || run.status === 'blocked' ? 'warn' : 'dim']}>{run.progress}</p>
+            <p class={['progress', run.status === 'failed' ? 'bad' : warning || run.status === 'blocked' && !run.resume_ms ? 'warn' : 'dim']}>{run.progress}</p>
+            {#if run.resume_ms && !run.delivery}
+              <LimitPause run={run.id} turn pause={{ seat: ws.role, reset_at: run.limited?.reset_at }}/>
+            {/if}
           {:else if !run.answer}
             <span class="dim">No response recorded.</span>
           {/if}
@@ -319,6 +325,7 @@
               {#each run.jobs as command (command.id)}
                 <button class="row" onclick={() => job = command.id} title="View log">
                   <Terminal size={14}/><span class="grow">{reference({ number: command.id, title: command.label }, 'Job')}</span>
+                  {#if command.restarts}<small class="dim">Restarted</small>{/if}
                   <Status state={command.state === 'running' && command.cancel_requested ? 'waiting' : jobStates[command.state]}
                     label={jobLabel(command)} embedded live={false}/>
                 </button>

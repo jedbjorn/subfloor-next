@@ -63,6 +63,14 @@ pub(crate) enum Next {
 }
 
 impl Ledger {
+    /// Go on after a restart or a pause with what was saved by then.
+    pub fn from_saved(receipts: Option<String>) -> Self {
+        Self {
+            taken: receipts.is_some(),
+            receipts: receipts.unwrap_or_default(),
+            ..Self::default()
+        }
+    }
     pub fn receipts(&self) -> &str {
         &self.receipts
     }
@@ -165,7 +173,15 @@ pub(crate) async fn step(
             ledger.answer = final_reply.trim().to_owned();
             return Ok(Next::Answered);
         }
-        Ok(Some(action)) => session.perform(action, inventory, requests, handles).await,
+        Ok(Some(action)) => {
+            // Said to a turn that goes on after a cut: its result is unknown.
+            in_flight(app, run, Some(final_reply)).await;
+            let done = session.perform(action, inventory, requests, handles).await;
+            if done.is_ok() || !crate::resume::stopping() {
+                in_flight(app, run, None).await;
+            }
+            done
+        }
         Err(e) => Err(e),
     };
     if let Err(e) = &result {
@@ -182,6 +198,23 @@ pub(crate) async fn step(
         ledger.blocked = true;
         Next::Stopped
     })
+}
+
+async fn in_flight(app: &App, run: Uuid, operation: Option<&str>) {
+    let text = operation.map(|o| {
+        crate::vault::scrub::scrub_owned(o.replace('\0', ""))
+            .chars()
+            .take(2048)
+            .collect::<String>()
+    });
+    if let Err(e) = sqlx::query("UPDATE runs SET in_flight=$2 WHERE id=$1")
+        .bind(run)
+        .bind(text)
+        .execute(&app.db)
+        .await
+    {
+        eprintln!("Could not note the operation of {run}: {e}");
+    }
 }
 
 impl Session<'_> {

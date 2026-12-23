@@ -6,8 +6,9 @@
 //! Lifecycle: `start` checks the brief and queues a run. The worker admits
 //! queued runs within the concurrency limits (1 per conversation, 2 per
 //! login, 4 per server) and runs each through `runner::run`. A run ends
-//! `complete`, `failed` with a fixed code, or `cancelled`. A daemon restart
-//! never resumes one: `recover` fails every unfinished run as interrupted.
+//! `complete`, `failed` with a fixed code, or `cancelled`. Its harness
+//! session is not kept, so after a restart (`recover`), or at a usage limit,
+//! it starts again with the same question.
 //! Each login sees only its own runs.
 pub(crate) mod child;
 pub(crate) mod lead;
@@ -122,7 +123,9 @@ impl Failure {
 
     pub(crate) fn message(self) -> &'static str {
         match self {
-            Failure::Interrupted => "The server restarted before this research finished.",
+            Failure::Interrupted => {
+                "The server went down three times in a row during this research."
+            }
             Failure::NoLead => lead::NO_LEAD,
             Failure::LeadUnavailable => "Your chosen research lead is not available now.",
             Failure::Member => "Members can research only while the web setting is Native.",
@@ -465,15 +468,18 @@ pub(crate) async fn wait(app: &App, login: &str, id: Uuid, limit: Duration) -> A
     }
 }
 
-/// Fail every run a previous daemon left unfinished. Nothing resumes.
+/// Research the server went down with starts again, up to three crashes in
+/// a row. What was queued stays queued.
 pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE research_runs SET
-            status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,
-            failure=CASE WHEN cancel_requested THEN NULL ELSE 'interrupted' END,
-            finished_at=now()
-         WHERE status IN ('queued','running')",
+            status=CASE WHEN cancel_requested THEN 'cancelled' WHEN next_crash(crashes,started_at)>=$1 THEN 'failed' ELSE 'queued' END,
+            failure=CASE WHEN NOT cancel_requested AND next_crash(crashes,started_at)>=$1 THEN 'interrupted' END,
+            finished_at=CASE WHEN cancel_requested OR next_crash(crashes,started_at)>=$1 THEN now() END,
+            crashes=next_crash(crashes,started_at),restarts=restarts+1,searches=0,fetches=0
+         WHERE status='running'",
     )
+    .bind(crate::resume::MOST)
     .execute(&app.db)
     .await?;
     Ok(())
@@ -510,7 +516,8 @@ pub(crate) fn admit(running: &[Slot], queued: &[Slot]) -> Vec<Uuid> {
 async fn admit_now(app: &App) -> sqlx::Result<()> {
     let rows: Vec<(Uuid, String, Option<Uuid>, String)> = sqlx::query_as(
         "SELECT id, login, conversation_id, status FROM research_runs
-         WHERE status IN ('queued','running') ORDER BY created_at, seq",
+         WHERE status='running' OR (status='queued' AND coalesce(wait_until<=now(),true))
+         ORDER BY created_at, seq",
     )
     .fetch_all(&app.db)
     .await?;
@@ -529,7 +536,7 @@ async fn admit_now(app: &App) -> sqlx::Result<()> {
     }
     for id in admit(&running, &queued) {
         let login: Option<String> = sqlx::query_scalar(
-            "UPDATE research_runs SET status='running', started_at=now()
+            "UPDATE research_runs SET status='running', started_at=now(), wait_until=NULL
              WHERE id=$1 AND status='queued' AND NOT cancel_requested RETURNING login",
         )
         .bind(id)
@@ -556,6 +563,7 @@ async fn admit_now(app: &App) -> sqlx::Result<()> {
 
 /// Admit queued runs as slots free up, until shutdown.
 pub(crate) async fn worker(app: App, mut shutdown: watch::Receiver<bool>) {
+    crate::resume::network().await;
     while !*shutdown.borrow() {
         if let Err(e) = admit_now(&app).await {
             eprintln!("Could not start queued research: {e}");
@@ -575,7 +583,8 @@ const COLUMNS: &str = "r.id, r.seq, r.status, r.failure, r.question, r.context, 
     r.searches, r.fetches, r.text_bytes, r.egress_bytes, r.input_tokens, r.output_tokens,
     extract(epoch FROM r.created_at)::bigint AS created_at,
     extract(epoch FROM r.started_at)::bigint AS started_at,
-    extract(epoch FROM r.finished_at)::bigint AS finished_at";
+    extract(epoch FROM r.finished_at)::bigint AS finished_at, r.restarts,
+    extract(epoch FROM r.wait_until)::bigint AS wait_until";
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -602,6 +611,8 @@ struct Row {
     created_at: i64,
     started_at: Option<i64>,
     finished_at: Option<i64>,
+    restarts: i32,
+    wait_until: Option<i64>,
 }
 
 fn title(question: &str) -> String {
@@ -633,7 +644,9 @@ impl Row {
                 "text_bytes": self.text_bytes, "egress_bytes": self.egress_bytes},
             "tokens": {"input": self.input_tokens, "output": self.output_tokens},
             "created_at": self.created_at, "started_at": self.started_at,
-            "finished_at": self.finished_at,
+            "finished_at": self.finished_at, "restarts": self.restarts,
+            // At a usage limit until then.
+            "wait_until": self.wait_until,
         })
     }
 }

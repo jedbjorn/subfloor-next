@@ -48,7 +48,7 @@ impl Mode {
 }
 
 /// Why a run has its mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Project,
@@ -57,10 +57,21 @@ pub enum Source {
     Yolo,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Access {
     pub mode: Mode,
     pub source: Source,
+}
+
+impl Access {
+    /// The one that allows less.
+    pub fn narrower(self, other: Self) -> Self {
+        if self.mode == Mode::Approve {
+            self
+        } else {
+            other
+        }
+    }
 }
 
 /// The one place the effective mode is decided: YOLO work, else the

@@ -5,7 +5,7 @@
   import { api, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import {
-    activeResearch, counts, leadLabel, reportBody, researchMessage, researchTitle, statusLabels, type ResearchRun,
+    activeResearch, counts, leadLabel, reportBody, researchMessage, researchTitle, researchLabel, type ResearchRun,
   } from './research'
   import Dialog from './Dialog.svelte'
   import MarkdownReader from './MarkdownReader.svelte'
@@ -73,7 +73,7 @@
     <div class="report">
       <div class="metadata">
         <div class="row wrap small dim facts">
-          <RunStatus status={run.status} label={statusLabels[run.status]}/>
+          <RunStatus status={run.status} label={researchLabel(run)}/>
           <span>{counts(run.counts.searches, run.counts.fetches)}</span>
           {#if run.lead}<span>{leadLabel(run.lead)}</span>{/if}
           <span>{webs[run.backend] ?? run.backend}</span>

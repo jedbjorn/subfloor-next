@@ -137,6 +137,8 @@ pub struct Inbox {
     pub run: Uuid,
     pub login: String,
     pub questions: Option<crate::questions::Grant>,
+    /// The model answered something in this attempt.
+    pub spoke: std::sync::atomic::AtomicBool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -153,7 +155,43 @@ impl Inbox {
         sqlx::query("UPDATE runs SET input_open=true,input_invocation=gen_random_uuid(),progress='Working on your request' WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id")
             .bind(self.run).fetch_one(&self.app.db).await?;
         self.app.private_changed(&self.login);
+        // An update sent before a restart or a pause is still to deliver.
+        let (app, run) = (self.app.clone(), self.run);
+        tokio::spawn(async move {
+            while sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM run_inputs i JOIN runs r ON r.id=i.run_id
+                 WHERE r.id=$1 AND r.status='running' AND r.input_open AND i.status='pending')",
+            )
+            .bind(run)
+            .fetch_one(&app.db)
+            .await
+            .unwrap_or(false)
+            {
+                app.input.notify_waiters();
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        });
         Ok(())
+    }
+    /// The model's first words of this attempt, in this native session. From
+    /// here on a cut turn continues instead of starting over (src/resume.rs).
+    /// Reviewed work records its steps itself.
+    pub async fn began(&self, session: Option<Uuid>) -> Result<()> {
+        if self.spoke.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
+        sqlx::query(
+            "UPDATE runs SET began=true,live_session=$2
+             WHERE id=$1 AND status='running' AND delivery IS NULL",
+        )
+        .bind(self.run)
+        .bind(session)
+        .execute(&self.app.db)
+        .await?;
+        Ok(())
+    }
+    pub fn said(&self) -> bool {
+        self.spoke.load(std::sync::atomic::Ordering::Relaxed)
     }
     pub async fn close(&self) -> Result<()> {
         sqlx::query("UPDATE runs SET input_open=false WHERE id=$1 AND input_open")

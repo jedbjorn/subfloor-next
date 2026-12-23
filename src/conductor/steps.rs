@@ -16,6 +16,7 @@ pub(crate) async fn turn(app: &App, id: Uuid, parent: Uuid, mut shutdown: watch:
             return;
         }
     };
+    let awake = crate::resume::Awake::now();
     let task = crate::jobs::execute_step(app, &step, shutdown.clone());
     // No clock bounds conducted work as a whole: each step has its own
     // guard. A host shutdown leaves the step running in its row, so the
@@ -30,6 +31,14 @@ pub(crate) async fn turn(app: &App, id: Uuid, parent: Uuid, mut shutdown: watch:
     };
     let stopping = *shutdown.borrow();
     if stopping && result.is_err() {
+        return;
+    }
+    // The provider's connection did not outlive the computer's sleep.
+    if result.is_err()
+        && awake.slept()
+        && crate::resume::after_sleep(app, id).await.unwrap_or(false)
+    {
+        app.changed();
         return;
     }
     ended(app, id, parent, result, stopping).await;

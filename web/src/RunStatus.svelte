@@ -8,12 +8,14 @@
   // A run's status in the status language. In a row it is a glyph or a sign
   // and the words are its accessible name. Where the status is the subject
   // (`prominent`: the turn in progress) the words are written out.
-  let { status, label, run, prominent = false, embedded = false, past = false, written = false, size, dir }: {
+  let { status, label, run, prominent = false, embedded = false, past = false, paused = false, written = false, size, dir }: {
     status: RunState; label?: string; run?: Run | NonNullable<Run['job_followup']>; prominent?: boolean
     /** Inside a row that is itself a button or a link. */
     embedded?: boolean
     /** An earlier turn in a log. */
     past?: boolean
+    /** Waits on a usage limit and goes on by itself. */
+    paused?: boolean
     /** The status is the subject: beside a heading, the words are written out. */
     written?: boolean
     size?: 'dense' | 'row' | 'heading'
@@ -26,7 +28,8 @@
   let question = $derived(status === 'running' && !!run && ws.questionRun === run.id)
   let waiting = $derived(status === 'running' && !!run && (run.status !== 'running' || stage === 'jobs'))
   // A review check-in or a reviewed step at a usage limit waits on the
-  // operator, which is not a failure. A single turn at a limit has stopped.
+  // operator, which is not a failure. A single turn goes on by itself.
+  let held = $derived(status === 'blocked' && (paused || !!run && 'resume_ms' in run && !!run.resume_ms))
   let limited = $derived(status === 'blocked' && !!run && (stage === 'limited' || stage === 'continuing'))
   let checkin = $derived(limited || status === 'blocked' && stage === 'escalated' && !!run && 'question' in run && !!run.question)
 
@@ -40,7 +43,8 @@
     if (stopping) return 'Stopping…'
     if (question) return ws.question?.status === 'submitted' ? 'Sending reply…' : 'Waiting for your answer'
     if (waiting) return 'Waiting for jobs'
-    if (label) return label
+    if (label && !held) return label
+    if (held) return 'Paused · usage limit'
     if (limited) return 'Usage limit'
     if (checkin) return 'Waiting for you'
     if (status !== 'running' || !run) return undefined
@@ -50,7 +54,7 @@
     if ('kind' in run && run.kind === 'ask' && run.input_open) return ws.role + ' investigating'
   })
   let words = $derived((stale && run ? 'Last known · ' : '') + (title ?? status[0].toUpperCase() + status.slice(1)))
-  let state = $derived(runState(status, { stage, stale, stopping, question, checkin, jobs: waiting, past }))
+  let state = $derived(runState(status, { stage, stale, stopping, question, checkin, held, jobs: waiting, past }))
   let progress = $derived(prominent && !question && run?.progress && run.progress.toLowerCase() !== status &&
     run.progress !== title ? run.progress : '')
 </script>

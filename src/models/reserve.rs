@@ -142,6 +142,14 @@ pub(super) async fn refresh(
     Ok(receipt)
 }
 
+/// Read this login's Codex windows again. It costs no usage; a failed read
+/// leaves the stored ones.
+pub(crate) async fn read_again(app: &App, login: &str) {
+    if let Ok(home) = crate::connections::profile(app, login).await {
+        let _ = refresh(app, login, home.as_deref(), None).await;
+    }
+}
+
 /// One bounded Codex probe under the harness permit. Quota windows are
 /// stored in the returned transaction. A model list waits for a running
 /// probe instead of failing, since it serves a form rather than a dispatch.

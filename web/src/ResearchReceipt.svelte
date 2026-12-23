@@ -1,6 +1,6 @@
 <script lang="ts">
   import Telescope from '@lucide/svelte/icons/telescope'
-  import { counts, leadLabel, researchMessage, researchTitle, statusLabels, type ResearchReceipt } from './research'
+  import { counts, leadLabel, researchMessage, researchTitle, researchLabel, type ResearchReceipt } from './research'
   import RunStatus from './RunStatus.svelte'
   import ResearchReport from './ResearchReport.svelte'
 
@@ -13,10 +13,11 @@
   <div class="row head">
     <Telescope size={14} class="accent"/>
     <strong class="grow">{researchTitle(receipt)}</strong>
-    <RunStatus status={receipt.status} label={statusLabels[receipt.status]}/>
+    <RunStatus status={receipt.status} label={researchLabel(receipt)}/>
   </div>
   <div class="row wrap dim facts">
     <span>{counts(receipt.searches, receipt.fetches)}</span>
+    {#if receipt.wait_until && receipt.status === 'queued'}<span>Paused · usage limit</span>{:else if receipt.restarts}<span>Restarted</span>{/if}
     {#if receipt.lead}<span>{leadLabel(receipt.lead)}</span>{/if}
     <button class="link" onclick={() => open = true}>{receipt.status === 'complete' ? 'Open report' : 'Open'}</button>
   </div>

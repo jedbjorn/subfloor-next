@@ -6,14 +6,18 @@
 //! round, and a host check runs again after checking what it already did.
 //! The envelope stays running; a sprint waiting on a person (a review
 //! check-in, a usage limit, a question) is not running and is left as it is.
-//! Ordinary chat turns keep `jobs::recover`'s behaviour.
+//! Single turns go on the same way (src/resume.rs).
 use crate::App;
 use anyhow::Result;
+use uuid::Uuid;
 
 pub(crate) const RESTARTED: &str =
     "The server restarted during this step. It resumes from the worktree.";
 
-/// Run before `jobs::recover`, which ends every other running turn.
+const STOPPED: &str =
+    "Stopped: the server went down three times in a row during this step. Its edits are kept.";
+
+/// Run before the single turns are put back.
 pub(crate) async fn recover(app: &App) -> Result<()> {
     let mut tx = app.db.begin().await?;
     // Work that was running as one turn before this version has no steps to
@@ -27,8 +31,14 @@ pub(crate) async fn recover(app: &App) -> Result<()> {
     )
     .execute(&mut *tx)
     .await?;
-    // A live input or question of the interrupted step is closed; nothing is
-    // replayed to the next turn.
+    // A live question of the interrupted step is closed. An update that was
+    // not delivered yet reaches the step when it goes on.
+    let waiting: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT i.id FROM run_inputs i JOIN runs r ON r.id=i.run_id
+         WHERE r.conducted AND r.status='running' AND NOT r.cancel_requested AND i.status IN ('pending','sending')",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
     sqlx::query(
         "UPDATE runs SET input_open=false,progress=$1
          WHERE conducted AND status='running' AND NOT cancel_requested",
@@ -36,8 +46,32 @@ pub(crate) async fn recover(app: &App) -> Result<()> {
     .bind(RESTARTED)
     .execute(&mut *tx)
     .await?;
+    sqlx::query("UPDATE run_inputs SET status='pending' WHERE id=ANY($1)")
+        .bind(waiting)
+        .execute(&mut *tx)
+        .await?;
+    // A step that keeps taking the server down ends the work.
+    let stopped: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE runs SET status='blocked',crashes=next_crash(crashes,started_at),restarts=restarts+1,
+            finished_at=now(),interrupted=true,progress=$2
+         WHERE parent_run IS NOT NULL AND status='running' AND NOT cancel_requested
+           AND next_crash(crashes,started_at)>=$1 RETURNING parent_run",
+    )
+    .bind(crate::resume::MOST)
+    .bind(STOPPED)
+    .fetch_all(&mut *tx)
+    .await?;
     sqlx::query(
-        "UPDATE runs SET status='queued',restarts=restarts+1,lane=NULL,held=NULL,progress=$1
+        "UPDATE runs SET status='blocked',finished_at=now(),interrupted=true,progress=$2
+         WHERE id=ANY($1) AND status IN ('queued','running')",
+    )
+    .bind(stopped)
+    .bind(STOPPED)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE runs SET status='queued',crashes=next_crash(crashes,started_at),restarts=restarts+1,
+            lane=NULL,held=NULL,progress=$1
          WHERE parent_run IS NOT NULL AND status='running' AND NOT cancel_requested",
     )
     .bind(RESTARTED)

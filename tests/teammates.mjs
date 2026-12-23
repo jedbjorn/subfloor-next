@@ -35,7 +35,7 @@ try {
     await page.goto(at('&tab=roadmap'))
     await page.waitForFunction(t => document.documentElement.dataset.theme === t, look)
     await team().waitFor()
-    assert.equal(await team().getByRole('listitem').count(), 9)
+    assert.equal(await team().getByRole('listitem').count(), 10)
     await team().getByText(/^Build · Feature #\d+ · Sign in · Building · started /).waitFor()
     await team().getByText(/^Build · Waiting on them · started /).waitFor()
     await shot('roadmap-' + name)

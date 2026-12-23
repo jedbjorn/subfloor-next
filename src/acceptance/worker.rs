@@ -15,18 +15,22 @@ use std::time::Duration;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-const INTERRUPTED: &str =
-    "The host stopped during the dev check. Confirm the checkout and try again.";
+const INTERRUPTED: &str = "The server went down three times in a row during this dev check.";
 const STALE: &str = "Access, approval, GitHub or dev settings changed. Refresh and check again.";
 
+/// A check the server went down with runs again, in a new copy of the same
+/// tree. It changes nothing outside that copy.
 pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE acceptance_checks SET finished_at=clock_timestamp(),
-        status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'blocked' END,
-        detail=CASE WHEN cancel_requested THEN 'Cancelled.' ELSE $1 END
-        WHERE status='running'",
+        "UPDATE acceptance_checks a SET crashes=n.crashes,passed=NULL,drive=NULL,
+        finished_at=CASE WHEN cancel_requested OR n.crashes>=$2 THEN clock_timestamp() END,
+        status=CASE WHEN cancel_requested THEN 'cancelled' WHEN n.crashes>=$2 THEN 'blocked' ELSE 'queued' END,
+        detail=CASE WHEN cancel_requested THEN 'Cancelled.' WHEN n.crashes>=$2 THEN $1 ELSE 'Runs again after a restart.' END
+        FROM (SELECT id,crashes+(SELECT NOT clean FROM server_alive)::int AS crashes FROM acceptance_checks) n
+        WHERE n.id=a.id AND a.status='running'",
     )
     .bind(INTERRUPTED)
+    .bind(crate::resume::MOST)
     .execute(&app.db)
     .await?;
     Ok(())
@@ -105,7 +109,8 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx
     let budget = Duration::from_secs(app.cfg.timeout);
     let result = tokio::select! {
         biased;
-        _=interrupted=>Err(anyhow::anyhow!(INTERRUPTED)),
+        // The row stays as it is: `recover` queues it again.
+        _=interrupted=>return Ok(true),
         result=watch_check(&app.db,&check)=>result,
         result=tokio::time::timeout(budget,check.perform(app))=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("The dev check timed out. Check the target and try again."))),
     };

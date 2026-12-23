@@ -26,12 +26,19 @@ struct Task {
 }
 
 pub async fn recover(app: &App) -> Result<()> {
-    // No PID from a previous daemon is safe to signal. Never retry a command
-    // whose result is unknown. Unclaimed, durable queue entries may proceed.
+    // The commands ended with the server. A job works in its own copy of the
+    // checkout, without a network, so running it again from the start repeats
+    // nothing outside it.
     sqlx::query(
-        "UPDATE background_jobs SET finished_at=now(),argv=NULL,
-        state=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'lost' END WHERE state='running'",
+        "UPDATE background_jobs SET restarts=restarts+1,crashes=next_crash(crashes,started_at),
+            state=CASE WHEN cancel_requested THEN 'cancelled'
+                WHEN argv IS NULL OR next_crash(crashes,started_at)>=$1 THEN 'lost' ELSE 'queued' END,
+            finished_at=CASE WHEN cancel_requested OR argv IS NULL OR next_crash(crashes,started_at)>=$1 THEN now() END,
+            argv=CASE WHEN NOT cancel_requested AND next_crash(crashes,started_at)<$1 THEN argv END,
+            log=CASE WHEN cancel_requested OR argv IS NULL OR next_crash(crashes,started_at)>=$1 THEN log ELSE '' END
+         WHERE state='running'",
     )
+    .bind(crate::resume::MOST)
     .execute(&app.db)
     .await?;
     expire(app).await?;
@@ -115,7 +122,7 @@ async fn next(app: &App, running: usize) -> Result<Next> {
             AND NOT EXISTS(SELECT FROM acceptance_checks WHERE status IN ('queued','running')
                 AND machine_id='00000000-0000-0000-0000-000000000001')
             ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-         UPDATE background_jobs j SET state='running',started_at=now(),argv=NULL
+         UPDATE background_jobs j SET state='running',started_at=now()
          FROM claimed c,projects p WHERE j.id=c.id AND p.id=j.project_id AND j.state='queued'
          RETURNING j.id,j.owner_login,j.tree,p.path AS repo,j.timeout_seconds,c.argv,j.project_id,j.source_run",
     )
@@ -126,6 +133,9 @@ async fn next(app: &App, running: usize) -> Result<Next> {
         Next::Start(task)
     }))
 }
+
+/// The server stops while the job runs.
+const STOPPED: &str = "stopped";
 
 async fn execute(app: &App, task: Task, stop: watch::Receiver<bool>) -> Result<()> {
     crate::vault::scrub::settle().await;
@@ -144,6 +154,10 @@ async fn execute(app: &App, task: Task, stop: watch::Receiver<bool>) -> Result<(
         }
         Err(_) => ("timed_out", None),
     };
+    // The row stays: the next start runs the job again.
+    if state == STOPPED {
+        return Ok(());
+    }
     // The whole output, once, as it reaches whoever reads the job.
     crate::vault::detect::seen(
         crate::vault::detect::At::new("job", crate::vault::detect::Direction::Command)
@@ -156,7 +170,7 @@ async fn execute(app: &App, task: Task, stop: watch::Receiver<bool>) -> Result<(
         &String::from_utf8_lossy(&log.bytes),
     );
     sqlx::query(
-        "UPDATE background_jobs SET finished_at=now(),
+        "UPDATE background_jobs SET finished_at=now(),argv=NULL,
         state=CASE WHEN cancel_requested THEN 'cancelled' ELSE $2 END,exit_code=$3,log=$4
         WHERE id=$1 AND state='running'",
     )
@@ -225,7 +239,7 @@ async fn run(
     let mut cmd =
         runner::background_command(Path::new(&task.repo), &task.tree, &task.argv, &scratch).await?;
     if *stop.borrow() {
-        return Ok(("lost", None));
+        return Ok((STOPPED, None));
     }
     if cancelled(app, task.id).await? {
         return Ok(("cancelled", None));
@@ -243,7 +257,7 @@ async fn run(
     let mut tick = interval(Duration::from_millis(750));
     while !done_out || !done_err {
         tokio::select! {
-            _=stop.changed()=>return Ok(("lost",None)),
+            _=stop.changed()=>return Ok((STOPPED,None)),
             _=tick.tick()=>{
                 if cancelled(app,task.id).await? { return Ok(("cancelled",None)); }
                 if log.dirty {
@@ -263,7 +277,7 @@ async fn run(
     // A command can close both pipes before exiting. Keep cancellation live.
     loop {
         tokio::select! {
-            _=stop.changed()=>return Ok(("lost",None)),
+            _=stop.changed()=>return Ok((STOPPED,None)),
             _=tick.tick()=>if cancelled(app,task.id).await? {return Ok(("cancelled",None))},
             result=child.wait()=>{
                 let status=result?;

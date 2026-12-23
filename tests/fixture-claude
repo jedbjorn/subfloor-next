@@ -557,6 +557,37 @@ def hold_turn(prompt, home):
     del ballast
 
 
+def cut_turn(prompt, home, resumed, say, edit):
+    """tests/resume.py. CUT:name says something, edits and then waits for
+    holds/name, so the test can cut the turn there. A turn that goes on after a
+    cut is told to look at what is already done: it logs what it was given,
+    waits while holds/again exists and takes updates while holds/listen does."""
+    import re
+    holds = home / "holds"
+    note = "Look at what is already done" in prompt
+    names = re.findall(r"CUT:([A-Za-z0-9_-]+)", prompt)
+    if not note and not names:
+        return ""
+    holds.mkdir(exist_ok=True)
+    with (holds / "turns.jsonl").open("a") as log:
+        log.write(json.dumps({"note": note, "resumed": resumed, "prompt": prompt}) + "\n")
+    if note and not (holds / "again").exists():
+        if edit and Path("partial.txt").exists():
+            Path("continued.txt").write_text("continued\n")
+        return " hold for steering" if (holds / "listen").exists() else ""
+    if edit:
+        Path("partial.txt").write_text("before the cut\n")
+    say()
+    name = "again" if note else names[0]
+    with (holds / (name + ".started")).open("a") as log:
+        log.write(f"{os.getpid()}\n")
+    while (holds / "again").exists() if note else not (holds / name).exists():
+        time.sleep(.05)
+    if not note and (holds / name).read_text() == "die":
+        sys.exit(2)
+    return ""
+
+
 def route_directive(prompt, request):
     """PLN sets a sprint seat's model on the operator's word, as the host asked."""
     marker = "reply with exactly this one JSON object and nothing else:\n"
@@ -649,6 +680,10 @@ permissions = dict(cwd=str(Path.cwd()), tools=([] if snapshot else option("--too
 emit("system", subtype="init", user_message_uuids=[key], **permissions)
 if "HOLD:" in prompt:
     hold_turn(prompt, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) / ".claude"))
+def say_halfway():
+    emit("assistant", message={"content":[{"type":"text","text":"I’m halfway there."}]})
+_home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) / ".claude")
+request += cut_turn(prompt, _home, resumed, say_halfway, not readonly)
 # Usage limits, as Claude Code 2.1.353 ends a limited turn: a rejected
 # rate_limit_event, a synthetic error frame and a 429 result. A step the
 # host continued after a limit says so in its prompt.
@@ -672,6 +707,12 @@ if not carried and f"LIMIT_{limit_seat}_CLAUDE_START" in prompt:
 if not carried and "LIMIT_DEV_CLAUDE_MID" in prompt and limit_seat == "DEV":
     # Edits first, then the limit: they stay in the checkout.
     Path("partial.txt").write_text("before the limit\n")
+    usage_limit()
+if (_home / "holds/limited").exists() and ("LIMIT_ONCE" in request or "Look at what is already done" in prompt):
+    # At the limit while the test says so, after some work.
+    say_halfway()
+    if not readonly:
+        Path("partial.txt").write_text("before the limit\n")
     usage_limit()
 if "LIMIT_TURN" in request:
     # An Ask or unreviewed Build meets the limit; a Build after an edit.

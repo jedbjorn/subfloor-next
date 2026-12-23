@@ -3,7 +3,7 @@ SELECT jsonb_build_object(
     'conversation_id',r.conversation_id,'label',j.label,'tree',j.tree,
     'timeout_seconds',j.timeout_seconds,'state',j.state,'exit_code',j.exit_code,
     'started_at',j.started_at,'created_at',j.created_at,'finished_at',j.finished_at,
-    'cancel_requested',j.cancel_requested,'expired',j.log IS NULL,
+    'cancel_requested',j.cancel_requested,'restarts',j.restarts,'expired',j.log IS NULL,
     'wake',coalesce(r.job_wake,'off'),'follow_up',f.id,'follow_up_status',f.status
 ) || CASE WHEN $5 THEN jsonb_build_object('log',j.log) ELSE '{}'::jsonb END
   || CASE WHEN w.run_id IS NULL THEN '{}'::jsonb ELSE

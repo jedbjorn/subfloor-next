@@ -236,15 +236,20 @@ def check_queue(h, project, run):
     assert h.wait_for(build, "running")["timing"]["ahead"] is None
     ask(f"runs/{build['id']}/cancel", {})
     h.wait_for(build, "cancelled")
+    # A check the server went down with runs again by itself.
     h.stop()
+    h.env["SF_TIMEOUT"] = "2"
     h.launch()
-    wait(h, run, "blocked")
+    assert "timed out" in wait(h, run, "blocked")["detail"]
+    h.stop()
+    h.env["SF_TIMEOUT"] = "40"
+    h.launch()
     hold()
     h.daemon.kill()
     h.daemon.wait(timeout=10)
     h.env["SF_TIMEOUT"] = "2"
     h.launch()
-    wait(h, run, "blocked")
+    assert "timed out" in wait(h, run, "blocked")["detail"]
     start(h, run)
     assert "timed out" in wait(h, run, "blocked")["detail"]
     # Individually inside the two-second budget, collectively outside it.

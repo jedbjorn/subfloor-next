@@ -31,7 +31,7 @@ DRY = ["Will build the web app and host.", "Will start Subfloor.",
        "Will then pair this server with your tailnet (the questions of cli tailnet).", "Dry run: nothing changed."]
 OPEN = "Open https://box.example.ts.net"
 USAGE = ("Usage: scripts/subfloor setup [--yes] [--dry-run] [--host-only|--desktop] [--operators|--no-operators] "
-         "[--owner LOGIN|--no-owner] [--port N] [--no-tailscale-operator] [--no-tailnet]")
+         "[--owner LOGIN|--no-owner] [--port N] [--no-tailscale-operator] [--no-tailnet] [--no-autostart]")
 
 
 def tailscale(state="Running", operator=True, serve=None, **me):
@@ -73,7 +73,7 @@ def run(*args, os_release="ID=arch", commands=None, display=False, release=False
         tree, bin_dir, root, home = tmp / "tree", tmp / "bin", tmp / "root", tmp / "home"
         for path in (tree / "scripts", tree / "desktop", bin_dir, root / "etc", root / "usr/bin", home):
             path.mkdir(parents=True)
-        for name in ("scripts/setup", "scripts/env", "scripts/uninstall", "scripts/one-install"):
+        for name in ("scripts/setup", "scripts/env", "scripts/uninstall", "scripts/one-install", "scripts/at-boot"):
             shutil.copy2(ROOT / name, tree / name)
         if release:
             (tree / "bin").mkdir()
@@ -509,6 +509,64 @@ kill $holder; wait $holder 2>/dev/null; exit $code'''
           "old trial entries go", flush=True)
 
 
+def at_boot(commands):
+    """The account's own install starts with the computer: a user unit and lingering,
+    written once, off with --no-autostart or uninstall. systemctl and loginctl are stand-ins,
+    and a private network namespace hides any real server from the one-install check."""
+    unshare = shutil.which("unshare")
+    if not unshare or subprocess.run([unshare, "-cn", "true"], capture_output=True).returncode != 0:
+        print("- Skipped the start with the computer: no unprivileged network namespace", flush=True)
+        return
+    record = 'd=$HOME/.config/systemd/user; echo "NAME $*" >> "$HOME/boot.log"\n'
+    commands = {**commands, "git": "exec /usr/bin/git \"$@\"", "python3": "exec /usr/bin/python3 \"$@\"",
+                "realpath": "exec /usr/bin/realpath \"$@\"",
+                "systemctl": record.replace("NAME", "systemctl") + 'if [[ $2 == enable ]]; then /usr/bin/mkdir -p '
+                '"$d/default.target.wants"; /usr/bin/ln -sf "$d/$3" "$d/default.target.wants/$3"; fi',
+                "loginctl": record.replace("NAME", "loginctl")}
+    seen = {}
+
+    def look(tree, home):
+        unit = home / ".config/systemd/user/subfloor-next.service"
+        seen.update(unit=unit.read_text() if unit.exists() else None, tree=tree,
+                    log=(home / "boot.log").read_text().splitlines() if (home / "boot.log").exists() else [])
+
+    def go(*args, prepare=checkout(100), **options):
+        return run(*args, commands=commands, prepare=prepare, check=look, scratch=options.pop("scratch", False),
+                   wrap=[unshare, "-cn"], **options)
+    on, off = "Subfloor starts with this computer from now on.", "Subfloor no longer starts with this computer."
+    result = go("--yes")
+    assert result[0] == 0 and on in result[1] and result[1][-1] == OPEN, result
+    unit = seen["unit"].splitlines()
+    assert f'ExecStart="{seen["tree"]}/scripts/subfloor" start' in unit and "WantedBy=default.target" in unit, unit
+    assert [line for line in seen["log"] if "show-" not in line] == [
+        "systemctl --user daemon-reload", "systemctl --user enable subfloor-next.service", "loginctl enable-linger"], seen
+    # A rerun finds it on and says nothing.
+    again = go("--yes", repeat=2)
+    assert on not in again[1] and "Already set up. Nothing changed." in again[1], again
+    assert seen["log"].count("loginctl enable-linger") == 1, seen
+    # Not wanted, only planned, a scratch server, or a unit someone wrote by hand.
+    assert on not in go("--yes", "--no-autostart")[1] and seen["unit"] is None and not any("linger" in line for line in seen["log"]), seen
+    plan = go("--dry-run")
+    assert "Will start Subfloor with this computer from now on." in plan[1] and seen["unit"] is None, plan
+    assert on not in go("--yes", scratch=True)[1] and seen["unit"] is None and not any("linger" in line for line in seen["log"]), seen
+
+    def written(text):
+        def prepare(tree, home):
+            checkout(100)(tree, home)
+            folder = home / ".config/systemd/user"
+            folder.mkdir(parents=True)
+            (folder / "subfloor-next.service").write_text(text.replace("TREE", str(tree)))
+        return prepare
+    assert on not in go("--yes", prepare=written("[Service]\n"))[1] and seen["unit"] == "[Service]\n", seen
+    ours = ("# Written by Subfloor's setup. Remove it with: scripts/subfloor setup --no-autostart\n"
+            'ExecStart="TREE/scripts/subfloor" start\n')
+    assert off in go("--yes", "--no-autostart", prepare=written(ours))[1] and seen["unit"] is None, seen
+    gone = go("--yes", script="scripts/uninstall", prepare=written(ours))
+    assert gone[0] == 0 and off in gone[1] and seen["unit"] is None, gone
+    print("✓ Setup starts Subfloor with the computer once; --no-autostart and uninstall end it, and a unit "
+          "written by hand stays", flush=True)
+
+
 def web_build():
     """Item 4: scripts/build installs web packages only when package-lock.json changed."""
     with tempfile.TemporaryDirectory(prefix="subfloor-build-") as tmp:
@@ -692,6 +750,7 @@ esac"""
     builds(tools(**rust_pkg))
     uninstalls(tools(**rust_pkg))
     one_install(tools(**rust_pkg))
+    at_boot(tools(**rust_pkg))
     web_build()
     local_port()
     expect(run("--bogus"), 2, [USAGE])

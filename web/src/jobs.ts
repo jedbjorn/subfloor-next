@@ -10,6 +10,10 @@ export function sprintStatus(sprint: Run): Status {
 
 export function jobLabel(job: JobSummary) {
   if (job.state === 'running' && job.cancel_requested) return 'Stopping…'
+  return state(job) + (job.restarts && job.state !== 'lost' ? ' · Restarted' : '')
+}
+
+function state(job: JobSummary) {
   if (job.state === 'failed' && job.exit_code !== null) return 'Exit ' + job.exit_code
   return {
     queued: 'Queued', running: 'Running', succeeded: 'Passed', cancelled: 'Cancelled',

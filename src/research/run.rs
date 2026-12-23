@@ -14,7 +14,11 @@ use crate::{
     auth::LOCAL,
     connections,
     models::reserve,
-    runner::{self, Job},
+    resume,
+    runner::{
+        self, Job,
+        limits::{Limited, now},
+    },
 };
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -53,6 +57,44 @@ pub(super) async fn fail(app: &App, id: Uuid, failure: Failure) -> sqlx::Result<
     .execute(&app.db)
     .await?;
     Ok(())
+}
+
+/// Queue a run again with the same question: at once, or at `until` (Unix
+/// seconds) after a usage limit. A cancel request wins.
+async fn again(app: &App, id: Uuid, until: Option<i64>, limited: bool) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE research_runs SET
+            status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'queued' END,
+            finished_at=CASE WHEN cancel_requested THEN now() END,
+            wait_until=CASE WHEN NOT cancel_requested THEN to_timestamp($2) END,
+            limit_tries=limit_tries+$3::int,searches=0,fetches=0
+         WHERE id=$1 AND status='running'",
+    )
+    .bind(id)
+    .bind(until.map(|at| at as f64))
+    .bind(limited)
+    .execute(&app.db)
+    .await?;
+    Ok(())
+}
+
+/// At a usage limit another available lead takes over once; otherwise the
+/// run waits for the reset, or tries again less and less often.
+async fn limited(app: &App, id: Uuid, login: &str, limit: &Limited) -> Result<()> {
+    let tries: i32 = sqlx::query_scalar("SELECT limit_tries FROM research_runs WHERE id=$1")
+        .bind(id)
+        .fetch_one(&app.db)
+        .await?;
+    if tries == 0
+        && let Ok(lead) = lead::dispatch(app, login).await?
+        && lead.provider != limit.provider
+    {
+        return Ok(again(app, id, None, true).await?);
+    }
+    let until = resume::reset(app, login, limit)
+        .await
+        .unwrap_or_else(|| now() + resume::gap(tries));
+    Ok(again(app, id, Some(until), true).await?)
 }
 
 /// The run's failure for a runner error. A cancel request is applied by the
@@ -323,6 +365,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         commands: Default::default(),
         scope: Vec::new(),
     };
+    let awake = resume::Awake::now();
     let (progress, _) = mpsc::channel(1);
     let readings = reserve::Readings::default();
     // Findings in a research run belong to the chat that asked, if any.
@@ -368,6 +411,18 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     };
     child.close_egress();
     let _ = readings.flush(app, &a.login, &lead.provider).await;
+    if let Err(error) = &result {
+        // The row stays: the next start queues it again.
+        if resume::stopping() {
+            return Ok(());
+        }
+        if let Some(limit) = error.downcast_ref::<Limited>() {
+            return limited(app, id, &a.login, limit).await;
+        }
+        if awake.slept() {
+            return Ok(again(app, id, None, false).await?);
+        }
+    }
     let summary = child.summary();
     let mut lead = lead;
     let (status, failure, built, tokens) = match result {

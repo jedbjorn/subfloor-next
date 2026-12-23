@@ -45,9 +45,11 @@ The board tracks background waits and follow-up steps under the original assignm
 | Exit N / Failed | Nonzero exit code or setup/supervision failure. |
 | Timed out | The host stopped execution at the job timeout. |
 | Cancelled | A stop request or cancelled/revoked source stopped the job. |
-| Interrupted | The host restarted or stopped before obtaining a result. Inspect the result and retry when appropriate. |
+| Interrupted | The server went down three times in a row while it ran. |
 
-Use **Stop job** and confirm in the job panel or `sc job kill ID` to cancel queued or running work. A separate chat/sprint cancel applies to the lead and its associated active jobs. Restart resumes unclaimed queued jobs and records previously running jobs as interrupted.
+A job that ran when the server went down runs again from the start in its own copy of the files, and its state says **Restarted**. Jobs have no network, so running one again repeats nothing outside. The turn waiting for it continues once, with the final result.
+
+Use **Stop job** and confirm in the job panel or `sc job kill ID` to cancel queued or running work. A separate chat/sprint cancel applies to the lead and its associated active jobs.
 
 ## Execution boundaries
 

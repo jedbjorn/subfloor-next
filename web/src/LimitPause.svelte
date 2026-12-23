@@ -5,10 +5,13 @@
   import Dialog from './Dialog.svelte'
   import ModelPick from './ModelPick.svelte'
 
-  // A step stopped at a usage limit. Nothing failed: the work on disk is
-  // kept and no model turn is held. One line of actions: continue on a model
-  // picked in a dialog, or wait for the reset.
-  let { run, pause, compact = false }: { run: string; pause: LimitPause; compact?: boolean } = $props()
+  // Work paused at a usage limit. Nothing failed: what it did is kept, no
+  // model turn is held and it goes on by itself. One line of actions: continue
+  // on a model picked in a dialog, or let it wait. A single turn is not a
+  // question: its wait can only be ended.
+  let { run, pause, compact = false, turn = false }: {
+    run: string; pause: Pick<LimitPause, 'reset_at' | 'choice'> & { seat: LimitPause['seat'] | 'ADM' | 'OPS' }; compact?: boolean; turn?: boolean
+  } = $props()
   let open = $state(false)
   let provider = $state<'claude' | 'codex' | 'opencode'>('codex')
   let model = $state('')
@@ -18,12 +21,13 @@
   let waiting = $derived(pause.choice === 'wait')
   let size = $derived<'sm' | 'md'>(compact ? 'sm' : 'md')
 
-  async function answer(choice: 'continue' | 'wait') {
+  async function answer(choice: 'continue' | 'wait' | 'cancel') {
     if (busy) return
     busy = choice
     error = ''
     try {
-      await api('/runs/' + run + '/limit',
+      if (choice === 'cancel') await api('/runs/' + run + '/cancel', {}, AbortSignal.timeout(15000))
+      else await api('/runs/' + run + '/limit',
         choice === 'continue' ? { choice, pick: { provider, model, effort } } : { choice },
         AbortSignal.timeout(15000))
       open = false
@@ -38,18 +42,20 @@
 
 <div class="limit" role="group" aria-label="Usage limit">
   <Button {size} disabled={!!busy} onclick={() => { error = ''; open = true }}>Continue…</Button>
-  {#if pause.reset_at}
+  {#if turn}
+    <Button {size} disabled={!!busy} onclick={() => answer('cancel')}>{busy === 'cancel' ? 'Stopping…' : 'Stop waiting'}</Button>
+  {:else}
     <Button {size} disabled={!!busy || waiting} onclick={() => answer('wait')}>
-      {waiting ? 'Waiting for the reset' : busy === 'wait' ? 'Saving…' : 'Wait for the reset'}</Button>
+      {waiting ? 'Waiting' : busy === 'wait' ? 'Saving…' : pause.reset_at ? 'Wait for the reset' : 'Let it wait'}</Button>
   {/if}
   {#if error && !open}<p class="alert small" role="alert">{error}</p>{/if}
 </div>
 
 {#if open}
-  <Dialog title={'Continue ' + pause.seat + ' on another model'} close={() => { if (!busy) open = false }}>
+  <Dialog title={'Continue ' + (pause.seat === 'OPS' ? 'DevOps' : pause.seat) + ' on another model'} close={() => { if (!busy) open = false }}>
     <div class="body">
       <p class="small dim">It picks up where it stopped. The work on disk is kept.</p>
-      <ModelPick bind:provider bind:model bind:effort label="Continue with" opencode={pause.seat === 'DEV'}/>
+      <ModelPick bind:provider bind:model bind:effort label="Continue with" opencode={pause.seat === 'DEV' || pause.seat === 'ADM'}/>
     </div>
     {#snippet footer()}
       {#if error}<p class="alert small" role="alert">{error}</p>{/if}

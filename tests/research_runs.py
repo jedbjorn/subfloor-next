@@ -22,7 +22,6 @@ NO_LEAD = "Research needs Codex, Claude Code or an OpenCode key. Ask DevOps."
 SECRET = "That brief contains a vault value. Remove it."
 KEY_REJECTED = "Research is paused because the provider rejected the chosen client's key."
 MEMBER = "Members can research only while the web setting is Native."
-INTERRUPTED = "The server restarted before this research finished."
 BUDGET = "The research went past its search budget."
 POSTURE = "The harness did not confirm the research settings, so nothing was sent."
 UNOFFERED = "Claude Code called a Subfloor tool this chat does not offer."
@@ -127,13 +126,13 @@ def statuses(api):
 statuses_of = statuses
 
 
-def until(condition, timeout=20):
+def until(condition, timeout=20, what=None):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if condition():
             return
         time.sleep(.1)
-    raise AssertionError("condition not reached")
+    raise AssertionError(what() if what else "condition not reached")
 
 
 def start(api, question, status=200, remote=None, **body):
@@ -283,11 +282,11 @@ def exercise(h, api, home, fakes, project, fresh):
     until(lambda: statuses(api)[hold["id"]] == "running")
     h.stop()
     h.launch()
-    after = api(f"research/{hold['id']}")
-    assert after["status"] == "failed" and after["failure"] == "interrupted" and after["message"] == INTERRUPTED
-    time.sleep(1)
-    assert api(f"research/{hold['id']}")["status"] == "failed"
-    print("✓ A daemon restart fails the run as interrupted and never resumes it", flush=True)
+    until(lambda: statuses(api)[hold["id"]] == "running", what=lambda: api("research/" + hold["id"]))
+    assert api(f"research/{hold['id']}")["restarts"] == 1
+    api(f"research/{hold['id']}/cancel", {})
+    finish(api, hold, "cancelled")
+    print("✓ After a daemon restart the run starts again with the same question", flush=True)
 
     # ---- client mode ----
     settings = api("research/settings")

@@ -365,6 +365,37 @@ def hold_turn(prompt, home):
     del ballast
 
 
+def cut_turn(prompt, home, resumed, say, edit):
+    """tests/resume.py. CUT:name says something, edits and then waits for
+    holds/name, so the test can cut the turn there. A turn that goes on after a
+    cut is told to look at what is already done: it logs what it was given,
+    waits while holds/again exists and takes updates while holds/listen does."""
+    import re
+    holds = home / "holds"
+    note = "Look at what is already done" in prompt
+    names = re.findall(r"CUT:([A-Za-z0-9_-]+)", prompt)
+    if not note and not names:
+        return ""
+    holds.mkdir(exist_ok=True)
+    with (holds / "turns.jsonl").open("a") as log:
+        log.write(json.dumps({"note": note, "resumed": resumed, "prompt": prompt}) + "\n")
+    if note and not (holds / "again").exists():
+        if edit and Path("partial.txt").exists():
+            Path("continued.txt").write_text("continued\n")
+        return " hold for steering" if (holds / "listen").exists() else ""
+    if edit:
+        Path("partial.txt").write_text("before the cut\n")
+    say()
+    name = "again" if note else names[0]
+    with (holds / (name + ".started")).open("a") as log:
+        log.write(f"{os.getpid()}\n")
+    while (holds / "again").exists() if note else not (holds / name).exists():
+        time.sleep(.05)
+    if not note and (holds / name).read_text() == "die":
+        sys.exit(2)
+    return ""
+
+
 request = prompt.split("Current operator request:\n")[-1]
 if "PROBE_HARNESS" in request:
     sys.dont_write_bytecode = True
@@ -387,12 +418,24 @@ if f"LIMIT_{limit_seat}_CODEX_START" in prompt and not carried:
     print(json.dumps({"id":frame["id"],"error":{"code":-32603,"message":"You've hit your usage limit.",
                       "data":{"codexErrorInfo":"usageLimitExceeded"}}}),flush=True)
     sys.exit(1)
-if not isolated and "Choose a report layout" in request and "features.default_mode_request_user_input=true" in sys.argv:
+if not isolated and ("Choose a report layout" in request or "Ask it again if it still matters" in prompt) and "features.default_mode_request_user_input=true" in sys.argv:
     ask(request, frame)
 else:
     reply(frame, turn={"id":turn})
 if "HOLD:" in prompt:
     hold_turn(prompt, Path(os.environ["CODEX_HOME"]))
+def say_halfway():
+    emit("item/started",item={"type":"agentMessage","id":"halfway"})
+    emit("item/completed",item={"type":"agentMessage","id":"halfway","phase":"commentary","text":"I’m halfway there."})
+_home = Path(os.environ.get("CODEX_HOME", "/nonexistent"))
+request += cut_turn(prompt, _home, resumed, say_halfway, not readonly)
+if (_home / "holds/limited").exists() and (
+        "LIMIT_ONCE" in request or "Look at what is already done" in prompt):
+    # At the limit while the test says so, after some work.
+    say_halfway()
+    if not readonly:
+        Path("partial.txt").write_text("before the limit\n")
+    usage_limit(0 if "LIMIT_RESET_UNKNOWN" in prompt or (_home / "holds/unknown").exists() else 3600)
 perm_note = ""
 if "PERM_APPROVAL" in request and not readonly:
     # An approval request that reached the host (codex-cli 0.178.0 schema):

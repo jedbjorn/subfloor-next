@@ -98,7 +98,7 @@ def exercise(h, project):
     assert sql(f"SELECT count(*) FROM run_questions WHERE run_id='{row['id']}'") == "0"
     sql(f"""UPDATE runs SET delivery=jsonb_set(jsonb_set(delivery,'{{paused,reset_at}}',
             to_jsonb(extract(epoch FROM now())::bigint-1)),'{{limits,0,reset_at}}',
-            to_jsonb(extract(epoch FROM now())::bigint-1)) WHERE id='{row['id']}'""")
+            to_jsonb(extract(epoch FROM now())::bigint-1)),resume_at=now() WHERE id='{row['id']}'""")
     resumed = woken(row)
     d = resumed["delivery"]
     assert len(d["rounds"]) == 1 and d["rounds"][0]["developer"]["provider"] == "claude"
@@ -108,14 +108,15 @@ def exercise(h, project):
     print("✓ With no fallback the step pauses as needs-you, outlasts a restart and resumes by itself after the reset",
           flush=True)
 
-    # 3. A limit at the start of a turn with no reset time: waiting is not
-    # offered, and the operator's pick from the live list resumes it at once.
+    # 3. A limit at the start of a turn with no reset time: it tries again by
+    # itself, and the operator's pick from the live list resumes it at once.
     row = paused(launch("Fix addition. LIMIT_DEV_CLAUDE_START LIMIT_RESET_UNKNOWN"), "DEV", "claude")
-    assert row["question"] == ("DEV paused: Claude Code hit its usage limit and did not say when it resets. "
-                               "Continue with another model, or with the same one later."), row["question"]
+    assert row["question"].startswith("DEV paused: Claude Code hit its usage limit and did not say when it resets. "
+                                      "It tries again by itself at "), row["question"]
+    assert row["question"].endswith(" UTC, or continue with another model."), row["question"]
+    assert 600 < row["resume_ms"] / 1000 - time.time() <= 900, row["resume_ms"]
     assert "reset_at" not in row["delivery"]["paused"]
-    error = answer(row, {"choice": "wait"}, status=400)["error"]
-    assert error == "The reset time is unknown. Continue with a model when you are ready.", error
+    answer(row, {"choice": "wait"})
     error = answer(row, {"choice": "continue", "pick": {"provider": "codex", "model": "not-listed"}}, status=400)
     assert error["error"] == "That model is not in the current list. Refresh the list and pick again.", error
     answer(row, {"choice": "continue", "pick": {"provider": "opencode", "model": "x"}}, status=400)
@@ -128,7 +129,19 @@ def exercise(h, project):
     assert r["developer"] == {"provider": "codex", "model": codex_model, "effort": "high"}, r
     assert r["dev_route_reason"] == "switched by you" and "continued on codex" in switched["diff"]
     reset_windows()
-    print("✓ An unknown reset cannot be waited on; a model picked from the list resumes the step at once", flush=True)
+    print("✓ With an unknown reset the step tries again by itself; a model picked from the list resumes it at once", flush=True)
+
+    # Trying again: still at the limit it waits longer, then it gets through.
+    # Questions asked in the sprint's own chat meanwhile do not end the wait.
+    row = paused(launch("Fix addition. LIMIT_DEV_CLAUDE_START LIMIT_RESET_UNKNOWN"), "DEV", "claude")
+    said = wait(request(runs, {"kind": "ask", "prompt": "How is it going?", "selection": claude,
+                               "conversation_id": row["conversation_id"]}), "complete", timeout=60)
+    assert said["conversation_id"] == row["conversation_id"] and current(row)["status"] == "blocked"
+    sql(f"UPDATE runs SET resume_at=now() WHERE id='{row['id']}'")
+    woken(row)
+    assert len(request("state?conversation=" + row["conversation_id"])["runs"]) == 2
+    reset_windows()
+    print("✓ A question in the sprint's own chat does not cancel its recovery", flush=True)
 
     # 4. REV meets a limit mid-review: the round it was reviewing stays the
     # same round when another model takes it.
@@ -198,15 +211,12 @@ def exercise(h, project):
     def reset_now(row):
         sql(f"""UPDATE runs SET delivery=jsonb_set(jsonb_set(delivery,'{{paused,reset_at}}',
                 to_jsonb(extract(epoch FROM now())::bigint-1)),'{{limits,0,reset_at}}',
-                to_jsonb(extract(epoch FROM now())::bigint-1)) WHERE id='{row['id']}'""")
+                to_jsonb(extract(epoch FROM now())::bigint-1)),resume_at=now() WHERE id='{row['id']}'""")
 
     first = paused(launch("Fix addition. LIMIT_REV_CODEX_MID"), "REV", "codex")
     n = number(first)
-    said = plan(f"ROUTE_DIRECTIVE sprint={n} role=REV provider=claude model=sonnet effort=medium")
-    assert said["answer"] == (f"REV of Sprint #{n} runs on Claude Code · sonnet · medium from its next step. "
-                              "Your own picks still come first."), said["answer"]
+    # A pick for the seat that waits continues it, without a separate answer.
     route(first, {"role": "REV", "provider": "claude", "model": "haiku", "effort": "low"})
-    reset_now(first)
     by_you = woken(first)["delivery"]["rounds"]
     assert len(by_you) == 1 and by_you[0]["reviewer"]["model"] == "haiku", by_you
     assert by_you[0]["route_reason"] == "switched by you"
@@ -230,12 +240,20 @@ def exercise(h, project):
     for text, expected in refused.items():
         assert plan(text)["answer"] == expected, text
     assert sql(f"SELECT count(*) FROM route_overrides WHERE run_id='{second['id']}'") == "0"
-    plan(f"ROUTE_DIRECTIVE sprint={m} role=REV provider=claude model=sonnet effort=medium")
-    reset_now(second)
+    # Another seat's model changes later; the paused seat's goes on at once.
+    plan(f"ROUTE_DIRECTIVE sprint={m} role=DEV provider=claude model=sonnet effort=medium")
+    time.sleep(6)
+    assert current(second)["status"] == "blocked"
+    (Path(h.env["CLAUDE_CONFIG_DIR"]) / "posture.log").touch()
+    said = plan(f"ROUTE_DIRECTIVE sprint={m} role=REV provider=claude model=sonnet effort=medium")
+    assert said["answer"] == (f"REV of Sprint #{m} runs on Claude Code · sonnet · medium and goes on now. "
+                              "Your own picks still come first."), said["answer"]
+    told = (Path(h.env["CLAUDE_CONFIG_DIR"]) / "posture.log").read_text()
+    assert "waits on a usage limit" in told and r'\"paused_at_limit\":{\"provider\":\"codex\",\"seat\":\"REV\"' in told, told[-3000:]
     by_planner = woken(second)["delivery"]["rounds"]
     assert len(by_planner) == 1 and by_planner[0]["reviewer"]["provider"] == "claude", by_planner
     assert by_planner[0]["reviewer"]["model"] == "sonnet" and by_planner[0]["route_reason"] == "switched by planner"
-    planner_run = sql(f"SELECT set_by_run FROM route_overrides WHERE run_id='{second['id']}'")
+    planner_run = sql(f"SELECT set_by_run FROM route_overrides WHERE run_id='{second['id']}' AND role='REV'")
     assert sql(f"SELECT c.role FROM runs r JOIN conversations c ON c.id=r.conversation_id "
                f"WHERE r.id='{planner_run}'") == "PLN"
     # The preset, with no pick: REV stayed on Codex in the sprints above.
@@ -255,26 +273,29 @@ def exercise(h, project):
     h.await_input(busy, lambda item: item["status"] == "running" and item["delivery"]["stage"] == "development")
     k = number(busy)
     said = plan(f"ROUTE_DIRECTIVE sprint={k} role=REV provider=claude model=sonnet effort=medium")
-    assert said["answer"].startswith(f"REV of Sprint #{k} runs on Claude Code · sonnet · medium"), said["answer"]
+    assert said["answer"] == (f"REV of Sprint #{k} runs on Claude Code · sonnet · medium from its next step. "
+                              "Your own picks still come first."), said["answer"]
+    route(busy, {"role": "REV", "provider": "claude", "model": "haiku", "effort": "low"})
     row = current(busy)
     assert row["status"] == "running" and row["delivery"]["stage"] == "development", row["delivery"]["stage"]
     beside = wait(busy, "verified", timeout=120)["delivery"]["rounds"][0]
-    assert beside["reviewer"]["provider"] == "claude" and beside["route_reason"] == "switched by planner", beside
+    assert beside["reviewer"]["model"] == "haiku" and beside["route_reason"] == "switched by you", beside
     reset_windows()
     print("✓ PLN's turn ran while the sprint's DEV step ran and set its REV from the next step", flush=True)
 
-    # 7. An Ask or unreviewed Build says so in one line and keeps its work.
+    # 7. An Ask or unreviewed Build pauses in one line and keeps its work
+    # (tests/resume.py takes it from there).
     for kind in ("ask", "build"):
         turn = wait(request(runs, {"kind": kind, "prompt": "LIMIT_TURN Fix addition.", "selection": claude}),
                     "blocked", timeout=60)
         line = turn["progress"]
-        assert line.startswith("Claude Code hit a usage limit until ") and line.endswith(
-            " UTC. This turn stopped there and keeps what it did. Send it again after the reset, or pick another model."), line
+        assert line.startswith("Paused: Claude Code usage limit until ") and line.endswith(
+            " UTC. It goes on by itself then, or now on another model."), line
         assert turn["limited"]["provider"] == "claude" and turn["limited"]["reset_at"] > time.time()
         assert not turn.get("question") and not turn["delivery"]
         if kind == "build":
             # The edit stays in the conversation's checkout for the next turn.
             assert (Path(turn["worktree"]) / "partial.txt").read_text() == "before the limit\n"
     reset_windows()
-    print("✓ An Ask or unreviewed Build at a usage limit reports it in one line with the reset and keeps its work",
+    print("✓ An Ask or unreviewed Build at a usage limit pauses in one line with the reset and keeps its work",
           flush=True)

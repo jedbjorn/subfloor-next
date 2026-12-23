@@ -581,7 +581,7 @@ impl Answer {
 
 pub(super) async fn prompt(
     cli: &mut Interactive,
-    sid: &str,
+    (sid, handle): (&str, uuid::Uuid),
     model: &str,
     host: &str,
     job: &Job,
@@ -679,6 +679,15 @@ pub(super) async fn prompt(
                 approvals.withdraw(job).await?;
                 spend(&mut usage, &r["usage"]);
                 break r;
+            }
+            if let Some(inbox) = inbox
+                && frame["method"] == "session/update"
+                && matches!(
+                    frame["params"]["update"]["sessionUpdate"].as_str(),
+                    Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call")
+                )
+            {
+                inbox.began(Some(handle)).await?;
             }
             daemon.screen(&frame)?;
             forms.update(job, &frame, sid).await?;

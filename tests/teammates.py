@@ -152,8 +152,12 @@ def exercise(h, project, fresh):
     seeded.append(seed("build", "blocked", {"stage": "escalated"}))
     seeded.append(seed("build", "blocked", None, extra="Which one? " + PROMPT))
     seeded.append(seed("build", "blocked", None))  # over, and waiting for nobody
+    # A plain Build at a usage limit goes on by itself.
+    held = seed("build", "blocked", None)
+    sql(f"UPDATE runs SET resume_at=now()+interval '1 hour' WHERE id='{held}'")
+    seeded.append(held)
     want = sorted([(h.USER, "build", "building", signin["number"]), (h.USER, "mini-sprint", "waiting", None),
-                   (h.USER, "build", "waiting", None)]
+                   (h.USER, "build", "waiting", None), (h.USER, "build", "paused", None)]
                   + [(h.USER, "sprint", stage, invoices["number"]) for stage in stages.values()], key=str)
     assert show(work()) == want, work()
     if "--teammates-ui" not in sys.argv:

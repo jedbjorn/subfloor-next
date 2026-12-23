@@ -1,11 +1,12 @@
 //! One turn of a run, from admission (src/scheduler.rs) to its recorded end.
 //! Several run at once. Queue and cancellation state survive dropped clients.
-//! Never replay a possibly non-idempotent interrupted chat turn on restart.
-//! A step of reviewed work (src/conductor) is resumable and is resumed.
+//! A turn cut off by a restart, a sleep or a usage limit goes on from where
+//! it was (src/resume.rs) and is never replayed; a step of reviewed work
+//! does the same (src/conductor).
 use crate::{
     App,
     environments::{advice, operations},
-    outputs,
+    outputs, resume,
     runner::{self, Activity, Job},
     teammates,
 };
@@ -87,6 +88,8 @@ struct Assignment {
     lead_policy: Option<sqlx::types::Json<crate::models::Policy>>,
     delivery: Option<sqlx::types::Json<crate::delivery::Plan>>,
     post_plan: Option<serde_json::Value>,
+    /// Its lead was settled at a usage limit.
+    settled: bool,
     /// Resolved at launch (commands.rs), not read from the run row.
     #[sqlx(skip)]
     commands: crate::commands::Mode,
@@ -131,41 +134,12 @@ pub async fn recover(app: &App) -> Result<()> {
     runner::recover(&app.cfg.state)?;
     crate::compaction::recover(app).await?;
     crate::conductor::recover::recover(app).await?;
-    // Conducted work was put back in the queue above; every other turn
-    // that was running ends here.
-    sqlx::query("UPDATE runs SET status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'blocked' END,
-        interrupted=true,progress=CASE WHEN setup_taken
-            OR EXISTS(SELECT FROM ops_requests WHERE run_id=runs.id) THEN
-            'The host stopped during setup. Check the last result and current environment before continuing.'
-            WHEN setup_grant IS NOT NULL THEN 'The host stopped during this turn. Check the current setup before retrying.'
-            ELSE 'The host stopped during this turn. Inspect the worktree before retrying.' END,finished_at=now()
-        WHERE status='running' AND NOT conducted AND parent_run IS NULL").execute(&app.db).await?;
+    // Conducted work was put back in the queue above; every other turn that
+    // was running goes back here.
+    resume::recover(app).await?;
     crate::acceptance::recover(app).await?;
     outputs::expire(app).await?;
     Ok(())
-}
-
-/// Report a usage limit that ended an Ask or an unreviewed Build. Reviewed
-/// work handles its own limits; anything else comes back unchanged.
-async fn limited(app: &App, id: Uuid, error: anyhow::Error) -> Result<Option<anyhow::Error>> {
-    let Some(limit) = error.downcast_ref::<runner::limits::Limited>().cloned() else {
-        return Ok(Some(error));
-    };
-    let line = format!(
-        "{limit} This turn stopped there and keeps what it did. Send it again after the reset, or pick another model."
-    );
-    let done = sqlx::query(
-        "UPDATE runs SET finished_at=now(),limited=$2,
-            status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'blocked' END,
-            progress=CASE WHEN cancel_requested THEN 'Cancelled' ELSE $3 END
-         WHERE id=$1 AND status='running' AND delivery IS NULL",
-    )
-    .bind(id)
-    .bind(serde_json::json!({"provider":limit.provider,"reset_at":limit.reset_at}))
-    .bind(line)
-    .execute(&app.db)
-    .await?;
-    Ok((done.rows_affected() == 0).then_some(error))
 }
 
 /// Execute one admitted run and record how it ended. The scheduler spawns
@@ -178,6 +152,7 @@ pub(crate) async fn turn(
     mut shutdown: watch::Receiver<bool>,
 ) {
     app.changed();
+    let awake = resume::Awake::now();
     let task = started(app, id, None, shutdown.clone());
     // No clock bounds reviewed work as a whole. Each step has its
     // own guard; repair, review, budget and cancellation end it.
@@ -190,15 +165,18 @@ pub(crate) async fn turn(
     } else {
         task.await
     };
-    // A single turn that met a usage limit says so in one line with the
-    // reset. It does not resume; the work stays put.
+    // A single turn that went down with the server keeps its row and goes on
+    // after the next start. One that met a usage limit goes on on another
+    // model or later, and one whose computer slept goes on at once.
     let outcome = match outcome {
-        Err(e) if e.downcast_ref::<runner::limits::Limited>().is_some() => {
-            match limited(app, id, e).await {
-                Ok(None) => Ok(()),
-                Ok(Some(e)) | Err(e) => Err(e),
+        Err(error) if !reviewed => match goes_on(app, id, &error, awake).await {
+            Ok(true) => {
+                app.changed();
+                return;
             }
-        }
+            Ok(false) => Err(error),
+            Err(e) => Err(e),
+        },
         other => other,
     };
     let msg = match outcome {
@@ -228,6 +206,25 @@ pub(crate) async fn turn(
         crate::maintenance::notify::finished(app, id, None);
     }
     app.changed();
+}
+
+/// Whether a single turn that stopped with this error goes on later. A
+/// cancelled one never does.
+async fn goes_on(app: &App, id: Uuid, error: &anyhow::Error, awake: resume::Awake) -> Result<bool> {
+    if resume::stopping() {
+        return Ok(!was_cancelled(app, id).await?);
+    }
+    if let Some(limit) = error.downcast_ref::<runner::limits::Limited>() {
+        return resume::limited(app, id, limit).await;
+    }
+    Ok(awake.slept() && resume::after_sleep(app, id).await?)
+}
+
+async fn was_cancelled(app: &App, id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT cancel_requested FROM runs WHERE id=$1")
+        .bind(id)
+        .fetch_one(&app.db)
+        .await
 }
 
 /// End a run with an error. Even if the provider fails after a command waited
@@ -364,6 +361,15 @@ const MEMBER: &str = "This person is a member, not an admin, so you cannot chang
 const NO_SETUP: &str =
     "No setup operation can run in this turn. Answer, and say what you would run.";
 
+/// What a turn is given besides its assignment.
+struct Given<'a> {
+    path: &'a str,
+    plan: Option<&'a crate::delivery::Plan>,
+    setup: Option<&'a Result<operations::Context, String>>,
+    project: &'a str,
+    docs: Option<&'a crate::doc_context::Guide>,
+}
+
 struct Context {
     prompt: String,
     session: Option<Uuid>,
@@ -374,12 +380,16 @@ struct Context {
 async fn context(
     app: &App,
     a: &Assignment,
-    path: &str,
-    plan: Option<&crate::delivery::Plan>,
-    setup: Option<&Result<operations::Context, String>>,
-    project: &str,
-    docs: Option<&crate::doc_context::Guide>,
+    given: &Given<'_>,
+    mut cut: Option<&mut resume::Resume>,
 ) -> Result<Context> {
+    let Given {
+        path,
+        plan,
+        setup,
+        project,
+        docs,
+    } = *given;
     let decisions = if let Some(plan) = plan {
         let ids = plan.decision_ids.as_deref().ok_or_else(||anyhow::anyhow!(
             "This queued assignment has no saved decisions. Check the current plan and launch again."
@@ -595,16 +605,32 @@ async fn context(
     if let Some(grant) = advice_grant {
         scope += &format!("\n{grant}");
     }
-    let history = crate::history::prepare(
-        app,
-        a.id,
-        a.conversation_id,
-        &a.provider,
-        a.model.as_deref(),
-        &scope,
-        &skills,
-    )
-    .await?;
+    let access = resume::access(&[
+        &a.owner_login,
+        path,
+        &grants,
+        &a.grant_id.map(|id| id.to_string()).unwrap_or_default(),
+        a.machines.as_ref().map_or("", |m| m.marker()),
+    ]);
+    // A turn that was cut off goes on in its own native session, or starts a
+    // new one from the transcript. The chat's earlier session is not it.
+    let history = if let Some(cut) = cut.as_deref_mut() {
+        cut.check(&access);
+        cut.history(app, a.id, a.conversation_id).await?
+    } else {
+        crate::history::prepare(
+            app,
+            a.id,
+            a.conversation_id,
+            &a.provider,
+            a.model.as_deref(),
+            &scope,
+            &skills,
+        )
+        .await?
+    };
+    let native = cut.is_some() && history.session.is_some();
+    let docs = docs.filter(|_| !native);
     if a.proposing() && a.messaging(plan.is_some()) {
         dynamic += &crate::launch::now(app, a.id, history.session).await?;
     }
@@ -661,7 +687,14 @@ async fn context(
         } else {
             "Current operator request:"
         };
-        instructions += &format!("\n{label}\n{}", a.prompt);
+        if let Some(cut) = &cut {
+            instructions.push('\n');
+            instructions.push_str(&cut.note());
+        }
+        // Its own session still has the request.
+        if !native {
+            instructions += &format!("\n{label}\n{}", a.prompt);
+        }
         (instructions, seen)
     };
     // Reviewed work can move DEV to another model mid-sprint. That model
@@ -702,9 +735,11 @@ async fn context(
     }
     // The optional second fingerprint also scopes transcript replay when
     // an ADM Ask changes provider, model or procedures (history.sql).
+    // A resumed session keeps the record of what it started with.
     sqlx::query(
-        "UPDATE runs SET session_decisions=$2,context_stats=$3,
-        session_scope=concat_ws('/',md5($4),md5($6::uuid::text)),skills=$5 WHERE id=$1",
+        "UPDATE runs SET session_decisions=$2,context_stats=CASE WHEN $9 THEN context_stats ELSE $3 END,
+        session_scope=CASE WHEN $9 THEN session_scope ELSE concat_ws('/',md5($4),md5($6::uuid::text)) END,
+        skills=CASE WHEN $9 THEN skills ELSE $5 END,live_access=$7,live_session=$8 WHERE id=$1",
     )
     .bind(a.id)
     .bind(&seen)
@@ -712,6 +747,9 @@ async fn context(
     .bind(scope)
     .bind(skills)
     .bind(advice_grant)
+    .bind(access)
+    .bind(history.session.filter(|_| native))
+    .bind(native)
     .execute(&app.db)
     .await?;
     Ok(Context {
@@ -755,6 +793,7 @@ async fn execute(
         EXISTS(SELECT FROM members m WHERE m.login=c.owner_login AND m.project_id=p.id AND m.role='admin') AS admin,
         r.mixed_helpers->'choices' AS helpers,
         r.forecast#>'{remaining,development1}' AS post_plan,
+        coalesce(r.resume IN ('limit','switch'),false) AS settled,
         (SELECT m.grant_id FROM members m WHERE m.login=c.owner_login AND m.project_id=p.id
             AND (r.setup_grant IS NULL OR (m.role='admin' AND m.grant_id=r.setup_grant))) AS grant_id,
         (p.verify=r.verify AND p.dev=r.dev AND p.machine_id IS NOT DISTINCT FROM r.machine_id AND p.environment_revision=r.environment_revision) AS settings_current
@@ -768,6 +807,11 @@ async fn execute(
     let Some(grant_id) = a.grant_id else {
         bail!("Project access removed")
     };
+    let mut cut = if step.is_none() {
+        resume::load(app, id).await?
+    } else {
+        None
+    };
     let split = if a.stream_split {
         Some(crate::planning::splits::start(app, a.project_id, &a.owner_login, id).await?)
     } else {
@@ -776,6 +820,7 @@ async fn execute(
     // Reviewed work checks its settings when it starts or resumes, as it
     // did before its steps were separate turns.
     if a.kind != "ask"
+        && cut.is_none()
         && step.is_none_or(|s| s.opening)
         && (!a.settings_current || !runner::dev::current(&a.packs, &a.pack_versions))
     {
@@ -909,7 +954,11 @@ async fn execute(
     // YOLO work (the envelope's `yolo` flag; `id` is the envelope here) runs
     // every harness step with Full access whatever the project says.
     let force_full = crate::delivery::yolo::active(&app.db, id).await?;
-    let access = crate::commands::effective(&app.db, Some(a.project_id), force_full).await?;
+    let mut access = crate::commands::effective(&app.db, Some(a.project_id), force_full).await?;
+    if let Some(before) = cut.as_ref().and_then(resume::Resume::commands) {
+        // Going on never widens what the turn started with.
+        access = before.narrower(access);
+    }
     crate::commands::record(&app.db, id, access).await?;
     job.commands = access.mode;
     a.commands = access.mode;
@@ -1032,7 +1081,11 @@ async fn execute(
         (Some(sprint), Some(next)) => sprint.first_dev(next),
         _ => true,
     };
-    if let Some(policy) = a.lead_policy.clone().filter(|_| !resuming && first_dev) {
+    if let Some(policy) = a
+        .lead_policy
+        .clone()
+        .filter(|_| !resuming && first_dev && cut.is_none() && !a.settled)
+    {
         ensure!(
             delivery.as_ref().is_none_or(|d| d.readings_saved),
             "Usage readings could not be saved. Check usage before automatic routing."
@@ -1066,7 +1119,13 @@ async fn execute(
         )
     }
     // Take the authorized inventory after model routing and login checks.
-    let setup = if a.setup {
+    let receipt = cut.as_ref().and_then(|c| c.receipt.clone());
+    let setup = if let (true, Some(done)) = (a.setup, &receipt) {
+        // One operation per turn, also across a restart.
+        Some(Err(format!(
+            "This turn's setup operation already ran. The person sees the host's receipt above your answer:\n{done}"
+        )))
+    } else if a.setup {
         // Changed settings stop an operation, never the person's question.
         Some(
             operations::snapshot(app, id, false)
@@ -1078,6 +1137,14 @@ async fn execute(
     };
     // This one-shot Ask has its own instructions and bounded input. Skip
     // unrelated project decisions, skills, history and live steering.
+    let project_text = guidance.text(&a.provider);
+    let given = Given {
+        path: &path,
+        plan: delivery.as_ref().map(|d| &d.plan),
+        setup: setup.as_ref(),
+        project: &project_text,
+        docs: docs.as_ref(),
+    };
     let ctx = if resuming {
         Context {
             prompt: String::new(),
@@ -1099,16 +1166,7 @@ async fn execute(
             handoff: None,
         }
     } else {
-        context(
-            app,
-            &a,
-            &path,
-            delivery.as_ref().map(|d| &d.plan),
-            setup.as_ref(),
-            &guidance.text(&a.provider),
-            docs.as_ref(),
-        )
-        .await?
+        context(app, &a, &given, cut.as_mut()).await?
     };
     job.prompt = ctx.prompt;
     job.session = ctx.session;
@@ -1155,6 +1213,7 @@ async fn execute(
         // has none (`force_full` is the YOLO flag).
         questions: (a.interactive() && !force_full)
             .then(|| crate::questions::Grant::new(grant_id, a.conversation_id, a.role.clone())),
+        spoke: Default::default(),
     });
     // Matches the guidance context() added for this assignment.
     job.lead_research = (split.is_none()
@@ -1198,28 +1257,48 @@ async fn execute(
         }
         return sprint.run_step(job, next, context, &mut stop).await;
     }
-    let mut result = if let Some(grant) = a.advice_grant() {
-        dispatch_inner(
-            app,
-            id,
-            &a.owner_login,
-            &job,
-            runner::Phase::Direct,
-            &mut stop,
-            Dispatch::Advice(grant),
-        )
-        .await?
-    } else {
-        dispatch(
-            app,
-            id,
-            &a.owner_login,
-            &job,
-            runner::Phase::Direct,
-            &mut stop,
-        )
-        .await?
+    let mode = |a: &Assignment| {
+        a.advice_grant()
+            .map_or(Dispatch::Ordinary, Dispatch::Advice)
     };
+    let direct = runner::Phase::Direct;
+    let mut result =
+        dispatch_inner(app, id, &a.owner_login, &job, direct, &mut stop, mode(&a)).await;
+    // The harness could not go on in the turn's session: start a new one
+    // from the transcript, once.
+    if let Err(error) = &result
+        && let Some(cut) = cut.as_mut().filter(|c| c.session.is_some())
+        && job.inbox.as_ref().is_some_and(|i| !i.said())
+        && !error.is::<runner::limits::Limited>()
+        && !*stop.borrow()
+        && !was_cancelled(app, id).await?
+    {
+        cut.session = None;
+        let given = Given {
+            path: &path,
+            plan: None,
+            setup: setup.as_ref(),
+            project: &project_text,
+            docs: docs.as_ref(),
+        };
+        let ctx = context(app, &a, &given, Some(cut)).await?;
+        job.prompt = ctx.prompt;
+        if let Some(offer) = &routes {
+            job.prompt += &offer.guidance;
+        }
+        job.session = None;
+        result = dispatch_inner(
+            app,
+            id,
+            &a.owner_login,
+            &job,
+            runner::Phase::Direct,
+            &mut stop,
+            mode(&a),
+        )
+        .await;
+    }
+    let mut result = result?;
     if let Err(e) = crate::models::record(app, id, &result.telemetry, "lead", None).await {
         eprintln!("Failed to record usage for {id}: {e}");
     }
@@ -1238,6 +1317,10 @@ async fn execute(
         if snapshot.proposes(&result.answer) {
             operation = true;
             let receipt = operations::apply(app, snapshot, &result.answer, stop.clone()).await?;
+            ensure!(
+                !(receipt.blocked && resume::stopping()),
+                "The server stopped during a setup operation."
+            );
             receipts = Some(receipt.receipts as i32);
             result.answer = receipt.answer;
             result.blocked = receipt.blocked;
@@ -1267,6 +1350,10 @@ async fn execute(
         if result.question.is_none() {
             result.question = crate::checkin::question(&result.answer);
         }
+    }
+    if let Some(done) = &receipt {
+        receipts = Some(operations::units(done) as i32);
+        result.answer = format!("{done}\n\n{}", result.answer);
     }
     let (status, mut progress) = if result.question.is_some() {
         ("blocked", crate::checkin::WAITING.to_owned())

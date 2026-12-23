@@ -36,7 +36,7 @@ pub(crate) async fn snapshot(app: &App, run: Uuid, grant: Uuid) -> Result<String
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
          WHERE r.id=$1 AND c.role='ADM' AND r.kind='ask'
            AND m.grant_id=$2 AND r.status='running' AND NOT r.cancel_requested AND NOT r.interrupted
-           AND NOT r.setup_taken AND r.job_parent IS NULL AND NOT r.wake_on_jobs",
+           AND (NOT r.setup_taken OR r.resume IS NOT NULL) AND r.job_parent IS NULL AND NOT r.wake_on_jobs",
     )
     .bind(run)
     .bind(grant)

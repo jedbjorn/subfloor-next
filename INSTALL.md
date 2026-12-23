@@ -16,6 +16,7 @@ It installs missing packages (Tailscale included), builds, starts the server and
 | `--port N` | HTTPS port for Serve (default 443, else the first free one from 39443) |
 | `--no-tailscale-operator` | Don't make this user Tailscale's operator (pairing then needs sudo) |
 | `--no-tailnet` | Skip pairing: the server is reachable on this machine only |
+| `--no-autostart` | Don't start Subfloor with this computer (on an install that does, this turns it off) |
 | `--host-only` / `--desktop` | Browser host only, or also the tray app (the default when you have a desktop session on this machine, also over SSH) |
 | `--dry-run` | Print the plan; change nothing |
 
@@ -28,6 +29,8 @@ Exit codes: 0 done, 1 other issue, 2 bad flag, 3 needs a choice (flag named), 4 
 A human does two things: types the sudo password once, and in the Tailscale admin console tags the machines and merges the policy block ([docs/tailscale.md](docs/tailscale.md#1-set-up-access-in-tailscale)). The four tags are `tag:sf-server`, `tag:sf-operator`, `tag:sf-test` for every machine Subfloor works on, and `tag:sf-prod`, which Subfloor never uses.
 
 **Update:** `./scripts/subfloor update`, or **Update** in **Global settings → Server** (the owner only, no project needed; the app checks daily and says when a newer version exists). A clone fast-forwards its branch from the upstream it tracks and rebuilds; a release install downloads the newest release for this platform, pre-releases included, and checks its checksums. The old server stops before the new one starts, the database is backed up first, ports and pairing stay, and a new version that does not start is undone. One install per computer: the install is replaced in place and the previous build and database are kept in `$SF_STATE/update` until the next update. Flags: `--check` (report only), `--dry-run`, `--yes`, `--when-idle` (wait for running work), `--to VERSION` (release installs). Exit codes as above, plus 6 (did not build; the previous version keeps running) and 7 (did not start; undone).
+
+**After a restart or a power cut:** Subfloor starts with the computer, before anyone signs in, through a systemd user service, and the work it went down with goes on by itself ([docs/start.md](docs/start.md)). An install from before 0.4.0-alpha.6 gets this when you run setup again.
 
 **Change ports:** `./scripts/subfloor cli tailnet --port N` moves the HTTPS port and keeps the pairing; `./scripts/subfloor port N` moves the local port; open the local app again with a new link from `./scripts/subfloor link`. A port already in use is refused.
 

@@ -3,11 +3,14 @@
 //! operator's active sprints. Only a whole reply for the current turn
 //! counts, as for DevOps operations; the host checks the sprint and the
 //! model before anything changes. The operator's own picks still come first.
-use super::limits::listed;
+use super::{
+    Plan,
+    limits::{go_on, listed, waiting_seat},
+};
 use crate::{
     App,
     models::{self, Lead},
-    runner::limits::provider_name,
+    runner::limits::{clock, provider_name},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -89,7 +92,12 @@ pub(crate) async fn offer(
                 .flatten()
                 .map(|u| u["id"].clone())
                 .collect();
-            json!({"sprint":number,"title":title,"stage":plan["stage"],
+            let paused = (plan["stage"] == "limited").then(|| {
+                let p = &plan["paused"];
+                json!({"seat":p["seat"],"unit":p["unit"],"provider":p["provider"],
+                    "until":p["reset_at"].as_i64().map(clock)})
+            });
+            json!({"sprint":number,"title":title,"stage":plan["stage"],"paused_at_limit":paused,
                 "preset":{"PLN":lead(&plan["planner"]),"DEV":lead(&plan["rounds"][0]["developer"]),
                     "REV":lead(&plan["reviewer"])},
                 "picks":picks,"units":units})
@@ -127,10 +135,15 @@ pub(crate) async fn offer(
             ),
         );
     }
+    let paused = if sprints.iter().any(|s| s.2["stage"] == "limited") {
+        " A sprint with paused_at_limit waits on a usage limit and goes on by itself after it. Say so and offer to move that seat to another listed model: then it goes on at once."
+    } else {
+        ""
+    };
     let example = json!({"version":1,"turn":turn,"route":{"sprint":active[0]["sprint"],"role":"DEV",
         "unit":null,"provider":"codex","model":"<a listed model>","effort":null}});
     let guidance = format!(
-        "\nSprint seats. You manage these active sprints. Only when the operator's current message asks you to change which model runs a seat (PLN, DEV or REV, or one DEV unit), reply with exactly this one JSON object and nothing else:\n{example}\nIt applies from that seat's next step for the rest of the sprint. The operator's own picks come first. Use only a model and effort from the lists; an OpenCode model takes only a DEV seat, with effort null. Otherwise answer normally and never emit this object.\nActive sprints: {}\nListed models: {}\n",
+        "\nSprint seats. You manage these active sprints. Only when the operator's current message asks you to change which model runs a seat (PLN, DEV or REV, or one DEV unit), reply with exactly this one JSON object and nothing else:\n{example}\nIt applies from that seat's next step for the rest of the sprint. The operator's own picks come first. Use only a model and effort from the lists; an OpenCode model takes only a DEV seat, with effort null. Otherwise answer normally and never emit this object.{paused}\nActive sprints: {}\nListed models: {}\n",
         json!(active),
         Value::Object(lists)
     );
@@ -233,6 +246,16 @@ impl Offer {
         .execute(&mut *tx)
         .await
         .map_err(|_| UNAVAILABLE.to_owned())?;
+        // The seat a usage limit paused goes on with it now.
+        let mut goes_on = false;
+        if let Ok(mut plan) = serde_json::from_value::<Plan>(plan)
+            && waiting_seat(&plan, &route.role, route.unit)
+        {
+            go_on(&mut tx, id, &mut plan, &lead)
+                .await
+                .map_err(|_| UNAVAILABLE.to_owned())?;
+            goes_on = true;
+        }
         tx.commit().await.map_err(|_| UNAVAILABLE.to_owned())?;
         app.changed();
         let seat = match route.unit {
@@ -240,11 +263,16 @@ impl Offer {
             None => route.role,
         };
         Ok(format!(
-            "{seat} of Sprint #{} runs on {} · {}{} from its next step. Your own picks still come first.",
+            "{seat} of Sprint #{} runs on {} · {}{} {} Your own picks still come first.",
             route.sprint,
             provider_name(&lead.provider),
             lead.model.as_deref().unwrap_or_default(),
-            lead.effort.map(|e| format!(" · {e}")).unwrap_or_default()
+            lead.effort.map(|e| format!(" · {e}")).unwrap_or_default(),
+            if goes_on {
+                "and goes on now."
+            } else {
+                "from its next step."
+            }
         ))
     }
 }
