@@ -151,7 +151,7 @@ pub(crate) fn reply_result(id: Value, reply: &super::tool::Reply) -> Value {
             reply
                 .images
                 .iter()
-                .map(|data| json!({"type":"image","data":data,"mimeType":"image/png"})),
+                .map(|data| json!({"type":"image","data":data,"mimeType":crate::relay::picture(data).unwrap_or("image/png")})),
         );
     }
     value

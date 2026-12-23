@@ -74,6 +74,7 @@ impl Fixture {
             lead_research: None,
             records: None,
             machines: None,
+            browser: None,
             commands: Default::default(),
             scope: Vec::new(),
             model: Some("sample".into()),

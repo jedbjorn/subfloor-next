@@ -321,6 +321,7 @@ fn job(root: &Path) -> Job {
         lead_research: None,
         records: None,
         machines: None,
+        browser: None,
         commands: Default::default(),
         scope: Vec::new(),
         provider: String::new(),

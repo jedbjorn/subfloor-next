@@ -536,7 +536,8 @@ def lead_call(tool, arguments, rid=None, wait=True):
     result = answer["result"]
     text = result["content"][0]["text"]
     for picture in result["content"][1:]:
-        assert picture["type"] == "image" and picture["mimeType"] == "image/png", picture["type"]
+        assert picture["type"] == "image" and picture["mimeType"] == (
+            "image/jpeg" if picture["data"].startswith("/9j/") else "image/png"), picture["type"]
         text += f" [picture of {len(base64.b64decode(picture['data']))} bytes]"
     send(method="session/update", params={"sessionId": session, "update": dict(
         update, sessionUpdate="tool_call_update", status="failed" if result["isError"] else "completed",
@@ -681,8 +682,10 @@ RECORD_NAMES = ["subfloor_project_records", "subfloor_update_project_record"]
 # The machine tools come last and explain themselves, so nothing in the prompt says so.
 MACHINE_NAMES = ["subfloor_run_on_machine", "subfloor_machine_output", "subfloor_test_box"]
 plain_names = lead_names
-if lead_names[-1:] == ["subfloor_windows_desktop"] and MACHINE_NAMES[0] in lead_names:
-    plain_names = lead_names[:-1]
+if plain_names[-1:] == ["subfloor_operator_browser"]:
+    plain_names = plain_names[:-1]
+if plain_names[-1:] == ["subfloor_windows_desktop"] and MACHINE_NAMES[0] in plain_names:
+    plain_names = plain_names[:-1]
 for offered in (MACHINE_NAMES, MACHINE_NAMES[:2]):
     if plain_names[-len(offered):] == offered:
         plain_names = plain_names[:-len(offered)]

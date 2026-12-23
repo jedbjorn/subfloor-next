@@ -615,6 +615,7 @@ guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
 RECORDS = ["project_records", "update_project_record"]
 MACHINES = ["run_on_machine", "machine_output", "test_box"]
 DESKTOP = "windows_desktop"
+BROWSER = "operator_browser"
 def without_machines(names):
     """The offered tools before the machine tools. Those come last and explain
     themselves, so nothing in the prompt says that they do."""
@@ -624,8 +625,11 @@ def without_machines(names):
         if names[-len(offered):] == offered:
             return names[:-len(offered)]
     return names
-every_tool, daemon_tools = daemon_tools, without_machines(daemon_tools)
-assert daemon_tools == every_tool or not readonly
+every_tool = daemon_tools
+# The owner's browser is the very last, in any chat of theirs.
+daemon_tools = every_tool[:-1] if every_tool[-1:] == [BROWSER] else every_tool
+offered_here, daemon_tools = daemon_tools, without_machines(daemon_tools)
+assert daemon_tools == offered_here or not readonly
 if "--resume" in args:
     tail = daemon_tools[1:]
     # Both records tools, or reading only in a delivery's turns.

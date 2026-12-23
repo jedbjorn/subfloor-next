@@ -463,6 +463,7 @@ impl Grant {
             lead_research: None,
             records: None,
             machines: None,
+            browser: None,
             commands: Default::default(),
             scope: Vec::new(),
             timeout: Duration::from_secs(45),

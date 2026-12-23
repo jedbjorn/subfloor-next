@@ -501,7 +501,7 @@ fn lead_reply(reply: &crate::research::tool::Reply) -> Value {
     let mut value = tool_reply(reply.ok, &reply.text);
     if let Some(items) = value["contentItems"].as_array_mut() {
         items.extend(reply.images.iter().map(
-            |data| json!({"type":"inputImage","imageUrl":format!("data:image/png;base64,{data}")}),
+            |data| json!({"type":"inputImage","imageUrl":format!("data:{};base64,{data}", crate::relay::picture(data).unwrap_or("image/png"))}),
         ));
     }
     value

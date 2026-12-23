@@ -2356,6 +2356,8 @@ if __name__=="__main__":
                    SF_TAILNET_HOST=HOST,SF_OWNER=OWNER,SF_TIMEOUT="40",SF_CLAUDE=str(ROOT/"tests/fixture-claude"))
         # A scratch server beside the operator's own: it claims its state, not the computer.
         env["SF_SCRATCH_SERVER"]="1"
+        # Never the FAI Browser of the person running the suite.
+        env["FAI_HOME"]=str(Path(tmp)/"fai")
         # The suites play Tailscale Serve from this account. --local-access takes
         # this away to prove what every real server refuses.
         env["SF_TEST_SERVE_PEER"]="1"

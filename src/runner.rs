@@ -89,6 +89,8 @@ pub struct Job {
     /// The machine tools for editing work; `broker::offered` decides per
     /// turn.
     pub machines: Option<crate::environments::broker::Grant>,
+    /// The owner's own browser, in their chats.
+    pub browser: Option<crate::operator_browser::Grant>,
     /// Command access (commands.rs) for editing work and Ask. Review and
     /// the tool-less kinds ignore it.
     pub commands: crate::commands::Mode,

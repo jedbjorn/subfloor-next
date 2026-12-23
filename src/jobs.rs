@@ -98,6 +98,9 @@ struct Assignment {
     /// Its machine tools, resolved at launch too.
     #[sqlx(skip)]
     machines: Option<crate::environments::broker::Grant>,
+    /// The owner's browser, resolved at launch too.
+    #[sqlx(skip)]
+    browser: Option<crate::operator_browser::Grant>,
 }
 
 impl Assignment {
@@ -608,6 +611,10 @@ async fn context(
     }
     let mut scope = format!("{}\n{path}\n{grants}\n{fingerprint}", a.owner_login);
     scope += a.machines.as_ref().map_or("", |m| m.marker());
+    scope += a
+        .browser
+        .as_ref()
+        .map_or("", |_| crate::operator_browser::MARKER);
     // Keep changing environment facts out of the session fingerprint.
     // A changed membership must still end the previous native context.
     if let Some(grant) = advice_grant {
@@ -619,6 +626,9 @@ async fn context(
         &grants,
         &a.grant_id.map(|id| id.to_string()).unwrap_or_default(),
         a.machines.as_ref().map_or("", |m| m.marker()),
+        a.browser
+            .as_ref()
+            .map_or("", |_| crate::operator_browser::MARKER),
     ]);
     // A turn that was cut off goes on in its own native session, or starts a
     // new one from the transcript. The chat's earlier session is not it.
@@ -968,6 +978,7 @@ async fn execute(
         lead_research: None,
         records: None,
         machines: None,
+        browser: None,
         commands: Default::default(),
         scope: Vec::new(),
         timeout: Duration::from_secs(app.cfg.timeout),
@@ -1039,6 +1050,15 @@ async fn execute(
         )
         .await?;
         a.machines = job.machines.clone();
+        if matches!(a.kind.as_str(), "ask" | "build" | "sprint") {
+            job.browser = crate::operator_browser::Grant::new(
+                &a.owner_login,
+                a.project_id,
+                a.conversation_id,
+                id,
+            );
+            a.browser = job.browser.clone();
+        }
     }
     if a.delivery.is_some() {
         job.scope = crate::planning::scope::files(&app.db, id).await?;

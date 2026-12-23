@@ -16,10 +16,11 @@ def told(content):
     for part in content[1:]:
         if part["type"] == "inputImage":
             head, data = part["imageUrl"].split(",", 1)
-            assert head == "data:image/png;base64", head
+            kind = head.removeprefix("data:").removesuffix(";base64")
         else:
-            assert part["type"] == "image" and part["mimeType"] == "image/png", part["type"]
-            data = part["data"]
+            assert part["type"] == "image", part["type"]
+            kind, data = part["mimeType"], part["data"]
+        assert kind == ("image/jpeg" if data.startswith("/9j/") else "image/png"), kind
         text += f" [picture of {len(base64.b64decode(data, validate=True))} bytes]"
     return text
 

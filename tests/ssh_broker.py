@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import shutil
 import socket
+import sys
 import tempfile
 import time
 
@@ -314,6 +315,35 @@ def check(h, project, fresh):
     api(url + "/environments", {"action": "detach", "id": env["id"], "revision": env["settings_revision"]})
     print("✓ A desktop that ends, is detached or has nobody signed in says so in one sentence, and a typed vault "
           "value is neither shown nor kept", flush=True)
+
+    # ---- The owner's own Firefox, once FAI Browser is paired on this computer.
+    fai = h.state.parent / "fai"
+    browser = lambda tool="", **args: {"tool": "operator_browser", "args": {"tool": tool, "args": args} if tool else {}}
+    (fai / "src").mkdir(parents=True)
+    (fai / "src/mcp-main.js").write_text((h.ROOT / "tests/fixture_browser.py").read_text())
+    (fai / "native-host").write_text(f"#!/bin/sh\nexec '{sys.executable}' '{fai}/src/native-host.js' \"$@\"\n")
+    for number, selection in enumerate((CLAUDE, CODEX, OPENCODE), 1):
+        turn, answers = go([browser(), browser("fai_browser_act"), browser("fai_browser_open", task=value),
+                            browser("fai_browser_act")], selection)
+        assert answers[0][0] and "\n\nfai_browser_open: " in answers[0][1], answers[0]
+        assert answers[1] == [False, "Open a tab first"] and answers[3] == [True, "Clicked"], answers
+        assert answers[2] == [True, "Orders [redacted secret] [picture of 5004 bytes]"], answers[2]
+        until = time.monotonic() + 10
+        while time.monotonic() < until and (not (fai / "src/released").exists() or
+                                            len((fai / "src/released").read_text().split()) < number):
+            time.sleep(.1)
+        assert len((fai / "src/started").read_text().split()) == number, "one connection serves a turn"
+        assert len((fai / "src/released").read_text().split()) == number, "the tab was not given back"
+    print("✓ On all three harnesses the owner's agent opens a page in their browser through FAI, sees it, and "
+          "gives the tab back when its turn ends", flush=True)
+    before = (fai / "src/started").read_text()
+    turn = start([browser("fai_browser_open")], CODEX, remote=h.USER)
+    until = time.monotonic() + 60
+    while sql(f"SELECT status FROM runs WHERE id='{turn['id']}'") in ("queued", "running") and time.monotonic() < until:
+        time.sleep(.1)
+    assert (fai / "src/started").read_text() == before, "a member's run used the owner's browser"
+    (fai / "native-host").unlink()
+    print("✓ A member's agent is never offered the owner's browser", flush=True)
 
     # ---- A test box needs this run's lease; `test_box` takes one.
     box = api(f"projects/{pid}/environments", {"action": "register", "machine": {

@@ -4,12 +4,13 @@
 //! other machines (`run_on_machine`, `machine_output`, `test_box`). Which
 //! tools a job gets, their definitions, limits, refusals and replies live
 //! here and in `documentation`, `research::tool`, `records` and
-//! `environments::broker`; a harness only carries the calls (Codex dynamic tools, Claude Code SDK MCP,
+//! `environments::broker`; the owner's browser (`operator_browser`) comes
+//! last. A harness only carries the calls (Codex dynamic tools, Claude Code SDK MCP,
 //! OpenCode's MCP server on the key proxy).
 use super::{Job, Progress, documentation};
 use crate::{
     environments::broker,
-    records,
+    operator_browser, records,
     research::tool::{self, Pending, Reply, Turn},
 };
 use anyhow::{Result, ensure};
@@ -41,6 +42,7 @@ pub(crate) struct LeadTools {
     research: Option<Turn>,
     records: Option<records::Turn>,
     machines: Option<broker::Turn>,
+    browser: Option<operator_browser::Turn>,
     docs_requests: usize,
     research_requests: usize,
     records_requests: usize,
@@ -57,6 +59,7 @@ impl LeadTools {
             research: tool::offered(job).map(Turn::new),
             records: records::offered(job).map(|(grant, write)| records::Turn::new(grant, write)),
             machines: broker::offered(job).map(|(grant, boxes)| broker::Turn::new(grant, boxes)),
+            browser: operator_browser::offered(job).map(operator_browser::Turn::new),
             docs_requests: 0,
             research_requests: 0,
             records_requests: 0,
@@ -64,7 +67,11 @@ impl LeadTools {
     }
 
     pub(crate) fn any(&self) -> bool {
-        self.docs || self.research.is_some() || self.records.is_some() || self.machines.is_some()
+        self.docs
+            || self.research.is_some()
+            || self.records.is_some()
+            || self.machines.is_some()
+            || self.browser.is_some()
     }
 
     /// The offered tools in a fixed order: the manual, research, records,
@@ -99,6 +106,13 @@ impl LeadTools {
                 schema: s.schema,
             }));
         }
+        if self.browser.is_some() {
+            specs.push(Spec {
+                name: operator_browser::NAME,
+                description: operator_browser::description().to_owned(),
+                schema: operator_browser::schema(),
+            });
+        }
         specs
     }
 
@@ -112,6 +126,7 @@ impl LeadTools {
             || (self.research.is_some() && Turn::handles(&Value::from(tool)))
             || self.records.as_ref().is_some_and(|r| r.handles(tool))
             || self.machines.as_ref().is_some_and(|m| m.handles(tool))
+            || (self.browser.is_some() && tool == operator_browser::NAME)
     }
 
     /// Answer one call of an offered tool. `fresh` is false for a call id
@@ -201,6 +216,24 @@ impl LeadTools {
             } else {
                 progress.note(&machines.line(name, &args));
                 Answer::Pending(machines.call(name, call, args))
+            });
+        }
+        if let Some(browser) = self
+            .browser
+            .as_ref()
+            .filter(|_| name == operator_browser::NAME)
+        {
+            return Ok(if !fresh {
+                Answer::Ready(browser.replay(call))
+            } else if busy {
+                Answer::Ready(Reply {
+                    ok: false,
+                    text: REFUSED.to_owned(),
+                    images: Vec::new(),
+                })
+            } else {
+                progress.note("Using your browser");
+                Answer::Pending(browser.call(call, args))
             });
         }
         let turn = self

@@ -337,6 +337,12 @@ The host installs [dos-win-mcp](https://github.com/jedbjorn/dos-win-mcp) on ever
 - Desktop control runs in the dev account's signed-in desktop session. On a VM, set up autologon for the dev account, turn off sleep and the lock screen, and use a display of at least 1920×1080. Do not leave the session on RDP: ending RDP disconnects the console session. Install the service from a normal account, not an administrator.
 - After updating Subfloor, update the paired Windows runner by hand to runner 1.1.0 and use **Review v2** then **Update** on the Windows add-on.
 
+### Let an agent see your browser
+
+With [FAI Browser](https://github.com/jedbjorn/fai-browser) set up on the server's computer, agents in your own project chats can look at a page in your Firefox, or use it, when you ask them to. There is nothing to turn on here: Subfloor finds FAI by itself.
+
+FAI asks you in the browser to approve each tab and how much the agent may do in it. It does not sign in for the agent, and a payment needs your approval once more. The agent gives the tab back when its turn ends. Firefox runs on the server's computer, so approve there, not on your phone. Other members' agents never get it.
+
 ### Test a shared setup
 
 [Linux setup](preview/packs.png) · [Two affected projects](preview/shared-drift.png) · [Choose a Revit year](preview/revit-preview.png)

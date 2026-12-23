@@ -508,6 +508,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             lead_research,
             records: None,
             machines: None,
+            browser: None,
             commands: Default::default(),
             scope: Vec::new(),
         };
