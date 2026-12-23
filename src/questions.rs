@@ -163,7 +163,8 @@ pub(crate) fn valid(fields: &[Field]) -> bool {
                 && (f.multiple || f.max == 1)
                 && f.options.iter().all(|o| {
                     !o.label.trim().is_empty()
-                        && safe(&o.label, 256)
+                        // The host words the choices for a held command.
+                        && (safe(&o.label, 256) || f.command.is_some() && plain(&o.label, 256))
                         && safe(&o.description, 1024)
                         && labels.insert(o.label.trim().to_lowercase())
                 })

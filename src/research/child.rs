@@ -387,6 +387,7 @@ impl Child {
             None => web::ToolResult {
                 text: web::UNKNOWN_TOOL.to_owned(),
                 is_error: true,
+                images: Vec::new(),
             },
         }
     }

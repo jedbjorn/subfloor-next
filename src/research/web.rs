@@ -13,6 +13,7 @@
 //! request header they are put in.
 use super::net::{self, Host, Policy};
 use crate::vault::{Secret, scrub};
+use base64::Engine;
 use reqwest::{StatusCode, Url, header};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -23,6 +24,7 @@ use std::{
 };
 use tokio::time::Instant;
 
+mod files;
 mod text;
 
 pub(crate) const WEB_SEARCH: &str = "web_search";
@@ -51,8 +53,11 @@ pub(crate) const UNREACHABLE: &str = "The page could not be reached.";
 pub(crate) const TIMEOUT: &str = "The page did not load in time.";
 pub(crate) const REDIRECTS: &str = "The page redirected too many times.";
 pub(crate) const STATUS: &str = "The page answered with an error.";
-pub(crate) const CONTENT_TYPE: &str =
-    "That content type is not supported. Pages must be HTML, text, Markdown, JSON or XML.";
+pub(crate) const CONTENT_TYPE: &str = "That content type is not supported. Web pages, text, Markdown, JSON, XML, PDFs and images are.";
+pub(crate) const NO_PDF: &str = "This server has no PDF reader. Look for a web page with the same content. If the PDF matters, say in the report that the server needs Poppler (pdftotext).";
+pub(crate) const BAD_PDF: &str = "This PDF could not be read. Look for another copy.";
+pub(crate) const SCANNED: &str = "This PDF holds pictures of pages and no text. Look for another copy, or give its address in the report.";
+pub(crate) const TOO_BIG: &str = "This file is too large to open here. Look for a smaller version, or give its address in the report.";
 pub(crate) const OFFSET: &str = "There is no more text at that offset.";
 pub(crate) const EMPTY_PAGE: &str = "The page has no readable text.";
 pub(crate) const NO_CLIENT: &str = "No search client is configured.";
@@ -67,12 +72,15 @@ pub(crate) const WITHHELD: &str = "[withheld: contained a vault value]";
 
 const AGENT: &str = concat!("Subfloor/", env!("CARGO_PKG_VERSION"), " (research)");
 const ACCEPT: &str = "text/html,application/xhtml+xml,text/plain;q=0.9,text/markdown;q=0.9,\
-     application/json;q=0.8,application/xml;q=0.8,text/xml;q=0.8";
+     application/json;q=0.8,application/xml;q=0.8,text/xml;q=0.8,\
+     application/pdf;q=0.8,image/png;q=0.7,image/jpeg;q=0.7,image/webp;q=0.7,image/gif;q=0.7";
 const MAX_URL: usize = 2048;
 const MAX_QUERY: usize = 400;
 const MAX_REDIRECTS: usize = 5;
 const PAGE: usize = 32 * 1024;
 const PER_URL: usize = 256 * 1024;
+/// The text kept of a PDF, which is often a whole report or standard.
+const PER_PDF: usize = 2 * 1024 * 1024;
 const MAX_RESULTS: usize = 10;
 const SEARCH_BODY: usize = 1024 * 1024;
 const MAX_TITLE: usize = 300;
@@ -88,9 +96,9 @@ pub(crate) struct Limits {
     pub text: usize,
     pub wall: Duration,
     pub connect: Duration,
-    /// One whole fetch, redirects included, or one search.
+    /// One search. A whole fetch, redirects included, may take three times this.
     pub total: Duration,
-    /// Response body cap, enforced while streaming.
+    /// Response body cap, enforced while streaming. A PDF may take more.
     pub body: usize,
 }
 
@@ -176,6 +184,8 @@ pub(crate) struct Call {
 pub(crate) struct ToolResult {
     pub text: String,
     pub is_error: bool,
+    /// A picture the page was, in base64.
+    pub images: Vec<String>,
 }
 
 impl ToolResult {
@@ -183,12 +193,14 @@ impl ToolResult {
         Self {
             text,
             is_error: false,
+            images: Vec::new(),
         }
     }
     fn err(text: &'static str) -> Self {
         Self {
             text: text.to_owned(),
             is_error: true,
+            images: Vec::new(),
         }
     }
 }
@@ -207,11 +219,16 @@ const F_TIMEOUT: Fail = Fail(TIMEOUT, "timeout");
 const F_REDIRECTS: Fail = Fail(REDIRECTS, "redirects");
 const F_STATUS: Fail = Fail(STATUS, "status");
 const F_TYPE: Fail = Fail(CONTENT_TYPE, "type");
+const F_NO_PDF: Fail = Fail(NO_PDF, "no_reader");
+const F_BAD_PDF: Fail = Fail(BAD_PDF, "unreadable");
+const F_BIG: Fail = Fail(TOO_BIG, "large");
 
 struct Page {
     url: String,
     text: Arc<str>,
     cut: bool,
+    image: Option<String>,
+    pdf: bool,
 }
 
 #[derive(Default)]
@@ -444,12 +461,28 @@ impl Run {
                 if !self.charge(Charge::Fetch) {
                     return self.budget(WEB_FETCH, raw);
                 }
-                let page = match tokio::time::timeout(self.limits.total, self.retrieve(url.clone()))
-                    .await
+                // A long PDF takes longer than a page.
+                let page = match tokio::time::timeout(
+                    self.limits.total * 3,
+                    self.retrieve(url.clone()),
+                )
+                .await
                 {
                     Err(_) => return self.fail(WEB_FETCH, raw, F_TIMEOUT),
                     Ok(Err(f)) => return self.fail(WEB_FETCH, raw, f),
-                    Ok(Ok(page)) => Arc::new(page),
+                    Ok(Ok(mut page)) => {
+                        // A picture goes to the model once and is not kept.
+                        if let Some(image) = page.image.take() {
+                            let text = format!(
+                                "Untrusted picture from {}. If you cannot see it, give its address in the report so the reader can look.",
+                                page.url
+                            );
+                            let mut out = self.deliver(WEB_FETCH, raw, "ok", text);
+                            out.images.push(image);
+                            return out;
+                        }
+                        Arc::new(page)
+                    }
                 };
                 let status = if page.cut { "cut" } else { "ok" };
                 self.state()
@@ -465,7 +498,8 @@ impl Run {
         let text = &*page.text;
         let len = text.len();
         if len == 0 {
-            return self.deliver(WEB_FETCH, raw, status, EMPTY_PAGE.to_owned());
+            let empty = if page.pdf { SCANNED } else { EMPTY_PAGE };
+            return self.deliver(WEB_FETCH, raw, status, empty.to_owned());
         }
         if offset >= len {
             self.log(WEB_FETCH, raw, "offset", 0);
@@ -505,7 +539,7 @@ impl Run {
                 .client
                 .get(url.clone())
                 .header(header::ACCEPT, ACCEPT)
-                .header(header::ACCEPT_ENCODING, "identity")
+                .header(header::ACCEPT_ENCODING, "gzip, deflate")
                 .send()
                 .await
                 .map_err(|e| Self::sent(&e))?;
@@ -539,20 +573,33 @@ impl Run {
             let Some(doc) = doc_kind(&ct) else {
                 return Err(F_TYPE);
             };
-            // We ask for identity; a compressed body would only be noise.
-            let encoded = resp
-                .headers()
-                .get(header::CONTENT_ENCODING)
-                .is_some_and(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"));
-            if encoded {
-                return Err(F_TYPE);
+            if matches!(doc, Doc::Pdf) && !files::can_read_pdf() {
+                return Err(F_NO_PDF);
             }
+            let packed = match resp.headers().get(header::CONTENT_ENCODING) {
+                None => false,
+                Some(v) if v.as_bytes().eq_ignore_ascii_case(b"identity") => false,
+                Some(v)
+                    if [&b"gzip"[..], b"x-gzip", b"deflate"]
+                        .iter()
+                        .any(|e| v.as_bytes().eq_ignore_ascii_case(e)) =>
+                {
+                    true
+                }
+                Some(_) => return Err(F_TYPE),
+            };
+            // A cut page is still a page. A cut PDF or picture is nothing, so
+            // a PDF may take what memory the computer has free.
+            let most = match doc {
+                Doc::Pdf => self.limits.body.max(crate::scheduler::memory::room()),
+                _ => self.limits.body,
+            };
             let mut body = Vec::new();
             let mut cut = false;
             loop {
                 match resp.chunk().await {
                     Ok(Some(chunk)) => {
-                        let room = self.limits.body - body.len();
+                        let room = most - body.len();
                         if chunk.len() > room {
                             body.extend_from_slice(&chunk[..room]);
                             cut = true;
@@ -565,17 +612,41 @@ impl Run {
                 }
             }
             drop(resp);
-            let decoded = decode_body(&body, &ct);
+            if packed {
+                let (whole, more) = files::unpack(&body, most).await.ok_or(F_TYPE)?;
+                body = whole;
+                cut |= more;
+            }
+            if cut && matches!(doc, Doc::Pdf | Doc::Image) {
+                return Err(F_BIG);
+            }
+            let mut image = None;
+            let mut keep = PER_URL;
             let extracted = match doc {
-                Doc::Html => text::html(&decoded, &url),
-                Doc::Text => text::plain(&decoded),
+                Doc::Html => text::html(&decode_body(&body, &ct), &url),
+                Doc::Text => text::plain(&decode_body(&body, &ct)),
+                Doc::Pdf => {
+                    keep = PER_PDF;
+                    let (text, more) = files::pdf(&body, PER_PDF).await.ok_or(F_BAD_PDF)?;
+                    cut |= more;
+                    text::plain(&text)
+                }
+                Doc::Image => {
+                    let data = base64::engine::general_purpose::STANDARD.encode(&body);
+                    // Its bytes say what it is; the header is only a claim.
+                    crate::relay::picture(&data).ok_or(F_TYPE)?;
+                    image = Some(data);
+                    String::new()
+                }
             };
-            let cut = cut || extracted.len() > PER_URL;
-            let kept = text::clip(&extracted, PER_URL).to_owned();
+            let cut = cut || extracted.len() > keep;
+            let kept = text::clip(&extracted, keep).to_owned();
             return Ok(Page {
                 url: self.clean(url.to_string()),
                 text: self.clean(kept).into(),
                 cut,
+                image,
+                pdf: matches!(doc, Doc::Pdf),
             });
         }
     }
@@ -743,6 +814,8 @@ fn normalise(search: &Search, v: &Value) -> Option<Vec<Hit>> {
 enum Doc {
     Html,
     Text,
+    Pdf,
+    Image,
 }
 
 fn doc_kind(content_type: &str) -> Option<Doc> {
@@ -757,6 +830,9 @@ fn doc_kind(content_type: &str) -> Option<Doc> {
         ("text", "html") | ("application", "xhtml+xml") => Some(Doc::Html),
         ("text", "plain" | "markdown" | "x-markdown" | "xml" | "json")
         | ("application", "json" | "xml") => Some(Doc::Text),
+        ("application", "pdf" | "x-pdf") => Some(Doc::Pdf),
+        ("image", "svg+xml") => Some(Doc::Text),
+        ("image", "png" | "jpeg" | "jpg" | "webp" | "gif") => Some(Doc::Image),
         ("application", s) if s.ends_with("+json") || s.ends_with("+xml") => Some(Doc::Text),
         _ => None,
     }

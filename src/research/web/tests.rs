@@ -38,6 +38,46 @@ fn redirect(to: &str) -> Response {
         .unwrap()
 }
 
+/// "<p>Packed page</p>" by gzip.
+const GZIP: &[u8] = &[
+    0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xb3, 0x29, 0xb0, 0x0b, 0x48, 0x4c,
+    0xce, 0x4e, 0x4d, 0x51, 0x28, 0x48, 0x4c, 0x4f, 0xb5, 0xd1, 0x2f, 0xb0, 0x03, 0x00, 0xfb, 0xf4,
+    0xe5, 0x11, 0x12, 0x00, 0x00, 0x00,
+];
+
+fn bomb() -> Vec<u8> {
+    let mut run = std::process::Command::new("/usr/bin/python3");
+    run.args([
+        "-c",
+        "import gzip,sys;sys.stdout.buffer.write(gzip.compress(bytes(20<<20)))",
+    ]);
+    run.output().unwrap().stdout
+}
+
+/// One page that says "Section 4.2 applies".
+fn pdf() -> String {
+    let text = "BT /F1 24 Tf 72 700 Td (Section 4.2 applies) Tj ET";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_owned(),
+        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+    ];
+    let mut out = "%PDF-1.4\n".to_owned();
+    let mut places = Vec::new();
+    for (n, object) in objects.iter().enumerate() {
+        places.push(out.len());
+        out += &format!("{} 0 obj\n{object}\nendobj\n", n + 1);
+    }
+    let start = out.len();
+    out += "xref\n0 6\n0000000000 65535 f \n";
+    for place in places {
+        out += &format!("{place:010} 00000 n \n");
+    }
+    out + &format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n")
+}
+
 async fn page(State(p): State<Pages>, Path(name): Path<String>) -> Response {
     p.hits.fetch_add(1, Ordering::SeqCst);
     let port = p.port;
@@ -54,13 +94,30 @@ async fn page(State(p): State<Pages>, Path(name): Path<String>) -> Response {
             Bytes::from_static(b"caf\xe9"),
         ),
         "json" => reply(200, Some("application/ld+json"), r#"{"a":1}"#),
-        "pdf" => reply(200, Some("application/pdf"), "%PDF-1.4"),
-        "image" => reply(200, Some("image/png"), "png"),
+        "pdf" => reply(200, Some("application/pdf"), pdf()),
+        "badpdf" => reply(200, Some("application/pdf"), "%PDF-1.4"),
+        "image" => reply(
+            200,
+            Some("image/png"),
+            Bytes::from_static(b"\x89PNG\r\n\x1a\nrest"),
+        ),
+        "notimage" => reply(200, Some("image/png"), "png"),
         "untyped" => reply(200, None, "no type"),
         "gzip" => Response::builder()
             .header("content-type", "text/html")
             .header("content-encoding", "gzip")
-            .body(Body::from(vec![0x1f, 0x8b, 8, 0]))
+            .body(Body::from(GZIP.to_vec()))
+            .unwrap(),
+        // 20 MiB of zeros in 20 KiB.
+        "bomb" => Response::builder()
+            .header("content-type", "text/plain")
+            .header("content-encoding", "gzip")
+            .body(Body::from(bomb()))
+            .unwrap(),
+        "brotli" => Response::builder()
+            .header("content-type", "text/html")
+            .header("content-encoding", "br")
+            .body(Body::from("x"))
             .unwrap(),
         "missing" => reply(
             404,
@@ -323,10 +380,9 @@ async fn content_types_statuses_ports_and_userinfo() {
     let (p, port) = pages().await;
     let r = page_run(&p, quick());
     let at = |p: &str| format!("http://127.0.0.1:{port}/p/{p}");
-    assert_eq!(fetch(&r, &at("pdf")).await.text, CONTENT_TYPE);
-    assert_eq!(fetch(&r, &at("image")).await.text, CONTENT_TYPE);
+    assert_eq!(fetch(&r, &at("notimage")).await.text, CONTENT_TYPE);
+    assert_eq!(fetch(&r, &at("brotli")).await.text, CONTENT_TYPE);
     assert_eq!(fetch(&r, &at("untyped")).await.text, CONTENT_TYPE);
-    assert_eq!(fetch(&r, &at("gzip")).await.text, CONTENT_TYPE);
     let missing = fetch(&r, &at("missing")).await;
     assert_eq!(missing.text, STATUS);
     assert_eq!(fetch(&r, &at("error")).await.text, STATUS);
@@ -805,4 +861,31 @@ fn schemas_are_stable_json() {
     assert!(doc_kind("application/rss+xml").is_some());
     assert!(doc_kind("application/octet-stream").is_none());
     assert!(doc_kind("").is_none());
+}
+
+#[tokio::test]
+async fn compressed_pages_pdfs_and_pictures_are_read() {
+    let (p, port) = pages().await;
+    let r = page_run(&p, quick());
+    let at = |p: &str| format!("http://127.0.0.1:{port}/p/{p}");
+    let out = fetch(&r, &at("gzip")).await;
+    assert!(
+        !out.is_error && out.text.ends_with("\n\nPacked page"),
+        "{}",
+        out.text
+    );
+    // What unpacks to far more than a page may hold ends at the page's limit.
+    let limit = quick().body;
+    let (kept, cut) = files::unpack(&bomb(), limit).await.unwrap();
+    assert!(cut && kept.len() == limit);
+    let out = fetch(&r, &at("image")).await;
+    assert!(!out.is_error && out.text.starts_with("Untrusted picture from http"));
+    assert_eq!(crate::relay::picture(&out.images[0]), Some("image/png"));
+    let out = fetch(&r, &at("pdf")).await;
+    if files::can_read_pdf() {
+        assert!(out.text.contains("Section 4.2 applies"), "{}", out.text);
+        assert_eq!(fetch(&r, &at("badpdf")).await.text, BAD_PDF);
+    } else {
+        assert_eq!(out.text, NO_PDF);
+    }
 }

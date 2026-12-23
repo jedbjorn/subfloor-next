@@ -8,6 +8,7 @@ from pathlib import Path
 import signal
 import stat
 import subprocess
+import tempfile
 
 
 REF = "refs/heads/subfloor-reviewed"
@@ -183,12 +184,13 @@ def exercise(h, project):
     git(other, "bundle", "unbundle", str(artifact), REF)
     packed_id = git(other, "bundle", "list-heads", str(artifact)).decode().split()[0]
     assert git(other, "rev-parse", packed_id + "^{tree}").decode() == packed_run["delivery"]["rounds"][0]["tree"]
-    # A small delta can represent a huge binary. Bound expansion as well
-    # as the compressed transfer. Preserve the existing patch route.
+    # A small delta can represent a huge binary. It is handed over whole.
     huge = turn("GIT_OVERSIZE")
-    request(url(huge), status=409)
+    big = h.Path(tempfile.mkdtemp()) / "big.bundle"
+    big.write_bytes(request(url(huge), raw=True)[1])
+    assert b"refs/heads/subfloor-reviewed" in git(other, "bundle", "list-heads", str(big))
     assert b"GIT binary patch" in request(url(huge).replace("bundle", "patch"), raw=True)[1]
-    print("✓ Packed SHA-256 base, unusual project paths and large binary expansion limit", flush=True)
+    print("✓ Packed SHA-256 base, unusual project paths and a large binary", flush=True)
 
     # A real paired-runner protocol with a local test transport and disposable account.
     request(path, {**project, "mode": "small"})

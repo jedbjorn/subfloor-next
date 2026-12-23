@@ -30,7 +30,14 @@ pub(crate) async fn handle(run: &Run, request: Value) -> Option<Value> {
         Message::Answer(answer) => answer,
         Message::Call(call) => {
             let out = web::call(run, &call.name, &call.arguments).await;
-            Some(tool_result(call.id, &out.text, out.is_error))
+            Some(reply_result(
+                call.id,
+                &super::tool::Reply {
+                    ok: !out.is_error,
+                    text: out.text,
+                    images: out.images,
+                },
+            ))
         }
     }
 }

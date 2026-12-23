@@ -156,6 +156,7 @@ fn the_question_is_one_plain_choice_the_checks_accept() {
     let plain = self::fields("Codex", "cargo publish", None);
     assert_eq!(plain[0].command.as_deref(), Some("cargo publish"));
     assert_eq!(plain[0].options[2].label, ALWAYS);
+    assert!(questions::valid(&plain));
     assert!(self::fields("Codex", ANY_FILES, None)[0].command.is_none());
     let long = "x".repeat(2000);
     assert!(questions::valid(&self::fields("Codex", &long, None)));

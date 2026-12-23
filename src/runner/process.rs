@@ -293,6 +293,17 @@ fn limit(resource: libc::__rlimit_resource_t, maximum: libc::rlim_t) -> std::io:
     Ok(())
 }
 
+/// A reader of files strangers wrote.
+pub(crate) fn reader_limits(cmd: &mut Command) {
+    // SAFETY: the post-fork function uses only getrlimit/setrlimit syscalls.
+    unsafe {
+        cmd.pre_exec(|| {
+            limit(libc::RLIMIT_AS, 1024 * 1024 * 1024)?;
+            limit(libc::RLIMIT_CPU, 15)
+        });
+    }
+}
+
 /// Git reading or packing a project's objects for the host.
 pub(crate) fn push_limits(cmd: &mut Command) {
     // SAFETY: the post-fork function uses only getrlimit/setrlimit syscalls.

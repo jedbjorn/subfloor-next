@@ -156,6 +156,7 @@ pub(crate) fn picture(data: &str) -> Option<&'static str> {
         ("iVBORw0", "image/png"),
         ("/9j/", "image/jpeg"),
         ("UklGR", "image/webp"),
+        ("R0lGOD", "image/gif"),
     ]
     .into_iter()
     .find_map(|(start, kind)| data.starts_with(start).then_some(kind))
