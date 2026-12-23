@@ -55,7 +55,8 @@ def check(*, questions=False):
         sys.exit("Run the installed checks with Python assertions enabled")
     cli = shutil.which(os.environ.get("SF_OPENCODE", "opencode"))
     if not cli:
-        sys.exit("Install OpenCode or set SF_OPENCODE")
+        print("Skipped: opencode is not installed. Install it or set SF_OPENCODE.", flush=True)
+        sys.exit(0)
     host = ROOT / ("bin" if (ROOT / "bin/subfloord").is_file() else "target/debug")
     with tempfile.TemporaryDirectory() as tmp:
         passwd = Path(tmp) / "passwd"
@@ -73,7 +74,7 @@ def check(*, questions=False):
         for path in ["/usr", "/bin", "/lib", "/lib64"]:
             args.extend(["--ro-bind-try", path, path])
         files = ["scripts/env", "scripts/subfloor", "tests/native_opencode.py",
-                 "tests/integration.py", "tests/context_integrity.py"]
+                 "tests/integration.py", "tests/context_integrity.py", "tests/scratch.py"]
         if questions:
             files += ["tests/native_oc_questions.py", "tests/fixture-codex", "tests/fixture_delivery.py"]
         for path in files:
@@ -84,7 +85,9 @@ def check(*, questions=False):
             args.extend(["--setenv", "SF_TEST_LONG_CALL", "1"])
         args.extend(["--chdir", "/app", "--", "python3", "-B", script, "--inside"])
         # The rate-limit turn waits out OpenCode's ~90 s of retries.
-        subprocess.run(args, check=True, timeout=900 if long_call else 150 if questions else 540)
+        code = subprocess.run(args, timeout=900 if long_call else 150 if questions else 540).returncode
+        if code:
+            sys.exit(code)
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -549,11 +552,14 @@ def vault_checks(h, repo):
     limited = turn("demo/"+MODEL, "Check the rate limit.")
     h.await_input(limited, lambda r: "Provider not responding, retry 2" in r["progress"], timeout=30)
     limited = h.wait_for(limited, "blocked", timeout=150)
-    assert "hit a usage limit" in limited["progress"] and "provider-text" not in json.dumps(limited)
+    # The turn waits for the limit and would go on by itself. End that here.
+    assert limited["progress"].startswith("Paused: OpenCode hit its usage limit and did not say when it resets."), limited["progress"]
+    h.request("runs/"+limited["id"]+"/cancel", {})
+    assert "provider-text" not in json.dumps(limited)
     assert sum(s["path"] == "/v1/chat/completions" for s in SEEN[-12:]) >= 5
     MODE["value"] = "ok"
     assert KEY not in json.dumps(h.request("state")) and ROTATED not in json.dumps(h.request("vault"))
-    print("✓ Rotation without restart; a rejected key and a rate limit end with fixed messages")
+    print("✓ Rotation without restart; a rejected key ends and a rate limit pauses with fixed messages")
 
 
 class Web(BaseHTTPRequestHandler):
@@ -668,6 +674,8 @@ def inside(provider=Provider, run_checks=exercise):
         h.env = dict(os.environ, SF_STATE=str(h.state), SF_PORT=str(h.port), SF_OPENCODE="/h/opencode",
                      SF_TIMEOUT="25" if provider is not Provider else "420" if os.environ.get("SF_TEST_LONG_CALL") else "120",
                      OPENAI_API_KEY="ignored-test-key",
+                     # A busy test machine never holds a turn, as in integration.py.
+                     SF_SCRATCH_SERVER="1", SF_MEMORY_TOTAL="16384", SF_MEMORY_AVAILABLE="8192",
                      SF_VAULT_UPSTREAM_OPENAI=origin, SF_VAULT_UPSTREAM_ANTHROPIC=origin)
         if provider is not Provider:
             home = Path("/tmp/fixture-codex-home")

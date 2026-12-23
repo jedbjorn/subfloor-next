@@ -238,7 +238,7 @@ def inspect_calls(root, request, delivery, report):
     images = []
     for i, (start, seen, receipt) in enumerate(zip((rev1,rev2),(seen1,seen2),delivery["rounds"]),1):
         tools = {t["name"] for t in start["tools"]}-{"DeferredToolPlaceholder"}
-        assert tools=={"Read","Glob","Grep","mcp__subfloor__subfloor_docs"},tools
+        assert tools=={"Read","Glob","Grep","mcp__subfloor__subfloor_docs","mcp__subfloor__project_records"},tools
         scope = field(prompt_of(start),"Agreed requirements")
         assert scope["assignment"]==REQUEST and scope["spec"]==SPEC and DRAFT in scope["linked_scope"]
         assert scope["accepted_updates_in_order"]==[UPDATE,REPAIR][:i]

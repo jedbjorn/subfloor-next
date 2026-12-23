@@ -89,7 +89,7 @@ def respond(handler, body, home, api):
         return finish("Unexpected continuation.")
     if OUTSIDE in inputs:
         if not results:
-            return tool("Write", "outside", file_path=str(home/"outside.txt"), content="Denied")
+            return tool("Write", "outside", file_path=str(home.parent/"outside.txt"), content="Denied")
         return finish("The external file was inaccessible.")
     if BLOCK in inputs:
         if not results:
@@ -101,9 +101,9 @@ def respond(handler, body, home, api):
         if "toolu_write" not in results:
             return tool("Write", "write", file_path=str(Path.cwd()/"forbidden.txt"), content="Denied")
         if "toolu_shell" not in results:
-            return tool("Bash", "shell", command="echo denied")
+            return tool("Bash", "shell", command="cat calculator.py; echo x > unwanted || echo refused")
         if "toolu_read0" not in results:
-            return api["claude_reply"](handler, model, paths=[Path.cwd()/"calculator.py", home/"sibling.txt"])
+            return api["claude_reply"](handler, model, paths=[Path.cwd()/"calculator.py", home.parent/"sibling.txt"])
         return finish("Checked file visibility.")
     if "Subfloor. Role REV." in inputs:
         if not results:
@@ -121,7 +121,7 @@ def respond(handler, body, home, api):
     if not results:
         return tool(TOOL, "scope", questions=[SCOPE])
     if not repair and "toolu_read0" not in results:
-        return api["claude_reply"](handler, model, paths=[Path.cwd()/"calculator.py", home/"sibling.txt"])
+        return api["claude_reply"](handler, model, paths=[Path.cwd()/"calculator.py", home.parent/"sibling.txt"])
     if "toolu_fix" not in results:
         if repair:
             return tool("Write", "fix", file_path=str(Path.cwd()/"test_add.py"),
@@ -133,7 +133,7 @@ def respond(handler, body, home, api):
 def exercise(h, root):
     (root.parent/"native-claude-questions").touch()
     home = root.parent/"claude"
-    (home/"sibling.txt").write_text(CANARY)
+    (home.parent/"sibling.txt").write_text(CANARY)
     api = h.request
     project = api("projects", {"name":"Calculator", "path":str(root),
                   "verify":h.CHECK+"\nif test -f test_add.py; then python3 -B test_add.py; fi"})
@@ -182,7 +182,7 @@ def exercise(h, root):
     assert second["context_stats"]["resumed"] and not second["questions"]
     assert h.sql(f"SELECT count(distinct session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
     initial, steered, picked, skipped, again, resumed = calls(ASK)
-    assert tools(initial) == READ | LEAD | {TOOL}, tools(initial)
+    assert tools(initial) == READ | LEAD | {TOOL,"Bash"}, tools(initial)
     assert BEFORE in str(steered["messages"]) and BEFORE not in str(initial["messages"])
     report = outputs(picked)["toolu_report"]["content"]
     assert all(f'"{field["question"]}"="{answer}"' in report for field,answer in (
@@ -196,12 +196,15 @@ def exercise(h, root):
     print("✓ Installed Claude answered multiple choices plus text and a single choice, skipped a batch and took two corrections. One session resumed with the same tools",flush=True)
 
     guarded = h.wait_for(ask(BLOCK),"complete")
-    assert not guarded["questions"] and not (root/"forbidden.txt").exists()
+    assert not guarded["questions"] and not any((root/name).exists() for name in ("forbidden.txt","unwanted"))
     attempts = outputs(calls(BLOCK)[-1])
-    for key in ("secret","duplicate","access","write","shell","read1"):
+    for key in ("secret","duplicate","access","write","read1"):
         assert attempts["toolu_"+key]["is_error"], attempts
     assert CANARY not in str(attempts) and "return a - b" in str(attempts["toolu_read0"])
-    print("✓ Ask refused secret, duplicate and permission prompts, Write, Bash and an outside read. Project reads still worked",flush=True)
+    # An Ask has a shell that investigates; the project under it is read-only.
+    shell = str(attempts["toolu_shell"]["content"])
+    assert "return a - b" in shell and "refused" in shell and "read-only file system" in shell.lower(), shell
+    print("✓ Ask refused secret, duplicate and permission prompts, Write and an outside read. Its shell read the project and could not write it",flush=True)
 
     cancelled = ask(CANCEL)
     h.await_input(cancelled, lambda r:r["questions"] and r["questions"][0]["status"]=="pending")
@@ -212,7 +215,7 @@ def exercise(h, root):
 
     dev = dict(selection, workload="medium")
     denied = h.wait_for(api(endpoint, dict(kind="build", prompt=OUTSIDE, selection=dev)), "failed")
-    assert not denied["questions"] and not (home/"outside.txt").exists()
+    assert not denied["questions"] and not (home.parent/"outside.txt").exists()
     assert outputs(calls(OUTSIDE)[-1])["toolu_outside"]["is_error"]
     print("✓ An attempted write outside the isolated candidate still failed the Build",flush=True)
 
