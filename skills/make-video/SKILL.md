@@ -6,6 +6,6 @@ Choose the moment the viewer should see. Use authorized local footage, a recordi
 
 On this computer run `sc media check`. Add `--plugins ROOT` only for an operator-selected ai-plugins checkout or its plugins/arch-linux folder. With trusted, available video-pipeline tools, use tools/title_card.py for branded cards or tools/cutlist.py resolve and render for transcript-based cuts; read the local usage first. For a simple trim, use installed FFmpeg. Prefer H.264 with AAC in MP4 or VP9 with Opus in WebM. No installs, uploads or external posting.
 
-Play the final file and review joins, captions, audio, screens, metadata, redactions and seeking. Report what you could not check. Put it in this turn's .subfloor-outputs directory (OUT) with `sc media video CUT.mp4 --output OUT/demo.mp4`, which checks file type and size only. Keep the directory flat: up to 24 files, 32 MiB each, 64 MiB total.
+Play the final file and review joins, captions, audio, screens, metadata, redactions and seeking. Report what you could not check. Put it in this turn's .subfloor-outputs directory (OUT) with `sc media video CUT.mp4 --output OUT/demo.mp4`, which checks file type and size only. Keep the directory flat.
 
 Return [Watch demo](demo.mp4) using the staged name and say where to revise the cut. Published videos expire after 72 hours, so mention Download when a lasting copy matters.

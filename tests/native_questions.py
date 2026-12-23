@@ -238,7 +238,7 @@ def exercise(h, root):
 
     h.stop()
     long = "SF_TEST_LONG_CALL" in os.environ
-    h.env["SF_TIMEOUT"] = "7200" if long else "6"
+    h.env["SF_QUESTION_WAIT"] = "600" if long else "4"
     h.launch()
     turn = api(url+"/runs", {"kind":"ask","prompt":"Prepare the monthly report.",
                             "selection":{"workload":"question",**lead("local-missed")}})

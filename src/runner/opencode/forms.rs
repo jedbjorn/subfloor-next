@@ -456,6 +456,7 @@ impl Form {
                 custom,
                 min,
                 max,
+                command: None,
             };
             if rows.is_some_and(|rows| !consistent(&rows[i], &field)) {
                 return None;

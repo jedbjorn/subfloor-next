@@ -35,6 +35,7 @@ export async function scheduler(page, url, { project, held }) {
     const card = page.getByRole('region', { name: 'Turns at once' })
     await card.getByText('Up to 4 turns at once · 1 check · 1 background job').waitFor()
     await card.getByText('2 running · 1 waiting').waitFor()
+    await card.getByText(/^Last 30 days: \d+ turns · 0 stalled · 0 died$/).waitFor()
     await capture(card, 'caps-' + suffix)
   }
   const card = page.getByRole('region', { name: 'Turns at once' })

@@ -1,8 +1,8 @@
 //! Owner-only activation. GitHub identity is confirmed outside the
 //! transaction and both file and database revisions must still match.
 use super::{
-    Actor, Api, App, Connection, Json, LOCAL, Project, State, Tx, Uuid, bad, denied, event_input,
-    intake, owner, stale,
+    Actor, Api, App, Json, LOCAL, Project, State, Tx, Uuid, bad, denied, event_input, intake,
+    owner, stale,
 };
 use crate::{conflict, github::broker::Repository, maintenance::dashboard};
 use axum::{
@@ -64,7 +64,7 @@ impl Setting {
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(stale)?;
-        if p.mode == "off" || p.repository.is_empty() {
+        if p.mode == "off" || p.repository.is_empty() || !p.mine() {
             return Err(stale());
         }
         if matches!(
@@ -83,18 +83,17 @@ impl Setting {
 pub(crate) async fn change(
     State(app): State<App>,
     actor: Actor,
-    connection: Connection,
     Path(id): Path<Uuid>,
     uri: Uri,
     request: Result<Json<Setting>, JsonRejection>,
 ) -> Api {
-    owner(actor, connection)?;
+    owner(actor)?;
     if uri.query().is_some() {
         return Err(denied());
     }
     let Json(setting) = request.map_err(|_| invalid())?;
     let mut tx = app.db.begin().await?;
-    let p = Project::lock(&mut tx, id).await?;
+    let p = Project::lock(&mut tx, id, LOCAL).await?;
     if setting.action == "off" {
         if setting.repository_id.is_some() || setting.installation_id.is_some() {
             return Err(invalid());
@@ -137,7 +136,7 @@ pub(crate) async fn change(
             .map_err(|_| conflict("Check the numeric repository ID and GitHub read access."))?;
         }
         tx = app.db.begin().await?;
-        let now = Project::lock(&mut tx, id).await?;
+        let now = Project::lock(&mut tx, id, LOCAL).await?;
         setting.check(&mut tx, &now, Some(&profile.pin)).await?;
         if !current(&app, &profile.pin) {
             return Err(stale());
@@ -156,5 +155,5 @@ pub(crate) async fn change(
     }
     tx.commit().await?;
     app.private_changed(LOCAL);
-    dashboard(&app).await
+    dashboard(&app, LOCAL).await
 }

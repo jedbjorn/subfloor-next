@@ -119,6 +119,8 @@ def fixture():
     elif path == f"commits/{HEAD}/check-runs?filter=latest&per_page=100":
         if case == "incomplete":
             print('Link: <PRIVATE_URL>; rel="next"')
+        if case == "paged":
+            print(f'Link: <{url}{path}&page=2>; rel="next"')
         run = {"head_sha": wrong if case == "old" else HEAD,
                "app": {"id": 11 if case == "different" else TESTS["issuer"]},
                "id": 99, "name": TESTS["name"], "url": url + "check-runs/99",
@@ -130,7 +132,14 @@ def fixture():
         rows = [] if case == "missing" else [run]
         if case == "ambiguous":
             rows.append({**run, "id": 100, "url": url + "check-runs/100", "conclusion": "failure"})
-        data = {"total_count": len(rows) + (case == "partial"), "check_runs": rows}
+        if case == "paged":
+            rows = [{**run, "id": 200 + i, "name": f"Other {i}", "url": url + f"check-runs/{200 + i}"} for i in range(100)]
+        data = {"total_count": len(rows) + (case in ("partial", "paged")), "check_runs": rows}
+    elif path == f"commits/{HEAD}/check-runs?filter=latest&per_page=100&page=2":
+        print(f'Link: <{url}commits/{HEAD}/check-runs?filter=latest&per_page=100&page=1>; rel="prev"')
+        data = {"total_count": 101, "check_runs": [
+            {"head_sha": HEAD, "app": {"id": TESTS["issuer"]}, "id": 99, "name": TESTS["name"],
+             "url": url + "check-runs/99", "status": "completed", "conclusion": "success"}]}
     elif path == f"commits/{HEAD}/statuses?per_page=100":
         item = {"id": 102, "state": "failure" if case == "lint" else "success",
                 "context": LINT["name"], "creator": {"id": LINT["issuer"], "login": "PRIVATE_LOGIN"},
@@ -651,10 +660,13 @@ def exercise(h, project, other):
         expected = case if case in {"pending", "failure", "missing", "ambiguous"} else (
             "missing" if case == "different" else "unknown")
         assert first == {**TESTS, "state": expected, "required": True}, (case, row)
+    # The hundred-and-first check is on the second page.
+    assert check("paged", ready=True)["checks"][0] == {**TESTS, "state": "success", "required": True}
     assert check("lint", ready=True)["checks"][1]["state"] == "failure"
     policy("required", [TESTS, LINT])
-    for case in ["full", "lint", "collision", "stale_status"]:
+    for case in ["lint", "collision", "stale_status"]:
         check(case)
+    check("full", ready=True)
     success = check("success", ready=True)
     assert all(c["required"] and c["state"] == "success" for c in success["checks"])
     assert "PRIVATE_" not in h.sql("SELECT * FROM github_receipts")

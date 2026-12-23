@@ -7,6 +7,10 @@ import time
 import uuid
 
 
+# One white dot.
+PICTURE = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="
+
+
 def key():
     return str(uuid.uuid4())
 

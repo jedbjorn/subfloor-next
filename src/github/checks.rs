@@ -68,7 +68,6 @@ async fn read(repo: &Repository<'_>, head: &str, source: Source) -> Result<Vec<C
         .await?;
     let rows = if checks { &page["check_runs"] } else { &page };
     let rows = rows.as_array().context("missing list")?;
-    ensure!(rows.len() < 100);
     if checks {
         ensure!(page["total_count"].as_u64() == Some(rows.len() as u64));
     }
@@ -170,7 +169,7 @@ pub(super) struct Seen {
     outcome: Outcome,
 }
 
-/// Check runs for `head` from one page, pinned to the repository, head and
+/// Check runs for `head`, pinned to the repository, head and
 /// issuer as `read` pins them. Anything off is an unreadable answer.
 pub(super) fn seen_runs(repository: &str, head: &str, page: &Value) -> Result<Vec<Seen>> {
     let rows = page["check_runs"].as_array().context("missing list")?;

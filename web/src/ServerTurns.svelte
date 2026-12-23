@@ -16,6 +16,7 @@
     running: number
     queued: number
     held: number
+    recent: { turns: number; stalled: number; went_on: number; cancelled: number; died: number }
   }
   let data = $state.raw<Snapshot>()
   let error = $state('')
@@ -54,6 +55,12 @@
     `${data.jobs} ${data.jobs === 1 ? 'background job' : 'background jobs'}`,
   ].join(' · ') : '')
   let work = $derived(data ? `${data.running} running` + (data.queued ? ` · ${data.queued} waiting` : '') : '')
+  let recent = $derived.by(() => {
+    if (!data?.recent.turns) return ''
+    const { turns, stalled, went_on, cancelled, died } = data.recent
+    const how = [went_on && `${went_on} went on`, cancelled && `${cancelled} cancelled`].filter(Boolean).join(', ')
+    return `Last 30 days: ${turns} ${turns === 1 ? 'turn' : 'turns'} · ${stalled} stalled${how ? ` (${how})` : ''} · ${died} died`
+  })
 </script>
 
 <Card as="section" pad aria-label="Turns at once" class="server-turns">
@@ -72,6 +79,7 @@
         {/if}
       </p>
     {/if}
+    {#if recent}<p class="dim small memory">{recent}</p>{/if}
     <Field label="Turn cap" hint="Each turn is one agent working. New work also waits while memory or the processor is short.">
       <select value={data.choice === null ? 'auto' : String(data.choice)} disabled={saving}
         onchange={event => choose(event.currentTarget.value)}>

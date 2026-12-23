@@ -16,7 +16,7 @@
   import RetrySubmission from './RetrySubmission.svelte'
   import { activeDocument, featureScope } from './planning'
   import { featureLabel, specLabel } from './references'
-  import { stepLimit, timeLimit, turnText } from './delivery'
+  import { turnText } from './delivery'
   import type { LaunchDraft, LaunchValues } from './devSetup.svelte'
   import { needsSetup, unitChoices } from './deliveryDefaults'
   import { models, type Selection } from './models.svelte'
@@ -143,10 +143,10 @@
   }
 
   function settings() {
-    const { user, timeout_seconds, delivery_defaults, model, effort, presets } = ws.data!
+    const { user, delivery_defaults, model, effort, presets } = ws.data!
     // Enrollment alone leaves the reviewed models and fallback policy intact.
     const routes = presets.filter(p => p.role !== 'ADM').map(({ follow_latest, ...choice }) => choice)
-    return JSON.stringify([user, delivery_defaults, timeout_seconds, model, effort, routes, ws.project!.environment_revision,
+    return JSON.stringify([user, delivery_defaults, model, effort, routes, ws.project!.environment_revision,
       linked && ws.project!.plan_revision, target.conversation && ws.runs.at(-1)?.id])
   }
   let pending = $derived(ws.pending[key])
@@ -183,7 +183,6 @@
   let line = $derived(summary({ kind: v.kind, review, plan: planning, units, drive: review && v.drive, here: !!target.conversation }))
   let granted = $derived(carried(offer, { ...Object.fromEntries(others.map(s => [s.key, !!v.more[s.key]])), merge: merges && merge }))
   let turns = $derived(review ? turnText(v.repairs, planning, units) : wake ? 'Up to 2 model turns' : '1 model turn')
-  let limit = $derived(review ? stepLimit(ws.data!.timeout_seconds) : timeLimit(ws.data!.timeout_seconds) + ' limit' + (wake ? ' per run' : ''))
   // Focus goes to Start when a role filled the form in and nothing is missing: read, glance, Enter.
   const ready = untrack(() => !!from && !resume && !disabled)
   // A reply can land mid-keystroke or mid-click. A form that opened by
@@ -376,7 +375,7 @@
   </form>
   {#snippet footer()}
     <div class="foot">
-      <p class="limits small dim"><strong>{turns}</strong> · {limit}</p>
+      <p class="limits small dim"><strong>{turns}</strong></p>
       <div class="actions">
         <Button type="button" disabled={busy} onclick={dismiss}>Cancel</Button>
         <Button type="submit" form="launch-form" variant="primary" data-focus={ready ? '' : undefined} aria-describedby="launch-summary"

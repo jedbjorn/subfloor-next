@@ -278,7 +278,7 @@ pub(crate) struct Launch {
     /// Whose run it is: only this person's keys serve it.
     pub(super) login: String,
     project: Option<Uuid>,
-    timeout: Duration,
+    limit: Option<Duration>,
     held: Mutex<Option<Held>>,
 }
 
@@ -290,7 +290,7 @@ impl Launch {
         login: &str,
         project: Option<Uuid>,
         model: Option<&str>,
-        timeout: Duration,
+        limit: Option<Duration>,
     ) -> Result<Self> {
         let cfg = &app.cfg;
         let binary = binary(cfg)?;
@@ -321,7 +321,7 @@ impl Launch {
             member,
             login: login.to_owned(),
             project,
-            timeout,
+            limit,
             held: Mutex::default(),
         };
         if model.is_some() {
@@ -355,7 +355,7 @@ impl Launch {
                 self.project,
                 account.kind,
                 account.alias.as_deref(),
-                self.timeout + MARGIN,
+                crate::runner::lease_time(self.limit),
             )
             .context("OpenCode cannot reach the vault. Restart Subfloor")?;
             *held = Some(Held {

@@ -63,7 +63,7 @@ export type BuildReview = {
 export type Assignment = {
   launch?: Launch
   prompt: string; kind: Kind; role: Role; conversation_id: string | null
-  sprint_go?: { number: number; user: string; timeout_seconds: number; from_run?: string }
+  sprint_go?: { number: number; user: string; from_run?: string }
   spec_review?: Run['spec_review']
   mixed_helpers?: HelperChoice[]
   stream_split?: { stream_id: string }
@@ -171,8 +171,8 @@ class Workspace {
   questionDraft = $state<QuestionDraft>()
 
   launch(expected: Policy | null, override = false, from_run?: string): Launch {
-    const { user, delivery_defaults, timeout_seconds } = this.data!
-    return { user, project: this.project!.id, grant: delivery_defaults!.grant, timeout_seconds,
+    const { user, delivery_defaults } = this.data!
+    return { user, project: this.project!.id, grant: delivery_defaults!.grant,
       expected, override: override || undefined, from_run }
   }
 

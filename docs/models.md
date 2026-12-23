@@ -200,8 +200,10 @@ On an interactive terminal, the CLI shows the saved helper choices and asks you 
 
 | Mode | What agents do |
 | --- | --- |
-| Approve for me | Run the commands the work needs. The harness's own reviewer stops risky ones and the host asks you in **Check in**: **Allow** or **Deny**. If you are away, the agent finishes what it can without the command after ten minutes, keeps the work in the chat's checkout and waits in **Check in** naming the command, with no expiry. **Allow** there continues the same chat to run it and finish; **Deny** closes it. |
+| Approve for me | Run the commands the work needs. The harness's own reviewer stops risky ones and the host asks you in **Check in**: **Allow**, **Deny** or **Always allow in this project**. If you are away, the agent finishes what it can without the command after ten minutes, keeps the work in the chat's checkout and waits in **Check in** naming the command, with no expiry. **Allow** there continues the same chat to run it and finish; **Deny** closes it. |
 | Full access | Run any command with no approvals and no harness sandbox. |
+
+**Always allow in this project** counts for exactly that command, for your own agents. **Settings → General** lists what you allowed; remove one to be asked again.
 
 Per harness: Claude Code uses `auto` mode in Approve for me and allows Bash, Edit and Write without asking in Full access, where a question can still reach you. Codex uses `workspace-write` with approvals on request through its `auto_review` reviewer, or `danger-full-access` with no approvals. OpenCode writes only the checkout in Approve for me and asks when the same call keeps failing, or allows everything. The network is open on all three, and every turn can search the web and read pages with the harness's own tools: Codex's live web search, Claude Code's WebSearch and WebFetch, and OpenCode's page reader and search, which sends its queries to Exa's hosted service.
 

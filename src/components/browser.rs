@@ -612,7 +612,7 @@ pub async fn install_local(state: &Path, header: Value, files: &[(PathBuf, u64)]
     let root = local_root(state);
     let parent = root.parent().context("components folder")?;
     fetch::private_dirs(state, parent).await?;
-    let mut cmd = crate::runner::process::harness_command(Path::new("/usr/bin/python3"), parent);
+    let mut cmd = crate::runner::process::command(Path::new("/usr/bin/python3"), parent);
     cmd.args([
         "-I",
         "-c",
@@ -655,7 +655,7 @@ pub async fn box_tarball(
         return Ok((path, sha.to_owned(), meta.len()));
     }
     let partial = path.with_file_name(format!(".partial-{}", Uuid::new_v4()));
-    let mut cmd = crate::runner::process::harness_command(Path::new("/usr/bin/tar"), &p.folder);
+    let mut cmd = crate::runner::process::command(Path::new("/usr/bin/tar"), &p.folder);
     cmd.args([
         "--sort=name",
         "--owner=0",

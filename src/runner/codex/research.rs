@@ -249,21 +249,27 @@ async fn listen(
             requests += 1;
             ensure!(requests <= 2000, "Too many research tool requests");
             let fresh = seen_calls.insert(key.to_owned()) & seen_ids.insert(id.clone());
-            let (ok, text) = if fresh {
+            let reply = if fresh {
                 progress.note(if tool == "web_search" {
                     "Searching the web"
                 } else {
                     "Reading a web page"
                 });
                 let result = child.call(tool, &params["arguments"]).await;
-                (!result.is_error, result.text)
+                crate::research::tool::Reply {
+                    ok: !result.is_error,
+                    text: result.text,
+                    images: result.images,
+                }
             } else {
-                (false, "Duplicate tool request refused.".to_owned())
+                crate::research::tool::Reply {
+                    ok: false,
+                    text: "Duplicate tool request refused.".to_owned(),
+                    images: Vec::new(),
+                }
             };
             server
-                .send(&json!({"id":id,"result":{
-                    "success":ok,"contentItems":[{"type":"inputText","text":text}]
-                }}))
+                .send(&json!({"id":id,"result":super::lead_reply(&reply)}))
                 .await?;
             continue;
         }

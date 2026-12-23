@@ -20,17 +20,23 @@ pub(super) struct Check {
 pub(super) struct Execution {
     pub passed: bool,
     pub code: Option<i64>,
-    pub log: String,
+    /// What the host says about the run, before the command's output.
+    pub head: String,
+    pub log: crate::full::Kept,
 }
 
 impl Execution {
-    pub fn report(self) -> (bool, String) {
-        // Local and remote dev check logs alike.
-        crate::vault::detect::seen(
-            crate::vault::detect::At::new("check", crate::vault::detect::Direction::Command),
-            &self.log,
-        );
-        (self.passed, crate::vault::scrub::scrub_owned(self.log))
+    /// The result and what the agents read of the output. Passed or failed is
+    /// the exit code's word, never a summary's.
+    pub async fn report(self, files: Option<&crate::full::Files>, limit: usize) -> (bool, String) {
+        let limit = limit.saturating_sub(self.head.len());
+        let what = if self.passed {
+            "a check that passed"
+        } else {
+            "a check that failed"
+        };
+        let log = self.log.show(files, what, limit).await;
+        (self.passed, self.head + &log)
     }
 }
 
@@ -164,7 +170,7 @@ pub(crate) async fn run<F: Future<Output = Result<(bool, String)>> + Send>(
     verify: &str,
     value: &Value,
     tree: &str,
-    mut execute: impl FnMut(String) -> F,
+    mut execute: impl FnMut(String, usize, usize) -> F,
 ) -> Result<Evidence> {
     let list = plan(verify, value)?;
     ensure!(
@@ -173,16 +179,17 @@ pub(crate) async fn run<F: Future<Output = Result<(bool, String)>> + Send>(
     );
     // Share the existing log budget fairly. Reserve space for the base and
     // tree IDs, headings and truncation markers, even on a noisy first step.
-    let limit = 60 * 1024 / list.len();
+    // Each command's whole output is kept as a file.
+    let limit = crate::full::WHOLE.min(60 * 1024 / list.len());
     let mut log = String::new();
     let mut checks = Vec::new();
     let mut passed = true;
     let mut blocked = false;
-    for Check { label, script } in list {
+    for (n, Check { label, script }) in list.into_iter().enumerate() {
         let mut duration_ms = None;
         let status = if passed {
             let start = Instant::now();
-            let result = execute(script).await;
+            let result = execute(script, n + 1, limit).await;
             duration_ms = Some(start.elapsed().as_millis() as u64);
             let output = match result {
                 Ok((ok, output)) => {
@@ -246,7 +253,7 @@ mod tests {
             json!([{"label":"Live drive","script":"true"}]),
         ] {
             assert!(
-                run("true", &invalid, "tree", |_| async { panic!() })
+                run("true", &invalid, "tree", |_, _, _| async { panic!() })
                     .await
                     .is_err()
             );
@@ -261,7 +268,7 @@ mod tests {
             {"label":"Types","script":"true"},
             {"label":"Build","script":"false"}
         ]);
-        let evidence = run("true", &list, "tree", |script| async move {
+        let evidence = run("true", &list, "tree", |script, _, _| async move {
             Ok((script == "true", format!("\0{}", "語".repeat(30000))))
         })
         .await

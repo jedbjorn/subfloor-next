@@ -269,12 +269,19 @@ impl Lease<'_> {
                     script,
                     &p.packs,
                     Verification::Baseline(self),
+                    &super::Keep::loose(true),
                 )
                 .await
         } else {
-            super::verify_copy(&snapshot.checkout, &p.head.tree, script, &p.packs, || {
-                self.authorized()
-            })
+            let keep = super::Keep::loose(true);
+            super::verify_copy(
+                &snapshot.checkout,
+                &p.head.tree,
+                script,
+                &p.packs,
+                keep,
+                || self.authorized(),
+            )
             .await
         };
         self.authorized().await?;
@@ -380,7 +387,7 @@ impl Lease<'_> {
         )
         .await
         else {
-            steps.record("blocked. Check Git objects, submodules and the 64 MiB snapshot limit.");
+            steps.record("blocked. Check the project's Git objects and the 64 MiB snapshot limit.");
             return Ok(false);
         };
         steps.phase = None;
@@ -433,8 +440,8 @@ impl Lease<'_> {
     }
 }
 
-// Progress lives outside the deadline so a timeout identifies the exact
-// phase and preserves completed steps. The remaining labels are skipped.
+// Completed steps stay when a later one ends the test. The remaining labels
+// are skipped.
 struct Steps {
     pending: VecDeque<String>,
     details: Vec<String>,
@@ -531,11 +538,9 @@ pub(crate) async fn run(
     let mut steps = Steps::new(proposal, &plan);
     let machine = lease.reserve().await?;
     app.changed();
-    let result = timeout(
-        Duration::from_secs(app.cfg.timeout),
-        lease.perform(machine, &plan, &mut steps),
-    )
-    .await;
+    // No clock: a project's checks can take hours. Cancelling the turn, a
+    // change of access and the end of the server all stop it (`guarded`).
+    let result = lease.perform(machine, &plan, &mut steps).await;
     sqlx::query(
         "UPDATE machine_maintenance SET setup_until='-infinity',setup_id=NULL,setup_project=NULL
         WHERE machine_id=$1 AND setup_id=$2",
@@ -546,13 +551,7 @@ pub(crate) async fn run(
     .await
     .context(CHANGED)?;
     app.changed();
-    let passed = match result {
-        Ok(status) => status?,
-        Err(_) => {
-            steps.record("blocked · setup timed out. Check target load and test duration.");
-            false
-        }
-    };
+    let passed = result?;
     Ok(Receipt {
         passed,
         summary: steps.summary(),

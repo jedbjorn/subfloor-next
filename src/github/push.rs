@@ -13,7 +13,6 @@ use std::{
     io::Write as _,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::{Path, PathBuf},
-    time::Duration,
 };
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, BufReader},
@@ -218,7 +217,7 @@ pub(super) fn sandbox_with(objects: &Path, binds: &[&Path]) -> Vec<OsString> {
     args.extend(
         [
             "--size",
-            "134217728",
+            &crate::runner::bundle::workspace(),
             "--tmpfs",
             "/work",
             "--chdir",
@@ -417,7 +416,7 @@ impl Send<'_> {
             tokio::io::copy(&mut out, &mut tokio::io::sink()).await?;
             Ok((commit, known, large, whole, scan.findings))
         });
-        let result = timeout(Duration::from_secs(180), run).await;
+        let result = timeout(crate::runner::bundle::patience(self.approved.diff), run).await;
         drop(cmd);
         drop(pipe);
         let Ok(Ok((status, (commit, known, large, whole, mut findings), _))) = result else {
@@ -459,7 +458,7 @@ impl Send<'_> {
         let run = process::execute(&mut cmd, self.approved.diff.as_bytes(), |pipe| {
             process::capture(pipe, 64 * 1024)
         });
-        let result = timeout(Duration::from_secs(180), run).await;
+        let result = timeout(crate::runner::bundle::patience(self.approved.diff), run).await;
         drop(cmd);
         drop(pipe);
         let Ok(Ok((status, ..))) = result else {

@@ -106,14 +106,6 @@ pub async fn send(
             "Answer or skip the live question before steering.",
         ));
     }
-    let room=sqlx::query_scalar::<_,bool>(
-        "SELECT count(*)<64 AND coalesce(sum(octet_length(body)),0)+$2<=65536 FROM run_inputs WHERE run_id=$1")
-        .bind(run).bind(body.len() as i64).fetch_one(&mut *tx).await?;
-    if !room {
-        return Err(conflict(
-            "This turn has reached its live input limit. Keep the rest for the next turn.",
-        ));
-    }
     sqlx::query(
         "INSERT INTO run_inputs(id,run_id,body,stage,round,unit) VALUES($1,$2,$3,$4,$5,$6)",
     )

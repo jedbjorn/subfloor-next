@@ -134,7 +134,7 @@
 
 {#snippet followUp()}
   <form class="row follow" onsubmit={follow}>
-    <input class="control grow" aria-label="Follow-up question" placeholder="Ask a follow-up…" maxlength="1024"
+    <input class="control grow" aria-label="Follow-up question" placeholder="Ask a follow-up…"
       bind:value={question} disabled={busy}/>
     <Button type="submit" variant="primary" size="sm" disabled={busy || !question.trim()}>Follow up <ArrowRight size={14}/></Button>
   </form>

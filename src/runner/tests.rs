@@ -77,9 +77,11 @@ impl Fixture {
             browser: None,
             commands: Default::default(),
             scope: Vec::new(),
+            full: None,
+            pictures: Vec::new(),
             model: Some("sample".into()),
             effort: Some("high".into()),
-            timeout: Duration::from_secs(10),
+            timeout: Some(Duration::from_secs(10)),
         }
     }
 }
@@ -98,6 +100,7 @@ async fn perform(job: Job) -> Result<Outcome> {
                     Activity::Check(ack) => {
                         let _ = ack.send(());
                     }
+                    Activity::Quiet { .. } | Activity::Moving => {}
                 }
             }
         }
@@ -160,7 +163,7 @@ exec unshare --user --map-root-user --net -- python3 -I -B "$HOME/tests/native_s
     job.bot_pr = true;
     job.model = Some("gpt-5.5".into());
     job.profile = Some(home);
-    job.timeout = Duration::from_secs(30);
+    job.timeout = Some(Duration::from_secs(30));
     let (progress, _receiver) = mpsc::channel(16);
     let (_keep, cancel) = watch::channel(false);
     let out = run(&job, Phase::Develop, progress, Default::default(), cancel)
@@ -286,7 +289,7 @@ async fn cancellation_stops_child_group_and_timeout_is_bounded() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!path.join("orphan").exists());
     let mut job = f.job("build", "wait", None);
-    job.timeout = Duration::from_millis(100);
+    job.timeout = Some(Duration::from_millis(100));
     let err = perform(job).await.unwrap_err();
     assert!(
         err.to_string()
@@ -501,40 +504,64 @@ async fn both_providers_resume_exact_ids_and_report_only_native_compaction() {
 }
 
 #[tokio::test]
-async fn a_busy_step_outlives_the_quiet_limit_and_a_silent_one_stops() {
-    let progress = Progress::quiet();
-    let quiet = Duration::from_millis(300);
-    let busy = async {
-        for _ in 0..8 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            progress.note("tool event");
-        }
-    };
+async fn a_silent_step_is_reported_and_only_a_clock_of_its_own_ends_it() {
+    let (channel, mut shown) = mpsc::channel(16);
+    let progress = Progress::new(channel, Default::default());
+    let every = Duration::from_millis(100);
+    let started = process::Started::default();
     tokio::select! {
-        _ = progress.silent(quiet, ceiling(quiet), || Duration::ZERO) => panic!("a step with progress was stopped"),
-        _ = busy => {}
+        _ = progress.silence(every, &started) => unreachable!(),
+        _ = progress.expired(None, || Duration::ZERO) => panic!("stopped without a clock"),
+        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
     }
-    let silent = tokio::time::Instant::now();
-    progress
-        .silent(quiet, ceiling(quiet), || Duration::ZERO)
-        .await;
-    let waited = silent.elapsed();
-    assert!(waited >= Duration::from_millis(250) && waited < Duration::from_millis(900));
-    // However busy, a step ends at the ceiling.
-    let busy = Progress::quiet();
+    let mut lines = 0;
+    while let Ok(activity) = shown.try_recv() {
+        match activity {
+            Activity::Stage(line) => {
+                assert_eq!(line, "Nothing new for 0 s. Still running.");
+                lines += 1;
+            }
+            // Nothing it started works.
+            Activity::Quiet { stalled } => assert!(stalled),
+            _ => panic!("went on"),
+        }
+    }
+    assert!((1..=9).contains(&lines), "{lines}");
+    // Any sign of progress starts the count again.
+    tokio::select! {
+        _ = progress.silence(Duration::from_millis(500), &started) => unreachable!(),
+        _ = async {
+            for _ in 0..12 {
+                progress.touch();
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        } => {}
+    }
+    assert!(shown.try_recv().is_err());
+    // Waiting for the person is not the step's time.
+    let limited = Progress::quiet();
+    let limit = Some(Duration::from_millis(100));
     let start = tokio::time::Instant::now();
-    let chatter = async {
-        loop {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            busy.stage("still going");
-        }
-    };
-    tokio::select! {
-        _ = busy.silent(Duration::from_millis(100), Duration::from_millis(400), || Duration::ZERO) => {}
-        _ = chatter => unreachable!(),
-    }
-    assert!(start.elapsed() >= Duration::from_millis(400));
+    limited.expired(limit, || Duration::from_millis(100)).await;
+    assert!(start.elapsed() >= Duration::from_millis(190));
     assert_eq!(span(Duration::from_secs(7200)), "2 h");
     assert_eq!(span(Duration::from_secs(40)), "40 s");
     assert_eq!(span(Duration::from_secs(5400)), "90 min");
+}
+
+#[tokio::test]
+async fn a_dead_process_is_noticed_while_its_output_is_still_held_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = process::command(Path::new("/bin/sh"), dir.path());
+    // Something in a session of its own keeps the pipe.
+    cmd.args(["-c", r#"setsid sleep 60 & echo '{"type":"last"}'"#]);
+    let mut session = process::Interactive::spawn(&mut cmd).unwrap();
+    let ended = async {
+        assert_eq!(session.recv().await.unwrap()["type"], "last");
+        session.recv().await.unwrap_err()
+    };
+    let error = tokio::time::timeout(Duration::from_secs(20), ended)
+        .await
+        .unwrap();
+    assert!(error.to_string().contains("closed before completing"));
 }

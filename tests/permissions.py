@@ -86,7 +86,7 @@ def check(h, project, fresh):
                 if batch["run_id"] == turn["id"]:
                     field, = batch["fields"]
                     assert field["question"] == text, field
-                    assert [o["label"] for o in field["options"]] == ["Allow", "Deny"]
+                    assert [o["label"] for o in field["options"]] == ["Allow", "Deny", "Always allow in this project"][:len(field["options"])]
                     assert field["custom"] is False and field["max"] == 1
                     return batch
             time.sleep(.1)
@@ -94,8 +94,10 @@ def check(h, project, fresh):
         raise AssertionError(f"no question for {turn}: {row['status']} {row['progress']} {row['answer']}")
 
     def answer(turn, batch, allow):
+        # allow: yes, no, or "always" in this project.
+        choice = 2 if allow == "always" else 0 if allow else 1
         api(f"runs/{turn['id']}/questions/{batch['id']}",
-            {"id": h.update("")["id"], "answers": [{"choices": [0 if allow else 1], "text": ""}]})
+            {"id": h.update("")["id"], "answers": [{"choices": [choice], "text": ""}]})
 
     # ---- Defaults and who may change them
     assert api("state")["commands_default"] == "approve"
@@ -129,6 +131,23 @@ def check(h, project, fresh):
         row = wait(turn, "verified", timeout=60)
         assert row["answer"].endswith(" Edited after approval." if allow else " Edit refused."), row["answer"]
     print("✓ Claude Code Approve for me: auto mode, stopped commands and held prompts asked in Check in", flush=True)
+
+    # ---- Always allow: asked once, then never again for this person's agents
+    # until they remove it in the project's settings.
+    stopped = "Claude Code wants to run: git push --force origin main (Untrusted content)"
+    turn = launch("Correct addition PERM_STOPPED", CLAUDE)
+    answer(turn, question(turn, stopped), "always")
+    assert wait(turn, "verified", timeout=60)["answer"].endswith(" Pushed after approval.")
+    allowed, = api(url + "/allowed-commands")
+    assert allowed["command"] == "git push --force origin main"
+    row = wait(launch("Correct addition PERM_STOPPED", CLAUDE), "verified", timeout=60)
+    assert row["answer"].endswith(" Pushed after approval.") and not row.get("questions"), row
+    api(url + f"/allowed-commands/{allowed['id']}/remove", {})
+    assert api(url + "/allowed-commands") == []
+    turn = launch("Correct addition PERM_STOPPED", CLAUDE)
+    answer(turn, question(turn, stopped), False)
+    wait(turn, "verified", timeout=60)
+    print("✓ Always allow in this project: asked once, listed, and asked again after removing it", flush=True)
 
     # ---- The person is away: the question expires, the agent finishes what
     # it can without the command, and the turn waits in Check in naming it

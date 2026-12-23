@@ -553,9 +553,8 @@ mod replay {
         }
         let mut lines = vec![];
         while let Ok(event) = events.try_recv() {
-            match event {
-                Activity::Stage(line) => lines.push(line),
-                Activity::Message(_) | Activity::Check(_) => {}
+            if let Activity::Stage(line) = event {
+                lines.push(line);
             }
         }
         assert_eq!(
@@ -671,8 +670,8 @@ impl Answer {
                     self.message = Some(id.to_owned());
                 }
                 ensure!(
-                    self.text.len() + text.len() <= 128 * 1024,
-                    "OpenCode answer exceeds 128 KiB"
+                    self.text.len() + text.len() <= crate::scheduler::memory::room(),
+                    "OpenCode's answer is larger than the free memory allows"
                 );
                 self.text.push_str(text);
                 progress.message(&self.text);
@@ -944,11 +943,17 @@ pub(super) async fn prompt(
             (None, Some(text)) => text,
             (None, None) => job.prompt.clone(),
         };
+        let mut parts = vec![json!({"type":"text","text":prompt})];
+        if id == 4 {
+            parts.extend(job.pictures.iter().map(
+                |data| json!({"type":"image","data":data,"mimeType":crate::relay::kind(data)}),
+            ));
+        }
         send(
             cli,
             id,
             "session/prompt",
-            json!({"sessionId":sid,"prompt":[{"type":"text","text":prompt}]}),
+            json!({"sessionId":sid,"prompt":parts}),
         )
         .await?;
         if id == 4

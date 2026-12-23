@@ -1,7 +1,7 @@
 //! An optional REV Ask owns a private snapshot. Only the first turn has
 //! this association, even if a later request repeats its words verbatim.
 use super::{Actor, AskSource, Tx};
-use crate::{Api, App, auth::Operator, bad, conflict};
+use crate::{Api, App, auth::Operator, conflict};
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -27,9 +27,9 @@ impl Request {
     // submit holds the project and membership locks and has already
     // resolved duplicate receipts. The document stays pinned until commit.
     pub async fn source(&self, tx: &mut Tx<'_>, pid: Uuid) -> Api<AskSource> {
-        let (feature_id, title, size) = sqlx::query_as::<_, (Option<Uuid>, String, i32)>(
+        let (feature_id, title) = sqlx::query_as::<_, (Option<Uuid>, String)>(
             "SELECT d.feature_id,'Review spec #'||n.number||' · '||d.title||' (revision '||d.revision||')'
-                 ||coalesce(' · Feature #'||fn.number||' · '||f.title,''),octet_length(d.body)
+                 ||coalesce(' · Feature #'||fn.number||' · '||f.title,'')
              FROM documents d JOIN document_numbers n ON n.document_id=d.id
              LEFT JOIN features f ON f.project_id=d.project_id AND f.id=d.feature_id
              LEFT JOIN feature_numbers fn ON fn.feature_id=f.id
@@ -44,11 +44,6 @@ impl Request {
         .ok_or_else(|| {
             conflict("Reopen the latest saved, active spec before asking for a review.")
         })?;
-        if size > 32768 {
-            return Err(bad(
-                "Review accepts up to 32 KiB of Markdown. Shorten or split this spec before sending.",
-            ));
-        }
         Ok(AskSource {
             feature_id,
             chat_title: title,

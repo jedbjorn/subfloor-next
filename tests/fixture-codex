@@ -454,6 +454,9 @@ if not isolated and ("Choose a report layout" in request or "Ask it again if it 
     ask(request, frame)
 else:
     reply(frame, turn={"id":turn})
+if "LEAVE:" in prompt:
+    import fixture_leftovers
+    fixture_leftovers.leave(prompt)
 # Not the titles of active work that PLN is told about after the request.
 _asked = prompt.split("\nActive work. You manage")[0]
 if "HOLD:" in _asked:
@@ -556,13 +559,21 @@ if mixed or "MIXED-FORGE" in request:
     sys.dont_write_bytecode = True
     import fixture_helpers
     fixture_helpers.lead(params, session, turn, prompt, request, mixed)
+aside = None
 if prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:")):
     sys.dont_write_bytecode = True
     import fixture_helpers
-    answer = fixture_helpers.advice(prompt, resumed)
+    aside = fixture_helpers.advice(prompt, resumed)
+elif snapshot and prompt.startswith(("Subfloor. Summarize the output of ", "Subfloor. Describe ")):
+    sys.dont_write_bytecode = True
+    import fixture_helpers
+    pictures = frame["params"]["input"][1:]
+    assert all(p["type"] == "image" for p in pictures), pictures
+    aside = fixture_helpers.small(prompt, [p["url"].removeprefix("data:image/png;base64,") for p in pictures])
+if aside is not None:
     emit("thread/tokenUsage/updated", tokenUsage={"total":{"totalTokens":82},
         "last":{"inputTokens":61,"outputTokens":21}})
-    emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":answer})
+    emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":aside})
     emit("turn/completed", turn={"id":turn,"status":"completed"})
     sys.exit(0)
 if unit:
@@ -570,7 +581,7 @@ if unit:
     assert readonly == (request in ("ask","fail","noisy"))
     emit("item/started",item={"type":"commandExecution","command":"private tool arguments"})
     if request == "noisy":
-        print("x"*750000,flush=True)
+        print("x"*17_000_000,flush=True)
         print("x"*750000,file=sys.stderr,flush=True)
     elif request == "sandbox":
         emit("item/completed",item={"type":"commandExecution","status":"failed",
@@ -768,6 +779,18 @@ if readonly:
     elif "repeat context" in request:
         # A full 256 KiB handoff is too long for one reply: fold the filler.
         answer = re.sub("é{2,}", "é…", prompt)
+    elif "Hand me the totals as files" in request:
+        try:
+            Path("calculator.py").write_text("changed")
+            raise AssertionError("an Ask changed a project file")
+        except OSError:
+            pass
+        # In the project's own folder there is nothing to write to.
+        assert not Path(".subfloor-outputs").exists()
+        dest = Path(re.search(r"/tmp/\.subfloor-outputs/[0-9a-f-]+", prompt).group())
+        for n in range(30):
+            (dest / f"total-{n}.md").write_text(f"# Total {n}\n")
+        answer = "Here they are: [Total 0](total-0.md)."
     elif "Plan a calculator correction" in request:
         answer = "Correct addition in calculator.py. Cover positive inputs with a regression test."
 elif request.startswith("Show the calculator fix in a deck and a short demo"):

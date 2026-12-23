@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 type Tx = Transaction<'static, Postgres>;
 
-const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature, priority), add_to_flag (number, note, priority), resolve_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes).";
+const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature, priority), add_to_flag (number, note, priority), resolve_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes).";
 const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
 
 #[derive(Deserialize)]
@@ -29,6 +29,7 @@ struct Args {
     feature: Option<Value>,
     status: Option<String>,
     stream: Option<Value>,
+    blockers: Option<Vec<Value>>,
     summary: Option<String>,
     criteria: Option<String>,
     document_kind: Option<String>,
@@ -110,6 +111,7 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         "resolve_flag" => update_flag(g, &mut tx, &args, true).await,
         "move_feature" => move_feature(g, &mut tx, &args).await,
         "add_feature" => add_feature(g, &mut tx, &args).await,
+        "edit_feature" => edit_feature(g, &mut tx, &args).await,
         "save_document" => save_document(g, &mut tx, &args).await,
         _ => Err(Refused(FIELDS.to_owned())),
     };
@@ -157,6 +159,7 @@ fn said(r: &Receipt, label: &str, number: Option<i32>, title: &str) -> String {
         "added" => "Added to",
         "resolved" => "Resolved",
         "moved" => "Moved",
+        "edited" => "Changed",
         "created" => "Added",
         "saved" => "Saved",
         "revised" => "Revised",
@@ -167,7 +170,7 @@ fn said(r: &Receipt, label: &str, number: Option<i32>, title: &str) -> String {
     };
     let number = number.map_or_else(|| "(number unavailable)".to_owned(), |n| format!("#{n}"));
     let mut out = format!("{verb} {label} {number} · {title}");
-    if !r.detail.is_empty() && matches!(r.action, "moved" | "noted") {
+    if !r.detail.is_empty() && matches!(r.action, "moved" | "edited" | "noted") {
         out.push_str(&format!(" ({})", r.detail));
     }
     out.push_str(match r.action {
@@ -353,14 +356,13 @@ fn revision_of(v: &Value) -> Result<i32, Stop> {
         .ok_or_else(|| Refused("Use the revision number you read.".to_owned()))
 }
 
-async fn move_feature(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
-    let status = need(&a.status, "status").map_err(Refused)?;
-    let id = match number(a.number.as_ref()).map_err(Refused)? {
-        Some(n) => find(g, tx, "feature", n).await?,
-        None => g.feature.ok_or_else(|| {
+/// The feature a change names, or the chat's own, as it is now.
+async fn feature_now(g: &Grant, tx: &mut Tx, a: &Args) -> Result<(Uuid, Feature), Stop> {
+    let id = feature_or_chat(g, tx, a.number.as_ref())
+        .await?
+        .ok_or_else(|| {
             Refused("This chat has no feature. Send the feature's number.".to_owned())
-        })?,
-    };
+        })?;
     type Row = (
         i32,
         String,
@@ -371,7 +373,7 @@ async fn move_feature(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
         Vec<Uuid>,
         Vec<Uuid>,
     );
-    let (revision, title, stream_id, summary, criteria, before, blockers, decisions) =
+    let (revision, title, stream_id, summary, criteria, status, blockers, decisions) =
         sqlx::query_as::<_, Row>(
             "SELECT revision,title,stream_id,summary,criteria,status,
                 ARRAY(SELECT blocker_id FROM feature_blockers WHERE feature_id=f.id),
@@ -383,34 +385,97 @@ async fn move_feature(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
         .fetch_one(&mut **tx)
         .await
         .map_err(crate::ApiError::from)?;
-    if before == status {
-        return Err(Refused(format!("That feature is already {status}.")));
-    }
     let revision = match &a.revision {
         Some(v) => revision_of(v)?,
         None => revision,
     };
-    planning::save_feature_in(
-        tx,
-        g.project,
-        Feature {
-            id: Some(id),
-            revision: Some(revision),
-            title,
-            stream_id,
-            summary,
-            criteria,
-            status: status.to_owned(),
-            blockers,
-            decisions,
-        },
-    )
-    .await?;
+    let feature = Feature {
+        id: Some(id),
+        revision: Some(revision),
+        title,
+        stream_id,
+        summary,
+        criteria,
+        status,
+        blockers,
+        decisions,
+    };
+    Ok((id, feature))
+}
+
+async fn move_feature(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
+    let status = need(&a.status, "status").map_err(Refused)?;
+    let (id, mut feature) = feature_now(g, tx, a).await?;
+    if feature.status == status {
+        return Err(Refused(format!("That feature is already {status}.")));
+    }
+    let before = std::mem::replace(&mut feature.status, status.to_owned());
+    planning::save_feature_in(tx, g.project, feature).await?;
     Ok(Receipt {
         kind: "feature",
         item: id,
         action: "moved",
         detail: format!("from {before} to {status}"),
+    })
+}
+
+/// Change what a card says. What is left out stays as it is.
+async fn edit_feature(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
+    let (id, mut feature) = feature_now(g, tx, a).await?;
+    let mut changed = Vec::new();
+    for (new, old, name) in [
+        (&a.title, &mut feature.title, "title"),
+        (&a.summary, &mut feature.summary, "summary"),
+        (&a.criteria, &mut feature.criteria, "criteria"),
+    ] {
+        if let Some(new) = new
+            && new != old
+        {
+            old.clone_from(new);
+            changed.push(name);
+        }
+    }
+    if let Some(stream) = a.stream.as_ref().filter(|v| !v.is_null()) {
+        let stream = match stream.as_i64() {
+            Some(0) => None,
+            _ => match number(Some(stream)).map_err(Refused)? {
+                Some(n) => Some(find(g, tx, "stream", n).await?),
+                None => None,
+            },
+        };
+        if stream != feature.stream_id {
+            feature.stream_id = stream;
+            changed.push("stream");
+        }
+    }
+    if let Some(numbers) = &a.blockers {
+        let mut blockers = Vec::new();
+        for n in numbers {
+            if let Some(n) = number(Some(n)).map_err(Refused)? {
+                let blocker = find(g, tx, "feature", n).await?;
+                if !blockers.contains(&blocker) {
+                    blockers.push(blocker);
+                }
+            }
+        }
+        let same = blockers.len() == feature.blockers.len()
+            && blockers.iter().all(|b| feature.blockers.contains(b));
+        if !same {
+            feature.blockers = blockers;
+            changed.push("blockers");
+        }
+    }
+    if changed.is_empty() {
+        return Err(Stop::Same(
+            "Nothing changed: the card already says this.".to_owned(),
+        ));
+    }
+    planning::save_feature_in(tx, g.project, feature).await?;
+    Ok(Receipt {
+        kind: "feature",
+        item: id,
+        action: "edited",
+        detail: changed.join(", "),
     })
 }
 

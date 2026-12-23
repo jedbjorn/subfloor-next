@@ -116,6 +116,8 @@ packages_for() {
         arch:desktop) echo webkit2gtk-4.1 gtk3 libayatana-appindicator ;;
         debian:desktop) echo libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev ;;
         fedora:desktop) echo webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel ;;
+        arch:pdf) echo poppler ;;
+        *:pdf) echo poppler-utils ;;
     esac
 }
 # Newest Rust the distribution offers, without installing it.
@@ -230,6 +232,11 @@ tailscale_steps() {
 detect
 tailscale_steps
 if "$headless"; then say "No desktop session found: setting up the browser host only."; fi
+# Not needed to run: said once here, and to a research agent that meets a PDF.
+if [[ ! -x $root/usr/bin/pdftotext ]]; then
+    if [[ $family == unknown ]]; then how="install Poppler"; else how=$(packages=($(packages_for pdf)); package_command); fi
+    say "Optional: research reads PDFs with Poppler: $how"
+fi
 if (( ${#missing[@]} )); then
     say "Missing: $(list "${missing[@]}")"
     if "$unpackaged"; then

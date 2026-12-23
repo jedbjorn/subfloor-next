@@ -567,6 +567,50 @@ async fn flags_features_and_documents_round_trip(c: Case) {
     assert!(!r.ok && r.text.contains("Unknown roadmap status"), "{r:?}");
     let r = write(&g, json!({"action": "add_feature", "title": "Login"})).await;
     assert!(r.ok, "{r:?}");
+    // The new card gets a criteria text and waits for the chat's own card.
+    let mine: i32 = c
+        .scalar("SELECT number FROM feature_numbers ORDER BY number LIMIT 1")
+        .await;
+    let new: i32 = c.scalar("SELECT max(number) FROM feature_numbers").await;
+    let r = write(
+        &g,
+        json!({"action": "edit_feature", "number": new, "criteria": "Signs in", "title": "Sign in", "blockers": [mine]}),
+    )
+    .await;
+    assert!(
+        r.ok && r.text.contains("(title, criteria, blockers)"),
+        "{r:?}"
+    );
+    let r = write(
+        &g,
+        json!({"action": "edit_feature", "number": new, "criteria": "Signs in", "blockers": [mine]}),
+    )
+    .await;
+    assert!(r.ok && r.text.starts_with("Nothing changed"), "{r:?}");
+    let r = write(
+        &g,
+        json!({"action": "edit_feature", "number": mine, "blockers": [new]}),
+    )
+    .await;
+    assert!(!r.ok && r.text.contains("cycle"), "{r:?}");
+    // Too long: what it is, what fits and what to do.
+    let r = write(
+        &g,
+        json!({"action": "edit_feature", "number": new, "summary": "x".repeat(20_000)}),
+    )
+    .await;
+    assert!(
+        !r.ok
+            && r.text
+                .contains("20 KiB; the most is 16 KiB. Split it into parts"),
+        "{r:?}"
+    );
+    let r = write(
+        &g,
+        json!({"action": "save_document", "title": "Long", "document_kind": "doc", "body": "x".repeat(1_100_000)}),
+    )
+    .await;
+    assert!(!r.ok && r.text.contains("1.1 MiB"), "{r:?}");
     let r = write(&g, json!({"action": "add_feature"})).await;
     assert!(!r.ok && r.text == "Send title.", "{r:?}");
     let r = write(&g, json!({"action": "open_flag", "title": "x", "extra": 1})).await;
@@ -595,6 +639,7 @@ async fn flags_features_and_documents_round_trip(c: Case) {
             "flag:resolved",
             "feature:moved",
             "feature:created",
+            "feature:edited",
             "document:saved"
         ]
     );

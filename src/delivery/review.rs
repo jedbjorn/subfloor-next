@@ -117,7 +117,7 @@ fn assess(text: &str, tree: &str, legacy: bool) -> Assessment {
             "REV did not return a valid assessment with evidence for this exact candidate.",
         )
     };
-    let Some(reply) = decode::<Reply>(text, 16384) else {
+    let Some(reply) = decode::<Reply>(text) else {
         return invalid();
     };
     // Positional arrays are a valid serde struct encoding, but they omit
@@ -125,7 +125,7 @@ fn assess(text: &str, tree: &str, legacy: bool) -> Assessment {
     // never authorized automatic project flags.
     if !reply.findings.is_empty()
         && (legacy
-            || !decode::<Value>(text, 16384).is_some_and(|v| {
+            || !decode::<Value>(text).is_some_and(|v| {
                 v["findings"]
                     .as_array()
                     .is_some_and(|items| items.iter().all(Value::is_object))
@@ -227,7 +227,7 @@ impl Sprint<'_> {
         } else {
             format!(
                 "Inspect repair.patch against the previous findings. The repair_updates_in_order field identifies accepted operator corrections during repair. These are binding requirements. Stay with the original issues, corrections and fix regressions. Previous judgments: {}",
-                json!(history)
+                crate::full::lean(job.full.as_ref(), json!(history))
             )
         };
         let source = if candidate.diff.is_empty() {
@@ -266,7 +266,7 @@ Assess each agreed requirement against the changes from base {base}, the code in
 {drive_guidance}{unit_guidance}Agreed requirements: {scope}
 Candidate patches: {changes}
 Host dev evidence: {evidence}
-{checks}Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approved, changes_requested, stalled, failed or inconclusive), give evidence and reasons, and state blocking gaps (empty for approval). {guide}
+{checks}Return one JSON object. Copy the tree, choose one verdict (approved, changes_requested, stalled, failed or inconclusive), give evidence and reasons, and state blocking gaps (empty for approval). {guide}
 {{"tree":"{tree}","verdict":"…","evidence":"…","gaps":"…"{fields}}}"#,
             drive_guidance = if round.drive.as_ref().is_some_and(|drive| !drive.passed) {
                 "Live drive failed on this candidate. For a fixable behavior failure, return changes_requested with grouped high or medium findings.\n"
@@ -324,7 +324,7 @@ Host dev evidence: {evidence}
             None
         };
         let inline = inline_changes(&candidate.diff, repair.as_deref());
-        let scope = self.scope().await?;
+        let scope = self.scope(job).await?;
         // Capacity and login status may change during verification. Apply
         // the captured policy again for every actual review, including fixes.
         self.select_reviewer(job, attempt).await?;
@@ -389,7 +389,8 @@ Host dev evidence: {evidence}
 }
 // Include the complete textual change or none of it. Review tools may
 // supplement this evidence, but an absent read receipt can never stand in for
-// a missing patch. Keep the 2 MiB export budget separate from model input.
+// a missing patch. A larger change is
+// read from its file, never pasted into the prompt.
 pub(super) fn inline_changes(changes: &str, repair: Option<&str>) -> Option<String> {
     (changes.len() + repair.map_or(0, str::len) <= 64 * 1024)
         .then(|| json!({"changes":changes,"repair":repair}).to_string())

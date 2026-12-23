@@ -69,7 +69,7 @@ pub struct Pack {
     pub setup: &'static str,
 }
 
-/// The first runner version that takes the server's per-step limit.
+/// The first runner version without a clock of 15 minutes.
 const STEP_LIMIT_RUNNER: (u64, u64, u64) = (1, 3, 0);
 /// Nothing replaces a paired runner on its own. A pinned Linux install whose
 /// copy differs from this server's refuses to run until the owner swaps it.
@@ -500,8 +500,11 @@ impl Machine {
         header: Value,
         pack: Vec<u8>,
     ) -> Result<Value> {
-        let limit = if header["operation"] == "drive" {
-            drive::MAX_REPLY
+        let room = header["proof_bytes"]
+            .as_u64()
+            .or(header["log_bytes"].as_u64());
+        let limit = if let Some(room) = room {
+            drive::reply_limit(usize::try_from(room)?)
         } else if header["operation"] == "test" {
             4096
         } else {
@@ -798,6 +801,7 @@ impl Remote {
         script: &str,
         packs: &[String],
         mode: Verification<'_>,
+        keep: &super::Keep<'_>,
     ) -> Result<checks::Execution> {
         let named = matches!(mode, Verification::Named | Verification::Baseline(_));
         let v = self
@@ -830,7 +834,8 @@ impl Remote {
         Ok(checks::Execution {
             passed,
             code,
-            log: format!("Remote dev check · {} · {}\n{}", m.kind, m.platform, log),
+            head: format!("Remote dev check · {} · {}\n", m.kind, m.platform),
+            log: crate::full::Kept::of(keep.files, &keep.name, "remote dev check", log)?,
         })
     }
 
@@ -941,6 +946,10 @@ impl Remote {
                     .map_err(anyhow::Error::msg)?,
             )
         };
+        let flat = super::git::flat(checkout, tree).await?;
+        let (checkout, tree) = flat
+            .as_ref()
+            .map_or((checkout, tree), |f| (&f.checkout, f.tree.as_str()));
         if packs.iter().any(|p| p == "browser") {
             let prepared = probe["components"]["playwright-browsers"]["version"]
                 .as_str()
@@ -973,10 +982,11 @@ impl Remote {
         ).bind(self.run).bind(self.project).bind(m.id).bind(m.revision).fetch_one(&self.db).await?
         };
         ensure!(valid, "Dev settings or project access changed.");
-        // Older runners ignore the limit and keep their own 15 minutes.
+        // A runner before 1.5.0 has a clock: this is the most it takes. One
+        // before 1.3.0 ignores it and keeps its own 15 minutes.
         let mut header = json!({"protocol":1,"operation":"verify","machine":m.id,"project":self.project,
             "run":self.run,"tree":tree,"script":script,"packs":packs,"bytes":pack.len(),
-            "limit_seconds":super::step_limit()});
+            "limit_seconds":31 * 86400});
         // The run and tree are identical across checks, so bind each reply
         // to the individual invocation without transmitting the label.
         let invocation = named.then(Uuid::new_v4);
@@ -989,9 +999,13 @@ impl Remote {
         if let Some(round) = round {
             header["operation"] = json!("drive");
             header["round"] = json!(round);
+            header["proof_bytes"] = json!(crate::scheduler::memory::room());
             if m.platform == "linux" {
                 header["setup"] = json!(super::check_setup(packs));
             }
+        } else {
+            // A runner before 1.5.0 returns the first 32 KiB of the output.
+            header["log_bytes"] = json!(crate::scheduler::memory::room() / 4);
         }
         let started = std::time::Instant::now();
         let v = match m.call(&self.state, target.as_ref(), header, pack).await {
@@ -1061,7 +1075,7 @@ mod tests {
             .split('"')
             .next()
             .unwrap();
-        assert!(!fifteen_minute_runner(&json!(version)) && bundled.contains("limit_seconds"));
+        assert!(!fifteen_minute_runner(&json!(version)));
     }
     #[test]
     fn checks_only_the_named_dev_peer() {

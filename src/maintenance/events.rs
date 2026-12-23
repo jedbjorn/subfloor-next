@@ -3,8 +3,8 @@
 mod policy;
 
 use super::{
-    Actor, Api, App, Connection, DbJson, Finding, Json, LOCAL, Project, State, Task, Tx, Uuid, bad,
-    denied,
+    Actor, Api, App, Connection, DbJson, Extension, Finding, Json, LOCAL, LocalConnection, Project,
+    State, Task, Tx, Uuid, bad, denied,
     event_input::{self, Event, Kind},
     intake, json, owner, pr, runner, stale,
 };
@@ -194,7 +194,11 @@ pub(super) async fn import(
     connection: Connection,
     request: Request,
 ) -> Api {
-    owner(actor, connection)?;
+    let Extension(LocalConnection(local)) = connection;
+    owner(actor)?;
+    if !local {
+        return Err(denied());
+    }
     let headers = request.headers();
     if request.uri().query().is_some()
         || headers.get("x-sf-import").is_none_or(|v| v != "1")
@@ -223,7 +227,7 @@ pub(super) async fn import(
             .fetch_optional(&mut *tx)
             .await?
             .ok_or_else(denied)?;
-    let p = Project::lock(&mut tx, id).await?;
+    let p = Project::lock(&mut tx, id, LOCAL).await?;
     let auth = event.authorize(&mut tx, &p, &profile.pin).await?;
     let Some(receipt) = event.claim(&mut tx, id, &auth).await? else {
         tx.commit().await?;
@@ -263,7 +267,7 @@ pub(super) async fn import(
         None
     };
     let mut tx = app.db.begin().await?;
-    let now = Project::lock(&mut tx, id).await?;
+    let now = Project::lock(&mut tx, id, LOCAL).await?;
     let auth = event.authorize(&mut tx, &now, &profile.pin).await?;
     if auth.revision != receipt.revision || !current(&app, &profile.pin) {
         return Err(stale());

@@ -85,6 +85,8 @@ interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 
   role_message?: { from_role: string; kind: MessageKind; subject: string }
   /** A command stopped while the person was away: Allow or Deny it here. */
   command?: true
+  /** The command may also be allowed from now on in this project. */
+  command_always?: true
 }
 
 /** A step paused at a provider's usage limit. Nothing failed. */
@@ -241,7 +243,6 @@ export interface Job extends JobSummary, WorkRefs {
   conversation_id: string | null
   source_run: string | null
   tree: string
-  timeout_seconds: number
   created_at: string
   started_at: string | null
   finished_at: string | null
@@ -386,7 +387,6 @@ export interface Delivery {
   /** The unit of a sprint this run builds. */
   part?: { sprint: string; unit: number; of: number }
   active_unit?: number | null
-  timeout_seconds?: number
   live_drive?: string | null
   legacy?: boolean
   planner?: Lead | null
@@ -595,7 +595,6 @@ export interface State {
   server_ms: number
   questions: number
   mini_sprints: Run[]
-  timeout_seconds: number
   projects: Project[]
   invitations: Invitation[]
   project_id: string | null

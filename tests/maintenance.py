@@ -51,8 +51,10 @@ def exercise(h, project, fresh):
     assert ask("state")["can_maintain"]
     for remote in (h.OWNER, h.USER):
         assert not ask("state", remote=remote)["can_maintain"]
-        ask("maintenance", remote=remote, status=403)
-        ask(endpoint, form("sync"), remote=remote, status=403)
+    # From any device, for the projects one administers.
+    assert ask("maintenance", remote=h.OWNER) == board()
+    assert ask("maintenance", remote=h.USER)["projects"] == []
+    ask(endpoint, form("sync"), remote=h.USER, status=403)
     mode("track", status=400)
     bind(repo)
     bind(second, other)
@@ -63,7 +65,7 @@ def exercise(h, project, fresh):
     lead = {"provider": "codex", "model": "maintenance", "effort": "high"}
     for change in ({"provider": "opencode"}, {"model": "--arg"}, {"effort": None}):
         ask("maintenance", {"revision": 0, "lead": lead | change}, status=400)
-    ask("maintenance", {"revision": 0, "lead": lead}, remote=h.USER, status=403)
+    assert ask("maintenance", {"revision": 0, "lead": lead}, remote=h.USER)["lead"] == lead and board()["lead"] is None
     assert ask("maintenance", {"revision": 0, "lead": lead})["lead"] == lead
     ask("maintenance", {"revision": 0, "lead": lead}, status=409)
     mode("drive", status=400)
@@ -252,7 +254,7 @@ def exercise(h, project, fresh):
     packet = form("sync")
     h.sql(f"UPDATE members SET role='user' WHERE project_id='{pid}' AND login='local'")
     assert [p["id"] for p in board()["projects"]] == [other]
-    ask(endpoint, packet, status=404)
+    ask(endpoint, packet, status=403)
     h.sql(f"UPDATE members SET role='admin' WHERE project_id='{pid}' AND login='local'")
     assert get()["mode"] == "off"
     mode("track")
@@ -261,8 +263,7 @@ def exercise(h, project, fresh):
     print("✓ Fenced in-flight read, disabled disconnect, removed access and role restoration", flush=True)
 
     # With a cap of one turn, an Ask holds the server so admitted work stays
-    # queued. Race the last two applicants for the third slot across four
-    # different opted-in repositories.
+    # queued. Four opted-in repositories get one place each.
     ask("server/turns", {"turns": 1})
     block = ask(url+"/runs", {"kind":"ask","prompt":"Long running maintenance blocker"})
     h.await_input(block)
@@ -281,28 +282,15 @@ def exercise(h, project, fresh):
         call("pickup", project_id)
     bot.scenario(h, repo, [bot.alert(repo, 10, package="dep-10"), bot.alert(repo, 11, package="dep-11")], [])
     call("pickup", status=409)
-    def race(project_id):
-        # The API helper checks one exact status. Fetch both expected
-        # outcomes at the HTTP layer to ensure neither was a source failure.
-        import http.client
-        conn = http.client.HTTPConnection("127.0.0.1", h.port, timeout=5)
-        conn.request("POST", f"/api/projects/{project_id}/maintenance",
-                     json.dumps(form("pickup", project_id)), {"Content-Type":"application/json", **h.owner_headers()})
-        result = conn.getresponse()
-        data = json.loads(result.read())
-        conn.close()
-        if result.status == 409:
-            assert "three per server" in data["error"], data
-        return result.status
     with ThreadPoolExecutor(2) as pool:
-        assert sorted(pool.map(race, candidates[2:])) == [200, 409]
+        list(pool.map(lambda project_id: call("pickup", project_id), candidates[2:]))
     active = [i for p in board()["projects"] for i in p["items"] if i["state"] == "queued"]
-    assert len(active) == 3 and runs() == 11
+    assert len(active) == 4 and runs() == 12
     for i in active:
         ask(f"runs/{i['run_id']}/cancel", {})
     ask(f"runs/{block['id']}/cancel", {})
     ask("server/turns", {"turns": None})
-    print("✓ Concurrent admissions share a hard limit of three, with a single slot per project", flush=True)
+    print("✓ Every project queues its own fix, one at a time each", flush=True)
 
     meter = Path(h.env["CODEX_HOME"]) / "simulated-percent"
     assert meter.parent == h.state.parent / "fixture-codex-home"
@@ -315,7 +303,7 @@ def exercise(h, project, fresh):
     assert h.sql(f"SELECT count(*) FROM model_usage WHERE run_id='{result['id']}'") == "0"
     meter.write_text("89")
     call("pickup")
-    assert runs() == 12
+    assert runs() == 13
     # The disposable reviewer requests one repair and reports a second
     # window at 96%. The repair must stop without switching the lead.
     bot.scenario(h, repo, [bot.alert(repo, 13, package="REV_REPAIR_REV_RESERVE")], [])
@@ -326,3 +314,37 @@ def exercise(h, project, fresh):
     assert result["delivery"]["rounds"][0]["verdict"] == "changes_requested"
     assert h.sql(f"SELECT step FROM model_usage WHERE run_id='{result['id']}' ORDER BY step") == "lead\nreview"
     print("✓ The 90% reserve blocks new maintenance DEV work and repairs without switching models", flush=True)
+
+    # Another admin runs a project's maintenance from their own device, with
+    # their own lead and accounts. The owner sees who does.
+    def theirs(path, body=None, status=200):
+        return ask(path, body, remote=h.USER, status=status)
+
+    def their_form(operation, **kw):
+        saved = theirs("maintenance")
+        p = get(snapshot=saved)
+        assert "events" not in p and "notify" not in p
+        return {key: p[key] for key in ("revision", "environment_revision", "github_revision")} | {
+            "request_id": str(uuid.uuid4()), "model_revision": saved["revision"], "operation": operation, **kw}
+
+    ask(url+"/members", {"login": h.USER, "role": "admin"})
+    owner_login = get(snapshot=theirs("maintenance"))["run_by"]
+    assert owner_login == h.OWNER, owner_login
+    theirs(endpoint, their_form("sync"), status=409)
+    taken = theirs(endpoint, their_form("set", mode="prepare"))
+    assert get(snapshot=taken)["run_by"] is None and get()["run_by"] == h.USER
+    call("sync", status=409)
+    bot.scenario(h, repo, [bot.alert(repo, 14, package="dep-14")], [])
+    theirs(endpoint, their_form("pickup"))
+    owner = h.sql("SELECT c.owner_login FROM maintenance_attempts a JOIN runs r ON r.id=a.run_id "
+                  "JOIN conversations c ON c.id=r.conversation_id ORDER BY r.created_at DESC LIMIT 1")
+    assert owner == h.USER
+    # Their private chat stays theirs: the owner sees the state alone.
+    assert item(14)["run_id"] is None and item(14)["state"] != "open"
+    mine = item(14, snapshot=theirs("maintenance"))
+    ask(f"runs/{mine['run_id']}/cancel", {}, remote=h.USER)
+    ask(url+"/members", {"login": h.USER, "role": "user"})
+    assert get()["mode"] == "off"
+    mode("prepare")
+    assert get()["run_by"] is None
+    print("✓ A project admin runs maintenance from their own device with their own lead", flush=True)

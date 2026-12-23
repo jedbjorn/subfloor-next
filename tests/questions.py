@@ -51,7 +51,7 @@ def check(h, project, fresh, root):
                 assert batch["project_id"] == project["id"] and batch["provider"] == "codex"
                 assert batch["status"] == "pending" and batch["fields"][0]["question"] == PROMPT
                 assert batch["created_ms"] <= batch["server_ms"] < batch["expires_ms"]
-                assert 0 < batch["expires_ms"] - batch["created_ms"] < int(h.env["SF_TIMEOUT"]) * 1000
+                assert 0 < batch["expires_ms"] - batch["created_ms"] <= 600_000
                 assert not any(t in batch for t in ("session_key", "request_key", "grant_id", "invocation", "exchange"))
                 return batch
             time.sleep(.04)

@@ -84,6 +84,8 @@ pub(crate) struct ReadOnly {
     /// `(copy, path)`: a private copy the harness may change in place of a
     /// single file it shares with the person's other sessions.
     pub copies: Vec<(PathBuf, PathBuf)>,
+    /// What an Ask in the project's own folder sees as `full::ASIDE`.
+    pub aside: Option<PathBuf>,
 }
 
 impl ReadOnly {
@@ -117,6 +119,9 @@ impl ReadOnly {
         }
         for (copy, path) in &self.copies {
             bind("--bind", copy, &real(path));
+        }
+        if let Some(folder) = &self.aside {
+            bind("--bind", folder, Path::new(crate::full::ASIDE));
         }
         for socket in ["/run/docker.sock", "/run/podman/podman.sock"] {
             if Path::new(socket).exists() {
@@ -686,6 +691,7 @@ mod tests {
         }
         let view = ReadOnly {
             keep: vec![root.join("repo")],
+            aside: None,
             writable: vec![root.join("data"), root.join("temp"), root.join("absent")],
             fixed: vec![root.join("data/config")],
             copies: vec![(root.join("temp/shared"), root.join("shared"))],

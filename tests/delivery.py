@@ -307,24 +307,26 @@ def exercise(h, project):
     request(url,team)
     print("✓ Both rounds verified on paired fixture runner and stale registration rejected",flush=True)
 
-    # SF_TIMEOUT guards each step, not the whole delivery: a sprint longer than
-    # it concludes, a check longer than it once did is allowed, and only a
-    # silent step stops, keeping what came before.
+    # No clock ends a step. One that shows nothing for a while says so in its
+    # chat and goes on; a person can stop it, keeping what came before.
     h.stop()
-    h.env["SF_TIMEOUT"]="6"
+    h.env["SF_TIMEOUT"]="1"
     h.launch()
-    request(url,{**team,"verify":h.CHECK+"\nsleep 4"})
-    started = time.monotonic()
-    long = verify("REV_SLOW REV_REPAIR",selection=claude)
-    assert time.monotonic()-started > 12 and len(long["delivery"]["rounds"])==2
-    assert all(r["check"]=="passed" for r in long["delivery"]["rounds"])
-    request(url,{**team,"verify":h.CHECK})
-    silent = wait(launch("REV_WAIT",selection=claude),"blocked",timeout=40)
-    assert "stalled: no progress for 6 s" in silent["progress"] and "Earlier results are kept" in silent["progress"], silent
-    first, = silent["delivery"]["rounds"]
-    assert first["check"]=="passed" and silent["diff"] and first["tree"] in first["verification"]
+    request(url,{**team,"verify":h.CHECK+"\nsleep 5"})
+    silent = launch("REV_WAIT",selection=claude)
+    during(silent,"review")
+    for _ in range(150):
+        row, = [r for r in request("state?conversation="+silent["conversation_id"])["runs"] if r["id"]==silent["id"]]
+        if "Nothing new for" in row["progress"]:
+            break
+        time.sleep(.1)
+    assert row["status"]=="running" and row["progress"].endswith("Still running."), row
+    first, = row["delivery"]["rounds"]
+    assert first["check"]=="passed" and row["diff"] and first["tree"] in row["verification"]
+    request("runs/"+silent["id"]+"/cancel",{})
+    wait(silent,"cancelled")
     request(url,team)
-    print("✓ A delivery longer than the step limit concludes and a silent REV turn stalls with earlier results kept",flush=True)
+    print("✓ A check and a silent REV turn outlast every former limit; the chat says how long it has been quiet",flush=True)
     h.stop()
     h.env["SF_TIMEOUT"]="40"
     h.launch()
@@ -406,7 +408,7 @@ def exercise_roles(h, project):
     full=verify(full_prompt,request_id=key,repairs=1)
     d=full["delivery"]
     assert d["stage"]=="concluded" and d["plan"]["estimate_minutes"]==[2,5]
-    assert d["timeout_seconds"]==request("state")["timeout_seconds"]==40
+    assert "timeout_seconds" not in d and "timeout_seconds" not in request("state")
     assert usage(full)=="plan,lead,review,repair,recheck,conclusion"
     assert [r["role"] for r in request("models")["recent"][:6]]==["PLN","REV","DEV","REV","DEV","PLN"]
     first,last=d["rounds"]

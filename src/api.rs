@@ -26,8 +26,16 @@ fn ok() -> Api {
 }
 pub(crate) fn text(s: &str, limit: usize) -> Result<&str, ApiError> {
     let s = s.trim();
-    if s.is_empty() || s.len() > limit || s.contains('\0') {
-        Err(bad("Value is empty, invalid or too long."))
+    if s.len() > limit {
+        Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "This text is {} bytes; the most is {limit}. Shorten it, or split it into parts.",
+                s.len()
+            ),
+        ))
+    } else if s.is_empty() || s.contains('\0') {
+        Err(bad("Value is empty or invalid."))
     } else {
         Ok(s)
     }
@@ -317,7 +325,7 @@ pub async fn state(
         None
     };
     Ok(Json(
-        json!({"build":crate::server_update::running(),"update_result":update_result,"timeout_seconds":app.cfg.timeout,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,
+        json!({"build":crate::server_update::running(),"update_result":update_result,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,
         "decisions":decisions,"team_work":team_work,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
         "commands_default":crate::commands::server_default(db).await?,

@@ -44,13 +44,19 @@ macro_rules! markdown_guidance {
 
 /// Why MD Converter refuses these bytes, if it does. The one rule for the
 /// handoff and for Markdown that agents write into the app.
-pub(crate) fn unreadable(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn unreadable(bytes: &[u8]) -> Option<String> {
     if bytes.len() > MAX_BYTES as usize {
-        Some("MD Converter opens Markdown up to 1 MiB. Split it into smaller parts.")
+        // Up to the next tenth, so a text just over does not read as at the limit.
+        let tenths = (bytes.len() * 10).div_ceil(1 << 20);
+        Some(format!(
+            "This Markdown is {}.{} MiB; MD Converter opens up to 1 MiB. Split it into parts, save each as its own document and link them.",
+            tenths / 10,
+            tenths % 10
+        ))
     } else if bytes.is_empty() {
-        Some("MD Converter needs a non-empty Markdown file.")
+        Some("MD Converter needs a non-empty Markdown file.".into())
     } else if bytes.contains(&0) || std::str::from_utf8(bytes).is_err() {
-        Some("MD Converter needs UTF-8 text without NUL bytes.")
+        Some("MD Converter needs UTF-8 text without NUL bytes.".into())
     } else {
         None
     }
@@ -154,7 +160,7 @@ impl Source {
             )
         })?;
         if let Some(reason) = unreadable(&bytes) {
-            return Err(bad(reason));
+            return Err(crate::ApiError(axum::http::StatusCode::BAD_REQUEST, reason));
         }
         Ok((project, bytes))
     }

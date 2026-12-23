@@ -1,8 +1,6 @@
 //! An explicit selection authorizes one read of the exact PR from the
 //! owner's last sync. Alert coverage has no bearing on the proof.
-use super::{
-    Api, App, DbJson, Finding, LOCAL, Project, Request, Task, Tx, Uuid, bad, dashboard, stale,
-};
+use super::{Api, App, DbJson, Finding, Project, Request, Task, Tx, Uuid, bad, dashboard, stale};
 use crate::github::{
     self,
     bot_pr::{self, Verified},
@@ -77,7 +75,7 @@ pub(super) async fn manual(app: &App, mut tx: Tx<'_>, p: &Project, r: &Request, 
     tx.commit().await?;
     let source = acquire(&p.repository(app), &p.path, p.required_ci, &facts, None).await;
     let mut tx = app.db.begin().await?;
-    let now = Project::lock(&mut tx, p.id).await?;
+    let now = Project::lock(&mut tx, p.id, &p.actor).await?;
     now.expect(r, 1)?;
     if now.policy != p.policy {
         return Err(stale());
@@ -102,7 +100,7 @@ pub(super) async fn manual(app: &App, mut tx: Tx<'_>, p: &Project, r: &Request, 
     if admitted {
         app.changed();
     } else {
-        app.private_changed(LOCAL);
+        app.private_changed(&p.actor);
     }
-    dashboard(app).await
+    dashboard(app, &p.actor).await
 }

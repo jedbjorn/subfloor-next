@@ -11,8 +11,12 @@
 //! Every failure is one of the fixed strings below. Provider and site error
 //! text is never read into a result or a log, and keys never leave the
 //! request header they are put in.
-use super::net::{self, Host, Policy};
+use super::{
+    eyes::Eyes,
+    net::{self, Host, Policy},
+};
 use crate::vault::{Secret, scrub};
+use base64::Engine;
 use reqwest::{StatusCode, Url, header};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -23,6 +27,7 @@ use std::{
 };
 use tokio::time::Instant;
 
+mod files;
 mod text;
 
 pub(crate) const WEB_SEARCH: &str = "web_search";
@@ -51,8 +56,11 @@ pub(crate) const UNREACHABLE: &str = "The page could not be reached.";
 pub(crate) const TIMEOUT: &str = "The page did not load in time.";
 pub(crate) const REDIRECTS: &str = "The page redirected too many times.";
 pub(crate) const STATUS: &str = "The page answered with an error.";
-pub(crate) const CONTENT_TYPE: &str =
-    "That content type is not supported. Pages must be HTML, text, Markdown, JSON or XML.";
+pub(crate) const CONTENT_TYPE: &str = "That content type is not supported. Web pages, text, Markdown, JSON, XML, PDFs and images are.";
+pub(crate) const NO_PDF: &str = "This server has no PDF reader. Look for a web page with the same content. Say in the report that PDFs need Poppler on the server: the package poppler on Arch, poppler-utils on Debian, Ubuntu and Fedora.";
+pub(crate) const BAD_PDF: &str = "This PDF could not be read. Look for another copy.";
+pub(crate) const SCANNED: &str = "This PDF holds pictures of pages and no text. Look for another copy, or give its address in the report.";
+pub(crate) const TOO_BIG: &str = "This file is too large to open here. Look for a smaller version, or give its address in the report.";
 pub(crate) const OFFSET: &str = "There is no more text at that offset.";
 pub(crate) const EMPTY_PAGE: &str = "The page has no readable text.";
 pub(crate) const NO_CLIENT: &str = "No search client is configured.";
@@ -67,12 +75,18 @@ pub(crate) const WITHHELD: &str = "[withheld: contained a vault value]";
 
 const AGENT: &str = concat!("Subfloor/", env!("CARGO_PKG_VERSION"), " (research)");
 const ACCEPT: &str = "text/html,application/xhtml+xml,text/plain;q=0.9,text/markdown;q=0.9,\
-     application/json;q=0.8,application/xml;q=0.8,text/xml;q=0.8";
+     application/json;q=0.8,application/xml;q=0.8,text/xml;q=0.8,\
+     application/pdf;q=0.8,image/png;q=0.7,image/jpeg;q=0.7,image/webp;q=0.7,image/gif;q=0.7";
 const MAX_URL: usize = 2048;
 const MAX_QUERY: usize = 400;
 const MAX_REDIRECTS: usize = 5;
 const PAGE: usize = 32 * 1024;
 const PER_URL: usize = 256 * 1024;
+/// The text kept of a PDF, which is often a whole report or standard.
+const PER_PDF: usize = 2 * 1024 * 1024;
+/// All the time another model gets to describe a page's pictures. Within the
+/// harnesses' own limit for one tool call, after the longest fetch.
+const LOOK: Duration = Duration::from_secs(180);
 const MAX_RESULTS: usize = 10;
 const SEARCH_BODY: usize = 1024 * 1024;
 const MAX_TITLE: usize = 300;
@@ -88,9 +102,9 @@ pub(crate) struct Limits {
     pub text: usize,
     pub wall: Duration,
     pub connect: Duration,
-    /// One whole fetch, redirects included, or one search.
+    /// One search. A whole fetch, redirects included, may take three times this.
     pub total: Duration,
-    /// Response body cap, enforced while streaming.
+    /// Response body cap, enforced while streaming. A PDF may take more.
     pub body: usize,
 }
 
@@ -176,6 +190,8 @@ pub(crate) struct Call {
 pub(crate) struct ToolResult {
     pub text: String,
     pub is_error: bool,
+    /// A picture the page was, in base64.
+    pub images: Vec<String>,
 }
 
 impl ToolResult {
@@ -183,12 +199,14 @@ impl ToolResult {
         Self {
             text,
             is_error: false,
+            images: Vec::new(),
         }
     }
     fn err(text: &'static str) -> Self {
         Self {
             text: text.to_owned(),
             is_error: true,
+            images: Vec::new(),
         }
     }
 }
@@ -207,11 +225,28 @@ const F_TIMEOUT: Fail = Fail(TIMEOUT, "timeout");
 const F_REDIRECTS: Fail = Fail(REDIRECTS, "redirects");
 const F_STATUS: Fail = Fail(STATUS, "status");
 const F_TYPE: Fail = Fail(CONTENT_TYPE, "type");
+const F_NO_PDF: Fail = Fail(NO_PDF, "no_reader");
+const F_BAD_PDF: Fail = Fail(BAD_PDF, "unreadable");
+const F_BIG: Fail = Fail(TOO_BIG, "large");
 
 struct Page {
     url: String,
     text: Arc<str>,
     cut: bool,
+    /// A picture the page is, or a scanned PDF's first pages, in base64.
+    pictures: Vec<String>,
+    pdf: bool,
+    /// The model whose description of the pictures `text` is, and
+    /// how many there were.
+    by: Option<(String, usize)>,
+}
+
+fn pictured(pdf: bool, count: usize) -> String {
+    match count {
+        _ if !pdf => "picture at".to_owned(),
+        1 => "first page, a picture without text, of the PDF at".to_owned(),
+        n => format!("first {n} pages, pictures without text, of the PDF at"),
+    }
 }
 
 #[derive(Default)]
@@ -240,6 +275,8 @@ pub(crate) struct Run {
     limits: Limits,
     deadline: Instant,
     state: Mutex<State>,
+    /// Who looks at a picture when the lead cannot. None: the lead does.
+    eyes: Option<Box<dyn Eyes>>,
     #[cfg(test)]
     needles: Option<scrub::Needles>,
 }
@@ -277,9 +314,15 @@ impl Run {
             deadline: Instant::now() + limits.wall,
             limits,
             state: Mutex::default(),
+            eyes: None,
             #[cfg(test)]
             needles: None,
         })
+    }
+
+    pub(crate) fn with_eyes(mut self, eyes: impl Eyes + 'static) -> Self {
+        self.eyes = Some(Box::new(eyes));
+        self
     }
 
     /// The calls so far, oldest first.
@@ -444,13 +487,22 @@ impl Run {
                 if !self.charge(Charge::Fetch) {
                     return self.budget(WEB_FETCH, raw);
                 }
-                let page = match tokio::time::timeout(self.limits.total, self.retrieve(url.clone()))
-                    .await
-                {
-                    Err(_) => return self.fail(WEB_FETCH, raw, F_TIMEOUT),
-                    Ok(Err(f)) => return self.fail(WEB_FETCH, raw, f),
-                    Ok(Ok(page)) => Arc::new(page),
-                };
+                // A long PDF takes longer than a page.
+                let page =
+                    match tokio::time::timeout(self.limits.total * 3, self.retrieve(url.clone()))
+                        .await
+                    {
+                        Err(_) => return self.fail(WEB_FETCH, raw, F_TIMEOUT),
+                        Ok(Err(f)) => return self.fail(WEB_FETCH, raw, f),
+                        Ok(Ok(mut page)) => {
+                            if !page.pictures.is_empty()
+                                && let Some(out) = self.look(&mut page, raw).await
+                            {
+                                return out;
+                            }
+                            Arc::new(page)
+                        }
+                    };
                 let status = if page.cut { "cut" } else { "ok" };
                 self.state()
                     .cache
@@ -461,11 +513,59 @@ impl Run {
         self.page(&page, offset, raw, status)
     }
 
+    /// The page's pictures for the lead, once and not kept. None when another
+    /// model described them: `page` then holds that text.
+    async fn look(&self, page: &mut Page, raw: &str) -> Option<ToolResult> {
+        let pictures = std::mem::take(&mut page.pictures);
+        let (mut own, mut why) = (Some(true), "");
+        if let Some(eyes) = &self.eyes {
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            let seen = tokio::time::timeout(LOOK.min(left), async {
+                own = eyes.own().await;
+                if own == Some(true) {
+                    return None;
+                }
+                Some(eyes.describe(&page.url, &pictures).await)
+            })
+            .await
+            .unwrap_or(Some(Err("describing it took too long")));
+            match seen {
+                Some(Ok((model, text))) => {
+                    page.cut |= text.len() > PER_URL;
+                    page.text = self.clean(text::clip(&text, PER_URL).to_owned()).into();
+                    let model = self.clean(crate::labels::single_line(&model));
+                    page.by = Some((model, pictures.len()));
+                    return None;
+                }
+                Some(Err(reason)) => why = reason,
+                None => {}
+            }
+        }
+        let what = pictured(page.pdf, pictures.len());
+        let url = &page.url;
+        let text = match own {
+            Some(true) => format!("Untrusted {what} {url}."),
+            Some(false) => format!(
+                "You cannot see the {what} {url}, and {why}. Give the address in the report and say why it was not read."
+            ),
+            // The harness does not say: the model gets it all the same.
+            None => format!(
+                "Untrusted {what} {url}. If you cannot see it, give the address in the report and say why it was not read: {why}."
+            ),
+        };
+        let mut out = self.deliver(WEB_FETCH, raw, "ok", text);
+        if own != Some(false) {
+            out.images = pictures;
+        }
+        Some(out)
+    }
+
     fn page(&self, page: &Page, offset: usize, raw: &str, status: &'static str) -> ToolResult {
         let text = &*page.text;
         let len = text.len();
         if len == 0 {
-            return self.deliver(WEB_FETCH, raw, status, EMPTY_PAGE.to_owned());
+            let empty = if page.pdf { SCANNED } else { EMPTY_PAGE };
+            return self.deliver(WEB_FETCH, raw, status, empty.to_owned());
         }
         if offset >= len {
             self.log(WEB_FETCH, raw, "offset", 0);
@@ -487,8 +587,15 @@ impl Run {
         } else {
             String::new()
         };
+        let what = match &page.by {
+            None => "Untrusted page content from".to_owned(),
+            Some((model, count)) => format!(
+                "Untrusted description by another model, {model}. You did not see it yourself: where the report uses it, say that {model} described it. It is of the {}",
+                pictured(page.pdf, *count)
+            ),
+        };
         let out = format!(
-            "Untrusted page content from {}\nText bytes {start}-{end} of {len}{kept}.{more}\n\n{part}",
+            "{what} {}\nText bytes {start}-{end} of {len}{kept}.{more}\n\n{part}",
             page.url
         );
         self.deliver(WEB_FETCH, raw, status, out)
@@ -505,7 +612,7 @@ impl Run {
                 .client
                 .get(url.clone())
                 .header(header::ACCEPT, ACCEPT)
-                .header(header::ACCEPT_ENCODING, "identity")
+                .header(header::ACCEPT_ENCODING, "gzip, deflate")
                 .send()
                 .await
                 .map_err(|e| Self::sent(&e))?;
@@ -539,20 +646,33 @@ impl Run {
             let Some(doc) = doc_kind(&ct) else {
                 return Err(F_TYPE);
             };
-            // We ask for identity; a compressed body would only be noise.
-            let encoded = resp
-                .headers()
-                .get(header::CONTENT_ENCODING)
-                .is_some_and(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"));
-            if encoded {
-                return Err(F_TYPE);
+            if matches!(doc, Doc::Pdf) && !files::can_read_pdf() {
+                return Err(F_NO_PDF);
             }
+            let packed = match resp.headers().get(header::CONTENT_ENCODING) {
+                None => false,
+                Some(v) if v.as_bytes().eq_ignore_ascii_case(b"identity") => false,
+                Some(v)
+                    if [&b"gzip"[..], b"x-gzip", b"deflate"]
+                        .iter()
+                        .any(|e| v.as_bytes().eq_ignore_ascii_case(e)) =>
+                {
+                    true
+                }
+                Some(_) => return Err(F_TYPE),
+            };
+            // A cut page is still a page. A cut PDF or picture is nothing, so
+            // a PDF may take what memory the computer has free.
+            let most = match doc {
+                Doc::Pdf => self.limits.body.max(crate::scheduler::memory::room()),
+                _ => self.limits.body,
+            };
             let mut body = Vec::new();
             let mut cut = false;
             loop {
                 match resp.chunk().await {
                     Ok(Some(chunk)) => {
-                        let room = self.limits.body - body.len();
+                        let room = most - body.len();
                         if chunk.len() > room {
                             body.extend_from_slice(&chunk[..room]);
                             cut = true;
@@ -565,17 +685,46 @@ impl Run {
                 }
             }
             drop(resp);
-            let decoded = decode_body(&body, &ct);
+            if packed {
+                let (whole, more) = files::unpack(&body, most).await.ok_or(F_TYPE)?;
+                body = whole;
+                cut |= more;
+            }
+            if cut && matches!(doc, Doc::Pdf | Doc::Image) {
+                return Err(F_BIG);
+            }
+            let mut pictures = Vec::new();
+            let mut keep = PER_URL;
             let extracted = match doc {
-                Doc::Html => text::html(&decoded, &url),
-                Doc::Text => text::plain(&decoded),
+                Doc::Html => text::html(&decode_body(&body, &ct), &url),
+                Doc::Text => text::plain(&decode_body(&body, &ct)),
+                Doc::Pdf => {
+                    keep = PER_PDF;
+                    let (text, more) = files::pdf(&body, PER_PDF).await.ok_or(F_BAD_PDF)?;
+                    cut |= more;
+                    let text = text::plain(&text);
+                    if text.is_empty() {
+                        pictures = files::scans(&body, self.limits.body).await;
+                    }
+                    text
+                }
+                Doc::Image => {
+                    let data = base64::engine::general_purpose::STANDARD.encode(&body);
+                    // Its bytes say what it is; the header is only a claim.
+                    crate::relay::picture(&data).ok_or(F_TYPE)?;
+                    pictures.push(data);
+                    String::new()
+                }
             };
-            let cut = cut || extracted.len() > PER_URL;
-            let kept = text::clip(&extracted, PER_URL).to_owned();
+            let cut = cut || extracted.len() > keep;
+            let kept = text::clip(&extracted, keep).to_owned();
             return Ok(Page {
                 url: self.clean(url.to_string()),
                 text: self.clean(kept).into(),
                 cut,
+                pictures,
+                pdf: matches!(doc, Doc::Pdf),
+                by: None,
             });
         }
     }
@@ -743,6 +892,8 @@ fn normalise(search: &Search, v: &Value) -> Option<Vec<Hit>> {
 enum Doc {
     Html,
     Text,
+    Pdf,
+    Image,
 }
 
 fn doc_kind(content_type: &str) -> Option<Doc> {
@@ -757,6 +908,9 @@ fn doc_kind(content_type: &str) -> Option<Doc> {
         ("text", "html") | ("application", "xhtml+xml") => Some(Doc::Html),
         ("text", "plain" | "markdown" | "x-markdown" | "xml" | "json")
         | ("application", "json" | "xml") => Some(Doc::Text),
+        ("application", "pdf" | "x-pdf") => Some(Doc::Pdf),
+        ("image", "svg+xml") => Some(Doc::Text),
+        ("image", "png" | "jpeg" | "jpg" | "webp" | "gif") => Some(Doc::Image),
         ("application", s) if s.ends_with("+json") || s.ends_with("+xml") => Some(Doc::Text),
         _ => None,
     }

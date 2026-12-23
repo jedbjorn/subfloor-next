@@ -161,7 +161,7 @@ pub(crate) fn reference(owner: bool) -> String {
 }
 
 /// A fresh view for one step. `taken` is whether an earlier step of this
-/// request already saved an effect: server DevOps continues after one.
+/// request already saved an effect.
 pub(crate) async fn snapshot(app: &App, run: Uuid, taken: bool) -> anyhow::Result<Context> {
     load(app, run, taken)
         .await
@@ -177,7 +177,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         "SELECT c.owner_login,c.project_id,r.setup_grant FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND r.kind='ask' AND r.status='running' AND NOT r.cancel_requested
            AND r.setup_taken=$3 AND NOT r.interrupted AND r.job_parent IS NULL AND NOT r.wake_on_jobs
-           AND ((c.role='ADM' AND c.project_id IS NOT NULL AND r.setup_grant IS NOT NULL AND NOT $3)
+           AND ((c.role='ADM' AND c.project_id IS NOT NULL AND r.setup_grant IS NOT NULL)
              OR (c.role='OPS' AND c.project_id IS NULL AND r.setup_grant IS NULL AND c.owner_login=$2))"
     ).bind(run).bind(LOCAL).bind(taken).fetch_optional(&mut *tx).await?.ok_or_else(denied)?;
     let owner = login == LOCAL;
@@ -344,7 +344,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     }
     tx.commit().await?;
     if server {
-        super::server::outside(app, &mut picture, &mut handles, &addresses, loopback).await;
+        super::server::outside(app, &mut picture, &mut handles, &addresses).await;
     }
     if owner {
         for target in trusted.into_iter().take(24) {

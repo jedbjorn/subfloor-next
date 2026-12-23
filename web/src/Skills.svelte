@@ -63,7 +63,7 @@
     (scope === 'all' || (scope === 'builtin') === s.builtin) &&
     ('$' + s.name + ' ' + s.description).toLowerCase().includes(query.trim().toLowerCase())))
   let invalid = $derived(!draft || !draft.name.trim() || !draft.description.trim() || !draft.body.trim() ||
-    bytes(draft.body) > 8192 || bytes(draft.description) > 240 || (selected && !draft.users.length) || !draft.roles.length)
+    bytes(draft.body) > 262144 || bytes(draft.description) > 240 || (selected && !draft.users.length) || !draft.roles.length)
 
   async function load() {
     const request = ++version
@@ -201,7 +201,7 @@
       </Field>
       <Field label="Instructions">
         <textarea required aria-label="Instructions" rows="5" bind:value={draft.body} placeholder="Write the steps in Markdown…"></textarea>
-        {#if bytes(draft.body) > 8192}<small><span class="warn">Limit instructions to 8,192 bytes.</span></small>{/if}
+        {#if bytes(draft.body) > 262144}<small><span class="warn">Limit instructions to 256 KiB.</span></small>{/if}
       </Field>
       <div class="row">
         <Field label="Apply automatically" class="grow">

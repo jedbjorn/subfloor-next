@@ -95,8 +95,6 @@ pub(crate) struct Plan {
     /// A step's usage readings could not be saved: no automatic routing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     readings_lost: bool,
-    #[serde(default)]
-    timeout_seconds: u64,
     #[serde(default = "legacy")]
     legacy: bool,
     live_drive: Option<String>,
@@ -297,7 +295,6 @@ pub(crate) async fn plan(
         plan: None,
         conclusion: None,
         live_drive,
-        timeout_seconds: app.cfg.timeout,
         legacy: !quick && planner.is_none() && !drive && repairs.is_none(),
         repairs: limit,
         review_rounds: rounds,
@@ -723,7 +720,10 @@ impl Sprint<'_> {
         guidance
     }
 
-    async fn scope(&self) -> Result<String> {
+    /// What every role of this work is held to. A long spec, task or report
+    /// goes in short, with the place of the whole.
+    async fn scope(&self, job: &Job) -> Result<String> {
+        let lean = |value| crate::full::lean(job.full.as_ref(), value);
         let updates = self.updates().await?;
         let all: Vec<_> = updates.iter().map(|(body, _)| body).collect();
         let repair: Vec<_> = updates
@@ -734,9 +734,10 @@ impl Sprint<'_> {
         let mut scope = json!({"assignment": self.request, "accepted_updates_in_order": all,
             "repair_updates_in_order":repair,
             "linked_scope": self.scope,"project_decisions":self.plan.decisions,
-            "spec": self.plan.spec(),"units":self.plan.review_units()});
+            "spec": lean(json!({"spec":self.plan.spec()}))["spec"],
+            "units":lean(json!(self.plan.review_units()))});
         if let Some(part) = &self.plan.part {
-            scope["sprint_unit"] = part.describe();
+            scope["sprint_unit"] = lean(part.describe());
         }
         Ok(scope.to_string())
     }
@@ -814,17 +815,10 @@ impl Sprint<'_> {
                 }
             }
         };
-        // The runner stops the scenario at the step limit. This guard also
-        // covers a target that never answers.
-        let limit = job.timeout + std::time::Duration::from_secs(120);
         let receipt = tokio::select! {
             biased;
             error = revoked => return Err(error),
             result = runner::drive::run(self.app, self.id, job, candidate, script, attempt + 1) => result?,
-            _ = tokio::time::sleep(limit) => anyhow::bail!(
-                "Live drive stalled: no result after {}. It was stopped. Earlier results are kept.",
-                runner::span(job.timeout)
-            ),
         };
         current(self.app, self.id).await?;
         self.plan.rounds[attempt].drive = Some(receipt);
@@ -987,7 +981,7 @@ Agreed requirements: {scope}
 Major findings: {findings}
 {checks}Host dev evidence: {evidence}
 "#,
-            scope = self.scope().await?,
+            scope = self.scope(job).await?,
             guidance = include_str!("delivery/developer.md"),
             communication = self.dev_communication(),
             chat = jobs::CHAT,
@@ -1000,11 +994,14 @@ Major findings: {findings}
                 ""
             },
             question = self.plan.question(),
-            findings = round
-                .assessment
-                .as_ref()
-                .context("Missing findings")?
-                .corrections(),
+            findings = crate::full::lean(
+                job.full.as_ref(),
+                round
+                    .assessment
+                    .as_ref()
+                    .context("Missing findings")?
+                    .corrections()
+            ),
             evidence = self.evidence(job, candidate, round)
         );
         // A repair resumed after a limit or a switch keeps its edits on disk.
@@ -1065,7 +1062,7 @@ async fn select(sprint: &Sprint<'_>, job: &mut Job, kind: &str, lead: Lead) -> R
                     login,
                     Some(project),
                     lead.model.as_deref(),
-                    crate::runner::ceiling(job.timeout),
+                    job.timeout,
                 )
                 .await?,
             );
@@ -1108,7 +1105,7 @@ fn valid(text: &str) -> bool {
     !text.trim().is_empty() && !text.contains('\0')
 }
 
-fn decode<T: serde::de::DeserializeOwned>(text: &str, limit: usize) -> Option<T> {
+fn decode<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
     let text = text.trim();
     let raw = if let Some(inner) = text
         .strip_prefix("```json")
@@ -1118,7 +1115,7 @@ fn decode<T: serde::de::DeserializeOwned>(text: &str, limit: usize) -> Option<T>
     } else {
         text
     };
-    if raw.len() > limit || !raw.starts_with('{') {
+    if !raw.starts_with('{') {
         return None;
     }
     serde_json::from_str(raw).ok()

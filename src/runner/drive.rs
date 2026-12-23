@@ -26,10 +26,11 @@ pub(crate) struct Proof {
     pub sha256: String,
 }
 
-// The remote transport has the same limit as the local collector, including
-// room for base64 expansion, JSON escaping and the bounded transcript.
-pub(super) const MAX_REPLY: usize = 12 * 1024 * 1024;
-pub(crate) const MAX_MEDIA: usize = 8 * 1024 * 1024;
+/// The most a reply with this much proof takes: base64, JSON escaping and the
+/// transcript come on top.
+pub(super) fn reply_limit(proof: usize) -> usize {
+    proof / 3 * 4 + (4 << 20)
+}
 
 #[derive(Deserialize)]
 pub(super) struct Observation {
@@ -166,6 +167,10 @@ pub(super) async fn observe(
             .await?
     } else {
         let _lease = super::dev::lease(crate::environments::HERE).await;
+        let flat = git::flat(checkout, tree).await?;
+        let (checkout, tree) = flat
+            .as_ref()
+            .map_or((checkout, tree), |f| (&f.checkout, f.tree.as_str()));
         let scratch = super::scratch::drive()?;
         let dir = scratch.path().join("checkout");
         fs::create_dir(&dir).await?;
@@ -180,7 +185,7 @@ pub(super) async fn observe(
             }
         }
         super::browser_matches(&dir, packs)?;
-        let mut cmd = sandbox(&dir, &scratch)?;
+        let mut cmd = sandbox(&dir, &scratch, false)?;
         cmd.args(crate::components::browser::sandbox_args(packs)?);
         cmd.args([
             "--ro-bind-try",
@@ -193,11 +198,12 @@ pub(super) async fn observe(
             include_str!("../../scripts/subfloor-dev-runner"),
             "--observe",
         ]);
+        let room = crate::scheduler::memory::room();
         let input =
             serde_json::to_vec(&json!({"script":script, "setup":super::check_setup(packs),
-            "limit_seconds":super::step_limit()}))?;
+            "proof_bytes":room}))?;
         let (status, out, err) =
-            process::execute(&mut cmd, &input, |p| process::capture(p, MAX_REPLY)).await?;
+            process::execute(&mut cmd, &input, |p| process::capture(p, reply_limit(room))).await?;
         ensure!(
             status.success() && !out.truncated,
             "Live drive could not run in the local sandbox. {}",
@@ -219,37 +225,32 @@ pub(super) async fn observe(
     Ok(observed)
 }
 
-fn media(observed: &Observation) -> Result<Vec<(String, Vec<u8>)>> {
+fn media(observed: &mut Observation) -> Result<Vec<(String, Vec<u8>)>> {
     ensure!(
         !matches!(observed.code, 126 | 127),
         "Live drive command unavailable. {}",
         observed.log
     );
     ensure!(
-        observed.files.len() <= 8 && observed.log.len() <= 100_000,
+        observed.log.len() <= 100_000,
         "Live drive response exceeded capture limits"
     );
-    let mut remaining = MAX_MEDIA;
-    let mut files = Vec::new();
-    for (name, data) in &observed.files {
-        let bytes = STANDARD.decode(data)?;
-        remaining = remaining
-            .checked_sub(bytes.len())
-            .context("Oversized Live drive media")?;
-        files.push((name.clone(), bytes));
-    }
-    Ok(files)
+    // One at a time, so both forms of all of them are never held together.
+    std::mem::take(&mut observed.files)
+        .into_iter()
+        .map(|(name, data)| Ok((name, STANDARD.decode(data)?)))
+        .collect()
 }
 
 // Setup exercises a scenario without creating delivery or integration
 // records. The private chat retains only the outcome, never the transcript.
-pub(super) fn baseline(observed: Observation) -> Result<i32> {
+pub(super) fn baseline(mut observed: Observation) -> Result<i32> {
     if matches!(observed.code, 126 | 127) {
         return Err(
             Stop::Unavailable(observed.code.into()).error("Live drive command unavailable.")
         );
     }
-    let files = media(&observed)?;
+    let files = media(&mut observed)?;
     if observed.log.trim().is_empty()
         && !files
             .iter()
@@ -265,11 +266,11 @@ pub(super) async fn record(
     app: &App,
     run_id: Uuid,
     tree: &str,
-    observed: Observation,
+    mut observed: Observation,
     round: usize,
     acceptance: Option<Uuid>,
 ) -> Result<Receipt> {
-    let files = media(&observed)?;
+    let files = media(&mut observed)?;
     let (proofs, skipped) = outputs::proofs(app, run_id, round, files, acceptance).await?;
     let omitted = observed.omitted || skipped;
     let transcript = observed.log.replace('\0', "�");
@@ -294,7 +295,7 @@ pub(super) async fn record(
         ));
     }
     if omitted {
-        log.push_str("\nSome proof files were unsupported or exceeded capture limits.");
+        log.push_str("\nSome proof files are missing: not an image or video, or no memory or storage left for them.");
     }
     log.push_str("\nScenario output\n");
     log.push_str(&transcript);

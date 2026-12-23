@@ -1,13 +1,14 @@
 //! All child processes share a cancellation boundary and a small environment.
 
 use anyhow::{Context, Result, ensure};
+use std::os::unix::fs::DirBuilderExt;
 use std::{
     collections::VecDeque,
     env,
     future::Future,
-    path::Path,
+    path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -31,7 +32,8 @@ impl<R: AsyncRead + Unpin> Events<R> {
     }
 
     pub async fn next(&mut self) -> Result<Option<serde_json::Value>> {
-        const LIMIT: u64 = 512 * 1024;
+        // OpenCode repeats a picture it was given, in base64 on one line.
+        const LIMIT: u64 = 16 * 1024 * 1024;
         loop {
             self.line.clear();
             let size = (&mut self.reader)
@@ -182,6 +184,7 @@ pub(super) fn ask_view(
     }
     view.writable
         .extend(scratch.iter().map(|p| (*p).to_owned()));
+    hand_out(job, &mut view);
     if job.kind == "review" {
         view.writable.push(cwd.to_owned());
         view.fixed.extend(supplied(cwd)?);
@@ -204,6 +207,40 @@ pub(super) fn read_only(
             .map(Path::to_owned)
             .collect(),
         ..Default::default()
+    }
+}
+
+/// Let an Ask write the folder it leaves files for the person in.
+pub(super) fn hand_out(job: &super::Job, view: &mut super::confine::ReadOnly) {
+    if let Some(folder) = handout(job) {
+        match aside(job) {
+            Some(_) => view.aside = folder.parent().map(Path::to_owned),
+            None => view.writable.push(folder),
+        }
+    }
+}
+
+/// The private folder that stands in for the checkout of an Ask in the
+/// project's own folder, before its chat has a worktree.
+pub(super) fn aside(job: &super::Job) -> Option<PathBuf> {
+    let files = job.full.as_ref().filter(|_| job.kind == "ask")?;
+    if job.worktree.exists() {
+        return None;
+    }
+    let folder = crate::outputs::aside(files.run)?;
+    let made = std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder);
+    made.ok().map(|()| folder)
+}
+
+/// The folder an Ask leaves files for the person in.
+pub(super) fn handout(job: &super::Job) -> Option<PathBuf> {
+    let files = job.full.as_ref().filter(|_| job.kind == "ask")?;
+    match aside(job) {
+        Some(tree) => crate::outputs::prepare(&tree, files.run),
+        None => crate::outputs::prepare(&job.worktree, files.run),
     }
 }
 
@@ -232,16 +269,29 @@ pub(super) fn caches(cmd: &mut Command, scratch: &Path) {
     }
 }
 
+/// The disk a command that names no folder of its own writes to.
+static STATE: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn configure_disk(state: &Path) {
+    let _ = STATE.set(state.to_owned());
+}
+
+/// The largest file a command may write: what the disk has free, less a
+/// gigabyte the server and its database need to go on.
+pub(crate) fn file_room(cwd: &Path) -> libc::rlim_t {
+    const KEEP: u64 = 1 << 30;
+    const LEAST: u64 = 64 << 20;
+    let folder = match STATE.get() {
+        Some(state) if cwd == Path::new("/") => state,
+        _ => cwd,
+    };
+    crate::outputs::free_space(folder).map_or(libc::RLIM_INFINITY, |free| {
+        free.saturating_sub(KEEP).max(LEAST)
+    })
+}
+
 pub(crate) fn command(executable: &Path, cwd: &Path) -> Command {
-    limited_command(executable, cwd, 256 * 1024 * 1024)
-}
-
-// Native releases can exceed the normal per-file worktree limit.
-pub(crate) fn harness_command(executable: &Path, cwd: &Path) -> Command {
-    limited_command(executable, cwd, 1024 * 1024 * 1024)
-}
-
-fn limited_command(executable: &Path, cwd: &Path, file_limit: libc::rlim_t) -> Command {
+    let file_limit = file_room(cwd);
     let mut cmd = Command::new(executable);
     cmd.current_dir(cwd)
         .env_clear()
@@ -283,18 +333,18 @@ fn limit(resource: libc::__rlimit_resource_t, maximum: libc::rlim_t) -> std::io:
     Ok(())
 }
 
-pub(super) fn inspection_limits(cmd: &mut Command) {
+/// A reader of files strangers wrote.
+pub(crate) fn reader_limits(cmd: &mut Command) {
     // SAFETY: the post-fork function uses only getrlimit/setrlimit syscalls.
     unsafe {
         cmd.pre_exec(|| {
-            limit(libc::RLIMIT_AS, 512 * 1024 * 1024)?;
-            limit(libc::RLIMIT_CPU, 8)
+            limit(libc::RLIMIT_AS, 1024 * 1024 * 1024)?;
+            limit(libc::RLIMIT_CPU, 15)
         });
     }
 }
 
-/// The host push packs and sends objects, so it gets more room than an
-/// inspection, still bounded.
+/// Git reading or packing a project's objects for the host.
 pub(crate) fn push_limits(cmd: &mut Command) {
     // SAFETY: the post-fork function uses only getrlimit/setrlimit syscalls.
     unsafe {
@@ -304,6 +354,43 @@ pub(crate) fn push_limits(cmd: &mut Command) {
         });
     }
 }
+
+/// The processes one step of a run started, for how busy they are.
+#[derive(Clone, Default)]
+pub(super) struct Started(Arc<Mutex<Vec<u32>>>);
+
+tokio::task_local! {
+    pub(super) static STARTED: Started;
+}
+
+impl Started {
+    /// The processor time they used so far.
+    pub async fn processor(&self) -> Duration {
+        let roots = self.0.lock().expect("started processes").clone();
+        tokio::task::spawn_blocking(move || crate::scheduler::memory::processor(&roots))
+            .await
+            .unwrap_or_default()
+    }
+}
+
+/// The group of a child just started, noted for the step that started it.
+fn group(child: &tokio::process::Child) -> Result<ProcessGroup> {
+    let pid = child.id().context("missing child PID")?;
+    let _ = STARTED.try_with(|s| s.0.lock().expect("started processes").push(pid));
+    Ok(ProcessGroup(pid as i32))
+}
+
+/// The harness ended by itself before its turn did.
+#[derive(Debug)]
+pub(crate) struct Died(&'static str);
+
+impl std::fmt::Display for Died {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Died {}
 
 // kill_on_drop covers only the direct child. Close any remaining members of
 // its process group on cancellation, timeout, I/O failure and normal exit.
@@ -357,7 +444,7 @@ pub(crate) async fn execute<T, F: Future<Output = Result<T>>>(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let group = ProcessGroup(child.id().context("missing child PID")? as i32);
+    let group = group(&child)?;
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
@@ -377,6 +464,48 @@ pub(crate) async fn execute<T, F: Future<Output = Result<T>>>(
         sent.context("the command closed its input before receiving the assignment")?;
     }
     Ok((status, out, err))
+}
+
+/// Run a command whose output and errors arrive on one pipe, in the order it
+/// wrote them, and hand over each piece as it comes.
+pub(crate) async fn follow(
+    cmd: &mut Command,
+    input: &[u8],
+    mut each: impl FnMut(&[u8]) -> Result<()> + Send,
+) -> Result<ExitStatus> {
+    let (reader, writer) = std::io::pipe()?;
+    let mut reader =
+        tokio::net::unix::pipe::Receiver::from_owned_fd(std::os::fd::OwnedFd::from(reader))?;
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(writer.try_clone()?)
+        .stderr(writer)
+        .spawn()?;
+    // The pipe ends when the command's own ends of it close.
+    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    let group = group(&child)?;
+    let mut stdin = child.stdin.take().unwrap();
+    let send = async move {
+        // A command that ends early need not read all of its input.
+        let _ = stdin.write_all(input).await;
+        Ok::<_, anyhow::Error>(())
+    };
+    let read = async {
+        let mut buf = vec![0; 64 * 1024];
+        loop {
+            match reader.read(&mut buf).await? {
+                0 => return Ok::<_, anyhow::Error>(()),
+                n => each(&buf[..n])?,
+            }
+        }
+    };
+    let wait = async move {
+        let status = child.wait().await?;
+        drop(group);
+        Ok::<_, anyhow::Error>(status)
+    };
+    let ((), (), status) = tokio::try_join!(send, read, wait)?;
+    Ok(status)
 }
 
 /// A header line, then exactly the given bytes of each file in order, on
@@ -402,7 +531,7 @@ pub(crate) async fn stream(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let group = ProcessGroup(child.id().context("missing child PID")? as i32);
+    let group = group(&child)?;
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
@@ -520,7 +649,7 @@ impl Interactive {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        let group = ProcessGroup(child.id().context("missing provider PID")? as i32);
+        let group = group(&child)?;
         let input = child.stdin.take();
         let pipe = child.stdout.take().context("missing provider output")?;
         let mut noise = child.stderr.take().context("missing provider errors")?;
@@ -571,14 +700,27 @@ impl Interactive {
             .await?;
         Ok(())
     }
+    /// The next event. No clock: a long command shows nothing for hours.
+    /// What ends the wait is the end of the process, even when something it
+    /// started still holds its output open.
     pub async fn recv(&mut self) -> Result<serde_json::Value> {
-        if let Some(frame) = self.frames.recv().await {
+        let frame = tokio::select! {
+            biased;
+            frame = self.frames.recv() => frame,
+            // What it wrote last may still be on its way.
+            _ = self.child.wait() => {
+                tokio::time::timeout(Duration::from_secs(5), self.frames.recv())
+                    .await
+                    .unwrap_or(None)
+            }
+        };
+        if let Some(frame) = frame {
             return frame;
         }
         // Its output is closed. The exit says why, for the server's log.
         let exit = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
         self.log(exit.ok().and_then(|e| e.ok())).await;
-        anyhow::bail!("The harness closed before completing the response")
+        anyhow::bail!(Died("The harness closed before completing the response"))
     }
     /// One line in the server's log about a process that ended badly. The
     /// person sees a fixed message: provider text can hold what it read.
@@ -598,7 +740,7 @@ impl Interactive {
         let status = self.stop().await?;
         if !status.success() {
             self.log(Some(status)).await;
-            anyhow::bail!("The provider exited unsuccessfully");
+            anyhow::bail!(Died("The provider exited unsuccessfully"));
         }
         Ok(())
     }

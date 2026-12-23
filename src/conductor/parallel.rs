@@ -373,7 +373,7 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
                 base=coalesce(r.delivery#>>'{rounds,-1,base}',w.base),
                 after_tree=coalesce(r.delivery#>>'{rounds,-1,tree}',w.after_tree),
                 approved_tree=CASE WHEN r.status='verified' THEN r.delivery#>>'{rounds,-1,tree}' ELSE w.approved_tree END,
-                summary=CASE WHEN r.status='verified' THEN left(r.answer,8192) ELSE w.summary END,
+                summary=CASE WHEN r.status='verified' THEN r.answer ELSE w.summary END,
                 developer=coalesce(r.delivery#>'{rounds,0,developer}',w.developer),
                 started_ms=coalesce(w.started_ms,run_ms(r.started_at)),
                 ended_ms=CASE WHEN $2 IN ('done','stopped') THEN coalesce(w.ended_ms,run_ms(clock_timestamp())) END

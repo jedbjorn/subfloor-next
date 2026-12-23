@@ -27,7 +27,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import type { Project } from './api'
-  import { stepLimit, timeLimit, turnText } from './delivery'
+  import { turnText } from './delivery'
   import { workspace as ws } from './workspace.svelte'
   import DevSetup from './DevSetup.svelte'
   import type { devSetup } from './devSetup.svelte'
@@ -99,7 +99,6 @@
 <div class="limits row wrap">
   <strong>{turns}</strong>
   {#if mixed}<strong>Plus helpers across DEV and repairs</strong>{/if}
-  {#if ws.data?.timeout_seconds}<span>{choice.review ? stepLimit(ws.data.timeout_seconds) : timeLimit(ws.data.timeout_seconds) + ' limit'}</span>{/if}
   <span>No merge or deployment</span>
 </div>
 

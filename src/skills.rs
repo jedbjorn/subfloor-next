@@ -15,8 +15,20 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+/// The longest project skill. Agents read a long one in pages.
+const LONGEST: usize = 256 * 1024;
+/// A skill that applies by itself or by name comes whole up to this, while
+/// all of them together stay short. Agents open the others.
+const WHOLE: usize = 8 * 1024;
+const TOGETHER: usize = 32 * 1024;
+
 pub fn routes() -> Router<App> {
-    Router::new().route("/api/projects/{id}/skills", get(list).post(save))
+    Router::new().route(
+        "/api/projects/{id}/skills",
+        get(list)
+            .post(save)
+            .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)),
+    )
 }
 
 const BUILTINS: &[&str] = &[
@@ -213,7 +225,7 @@ async fn save(
     }else{
         "INSERT INTO project_skills(name,description,body,trigger,enabled,everyone,project_id,roles)
          SELECT $1,$2,$3,$4,$5,$6,$7,coalesce($10::text[],'{}') WHERE $8::uuid IS NULL AND $9::int IS NULL RETURNING id"
-    }).bind(name).bind(text(&s.description,240)?).bind(text(&s.body,8192)?)
+    }).bind(name).bind(text(&s.description,240)?).bind(text(&s.body,LONGEST)?)
         .bind(s.trigger).bind(s.enabled).bind(s.users.is_empty() && s.everyone.unwrap_or(true)).bind(pid).bind(s.id).bind(s.revision).bind(only)
         .fetch_optional(&mut *tx).await?.ok_or_else(||conflict("This skill changed. Refresh before editing."))?;
     sqlx::query("DELETE FROM skill_assignments WHERE skill_id=$1")
@@ -265,8 +277,7 @@ pub async fn context(
     let mut body = String::new();
     for src in BUILTINS {
         let (name, _, instructions) = builtin(src);
-        // The docs skill is always part of the role guidance. Its excerpts
-        // are selected independently of the 32 KiB project procedure budget.
+        // The docs skill is always part of the role guidance.
         if name == "subfloor-docs"
             || (name == "configure-dev" && !matches!(purpose, Purpose::Setup))
         {
@@ -284,8 +295,8 @@ pub async fn context(
             body.push_str(&format!("\n{name}\n{instructions}\n"));
         }
     }
-    let local = sqlx::query_as::<_, (String, String)>(
-        "SELECT name,body FROM project_skills s WHERE project_id=$1 AND enabled AND name<>'subfloor-docs'
+    let local = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT name,description,body FROM project_skills s WHERE project_id=$1 AND enabled AND name<>'subfloor-docs'
         AND (everyone OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2))
         AND (name=ANY($4) OR (trigger IN ('always',$3) AND (roles='{}' OR $5=ANY(roles)))) ORDER BY name",
     )
@@ -305,14 +316,24 @@ pub async fn context(
     .bind(role)
     .fetch_all(&app.db)
     .await?;
-    for (name, instructions) in local {
-        selected.push(name.clone());
-        body.push_str(&format!("\n{name}\n{instructions}\n"));
+    // Short ones come whole. The rest are named, and the agent opens what it
+    // needs, so many or long skills never stop a turn.
+    let mut named = String::new();
+    let mut room = TOGETHER;
+    for (name, description, instructions) in local {
+        if instructions.len() <= WHOLE.min(room) {
+            room -= instructions.len();
+            body.push_str(&format!("\n{name}\n{instructions}\n"));
+        } else {
+            named += &entry(&name, &description);
+        }
+        selected.push(name);
     }
-    anyhow::ensure!(
-        body.len() <= 32768,
-        "Selected skills exceed 32 KiB. Narrow the automatic assignments in Settings."
-    );
+    if !named.is_empty() {
+        body.push_str(&format!(
+            "\nThese skills apply to this turn too. Open each one the task needs with project_records (kind skill, name) and follow it:\n{named}"
+        ));
+    }
     let grants = sqlx::query_scalar::<_, String>(
         "SELECT coalesce(string_agg(s.id::text || ':' || s.revision,',' ORDER BY s.id),'')
         FROM project_skills s WHERE project_id=$1 AND enabled AND (everyone
@@ -360,17 +381,20 @@ pub(crate) async fn available(
     Ok(list)
 }
 
+fn entry(name: &str, description: &str) -> String {
+    let line = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.len() > 160 {
+        format!("- {name}: {}…\n", &line[..line.floor_char_boundary(159)])
+    } else {
+        format!("- {name}: {line}\n")
+    }
+}
+
 /// One line per skill in at most `limit` bytes; the rest are counted.
 pub(crate) fn catalogue(list: &[(String, String)], limit: usize) -> String {
     let mut out = String::new();
     for (shown, (name, description)) in list.iter().enumerate() {
-        let line = description.split_whitespace().collect::<Vec<_>>().join(" ");
-        let line = if line.len() > 160 {
-            format!("{}…", &line[..line.floor_char_boundary(159)])
-        } else {
-            line
-        };
-        let entry = format!("- {name}: {line}\n");
+        let entry = entry(name, description);
         if out.len() + entry.len() > limit {
             out.push_str(&format!(
                 "- and {} more: list them with project_records kind skill.\n",
@@ -383,7 +407,8 @@ pub(crate) fn catalogue(list: &[(String, String)], limit: usize) -> String {
     out
 }
 
-/// The procedure of skill `name` if this chat may load it.
+/// The procedure of skill `name` if this chat may load it. The person can
+/// name a project skill for any role, so its roles do not matter here.
 pub(crate) async fn load(
     app: &App,
     pid: Uuid,
@@ -400,13 +425,11 @@ pub(crate) async fn load(
     }
     Ok(sqlx::query_scalar(
         "SELECT body FROM project_skills s WHERE project_id=$1 AND enabled AND name=$3 AND name<>'subfloor-docs'
-         AND (everyone OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2))
-         AND (roles='{}' OR $4=ANY(roles))",
+         AND (everyone OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2))",
     )
     .bind(pid)
     .bind(login)
     .bind(name)
-    .bind(role)
     .fetch_optional(&app.db)
     .await?)
 }

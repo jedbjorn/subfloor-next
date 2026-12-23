@@ -111,8 +111,8 @@ export async function sprintGo(page, url, { project, other, ready, held, first, 
   assert.match(await preview.innerText(), /#42 · Add both invoice amounts/)
   assert.match(await preview.innerText(), /Local · Checks \+ Live drive/)
   assert.match(await preview.innerText(), /About 10 model turns for a typical 4 review rounds/)
-  // Nothing bounds the whole sprint: only each step has a guard.
-  assert.match(await preview.innerText(), /A step stops after .+ without progress/)
+  // No clock bounds the sprint or a step of it.
+  assert.doesNotMatch(await preview.innerText(), /without progress/)
   assert.doesNotMatch(await preview.innerText(), /\d (h|min|sec) limit/)
   assert.match(await preview.innerText(), /PLN.*DEV.*REV.*sonnet/s)
   await button('Customize').click()

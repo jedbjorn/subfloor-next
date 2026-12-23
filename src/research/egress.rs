@@ -36,7 +36,6 @@ use zeroize::Zeroizing;
 
 /// Socket file name under SF_STATE, next to `vault-proxy.sock`.
 pub(crate) const SOCKET: &str = "research-egress.sock";
-const MAX_TTL: Duration = Duration::from_secs(48 * 3600);
 const MAX_HEAD: usize = 8 * 1024;
 const PENDING: usize = 64;
 const BUF: usize = 16 * 1024;
@@ -495,7 +494,7 @@ impl Egress {
     }
 
     /// Mint an egress token for one run. It opens the public web and holds
-    /// no key. `ttl` is capped at 48 hours.
+    /// no key.
     pub(crate) fn lease(&self, ttl: Duration) -> Option<Lease> {
         let (token, hash) = mint()?;
         let usage = Arc::new(Usage {
@@ -505,7 +504,7 @@ impl Egress {
         });
         let grant = Grant {
             hash,
-            expires: Instant::now() + ttl.min(MAX_TTL),
+            expires: Instant::now() + ttl,
             slots: Arc::new(Semaphore::new(self.limits.connections)),
             usage: usage.clone(),
             live: watch::channel(()).0,

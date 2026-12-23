@@ -23,12 +23,13 @@ struct Task {
     timeout_seconds: i32,
     project_id: Uuid,
     source_run: Option<Uuid>,
+    conversation_id: Option<Uuid>,
 }
 
 pub async fn recover(app: &App) -> Result<()> {
     // The commands ended with the server. A job works in its own copy of the
-    // checkout, without a network, so running it again from the start repeats
-    // nothing outside it.
+    // checkout, so running it again from the start repeats nothing in the
+    // project. What it did over the network, it does again.
     sqlx::query(
         "UPDATE background_jobs SET restarts=restarts+1,crashes=next_crash(crashes,started_at),
             state=CASE WHEN cancel_requested THEN 'cancelled'
@@ -124,7 +125,8 @@ async fn next(app: &App, running: usize) -> Result<Next> {
             ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
          UPDATE background_jobs j SET state='running',started_at=now()
          FROM claimed c,projects p WHERE j.id=c.id AND p.id=j.project_id AND j.state='queued'
-         RETURNING j.id,j.owner_login,j.tree,p.path AS repo,j.timeout_seconds,c.argv,j.project_id,j.source_run",
+         RETURNING j.id,j.owner_login,j.tree,p.path AS repo,j.timeout_seconds,c.argv,j.project_id,j.source_run,
+            (SELECT conversation_id FROM runs WHERE id=j.source_run) AS conversation_id",
     )
     .fetch_optional(&app.db)
     .await?;
@@ -140,16 +142,31 @@ const STOPPED: &str = "stopped";
 async fn execute(app: &App, task: Task, stop: watch::Receiver<bool>) -> Result<()> {
     crate::vault::scrub::settle().await;
     app.private_changed(&task.owner_login);
-    let mut log = Tail::default();
-    let result = timeout(
-        Duration::from_secs(task.timeout_seconds as u64),
-        run(app, &task, &mut log, stop),
+    // A job from the server's command line belongs to no chat.
+    let files = task
+        .source_run
+        .zip(task.conversation_id)
+        .map(|(run, chat)| crate::full::Files::of(app, &task.owner_login, chat, run));
+    let mut log = Follow {
+        log: crate::full::Log::create(files.as_ref(), &name(task.id), &task.argv.join(" "))?,
+        dirty: false,
+    };
+    let result = crate::vault::detect::within(
+        crate::vault::detect::Scope {
+            project: Some(task.project_id),
+            chat: task.conversation_id,
+            run: task.source_run,
+        },
+        timeout(
+            Duration::from_secs(task.timeout_seconds as u64),
+            run(app, &task, &mut log, stop),
+        ),
     )
     .await;
     let (state, code) = match result {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(_)) => {
-            log.push(b"\nCould not prepare or supervise the local job. Check Git, Bubblewrap and free space.");
+            let _ = log.push(b"\nCould not prepare or supervise the local job. Check Git, Bubblewrap and free space.");
             ("failed", None)
         }
         Err(_) => ("timed_out", None),
@@ -158,17 +175,16 @@ async fn execute(app: &App, task: Task, stop: watch::Receiver<bool>) -> Result<(
     if state == STOPPED {
         return Ok(());
     }
-    // The whole output, once, as it reaches whoever reads the job.
-    crate::vault::detect::seen(
-        crate::vault::detect::At::new("job", crate::vault::detect::Direction::Command)
-            .scope(crate::vault::detect::Scope {
-                project: Some(task.project_id),
-                chat: None,
-                run: task.source_run,
-            })
-            .detail(task.argv.join(" ")),
-        &String::from_utf8_lossy(&log.bytes),
-    );
+    let what = match state {
+        "succeeded" => "a job that passed",
+        _ => "a job that did not pass",
+    };
+    let files = files.as_ref().filter(|_| state != "cancelled");
+    let log = log
+        .log
+        .finish()?
+        .show(files, what, crate::full::WHOLE)
+        .await;
     sqlx::query(
         "UPDATE background_jobs SET finished_at=now(),argv=NULL,
         state=CASE WHEN cancel_requested THEN 'cancelled' ELSE $2 END,exit_code=$3,log=$4
@@ -177,43 +193,28 @@ async fn execute(app: &App, task: Task, stop: watch::Receiver<bool>) -> Result<(
     .bind(task.id)
     .bind(state)
     .bind(code)
-    .bind(log.text())
+    .bind(log)
     .execute(&app.db)
     .await?;
     app.private_changed(&task.owner_login);
     Ok(())
 }
 
-#[derive(Default)]
-struct Tail {
-    bytes: Vec<u8>,
-    truncated: bool,
+/// The name of a job's whole log among the chat's long texts.
+pub(super) fn name(id: i64) -> String {
+    format!("job-{id}.log")
+}
+
+struct Follow {
+    log: crate::full::Log,
     dirty: bool,
 }
-impl Tail {
-    fn push(&mut self, chunk: &[u8]) {
-        const MAX: usize = 32 * 1024;
-        self.bytes.extend_from_slice(chunk);
-        if self.bytes.len() > MAX {
-            self.truncated = true;
-            self.bytes.drain(..self.bytes.len() - MAX);
-        }
+
+impl Follow {
+    fn push(&mut self, chunk: &[u8]) -> Result<()> {
+        self.log.push(chunk)?;
         self.dirty = true;
-    }
-    fn text(&self) -> String {
-        // Lossy conversion and NUL replacement can expand arbitrary bytes.
-        // Bound the text stored in Postgres as well as the raw pipe buffer.
-        const LIMIT: usize = 32 * 1024;
-        const MARKER: &str = "[earlier output discarded]\n";
-        let text = String::from_utf8_lossy(&self.bytes).replace('\0', "�");
-        // Redact before cutting so a value at the cut cannot leave a prefix.
-        let text = crate::vault::scrub::scrub_owned(text);
-        if self.truncated || text.len() > LIMIT {
-            let start = text.ceil_char_boundary(text.len().saturating_sub(LIMIT - MARKER.len()));
-            format!("{MARKER}{}", &text[start..])
-        } else {
-            text
-        }
+        Ok(())
     }
 }
 
@@ -232,7 +233,7 @@ async fn cancelled(app: &App, id: i64) -> Result<bool> {
 async fn run(
     app: &App,
     task: &Task,
-    log: &mut Tail,
+    log: &mut Follow,
     mut stop: watch::Receiver<bool>,
 ) -> Result<(&'static str, Option<i32>)> {
     let scratch = process::scratch()?;
@@ -244,37 +245,37 @@ async fn run(
     if cancelled(app, task.id).await? {
         return Ok(("cancelled", None));
     }
+    // Output and errors on one pipe, in the order the command wrote them.
+    let (reader, writer) = std::io::pipe()?;
+    let mut out =
+        tokio::net::unix::pipe::Receiver::from_owned_fd(std::os::fd::OwnedFd::from(reader))?;
     let mut child = cmd
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(writer.try_clone()?)
+        .stderr(writer)
         .spawn()?;
+    cmd.stdout(Stdio::null()).stderr(Stdio::null());
     let _group = process::ProcessGroup(child.id().context("missing job PID")? as i32);
-    let mut out = child.stdout.take().unwrap();
-    let mut err = child.stderr.take().unwrap();
-    let (mut output, mut errors) = ([0; 8192], [0; 8192]);
-    let (mut done_out, mut done_err) = (false, false);
+    let mut output = vec![0; 64 * 1024];
+    let mut done = false;
     let mut tick = interval(Duration::from_millis(750));
-    while !done_out || !done_err {
+    while !done {
         tokio::select! {
             _=stop.changed()=>return Ok((STOPPED,None)),
             _=tick.tick()=>{
                 if cancelled(app,task.id).await? { return Ok(("cancelled",None)); }
                 if log.dirty {
                     sqlx::query("UPDATE background_jobs SET log=$2 WHERE id=$1 AND state='running'")
-                        .bind(task.id).bind(log.text()).execute(&app.db).await?;
+                        .bind(task.id).bind(log.log.tail(crate::full::WHOLE)?).execute(&app.db).await?;
                     log.dirty=false;
                 }
             },
-            n=out.read(&mut output),if !done_out=>{
-                let n=n?; done_out=n==0; log.push(&output[..n]);
-            },
-            n=err.read(&mut errors),if !done_err=>{
-                let n=n?; done_err=n==0; log.push(&errors[..n]);
+            n=out.read(&mut output)=>{
+                let n=n?; done=n==0; log.push(&output[..n])?;
             },
         }
     }
-    // A command can close both pipes before exiting. Keep cancellation live.
+    // A command can close its output before exiting. Keep cancellation live.
     loop {
         tokio::select! {
             _=stop.changed()=>return Ok((STOPPED,None)),
@@ -330,22 +331,4 @@ pub async fn continue_chat(app: &App) -> Result<bool> {
         .await?;
     tx.commit().await?;
     Ok(true)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn keeps_only_the_bounded_end_and_sanitizes_nuls() {
-        let mut tail = Tail::default();
-        tail.push(b"beginning\n");
-        tail.push(&vec![b'a'; 128 * 1024]);
-        tail.push(b"\nend\0");
-        let value = tail.text();
-        assert!(!value.contains("beginning"));
-        assert!(value.len() <= 32768 && value.ends_with("end�"));
-        tail.push(&vec![0xff; 65536]);
-        tail.push(&vec![0; 16384]);
-        assert!(tail.text().len() <= 32768 && !tail.text().contains('\0'));
-    }
 }

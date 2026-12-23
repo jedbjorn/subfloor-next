@@ -28,7 +28,7 @@ SELECT jsonb_build_object(
         'stage','concluded','planner',r.delivery#>'{plan,planner}',
         'plan',(r.delivery->'plan')-'spec'-'reason','conclusion',r.delivery->'conclusion',
         'live_drive',CASE WHEN r.delivery->>'live_drive' IS NOT NULL THEN true END,
-        'repairs',r.delivery->'repairs','timeout_seconds',r.delivery->'timeout_seconds',
+        'repairs',r.delivery->'repairs',
         'units',r.delivery->'units','max_units',r.delivery->'max_units',
         -- Units side by side: what REV approved in each one's pull request.
         'parts',CASE WHEN r.delivery->>'parallel'='true' THEN (

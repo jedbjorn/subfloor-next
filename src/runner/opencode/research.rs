@@ -59,8 +59,9 @@ const INVALID_TOOL: &str = "invalid";
 const SEARCH_SERVICE: &str = "exa";
 /// The research MCP server's name in the config (tool prefix `research_`).
 const SERVER: &str = "research";
-/// Per-call limit for the daemon's tools; a page read takes at most 20 s.
-const MCP_TIMEOUT_MS: u64 = 60_000;
+/// Per-call limit for the daemon's tools: a long file, then the time another
+/// model takes to describe its pictures.
+const MCP_TIMEOUT_MS: u64 = 300_000;
 /// Where the research token lives inside the sandbox; the config names it.
 const TOKEN_ENV: &str = "SF_RESEARCH_TOKEN";
 const CONFIG: &str = "/home/agent/.config/opencode/opencode.json";
@@ -488,8 +489,12 @@ pub(super) async fn invoke(
         None
     } else {
         Some(
-            proxy::research_lease(&launch.login, Arc::downgrade(child), job.timeout)
-                .ok_or(Posture)?,
+            proxy::research_lease(
+                &launch.login,
+                Arc::downgrade(child),
+                crate::runner::lease_time(job.timeout),
+            )
+            .ok_or(Posture)?,
         )
     };
     let mut cmd = if native {

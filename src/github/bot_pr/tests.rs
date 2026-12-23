@@ -324,6 +324,8 @@ fn job(root: &Path) -> Job {
         browser: None,
         commands: Default::default(),
         scope: Vec::new(),
+        full: None,
+        pictures: Vec::new(),
         provider: String::new(),
         session: None,
         codex: PathBuf::new(),
@@ -331,7 +333,7 @@ fn job(root: &Path) -> Job {
         opencode: None,
         model: None,
         effort: None,
-        timeout: Duration::from_secs(10),
+        timeout: Some(Duration::from_secs(10)),
     }
 }
 

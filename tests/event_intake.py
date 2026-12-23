@@ -140,9 +140,8 @@ def exercise(h, project, fresh):
     row, packet = alert(h, 1)
     post(packet, status=403)
     for remote in (h.USER, h.OWNER):
-        ask(path, form(), status=403, remote=remote)
         ask(IMPORT, packet, status=403, remote=remote, headers=HEADERS)
-        ask("maintenance", status=403, remote=remote)
+    ask(path, form(), status=403, remote=h.USER)
     for headers in ({}, HEADERS | {"Origin": f"http://127.0.0.1:{h.port}"}, HEADERS | {"sec-fetch-site": "same-origin"},
                     HEADERS | {"x-forwarded-for": "localhost"}, HEADERS | {"x-real-ip": "127.0.0.1"}):
         ask(IMPORT, packet, headers=headers, status=403)

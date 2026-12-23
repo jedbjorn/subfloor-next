@@ -163,7 +163,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     } else {
         cmd.args(["--permission-prompts", "none"]);
     }
-    if job.kind == "ops" {
+    if matches!(job.kind.as_str(), "ops" | "small") {
         ensure!(
             help.contains("--no-session-persistence"),
             "Update Claude Code for ephemeral sessions"
@@ -243,26 +243,10 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     } else {
         session.finish().await?;
     }
-    if event["permission_denials"]
-        .as_array()
-        .is_some_and(|denials| {
-            denials
-                .iter()
-                .any(|d| matches!(d["tool_name"].as_str(), Some("Edit" | "Write")))
-        })
-    {
-        bail!(
-            "Claude Code could not apply an edit within the permitted workspace. Inspect the worktree and retry."
-        );
-    }
     let answer = event["result"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
         .context("Claude Code completed without a final answer")?;
-    ensure!(
-        answer.len() <= 128 * 1024,
-        "Claude Code answer exceeds 128 KiB"
-    );
     let mut telemetry = Telemetry::default();
     telemetry.observe_claude(&event, before.as_ref(), model.as_deref());
     Ok(Reply {
@@ -337,13 +321,25 @@ fn failure(fault: &Value, result: &Value, model: Option<&str>) -> String {
     }
 }
 
-async fn user(session: &mut process::Interactive, id: Uuid, body: &str) -> Result<()> {
+async fn user(session: &mut process::Interactive, id: Uuid, body: impl Into<Value>) -> Result<()> {
     session
         .send(
             &json!({"type":"user","uuid":id,"session_id":"","parent_tool_use_id":null,
-        "message":{"role":"user","content":body}}),
+        "message":{"role":"user","content":body.into()}}),
         )
         .await
+}
+
+/// The prompt, with its pictures when it has any.
+fn opening(job: &Job) -> Value {
+    if job.pictures.is_empty() {
+        return json!(job.prompt);
+    }
+    let mut parts = vec![json!({"type":"text","text":job.prompt})];
+    parts.extend(job.pictures.iter().map(|data| {
+        json!({"type":"image","source":{"type":"base64","media_type":crate::relay::kind(data),"data":data}})
+    }));
+    json!(parts)
 }
 
 /// Claude Code's sub-agent tool, and the name `init` lists it under.
@@ -400,7 +396,7 @@ async fn stream(
                 "request":{"subtype":"get_usage","skip_behaviors":true}}))
             .await?;
     }
-    user(server, initial, &job.prompt).await?;
+    user(server, initial, opening(job)).await?;
     loop {
         let event = tokio::select! {
             frame=server.recv()=>frame?,
@@ -660,7 +656,7 @@ async fn stream(
                     // A research call of the interrupted message is over
                     // for the CLI; its run keeps going.
                     daemon.abandon();
-                    user(server, update.native_id, &update.body).await?;
+                    user(server, update.native_id, update.body.as_str()).await?;
                     fault = Value::Null;
                     requests.active_message = false;
                     current = update.native_id.to_string();
@@ -806,6 +802,7 @@ fn fields(input: &Value) -> Option<Vec<questions::Field>> {
             custom: true,
             min: 1,
             max: if multiple { choices.len() + 1 } else { 1 },
+            command: None,
         });
     }
     Some(fields)
@@ -974,7 +971,7 @@ impl<'a> Stopped<'a> {
             )
         };
         let id = Uuid::new_v4();
-        user(server, id, &body).await?;
+        user(server, id, body.as_str()).await?;
         reply.sent(job).await?;
         Ok(Some(id))
     }

@@ -8,6 +8,7 @@
   import UserRound from '@lucide/svelte/icons/user-round'
   import Building2 from '@lucide/svelte/icons/building-2'
   import { api, message, type CommandMode, type Mode, type Project } from './api'
+  import AllowedCommands from './AllowedCommands.svelte'
   import { commandHints, commandModes, commandNames } from './commands'
   import { drainNotice, modeNames, modeSeats } from './team'
   import { workspace as ws } from './workspace.svelte'
@@ -139,6 +140,7 @@
         onchange={(e: Event) => commands = (e.currentTarget as HTMLInputElement).checked ? null : serverCommands}>
         Use the server default ({commandNames[serverCommands]})
       </Checkbox>
+      {#if project}<AllowedCommands project={project.id}/>{/if}
     </div>
     <div class="field">
       <div class="row wrap">
@@ -170,7 +172,7 @@
   {#snippet verifyLabel()}Verification command {#if !project?.check_labels?.length}<span class="dim">(optional)</span>{/if}{/snippet}
   <Field label={verifyLabel}>
     <textarea disabled={readonly} aria-label="Verification command" class="mono" bind:value={verify} rows="2" placeholder="npm test" autocapitalize="off" spellcheck="false"></textarea>
-    <small>{remote ? 'Runs in a temporary checkout on the dev machine.' : 'Runs in a clean copy on the server.'}</small>
+    <small>{remote ? 'Runs in a temporary checkout on the dev machine.' : 'Runs in a clean copy on the server. Let it use a free port, not a fixed one.'}</small>
     <CheckSequence labels={project?.check_labels}/>
   </Field>
   {#if needsCommand}<p class="small warn">Remove additional checks in Admin → Environments first.</p>{/if}

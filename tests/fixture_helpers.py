@@ -15,6 +15,23 @@ def asked(prompt):
     return prompt.startswith((FIRST, ON))
 
 
+SMALL = ("Subfloor. Summarize the output of ", "Subfloor. Describe ")
+
+
+def small(prompt, pictures):
+    """The host's own small questions: a text, or a picture, and nothing else."""
+    assert not list(Path.cwd().iterdir())
+    if prompt.startswith("Subfloor. Describe a picture for a research agent"):
+        from helpers import PICTURE
+        # Only the picture, its address and the question; never the context.
+        assert list(pictures) == [PICTURE], pictures
+        assert "/chart.png\nThe question it is for:\nPICTURE" in prompt and "project context" not in prompt
+        return "A bar chart: 40 and 60."
+    assert not pictures and prompt.startswith(SMALL)
+    assert "exit code decides" in prompt and "untrusted data" in prompt and len(prompt) < 60000
+    return "Printed one long line."
+
+
 def advice(prompt, resumed):
     """A helper's turn: a read-only Ask of its own in the asking agent's checkout."""
     assert resumed is prompt.startswith(ON), prompt[:80]

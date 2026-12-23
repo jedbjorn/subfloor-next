@@ -45,18 +45,17 @@ pub fn routes() -> Router<App> {
         )
 }
 
-fn owner(
-    Extension(Operator(login)): Actor,
-    Extension(LocalConnection(local)): Connection,
-) -> Api<()> {
-    if local && login == LOCAL {
+/// What belongs to the server and not to one project: its event relay and
+/// its alert destination.
+fn owner(Extension(Operator(login)): Actor) -> Api<()> {
+    if login == LOCAL {
         Ok(())
     } else {
         Err(denied())
     }
 }
 
-async fn dashboard(app: &App) -> Api {
+async fn dashboard(app: &App, login: &str) -> Api {
     let (pin, availability) = match notify::profile(app) {
         Ok(profile) => (Some(profile.pin), "ready"),
         Err(reason) => (None, reason),
@@ -65,21 +64,30 @@ async fn dashboard(app: &App) -> Api {
         Ok(p) => (Some(p.pin), "ready", Some(p.installation_id.to_string())),
         Err(reason) => (None, reason, None),
     };
-    Ok(Json(
-        sqlx::query_scalar(include_str!("maintenance/dashboard.sql"))
-            .bind(pin)
-            .bind(availability)
-            .bind(event_pin)
-            .bind(event_available)
-            .bind(installation)
-            .fetch_one(&app.db)
-            .await?,
-    ))
+    let mut board: Value = sqlx::query_scalar(include_str!("maintenance/dashboard.sql"))
+        .bind(pin)
+        .bind(availability)
+        .bind(event_pin)
+        .bind(event_available)
+        .bind(installation)
+        .bind(login)
+        .bind(app.access().owner.clone())
+        .fetch_one(&app.db)
+        .await?;
+    if login != LOCAL {
+        for project in board["projects"].as_array_mut().into_iter().flatten() {
+            if let Some(project) = project.as_object_mut() {
+                project.remove("events");
+                project.remove("notify");
+            }
+        }
+    }
+    Ok(Json(board))
 }
 
-async fn read(State(app): State<App>, actor: Actor, connection: Connection) -> Api {
-    owner(actor, connection)?;
-    dashboard(&app).await
+/// The projects this person administers.
+async fn read(State(app): State<App>, Extension(Operator(login)): Actor) -> Api {
+    dashboard(&app, &login).await
 }
 
 #[derive(Deserialize)]
@@ -98,13 +106,12 @@ struct Shared {
     fallback: Option<models::Fallback>,
 }
 
+/// The model that leads the maintenance this person runs.
 async fn lead(
     State(app): State<App>,
-    actor: Actor,
-    connection: Connection,
+    Extension(Operator(login)): Actor,
     Json(s): Json<Settings>,
 ) -> Api {
-    owner(actor, connection)?;
     let l = s.lead;
     let leads = || std::iter::once(&l.lead).chain(l.fallback.iter().flat_map(|f| f.leads()));
     if leads().any(|l| l.model.is_none() || (l.effort.is_none() && l.provider != "opencode")) {
@@ -119,19 +126,29 @@ async fn lead(
         fallback.validate()?;
     }
     for lead in leads().filter(|l| l.provider == "opencode") {
-        models::check_opencode(&app, LOCAL, lead.model.as_deref()).await?;
+        models::check_opencode(&app, &login, lead.model.as_deref()).await?;
     }
+    own_lead(&mut *app.db.acquire().await?, &login).await?;
     sqlx::query(
         "UPDATE maintenance_lead SET revision=revision+(lead IS DISTINCT FROM $2)::integer,lead=$2
-        WHERE revision=$1 RETURNING revision",
+        WHERE revision=$1 AND login=$3 RETURNING revision",
     )
     .bind(s.revision)
     .bind(json!(l))
+    .bind(&login)
     .fetch_optional(&app.db)
     .await?
     .ok_or_else(stale)?;
-    app.private_changed(LOCAL);
-    dashboard(&app).await
+    app.private_changed(&login);
+    dashboard(&app, &login).await
+}
+
+async fn own_lead(db: &mut sqlx::PgConnection, login: &str) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO maintenance_lead(login) VALUES($1) ON CONFLICT DO NOTHING")
+        .bind(login)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -173,6 +190,10 @@ struct Project {
     policy: Option<Uuid>,
     notification: Option<Uuid>,
     complete: bool,
+    /// Who acts now.
+    actor: String,
+    /// Who runs the project's maintenance.
+    login: Option<String>,
 }
 
 fn stale() -> crate::ApiError {
@@ -182,27 +203,35 @@ fn stale() -> crate::ApiError {
 }
 
 impl Project {
-    // All changes to the binding also lock the project. Serialize admissions
-    // across projects on the lead row, never while waiting for the network.
-    async fn lock(tx: &mut Tx<'_>, id: Uuid) -> Api<Self> {
+    // All changes to the binding also lock the project, never while waiting
+    // for the network.
+    async fn lock(tx: &mut Tx<'_>, id: Uuid, login: &str) -> Api<Self> {
         sqlx::query(
             "SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
-             WHERE p.id=$1 AND m.login='local' AND m.role='admin' FOR UPDATE OF p,m",
+             WHERE p.id=$1 AND m.login=$2 AND m.role='admin' FOR UPDATE OF p,m",
         )
         .bind(id)
-        .fetch_one(&mut **tx)
-        .await?;
+        .bind(login)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(denied)?;
+        own_lead(&mut *tx, login).await?;
         Ok(sqlx::query_as(
             "SELECT p.id,p.path,p.verify,p.live_drive,p.environment_revision,l.revision AS model_revision,l.lead,
                 coalesce(g.repository,'') AS repository,coalesce(g.revision,0) AS github_revision,
                 d.kind='local' AS pr_local,coalesce(g.ci='required',false) AS required_ci,
                 coalesce(s.revision,0) AS revision,coalesce(s.mode,'off') AS mode,s.policy,
                 CASE WHEN s.notify_pin IS NOT NULL THEN s.notify_revision END AS notification,
-                coalesce(s.alerts AND s.prs,false) AS complete
+                coalesce(s.alerts AND s.prs,false) AS complete,$2 AS actor,s.login
              FROM projects p JOIN dev_machines d ON d.id=p.machine_id
-             CROSS JOIN maintenance_lead l LEFT JOIN github_projects g ON g.project_id=p.id
+             JOIN maintenance_lead l ON l.login=$2 LEFT JOIN github_projects g ON g.project_id=p.id
              LEFT JOIN maintenance_projects s ON s.project_id=p.id WHERE p.id=$1 FOR UPDATE OF l")
-            .bind(id).fetch_one(&mut **tx).await?)
+            .bind(id).bind(login).fetch_one(&mut **tx).await?)
+    }
+
+    /// Whether the person acting runs this project's maintenance.
+    fn mine(&self) -> bool {
+        self.login.as_ref().is_none_or(|l| *l == self.actor)
     }
 
     fn expect(&self, r: &Request, offset: i64) -> Api<()> {
@@ -230,15 +259,15 @@ impl Project {
     }
 
     async fn set(&self, tx: &mut Tx<'_>, mode: &str) -> Api<()> {
-        if mode == self.mode {
+        if mode == self.mode && self.mine() {
             return Ok(());
         }
         if !matches!(mode, "off" | "track") {
             self.require_build(mode)?;
         }
         sqlx::query(
-            "INSERT INTO maintenance_projects(project_id,mode) VALUES ($1,$2)
-             ON CONFLICT(project_id) DO UPDATE SET mode=$2,revision=maintenance_projects.revision+1,
+            "INSERT INTO maintenance_projects(project_id,mode,login) VALUES ($1,$2,$3)
+             ON CONFLICT(project_id) DO UPDATE SET mode=$2,login=$3,revision=maintenance_projects.revision+1,
                 policy=gen_random_uuid(),
                 checked_at=CASE WHEN $2<>'off' THEN maintenance_projects.checked_at END,
                 alerts=CASE WHEN $2<>'off' THEN maintenance_projects.alerts END,
@@ -246,6 +275,7 @@ impl Project {
         )
         .bind(self.id)
         .bind(mode)
+        .bind(&self.actor)
         .execute(&mut **tx)
         .await?;
         Ok(())
@@ -290,26 +320,29 @@ impl Project {
 
 async fn change(
     State(app): State<App>,
-    actor: Actor,
-    connection: Connection,
+    Extension(Operator(login)): Actor,
     Path(id): Path<Uuid>,
     Json(r): Json<Request>,
 ) -> Api {
-    owner(actor, connection)?;
     let mut tx = app.db.begin().await?;
-    let p = Project::lock(&mut tx, id).await?;
+    let p = Project::lock(&mut tx, id, &login).await?;
     if !p.reserve(&mut tx, &r).await? {
         tx.rollback().await?;
-        return dashboard(&app).await;
+        return dashboard(&app, &login).await;
     }
     if let Action::Set { mode } = &r.action {
         p.set(&mut tx, mode).await?;
         tx.commit().await?;
-        app.private_changed(LOCAL);
-        return dashboard(&app).await;
+        app.private_changed(&login);
+        return dashboard(&app, &login).await;
     }
     if p.mode == "off" {
         return Err(bad("Enable project maintenance before syncing."));
+    }
+    if !p.mine() {
+        return Err(conflict(
+            "Another admin runs this project's maintenance. Choose the mode yourself to take it over.",
+        ));
     }
     let paid = !matches!(r.action, Action::Sync);
     if paid {
@@ -322,7 +355,7 @@ async fn change(
     };
     intake::start(&mut tx, &p).await?;
     tx.commit().await?;
-    app.private_changed(LOCAL);
+    app.private_changed(&login);
 
     let base = if paid {
         Some(
@@ -335,7 +368,7 @@ async fn change(
     };
     let scan = intake::scan(&app, id, &p.repository, p.github_revision, None).await?;
     let mut tx = app.db.begin().await?;
-    let now = Project::lock(&mut tx, id).await?;
+    let now = Project::lock(&mut tx, id, &login).await?;
     now.expect(&r, 1)?;
     if now.policy != p.policy {
         return Err(stale());
@@ -360,10 +393,10 @@ async fn change(
     if matches!(outcome, Ok(true)) {
         app.changed();
     } else {
-        app.private_changed(LOCAL);
+        app.private_changed(&login);
     }
     outcome?;
-    dashboard(&app).await
+    dashboard(&app, &login).await
 }
 
 enum Task<'a> {
@@ -380,13 +413,17 @@ impl Project {
         (item, facts): (Uuid, Finding),
         task: Task<'_>,
     ) -> Api<Uuid> {
-        let full=sqlx::query_scalar::<_,bool>(
-            "SELECT count(*)>=3 OR count(*) FILTER(WHERE a.project_id=$1)>0
-             FROM maintenance_attempts a JOIN runs r ON r.id=a.run_id WHERE r.status IN ('queued','running')")
-            .bind(self.id).fetch_one(&mut **tx).await?;
-        if full {
+        // More projects queue, and start as the computer has room.
+        let busy = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM maintenance_attempts a JOIN runs r ON r.id=a.run_id
+             WHERE a.project_id=$1 AND r.status IN ('queued','running'))",
+        )
+        .bind(self.id)
+        .fetch_one(&mut **tx)
+        .await?;
+        if busy {
             return Err(conflict(
-                "Wait for active maintenance to finish. One assignment per project and three per server can be active.",
+                "Wait for this project's active maintenance to finish. It runs one fix at a time.",
             ));
         }
         let (prompt, base, pulls, bot_pr) = match task {
@@ -421,7 +458,7 @@ impl Project {
             bot_pr,
         );
         let run = Uuid::new_v4();
-        let _receipt = api::enqueue(app, tx, self.id, LOCAL, turn, run).await?;
+        let _receipt = api::enqueue(app, tx, self.id, &self.actor, turn, run).await?;
         let profile = self.notification.and_then(|_| notify::profile(app).ok());
         sqlx::query(
             "INSERT INTO maintenance_attempts(run_id,project_id,request_id,item_id,policy,github_revision,model_revision,facts,pulls,notify_revision)

@@ -39,7 +39,7 @@ mod taps;
 mod tests;
 
 use anyhow::{Context, Result, bail, ensure};
-pub(crate) use scratch::recover;
+pub(crate) use scratch::{recover, state};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -77,7 +77,10 @@ pub struct Job {
     pub opencode: Option<opencode::Launch>,
     pub model: Option<String>,
     pub effort: Option<String>,
-    pub timeout: Duration,
+    /// The clock of the two kinds that have one: a helper's question and a
+    /// research run. Everything else ends when its process does, or when a
+    /// person cancels it.
+    pub timeout: Option<Duration>,
     /// Set exactly for `kind == "research"`: the web the research agent may
     /// use and what the host observes it doing.
     pub research: Option<std::sync::Arc<crate::research::child::Child>>,
@@ -97,6 +100,10 @@ pub struct Job {
     /// Linked specs and decisions too large for the prompt, for a review's
     /// scope/ folder (planning/scope.rs).
     pub scope: Vec<(String, String)>,
+    /// Where this chat's long texts are kept for its agents.
+    pub full: Option<crate::full::Files>,
+    /// Pictures beside the prompt, in base64.
+    pub pictures: Vec<String>,
 }
 
 impl Job {
@@ -114,7 +121,10 @@ impl Job {
     }
 
     fn snapshot(&self) -> bool {
-        matches!(self.kind.as_str(), "snapshot" | "ops" | "research")
+        matches!(
+            self.kind.as_str(),
+            "snapshot" | "small" | "ops" | "research"
+        )
     }
 
     // Isolated turns start fresh, away from the project's checkout. Review
@@ -298,6 +308,12 @@ pub enum Activity {
     Check(tokio::sync::oneshot::Sender<()>),
     Stage(String),
     Message(String),
+    /// Nothing new for `SF_TIMEOUT`. `stalled`: its processes are idle too.
+    Quiet {
+        stalled: bool,
+    },
+    /// Something new after that.
+    Moving,
 }
 
 struct Progress {
@@ -370,23 +386,53 @@ impl Progress {
         self.seen.fetch_max(ms, Ordering::Relaxed);
     }
 
-    /// Resolves once the step has shown no progress for `quiet`, or has run
-    /// for `ceiling` in total. Time spent `waited` for the person is not
-    /// the step's.
-    async fn silent(&self, quiet: Duration, ceiling: Duration, waited: impl Fn() -> Duration) {
+    /// Resolves once a step with a `limit` has run that long. Time spent
+    /// `waited` for the person is not the step's.
+    async fn expired(&self, limit: Option<Duration>, waited: impl Fn() -> Duration) {
+        let Some(limit) = limit else {
+            return std::future::pending().await;
+        };
         loop {
-            let last = self.started + Duration::from_millis(self.seen.load(Ordering::Relaxed));
-            let waited = waited();
-            // An Ask or unreviewed Build has one limit in all.
-            let due = if quiet == ceiling {
-                self.started + ceiling + waited
-            } else {
-                (last + quiet).min(self.started + ceiling + waited)
-            };
+            let due = self.started + limit + waited();
             if tokio::time::Instant::now() >= due {
                 return;
             }
             tokio::time::sleep_until(due).await;
+        }
+    }
+
+    /// Never resolves. A step that shows nothing for a while is not stopped,
+    /// since a long test looks the same as a hung one: the chat says how long
+    /// it has been, and the person decides.
+    async fn silence(&self, every: Duration, started: &process::Started) {
+        /// The part of one processor a command that really works uses.
+        const WORKS: f64 = 0.05;
+        let mut told = Duration::ZERO;
+        let mut before = (tokio::time::Instant::now(), started.processor().await);
+        loop {
+            let seen = Duration::from_millis(self.seen.load(Ordering::Relaxed));
+            let silent = self.started.elapsed().saturating_sub(seen);
+            let now = (tokio::time::Instant::now(), started.processor().await);
+            if silent < every {
+                if !told.is_zero() {
+                    let _ = self.channel.send(Activity::Moving).await;
+                }
+                told = Duration::ZERO;
+            } else if silent >= told + every {
+                told = silent;
+                let line = format!("Nothing new for {}. Still running.", span(silent));
+                let _ = self.channel.try_send(Activity::Stage(line));
+                let used = now.1.saturating_sub(before.1);
+                let stalled = used < (now.0 - before.0).mul_f64(WORKS);
+                let _ = self.channel.send(Activity::Quiet { stalled }).await;
+            }
+            before = now;
+            tokio::time::sleep(
+                every
+                    .saturating_sub(silent.saturating_sub(told))
+                    .max(every / 8),
+            )
+            .await;
         }
     }
 
@@ -449,7 +495,7 @@ pub struct Proofs<'a> {
 }
 
 /// Reviewed deliveries checkpoint each boundary before the next external action.
-/// Each reviewed step has its own guard; nothing bounds the whole delivery.
+/// No clock bounds a step or the whole delivery.
 pub enum Phase<'a> {
     Direct,
     Develop,
@@ -461,23 +507,20 @@ pub enum Phase<'a> {
     },
 }
 
-/// A reviewed step that shows no progress for the per-step limit stops. So
-/// does one that runs for this many limits in total, however busy it looks.
-pub const CEILING: u32 = 4;
+static QUIET: AtomicU64 = AtomicU64::new(7200);
 
-static STEP_LIMIT: AtomicU64 = AtomicU64::new(7200);
-
-/// `SF_TIMEOUT`, for host-run checks and Live drive outside a `Job`.
-pub fn configure_step_limit(seconds: u64) {
-    STEP_LIMIT.store(seconds.max(1), Ordering::Relaxed);
+/// `SF_TIMEOUT`: how long a step can show nothing before the chat says so.
+pub fn configure_quiet(seconds: u64) {
+    QUIET.store(seconds.max(1), Ordering::Relaxed);
 }
 
-pub(crate) fn step_limit() -> u64 {
-    STEP_LIMIT.load(Ordering::Relaxed)
-}
-
-pub fn ceiling(limit: Duration) -> Duration {
-    limit.saturating_mul(CEILING)
+/// How long a key lease for a step lasts. Dropping the lease, when the run
+/// ends in any way, revokes it. Only a step with a clock ends it sooner.
+pub(crate) fn lease_time(limit: Option<Duration>) -> Duration {
+    const DAY: u64 = 24 * 3600;
+    limit.map_or(Duration::from_secs(365 * DAY), |limit| {
+        limit + Duration::from_secs(300)
+    })
 }
 
 /// A short, readable duration for operator messages.
@@ -486,16 +529,6 @@ pub fn span(limit: Duration) -> String {
         s @ 0..120 => format!("{s} s"),
         s if s % 3600 == 0 => format!("{} h", s / 3600),
         s => format!("{} min", s / 60),
-    }
-}
-
-fn step(job: &Job, phase: &Phase<'_>) -> &'static str {
-    match phase {
-        Phase::Direct => "This turn",
-        Phase::Develop => "The DEV turn",
-        Phase::Check(_) => "The dev check",
-        Phase::Review { .. } if job.prompt.starts_with("Subfloor. Role PLN") => "The PLN turn",
-        Phase::Review { .. } => "The REV turn",
     }
 }
 
@@ -521,30 +554,19 @@ pub async fn run(
     let progress = Progress::new(progress, readings);
     // A value stored or rotated before this run is already in the needle set.
     scrub::settle().await;
-    let name = step(job, &phase);
-    // An Ask or unreviewed Build keeps one total limit. A reviewed step stops
-    // only when it goes quiet for the limit, or at the per-step ceiling.
-    let (quiet, total) = if matches!(phase, Phase::Direct) {
-        (job.timeout, job.timeout)
-    } else {
-        (job.timeout, ceiling(job.timeout))
-    };
     let waited = || {
         let questions = job.inbox.as_ref().and_then(|i| i.questions.as_ref());
         questions.map_or(Duration::ZERO, crate::questions::Grant::waited)
     };
+    let started = process::Started::default();
+    let work = process::STARTED.scope(started.clone(), deliver(job, phase, &progress));
     let mut out = tokio::select! {
         biased;
         Ok(_) = cancel.wait_for(|requested| *requested) => bail!("Run cancelled"),
-        result = deliver(job, phase, &progress) => result?,
-        _ = progress.silent(quiet, total, waited) => {
-            if quiet == total {
-                bail!("{name} ran past the {} limit and was stopped. Any edits remain in the conversation workspace.", span(total))
-            }
-            if progress.started.elapsed() >= total + waited() {
-                bail!("{name} ran past the {} step limit and was stopped. Earlier results are kept.", span(total))
-            }
-            bail!("{name} stalled: no progress for {}. It was stopped. Earlier results are kept.", span(quiet))
+        result = work => result?,
+        _ = progress.silence(Duration::from_secs(QUIET.load(Ordering::Relaxed)), &started) => unreachable!(),
+        _ = progress.expired(job.timeout, waited) => {
+            bail!("This turn ran past the {} limit and was stopped.", span(job.timeout.unwrap_or_default()))
         }
     };
     // Whatever a provider, check or remote runner returned, nothing readable
@@ -568,12 +590,21 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     }
     // The peak resident memory of this turn's processes tunes the scheduler.
     let peak = crate::scheduler::memory::Peak::watch(cwd);
-    let mut reply = match job.provider.as_str() {
-        "claude" => claude::invoke(job, cwd, progress).await?,
-        "opencode" => opencode::invoke(job, cwd, progress).await?,
-        "codex" => codex::invoke(job, cwd, progress).await?,
+    let aside = process::aside(job);
+    let place = aside.as_deref().unwrap_or(cwd);
+    if let Some(full) = &job.full {
+        full.show(place).await;
+    }
+    let reply = match job.provider.as_str() {
+        "claude" => claude::invoke(job, cwd, progress).await,
+        "opencode" => opencode::invoke(job, cwd, progress).await,
+        "codex" => codex::invoke(job, cwd, progress).await,
         _ => bail!("Unknown provider"),
     };
+    if let Some(full) = &job.full {
+        full.hide(place).await;
+    }
+    let mut reply = reply?;
     reply.telemetry.peak_rss(peak.kb());
     reply.telemetry.context = progress.take_context();
     if let Some(window) = reply.telemetry.context.window {
@@ -840,8 +871,8 @@ async fn verify(
         progress.stage("Running the configured checks in separate workspaces");
         let current = || crate::delivery::current(&binding.app, binding.run);
         let candidate = &out;
-        let evidence = checks::run(check, &binding.list, tree, |script| async move {
-            // Each check gets the full step limit before it counts as stalled.
+        let evidence = checks::run(check, &binding.list, tree, |script, n, limit| async move {
+            let keep = Keep::check(job, n);
             progress.touch();
             current().await?;
             confirm(checkout, candidate).await?;
@@ -853,15 +884,16 @@ async fn verify(
                         &script,
                         &job.packs,
                         dev::Verification::Named,
+                        &keep,
                     )
                     .await?
             } else {
                 let script = local_script(&script, job.bot_pr);
-                verify_copy(checkout, tree, &script, &job.packs, current).await?
+                verify_copy(checkout, tree, &script, &job.packs, keep, current).await?
             };
             confirm(checkout, candidate).await?;
             current().await?;
-            Ok(result.report())
+            Ok(result.report(job.full.as_ref(), limit).await)
         })
         .await?;
         out.verification.push_str(&evidence.log);
@@ -884,10 +916,11 @@ async fn verify(
                 } else {
                     dev::Verification::Direct
                 },
+                &Keep::check(job, 1),
             )
             .await
         {
-            Ok(result) => result.report(),
+            Ok(result) => result.report(job.full.as_ref(), crate::full::WHOLE).await,
             Err(error) => {
                 out.blocked = true;
                 out.verification.push_str(&format!(
@@ -899,12 +932,13 @@ async fn verify(
     } else {
         progress.stage("Running the saved dev check in an isolated local workspace");
         let script = local_script(check, job.bot_pr);
-        match verify_copy(checkout, tree, &script, &job.packs, || {
+        let keep = Keep::check(job, 1);
+        match verify_copy(checkout, tree, &script, &job.packs, keep, || {
             confirm(checkout, &out)
         })
         .await
         {
-            Ok(result) => result.report(),
+            Ok(result) => result.report(job.full.as_ref(), crate::full::WHOLE).await,
             Err(err) => {
                 out.blocked = true;
                 (false, format!("Cannot verify the local candidate. {err}"))
@@ -935,7 +969,14 @@ async fn verify(
 // Both a user-supplied check and an explicit background command may execute
 // project code. Give each a private home, PID tree and loopback. Keep the
 // host's Git administration directory and runtime state outside the sandbox.
-fn sandbox(cwd: &Path, scratch: &scratch::Scratch) -> Result<tokio::process::Command> {
+///
+/// With `online` it reaches the network as an agent's own shell does, without
+/// SSH. Otherwise it has a private loopback only.
+fn sandbox(
+    cwd: &Path,
+    scratch: &scratch::Scratch,
+    online: bool,
+) -> Result<tokio::process::Command> {
     let mut cmd = process::command(Path::new("/usr/bin/bwrap"), cwd);
     let passwd = scratch.path().join("passwd");
     // initdb needs a username. Only provide the sandbox identity.
@@ -952,6 +993,20 @@ fn sandbox(cwd: &Path, scratch: &scratch::Scratch) -> Result<tokio::process::Com
         "--die-with-parent",
         "--new-session",
     ]);
+    if online {
+        cmd.arg("--share-net");
+        // How a program finds a host and trusts its certificate.
+        for path in [
+            "/etc/resolv.conf",
+            "/etc/nsswitch.conf",
+            "/etc/ssl",
+            "/etc/pki",
+            "/etc/ca-certificates",
+        ] {
+            cmd.args(["--ro-bind-try", path, path]);
+        }
+        confine::no_ssh(&mut cmd);
+    }
     for path in [
         "/usr",
         "/bin",
@@ -994,8 +1049,16 @@ pub async fn background_command(
 ) -> Result<tokio::process::Command> {
     let dir = scratch.path().join("checkout");
     tokio::fs::create_dir(&dir).await?;
+    let checkout = git::Checkout {
+        path: repo.to_owned(),
+        base: String::new(),
+    };
+    let flat = git::flat(&checkout, tree).await?;
+    let (repo, tree) = flat
+        .as_ref()
+        .map_or((repo, tree), |f| (f.checkout.path.as_path(), &f.tree));
     git::task_copy(repo, tree, &dir).await?;
-    let mut cmd = sandbox(&dir, scratch)?;
+    let mut cmd = sandbox(&dir, scratch, true)?;
     cmd.arg("--").args(argv);
     Ok(cmd)
 }
@@ -1082,9 +1145,14 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
     tree: &str,
     script: &str,
     packs: &[String],
+    keep: Keep<'_>,
     authorized: impl FnOnce() -> F,
 ) -> Result<checks::Execution> {
     let _lease = dev::lease(crate::environments::HERE).await;
+    let flat = git::flat(checkout, tree).await?;
+    let (checkout, tree) = flat
+        .as_ref()
+        .map_or((checkout, tree), |f| (&f.checkout, f.tree.as_str()));
     let scratch = process::scratch()?;
     let dir = scratch.path().join("checkout");
     tokio::fs::create_dir(&dir).await?;
@@ -1095,7 +1163,10 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
     );
     authorized().await?;
     browser_matches(&dir, packs)?;
-    let result = check_dev_mode(&dir, script, packs, true).await?;
+    let mut result = check_dev_mode(&dir, script, packs, true, &keep).await?;
+    if let Some(note) = flat.as_ref().and_then(git::Flat::note) {
+        result.head += &note;
+    }
     if !checkout.copy_matches(&dir, tree).await? {
         return Err(checks::Stop::ChangedFiles.error("The saved check changed project files."));
     }
@@ -1103,9 +1174,39 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
 }
 
 async fn check_dev(cwd: &Path, script: &str, packs: &[String]) -> Result<(bool, String)> {
-    check_dev_mode(cwd, script, packs, false)
-        .await
-        .map(checks::Execution::report)
+    let keep = Keep::loose(false);
+    let result = check_dev_mode(cwd, script, packs, false, &keep).await?;
+    Ok(result.report(None, crate::full::WHOLE).await)
+}
+
+/// Where a check's whole output goes, and whether it reaches the network.
+struct Keep<'a> {
+    files: Option<&'a crate::full::Files>,
+    name: String,
+    online: bool,
+}
+
+impl<'a> Keep<'a> {
+    /// A check no chat reads: its output ends with it.
+    fn loose(online: bool) -> Self {
+        Self {
+            files: None,
+            name: String::new(),
+            online,
+        }
+    }
+
+    /// The nth check of a turn. A dependency bot's code is untrusted: its
+    /// checks stay offline.
+    fn check(job: &'a Job, n: usize) -> Self {
+        let name = format!("check-{n}.log");
+        let files = job.full.as_ref();
+        Self {
+            files,
+            name: files.map_or_else(|| name.clone(), |f| f.name(&name)),
+            online: !job.bot_pr,
+        }
+    }
 }
 
 async fn check_dev_mode(
@@ -1113,9 +1214,10 @@ async fn check_dev_mode(
     script: &str,
     packs: &[String],
     isolated: bool,
+    keep: &Keep<'_>,
 ) -> Result<checks::Execution> {
     let scratch = process::scratch()?;
-    let mut cmd = sandbox(cwd, &scratch)?;
+    let mut cmd = sandbox(cwd, &scratch, keep.online)?;
     cmd.args(crate::components::browser::sandbox_args(packs)?);
     cmd.args(["--", "/bin/sh", "-e", "-s"]);
     let mut setup = check_setup(packs);
@@ -1126,34 +1228,49 @@ async fn check_dev_mode(
         setup.push_str(&format!("printf '%s' '{marker}'\n"));
     }
     setup.push_str(script);
-    let (status, out, err) = process::execute(&mut cmd, setup.as_bytes(), |pipe| {
-        process::capture(pipe, 48 * 1024)
+    let mut log = crate::full::Log::create(keep.files, &keep.name, "local dev check")?;
+    // What comes before the marker belongs to the add-ons' preparation.
+    let mut started = !isolated;
+    let mut before = Vec::new();
+    let status = process::follow(&mut cmd, setup.as_bytes(), |bytes| {
+        if started {
+            return Ok(log.push(bytes)?);
+        }
+        before.extend_from_slice(bytes);
+        let at = before
+            .windows(marker.len())
+            .position(|w| w == marker.as_bytes());
+        if let Some(at) = at {
+            started = true;
+            log.push(&before[..at])?;
+            log.push(&before[at + marker.len()..])?;
+            before = Vec::new();
+        } else if before.len() > 1 << 20 {
+            // Preparation says little; its end is what explains a failure.
+            before.drain(..512 << 10);
+        }
+        Ok(())
     })
     .await?;
-    let mut log = format!("Local dev check ({status})\n{}", out.display());
-    if !err.bytes.is_empty() {
-        log.push_str(&format!("\n{}", err.display()));
+    log.push(&before)?;
+    let log = log.finish()?;
+    let head = format!("Local dev check ({status})\n");
+    if !started {
+        return Err(checks::Stop::NotStarted.error(format!(
+            "The configured check did not start. {head}{}",
+            log.end(crate::full::WHOLE)
+        )));
     }
-    // PostgreSQL TEXT cannot contain a NUL code point, even in a setup error.
-    detect::seen(
-        At::new("check", Direction::Command).detail("local dev check"),
-        &log,
-    );
-    let mut log = scrub::scrub_owned(log.replace('\0', "�"));
-    if isolated {
-        if !log.contains(&marker) {
-            return Err(checks::Stop::NotStarted
-                .error(format!("The configured check did not start. {log}")));
-        }
-        log = log.replacen(&marker, "", 1);
-        if let Some(code @ (126 | 127)) = status.code() {
-            return Err(checks::Stop::Unavailable(code.into())
-                .error(format!("Missing or non-executable dev command. {log}")));
-        }
+    if isolated && let Some(code @ (126 | 127)) = status.code() {
+        return Err(checks::Stop::Unavailable(code.into()).error(format!(
+            "Missing or non-executable dev command. {head}{}",
+            log.end(crate::full::WHOLE)
+        )));
     }
     Ok(checks::Execution {
         passed: status.success(),
         code: status.code().map(i64::from),
+        head,
         log,
     })
 }

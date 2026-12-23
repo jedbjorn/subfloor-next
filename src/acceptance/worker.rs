@@ -106,13 +106,12 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx
             let _ = shutdown.changed().await;
         }
     };
-    let budget = Duration::from_secs(app.cfg.timeout);
     let result = tokio::select! {
         biased;
         // The row stays as it is: `recover` queues it again.
         _=interrupted=>return Ok(true),
         result=watch_check(&app.db,&check)=>result,
-        result=tokio::time::timeout(budget,check.perform(app))=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("The dev check timed out. Check the target and try again."))),
+        result=check.perform(app)=>result,
     };
     if let Err(e) = result {
         // Only our own operator-facing messages cross this boundary.
@@ -283,14 +282,15 @@ impl Check {
             // Each invocation prepares a fresh copy from the same Git objects.
             // Recheck the grant and HEAD at every boundary, even on failure.
             let snapshot = &snapshot;
-            let evidence = checks::run(verify, named, self.tree()?, |script| async move {
-                authorized(&app.db, self.id).await?;
-                let result = snapshot.verify_named(app, self.id, &script).await;
-                authorized(&app.db, self.id).await?;
-                result.context(unavailable)
-            })
-            .await
-            .context(STALE)?;
+            let evidence =
+                checks::run(verify, named, self.tree()?, |script, _, limit| async move {
+                    authorized(&app.db, self.id).await?;
+                    let result = snapshot.verify_named(app, self.id, &script, limit).await;
+                    authorized(&app.db, self.id).await?;
+                    result.context(unavailable)
+                })
+                .await
+                .context(STALE)?;
             authorized(&app.db, self.id).await?;
             (
                 (!evidence.blocked).then_some(evidence.passed),

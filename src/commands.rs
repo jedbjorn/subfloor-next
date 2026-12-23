@@ -154,12 +154,88 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/server/commands", get(show).post(set))
         .route("/api/runs/{id}/command", axum::routing::post(decide))
+        .route("/api/projects/{id}/allowed-commands", get(allowed_here))
+        .route(
+            "/api/projects/{id}/allowed-commands/{command}/remove",
+            axum::routing::post(forget),
+        )
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Decision {
     allow: bool,
+    /// Allow it from now on in this project as well.
+    #[serde(default)]
+    always: bool,
+}
+
+/// Whether the person whose turn this is always allows this command here.
+pub(crate) async fn always_allowed(
+    db: &sqlx::PgPool,
+    run: Uuid,
+    command: &str,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM allowed_commands a JOIN conversations c
+             ON c.project_id=a.project_id AND c.owner_login=a.login
+             JOIN runs r ON r.conversation_id=c.id WHERE r.id=$1 AND a.command=$2)",
+    )
+    .bind(run)
+    .bind(command)
+    .fetch_one(db)
+    .await
+}
+
+/// Keep the person's "always" for this command in the turn's project.
+pub(crate) async fn allow_always<'a>(
+    db: impl sqlx::PgExecutor<'a>,
+    run: Uuid,
+    command: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO allowed_commands(project_id,login,command)
+         SELECT c.project_id,c.owner_login,$2 FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         WHERE r.id=$1 ON CONFLICT DO NOTHING",
+    )
+    .bind(run)
+    .bind(command)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The commands this person always allows in the project.
+async fn allowed_here(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    axum::extract::Path(project): axum::extract::Path<Uuid>,
+) -> Api {
+    crate::api::access(&app, project, &login, false).await?;
+    let list: Value = sqlx::query_scalar(
+        "SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'command',command) ORDER BY created_at DESC,id),'[]')
+         FROM allowed_commands WHERE project_id=$1 AND login=$2",
+    )
+    .bind(project)
+    .bind(&login)
+    .fetch_one(&app.db)
+    .await?;
+    Ok(Json(list))
+}
+
+async fn forget(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    axum::extract::Path((project, id)): axum::extract::Path<(Uuid, Uuid)>,
+) -> Api {
+    crate::api::access(&app, project, &login, false).await?;
+    sqlx::query("DELETE FROM allowed_commands WHERE project_id=$1 AND login=$2 AND id=$3")
+        .bind(project)
+        .bind(&login)
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+    Ok(Json(json!({"ok": true})))
 }
 
 /// A command stopped while the person was away: the turn finished what it
@@ -174,8 +250,8 @@ async fn decide(
     Json(decision): Json<Decision>,
 ) -> Api {
     let mut tx = app.db.begin().await?;
-    let found = sqlx::query_as::<_, (Uuid, Uuid, String, Option<String>, String)>(
-        "SELECT c.project_id,c.id,r.kind,r.workload,q.fields#>>'{0,question}'
+    let found = sqlx::query_as::<_, (Uuid, Uuid, String, Option<String>, String, Option<String>)>(
+        "SELECT c.project_id,c.id,r.kind,r.workload,q.fields#>>'{0,question}',q.fields#>>'{0,command}'
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
          JOIN LATERAL (SELECT q.fields FROM run_questions q WHERE q.run_id=r.id AND q.status='expired'
@@ -191,13 +267,17 @@ async fn decide(
     .bind(&login)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((project, conversation, kind, workload, question)) = found else {
+    let Some((project, conversation, kind, workload, question, command)) = found else {
         return Err(crate::conflict("This command is no longer waiting."));
     };
     sqlx::query("UPDATE runs SET question_set_aside=true WHERE id=$1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    if decision.allow && decision.always {
+        let command = command.ok_or_else(|| bad("This command can only be allowed once."))?;
+        allow_always(&mut *tx, id, &command).await?;
+    }
     let receipt = if decision.allow {
         let prompt = format!(
             "The person allowed this command in Check in: {question}\nRun it now and finish the task."

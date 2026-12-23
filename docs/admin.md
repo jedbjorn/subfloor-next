@@ -23,7 +23,7 @@ Try one of these goals.
 
 ### How to read the result
 
-ADM chooses an operation from an inventory scoped to your account, one per message you send. The host checks authority, runs the operation and records what happened. A turn that another role's message woke can't change setup. A reply with no receipt ran no operation. Enrollment, pairing and attachment can succeed before a later step stops. Read the receipt to see where to continue. A stopped service never automatically replays an interrupted change.
+ADM chooses an operation from an inventory scoped to your account. The host checks authority, runs it, records what happened and hands ADM the receipt for the next step, so one message carries the setup to its end. After a restart ADM goes on from the saved receipts and repeats no finished step. A turn that another role's message woke can't change setup. A reply with no receipt ran no operation. Enrollment, pairing and attachment can succeed before a later step stops. Read the receipt to see where to continue. A stopped service never automatically replays an interrupted change.
 
 For **setup**, the host first tests the proposed settings. It checks supported add-ons, runs Verification and any named checks on a disposable copy of committed HEAD, and exercises a requested Live drive on the same revision. Uncommitted edits in the original checkout stay out of the test. The result identifies the commit and tree. The host verifies that the target, assignment, project, permissions and checkout still match before saving or activating. A passing baseline describes this revision only. Each subsequent Build or Sprint checks its own candidate.
 
@@ -47,7 +47,7 @@ Each step it sees the server as you do in the app: projects with their folder, m
 | “Make box2 a test box from its VM's clean snapshot.” | Registers the tailnet device, lists this server's VMs, adopts the snapshot, then can start, stop, restart, check, reset, accept, release or retire the box. |
 | “Audit the server.” | Reads members and invitations, vault keys by name and age (never a value), machines, updates, disk use and stuck work, then offers the fixes it can make. |
 | “What is blocked, and what is waiting on me?” | Answers across projects from the host's own reasons, questions and flags. It can cancel your own queued or running work and set a machine request aside. |
-| “Update the server when it's idle.” | Checks for an update and schedules it. CLI updates work only when you ask from Subfloor on the server itself. |
+| “Update the server when it's idle.” | Checks for an update and schedules it. DevOps can do the same for Codex and Claude Code, whichever of your devices you ask from. |
 
 ### The DevOps screen
 
@@ -65,7 +65,7 @@ Your DevOps chats are listed down the left, newest first. Each shows its title, 
 
 Pressing an example, a machine or a project puts words in your message. Nothing is sent until you send it. On a narrower window, **Reference** in the bar opens the panel.
 
-One request runs up to 200 operations, each within `SF_TIMEOUT` and all within four times that. Each receipt appears in the chat as it happens, and **Cancel** stops the request between or during steps. After a restart the request goes on by itself. A change that was under way is not repeated: the agent is told its result is unknown and checks first.
+One request runs up to 200 operations and has no time limit. Each receipt appears in the chat as it happens, and **Cancel** stops the request between or during steps. After a restart the request goes on by itself. A change that was under way is not repeated: the agent is told its result is unknown and checks first.
 
 OPS shares the server's turns with project work. Close the client if needed. The owner can open [Check in](delivery.md#check-in-across-projects) on Welcome, from DevOps or in the Linux tray. Choose **Reply in chat** to open that specific conversation. Sending starts a new DevOps turn. **Set aside** clears a stopped question and preserves its history.
 
@@ -98,7 +98,7 @@ On the server, open **Admin → Server → Output storage**. Choose **Check disk
 - **Outputs** shows what is kept, waiting for cleanup, expiring in the next day and due later. Choose **My kept outputs** to see your largest saved files in this project. [Check the original deadline](delivery.md#keep-a-finished-output) first. Download anything you still need.
 - **Worktrees** estimates disk blocks used by regular files in registered conversation worktrees. It skips linked directories and other mounted filesystems. Hidden paths and file contents stay out of the report. You can see names only for your own conversations in the project.
 
-A warning means that less than one maximum-size publication fits in the remaining allowance. That is 64 MiB for a turn or 32 MiB for one file under Keep. The server also warns below 64 MiB free on the state volume. Allow more space for PostgreSQL, tools and builds.
+A warning means that under 64 MiB is left for outputs, or under 32 MiB for kept files. The server also warns below 64 MiB free on the state volume. Allow more space for PostgreSQL, tools and builds.
 
 A partial reading covers only the work the server could finish within the scan limits. Concurrent writes can also change the totals. Check again when work is idle if a reading looks incomplete. The scan leaves every file and worktree in place.
 
@@ -108,11 +108,13 @@ A partial reading covers only the work the server could finish within the scan l
 
 **Turns at once** on the same tab shows how much work runs together: the turn cap, checks and background jobs. They are sized from memory and processors: 4 turns, 1 check and 1 job on a 16 GB machine with 4 processors. The owner can pick 1 to 32 turns from **Turn cap**. Work beside your own turns also waits while memory or the processor is short. A team project runs one turn per open seat; Solo runs one at a time. An update to a CLI waits only for that CLI's turns.
 
+**Last 30 days** on that card counts the turns that ran, stalled and died. A turn stalled when it showed nothing new for two hours while its processes did next to nothing; a long command that keeps the processor busy is not a stall, but one that only waits for another machine looks like one. A turn died when its CLI ended before the turn did, or the server went down under it.
+
 ## Choose a dev environment
 
 The agent works on a local conversation worktree. The active dev target determines where the host runs the saved verification command on the candidate. A project can attach several environments and keep a different verification command, Live drive scenario and add-ons for each.
 
-1. Under **Admin → Environments**, choose **Configure** on **Local** to set a saved verification command for the Subfloor server itself. Commands execute in a Bubblewrap sandbox rooted at `/workspace` with private storage and loopback networking.
+1. Under **Admin → Environments**, choose **Configure** on **Local** to set a saved verification command for the Subfloor server itself. Commands execute in a Bubblewrap sandbox rooted at `/workspace` with private storage and the server's network, so a check can install packages and call services. It has none of the server's credentials. A port a check opens is the server's own: choose a free one, not a fixed one. Checks of Dependabot pull requests stay offline and run no package scripts.
 2. For remote verification, the server owner chooses **Add environment**. Select a registered machine to reuse its connection, or register a new machine. Every machine is a **Tailscale device**, VMs included: enter its display name, operating system and Tailscale name or tailnet IP. **Find tagged devices** can fill these from the visible `tag:sf-test` devices; production devices are listed but cannot be chosen. See [Tailscale setup](tailscale.md#3-add-a-dev-machine).
 3. Pair the machine's dev runner over SSH using the **Runner setup** instructions and the [runner setup guide](tailscale.md#4-pair-the-dev-runner). Availability uses the server's Tailscale device status. A machine can be registered for availability checks before the runner is paired.
 4. **Check** the environment. **Available** reports whether the device is online on the tailnet. **Ready** requires a recent check, a working runner, all required add-on tools and a saved verification command. The observation becomes stale after five minutes. Start a stopped VM, connect an offline machine or repair its runner through your existing infrastructure tools, then check again.
@@ -252,7 +254,7 @@ A project admin can ask [ADM](#give-adm-a-setup-goal), “Exercise checkout on d
 
 In **Admin → Environments → Configure**, save the **Verification command** and the optional **Live drive script** for the selected dev environment (up to 8,192 UTF-8 bytes each). A verification command can run the appropriate unit and integration tests. A Live drive scenario starts the real candidate, exercises a behavior, logs the observed result and exits nonzero when an assertion fails. Enable **Live drive** when launching a reviewed Build or full Sprint. See [delivery](delivery.md#live-drive-on-dev).
 
-The local Linux runner uses `/bin/sh -e` with the candidate copied into `/workspace`, local loopback networking, private scratch and selected add-ons. The remote runner uses a fresh checkout on the exact paired dev machine. Use the corresponding shell and installed tools, including PowerShell on Windows. The updated runner must advertise Live drive capability. Refresh/check the target after updating it. Live drive is optional for general readiness. Configure its script under project admin authority and keep production, private files and credentials outside the dev account.
+The local Linux runner uses `/bin/sh -e` with the candidate copied into `/workspace`, a private loopback network only, private scratch and selected add-ons. The remote runner uses a fresh checkout on the exact paired dev machine. Use the corresponding shell and installed tools, including PowerShell on Windows. The updated runner must advertise Live drive capability. Refresh/check the target after updating it. Live drive is optional for general readiness. Configure its script under project admin authority and keep production, private files and credentials outside the dev account.
 
 The following example is adapted from the disposable calculator exercised by the Live drive tests. For that fixture `calculator.py` supplies `add`. The scenario starts a real HTTP server calling the candidate code, asks it to add 2 and 3, records the observed response and checks the expected result. Adjust the launch command and assertions for your own app. It requires Python 3 and curl.
 
@@ -297,7 +299,7 @@ SHOT
 
 For a video, pass `recordVideo: { dir: process.env.SF_PROOF_DIR }` to `newPage` and close the page before the browser. Traces stay out of proof.
 
-`SF_PROOF_DIR` (`$env:SF_PROOF_DIR` from PowerShell) points to a dedicated scratch directory for the round. The host captures up to eight flat regular images/videos totaling 8 MiB per round. Supported formats are PNG, JPEG, GIF, WebP, MP4 and WebM. Unsupported, linked or oversized files are omitted with a receipt indicator. Files expire 72 hours after capture unless you keep them. The issued receipt records exit result, transcript and media identity. Produce an observed response in the log or proof media. Linux loopback receipts can record accepted connections as additional evidence. REV receives the receipt and can judge the actual interaction. See the [verification record](verification.md) for what the disposable local and paired Linux tests established. Windows and macOS dev interaction require validation on their own targets.
+`SF_PROOF_DIR` (`$env:SF_PROOF_DIR` from PowerShell) points to a dedicated scratch directory for the round. The host captures the flat regular images and videos of a round, however many there are. Supported formats are PNG, JPEG, GIF, WebP, MP4 and WebM. Unsupported, linked or oversized files are omitted with a receipt indicator. Files expire 72 hours after capture unless you keep them. The issued receipt records exit result, transcript and media identity. Produce an observed response in the log or proof media. Linux loopback receipts can record accepted connections as additional evidence. REV receives the receipt and can judge the actual interaction. See the [verification record](verification.md) for what the disposable local and paired Linux tests established. Windows and macOS dev interaction require validation on their own targets.
 
 ## Add-ons
 

@@ -35,7 +35,7 @@ MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
 MAX_BROWSERS = 1024 * 1024 * 1024
 MAX_UNPACKED = 3 * 1024 * 1024 * 1024
-RUNNER_VERSION = "1.4.0"
+RUNNER_VERSION = "1.5.0"
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1, "browser": 1},
@@ -184,39 +184,42 @@ def windows_drive_job():
 
 
 def wait_for_check(child, timeout):
+    """A project's check has no clock (timeout None): the server hangs up instead."""
+    until = float("inf") if timeout is None else time.monotonic() + timeout
     if SYSTEM == "windows":
-        return child.wait(timeout=timeout)
+        while time.monotonic() < until:
+            with contextlib.suppress(sp.TimeoutExpired):
+                return child.wait(timeout=min(30, until - time.monotonic()))
+            # Windows shows a lost server only to a write. Blanks before the
+            # JSON reply mean nothing to the server.
+            print(" ", end="", flush=True)
+        raise TimeoutError(f"Stopped after {round(timeout)} seconds.")
     # SSH can close its output pipe without sending this process SIGHUP.
     # Watch the pipe while waiting so the checkout and process group unwind.
     import select
     channel = select.poll()
     channel.register(sys.stdout, select.POLLERR | select.POLLHUP)
-    until = time.monotonic() + timeout
     while time.monotonic() < until:
         require(not channel.poll(0))
         with contextlib.suppress(sp.TimeoutExpired):
             return child.wait(timeout=0.25)
-    raise TimeoutError(f"Stopped after {round(timeout)} seconds, the server's per-step limit.")
+    raise TimeoutError(f"Stopped after {round(timeout)} seconds.")
 
 
-# The server sends its per-step limit (SF_TIMEOUT). Older servers send none.
-STEP_LIMIT = 7200
-
-
-def step_limit(request):
-    value = request.get("limit_seconds", STEP_LIMIT)
-    require(type(value) is int and 1 <= value <= 31 * 86400)
-    return value
-
-
-def execute(command, cwd, env, *, stdin=sp.DEVNULL, limit=32768, timeout=900):
-    """Bound logs and stop a timed-out check and its children."""
+def execute(command, cwd, env, *, stdin=sp.DEVNULL, limit=32768, timeout=900, end=False):
+    """Bound logs and stop a timed-out command and its children. A log over
+    the limit keeps its beginning, or with `end` its end."""
     output = bytearray()
 
     def drain(pipe):
         with pipe:
             while chunk := os.read(pipe.fileno(), 8192):
-                output.extend(chunk[:max(0, limit + 1 - len(output))])
+                if end:
+                    output.extend(chunk)
+                    if len(output) > 2 * limit:
+                        del output[:-limit - 1]
+                else:
+                    output.extend(chunk[:max(0, limit + 1 - len(output))])
 
     with sp.Popen(command, cwd=cwd, env=env, stdin=stdin, stdout=sp.PIPE,
                   stderr=sp.STDOUT, start_new_session=SYSTEM != "windows") as child:
@@ -231,28 +234,51 @@ def execute(command, cwd, env, *, stdin=sp.DEVNULL, limit=32768, timeout=900):
             elif child.poll() is None:
                 try:
                     sp.run(["taskkill", "/F", "/T", "/PID", str(child.pid)], stdout=sp.DEVNULL,
-                           stderr=sp.DEVNULL, timeout=min(10, timeout / 8))
+                           stderr=sp.DEVNULL, timeout=min(10, (timeout or 80) / 8))
                 finally:
                     child.kill()
         reader.join(timeout=3)
+    if end and len(output) > limit:
+        return code, "[earlier output discarded]\n" + output[-limit:].decode("utf-8", "replace")
     text = output[:limit].decode("utf-8", "replace")
     if len(output) > limit:
         text += "\n[output truncated]"
     return code, text
 
 
-def capture(folder):
+def check_log(command, repo, env, request):
+    """A check's whole output, as far as the server's answer has room for it."""
+    room = free_room(request.get("log_bytes", 65536))
+    code, log = execute(command, repo, env, limit=room // 2, timeout=None, end=True)
+    # Control characters take six bytes each in the answer.
+    while (size := len(json.dumps(log))) > room:
+        log = "[earlier output discarded]\n" + log[-(len(log) * room // size - 64):]
+    return code, log
+
+
+def proof_room(request):
+    """Bytes of proof one reply may carry: what the server has room for, and
+    what this machine can hold in memory. Older servers take 8 MiB."""
+    return free_room(request.get("proof_bytes", 8 * 1024 * 1024))
+
+
+def free_room(room):
+    require(type(room) is int and room >= 1024)
+    with contextlib.suppress(OSError, StopIteration, ValueError):
+        lines = Path("/proc/meminfo").read_text().splitlines()
+        free = next(int(row.split()[1]) for row in lines if row.startswith("MemAvailable:"))
+        room = min(room, free * 1024 // 8)
+    return room
+
+
+def capture(folder, left):
     """Only flat, regular media. The daemon checks format and capacity again."""
     files = []
     omitted = False
-    left = 8 * 1024 * 1024
     if not stat.S_ISDIR(folder.lstat().st_mode):
         return [], True
     with os.scandir(folder) as entries:
-        for count, item in enumerate(entries):
-            if count >= 8:
-                omitted = True
-                break
+        for item in entries:
             try:
                 if (not item.is_file(follow_symlinks=False) or item.name.startswith(".")
                         or len(item.name.encode()) > 160 or Path(item.name).suffix.lower()
@@ -285,13 +311,13 @@ def private_connections():
             return int(rows[1][rows[0].index("PassiveOpens")])
 
 
-def observe(command, repo, env, root, timeout):
+def observe(command, repo, env, root, room):
     folder = root / "proof"
     folder.mkdir(mode=0o700)
     before = private_connections()
-    code, log = execute(command, repo, dict(env, SF_PROOF_DIR=str(folder)), timeout=timeout)
+    code, log = execute(command, repo, dict(env, SF_PROOF_DIR=str(folder)), timeout=None)
     after = private_connections()
-    files, omitted = capture(folder)
+    files, omitted = capture(folder, room)
     return dict(code=code, log=log, files=files, omitted=omitted,
                 tcp=after-before if before is not None and after is not None else None)
 
@@ -305,7 +331,7 @@ def sandbox_observation():
     command = ["/bin/sh", "-ec", request["setup"] + '\n' +
                'echo subfloor:scenario-start\n/bin/sh -ec "$1"', "drive", request["script"]]
     result = observe(command, Path.cwd(), dict(os.environ, TMPDIR="/tmp"), Path("/tmp"),
-                     step_limit(request))
+                     proof_room(request))
     setup, marker, log = result["log"].partition(start)
     if not marker:
         sys.exit("Live drive add-on setup failed. " + setup[:512])
@@ -341,12 +367,14 @@ def sandbox_drive(request, repo, root):
     browser = browser_status(BROWSERS) if "browser" in request["packs"] else None
     command, env = linux_sandbox(root, repo, browser)
     command += ["/usr/bin/python3", "-I", "-c", Path(__file__).read_text(), "--observe"]
+    room = proof_room(request)
     with tempfile.TemporaryFile(dir=root) as data:
         data.write(json.dumps(dict(script=request["script"], setup=request["setup"],
-                                   limit_seconds=step_limit(request))).encode())
+                                   proof_bytes=room)).encode())
         data.seek(0)
-        code, result = execute(command, root, env, stdin=data, limit=12*1024*1024,
-                               timeout=step_limit(request) + 60)
+        # Base64 takes four bytes for three, and the log and names some more.
+        code, result = execute(command, root, env, stdin=data, limit=room // 3 * 4 + 4*1024*1024,
+                               timeout=None)
     require(code == 0)
     return json.loads(result)
 
@@ -899,9 +927,9 @@ def verify(request, revit, root):
         else:
             command = [SHELL, "-e", "-c", request["script"]]
         if drive:
-            observation = observe(command, repo, env, root, step_limit(request))
+            observation = observe(command, repo, env, root, proof_room(request))
         else:
-            code, log = execute(command, repo, env, timeout=step_limit(request))
+            code, log = check_log(command, repo, env, request)
         git("add", "-A", "--", ".")
         unchanged = git("write-tree").strip().decode()==tree
         if drive:

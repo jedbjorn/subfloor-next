@@ -61,6 +61,7 @@ fn fields(params: &Value) -> Option<Vec<(String, Field)>> {
                 custom: true,
                 min: 1,
                 max: 1,
+                command: None,
             },
         ));
     }

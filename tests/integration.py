@@ -2037,6 +2037,10 @@ def exercise(root):
         import resume
         resume.exercise(sys.modules[__name__],project,fresh)
         return
+    if '--leftovers' in sys.argv:
+        import leftovers
+        leftovers.exercise(sys.modules[__name__],project)
+        return
     if '--limits' in sys.argv:
         import limits
         limits.exercise(sys.modules[__name__],project)
@@ -2321,7 +2325,7 @@ if __name__=="__main__":
     # An Ask turn has a /tmp of its own. The installed CLIs' profiles and the
     # files they must not reach stay visible outside it, as in a real install.
     with scratch.folder("subfloor-", dir="/var/tmp" if NATIVE else None) as tmp:
-        fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv or "--ssh-broker" in sys.argv or "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv or member_keys_test
+        fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--leftovers" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv or "--ssh-broker" in sys.argv or "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv or member_keys_test
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or member_keys_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
@@ -2387,12 +2391,16 @@ if __name__=="__main__":
         # The scheduler sizes its caps from memory. Fix it, so a busy test machine
         # never holds work: 16 GiB with 8 GiB free (scratch servers only).
         env.update(SF_MEMORY_TOTAL="16384", SF_MEMORY_AVAILABLE="8192")
+        # Nobody answers some questions here: do not wait ten minutes for that.
+        env["SF_QUESTION_WAIT"]="30"
         if "--permissions" in sys.argv:
             # A throwaway SSH key and agent in the disposable home only.
             import permissions
             permissions.ssh_setup(env, Path(tmp))
         if "--limits-policy" in sys.argv:
             env["SF_MAX_JOBS"]="3"
+        if "--leftovers" in sys.argv:
+            env["SF_TIMEOUT"]="2"
         if "--resume" in sys.argv:
             # Seconds this computer slept, and the first gap after an unknown reset.
             env.update(SF_TEST_ASLEEP=str(Path(tmp)/"asleep"), SF_LIMIT_RETRY="4")

@@ -279,7 +279,7 @@ def exercise(h, root):
 
     h.stop()
     long = "SF_TEST_LONG_CALL" in os.environ
-    h.env["SF_TIMEOUT"] = "7200" if long else "6"
+    h.env["SF_QUESTION_WAIT"] = "600" if long else "4"
     h.launch()
     done = h.wait_for(ask(MISSED), "complete", timeout=700 if long else 30)
     assert [q["status"] for q in done["questions"]] == ["expired"] and "question" not in done

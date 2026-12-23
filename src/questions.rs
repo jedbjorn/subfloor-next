@@ -27,6 +27,13 @@ pub const GUIDANCE: &str = "When a consequential choice is still open after you 
 /// How long one question waits for the person. Every question gets its own.
 const WAIT: Duration = Duration::from_secs(600);
 
+/// `WAIT`, or the seconds a test on a scratch server gives instead.
+fn patience() -> Duration {
+    crate::scheduler::memory::test_override("SF_QUESTION_WAIT")
+        .and_then(|s| s.trim().parse().ok())
+        .map_or(WAIT, Duration::from_secs)
+}
+
 /// The header of a stopped command (`runner::approval`). Only the person can
 /// allow one, so it waits in Check in after its time runs out.
 pub const COMMAND: &str = "Command";
@@ -79,6 +86,9 @@ pub struct Field {
     pub custom: bool,
     pub min: usize,
     pub max: usize,
+    /// The held command itself, when the person may allow it for good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -117,7 +127,8 @@ pub(crate) fn valid(fields: &[Field]) -> bool {
                 && (f.multiple || f.max == 1)
                 && f.options.iter().all(|o| {
                     !o.label.trim().is_empty()
-                        && safe(&o.label, 256)
+                        // The host words the choices for a held command.
+                        && (safe(&o.label, 256) || f.command.is_some() && plain(&o.label, 256))
                         && safe(&o.description, 1024)
                         && labels.insert(o.label.trim().to_lowercase())
                 })
@@ -358,14 +369,13 @@ pub async fn open<'a>(
     .await?;
     let ttl = ttl
         .map_or(WAIT, |d| d.saturating_sub(Duration::from_millis(150)))
-        .min(WAIT)
+        .min(patience())
         .saturating_sub(now.elapsed());
     // Each question waits its own ten minutes, however many came before. The
-    // wait does not count toward the turn's limit (`Grant::waited`), but it
-    // stays inside one quiet limit, less a margin for the provider's reply.
+    // wait does not count toward a turn's own clock (`Grant::waited`).
     let opened = sqlx::query_as::<_, (Uuid, i64, bool)>(
         "WITH slot AS (
-            SELECT t.*,least($4*interval '1 millisecond',$5*interval '1 second'-$6*interval '1 second') AS allowance
+            SELECT t.*,$4*interval '1 millisecond' AS allowance
             FROM question_turns t WHERE run_id=$1 AND invocation=$2
               AND NOT EXISTS(SELECT FROM run_questions WHERE run_id=$1
                   AND (closed_at IS NULL OR (invocation=$2 AND session_key<>$3)))
@@ -373,12 +383,11 @@ pub async fn open<'a>(
         )
         INSERT INTO run_questions(run_id,invocation,session_key,request_key,conversation_id,
             grant_id,role,provider,stage,round,unit,fields,expires_at)
-        SELECT run_id,invocation,$3,$7,conversation_id,grant_id,role,provider,stage,round,unit,$8,
+        SELECT run_id,invocation,$3,$5,conversation_id,grant_id,role,provider,stage,round,unit,$6,
             statement_timestamp()+allowance FROM slot WHERE allowance>=interval '250 milliseconds'
         ON CONFLICT DO NOTHING RETURNING id,run_ms(expires_at)-run_ms(clock_timestamp()),stage IS NOT NULL")
         .bind(inbox.run).bind(invocation).bind(Sha256::digest(session).to_vec())
-        .bind(ttl.as_millis() as f64).bind(job.timeout.as_secs() as i64)
-        .bind((job.timeout.as_secs_f64()/4.0).clamp(2.0,15.0))
+        .bind(ttl.as_millis() as f64)
         .bind(Sha256::digest(request).to_vec()).bind(sqlx::types::Json(fields))
         .fetch_optional(&mut *tx).await?;
     let Some((id, ms, reviewed)) = opened else {
@@ -402,6 +411,18 @@ pub struct Reply {
     pub answers: Option<Vec<Answer>>,
     expired: bool,
     reviewed: bool,
+}
+
+impl Reply {
+    /// The answer the person gave for good in an earlier turn.
+    pub(crate) fn standing(answers: Vec<Answer>) -> Self {
+        Reply {
+            id: Uuid::nil(),
+            answers: Some(answers),
+            expired: false,
+            reviewed: false,
+        }
+    }
 }
 
 /// What a missed question tells the agent.
@@ -474,6 +495,10 @@ impl Reply {
 
     // Successful pipe writes are visible as sent, never as provider approval.
     pub async fn sent(self, job: &Job) -> Result<()> {
+        // Nobody was asked: the command was allowed for good before.
+        if self.id.is_nil() {
+            return Ok(());
+        }
         let inbox = job.inbox.as_ref().context("Question input closed.")?;
         sqlx::query("UPDATE run_questions SET sent_at=clock_timestamp(),
             closed_at=coalesce(closed_at,clock_timestamp()),status=CASE WHEN status='expired' THEN status
@@ -541,6 +566,7 @@ mod tests {
             multiple: true,
             min: 2,
             max: 3,
+            command: None,
             custom: true,
         }
     }

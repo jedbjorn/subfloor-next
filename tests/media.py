@@ -254,20 +254,12 @@ def local(sc, root):
     assert target.read_bytes() == video.read_bytes()
     run("video", video, "--output", target, fail=True)
     run("video", video, "--output", root/"other.mp4", fail=True)
-    for n in range(23):
-        (stage/f"{n}.png").touch()
-    run("video", video, "--output", stage/"too-many.webm", fail=True)
-    (stage/"0.png").unlink()
-    with (stage/"1.png").open("wb") as file:
-        file.truncate(64 * 1024**2)
-    run("video", video, "--output", stage/"too-big.webm", fail=True)
     video.write_text("#EXTM3U\nhttps://example.invalid/playlist")
     run("video", video, "--output", root/"bad.webm", fail=True)
     with video.open("wb") as file:
         file.write(target.read_bytes())
-        file.truncate(25 * 1024**2)
+        file.truncate(600 * 1024**2)
         pack(True)
-        file.truncate(33 * 1024**2)
     run("video", video, "--output", root/"large.webm", fail=True)
     if os.getenv("SF_MEDIA_DIST"):
         source = Path(os.environ["SF_MEDIA_DIST"])

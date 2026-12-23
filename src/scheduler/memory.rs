@@ -50,6 +50,13 @@ pub(crate) fn available_mb() -> Option<u64> {
     meminfo("MemAvailable").map(|kb| kb / 1024)
 }
 
+/// How many bytes one value that has to be whole in memory may take now: an
+/// eighth of what is free. PostgreSQL ends a field at 1 GiB.
+pub(crate) fn room() -> usize {
+    let free = available_mb().unwrap_or(512) / 8;
+    usize::try_from(free.clamp(16, 512)).unwrap_or(16) << 20
+}
+
 /// Memory pressure: the share of the last ten seconds some task stalled
 /// on memory. None when the kernel has no PSI or a test sets memory.
 pub(crate) fn pressure() -> Option<f64> {
@@ -87,6 +94,8 @@ pub(crate) fn load() -> Option<f64> {
 struct Process {
     parent: u32,
     rss_pages: u64,
+    /// Processor time so far, its ended children's included.
+    ticks: u64,
 }
 
 fn stat(pid: u32) -> Option<Process> {
@@ -94,10 +103,13 @@ fn stat(pid: u32) -> Option<Process> {
     // The command name may hold spaces and parentheses: fields start after the last ')'.
     let rest = &text[text.rfind(')')? + 2..];
     let fields: Vec<&str> = rest.split_whitespace().collect();
-    // After the name: state(3) ppid(4) ... rss(24), counted from field 3.
+    // After the name: state(3) ppid(4) ... utime(14) stime cutime cstime ...
+    // rss(24), counted from field 3.
+    let ticks = fields.get(11..15)?.iter();
     Some(Process {
         parent: fields.get(1)?.parse().ok()?,
         rss_pages: fields.get(21)?.parse().ok()?,
+        ticks: ticks.filter_map(|t| t.parse::<u64>().ok()).sum(),
     })
 }
 
@@ -107,6 +119,40 @@ fn page_kb() -> u64 {
     if size > 0 { size as u64 / 1024 } else { 4 }
 }
 
+/// Every process on this computer by its parent.
+fn processes() -> HashMap<u32, Vec<(u32, Process)>> {
+    let mut children: HashMap<u32, Vec<(u32, Process)>> = HashMap::new();
+    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        if let Some(pid) = entry.file_name().to_str().and_then(|s| s.parse().ok())
+            && let Some(process) = stat(pid)
+        {
+            children
+                .entry(process.parent)
+                .or_default()
+                .push((pid, process));
+        }
+    }
+    children
+}
+
+/// Processor time used by these children of the server and everything below
+/// them, ended ones included.
+pub(crate) fn processor(roots: &[u32]) -> Duration {
+    let children = processes();
+    let below = |pid: u32| children.get(&pid).into_iter().flatten();
+    let mut stack: Vec<&(u32, Process)> = below(std::process::id())
+        .filter(|(pid, _)| roots.contains(pid))
+        .collect();
+    let mut ticks = 0;
+    while let Some((pid, process)) = stack.pop() {
+        ticks += process.ticks;
+        stack.extend(below(*pid));
+    }
+    // SAFETY: sysconf has no preconditions.
+    let second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1);
+    Duration::from_secs_f64(ticks as f64 / second as f64)
+}
+
 /// Resident memory in KiB of the server's descendants started in `cwd`, and
 /// everything below them. A turn's harness runs in its own checkout or
 /// scratch directory, so the directory tells two turns apart. The harness
@@ -114,35 +160,20 @@ fn page_kb() -> u64 {
 /// processes are still in /proc with their host IDs.
 fn resident_kb(cwd: &Path) -> Option<u64> {
     let me = std::process::id();
-    let mut children: HashMap<u32, Vec<(u32, u64)>> = HashMap::new();
-    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|s| s.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        if let Some(process) = stat(pid) {
-            children
-                .entry(process.parent)
-                .or_default()
-                .push((pid, process.rss_pages));
-        }
-    }
+    let children = processes();
     // Walk down from the server. The first process found in `cwd` on a
     // branch counts with its whole subtree.
     let (mut total, mut found) = (0, false);
     let mut stack = vec![(me, false)];
     while let Some((pid, counted)) = stack.pop() {
-        for &(child, rss) in children.get(&pid).into_iter().flatten() {
+        for (child, process) in children.get(&pid).into_iter().flatten() {
             let inside = counted
                 || std::fs::read_link(format!("/proc/{child}/cwd")).is_ok_and(|dir| dir == cwd);
             if inside {
-                total += rss;
+                total += process.rss_pages;
                 found = true;
             }
-            stack.push((child, inside));
+            stack.push((*child, inside));
         }
     }
     found.then(|| total * page_kb())

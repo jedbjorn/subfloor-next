@@ -172,7 +172,7 @@ struct Base {
     repo: PathBuf,
     worktree: PathBuf,
     commands: crate::commands::Mode,
-    timeout: Duration,
+    timeout: Option<Duration>,
 }
 
 /// A finished consultation, for asking on.
@@ -456,8 +456,7 @@ impl Grant {
         let mut launch = None;
         let ready = if lead.provider == "opencode" {
             let model = lead.model.as_deref();
-            let time = runner::ceiling(base.timeout);
-            launch = opencode::Launch::new(app, login, Some(self.project), model, time)
+            launch = opencode::Launch::new(app, login, Some(self.project), model, base.timeout)
                 .await
                 .ok();
             launch.is_some()
@@ -520,6 +519,8 @@ impl Grant {
             browser: None,
             commands: base.commands,
             scope: Vec::new(),
+            full: None,
+            pictures: Vec::new(),
             timeout: base.timeout,
         };
         let (progress, _) = mpsc::channel(1);

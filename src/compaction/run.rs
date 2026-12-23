@@ -310,7 +310,7 @@ async fn attempt(app: &App, id: Uuid) -> Result<()> {
     let model = job.latest_model.as_deref();
     let opencode = if job.provider == "opencode" {
         let (login, project) = (&job.owner_login, job.project_id);
-        Some(opencode::Launch::new(app, login, project, model, TIME_LIMIT).await?)
+        Some(opencode::Launch::new(app, login, project, model, Some(TIME_LIMIT)).await?)
     } else {
         None
     };

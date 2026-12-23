@@ -23,7 +23,7 @@ export function sprintPreview(command: SprintCommand, choice: Selection) {
   const request: Assignment | undefined = feature && !issue ? {
     kind: 'sprint', role: 'DEV', conversation_id: null, prompt: '', feature_id: feature.id,
     sprint_go: {
-      number: feature.number, user: ws.data!.user, timeout_seconds: ws.data!.timeout_seconds,
+      number: feature.number, user: ws.data!.user,
       from_run: ws.thread ? ws.runs.at(-1)?.id : undefined,
     },
     launch: ws.launch(expected, drive !== policy.live_drive),

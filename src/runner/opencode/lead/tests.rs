@@ -183,7 +183,7 @@ async fn runs_without_tools_keep_their_config_byte_for_byte() {
         }
         // No lease, no token, nothing to wait for.
         let mut none = none;
-        none.open("local", Duration::from_secs(1)).unwrap();
+        none.open("local", Some(Duration::from_secs(1))).unwrap();
         assert!(none.token().is_none() && none.lease.is_none());
         none.ready().await.unwrap();
     }
@@ -281,7 +281,7 @@ async fn guide_lookups_share_the_limits_and_replies() {
         text(&bad),
         (true, crate::runner::documentation::ARGUMENTS.to_owned())
     );
-    for id in 4..7 {
+    for id in 4..12 {
         let reply = exchange(
             &mut daemon,
             &server,
@@ -290,11 +290,6 @@ async fn guide_lookups_share_the_limits_and_replies() {
         .await;
         assert!(!text(&reply).0, "{id}");
     }
-    let limited = exchange(&mut daemon, &server, call(7, "subfloor_docs", lookup)).await;
-    assert_eq!(
-        text(&limited),
-        (true, crate::runner::documentation::LIMITED.to_owned())
-    );
     // Research is not this job's: the run stops.
     let progress = Progress::quiet();
     let server2 = server.clone();
@@ -337,7 +332,7 @@ async fn a_research_call_stays_open_beside_the_stream() {
         text(&answer),
         (
             true,
-            "Send id, and optionally wait_seconds from 0 to 240.".to_owned()
+            "Send id, and optionally wait_seconds from 0 to 240 and page from 1.".to_owned()
         )
     );
     // OpenCode cancels an open call when it times out; a later answer has

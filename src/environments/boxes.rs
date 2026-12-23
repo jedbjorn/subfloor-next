@@ -383,7 +383,12 @@ pub enum Request {
         request_key: Uuid,
     },
     #[serde(rename = "box_run")]
-    Run { argv: Vec<String>, timeout: i64 },
+    Run {
+        argv: Vec<String>,
+        /// The agent's own limit. Without one the lease's end is the limit.
+        #[serde(default)]
+        timeout: Option<i64>,
+    },
     #[serde(rename = "box_put")]
     Put,
     #[serde(rename = "box_release")]
@@ -811,7 +816,7 @@ impl Caller {
         Ok(())
     }
 
-    async fn run(&self, argv: Vec<String>, timeout: i64) -> Api<Value> {
+    async fn run(&self, argv: Vec<String>, timeout: Option<i64>) -> Api<Value> {
         if argv.first().is_none_or(|p| p.trim().is_empty())
             || argv.len() > 256
             || argv.iter().any(|a| a.contains('\0'))
@@ -819,10 +824,11 @@ impl Caller {
         {
             return Err(bad("Supply a command and at most 32 KiB of arguments."));
         }
-        if !(1..=3600).contains(&timeout) {
-            return Err(bad("Timeout must be 1–3600 seconds."));
+        if timeout.is_some_and(|t| t < 1) {
+            return Err(bad("Timeout must be at least 1 second."));
         }
         let (machine, target, seconds_left) = self.holding().await?;
+        let timeout = timeout.unwrap_or(seconds_left.max(1));
         if seconds_left < timeout {
             return Err(conflict(
                 "The lease ends before this timeout. Extend it first.",
@@ -895,9 +901,15 @@ impl Caller {
 
     async fn put(&self, worktree: &str) -> Api<Value> {
         let (machine, target, _) = self.holding().await?;
-        let put = transport::put(&target, std::path::Path::new(worktree), self.project)
-            .await
-            .map_err(|_| conflict("The worktree could not be sent to the box."))?;
+        let scratch = self.app.cfg.state.join("runner-scratch");
+        let put = transport::put(
+            &target,
+            std::path::Path::new(worktree),
+            &scratch,
+            self.project,
+        )
+        .await
+        .map_err(|_| conflict("The worktree could not be sent to the box."))?;
         match put.outcome {
             Outcome::Exited(0) => Ok(json!({"state":"put",
                 "path":transport::work_dir(self.project).replace("\"$HOME", "~").replace('"', ""),

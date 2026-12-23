@@ -1,8 +1,9 @@
-SELECT jsonb_build_object('revision',l.revision,'lead',l.lead,'projects',coalesce((
+SELECT jsonb_build_object('revision',coalesce(l.revision,0),'lead',l.lead,'owner',$6::text='local','projects',coalesce((
     SELECT jsonb_agg(jsonb_build_object(
         'id',p.id,'name',p.name,'repository',coalesce(g.repository,''),
         'github_revision',coalesce(g.revision,0),'environment_revision',p.environment_revision,
         'revision',coalesce(s.revision,0),'mode',coalesce(s.mode,'off'),
+        'run_by',CASE WHEN s.mode<>'off' AND s.login<>m.login THEN CASE s.login WHEN 'local' THEN $7::text ELSE s.login END END,
         'events',jsonb_build_object(
             'revision',event_revision(s,$3),'action',coalesce(s.event_action,'off'),
             'availability',CASE WHEN s.event_pin<>$3 THEN 'changed' ELSE $4::text END,
@@ -32,7 +33,7 @@ SELECT jsonb_build_object('revision',l.revision,'lead',l.lead,'projects',coalesc
         'items',coalesce((
             SELECT jsonb_agg((i.facts-'pull_id'-'repository_id') || jsonb_build_object(
                 'id',i.id,'source',i.source,'state',i.state,'checked_ms',run_ms(i.checked_at),
-                'run_id',i.run_id,'conversation_id',i.conversation_id,'work_ref',w.work_ref,
+                'run_id',CASE WHEN c.id IS NOT NULL THEN i.run_id END,'conversation_id',c.id,'work_ref',w.work_ref,
                 'hold',i.hold,'bot_pr',i.bot_pr,
                 'can_prepare',coalesce(available AND s.alerts AND s.prs AND i.source='alert'
                     AND i.state IN ('open','blocked') AND i.facts->>'version' IS NOT NULL,false),
@@ -44,17 +45,18 @@ SELECT jsonb_build_object('revision',l.revision,'lead',l.lead,'projects',coalesc
                     AND s.mode<>'off' AND s.checked_at IS NOT NULL
             ) i LEFT JOIN work_references w ON w.run_id=i.run_id AND w.project_id=p.id AND w.owner_login=m.login
                 AND w.conversation_id=i.conversation_id
+            LEFT JOIN conversations c ON c.id=i.conversation_id AND c.owner_login=m.login
             WHERE i.open OR i.pos<=5
         ),'[]')
     ) ORDER BY lower(p.name),p.id)
-    FROM projects p JOIN members m ON m.project_id=p.id AND m.login='local' AND m.role='admin'
+    FROM projects p JOIN members m ON m.project_id=p.id AND m.login=$6 AND m.role='admin'
     JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
     JOIN dev_machines d ON d.id=p.machine_id
     JOIN machine_maintenance mm ON mm.machine_id=p.machine_id
     LEFT JOIN github_projects g ON g.project_id=p.id
     LEFT JOIN maintenance_projects s ON s.project_id=p.id
-    CROSS JOIN LATERAL (SELECT s.mode IN ('prepare','drive') AND NOT mm.paused
+    CROSS JOIN LATERAL (SELECT s.mode IN ('prepare','drive') AND s.login=m.login AND NOT mm.paused
         AND btrim(p.verify)<>'' AND (s.mode<>'drive' OR btrim(p.live_drive)<>'')
         AND NOT EXISTS(SELECT FROM maintenance_attempts a JOIN runs r ON r.id=a.run_id
             WHERE a.project_id=p.id AND r.status IN ('queued','running')) AS available) availability
-),'[]')) FROM maintenance_lead l
+),'[]')) FROM (SELECT) me LEFT JOIN maintenance_lead l ON l.login=$6

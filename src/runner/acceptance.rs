@@ -143,6 +143,21 @@ impl Snapshot {
             "Dependabot integration requires the local runner."
         );
         ensure!(oid(base, base.len()) && oid(tree, base.len()));
+        // Submodules live beside the project's own objects. Each step puts
+        // their files in its copy (`git::flat`).
+        if git::has_submodules(Path::new(path), tree).await? {
+            return Ok(Self {
+                checkout: git::Checkout {
+                    path: path.into(),
+                    base: base.to_owned(),
+                },
+                _scratch: process::scratch()?,
+                tree: tree.into(),
+                remote,
+                packs,
+                bot_pr,
+            });
+        }
         let mut cmd = bundle::object_command(Path::new(path)).await?;
         cmd.args([
             include_str!("acceptance.sh"),
@@ -181,7 +196,7 @@ impl Snapshot {
             "--threads=1",
             "--stdin",
         ]);
-        process::inspection_limits(&mut index);
+        process::push_limits(&mut index);
         let (status, _, _) =
             process::execute(&mut index, &out.bytes, |p| process::capture(p, 1024)).await?;
         ensure!(status.success());
@@ -199,14 +214,26 @@ impl Snapshot {
         })
     }
 
-    pub async fn verify_named(&self, app: &App, id: Uuid, script: &str) -> Result<(bool, String)> {
-        self.command(app, id, script, super::dev::Verification::Named)
+    pub async fn verify_named(
+        &self,
+        app: &App,
+        id: Uuid,
+        script: &str,
+        limit: usize,
+    ) -> Result<(bool, String)> {
+        self.command(app, id, script, super::dev::Verification::Named, limit)
             .await
     }
 
     pub async fn verify(&self, app: &App, id: Uuid, script: &str) -> Result<(bool, String)> {
-        self.command(app, id, script, super::dev::Verification::Reviewed)
-            .await
+        self.command(
+            app,
+            id,
+            script,
+            super::dev::Verification::Reviewed,
+            crate::full::WHOLE,
+        )
+        .await
     }
 
     async fn command(
@@ -215,10 +242,18 @@ impl Snapshot {
         id: Uuid,
         script: &str,
         mode: super::dev::Verification<'_>,
+        limit: usize,
     ) -> Result<(bool, String)> {
         let result = if let Some(remote) = &self.remote {
             remote
-                .verify(&self.checkout, &self.tree, script, &self.packs, mode)
+                .verify(
+                    &self.checkout,
+                    &self.tree,
+                    script,
+                    &self.packs,
+                    mode,
+                    &super::Keep::loose(true),
+                )
                 .await?
         } else {
             let script = super::local_script(script, self.bot_pr);
@@ -227,11 +262,12 @@ impl Snapshot {
                 &self.tree,
                 &script,
                 &self.packs,
+                super::Keep::loose(!self.bot_pr),
                 async || crate::acceptance::authorized(&app.db, id).await.map(|_| ()),
             )
             .await?
         };
-        Ok(result.report())
+        Ok(result.report(None, limit).await)
     }
 
     pub async fn drive(

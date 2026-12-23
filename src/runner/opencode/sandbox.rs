@@ -246,6 +246,7 @@ impl Launch {
         view.writable
             .extend([room.scratch.to_owned(), room.data.to_owned()]);
         view.fixed.push(room.setup());
+        process::hand_out(job, &mut view);
         if !job.investigates() {
             view.writable.push(room.cwd.to_owned());
             view.fixed.push(room.cwd.join(".git"));

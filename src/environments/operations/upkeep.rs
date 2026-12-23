@@ -4,10 +4,6 @@
 use super::reply::{CliVerb, UpdateVerb};
 use serde_json::Value;
 
-/// CLI updates, like the Settings screen that runs them, only follow a
-/// request made on the server itself.
-pub(super) const LOOPBACK: &str = "CLI updates can only be seen and started from Subfloor opened on the server itself. Ask DevOps from there, or use Settings → Connections → CLI updates there.";
-
 pub(super) fn server_receipt(verb: UpdateVerb, state: &Value) -> String {
     let running = state["running"]["label"].as_str().unwrap_or("unknown");
     let available = state["available"]["version"]

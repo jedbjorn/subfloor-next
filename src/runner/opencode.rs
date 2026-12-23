@@ -12,6 +12,7 @@ mod levels;
 mod profile;
 mod research;
 mod sandbox;
+mod sight;
 
 use super::{Job, Progress, Reply, process};
 use crate::models::Telemetry;
@@ -24,6 +25,7 @@ pub(crate) use profile::{
 };
 pub(crate) use sandbox::offline;
 use serde_json::{Value, json};
+pub(crate) use sight::sees;
 use std::{
     fs,
     os::unix::fs::{DirBuilderExt, MetadataExt},
@@ -138,7 +140,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     };
     // The lead tools for this run only; the lease dies with `daemon`.
     let mut daemon = lead::Daemon::new(job);
-    daemon.open(&launch.login, super::ceiling(job.timeout))?;
+    daemon.open(&launch.login, job.timeout)?;
     let room = sandbox::Room {
         cwd,
         scratch: scratch.path(),

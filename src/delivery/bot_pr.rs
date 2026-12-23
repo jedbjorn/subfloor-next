@@ -54,13 +54,13 @@ impl Sprint<'_> {
 Inspect candidate/ and changes.patch for the proposed change from base {base}. Give a short factual assessment of the change, outstanding risks and limitations. The host will run the saved checks and REV will give an independent judgment. Do not claim that a lockfile establishes package safety.
 Agreed requirements: {scope}
 Candidate patches: {changes}
-Return one JSON object within 16 KiB for the supplied tree.
+Return one JSON object for the supplied tree.
 {{"tree":"{tree}","summary":"…"}}"#,
             bounds = bounds(job),
             communication = self.communication(),
             base = source.base,
             tree = source.tree,
-            scope = self.scope().await?
+            scope = self.scope(job).await?
         );
         self.check_lead(job).await?;
         let observed = observe(self.app, self.id, source, Boundary::Assessment).await?;
@@ -83,7 +83,7 @@ Return one JSON object within 16 KiB for the supplied tree.
             inline.is_some() || role.review_read,
             "The patch exceeds 64 KiB and DEV did not confirm a patch read."
         );
-        let assessment = decode::<Reading>(&role.answer, 16384)
+        let assessment = decode::<Reading>(&role.answer)
             .filter(|reply| reply.tree == candidate.tree && valid(&reply.summary))
             .context("DEV did not return an assessment for the exact PR tree.")?;
         candidate.answer = assessment.summary;

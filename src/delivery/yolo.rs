@@ -453,7 +453,7 @@ Request: {request}
 Declared liberties: {claimed}
 Final change from base {base} (complete in changes.patch, code in candidate/):
 {diff}
-Return one JSON object within 8 KiB:
+Return one JSON object:
 {{"items":[{{"id":1,"mark":"confirmed","note":"…"}}],"undeclared":[{{"what":"…","where":"…","why":"…"}}]}}"#,
             bounds = bounds(job),
             // The project records tool comes with the step: say how to use it.
@@ -476,7 +476,7 @@ Return one JSON object within 8 KiB:
         };
         let result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
         self.record(job, "liberties", &result, None).await?;
-        let verdicts = decode::<Verdicts>(&result.answer, 8192)
+        let verdicts = decode::<Verdicts>(&result.answer)
             .context("The checker did not return a usable answer.")?;
         let mut items: Vec<Item> = declared.to_vec();
         for v in verdicts.items {

@@ -488,6 +488,11 @@ async fn run(
     sandbox(&thread, cwd, policy, profile.as_deref())?;
     let telemetry = Telemetry::codex_session(&thread);
     let mut params = json!({"threadId":session,"input":[{"type":"text","text":job.prompt}]});
+    if let Some(input) = params["input"].as_array_mut() {
+        input.extend(job.pictures.iter().map(
+            |data| json!({"type":"image","url":format!("data:{};base64,{data}", crate::relay::kind(data))}),
+        ));
+    }
     if let Some(effort) = &job.effort {
         params["effort"] = json!(effort);
     }
@@ -536,7 +541,7 @@ fn lead_reply(reply: &crate::research::tool::Reply) -> Value {
         json!({"success":reply.ok,"contentItems":[{"type":"inputText","text":reply.text}]});
     if let Some(items) = value["contentItems"].as_array_mut() {
         items.extend(reply.images.iter().map(
-            |data| json!({"type":"inputImage","imageUrl":format!("data:{};base64,{data}", crate::relay::picture(data).unwrap_or("image/png"))}),
+            |data| json!({"type":"inputImage","imageUrl":format!("data:{};base64,{data}", crate::relay::kind(data))}),
         ));
     }
     value
@@ -825,7 +830,6 @@ async fn listen(
                         progress.message(item["text"].as_str().unwrap_or_default());
                     } else if item["phase"].is_null() || item["phase"] == "final_answer" {
                         let text = item["text"].as_str().unwrap_or_default();
-                        ensure!(text.len() <= 128 * 1024, "Codex response exceeds 128 KiB");
                         answer = text.to_string();
                     }
                 }

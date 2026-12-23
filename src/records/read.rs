@@ -118,7 +118,7 @@ fn applies(kind: &str, status: &str) -> bool {
     allowed.contains(&status)
 }
 
-fn page(raw: Option<&Value>) -> Result<usize, String> {
+pub(crate) fn page(raw: Option<&Value>) -> Result<usize, String> {
     match raw.filter(|v| !v.is_null()) {
         None => Ok(1),
         Some(v) => v
@@ -160,11 +160,27 @@ fn whole(text: &str, page: usize) -> Found {
 
 /// One page of `text`, cut at a line where one is near.
 fn paged(text: &str, page: usize) -> Result<String, Missing> {
+    match cut(text, page, BODY_PAGE) {
+        Ok((body, 1)) => Ok(body),
+        Ok((body, count)) if page < count => Ok(format!(
+            "Page {page} of {count}.\n{body}\n[Pass page {} for more.]",
+            page + 1
+        )),
+        Ok((body, count)) => Ok(format!("Page {page} of {count}.\n{body}")),
+        Err(count) => Err(Missing::Page(format!(
+            "There is no page {page}. This text has {count}."
+        ))),
+    }
+}
+
+/// Page `page` of `text` in at most `size` bytes and how many there are, or
+/// just how many when there is no such page.
+pub(crate) fn cut(text: &str, page: usize, size: usize) -> Result<(String, usize), usize> {
     let mut pages = Vec::new();
     let mut rest = text;
-    while rest.len() > BODY_PAGE {
-        let mut end = rest.floor_char_boundary(BODY_PAGE);
-        if let Some(line) = rest[..end].rfind('\n').filter(|at| *at > BODY_PAGE / 2) {
+    while rest.len() > size {
+        let mut end = rest.floor_char_boundary(size);
+        if let Some(line) = rest[..end].rfind('\n').filter(|at| *at > size / 2) {
             end = line + 1;
         }
         pages.push(&rest[..end]);
@@ -172,21 +188,10 @@ fn paged(text: &str, page: usize) -> Result<String, Missing> {
     }
     pages.push(rest);
     let count = pages.len();
-    let Some(body) = pages.get(page - 1) else {
-        return Err(Missing::Page(format!(
-            "There is no page {page}. This text has {count}."
-        )));
-    };
-    Ok(if count == 1 {
-        body.to_string()
-    } else if page < count {
-        format!(
-            "Page {page} of {count}.\n{body}\n[Pass page {} for more.]",
-            page + 1
-        )
-    } else {
-        format!("Page {page} of {count}.\n{body}")
-    })
+    pages
+        .get(page - 1)
+        .map(|body| (body.to_string(), count))
+        .ok_or(count)
 }
 
 /// Whether every search word ($2) occurs in `hay`.

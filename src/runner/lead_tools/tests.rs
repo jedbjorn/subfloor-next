@@ -58,7 +58,7 @@ pub(crate) fn job(kind: &str, provider: &str, research: bool) -> Job {
         opencode: None,
         model: None,
         effort: None,
-        timeout: Duration::from_secs(1),
+        timeout: Some(Duration::from_secs(1)),
         research: None,
         lead_research: grant,
         records: None,
@@ -66,6 +66,8 @@ pub(crate) fn job(kind: &str, provider: &str, research: bool) -> Job {
         browser: None,
         commands: Default::default(),
         scope: Vec::new(),
+        full: None,
+        pictures: Vec::new(),
     }
 }
 
@@ -101,7 +103,7 @@ async fn each_job_gets_exactly_its_tools_on_every_harness() {
     let specs = LeadTools::new(&job("ask", "claude", true)).specs();
     assert_eq!(
         specs[0].description,
-        "Read Subfloor guides by topic or page#section. Cite the returned help link. Up to 6 calls per turn. No secrets."
+        "Read Subfloor guides by topic or page#section. Cite the returned help link. No secrets."
     );
     assert_eq!(specs[0].schema["required"], serde_json::json!(["query"]));
     let research = tool::specs();
@@ -136,17 +138,9 @@ fn guide_lookups_are_limited_and_never_replayed() {
         (bad.ok, bad.text.as_str()),
         (false, documentation::ARGUMENTS)
     );
-    // Refused calls count: the sixth is still answered, the seventh is not.
-    for _ in 4..=6 {
+    // As many as the work needs; only a turn that never stops asking ends.
+    for _ in 4..=MAX_REQUESTS {
         assert!(call(&query, true).unwrap().ok);
-    }
-    let over = call(&query, true).unwrap();
-    assert_eq!(
-        (over.ok, over.text.as_str()),
-        (false, documentation::LIMITED)
-    );
-    for _ in 8..=MAX_REQUESTS {
-        assert!(!call(&query, true).unwrap().ok);
     }
     assert!(call(&query, true).is_err());
 }
@@ -179,7 +173,10 @@ async fn research_calls_replay_and_run_beside_the_turn() {
     let reply = pending.await;
     assert_eq!(
         (reply.ok, reply.text.as_str()),
-        (false, "Send id, and optionally wait_seconds from 0 to 240.")
+        (
+            false,
+            "Send id, and optionally wait_seconds from 0 to 240 and page from 1."
+        )
     );
     // Its replay is the first answer.
     let again = ready(

@@ -151,8 +151,7 @@ def guards(h, p, fresh):
     assert not events.state(h, fresh["id"])["items"]
     packet = p.form("verify_pr", item=item["id"])
     initial = p.log.read_text()
-    for actor in (h.USER, h.OWNER):
-        h.request(p.endpoint, packet, remote=actor, status=403)
+    h.request(p.endpoint, packet, remote=h.USER, status=403)
     # Even two projects operated by the same owner need their own selection.
     other = f"projects/{fresh['id']}"
     dev.settings(h, fresh, verify=CHECK)

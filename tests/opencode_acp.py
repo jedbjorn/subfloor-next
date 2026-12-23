@@ -458,13 +458,20 @@ def research(raw):
         text = client_tool("web_search", {"query": "latest stable rust release"})
         assert text.startswith("Untrusted search results for: latest stable rust release"), text
         if page:
-            assert "Rust 1.100 is out" in client_tool("web_fetch", {"url": page})
+            read = client_tool("web_fetch", {"url": page})
+            if "PICTURE" in question:
+                seen = f"of the picture at {page}\n" in read and read.endswith("\n\nA bar chart: 40 and 60.")
+                assert seen and read.startswith("Untrusted description by another model, "), read
+            else:
+                assert "Rust 1.100 is out" in read
             cited.insert(0, (page, "Fake page"))
     body = "Rust 1.100 is the latest stable release [1]. Another page agrees [2]."
     if len(cited) > 2:
         body += " A third site says so too [3]."
     if "ECHO_KEY" in question:
         body += " Key " + BRAVE
+    if "PICTURE" in question:
+        body += " Described by " + read.split("another model, ", 1)[1].split(". ", 1)[0] + "."
     if probes:
         body += "\n\nProbes: " + json.dumps(probes, sort_keys=True)
     sources = "\n".join(f"{n}. [{title}]({url}) - fixture" for n, (url, title) in enumerate(cited, 1))
@@ -484,7 +491,6 @@ LEAD_URL = "{env:SF_PROXY_URL}/subfloor/mcp"
 LEAD_SERVER = {"type": "remote", "url": LEAD_URL, "headers": {"Authorization": "Bearer {env:SF_TOOLS_TOKEN}"},
                "codemode": False, "timeout": {"execution": 300000}}
 DUPLICATE = "Duplicate tool request refused."
-LIMITED = "Guide lookup limit reached for this turn."
 RESEARCH_LIMIT = "This turn already started 10 research runs. Use research_result to read them."
 BLOG_URL = "https://blog.rust-lang.org/2026/11/27/Rust-1.100.0/"
 lead_ids = itertools.count(2)
@@ -597,7 +603,8 @@ def lead_tools(request, prompt, names):
         assert not lead_call("subfloor_docs", {"query": "é" * 200})[0]
         assert lead_call("subfloor_docs", {"query": "live drive"})[0]
         assert lead_call("subfloor_docs", {"query": "share a project"})[0]
-        assert lead_call("subfloor_docs", {"query": "jobs"}) == (False, LIMITED)
+        for _ in range(6):
+            assert lead_call("subfloor_docs", {"query": "jobs"})[0]
         return " Guide bounds held."
     if "TOOL_UNOFFERED" in request:
         # A tool no lead is offered (the research agent's web search): the
@@ -642,6 +649,18 @@ def lead_tools(request, prompt, names):
 
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", "/home/agent/.config"), "opencode/opencode.json")
 DATA = Path(os.environ["XDG_DATA_HOME"]) if "XDG_DATA_HOME" in os.environ else None
+if sys.argv[1:] == ["api", "GET", "/api/model"]:
+    # OpenCode 2.6.3's own list of models; its first answers come too early.
+    assert os.environ["SF_PROXY_TOKEN"] == "none" and not list(Path("/workspace").iterdir())
+    provider, block = next(iter(json.loads(CONFIG.read_text())["providers"].items()))
+    early = Path("/tmp/asked")
+    known = early.exists()
+    early.touch()
+    print(json.dumps({"location": {"directory": "/workspace"}, "data": [
+        {"id": name, "providerID": provider, "time": {"released": 1797206400000}, "capabilities": {
+            "tools": True, "input": ["text"] if "flash" in name else ["text", "image"], "output": ["text"]}}
+        for name in block["models"]] if known else []}))
+    sys.exit(0)
 if sys.argv[1:3] == ["session", "export"]:
     # What the host's compaction, or sub-agents, used (`session export ID --standalone`).
     print((DATA / "fixture-export").read_text())
@@ -904,6 +923,9 @@ while True:
         assert text.startswith("Operator update:\n")
         updates.append(text.split("\n", 1)[1])
     message(key, "agent_thought_chunk")
+    if "LEAVE:" in text:
+        import fixture_leftovers
+        fixture_leftovers.leave(text)
     if "hold for steering" in request and "finish now" not in text:
         if "leave the token" in request:
             (DATA / "probe-token").write_text(token)
@@ -914,6 +936,13 @@ while True:
         continue
     if "mock failure" in request:
         reject(frame)
+    if request.startswith("Subfloor. Describe "):
+        assert snapshot and [p["type"] for p in frame["params"]["prompt"]] == ["text", "image"]
+        assert frame["params"]["prompt"][1]["mimeType"] == "image/png"
+        assert "/chart.png\nThe question it is for:\nPICTURE" in request and "project context" not in request
+        message("A bar chart: 40 and 60.")
+        reply(frame, stopReason="end_turn", usage={}, _meta={})
+        sys.exit(0)
     # Frames recorded from OpenCode 2.6.3 (placeholder text, hostile provider messages).
     if "reject the key" in request:
         send(id=frame["id"], error={"code": -32000, "data": {}, "message": "Authentication required: " + key})

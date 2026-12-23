@@ -233,8 +233,6 @@ impl LeadTools {
             self.docs_requests += 1;
             let result = if !fresh {
                 Err(REFUSED)
-            } else if self.docs_requests > documentation::LIMIT {
-                Err(documentation::LIMITED)
             } else {
                 documentation::lookup(&args)
             };

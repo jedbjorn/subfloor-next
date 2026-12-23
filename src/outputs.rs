@@ -1,6 +1,7 @@
 //! Flat, per-run staging. Serve database snapshots by capability-checked ID,
 //! independent of worktree lifetime. No arbitrary path or HTML gets app authority.
 pub(crate) mod disk;
+pub(crate) use disk::free_space;
 
 use crate::limits::Limits;
 use crate::runner::drive::Proof;
@@ -29,8 +30,6 @@ use tokio::{fs, io::AsyncReadExt};
 use uuid::Uuid;
 
 const MIB: u64 = 1024 * 1024;
-const MAX_TURN: u64 = 64 * MIB;
-const MAX_FILE: u64 = 32 * MIB;
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -329,6 +328,52 @@ pub(crate) async fn proofs(
     Ok((saved, skipped))
 }
 
+/// Where a turn puts the files it hands to the person.
+pub(crate) fn staging(tree: &FsPath, rid: Uuid) -> PathBuf {
+    tree.join(".subfloor-outputs").join(rid.to_string())
+}
+
+/// Stands in for the checkout of an Ask that reads the project's own folder:
+/// nothing is ever put into that one.
+pub(crate) fn aside(rid: Uuid) -> Option<PathBuf> {
+    Some(crate::runner::state()?.join("asides").join(rid.to_string()))
+}
+
+/// Remove those no turn uses any more.
+pub(crate) async fn sweep_aside(active: &[Uuid]) {
+    let Some(root) = crate::runner::state().map(|s| s.join("asides")) else {
+        return;
+    };
+    let Ok(mut list) = fs::read_dir(root).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = list.next_entry().await {
+        if !active
+            .iter()
+            .any(|id| entry.file_name() == id.to_string().as_str())
+        {
+            let _ = fs::remove_dir_all(entry.path()).await;
+        }
+    }
+}
+
+/// That folder for an Ask, whose project files stay read-only: made here,
+/// and the only place it can write. None when an earlier
+/// turn left something else in its place, such as a link out of the checkout.
+pub(crate) fn prepare(tree: &FsPath, rid: Uuid) -> Option<PathBuf> {
+    let make = |parent: &std::fs::File, name: &str| {
+        match std::fs::create_dir(at(parent).join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        directory(&at(parent).join(name))
+    };
+    let tree = tree.canonicalize().ok()?;
+    let parent = make(&directory(&tree).ok()?, ".subfloor-outputs").ok()?;
+    make(&parent, &rid.to_string()).ok()?;
+    Some(staging(&tree, rid))
+}
+
 pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> {
     let root = directory(tree)?;
     let parent = match directory(&at(&root).join(".subfloor-outputs")) {
@@ -342,18 +387,13 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
         Err(e) => return Err(e.into()),
     };
     let mut list = fs::read_dir(at(&folder)).await?;
-    let mut left = MAX_TURN;
-    let mut count = 0;
+    // A file is whole in memory on its way to the database.
+    let room = crate::scheduler::memory::room() as u64;
     let mut skipped = false;
     let mut blocked = false;
     // Published anyway: the person can still preview or download them.
     let mut unreadable = Vec::new();
     while let Some(entry) = list.next_entry().await? {
-        count += 1;
-        if count > 24 {
-            skipped = true;
-            break;
-        }
         let Ok(name) = entry.file_name().into_string() else {
             skipped = true;
             continue;
@@ -375,7 +415,7 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
             .open(entry.path())
             .await?;
         let meta = file.metadata().await?;
-        let max = left.min(if kind == "markdown" { MIB } else { MAX_FILE });
+        let max = if kind == "markdown" { MIB } else { room };
         if meta.nlink() != 1 || !meta.is_file() || meta.len() == 0 || meta.len() > max {
             skipped = true;
             continue;
@@ -414,8 +454,7 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
         // Remove a staging file only after its individual commit succeeds.
         let mut tx = app.db.begin().await?;
         let (remaining, _) = budget(&mut tx).await?;
-        left = left.min(remaining.max(0) as u64);
-        if meta.len() > left {
+        if meta.len() > remaining.max(0) as u64 {
             skipped = true;
             continue;
         }
@@ -423,7 +462,6 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
             VALUES($1,$2,$3,$4,$5,statement_timestamp()+ CASE WHEN $3 IN ('image','video') THEN interval '72 hours' ELSE interval '7 days' END)")
             .bind(rid).bind(&name).bind(kind).bind(mime).bind(bytes).execute(&mut *tx).await?;
         tx.commit().await?;
-        left -= meta.len();
         fs::remove_file(entry.path()).await?;
     }
     let _ = fs::remove_dir(at(&parent).join(rid.to_string())).await;
@@ -433,7 +471,7 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
     }
     anyhow::ensure!(
         !skipped,
-        "Some files exceeded publishing limits or were unsupported and remain in the worktree"
+        "Some files are of an unsupported kind, or the server has no room for them. They remain in the worktree"
     );
     Ok(())
 }

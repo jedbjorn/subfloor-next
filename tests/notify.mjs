@@ -102,7 +102,7 @@ async function follow(blocked) {
     const remote = await collaborator(browser, repo, login)
     remote.on('pageerror', e => issues.push(e.name))
     remote.on('request', r => {
-      if (/\/api\/maintenance|\/maintenance\/notify|\/assets\/Maintenance-/.test(r.url())) issues.push('Remote settings')
+      if (login === member && /\/api\/maintenance|\/maintenance\/notify|\/assets\/Maintenance-/.test(r.url())) issues.push('Remote settings')
     })
     try {
       await remote.goto(click)
@@ -120,8 +120,7 @@ async function follow(blocked) {
       await remote.getByText(blocked ? 'Blocked' : 'Review approved', {exact:true}).first().waitFor()
       await shot(blocked ? 'blocked-phone-light' : 'integration-phone-dark', remote)
       await remote.goto('https://subfloor.example.ts.net' + admin)
-      await button('Environments', remote).waitFor()
-      assert.equal(await button('Maintenance', remote).count(), 0)
+      await button('Maintenance', remote).waitFor()
     } finally { await remote.close() }
   }
   console.log('✓ Phone tap selects the exact private review, no settings or member access')

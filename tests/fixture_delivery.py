@@ -199,6 +199,9 @@ def review(prompt):
     else:
         assert evidence["drive"] is None
     assert evidence["command"] and tree in evidence["verification"]
+    # A long check log comes short, with the whole of it as a file.
+    for name in re.findall(r"in (\.subfloor-outputs/full/[\w.-]+)", evidence["verification"]):
+        assert Path(name).stat().st_size > 100000 and "[redacted" not in Path(name).read_text()
     changes = prompt.split("\nCandidate patches: ")[1].splitlines()[0]
     failing = github_checks(prompt)
     if scope.get("sprint_unit"):

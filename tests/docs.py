@@ -169,12 +169,15 @@ def exercise(h, project, fresh):
         assert docs_url("help/models.html#consult-other-models-during-a-build") in delta and "Use actual observation" not in delta
         final = turn("How do I add a login to our app?", conversation_id=first["conversation_id"])
         assert final["context_stats"]["resumed"] and SKILL not in final["skills"]
-        delta = prompts(h)[-1].strip()
+        # An Ask's output folder is its own each turn.
+        assert "For shareable outputs, use directory " in prompts(h)[-1]
+        delta = "\n".join(line for line in prompts(h)[-1].split("\n")
+                          if not line.startswith("For shareable outputs, use directory ")).strip()
         if role == "ADM":
             assert delta.startswith("Current project dev facts\n")
             assert MARKER not in delta and guidance not in delta and "Subfloor. Role" not in delta
             delta = delta.split("\n\n")[-1]
-        assert delta == "Current operator request:\n" + final["prompt"]
+        assert delta == "Current operator request:\n" + final["prompt"], delta
     assert len(prompts(h)) == start + 12
     print("✓ Four Ask roles, one dispatch per request and clean resumed turns with project skills", flush=True)
 
@@ -254,7 +257,7 @@ def exercise(h, project, fresh):
     assert reviewer["answer"].endswith(" Guide: " + LIVE), reviewer["answer"]
     bounds = turn("DOCS_BOUNDS", role="DEV", selection=claude)
     assert bounds["answer"].endswith(" Guide bounds held."), bounds["answer"]
-    print("✓ Claude ADM, REV and DEV leads look the manual up with subfloor_docs: six per turn, "
+    print("✓ Claude ADM, REV and DEV leads look the manual up with subfloor_docs as often as they need, "
           "duplicates and bad queries refused", flush=True)
 
     # OpenCode leads call it over the key proxy's lead route.
@@ -265,4 +268,4 @@ def exercise(h, project, fresh):
     bounds = turn("DOCS_BOUNDS", role="DEV", selection=opencode.DEV)
     assert bounds["answer"].endswith(" Guide bounds held."), bounds["answer"]
     print("✓ OpenCode ADM and DEV leads look the manual up with subfloor_docs over the key proxy's lead "
-          "route: six per turn, duplicates and bad queries refused", flush=True)
+          "route: as often as they need, duplicates and bad queries refused", flush=True)

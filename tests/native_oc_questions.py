@@ -231,7 +231,7 @@ def exercise(h, repo):
 
     h.stop()
     long = "SF_TEST_LONG_CALL" in os.environ
-    h.env["SF_TIMEOUT"] = "7200" if long else "6"
+    h.env["SF_QUESTION_WAIT"] = "600" if long else "4"
     h.launch()
     expired = ask(EXPIRE)
     url, _ = pending(expired)

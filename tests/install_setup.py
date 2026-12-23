@@ -67,7 +67,7 @@ def tools(**over):
 
 
 def run(*args, os_release="ID=arch", commands=None, display=False, release=False, bwrap="exit 0", prepare=None,
-        files=(), repeat=1, script="scripts/setup", extra_env=None, check=None, scratch=True, wrap=()):
+        files=(), repeat=1, script="scripts/setup", extra_env=None, check=None, scratch=True, wrap=(), pdf=True):
     with tempfile.TemporaryDirectory(prefix="subfloor-setup-") as tmp:
         tmp = Path(tmp)
         tree, bin_dir, root, home = tmp / "tree", tmp / "bin", tmp / "root", tmp / "home"
@@ -88,6 +88,8 @@ def run(*args, os_release="ID=arch", commands=None, display=False, release=False
         (root / "etc/os-release").write_text(os_release + "\n")
         if bwrap is not None:
             stub(root / "usr/bin/bwrap", bwrap)
+        if pdf:
+            stub(root / "usr/bin/pdftotext", "exit 0")
         env = {"PATH": str(bin_dir), "HOME": str(home), "SF_SETUP_ROOT": str(root), "LC_ALL": "C"}
         if scratch:
             # Beside any real server on this computer: the fake state is not the account's default.
@@ -617,6 +619,14 @@ def check():
         "Will stop here until this machine is connected to Tailscale (sudo tailscale up).",
         "Dry run: nothing changed.",
     ])
+    # Poppler is optional: one line says how to get it, and nothing waits for it.
+    for family, how in (("ID=arch", "sudo pacman -S --needed --noconfirm poppler"),
+                        ("ID=debian", "sudo apt-get update && sudo apt-get install -y poppler-utils"),
+                        ("ID=fedora", "sudo dnf install -y poppler-utils"), ("ID=other", "install Poppler")):
+        manager = {"ID=arch": {"pacman": "exit 0"}, "ID=debian": {"apt-get": "exit 0"},
+                   "ID=fedora": {"dnf": "exit 0"}}.get(family, {})
+        said = run("--dry-run", os_release=family, pdf=False, commands=tools(**manager))
+        assert said[0] == 0 and said[1].count("Optional: research reads PDFs with Poppler: " + how) == 1, said
     # Arch derivatives with a display build the tray client and need its libraries.
     expect(run("--dry-run", os_release="ID=cachyos\nID_LIKE=arch", display=True,
                commands={**vm, "tailscale": tailscale(), "pkg-config": "exit 1"}), 0, [
