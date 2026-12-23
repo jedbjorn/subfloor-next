@@ -904,7 +904,8 @@ def typed(answers, *args):
 def visit(path="/",ip=None,extra=(),host=HOST):
     """A tailnet visit from a tagged device: Serve sends no login header, only
     the node's address in X-Forwarded-For. `extra` lists more header lines."""
-    conn=http.client.HTTPConnection("127.0.0.1",proxy_port(),timeout=5)
+    # The server gives its Tailscale lookup 5 seconds, then refuses: wait long enough to see that answer.
+    conn=http.client.HTTPConnection("127.0.0.1",proxy_port(),timeout=20)
     conn.putrequest("GET",path,skip_host=True,skip_accept_encoding=True)
     # Serve keeps the visitor's Host for a TCP target and repeats it in X-Forwarded-Host.
     for name,value in [("host",host),("x-forwarded-host",host),("x-forwarded-proto","https"),
