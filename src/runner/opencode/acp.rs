@@ -149,6 +149,23 @@ pub(super) async fn open(cli: &mut Interactive) -> Result<(String, u64)> {
     Ok((sid.context("Invalid OpenCode session ID")?.to_owned(), 3))
 }
 
+/// Reopen a saved session on `model`. Returns the next free request ID.
+pub(super) async fn reopen(
+    cli: &mut Interactive,
+    cwd: &Path,
+    sid: &str,
+    model: &str,
+) -> Result<u64> {
+    const GONE: &str = "OpenCode could not reopen this chat's session.";
+    let hello = json!({"protocolVersion":1,"clientCapabilities":{}});
+    compatible(&request(cli, 1, "initialize", hello, GONE).await?)?;
+    let params = json!({"sessionId":sid,"cwd":cwd,"mcpServers":[]});
+    request(cli, 2, "session/resume", params, GONE).await?;
+    let set = choose(cli, 3, sid, "model", model).await?;
+    selected(&set["configOptions"], model)?;
+    Ok(4)
+}
+
 fn compatible(init: &Value) -> Result<&str> {
     let agent = &init["agentInfo"];
     let version = agent["version"]
@@ -175,14 +192,15 @@ const EFFORT_ID: u64 = 1_000_000;
 
 pub(super) async fn connect(
     cli: &mut Interactive,
-    saved: Option<&str>,
+    (cwd, saved): (&Path, Option<&str>),
     (model, effort): (&str, Option<&str>),
     progress: &Progress,
     interactive: bool,
 ) -> Result<String> {
     let mut initialize = json!({
         "protocolVersion":1,
-        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
+        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,
+            "_meta":{"opencode/child-session-updates":true}},
         "clientInfo":{"name":"Subfloor","version":env!("CARGO_PKG_VERSION")}
     });
     if interactive {
@@ -199,7 +217,7 @@ pub(super) async fn connect(
     .context("OpenCode did not start. Update it on the server")?;
     let version = compatible(&init)?;
     progress.note(&format!("OpenCode {version} is selecting {model}"));
-    let mut params = json!({"cwd":"/workspace","mcpServers":[]});
+    let mut params = json!({"cwd":cwd,"mcpServers":[]});
     let sid = if let Some(saved) = saved {
         ensure!(
             session_id(saved),
@@ -665,6 +683,72 @@ impl Answer {
     }
 }
 
+/// OpenCode's own sub-agents. They always run in the background: the lead's
+/// prompt can end before they do.
+#[derive(Default)]
+pub(super) struct Children(HashMap<String, bool>);
+
+/// The next prompt once the last sub-agent of an ended prompt is done.
+/// OpenCode has given the lead their results by then.
+const JOIN: &str = "Your sub-agents have finished. Give your final answer.";
+
+impl Children {
+    fn update(&mut self, frame: &Value) {
+        let params = &frame["params"];
+        if frame["method"] != "opencode/session/child_update" || params["type"] != "status" {
+            return;
+        }
+        if let Some(id) = params["childSessionId"]
+            .as_str()
+            .filter(|id| session_id(id))
+        {
+            let working = !matches!(
+                params["status"].as_str(),
+                Some("completed" | "failed" | "interrupted")
+            );
+            self.0.insert(id.to_owned(), working);
+        }
+    }
+
+    pub(super) fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    fn working(&self) -> bool {
+        self.0.values().any(|working| *working)
+    }
+
+    pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+}
+
+/// A step of the session's compaction this frame reports.
+pub(in crate::runner) fn compaction(frame: &Value) -> Option<&str> {
+    frame["params"]["update"]["_meta"]["opencode/compaction"]["status"].as_str()
+}
+
+/// Add what an exported session used since `started` (Unix milliseconds).
+pub(super) fn exported(total: &mut Value, export: &Value, started: i64) {
+    for message in export["messages"].as_array().into_iter().flatten() {
+        if message["tokens"].is_object()
+            && message["time"]["created"]
+                .as_i64()
+                .is_some_and(|t| t >= started)
+        {
+            let tokens = &message["tokens"];
+            let count = |value: &Value| value.as_i64().unwrap_or(0);
+            let (input, cached) = (count(&tokens["input"]), count(&tokens["cache"]["read"]));
+            let output = count(&tokens["output"]) + count(&tokens["reasoning"]);
+            spend(
+                total,
+                &json!({"inputTokens":input,"outputTokens":output,"cachedReadTokens":cached,
+                    "totalTokens":input + output + cached}),
+            );
+        }
+    }
+}
+
 /// Whether a review opened what it judges: OpenCode's own `read` of
 /// changes.patch that ended with text, or with no change to read, of a file
 /// under candidate/, or a command that showed it (`Reading`). A requested path
@@ -742,7 +826,8 @@ impl Receipt {
     }
 
     fn judged(&self, path: &str) -> bool {
-        let path = Path::new(path.strip_prefix("/workspace/").unwrap_or(path));
+        let path = Path::new(path);
+        let path = path.strip_prefix(&self.root).unwrap_or(path);
         let plain = path
             .components()
             .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
@@ -802,59 +887,21 @@ fn a_review_receipt_needs_a_finished_read_of_the_patch() {
         );
         receipt.read
     };
-    assert!(read(
-        "ses_1",
-        "read",
-        "/workspace/changes.patch",
-        "completed",
-        "+line"
-    ));
+    let own = |path: &str| root.join(path).to_string_lossy().into_owned();
+    let patch = own("changes.patch");
+    let outside = own("candidate/../changes.patch");
+    let file = own("candidate/calculator.py");
+    assert!(read("ses_1", "read", &patch, "completed", "+line"));
     assert!(read("ses_1", "read", "changes.patch", "completed", "+line"));
     // A command counts by what it showed.
     assert!(read("ses_1", "shell", "", "completed", "1\t+line"));
     for (session, name, path, status, text) in [
-        (
-            "ses_1",
-            "read",
-            "/workspace/changes.patch",
-            "failed",
-            "+line",
-        ),
-        (
-            "ses_1",
-            "read",
-            "/workspace/changes.patch",
-            "completed",
-            " ",
-        ),
-        (
-            "ses_1",
-            "grep",
-            "/workspace/changes.patch",
-            "completed",
-            "+line",
-        ),
-        (
-            "ses_2",
-            "read",
-            "/workspace/changes.patch",
-            "completed",
-            "+line",
-        ),
-        (
-            "ses_1",
-            "read",
-            "/workspace/candidate/calculator.py",
-            "completed",
-            "a+b",
-        ),
-        (
-            "ses_1",
-            "read",
-            "/workspace/candidate/../changes.patch",
-            "completed",
-            "+line",
-        ),
+        ("ses_1", "read", patch.as_str(), "failed", "+line"),
+        ("ses_1", "read", &patch, "completed", " "),
+        ("ses_1", "grep", &patch, "completed", "+line"),
+        ("ses_2", "read", &patch, "completed", "+line"),
+        ("ses_1", "read", &file, "completed", "a+b"),
+        ("ses_1", "read", outside.as_str(), "completed", "+line"),
         ("ses_1", "read", "/etc/changes.patch", "completed", "+line"),
         ("ses_1", "shell", "", "completed", "5 changes.patch"),
         ("ses_1", "shell", "", "failed", "+line"),
@@ -867,18 +914,8 @@ fn a_review_receipt_needs_a_finished_read_of_the_patch() {
     }
     // With nothing changed, a file of the implementation is the evidence.
     std::fs::write(root.join("changes.patch"), "").unwrap();
-    assert!(read(
-        "ses_1",
-        "read",
-        "/workspace/candidate/calculator.py",
-        "completed",
-        "a+b"
-    ));
-    for path in [
-        "/workspace/changes.patch",
-        "/workspace/candidate",
-        "/workspace/candidate/absent.py",
-    ] {
+    assert!(read("ses_1", "read", &file, "completed", "a+b"));
+    for path in [&patch, &own("candidate"), &own("candidate/absent.py")] {
         assert!(!read("ses_1", "read", path, "completed", "a+b"), "{path}");
     }
 }
@@ -890,8 +927,8 @@ pub(super) async fn prompt(
     job: &Job,
     progress: &Progress,
     daemon: &mut Daemon,
-    mut receipt: Option<&mut Receipt>,
-) -> Result<(String, Value)> {
+    (mut receipt, children): (Option<&mut Receipt>, &mut Children),
+) -> Result<(String, Value, bool)> {
     let inbox = job.inbox.as_ref();
     let mut id = 4;
     let mut current: Option<steering::Input> = None;
@@ -899,6 +936,7 @@ pub(super) async fn prompt(
     let mut approvals = Approvals::default();
     let mut follow: Option<String> = None;
     let mut usage = Value::Null;
+    let mut compacted = false;
     loop {
         // Never expose typed input as an ACP slash command.
         let prompt = match (&current, follow.take()) {
@@ -924,7 +962,15 @@ pub(super) async fn prompt(
         // Notify can coalesce a burst while the previous prompt is
         // cancelling. Check once for a queued correction on redirect.
         let mut queued = current.is_some();
+        // The prompt's own end, while its sub-agents still work.
+        let mut ended: Option<Value> = None;
+        let mut waited = false;
         let response = loop {
+            if (!waited || interrupt.is_some() || !children.working())
+                && let Some(response) = ended.take()
+            {
+                break response;
+            }
             let frame = tokio::select! {
                 biased;
                 frame=cli.recv()=>frame?,
@@ -943,7 +989,7 @@ pub(super) async fn prompt(
                 _=async { if !queued { steering::notified(inbox).await } },if interrupt.is_none() && forms.steerable() && !approvals.waiting()=>{
                     queued=false;
                     if let Some(input)=inbox.unwrap().take().await? {
-                        cli.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}})).await?;
+                        if ended.is_none() { cli.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}})).await?; }
                         interrupt=Some(input);
                     }
                     continue;
@@ -980,10 +1026,18 @@ pub(super) async fn prompt(
                     "OpenCode could not finish. Check the key and model in Settings → Vault",
                 ),
             )? {
-                forms.withdraw(job).await?;
-                approvals.withdraw(job).await?;
                 spend(&mut usage, &r["usage"]);
-                break r;
+                if r["stopReason"] == "end_turn" && children.working() {
+                    waited = true;
+                    progress.note("OpenCode is waiting for its sub-agents");
+                }
+                ended = Some(r);
+                continue;
+            }
+            children.update(&frame);
+            if frame["params"]["sessionId"] == sid {
+                progress.opencode_context(&frame);
+                compacted |= compaction(&frame) == Some("completed");
             }
             if let Some(inbox) = inbox
                 && frame["method"] == "session/update"
@@ -1002,9 +1056,11 @@ pub(super) async fn prompt(
             }
             answer.update(&frame, sid, model, progress)?;
         };
+        forms.withdraw(job).await?;
+        approvals.withdraw(job).await?;
         // OpenCode waits for no tool answer once its prompt has ended.
         daemon.abandon();
-        let cancelled = response["stopReason"] == "cancelled" && interrupt.is_some();
+        let cancelled = interrupt.is_some() && (response["stopReason"] == "cancelled" || waited);
         // OpenCode 2.6.3 stops the prompt on decline. A question the person
         // skipped is a checkpoint. One they did not get to is the agent's to
         // decide: the next prompt says so in the host's words.
@@ -1055,6 +1111,11 @@ pub(super) async fn prompt(
             continue;
         }
         approvals.refused = None;
+        if waited && stopped.is_none() {
+            follow = Some(JOIN.to_owned());
+            id += 1;
+            continue;
+        }
         if let Some(question) = stopped {
             answer.text = format!(
                 "OpenCode stopped at an unanswered question.\n\nQuestion for you: {question}"
@@ -1068,7 +1129,7 @@ pub(super) async fn prompt(
             !answer.text.trim().is_empty(),
             "OpenCode finished without an answer. Try again"
         );
-        return Ok((answer.text, usage));
+        return Ok((answer.text, usage, compacted));
     }
 }
 

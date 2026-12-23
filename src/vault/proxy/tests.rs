@@ -776,8 +776,10 @@ async fn origin_host_and_framing_are_checked() {
     fixed(resp, 403, REFUSED).await;
     for host in [
         "localhost:4319",
-        "127.0.0.1:39170",
         "127.0.0.1",
+        "127.0.0.1:",
+        "127.0.0.1:0",
+        "127.0.0.1:4319.evil.test",
         "evil.test",
     ] {
         let resp = r

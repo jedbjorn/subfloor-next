@@ -108,7 +108,26 @@ fn finish_codex(reading: &mut Reading) {
     reading.open_done = false;
 }
 
+/// One OpenCode update of the turn's own session. `used` is the whole last
+/// request, its answer included. A compaction carries no sizes.
+pub(super) fn opencode(reading: &mut Reading, frame: &Value) {
+    let update = &frame["params"]["update"];
+    if update["sessionUpdate"] == "usage_update" {
+        reading.context = count(&update["used"]).or(reading.context);
+        reading.window = count(&update["size"]).or(reading.window);
+    } else if super::opencode::acp::compaction(frame) == Some("completed") {
+        let before = reading.context.take();
+        reading.compactions.push(Compacted {
+            before,
+            after: None,
+        });
+    }
+}
+
 impl Progress {
+    pub(super) fn opencode_context(&self, frame: &Value) {
+        opencode(&mut self.context.lock().expect("context reading"), frame);
+    }
     pub(super) fn claude_context(&self, event: &Value) {
         claude(&mut self.context.lock().expect("context reading"), event);
     }
@@ -151,6 +170,7 @@ pub(crate) struct Compaction {
     pub profile: Option<PathBuf>,
     pub session: Uuid,
     pub model: Option<String>,
+    pub opencode: Option<super::opencode::Launch>,
     /// The chat's size before, when the harness does not report it.
     pub before: Option<i64>,
 }
@@ -172,6 +192,7 @@ pub(crate) async fn compact(spec: &Compaction) -> Result<Compact> {
     match spec.provider.as_str() {
         "claude" => super::claude::compact(spec).await,
         "codex" => super::codex::compact(spec).await,
+        "opencode" => super::opencode::compact(spec).await,
         _ => bail!("This harness has no compaction the host can start."),
     }
 }
@@ -216,6 +237,26 @@ mod tests {
             &json!({"type":"result","modelUsage":{"claude-haiku-5-5":{"contextWindow":1000000}}}),
         );
         assert_eq!(r.window, Some(1_000_000));
+    }
+
+    #[test]
+    fn opencode_reads_its_size_and_a_compaction() {
+        let mut r = Reading::default();
+        let frame = |update: Value| json!({"method":"session/update","params":{"update":update}});
+        opencode(
+            &mut r,
+            &frame(json!({"sessionUpdate":"usage_update","used":120_000,"size":200_000})),
+        );
+        assert_eq!((r.context, r.window), (Some(120_000), Some(200_000)));
+        for status in ["started", "completed"] {
+            opencode(
+                &mut r,
+                &frame(json!({"sessionUpdate":"session_info_update",
+                    "_meta":{"opencode/compaction":{"status":status,"reason":"auto"}}})),
+            );
+        }
+        assert_eq!((r.context, r.compactions.len()), (None, 1));
+        assert_eq!(r.compactions[0].before, Some(120_000));
     }
 
     #[test]

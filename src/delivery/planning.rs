@@ -194,7 +194,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
                 include_str!("../design.md")
             ),
             yolo = self.plan.yolo_guidance(),
-            communication = self.communication(&job.provider),
+            communication = self.communication(),
             units = self.plan.planning_units(split),
             bounds = bounds(job),
             base = initial.base,
@@ -335,7 +335,7 @@ Agreed requirements: {scope}
 {card}Return one JSON object for the exact tree.
 {{"tree":"{tree}","summary":"…"{left}}}"#,
                 yolo = self.plan.yolo_guidance(),
-                communication = self.communication(&job.provider),
+                communication = self.communication(),
                 bounds = bounds(job),
                 tree = candidate.tree,
                 scope = self.scope().await?,
@@ -354,7 +354,7 @@ Write the operator narrative as plain text in summary, and the standalone Markdo
 {{"tree":"{tree}","summary":"…","docs":"…"{left}}}"#,
             guidance = include_str!("conclusion.md"),
             yolo = self.plan.yolo_guidance(),
-            communication = self.communication(&job.provider),
+            communication = self.communication(),
             bounds = bounds(job),
             tree = candidate.tree,
             scope = self.scope().await?,

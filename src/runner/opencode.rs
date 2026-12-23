@@ -2,8 +2,9 @@
 //! are opaque. The database holds only random, private profile handles. A
 //! session is stored under its handle from the start, so a turn the server
 //! went down with, or a usage limit paused, goes on in it (src/resume.rs).
-mod acp;
+pub(super) mod acp;
 mod approve;
+mod compact;
 mod forms;
 pub(crate) mod forward;
 mod lead;
@@ -14,13 +15,14 @@ mod sandbox;
 
 use super::{Job, Progress, Reply, process};
 use crate::models::Telemetry;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
+pub(super) use compact::compact;
 pub(crate) use levels::levels;
 pub(crate) use profile::{
     Executable, Launch, MISSING, UNTRUSTED, check, endpoint, forwarder, locate, models, pin,
     settle, valid_model,
 };
-pub(crate) use sandbox::{fits, offline};
+pub(crate) use sandbox::offline;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -29,7 +31,8 @@ use std::{
 };
 use uuid::Uuid;
 
-fn resume(directory: &Path, scope: &Value) -> Result<String> {
+/// What was saved with a chat's session: its scope and OpenCode's own ID.
+fn binding(directory: &Path) -> Result<Value> {
     let binding = directory.join("binding.json");
     ensure!(
         profile::private(directory)
@@ -39,7 +42,11 @@ fn resume(directory: &Path, scope: &Value) -> Result<String> {
                 .is_ok_and(|m| m.is_file() && m.nlink() == 1 && m.len() <= 65536),
         "This chat's OpenCode session is gone. Start a new chat or switch models."
     );
-    let record: Value = serde_json::from_slice(&fs::read(binding)?)?;
+    Ok(serde_json::from_slice(&fs::read(binding)?)?)
+}
+
+fn resume(directory: &Path, scope: &Value) -> Result<String> {
+    let record = binding(directory)?;
     ensure!(
         record["scope"] == *scope,
         "This chat's OpenCode setup changed. Start a new chat or switch models."
@@ -48,6 +55,20 @@ fn resume(directory: &Path, scope: &Value) -> Result<String> {
         .as_str()
         .context("Missing OpenCode session ID")?
         .to_owned())
+}
+
+/// Unix milliseconds, as OpenCode stamps its messages.
+fn now() -> Result<i64> {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    Ok(since.as_millis().try_into()?)
+}
+
+/// What OpenCode saved of one session, its token counts included.
+async fn export(mut command: tokio::process::Command, session: &str) -> Option<Value> {
+    command.args(["session", "export", session, "--standalone"]);
+    let limit = std::time::Duration::from_secs(20);
+    let text = tokio::time::timeout(limit, process::output(&mut command, 64 << 20)).await;
+    serde_json::from_str(&text.ok()?.ok()?).ok()
 }
 
 /// A new session's private data. Removed when its turn fails or is cancelled,
@@ -77,12 +98,10 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         .model
         .as_deref()
         .context("Choose an OpenCode provider/model")?;
-    // A review reads the project's code in the host's copy of it.
-    let review = job.kind == "review";
-    let copy = cwd.join("candidate");
-    let account = launch
-        .checked(Some(model), cwd, if review { &copy } else { cwd })
-        .await?;
+    if job.shell() {
+        super::confine::check().await?;
+    }
+    let account = launch.checked(Some(model), cwd).await?;
     // Operator messages name the real provider, never the sandbox address.
     let host = acp::host(&account.upstream);
     let handle = job.session.unwrap_or_else(Uuid::new_v4);
@@ -93,9 +112,10 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     let ask = job.kind == "ask";
     let scope = json!({
         "model":model, "endpoint":account.upstream, "checkout":cwd,
-        "conversation":job.worktree, "readOnly":ask
+        "conversation":job.worktree, "readOnly":ask, "host":job.shell()
     });
-    let (data, saved) = if job.isolated() {
+    let kept = !job.isolated();
+    let (data, saved) = if !kept {
         // Read-only roles start fresh and nothing of their session is kept.
         ensure!(job.session.is_none(), "Read-only roles need fresh sessions");
         let data = scratch.path().join("data");
@@ -119,14 +139,30 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     // The lead tools for this run only; the lease dies with `daemon`.
     let mut daemon = lead::Daemon::new(job);
     daemon.open(&launch.login, super::ceiling(job.timeout))?;
-    // `_egress` (Full access only) keeps the run's web lease until it ends.
-    let (mut command, _egress) =
-        launch.command(cwd, scratch.path(), &data, job, &account, &daemon)?;
+    let room = sandbox::Room {
+        cwd,
+        scratch: scratch.path(),
+        chat: kept.then_some(durable.as_path()),
+        data: &data,
+    };
+    let mut command = launch.command(&room, job, &account, &daemon)?;
+    let mailbox = job
+        .background
+        .as_ref()
+        .map(|agent| agent.install(&mut command, &room.temp(), &room.runtime()))
+        .transpose()?;
+    let serve = async {
+        match (&job.background, mailbox) {
+            (Some(agent), Some(dir)) => agent.serve(dir).await,
+            _ => std::future::pending().await,
+        }
+    };
+    command.args(["acp", "--log-level", "error"]);
     let mut cli = process::Interactive::spawn(&mut command)
         .context("OpenCode did not start. Check Bubblewrap and OpenCode on the server.")?;
     let sid = acp::connect(
         &mut cli,
-        saved.as_deref(),
+        (cwd, saved.as_deref()),
         (model, job.effort.as_deref()),
         progress,
         crate::questions::enabled(job),
@@ -144,32 +180,52 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             serde_json::to_vec(&json!({"scope":scope,"session":sid}))?,
         )?;
     }
-    let mut receipt = review.then(|| acp::Receipt::new(cwd));
-    let reply = acp::prompt(
-        &mut cli,
-        (&sid, handle),
-        (model, &host),
-        job,
-        progress,
-        &mut daemon,
-        receipt.as_mut(),
-    )
-    .await;
+    let mut receipt = (job.kind == "review").then(|| acp::Receipt::new(cwd));
+    let mut children = acp::Children::default();
+    let started = now()?;
+    let reply = tokio::select! {
+        reply = acp::prompt(
+            &mut cli,
+            (&sid, handle),
+            (model, &host),
+            job,
+            progress,
+            &mut daemon,
+            (receipt.as_mut(), &mut children),
+        ) => reply,
+        () = serve => bail!("Job service stopped"),
+    };
     if let (Some(fresh), Err(error)) = (&mut fresh, &reply) {
         fresh.keep = awake.slept() || error.is::<super::limits::Limited>();
     }
-    let (answer, usage) = reply?;
+    let (answer, mut usage, compacted) = reply?;
     if let Some(inbox) = &job.inbox {
         inbox.close().await?;
     }
     cli.finish().await?;
+    if children.any() {
+        // The prompt's own count leaves its sub-agents out.
+        let mut all = Value::Null;
+        for id in children.ids().chain([sid.as_str()]) {
+            let command = launch.command(&room, job, &account, &daemon)?;
+            let Some(export) = export(command, id).await else {
+                progress.note("OpenCode did not report all tokens its sub-agents used");
+                if id == sid {
+                    acp::spend(&mut all, &usage);
+                }
+                continue;
+            };
+            acp::exported(&mut all, &export, started);
+        }
+        usage = all;
+    }
     if let Some(fresh) = &mut fresh {
         fresh.keep = true;
     }
     Ok(Reply {
         answer,
         review_read: receipt.is_some_and(|r| r.read),
-        compacted: false,
+        compacted,
         session: handle,
         telemetry: Telemetry::opencode(model, &usage),
     })

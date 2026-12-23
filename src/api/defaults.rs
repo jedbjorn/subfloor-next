@@ -207,7 +207,7 @@ pub(crate) async fn save(
         if policy.helpers != old.helpers && !policy.helpers.is_empty() {
             let count = sqlx::query_scalar::<_, i64>(
                 "SELECT count(*) FROM model_presets WHERE project_id=$1 AND login=$2
-                   AND role='DEV' AND provider IN ('codex','claude') AND workload=ANY($3)",
+                   AND role='DEV' AND workload=ANY($3)",
             )
             .bind(project)
             .bind(&login)
@@ -215,9 +215,7 @@ pub(crate) async fn save(
             .fetch_one(&mut *tx)
             .await?;
             if count != policy.helpers.len() as i64 {
-                return Err(bad(
-                    "Choose distinct saved Codex or Claude Code DEV helper presets.",
-                ));
+                return Err(bad("Choose distinct saved DEV helper presets."));
             }
         }
     }

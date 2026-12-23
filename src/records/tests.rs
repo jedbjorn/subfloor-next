@@ -150,7 +150,6 @@ fn database_scoping() {
         flags_features_and_documents_round_trip(case().await).await;
         delivered_cards_say_so(case().await).await;
         bounded_and_paged(case().await).await;
-        reviewed_work_only_reads(case().await).await;
     });
 }
 
@@ -663,27 +662,4 @@ async fn bounded_and_paged(c: Case) {
             .await;
         assert!(r.ok, "{r:?}");
     }
-}
-
-/// A delivery's DEV turn is offered the writing tool, like every turn of
-/// its chat, and the host refuses each change.
-async fn reviewed_work_only_reads(c: Case) {
-    let g = c.grant(ADMIN, c.project, "DEV").await.reading();
-    let r = write(
-        &g,
-        json!({"action": "open_flag", "title": "Blocked", "body": "why"}),
-    )
-    .await;
-    assert!(
-        !r.ok && r.text.contains("Record changes are off in reviewed work"),
-        "{r:?}"
-    );
-    let p = c.project;
-    let changed = format!(
-        "SELECT (SELECT count(*) FROM flags WHERE project_id='{p}')
-              + (SELECT count(*) FROM run_record_writes WHERE project_id='{p}')"
-    );
-    assert_eq!(c.scalar::<i64>(&changed).await, 0);
-    let r = read(&g, json!({"kind": "flag"})).await;
-    assert!(r.ok, "{r:?}");
 }

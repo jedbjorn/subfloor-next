@@ -54,7 +54,12 @@ async fn the_server_carries_exactly_the_jobs_tools() {
         settings,
         json!({"disableAllHooks":true,"autoMemoryEnabled":false,"permissions":{"allow":full.names()}})
     );
-    let review = Daemon::new(&job("review", "claude", true));
+    let web: Value = serde_json::from_str(&full.settings(&["WebSearch", "Agent"])).unwrap();
+    assert_eq!(
+        web["permissions"]["deny"],
+        json!(["Agent(isolation:remote)", "Agent(isolation:worktree)"])
+    );
+    let review = Daemon::new(&job("review", "claude", false));
     assert_eq!(review.names(), ["mcp__subfloor__subfloor_docs"]);
     // No tools: no server, no allow rules, the old posture.
     let none = Daemon::new(&job("snapshot", "claude", true));
@@ -246,8 +251,8 @@ async fn a_research_call_stays_open_beside_the_stream() {
             .await
             .unwrap()
     );
-    assert!(daemon.busy() && daemon.open_id() == Some(&json!("c1")));
-    // A second call while it is open is refused at once.
+    assert!(daemon.busy() && daemon.opened(&json!("c1")));
+    // A second call goes on beside it.
     let second = call("c2", 8, "subfloor_docs", json!({"query":"jobs"}), "toolu_d");
     assert!(
         daemon
@@ -256,7 +261,7 @@ async fn a_research_call_stays_open_beside_the_stream() {
             .unwrap()
     );
     let (error, text) = result(&cli.recv().await.unwrap());
-    assert!(error && text == crate::runner::lead_tools::REFUSED);
+    assert!(!error && text.contains("/help/"), "{text}");
     let frame = daemon.finished().await;
     assert!(!daemon.busy());
     assert_eq!(frame["response"]["request_id"], "c1");
@@ -289,7 +294,7 @@ async fn a_research_call_stays_open_beside_the_stream() {
             .unwrap()
     );
     daemon.abandon();
-    assert!(!daemon.busy() && daemon.open_id().is_none());
+    assert!(!daemon.busy());
 }
 
 #[tokio::test]

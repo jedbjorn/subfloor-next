@@ -1113,41 +1113,21 @@ pub(crate) async fn enqueue(
         }
         crate::github::merge::launch_grant(tx, id, rid, login).await?;
     }
-    let (lead, fallback) =
-        crate::models::assign(app, tx, id, login, &role, rid, t.selection.as_ref()).await?;
+    crate::models::assign(app, tx, id, login, &role, rid, t.selection.as_ref()).await?;
     if let Some(choices) = &t.mixed_helpers {
         if t.request_id.is_none_or(|key| key.is_nil())
-            || t.kind != "build"
-            || role != "DEV"
+            || !matches!(t.kind.as_str(), "ask" | "build")
             || t.maintenance_base.is_some()
-            || t.wake_on_jobs
-            || lead.provider != "codex"
-            || fallback.is_some_and(|standard| !standard)
-            || (!cli && !t.selection.as_ref().is_some_and(|s| s.has_preview()))
         {
-            return Err(bad(
-                "Mixed helpers require a DEV Build with a confirmed Codex lead, no lead fallback and no job follow-up.",
-            ));
+            return Err(bad("Choose helpers for a Build or an Ask."));
         }
-        // Helpers belong to this Codex lead, so the default models behind it
-        // do not take over.
-        sqlx::query("UPDATE runs SET lead_policy=NULL WHERE id=$1")
-            .bind(rid)
-            .execute(&mut **tx)
-            .await?;
         crate::helpers::authorize(app, tx, id, login, rid, choices).await?;
     }
     if t.wake_on_jobs {
-        if t.kind == "ask" {
-            return Err(bad("Use Build or Sprint to request a job follow-up."));
-        }
-        sqlx::query(
-            "UPDATE runs SET wake_on_jobs=true WHERE id=$1 AND provider='codex' RETURNING id",
-        )
-        .bind(rid)
-        .fetch_optional(&mut **tx)
-        .await?
-        .ok_or_else(|| bad("Job follow-ups require the Codex command tools."))?;
+        sqlx::query("UPDATE runs SET wake_on_jobs=true WHERE id=$1")
+            .bind(rid)
+            .execute(&mut **tx)
+            .await?;
     }
     Ok(Json(json!({"id":rid,"conversation_id":cid})))
 }

@@ -490,7 +490,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         && cut.is_none()
     {
         let home = profile.as_deref();
-        let Some(lead) = models::reserve::route(app, id, LOCAL, home, policy, false).await? else {
+        let Some(lead) = models::reserve::route(app, id, LOCAL, home, policy).await? else {
             return Ok(());
         };
         a.lead = lead.into();
@@ -575,7 +575,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             depth = jobs::DEPTH,
             guide = jobs::communication(),
             advice = jobs::SETUP_ADVICE,
-            research = research::tool::guidance("OPS", "ops", &a.lead.provider),
+            research = research::GUIDANCE,
             question = checkin::GUIDANCE,
             inventory = context.prompt(),
             note = if step == 1 { note.as_str() } else { "" },
@@ -594,9 +594,13 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         // Keep DevOps isolated from projects, native sessions, delegation and
         // steering. Codex, Claude Code and OpenCode can request a public guide
         // or research from the host.
-        let lead_research = research::tool::eligible("OPS", "ops", &a.lead.provider).then(|| {
-            research::tool::Grant::new(app, LOCAL, id, a.conversation_id, None, &a.lead.provider)
-        });
+        let lead_research = Some(research::tool::Grant::new(
+            app,
+            LOCAL,
+            id,
+            a.conversation_id,
+            None,
+        ));
         let opencode = if a.lead.provider == "opencode" {
             let model = a.lead.model.as_deref();
             let total = crate::runner::ceiling(limit);

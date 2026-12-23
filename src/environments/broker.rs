@@ -2,12 +2,11 @@
 //! (`runner::confine`): it names a machine and a command, and the host
 //! checks both, connects and returns the output. `run_on_machine` runs a
 //! command, `machine_output` follows, reads or stops one, and `test_box`
-//! takes and gives back a test box where the turn has no `sc box`.
+//! takes and gives back a test box.
 //! `windows_desktop` sees and drives a Windows machine's desktop (`desktop`).
 //!
-//! Who: DEV and ADM editing work, the same rule as for test boxes. An Ask
-//! holds the project's files read-only, which a command elsewhere could get
-//! around, and a review changes nothing. Where: machines attached to the
+//! Who: every project role in its chats, an Ask too, and DEV in a sprint. A
+//! planning, review or conclusion step gets none. Where: machines attached to the
 //! run's own project. A test box needs this run's lease. Of the others, a
 //! member's work reaches the project's current one, as its checks do, and
 //! an admin's every attached one. This server and production are never
@@ -250,15 +249,11 @@ pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// The grant and whether this turn also gets `test_box`: editing work of a
-/// lead with a tool transport. Codex builds take a box with `sc box`.
-pub(crate) fn offered(job: &Job) -> Option<(&Grant, bool)> {
-    let grant = job.machines.as_ref().filter(|_| {
-        matches!(job.provider.as_str(), "codex" | "claude" | "opencode")
-            && matches!(job.kind.as_str(), "build" | "sprint")
-            && !job.bot_pr
-    })?;
-    Some((grant, grant.boxes && job.background.is_none()))
+/// The grant, where this turn has the tools.
+pub(crate) fn offered(job: &Job) -> Option<&Grant> {
+    job.machines
+        .as_ref()
+        .filter(|_| matches!(job.kind.as_str(), "ask" | "build" | "sprint") && !job.bot_pr)
 }
 
 pub(crate) struct Spec {
@@ -353,7 +348,6 @@ struct State {
 /// The machine tools of one lead turn. Its commands end when it is dropped.
 pub(crate) struct Turn {
     grant: Grant,
-    boxes: bool,
     state: Arc<Mutex<State>>,
     /// Dropped with the turn: every task it started watches this.
     alive: watch::Sender<()>,
@@ -419,21 +413,20 @@ fn named(tool: &str) -> bool {
 }
 
 impl Turn {
-    pub(crate) fn new(grant: &Grant, boxes: bool) -> Self {
+    pub(crate) fn new(grant: &Grant) -> Self {
         Self {
             grant: grant.clone(),
-            boxes,
             state: Arc::default(),
             alive: watch::channel(()).0,
         }
     }
 
     pub(crate) fn specs(&self) -> Vec<Spec> {
-        specs(self.boxes, self.grant.windows)
+        specs(self.grant.boxes, self.grant.windows)
     }
 
     pub(crate) fn handles(&self, tool: &str) -> bool {
-        named(tool) && (self.boxes || tool != BOX) && (self.grant.windows || tool != DESKTOP)
+        named(tool) && (self.grant.boxes || tool != BOX) && (self.grant.windows || tool != DESKTOP)
     }
 
     /// The line the chat shows for a call. Only a name the project has.

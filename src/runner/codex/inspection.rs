@@ -103,6 +103,18 @@ pub(super) async fn without_skills(
     Ok(())
 }
 
+/// Give this thread a permission profile of its own; its name comes back.
+pub(super) fn permit(params: &mut Value, filesystem: Value, network: bool) -> String {
+    // A unique name prevents a profile on disk from extending this policy
+    // through table merging. Verify the negotiated result before turn/start.
+    let profile = format!("subfloor_{}", Uuid::new_v4().simple());
+    params["config"]["permissions"] = json!({&profile:{
+        "filesystem":filesystem, "network":{"enabled":network}
+    }});
+    params["permissions"] = json!(profile);
+    profile
+}
+
 pub(super) async fn configure(
     server: &mut Interactive,
     cwd: &Path,
@@ -111,9 +123,6 @@ pub(super) async fn configure(
     tools: &mut Vec<Value>,
 ) -> Result<String> {
     without_skills(server, cwd, params).await?;
-    // A unique name prevents a profile on disk from extending this policy
-    // through table merging. Verify the negotiated result before turn/start.
-    let profile = format!("subfloor_{}", Uuid::new_v4().simple());
     let mut filesystem = json!({":root":"none"});
     let repair = kind == "build";
     if repair {
@@ -122,10 +131,7 @@ pub(super) async fn configure(
     } else {
         params["environments"] = json!([]);
     }
-    params["config"]["permissions"] = json!({&profile:{
-        "filesystem":filesystem, "network":{"enabled":false}
-    }});
-    params["permissions"] = json!(profile);
+    let profile = permit(params, filesystem, false);
     params["selectedCapabilityRoots"] = json!([]);
     if kind != "review" && !repair {
         return Ok(profile);

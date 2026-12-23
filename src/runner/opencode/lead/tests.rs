@@ -94,7 +94,7 @@ async fn the_config_carries_exactly_the_jobs_tools() {
     full.configure(&mut cfg);
     assert_eq!(
         cfg["mcp"],
-        json!({"servers":{"subfloor":{"type":"remote","url":"http://127.0.0.1:4319/subfloor/mcp",
+        json!({"servers":{"subfloor":{"type":"remote","url":"{env:SF_PROXY_URL}/subfloor/mcp",
             "headers":{"Authorization":"Bearer {env:SF_TOOLS_TOKEN}"},"codemode":false,
             "timeout":{"execution":300_000}}}})
     );
@@ -149,8 +149,8 @@ async fn the_config_carries_exactly_the_jobs_tools() {
         tamper(&mut bad);
         assert!(!full.confirm(&bad, &ordinary));
     }
-    // REV: the manual only.
-    let review = Daemon::new(&job("review", "opencode", true));
+    // No grant: the manual only.
+    let review = Daemon::new(&job("review", "opencode", false));
     assert_eq!(review.names, ["subfloor_subfloor_docs"]);
     let mut cfg = base(false, false);
     review.configure(&mut cfg);
@@ -165,7 +165,7 @@ async fn the_config_carries_exactly_the_jobs_tools() {
 
 #[tokio::test]
 async fn runs_without_tools_keep_their_config_byte_for_byte() {
-    for kind in ["snapshot", "consultation"] {
+    for kind in ["snapshot"] {
         let none = Daemon::new(&job(kind, "opencode", true));
         assert!(!none.offered() && none.names.is_empty());
         for (ask, interactive) in [(true, true), (false, false), (true, false)] {
@@ -323,17 +323,14 @@ async fn a_research_call_stays_open_beside_the_stream() {
     let held = send(call(7, "research_result", json!({})));
     queued().await;
     daemon.serve(&progress).await.unwrap();
-    assert!(daemon.open.as_ref().is_some_and(|o| o.rpc == json!(7)));
-    // A second call while it is open is refused at once.
+    assert!(daemon.open.any(|(rpc, _)| *rpc == json!(7)));
+    // A second call goes on beside it.
     let second = send(call(8, "subfloor_docs", json!({"query":"jobs"})));
     queued().await;
     daemon.serve(&progress).await.unwrap();
-    assert_eq!(
-        text(&second.await.unwrap()),
-        (true, lead_tools::REFUSED.to_owned())
-    );
+    assert!(!text(&second.await.unwrap()).0);
     daemon.serve(&progress).await.unwrap();
-    assert!(daemon.open.is_none());
+    assert!(daemon.open.is_empty());
     let answer = held.await.unwrap();
     assert_eq!(answer["id"], 7);
     assert_eq!(
@@ -352,7 +349,7 @@ async fn a_research_call_stays_open_beside_the_stream() {
         "params":{"requestId":9,"reason":"SdkError: Request timed out"}});
     assert_eq!(server.answer(cancel).await, None);
     daemon.serve(&progress).await.unwrap();
-    assert!(daemon.open.is_none());
+    assert!(daemon.open.is_empty());
     assert_eq!(
         text(&held.await.unwrap()),
         (true, lead_tools::REFUSED.to_owned())
@@ -362,12 +359,12 @@ async fn a_research_call_stays_open_beside_the_stream() {
     queued().await;
     daemon.serve(&progress).await.unwrap();
     daemon.abandon();
-    assert!(daemon.open.is_none() && text(&held.await.unwrap()).0);
+    assert!(daemon.open.is_empty() && text(&held.await.unwrap()).0);
 }
 
 #[tokio::test]
 async fn only_offered_subfloor_tools_may_appear_in_the_stream() {
-    let review = Daemon::new(&job("review", "opencode", true));
+    let review = Daemon::new(&job("review", "opencode", false));
     let tool_call = |name: &str| {
         json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1",
             "update":{"sessionUpdate":"tool_call","toolCallId":"call_0","name":name,"status":"pending"}}})

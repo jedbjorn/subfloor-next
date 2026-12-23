@@ -351,8 +351,6 @@ struct Turn {
     #[sqlx(flatten)]
     lead: Lead,
     policy: Option<Json<Policy>>,
-    /// Tools only the lead's own harness has.
-    fixed: bool,
     until: Option<Json<BTreeMap<String, i64>>>,
     tries: i32,
     progressed: bool,
@@ -360,7 +358,6 @@ struct Turn {
 
 /// A running single turn, for a change of its lead.
 const TURN: &str = "SELECT c.owner_login AS login,r.provider,r.model,r.effort,r.lead_policy AS policy,
-            (r.wake_on_jobs OR r.job_parent IS NOT NULL OR r.mixed_helpers IS NOT NULL) AS fixed,
             r.limited->'until' AS until,r.limit_tries AS tries,now()-r.started_at>interval '10 minutes' AS progressed
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND r.status='running' AND r.delivery IS NULL AND NOT r.cancel_requested";
@@ -383,7 +380,7 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
     until.retain(|_, at| *at > now());
     until.insert(limit.provider.clone(), known.unwrap_or(again));
     let mut leads = vec![turn.lead.clone()];
-    if let Some(Json(policy)) = turn.policy.filter(|_| !turn.fixed) {
+    if let Some(Json(policy)) = turn.policy {
         leads.push(policy.primary);
         leads.extend(policy.fallback.leads().cloned());
     }
@@ -456,7 +453,7 @@ pub(crate) async fn next_default(app: &App, id: Uuid) -> Result<bool> {
     else {
         return Ok(false);
     };
-    let Some(Json(policy)) = turn.policy.filter(|p| !turn.fixed && p.fallback.standard) else {
+    let Some(Json(policy)) = turn.policy.filter(|p| p.fallback.standard) else {
         return Ok(false);
     };
     let profile = connections::profile(app, &turn.login).await?;
@@ -500,13 +497,11 @@ pub(crate) async fn answer(
 ) -> crate::Api<Option<Value>> {
     #[derive(sqlx::FromRow)]
     struct Paused {
-        fixed: bool,
         waiting: bool,
         #[sqlx(flatten)]
         lead: Lead,
     }
     const PAUSED: &str = "SELECT r.provider,r.model,r.effort,
-            (r.wake_on_jobs OR r.job_parent IS NOT NULL OR r.mixed_helpers IS NOT NULL) AS fixed,
             (r.resume_at IS NOT NULL AND r.status='blocked') AS waiting
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND c.owner_login=$2 AND r.delivery IS NULL AND r.limited IS NOT NULL
@@ -524,11 +519,6 @@ pub(crate) async fn answer(
         return Err(over());
     }
     let done = if let Some(lead) = lead {
-        if turn.fixed && lead.provider != turn.lead.provider {
-            return Err(crate::bad(
-                "This turn uses tools only Codex has. Pick a Codex model.",
-            ));
-        }
         crate::delivery::limits::listed(app, login, id, lead).await?;
         let moved = lead.provider != turn.lead.provider || lead.model != turn.lead.model;
         sqlx::query(

@@ -35,7 +35,6 @@ pub(crate) fn job(kind: &str, provider: &str, research: bool) -> Job {
             Uuid::from_u128(1),
             Uuid::from_u128(2),
             Some(Uuid::from_u128(3)),
-            provider,
         )
     });
     Job {
@@ -80,7 +79,7 @@ fn ready(answer: Answer) -> Reply {
 #[tokio::test]
 async fn each_job_gets_exactly_its_tools_on_every_harness() {
     for provider in ["codex", "claude", "opencode"] {
-        for kind in ["ask", "build", "sprint", "ops"] {
+        for kind in ["ask", "build", "sprint", "review", "ops"] {
             let tools = LeadTools::new(&job(kind, provider, true));
             assert_eq!(
                 tools.names(),
@@ -89,26 +88,16 @@ async fn each_job_gets_exactly_its_tools_on_every_harness() {
             );
             assert!(tools.any() && tools.handles("research") && tools.handles("subfloor_docs"));
         }
-        // REV: the manual only, even with a stray grant.
-        let review = LeadTools::new(&job("review", provider, true));
-        assert_eq!(review.names(), ["subfloor_docs"]);
-        assert!(!review.handles("research") && !review.handles("research_result"));
         // No grant: the manual only.
-        assert_eq!(
-            LeadTools::new(&job("ask", provider, false)).names(),
-            ["subfloor_docs"]
-        );
-        for kind in ["snapshot", "consultation", "research"] {
+        let none = LeadTools::new(&job("review", provider, false));
+        assert_eq!(none.names(), ["subfloor_docs"]);
+        assert!(!none.handles("research") && !none.handles("research_result"));
+        for kind in ["snapshot", "research"] {
             let none = LeadTools::new(&job(kind, provider, true));
             assert!(!none.any() && none.specs().is_empty(), "{kind}");
             assert!(!none.handles("subfloor_docs"));
         }
     }
-    // A harness without a transport: no research, whatever the grant.
-    assert_eq!(
-        LeadTools::new(&job("ask", "helper", true)).names(),
-        ["subfloor_docs"]
-    );
     let specs = LeadTools::new(&job("ask", "claude", true)).specs();
     assert_eq!(
         specs[0].description,
@@ -127,12 +116,12 @@ fn guide_lookups_are_limited_and_never_replayed() {
     let progress = Progress::quiet();
     let mut tools = LeadTools::new(&job("ask", "claude", false));
     let query = serde_json::json!({"query":"first run"});
-    let mut call = |args: &Value, fresh, busy| {
+    let mut call = |args: &Value, fresh| {
         tools
-            .call("subfloor_docs", "c", args.clone(), fresh, busy, &progress)
+            .call("subfloor_docs", "c", args.clone(), fresh, &progress)
             .map(ready)
     };
-    let first = call(&query, true, false).unwrap();
+    let first = call(&query, true).unwrap();
     assert!(
         first.ok
             && first
@@ -141,45 +130,39 @@ fn guide_lookups_are_limited_and_never_replayed() {
         "{first:?}"
     );
     assert!(first.text.len() <= 4096);
-    assert_eq!(call(&query, false, false).unwrap().text, REFUSED);
-    assert_eq!(call(&query, true, true).unwrap().text, REFUSED);
-    let bad = call(&serde_json::json!({"query":"x","path":"/etc"}), true, false).unwrap();
+    assert_eq!(call(&query, false).unwrap().text, REFUSED);
+    let bad = call(&serde_json::json!({"query":"x","path":"/etc"}), true).unwrap();
     assert_eq!(
         (bad.ok, bad.text.as_str()),
         (false, documentation::ARGUMENTS)
     );
     // Refused calls count: the sixth is still answered, the seventh is not.
-    assert!(call(&query, true, false).unwrap().ok);
-    assert!(call(&query, true, false).unwrap().ok);
-    let over = call(&query, true, false).unwrap();
+    for _ in 4..=6 {
+        assert!(call(&query, true).unwrap().ok);
+    }
+    let over = call(&query, true).unwrap();
     assert_eq!(
         (over.ok, over.text.as_str()),
         (false, documentation::LIMITED)
     );
     for _ in 8..=MAX_REQUESTS {
-        assert!(!call(&query, true, false).unwrap().ok);
+        assert!(!call(&query, true).unwrap().ok);
     }
-    assert!(call(&query, true, false).is_err());
+    assert!(call(&query, true).is_err());
 }
 
 #[tokio::test]
-async fn research_calls_replay_refuse_while_busy_and_run_alone() {
+async fn research_calls_replay_and_run_beside_the_turn() {
     let progress = Progress::quiet();
     let mut tools = LeadTools::new(&job("build", "claude", true));
     let args = serde_json::json!({"question":"Q"});
     // A replayed id with no first answer yet is refused, never started.
     let replay = ready(
         tools
-            .call("research", "r1", args.clone(), false, false, &progress)
+            .call("research", "r1", args.clone(), false, &progress)
             .unwrap(),
     );
     assert_eq!(replay.text, "Duplicate research request refused.");
-    let busy = ready(
-        tools
-            .call("research", "r2", args.clone(), true, true, &progress)
-            .unwrap(),
-    );
-    assert_eq!(busy.text, REFUSED);
     // A fresh call is pending; bad fields fail before any run starts.
     let Answer::Pending(pending) = tools
         .call(
@@ -187,7 +170,6 @@ async fn research_calls_replay_refuse_while_busy_and_run_alone() {
             "r3",
             serde_json::json!({}),
             true,
-            false,
             &progress,
         )
         .unwrap()
@@ -202,16 +184,43 @@ async fn research_calls_replay_refuse_while_busy_and_run_alone() {
     // Its replay is the first answer.
     let again = ready(
         tools
-            .call("research_result", "r3", args, false, false, &progress)
+            .call("research_result", "r3", args, false, &progress)
             .unwrap(),
     );
     assert_eq!(again, reply);
     // A tool this turn was not offered is refused.
-    let mut docs_only = LeadTools::new(&job("review", "claude", true));
+    let mut docs_only = LeadTools::new(&job("review", "claude", false));
     let refused = ready(
         docs_only
-            .call("research", "r4", Value::Null, true, false, &progress)
+            .call("research", "r4", Value::Null, true, &progress)
             .unwrap(),
     );
     assert_eq!(refused.text, REFUSED);
+}
+
+#[tokio::test]
+async fn open_calls_finish_in_any_order() {
+    let answer = |text: &'static str, after: u64| -> Pending {
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(after)).await;
+            Reply {
+                ok: true,
+                text: text.to_owned(),
+                images: Vec::new(),
+            }
+        })
+    };
+    let mut open = Open::default();
+    open.push(1, answer("slow", 60));
+    open.push(2, answer("fast", 1));
+    open.push(3, answer("dropped", 1));
+    open.retain(|id| *id != 3);
+    assert!(open.any(|id| *id == 1) && !open.any(|id| *id == 3));
+    // A call that ends while the host does something else is kept.
+    open.alongside(tokio::time::sleep(Duration::from_millis(20)))
+        .await;
+    let (id, reply) = open.next().await;
+    assert_eq!((id, reply.text.as_str()), (2, "fast"));
+    assert_eq!(open.next().await.0, 1);
+    assert!(open.is_empty());
 }

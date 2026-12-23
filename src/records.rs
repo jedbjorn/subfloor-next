@@ -44,10 +44,9 @@ const SHORTENED: &str = "\n[Shortened to 16 KiB. Narrow the request or pass the 
 pub(crate) const GUIDANCE: &str = concat!(
     "Project records: look up what you need with project_records instead of asking the person to paste it. Keep the project's records current with update_project_record: a blocker is a flag, finished work moves its card. ",
     crate::decisions::decision_guidance!(),
-    " In an Ask, change existing records only as the person asked; raise flags and submit decisions as you find them. In reviewed work, only look records up: the host records its findings.\n",
+    " In an Ask, change existing records only as the person asked; raise flags and submit decisions as you find them. In reviewed work the host records review findings and moves the card at the end.\n",
     crate::markdown_guidance!()
 );
-const DELIVERY_REFUSED: &str = "Record changes are off in reviewed work. The host records its findings. Report what should change instead.";
 /// Guidance for the independent delivery roles, which only read.
 pub(crate) const READ_GUIDANCE: &str = concat!(
     "Look up project records with project_records instead of guessing.\n",
@@ -70,8 +69,6 @@ pub(crate) struct Grant {
     role: String,
     /// The feature the chat is working on, if any.
     feature: Option<Uuid>,
-    /// A delivery's phases only read: the host records their findings.
-    read_only: bool,
 }
 
 impl Grant {
@@ -99,15 +96,6 @@ impl Grant {
             run,
             role: role.to_owned(),
             feature,
-            read_only: false,
-        }
-    }
-
-    /// The same grant for a delivery's phases, which only read.
-    pub(crate) fn reading(self) -> Self {
-        Self {
-            read_only: true,
-            ..self
         }
     }
 }
@@ -116,8 +104,7 @@ impl Grant {
 /// in every Ask, Build and Sprint turn, reading only for the independent
 /// delivery roles (REV, PLN planning and conclusion), nothing elsewhere.
 /// A chat's turns all get the same tools, so a native session that keeps
-/// its tool definitions (Codex) can resume across them; a delivery's DEV
-/// turns are offered the writing tool, and `Turn::call` refuses it.
+/// its tool definitions (Codex) can resume across them.
 pub(crate) fn offered(job: &Job) -> Option<(&Grant, bool)> {
     let grant = job.records.as_ref().filter(|_| transport(&job.provider))?;
     match job.kind.as_str() {
@@ -260,13 +247,6 @@ impl Turn {
     /// can poll it beside the harness's own events.
     pub(crate) fn call(&self, tool: &str, call: &str, args: Value) -> Pending {
         let writing = tool == WRITE;
-        if writing && self.grant.read_only {
-            return Box::pin(std::future::ready(Reply {
-                ok: false,
-                text: DELIVERY_REFUSED.to_owned(),
-                images: Vec::new(),
-            }));
-        }
         let grant = self.grant.clone();
         let state = self.state.clone();
         let call = call.to_owned();

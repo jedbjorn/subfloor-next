@@ -30,8 +30,8 @@
 //! (clone, fetch, the updater) runs outside this mask and keeps it.
 //!
 //! Both command modes keep this mask: Full access means no harness
-//! approvals or sandbox, never these paths. OpenCode and research sandboxes
-//! start from an empty root instead and never see these paths.
+//! approvals or sandbox, never these paths. Research sandboxes, and OpenCode
+//! turns without a shell, start from an empty root instead.
 //!
 //! An Ask turn (`ReadOnly`) sees the same host with every file read-only,
 //! whatever its harness or command mode: only a `/tmp` of its own, its
@@ -229,6 +229,24 @@ fn sign_ins(home: &Path, config: &Path, cache: &Path) -> Vec<PathBuf> {
     found.push(config.join("git/credentials"));
     found.push(cache.join("git/credential"));
     found
+}
+
+/// The server owner's sign-ins of Claude Code and Codex, for a harness that
+/// needs neither.
+pub(crate) fn cli_sign_ins() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return vec![];
+    };
+    let folder = |key: &str, name: &str| {
+        std::env::var_os(key).map_or_else(|| home.join(name), PathBuf::from)
+    };
+    let claude = folder("CLAUDE_CONFIG_DIR", ".claude");
+    vec![
+        home.join(".claude.json"),
+        claude.join(".claude.json"),
+        claude.join(".credentials.json"),
+        folder("CODEX_HOME", ".codex").join("auth.json"),
+    ]
 }
 
 fn existing(path: &Path) -> Option<PathBuf> {
@@ -490,8 +508,20 @@ fn arguments(cwd: &Path, masks: &Masks, ask: Option<&ReadOnly>) -> Vec<OsString>
 }
 
 /// The wrapper's arguments for this launch; the caller appends the CLI.
-pub(crate) fn wrap(cwd: &Path, profile: Option<&Path>, ask: Option<&ReadOnly>) -> Vec<OsString> {
+/// `hidden` are more files this harness must not see.
+pub(crate) fn wrap(
+    cwd: &Path,
+    profile: Option<&Path>,
+    ask: Option<&ReadOnly>,
+    hidden: Vec<PathBuf>,
+) -> Vec<OsString> {
     let mut masks = masks(profile);
+    masks.files.extend(
+        hidden
+            .iter()
+            .filter_map(|p| existing(p))
+            .filter(|p| p.is_file()),
+    );
     masks.dirs.retain(|dir| !cwd.starts_with(dir));
     masks.empty.retain(|dir| !cwd.starts_with(dir));
     arguments(cwd, &masks, ask)
@@ -504,7 +534,8 @@ pub(crate) async fn check() -> Result<()> {
     let ready = *READY
         .get_or_init(|| async {
             let mut cmd = super::process::command(Path::new(BWRAP), Path::new("/"));
-            cmd.args(wrap(Path::new("/"), None, None)).arg("/bin/true");
+            cmd.args(wrap(Path::new("/"), None, None, vec![]))
+                .arg("/bin/true");
             no_ssh(&mut cmd);
             super::process::output(&mut cmd, 1024).await.is_ok()
         })

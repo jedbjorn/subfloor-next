@@ -288,7 +288,7 @@ Host dev evidence: {evidence}
             } else {
                 ""
             },
-            communication = self.communication(&job.provider),
+            communication = self.communication(),
             bounds = bounds(job),
             base = candidate.base,
             proofs = round.proof_guide(job),

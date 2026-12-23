@@ -100,12 +100,19 @@ async fn session(
         .arg("--ro-bind")
         .arg(&file)
         .arg("/home/agent/.config/opencode/opencode.json")
-        .args(["--tmpfs", "/data", "--tmpfs", "/workspace"])
+        .args(["--tmpfs", "/workspace"])
         .args(["--chdir", "/workspace", "--remount-ro", "/", "--"])
-        .args(["/h/opencode", "acp", "--log-level", "error"]);
-    sandbox::environment(&mut cmd);
-    // No key and no network: the session never sends a prompt.
-    cmd.env("SF_PROXY_TOKEN", "none");
+        .args(["/h/opencode", "acp", "--log-level", "error"])
+        .env("HOME", "/home/agent")
+        .env("PATH", "/usr/bin:/bin")
+        .env("XDG_DATA_HOME", "/tmp/data")
+        .env("XDG_STATE_HOME", "/tmp/state")
+        .env("XDG_CACHE_HOME", "/tmp/cache")
+        .env("XDG_RUNTIME_DIR", "/run")
+        .envs(sandbox::QUIET)
+        // No key and no network: the session never sends a prompt.
+        .env("SF_PROXY_TOKEN", "none")
+        .env(super::forward::URL_ENV, "http://127.0.0.1:1");
     let mut cli = process::Interactive::spawn(&mut cmd)?;
     let (sid, mut request) = acp::open(&mut cli).await?;
     let mut levels = Levels::new();

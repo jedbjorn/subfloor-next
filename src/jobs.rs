@@ -22,7 +22,8 @@ pub(crate) const COMMUNICATION: &str = include_str!("communication.md");
 /// Appended to a delivery's repair prompt for Claude and OpenCode leads.
 /// Editing work now has a shell on every harness (commands.rs) and the
 /// fixed instructions say so, so there is nothing left to add.
-pub(crate) const FILE_TOOLS: &str = "";
+/// What every turn with a shell can do besides, on every harness.
+pub(crate) const WORK: &str = "Give parts that can run side by side to your own sub-agents and integrate their work. For a long command run sc job start --label NAME --timeout SECONDS -- COMMAND ARGS: detached, in a sandbox copy of this checkout, keeping only logs and the result. Follow it with sc job list, status ID, tail ID, wait ID --for SECONDS or kill ID. It does not count as dev verification.\n";
 /// How every role works (docs/interaction-posture.md): ordinary turns,
 /// DevOps and each delivery step read the same text. What only some roles
 /// need to hit their own target is given to those alone.
@@ -531,25 +532,9 @@ async fn context(
         // Keep the same native DEV session across reviewed and direct work.
         // Only this turn's verification inputs and spec belong in the delta.
         instructions += include_str!("delivery/developer.md");
-        if a.provider == "codex" && !plan.is_some_and(|p| p.multi()) {
-            if a.helpers.is_some() {
-                instructions += crate::helpers::GUIDANCE;
-            } else {
-                instructions += "Delegate to up to five native helpers if useful and available. Integrate their work. ";
-            }
-            instructions += "For a long check run sc job start --label NAME --timeout SECONDS -- COMMAND ARGS: detached, in a sandbox copy of this checkout, keeping only logs and the result. Follow it with sc job list, status ID, tail ID, wait ID --for SECONDS or kill ID. It does not count as dev verification.\n";
-            if matches!(a.role.as_str(), "DEV" | "ADM")
-                && crate::environments::boxes::offered(app, a.project_id).await
-            {
-                instructions += crate::environments::boxes::GUIDANCE;
-            }
-            if a.wake_on_jobs {
-                dynamic += "The operator requested a single continuation after all jobs from this turn settle. You can end this turn with work pending.\n";
-            }
-        }
         instructions += "Work in this checkout only. Do not commit; leave edits on disk. The host independently verifies the result.\n";
         if plan.is_some_and(|p| p.multi()) {
-            instructions += "This Sprint has separate DEV turns. Do only the assigned work unit, on top of the earlier ones. Do not start background jobs.\n";
+            instructions += "This Sprint has separate DEV turns. Do only the assigned work unit, on top of the earlier ones.\n";
         } else if a.kind == "sprint" {
             instructions += "Run this Sprint unattended, to the whole agreed scope.\n"
         }
@@ -576,6 +561,13 @@ async fn context(
         dynamic += snapshot;
         dynamic += "\nEnd of saved spec. Give advice only. Do not approve a candidate, edit files, commit changes or start another review.\n";
     }
+    instructions += WORK;
+    if a.helpers.is_some() {
+        instructions += crate::helpers::GUIDANCE;
+    }
+    if a.wake_on_jobs {
+        dynamic += "The operator requested a single continuation after all jobs from this turn settle. You can end this turn with work pending.\n";
+    }
     instructions += &communication();
     // The same line for Ask and Build: only a change of mode hands off.
     instructions += crate::commands::guidance(a.commands);
@@ -596,9 +588,9 @@ async fn context(
         }
     }
     let mut skill_list = String::new();
-    // Offered with the tools only, so the session fingerprint changes
-    // with them and an older native session hands off once.
-    instructions += crate::research::tool::guidance(&a.role, &a.kind, &a.provider);
+    if crate::research::tool::eligible(&a.role, &a.kind) {
+        instructions += crate::research::GUIDANCE;
+    }
     // The records tools come with one text for every kind of turn, so
     // it sits in the fingerprint and a chat keeps its session across
     // Ask, Build, sprint and reviewed work.
@@ -647,6 +639,10 @@ async fn context(
         .browser
         .as_ref()
         .map_or("", |_| crate::operator_browser::MARKER);
+    // The tool names the presets, and a resumed session keeps its tools.
+    if let Some(helpers) = &a.helpers {
+        scope += &serde_json::to_string(&helpers.0)?;
+    }
     // Keep changing environment facts out of the session fingerprint.
     // A changed membership must still end the previous native context.
     if let Some(grant) = advice_grant {
@@ -945,10 +941,6 @@ async fn execute(
     };
     let profile = crate::connections::profile(app, &a.owner_login).await?;
     let opencode = if a.provider == "opencode" {
-        ensure!(
-            !a.wake_on_jobs && a.job_parent.is_none(),
-            "Job follow-ups require the Codex command tools."
-        );
         let open = async {
             let launch = launch(app, &a).await?;
             // Check before an independent planner can spend a turn. Ordinary
@@ -1045,24 +1037,12 @@ async fn execute(
         crate::doc_context::prepare(app, id, &a.role, &a.prompt).await?
     };
     // Matches the records guidance context() and a delivery's prompts add:
-    // every project turn but a stream split and a bot PR check. A
-    // delivery's turns only read. Set before its planning runs.
+    // every project turn but a stream split and a bot PR check. Set
+    // before a delivery's planning runs.
     job.records = (split.is_none() && !bot_pr).then(|| {
-        let grant = crate::records::Grant::new(
-            app,
-            &a.owner_login,
-            a.project_id,
-            id,
-            &a.role,
-            a.feature_id,
-        );
-        if a.delivery.is_some() {
-            grant.reading()
-        } else {
-            grant
-        }
+        crate::records::Grant::new(app, &a.owner_login, a.project_id, id, &a.role, a.feature_id)
     });
-    // Other machines, for editing work only. A review or planning step of
+    // Other machines, in every role's own work. A review or planning step of
     // the same delivery carries the grant and is offered nothing.
     if split.is_none() && !bot_pr {
         job.machines = crate::environments::broker::Grant::new(
@@ -1111,7 +1091,6 @@ async fn execute(
         sessions: Vec::new(),
         records: job.records.is_some(),
         guidance: &guidance,
-        written_for: a.provider.clone(),
         at: None,
         carry: None,
         step: None,
@@ -1158,31 +1137,15 @@ async fn execute(
             delivery.as_ref().is_none_or(|d| d.readings_saved),
             "Usage readings could not be saved. Check usage before automatic routing."
         );
-        let Some(lead) = crate::models::reserve::route(
-            app,
-            id,
-            &a.owner_login,
-            profile.as_deref(),
-            policy
-                .0
-                .fitting(if tree.exists() {
-                    &tree
-                } else {
-                    a.path.as_ref()
-                })
-                .await,
-            a.wake_on_jobs || a.job_parent.is_some(),
-        )
-        .await?
+        let Some(lead) =
+            crate::models::reserve::route(app, id, &a.owner_login, profile.as_deref(), policy.0)
+                .await?
         else {
             return Ok(());
         };
         a.provider = lead.provider;
         a.model = lead.model;
         a.effort = lead.effort;
-        if let Some(sprint) = delivery.as_mut() {
-            sprint.written_for = a.provider.clone();
-        }
     }
     if a.provider == "opencode" && !resuming && job.opencode.is_none() {
         job.opencode = Some(launch(app, &a).await?);
@@ -1215,7 +1178,7 @@ async fn execute(
     };
     // This one-shot Ask has its own instructions and bounded input. Skip
     // unrelated project decisions, skills, history and live steering.
-    let project_text = guidance.text(&a.provider);
+    let project_text = guidance.text();
     let given = Given {
         path: &path,
         plan: delivery.as_ref().map(|d| &d.plan),
@@ -1264,17 +1227,15 @@ async fn execute(
     if let Some(offer) = &routes {
         job.prompt += &offer.guidance;
     }
-    if let Some(choices) = a.helpers.take() {
-        ensure!(
-            job.session.is_none(),
-            "Mixed helpers require a fresh session"
-        );
-        job.mixed = Some(crate::helpers::Grant::new(
-            a.project_id,
-            a.conversation_id,
-            choices.0,
-        ));
-    }
+    job.mixed = (a.helpers.take()).map(|choices| crate::helpers::Grant {
+        app: app.clone(),
+        login: a.owner_login.clone(),
+        run: id,
+        project: a.project_id,
+        conversation: a.conversation_id,
+        choices: choices.0,
+        phase: "lead",
+    });
     job.kind = if split.is_some() {
         "snapshot".into()
     } else {
@@ -1296,7 +1257,7 @@ async fn execute(
     // Matches the guidance context() added for this assignment.
     job.lead_research = (split.is_none()
         && !bot_pr
-        && crate::research::tool::eligible(&a.role, &a.kind, &a.provider))
+        && crate::research::tool::eligible(&a.role, &a.kind))
     .then(|| {
         crate::research::tool::Grant::new(
             app,
@@ -1304,10 +1265,9 @@ async fn execute(
             id,
             a.conversation_id,
             Some(a.project_id),
-            &a.provider,
         )
     });
-    job.background = (!ask && !bot_pr && a.provider == "codex").then(|| crate::background::Agent {
+    job.background = (split.is_none() && !bot_pr).then(|| crate::background::Agent {
         app: app.clone(),
         source: a.id,
         conversation: a.conversation_id,

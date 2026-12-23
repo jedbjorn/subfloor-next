@@ -108,7 +108,7 @@ pub(crate) fn harness(
     ask: Option<&super::confine::ReadOnly>,
 ) -> Result<Command> {
     let mut cmd = provider(Path::new(super::confine::BWRAP), cwd, config_dir, profile)?;
-    cmd.args(super::confine::wrap(cwd, profile, ask))
+    cmd.args(super::confine::wrap(cwd, profile, ask, vec![]))
         .arg(executable);
     super::confine::no_ssh(&mut cmd);
     Ok(cmd)
@@ -149,15 +149,7 @@ pub(super) fn ask_view(
     } else {
         &job.claude
     };
-    let mut view = super::confine::ReadOnly {
-        keep: super::scratch::state()
-            .into_iter()
-            .chain([cwd, job.repo.as_path(), program.as_path()])
-            .chain((!job.worktree.as_os_str().is_empty()).then_some(job.worktree.as_path()))
-            .map(Path::to_owned)
-            .collect(),
-        ..Default::default()
-    };
+    let mut view = read_only(job, cwd, &[program]);
     let folder = if config_dir == "CODEX_HOME" {
         ".codex"
     } else {
@@ -195,6 +187,24 @@ pub(super) fn ask_view(
         view.fixed.extend(supplied(cwd)?);
     }
     Ok(Some(view))
+}
+
+/// The read-only host with this job's folders and `programs` in sight.
+pub(super) fn read_only(
+    job: &super::Job,
+    cwd: &Path,
+    programs: &[&Path],
+) -> super::confine::ReadOnly {
+    super::confine::ReadOnly {
+        keep: super::scratch::state()
+            .into_iter()
+            .chain([cwd, job.repo.as_path()])
+            .chain(programs.iter().copied())
+            .chain((!job.worktree.as_os_str().is_empty()).then_some(job.worktree.as_path()))
+            .map(Path::to_owned)
+            .collect(),
+        ..Default::default()
+    }
 }
 
 /// What the host put in a review's folder to judge: all but its work copy.

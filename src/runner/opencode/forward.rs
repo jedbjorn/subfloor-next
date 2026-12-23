@@ -1,7 +1,7 @@
-//! The sandbox entrypoint for OpenCode and research runs. The harness runs
-//! without a network: this process listens on one or more loopback ports
-//! inside the sandbox's own network namespace and copies each accepted
-//! connection's bytes, unchanged and in both directions, to the unix socket
+//! The entrypoint of OpenCode and research runs. This process listens on one
+//! or more loopback ports, inside the sandbox's own network namespace where
+//! it has one, and copies each accepted connection's bytes, unchanged and in
+//! both directions, to the unix socket
 //! paired with that port (the key proxy's by default, the research egress
 //! proxy's for research runs). Then it starts the harness as its child and
 //! exits with its status.
@@ -81,10 +81,13 @@ fn serve(listener: TcpListener, socket: &'static Path) {
     }
 }
 
+/// Where the harness finds a port the system chose (`0`).
+pub(crate) const URL_ENV: &str = "SF_PROXY_URL";
+
 /// One `<port>` (relayed to `SOCKET`) or `<port>=<absolute socket path>`.
 fn pair(arg: &str) -> Option<(u16, &str)> {
     let (port, socket) = arg.split_once('=').unwrap_or((arg, SOCKET));
-    let port = port.parse::<u16>().ok().filter(|p| *p != 0)?;
+    let port = port.parse::<u16>().ok()?;
     (socket.starts_with('/') && !socket.contains('\0')).then_some((port, socket))
 }
 
@@ -104,7 +107,8 @@ fn pairs(args: &[String]) -> Option<Parsed<'_>> {
 }
 
 /// `subfloord opencode-forward <port>[=<socket>]... -- <program> [args...]`.
-/// A bare port relays to `SOCKET`. Returns the process exit code. Errors go
+/// A bare port relays to `SOCKET`. Port 0 is any free one, named to the
+/// harness in `SF_PROXY_URL`. Returns the process exit code. Errors go
 /// to stderr as fixed text.
 pub(crate) fn main(args: &[String]) -> i32 {
     let Some((list, command)) = pairs(args) else {
@@ -113,6 +117,9 @@ pub(crate) fn main(args: &[String]) -> i32 {
         );
         return 2;
     };
+    let (program, rest) = (&command[0], &command[1..]);
+    let mut harness = Command::new(program);
+    harness.args(rest);
     for (port, socket) in list {
         let listener = match TcpListener::bind(("127.0.0.1", port)) {
             Ok(l) => l,
@@ -121,16 +128,20 @@ pub(crate) fn main(args: &[String]) -> i32 {
                 return 1;
             }
         };
+        if port == 0
+            && let Ok(address) = listener.local_addr()
+        {
+            harness.env(URL_ENV, format!("http://{address}"));
+        }
         // The forwarder lives exactly as long as its child: keep the path.
         let socket: &'static Path = Box::leak(PathBuf::from(socket).into_boxed_path());
         thread::spawn(move || serve(listener, socket));
     }
-    let (program, rest) = (&command[0], &command[1..]);
     for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         // SAFETY: relay_signal only calls kill on a stored pid.
         unsafe { libc::signal(signal, relay_signal as *const () as libc::sighandler_t) };
     }
-    let mut child = match Command::new(program).args(rest).spawn() {
+    let mut child = match harness.spawn() {
         Ok(c) => c,
         Err(_) => {
             eprintln!("Subfloor forwarder: cannot start the harness.");
@@ -174,7 +185,7 @@ mod tests {
         assert_eq!(main(&["x".into(), "--".into(), "true".into()]), 2);
         assert_eq!(main(&["1".into(), "true".into()]), 2);
         assert_eq!(main(&["1".into(), "--".into()]), 2);
-        for bad in ["0", "1=relative.sock", "1=", "70000=/a"] {
+        for bad in ["1=relative.sock", "1=", "70000=/a"] {
             assert_eq!(main(&[bad.into(), "--".into(), "true".into()]), 2, "{bad}");
         }
         assert_eq!(

@@ -3,11 +3,11 @@
 //! looks up the current vault key and forwards one allowlisted request to the
 //! pinned upstream with the real key.
 //!
-//! Transport: an owner-only (0600) unix socket under SF_STATE, never a host
-//! TCP port. OpenCode runs without a network; a forwarder inside its sandbox
-//! carries bytes from `127.0.0.1:SANDBOX_PORT` to this socket unchanged, so
-//! the only Host this proxy accepts is `AUTHORITY`. The router has no app
-//! auth middleware: the lease token is the only credential it knows.
+//! Transport: an owner-only (0600) unix socket under SF_STATE. A forwarder,
+//! OpenCode's parent process, carries bytes from a loopback port to this
+//! socket unchanged, so the only Host this proxy accepts is `127.0.0.1` with
+//! a port. The router has no app auth middleware: the lease token is the
+//! only credential it knows.
 //!
 //! The daemon's own tools reach OpenCode the same way, as MCP servers on
 //! routes of this proxy, each opened by its own kind of lease for one run
@@ -57,8 +57,16 @@ use zeroize::Zeroizing;
 /// The port the in-sandbox forwarder listens on inside OpenCode's network
 /// namespace. OpenCode's baseURL is `http://127.0.0.1:4319/<provider id>`.
 pub(crate) const SANDBOX_PORT: u16 = 4319;
-/// The only Host header the proxy accepts.
+/// The address there.
 pub(crate) const AUTHORITY: &str = "127.0.0.1:4319";
+/// What a forwarder's client sends as Host.
+fn loopback(host: &HeaderValue) -> bool {
+    host.to_str()
+        .ok()
+        .and_then(|h| h.strip_prefix("127.0.0.1:"))
+        .is_some_and(|port| port.parse::<u16>().is_ok_and(|p| p != 0))
+}
+
 /// Socket file name under SF_STATE.
 const SOCKET: &str = "vault-proxy.sock";
 /// The research MCP route: the daemon's web tools for one client-mode run.
@@ -520,7 +528,7 @@ impl<K: Keys> Proxy<K> {
         let (parts, body) = req.into_parts();
         let h = &parts.headers;
         let mut hosts = h.get_all(header::HOST).iter();
-        let host = matches!((hosts.next(), hosts.next()), (Some(v), None) if v == AUTHORITY);
+        let host = matches!((hosts.next(), hosts.next()), (Some(v), None) if loopback(v));
         if !host || parts.uri.scheme().is_some() || h.contains_key(header::ORIGIN) {
             return reply(StatusCode::FORBIDDEN, REFUSED);
         }

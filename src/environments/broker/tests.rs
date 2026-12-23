@@ -96,21 +96,21 @@ fn a_turn_reaches_only_its_projects_machines() {
         )
         .await;
 
-        // Editing work of a DEV only.
-        for (role, kind) in [("DEV", "ask"), ("ADM", "ask"), ("REV", "build"), ("PLN", "sprint")] {
-            assert!(grant(&app, ADMIN, "one", role, kind).await.is_none(), "{role} {kind}");
+        // Every project role gets them in chats, in an Ask too.
+        for role in ["ADM", "PLN", "REV", "DEV"] {
+            assert!(grant(&app, ADMIN, "one", role, "ask").await.is_some(), "{role}");
         }
         let admin = grant(&app, ADMIN, "one", "DEV", "build").await.unwrap();
         let member = grant(&app, MEMBER, "one", "DEV", "sprint").await.unwrap();
         assert!(admin.boxes && admin.marker() == "\nmachines, test box, desktop");
-        let turn = Turn::new(&admin, true);
+        let turn = Turn::new(&admin);
         let list = go(&turn, RUN, json!({})).await;
         assert_eq!(
             (list.ok, list.text.as_str()),
             (true, "This project's machines: Box (linux test box), Builder (linux), Spare (windows).")
         );
         // A member's work reaches the current machine and the boxes.
-        let theirs = Turn::new(&member, true);
+        let theirs = Turn::new(&member);
         let members = "This project's machines: Box (linux test box), Builder (linux).";
         assert_eq!(go(&theirs, RUN, json!({})).await.text, members);
         // Their machines have no Windows desktop; the admin's do.
@@ -188,8 +188,11 @@ fn a_turn_reaches_only_its_projects_machines() {
             let mut job = crate::runner::test_job("build", provider, false);
             assert!(offered(&job).is_none());
             job.machines = Some(admin.clone());
-            assert!(matches!(offered(&job), Some((_, true))));
-            for kind in ["ask", "review", "ops", "snapshot", "consultation", "research"] {
+            for kind in ["ask", "build", "sprint"] {
+                job.kind = kind.into();
+                assert!(offered(&job).is_some(), "{kind}");
+            }
+            for kind in ["review", "ops", "snapshot", "research"] {
                 job.kind = kind.into();
                 assert!(offered(&job).is_none(), "{kind}");
             }
@@ -197,15 +200,5 @@ fn a_turn_reaches_only_its_projects_machines() {
             job.bot_pr = true;
             assert!(offered(&job).is_none());
         }
-        let mut job = crate::runner::test_job("build", "codex", false);
-        job.machines = Some(admin.clone());
-        // A Codex build with a mailbox takes boxes through `sc box`.
-        job.background = Some(crate::background::Agent {
-            app: app.clone(), source: admin.run, conversation: admin.conversation,
-            project: admin.project, login: admin.login.clone(),
-        });
-        assert!(matches!(offered(&job), Some((_, false))));
-        assert_eq!(Turn::new(&admin, false).specs().len(), 3);
-        assert!(!Turn::new(&admin, false).handles(BOX));
     });
 }

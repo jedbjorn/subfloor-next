@@ -161,6 +161,7 @@ mod tests {
             profile: None,
             session,
             model: None,
+            opencode: None,
             before: Some(5000),
         }
     }

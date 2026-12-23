@@ -4,9 +4,10 @@
 //! mode, where Claude Code's own reviewer stops risky commands and the host
 //! asks the person; Full access runs with no approvals. An Ask or a review
 //! has no edit tools and the project is read-only to its processes
-//! (confine.rs). The review of a Dependabot PR keeps read-only file tools and
-//! snapshots have none. No browser or
-//! delegation tools.
+//! (confine.rs). Every turn with a shell has Claude Code's own web tools and
+//! sub-agents: those run in the same process, so they have the same mask,
+//! the same tools and no more. The review of a Dependabot PR keeps read-only
+//! file tools and snapshots have none.
 
 use super::{Job, Progress, Reply, approval, process, reading::Reading, session_id};
 use crate::{commands::Mode, models::Telemetry, questions, steering};
@@ -66,6 +67,11 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         cmd.env("XDG_RUNTIME_DIR", runtime.path())
             .env("TMPDIR", scratch.path())
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+        if job.shell() {
+            // Its sub-agents answer within the turn, so the turn has one
+            // end. A long command runs with `sc job`.
+            cmd.env("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1");
+        }
         if view.is_some() {
             process::caches(&mut cmd, scratch.path());
         }
@@ -89,61 +95,44 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     // Only interactive leads get the SDK callback. Their file tools stay
     // identical, and the callback refuses every other prompt.
     let interactive = questions::enabled(job) && help.contains("--permission-prompt-tool");
-    let (tools, mode) = if job.snapshot() {
-        progress.note("Claude Code is reading the snapshot without tools");
-        ("", "dontAsk")
-    } else if job.kind == "review" && !job.shell() {
-        progress.note("Claude Code is investigating with read-only file tools");
-        ("Read,Glob,Grep", "dontAsk")
-    } else if job.investigates() {
-        progress.note("Claude Code is investigating");
-        let tools = if interactive {
-            "Read,Glob,Grep,Bash,AskUserQuestion"
-        } else {
-            "Read,Glob,Grep,Bash"
-        };
-        // dontAsk would refuse a question to the person. Full access allows
-        // the shell by rule instead, and the callback refuses the rest.
-        let mode = match job.commands {
-            Mode::Approve => "auto",
-            Mode::Full if interactive => "manual",
-            Mode::Full => "dontAsk",
-        };
-        (tools, mode)
-    } else if !job.shell() {
-        progress.note("Claude Code is working with file tools in the conversation checkout");
-        let tools = if interactive {
-            "Read,Glob,Grep,Edit,Write,AskUserQuestion"
-        } else {
-            "Read,Glob,Grep,Edit,Write"
-        };
-        (tools, "acceptEdits")
-    } else {
-        let tools = if interactive {
-            "Read,Glob,Grep,Edit,Write,Bash,AskUserQuestion"
-        } else {
-            "Read,Glob,Grep,Edit,Write,Bash"
-        };
-        // Restricted mode refuses bypassPermissions. Allow rules for the
-        // shell and edits are the same: nothing asks but a question to the
-        // person, as in an Ask, and the callback refuses the rest.
-        match job.commands {
-            Mode::Approve => {
-                progress
-                    .note("Claude Code is working with a shell; its reviewer stops risky commands");
-                (tools, "auto")
-            }
-            Mode::Full => {
-                progress.note("Claude Code is working with a shell and no command approvals");
-                (tools, if interactive { "manual" } else { "dontAsk" })
-            }
+    let mut tools = match () {
+        () if job.snapshot() => vec![],
+        () if job.investigates() || job.kind == "review" => vec!["Read", "Glob", "Grep"],
+        () => vec!["Read", "Glob", "Grep", "Edit", "Write"],
+    };
+    if job.shell() {
+        tools.extend(["Bash", "WebSearch", "WebFetch", AGENT]);
+    }
+    progress.note(match () {
+        () if job.snapshot() => "Claude Code is reading the snapshot without tools",
+        () if job.investigates() || job.kind == "review" => "Claude Code is investigating",
+        () if !job.shell() => "Claude Code is working with file tools",
+        () if job.commands == Mode::Approve => {
+            "Claude Code is working with a shell; its reviewer stops risky commands"
         }
+        () => "Claude Code is working with a shell and no command approvals",
+    });
+    // Rules allow what runs without asking in every mode. Restricted mode
+    // refuses bypassPermissions, so Full access allows the shell and edits
+    // the same way.
+    let allow: Vec<&str> = (tools.iter().copied())
+        .filter(|tool| match *tool {
+            "Bash" | "Edit" | "Write" => job.shell() && job.commands == Mode::Full,
+            "WebSearch" | "WebFetch" | AGENT => true,
+            _ => false,
+        })
+        .collect();
+    // dontAsk would refuse a question to the person. The callback refuses
+    // every other prompt of a manual turn.
+    let mode = match () {
+        () if job.shell() && job.commands == Mode::Approve => "auto",
+        () if job.shell() && interactive => "manual",
+        () if job.shell() || job.isolated() => "dontAsk",
+        () => "acceptEdits",
     };
-    let allow: &[&str] = match job.commands {
-        Mode::Full if job.investigates() => &["Bash"],
-        Mode::Full if job.shell() => &["Bash", "Edit", "Write"],
-        _ => &[],
-    };
+    if interactive {
+        tools.push("AskUserQuestion");
+    }
     // The daemon's own tools, exactly as this job is entitled to them.
     let mut daemon = lead::Daemon::new(job);
     let mut cmd = cli()?;
@@ -155,8 +144,8 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             "--strict-mcp-config",
             "--no-chrome",
         ])
-        .args(["--settings", &daemon.settings(allow)])
-        .args(["--tools", tools, "--permission-mode", mode]);
+        .args(["--settings", &daemon.settings(&allow)])
+        .args(["--tools", &tools.join(","), "--permission-mode", mode]);
     if daemon.offered() {
         ensure!(
             help.contains("--mcp-config"),
@@ -174,7 +163,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     } else {
         cmd.args(["--permission-prompts", "none"]);
     }
-    if matches!(job.kind.as_str(), "consultation" | "ops") {
+    if job.kind == "ops" {
         ensure!(
             help.contains("--no-session-persistence"),
             "Update Claude Code for ephemeral sessions"
@@ -196,6 +185,9 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     if let Some(id) = job.session {
         cmd.arg("--resume").arg(id.to_string());
     }
+    let mailbox = (job.background.as_ref())
+        .map(|agent| agent.install(&mut cmd, scratch.path(), runtime.path()))
+        .transpose()?;
     let mut session = process::Interactive::spawn(&mut cmd)?;
     if daemon.offered() {
         // The CLI connects the server before it answers initialize.
@@ -209,8 +201,22 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         })
         .await?;
     }
-    let (event, compacted, review_read, fault) =
-        stream(&mut session, job, cwd, progress, tools, mode, &mut daemon).await?;
+    let work = stream(&mut session, job, cwd, progress, &tools, mode, &mut daemon);
+    let Ended {
+        event,
+        compacted,
+        review_read,
+        fault,
+        before,
+        model,
+    } = if let (Some(agent), Some(dir)) = (&job.background, mailbox) {
+        tokio::select! {
+            ended = work => ended?,
+            _ = agent.serve(dir) => bail!("Job service stopped"),
+        }
+    } else {
+        work.await?
+    };
     if let Some(inbox) = &job.inbox {
         inbox.close().await?;
     }
@@ -258,7 +264,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         "Claude Code answer exceeds 128 KiB"
     );
     let mut telemetry = Telemetry::default();
-    telemetry.observe_claude(&event);
+    telemetry.observe_claude(&event, before.as_ref(), model.as_deref());
     Ok(Reply {
         review_read,
         answer: answer.to_owned(),
@@ -340,15 +346,31 @@ async fn user(session: &mut process::Interactive, id: Uuid, body: &str) -> Resul
         .await
 }
 
+/// Claude Code's sub-agent tool, and the name `init` lists it under.
+const AGENT: &str = "Agent";
+const AGENT_LISTED: &str = "Task";
+
+/// How a turn ended.
+struct Ended {
+    event: Value,
+    compacted: bool,
+    review_read: bool,
+    fault: Value,
+    /// What a resumed session had used before this turn, by model.
+    before: Option<Value>,
+    /// The lead's model, as Claude Code reports it.
+    model: Option<String>,
+}
+
 async fn stream(
     server: &mut process::Interactive,
     job: &Job,
     cwd: &Path,
     progress: &Progress,
-    tools: &str,
+    tools: &[&str],
     mode: &str,
     daemon: &mut lead::Daemon,
-) -> Result<(Value, bool, bool, Value)> {
+) -> Result<Ended> {
     let mut seen = job.session;
     let mut fault = Value::Null;
     let mut compacted = false;
@@ -360,7 +382,7 @@ async fn stream(
     let inbox = job.inbox.as_ref();
     let initial = Uuid::new_v4();
     let mut current = initial.to_string();
-    let interactive = tools.ends_with(",AskUserQuestion");
+    let interactive = tools.contains(&"AskUserQuestion");
     let mut requests = Requests::default();
     let mut question: Option<Waiting<'_>> = None;
     // Approve for me: commands Claude Code's reviewer stopped, put to the
@@ -369,6 +391,15 @@ async fn stream(
     let mut stopped = Stopped::default();
     let mut taps = super::taps::Taps::default();
     let mut held: Option<Held<'_>> = None;
+    // A result counts a session's whole use, so ask what came before.
+    let usage = Uuid::new_v4().to_string();
+    let (mut before, mut model) = (job.session.is_none().then(|| json!({})), None);
+    if job.session.is_some() && job.shell() {
+        server
+            .send(&json!({"type":"control_request","request_id":usage,
+                "request":{"subtype":"get_usage","skip_behaviors":true}}))
+            .await?;
+    }
     user(server, initial, &job.prompt).await?;
     loop {
         let event = tokio::select! {
@@ -410,7 +441,7 @@ async fn stream(
             ensure!(
                 question.as_ref().is_none_or(|q| q.id != *id)
                     && held.as_ref().is_none_or(|h| h.id != *id)
-                    && daemon.open_id() != Some(id),
+                    && !daemon.opened(id),
                 "Claude reused a pending request ID"
             );
             if daemon.control(server, &event, open, progress).await? {
@@ -512,7 +543,9 @@ async fn stream(
             Some("system") if event["subtype"] == "init" => {
                 ensure!(seen.is_some(), "Claude did not identify this session");
                 if job.isolated() || interactive || job.shell() {
-                    let mut allowed: Vec<_> = tools.split_terminator(',').collect();
+                    let mut allowed: Vec<_> = (tools.iter())
+                        .map(|t| if *t == AGENT { AGENT_LISTED } else { t })
+                        .collect();
                     allowed.extend(daemon.names().iter().map(String::as_str));
                     ensure!(
                         event["cwd"].as_str().is_some_and(|s| Path::new(s) == cwd)
@@ -534,6 +567,7 @@ async fn stream(
                 if !open && let Some(input) = inbox {
                     input.open().await?;
                 }
+                model = event["model"].as_str().map(str::to_owned);
                 open = true;
             }
             Some("system") if event["subtype"] == "compact_boundary" => compacted = true,
@@ -586,6 +620,11 @@ async fn stream(
                 }
             }
             Some("assistant") => fault = fault_fields(&event),
+            Some("control_response") if event["response"]["request_id"] == usage => {
+                before = event
+                    .pointer("/response/response/session/model_usage")
+                    .cloned();
+            }
             Some("control_response") => {
                 let response = &event["response"];
                 if let Some(input) = &interrupt
@@ -640,7 +679,14 @@ async fn stream(
                     current = id.to_string();
                     continue;
                 }
-                return Ok((event, compacted, review_read, fault));
+                return Ok(Ended {
+                    event,
+                    compacted,
+                    review_read,
+                    fault,
+                    before,
+                    model,
+                });
             }
             _ => {}
         }

@@ -60,7 +60,7 @@ fn native_config_allows_only_the_web_tools_through_the_host() {
     assert_eq!(cfg["model"], "deepseek/deepseek-flash");
     assert_eq!(
         cfg["providers"]["deepseek"]["settings"],
-        json!({"apiKey":"{env:SF_PROXY_TOKEN}","baseURL":"http://127.0.0.1:4319/deepseek"})
+        json!({"apiKey":"{env:SF_PROXY_TOKEN}","baseURL":"{env:SF_PROXY_URL}/deepseek"})
     );
     let text = cfg.to_string();
     assert!(!text.contains("sfp_") && !text.contains("sfr_") && !text.contains("api.deepseek.com"));
