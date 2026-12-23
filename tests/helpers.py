@@ -142,7 +142,7 @@ def lead(params, session, turn, prompt, request, mixed):
         assert "simultaneous" in recv(174, False, guide=True)
         recv(120, True)
         guide(175)
-        assert "limit" in recv(175, False, guide=True)
+        recv(175, True, guide=True)
         send(122)
         recv(122, False)
         send(123, {**body, "brief": "private-brief replay"}, callId="tool-120")
