@@ -66,12 +66,15 @@
 <a class="h2" href="workspace.html#find-an-item-by-number-and-name">Find an item by number and name</a>
 <a class="h2" href="workspace.html#add-a-project">Add a project</a>
 <a class="h2" href="workspace.html#share-a-project">Share a project</a>
+<a class="h3" href="workspace.html#what-teammates-see">What teammates see</a>
 <a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
 <a class="h2" href="workspace.html#what-agents-read-and-change">What agents read and change</a>
 <a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
 <a class="h2" href="workspace.html#skills">Skills</a>
 <a class="h2" href="workspace.html#notifications">Notifications</a>
 <a class="h2" href="workspace.html#token-vault">Token vault</a>
+<a class="h3" href="workspace.html#how-keys-are-handled">How keys are handled</a>
+<a class="h3" href="workspace.html#members-keys">Members' keys</a>
 <a class="h3" href="workspace.html#key-proxy">Key proxy</a>
 <a class="h3" href="workspace.html#research-web">Research web</a>
 <a class="h3" href="workspace.html#research-runs">Research runs</a>
@@ -95,6 +98,7 @@
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#start-with-a-card">Start with a card</a>
 <a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
 <a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
 <a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
@@ -102,6 +106,8 @@
 <a class="h2" href="delivery.html#keep-roadmap-streams-specific">Keep roadmap streams specific</a>
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
+<a class="h4" href="delivery.html#with-github-side-by-side">With GitHub: side by side</a>
+<a class="h4" href="delivery.html#without-github-one-after-another">Without GitHub: one after another</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
 <a class="h3" href="delivery.html#yolo-deliver-without-stopping-to-ask">YOLO: deliver without stopping to ask</a>
 <a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
@@ -111,6 +117,7 @@
 <a class="h2" href="delivery.html#answer-a-live-question">Answer a live question</a>
 <a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
 <a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
+<a class="h3" href="delivery.html#ci-and-review-at-the-same-time">CI and review at the same time</a>
 <a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
 <a class="h3" href="delivery.html#merge-a-pull-request-subfloor-opened">Merge a pull request Subfloor opened</a>
 <a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
@@ -274,7 +281,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section data-current><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha5-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.5 MVP capability map</a>
+<section data-current><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha8-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.8 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -289,7 +296,7 @@
         <p hidden role="status">No matching sections</p>
       </nav>
     </details>
-    <main id="main" tabindex="-1"><h1 id="subfloor-next-040-alpha5-mvp-capability-map" tabindex="-1">Subfloor Next 0.4.0-alpha.5 MVP capability map</h1>
+    <main id="main" tabindex="-1"><h1 id="subfloor-next-040-alpha8-mvp-capability-map" tabindex="-1">Subfloor Next 0.4.0-alpha.8 MVP capability map</h1>
 <p>The Linux host builds as one Rust package with two binaries. The Tauri client has its own Cargo workspace. Each server owns its state, projects and execution. This map identifies the implementation to extend.</p>
 <div class="table"><table>
 <thead>
@@ -346,9 +353,19 @@
 <td>Roadmap, streams, linked decisions, document history, private spec review, flags, frozen governing spec and documentation on concluded full sprint, agent lookup and updates of the project's records with receipts on the turn, submitted decisions that learn when to ask</td>
 </tr>
 <tr>
+<td>Teammates</td>
+<td><code>src/teammates.rs</code>, <code>src/team_work.sql</code>, <code>web/src/TeamWork.svelte</code></td>
+<td>Who decided, who changed a record last and what members' Builds and Sprints are on, for the project's people and agents, never from a chat</td>
+</tr>
+<tr>
 <td>Context</td>
 <td><code>src/history.rs</code>, <code>src/skills.rs</code>, <code>src/docs.rs</code>, <code>src/doc_context.rs</code></td>
 <td>Native continuation, bounded clean handoffs, role procedures, assigned project skills and focused offline lookups in the shipped manual. Help opens the matching public manual and feature guide</td>
+</tr>
+<tr>
+<td>New chat cards</td>
+<td><code>src/starters.rs</code>, <code>skills/</code>, <code>web/src/starters.ts</code>, <code>web/src/StarterCards.svelte</code></td>
+<td>Each role's tasks, with a short procedure and the records it starts from</td>
 </tr>
 <tr>
 <td>Models</td>
@@ -393,7 +410,7 @@
 <tr>
 <td>GitHub handoff</td>
 <td><code>src/github.rs</code>, <code>src/github/</code>, <code>src/runner/bundle.rs</code>, <code>src/runner/push.sh</code>, <code>src/runner/fetch.sh</code>, <code>src/runner/follow.rs</code></td>
-<td>Opens a draft PR for an approved result from a sandboxed host push to an <code>sf/</code> branch; compares PR heads with the approved tree, with optional advisory or selected required CI results; merges its own PR on the operator's word when the approved tree is the head, then fetches the default branch and moves a clean checkout forward</td>
+<td>Opens a draft PR when a round goes to review, from a sandboxed host push to an <code>sf/</code> branch, so CI and REV run together; adds a commit per repair round; hands failed checks to DEV; compares PR heads with the approved tree, with optional advisory or selected required CI results; merges its own PR on the operator's word when the approved tree is the head, then fetches the default branch and moves a clean checkout forward</td>
 </tr>
 <tr>
 <td>Integrated dev verification</td>
@@ -403,7 +420,7 @@
 <tr>
 <td>Token vault</td>
 <td><code>src/vault.rs</code>, <code>src/vault/</code>, <code>migrations/0055_vault.sql</code>, <code>src/bin/sf/vault.rs</code>, <code>web/src/Vault.svelte</code></td>
-<td>Owner-only sealed provider keys and stash values, global and per project, one Rotate action, loopback-only reveal, delete and key reset. See <a href="workspace.html#token-vault">token vault</a>. Exact-match redaction of agent text lives in <code>src/vault/scrub.rs</code>. The OpenCode key proxy (<code>src/vault/proxy.rs</code>) swaps a per-run token for the stored key; OpenCode runs without a network behind the forwarder in <code>src/runner/opencode/forward.rs</code>, and <code>src/vault/import.rs</code> imports a legacy plaintext <code>account.json</code></td>
+<td>Sealed provider keys, each person's own and for their runs only, plus the owner's project tokens and stash values; global and per project, one Rotate action, loopback-only reveal, delete and key reset. See <a href="workspace.html#token-vault">token vault</a>. Exact-match redaction of agent text lives in <code>src/vault/scrub.rs</code>. The OpenCode key proxy (<code>src/vault/proxy.rs</code>) swaps a per-run token for the stored key; OpenCode runs without a network behind the forwarder in <code>src/runner/opencode/forward.rs</code>, and <code>src/vault/import.rs</code> imports a legacy plaintext <code>account.json</code></td>
 </tr>
 <tr>
 <td>Production health</td>
@@ -448,12 +465,12 @@
 </tbody>
 </table></div>
 <h2 id="can-next-replace-v1-for-a-project" tabindex="-1">Can Next replace v1 for a project?</h2>
-<p>Use Next 0.4.0-alpha.5 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a>, <a href="v1-transfer.html">v1 transfer mapping</a> and <a href="../guide/index.html#v1">original Subfloor parity inventory</a>.</p>
+<p>Use Next 0.4.0-alpha.8 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a>, <a href="v1-transfer.html">v1 transfer mapping</a> and <a href="../guide/index.html#v1">original Subfloor parity inventory</a>.</p>
 <div class="table"><table>
 <thead>
 <tr>
 <th>Workflow</th>
-<th>Available in 0.4.0-alpha.5</th>
+<th>Available in 0.4.0-alpha.8</th>
 <th>Longer-term capability</th>
 </tr>
 </thead>

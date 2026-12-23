@@ -66,12 +66,15 @@
 <a class="h2" href="workspace.html#find-an-item-by-number-and-name">Find an item by number and name</a>
 <a class="h2" href="workspace.html#add-a-project">Add a project</a>
 <a class="h2" href="workspace.html#share-a-project">Share a project</a>
+<a class="h3" href="workspace.html#what-teammates-see">What teammates see</a>
 <a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
 <a class="h2" href="workspace.html#what-agents-read-and-change">What agents read and change</a>
 <a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
 <a class="h2" href="workspace.html#skills">Skills</a>
 <a class="h2" href="workspace.html#notifications">Notifications</a>
 <a class="h2" href="workspace.html#token-vault">Token vault</a>
+<a class="h3" href="workspace.html#how-keys-are-handled">How keys are handled</a>
+<a class="h3" href="workspace.html#members-keys">Members' keys</a>
 <a class="h3" href="workspace.html#key-proxy">Key proxy</a>
 <a class="h3" href="workspace.html#research-web">Research web</a>
 <a class="h3" href="workspace.html#research-runs">Research runs</a>
@@ -95,6 +98,7 @@
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#start-with-a-card">Start with a card</a>
 <a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
 <a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
 <a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
@@ -102,6 +106,8 @@
 <a class="h2" href="delivery.html#keep-roadmap-streams-specific">Keep roadmap streams specific</a>
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
+<a class="h4" href="delivery.html#with-github-side-by-side">With GitHub: side by side</a>
+<a class="h4" href="delivery.html#without-github-one-after-another">Without GitHub: one after another</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
 <a class="h3" href="delivery.html#yolo-deliver-without-stopping-to-ask">YOLO: deliver without stopping to ask</a>
 <a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
@@ -111,6 +117,7 @@
 <a class="h2" href="delivery.html#answer-a-live-question">Answer a live question</a>
 <a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
 <a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
+<a class="h3" href="delivery.html#ci-and-review-at-the-same-time">CI and review at the same time</a>
 <a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
 <a class="h3" href="delivery.html#merge-a-pull-request-subfloor-opened">Merge a pull request Subfloor opened</a>
 <a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
@@ -274,7 +281,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha5-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.5 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha8-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.8 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -399,7 +406,7 @@
 <p>You can still manage a server's pairing from the host instead: set <code>SF_TAILNET_HOST</code> to its full DNS name without a scheme, port or trailing dot, and set <code>SF_OWNER</code> to the human owner's login before starting the host. These settings override a stored pairing while they are set. Refresh Connections locally until it confirms the route. A conflicting or public route requires repair in Tailscale before continuing.</p>
 <h3 id="invite-collaborators" tabindex="-1">Invite collaborators</h3>
 <p>Open <strong>Settings → Members → Invite member</strong>, enter the person's exact Tailscale login, choose <strong>User</strong> or <strong>Admin</strong> and select <strong>Create invitation</strong>. From the server CLI, <code>./scripts/subfloor cli member PROJECT_ID LOGIN user</code> or <code>admin</code> creates the same invitation or changes an existing membership. Give the invitee the HTTPS origin. They sign in to Tailscale on their own untagged device, then open the address in a browser or saved desktop server. They choose <strong>Join project</strong> from <strong>Project invitations</strong>, or open <strong>Invitations</strong> in the project drawer under the Subfloor logo if they already belong to another project.</p>
-<p>A user can work on the project and propose decisions. A project admin manages shared settings, decisions and membership. The server owner controls machine registration, local sign-in and the server itself. Members can manage their personal presets, histories, usage and own jobs. A project admin can revoke invitations or remove access from <strong>Members</strong>. The matching CLI action is <code>./scripts/subfloor cli member PROJECT_ID LOGIN remove</code>. Removing a member revokes their project access and stops associated active work and pending wakes. Access relies on both the Tailscale identity and Subfloor membership.</p>
+<p>A user can work on the project and propose decisions. A project admin manages shared settings, decisions and membership. The server owner controls machine registration, local sign-in and the server itself. Members can manage their personal presets, histories, usage and own jobs, and see <a href="workspace.html#what-teammates-see">what teammates have in progress</a>, never their chats. A project admin can revoke invitations or remove access from <strong>Members</strong>. The matching CLI action is <code>./scripts/subfloor cli member PROJECT_ID LOGIN remove</code>. Removing a member revokes their project access and stops associated active work and pending wakes. Access relies on both the Tailscale identity and Subfloor membership.</p>
 <p>Membership removal blocks access and stops queued work. The server retains the member's existing records and kept outputs, which still count against storage. For planned departures, have the member download or <a href="delivery.html#keep-a-finished-output">release finished files</a> first.</p>
 <h3 id="connect-a-members-provider-account" tabindex="-1">Connect a member's provider account</h3>
 <p>After joining at least one project, the collaborator opens <strong>Settings → Connections</strong> to check their own model accounts. The server owner assists with official CLI authentication on the server, using the accepted member's profile. From the local server terminal, run</p>
@@ -414,7 +421,7 @@ env -i PATH=&quot;$PATH&quot; TERM=&quot;${TERM:-xterm}&quot; HOME=&quot;$profil
     codex login
 </code></pre>
 <p>Follow the login prompts and use the browser link from the terminal if needed. Use the same profile environment for <code>claude auth login</code> or the supported provider credential setup. For service credentials, configure the official CLI within that profile. The host starts providers with a limited environment. The owner should preserve the profile directory and private permissions. Refresh Connections as the member to check sign-in. Agent assignments require that member's connected provider. Member usage checks, native sessions and credentials use the profile directories. All provider processes run under the server OS account, so this is application-level privacy and account separation for trusted collaborators. Use separate servers and accounts where OS isolation is required. Protect the server and keep production credentials outside it.</p>
-<p>OpenCode uses the server owner's <a href="workspace.html#token-vault">vault keys</a> and is not yet available to members; their OpenCode row says so. Codex and Claude Code work as described here.</p>
+<p>OpenCode needs no sign-in on the server. Each member adds their own provider key in <strong>Global settings → Vault</strong>; see <a href="workspace.html#members-keys">members' keys</a>.</p>
 <h3 id="switch-between-shared-servers" tabindex="-1">Switch between shared servers</h3>
 <p>Select the Subfloor logo and choose the current address under <strong>Server</strong>, or select <strong>Switch server…</strong> from the desktop tray. In the server chooser use <strong>Add server</strong>, name it, enter its trusted HTTPS origin and <strong>Save server</strong>. Use <strong>Switch</strong> in the desktop chooser or <strong>Open</strong> in the browser chooser. The browser remembers its server list for that site. The desktop stores its selection on this device. Projects, invites, profiles, model presets and jobs belong to their original server. See <a href="desktop.html">desktop</a>.</p>
 <h2 id="3-add-a-dev-machine" tabindex="-1">3. Add a dev machine</h2>

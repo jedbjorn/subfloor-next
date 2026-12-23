@@ -66,12 +66,15 @@
 <a class="h2" href="workspace.html#find-an-item-by-number-and-name">Find an item by number and name</a>
 <a class="h2" href="workspace.html#add-a-project">Add a project</a>
 <a class="h2" href="workspace.html#share-a-project">Share a project</a>
+<a class="h3" href="workspace.html#what-teammates-see">What teammates see</a>
 <a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
 <a class="h2" href="workspace.html#what-agents-read-and-change">What agents read and change</a>
 <a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
 <a class="h2" href="workspace.html#skills">Skills</a>
 <a class="h2" href="workspace.html#notifications">Notifications</a>
 <a class="h2" href="workspace.html#token-vault">Token vault</a>
+<a class="h3" href="workspace.html#how-keys-are-handled">How keys are handled</a>
+<a class="h3" href="workspace.html#members-keys">Members' keys</a>
 <a class="h3" href="workspace.html#key-proxy">Key proxy</a>
 <a class="h3" href="workspace.html#research-web">Research web</a>
 <a class="h3" href="workspace.html#research-runs">Research runs</a>
@@ -95,6 +98,7 @@
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#start-with-a-card">Start with a card</a>
 <a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
 <a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
 <a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
@@ -102,6 +106,8 @@
 <a class="h2" href="delivery.html#keep-roadmap-streams-specific">Keep roadmap streams specific</a>
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
+<a class="h4" href="delivery.html#with-github-side-by-side">With GitHub: side by side</a>
+<a class="h4" href="delivery.html#without-github-one-after-another">Without GitHub: one after another</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
 <a class="h3" href="delivery.html#yolo-deliver-without-stopping-to-ask">YOLO: deliver without stopping to ask</a>
 <a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
@@ -111,6 +117,7 @@
 <a class="h2" href="delivery.html#answer-a-live-question">Answer a live question</a>
 <a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
 <a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
+<a class="h3" href="delivery.html#ci-and-review-at-the-same-time">CI and review at the same time</a>
 <a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
 <a class="h3" href="delivery.html#merge-a-pull-request-subfloor-opened">Merge a pull request Subfloor opened</a>
 <a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
@@ -274,7 +281,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha5-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.5 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha8-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.8 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -327,6 +334,10 @@
 <td>Skip pairing: the server is reachable on this machine only</td>
 </tr>
 <tr>
+<td><code>--no-autostart</code></td>
+<td>Don't start Subfloor with this computer (on an install that does, this turns it off)</td>
+</tr>
+<tr>
 <td><code>--host-only</code> / <code>--desktop</code></td>
 <td>Browser host only, or also the tray app (the default when you have a desktop session on this machine, also over SSH)</td>
 </tr>
@@ -341,6 +352,7 @@
 <p>Exit codes: 0 done, 1 other issue, 2 bad flag, 3 needs a choice (flag named), 4 sudo refused, 5 a dependency could not be installed, 6 build failed, 7 server would not start, 8 not connected to Tailscale.</p>
 <p>A human does two things: types the sudo password once, and in the Tailscale admin console tags the machines and merges the policy block (<a href="tailscale.html#1-set-up-access-in-tailscale">docs/tailscale.md</a>). The four tags are <code>tag:sf-server</code>, <code>tag:sf-operator</code>, <code>tag:sf-test</code> for every machine Subfloor works on, and <code>tag:sf-prod</code>, which Subfloor never uses.</p>
 <p><strong>Update:</strong> <code>./scripts/subfloor update</code>, or <strong>Update</strong> in <strong>Global settings → Server</strong> (the owner only, no project needed; the app checks daily and says when a newer version exists). A clone fast-forwards its branch from the upstream it tracks and rebuilds; a release install downloads the newest release for this platform, pre-releases included, and checks its checksums. The old server stops before the new one starts, the database is backed up first, ports and pairing stay, and a new version that does not start is undone. One install per computer: the install is replaced in place and the previous build and database are kept in <code>$SF_STATE/update</code> until the next update. Flags: <code>--check</code> (report only), <code>--dry-run</code>, <code>--yes</code>, <code>--when-idle</code> (wait for running work), <code>--to VERSION</code> (release installs). Exit codes as above, plus 6 (did not build; the previous version keeps running) and 7 (did not start; undone).</p>
+<p><strong>After a restart or a power cut:</strong> Subfloor starts with the computer, before anyone signs in, through a systemd user service, and the work it went down with goes on by itself (<a href="start.html">docs/start.md</a>). An install from before 0.4.0-alpha.6 gets this when you run setup again.</p>
 <p><strong>Change ports:</strong> <code>./scripts/subfloor cli tailnet --port N</code> moves the HTTPS port and keeps the pairing; <code>./scripts/subfloor port N</code> moves the local port; open the local app again with a new link from <code>./scripts/subfloor link</code>. A port already in use is refused.</p>
 <p><strong>Remove:</strong> <code>./scripts/subfloor uninstall [--yes] [--keep-data]</code> turns tailnet access off (only Subfloor's own Serve routes), stops the server and deletes its state directory unless <code>--keep-data</code>. Packages and the checkout stay.</p>
 </main>

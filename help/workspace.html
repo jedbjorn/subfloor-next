@@ -66,12 +66,15 @@
 <a class="h2" href="workspace.html#find-an-item-by-number-and-name">Find an item by number and name</a>
 <a class="h2" href="workspace.html#add-a-project">Add a project</a>
 <a class="h2" href="workspace.html#share-a-project">Share a project</a>
+<a class="h3" href="workspace.html#what-teammates-see">What teammates see</a>
 <a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
 <a class="h2" href="workspace.html#what-agents-read-and-change">What agents read and change</a>
 <a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
 <a class="h2" href="workspace.html#skills">Skills</a>
 <a class="h2" href="workspace.html#notifications">Notifications</a>
 <a class="h2" href="workspace.html#token-vault">Token vault</a>
+<a class="h3" href="workspace.html#how-keys-are-handled">How keys are handled</a>
+<a class="h3" href="workspace.html#members-keys">Members' keys</a>
 <a class="h3" href="workspace.html#key-proxy">Key proxy</a>
 <a class="h3" href="workspace.html#research-web">Research web</a>
 <a class="h3" href="workspace.html#research-runs">Research runs</a>
@@ -95,6 +98,7 @@
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#start-with-a-card">Start with a card</a>
 <a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
 <a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
 <a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
@@ -102,6 +106,8 @@
 <a class="h2" href="delivery.html#keep-roadmap-streams-specific">Keep roadmap streams specific</a>
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
+<a class="h4" href="delivery.html#with-github-side-by-side">With GitHub: side by side</a>
+<a class="h4" href="delivery.html#without-github-one-after-another">Without GitHub: one after another</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
 <a class="h3" href="delivery.html#yolo-deliver-without-stopping-to-ask">YOLO: deliver without stopping to ask</a>
 <a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
@@ -111,6 +117,7 @@
 <a class="h2" href="delivery.html#answer-a-live-question">Answer a live question</a>
 <a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
 <a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
+<a class="h3" href="delivery.html#ci-and-review-at-the-same-time">CI and review at the same time</a>
 <a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
 <a class="h3" href="delivery.html#merge-a-pull-request-subfloor-opened">Merge a pull request Subfloor opened</a>
 <a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
@@ -274,7 +281,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha5-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.5 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha8-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.8 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -399,6 +406,14 @@
 <h2 id="share-a-project" tabindex="-1">Share a project</h2>
 <p>A project is personal until you add another member. A project admin can invite a specific account in <strong>Settings → Members</strong>. The invited person joins through <strong>Project invitations</strong>. Follow the <a href="tailscale.html#2-connect-people-to-the-server">connection steps</a> if they cannot reach the server.</p>
 <p>Members share project knowledge and can run work with their own account. Chat history, model choices and personal output links stay private. A project admin manages membership, decisions, skills and assigned dev targets. The server owner manages the machines used across projects. Repository permissions still determine who can merge releases.</p>
+<h3 id="what-teammates-see" tabindex="-1">What teammates see</h3>
+<ul>
+<li><strong>Who decided.</strong> Each decision names the person and the date, and the admin who accepted it when that was someone else. Decisions from a v1 import say <strong>From v1</strong>.</li>
+<li><strong>Who changed a record last.</strong> Features, specs, docs and flags show the person and the time, streams who added them, and a document's <strong>History</strong> names each revision. A change an agent made in someone's chat is theirs, such as <strong>ana@example.com via PLN</strong>. Records last changed before this was kept name nobody.</li>
+<li><strong>What is in progress.</strong> <strong>Roadmap</strong> lists teammates' open Builds, mini-sprints and sprints: the person, the linked feature, the stage and when it started. The feature shows them too. Work without a feature says only its kind.</li>
+</ul>
+<p>Agents read the same: who decided and when on every turn, who changed a record when they look it up, and teammates' open work when PLN or ADM starts to plan.</p>
+<p>Nobody sees a teammate's prompts, answers, chat titles or progress messages, and neither do their agents. A project with one member shows no names. Someone removed from the project sees none of this any more, and what they recorded keeps their name.</p>
 <h2 id="decisions-and-documents" tabindex="-1">Decisions and documents</h2>
 <p>Use <strong>Decisions</strong> for a rule the project should follow. Members can propose one and an admin can publish it for the project. Describe the decision in one clear statement. Link it to the relevant feature under <strong>Roadmap → Edit feature</strong>. A preference for one chat can stay in your request.</p>
 <p>Agents submit the decisions you make in chat, with the words you used. Words you did not write in that chat are refused. A submission waits for one tap from you, under the turn and in <strong>Check in</strong>: <strong>Accept</strong>, <strong>Dismiss</strong>, or <strong>Revise</strong> to ask for other words. A member's submission waits for an admin.</p>
@@ -407,7 +422,7 @@
 <p><strong>Decisions</strong> shows how many were noted without asking and how many of those you undid. An undone decision stays under the <strong>Undone</strong> filter and no agent follows it. <strong>Details</strong> on a decision has your words and Jev's numbers.</p>
 <p>Use <strong>Save to Docs</strong> to share a selected answer or Markdown output. Read the text first. The resulting document is visible to the project. Keep credentials and personal information out of project knowledge. Attach a spec to a roadmap feature when it should govern delivery. You can <a href="delivery.html#review-a-spec-or-recover-an-edit">review a spec</a> before committing to the work.</p>
 <h2 id="what-agents-read-and-change" tabindex="-1">What agents read and change</h2>
-<p>Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions with their status, flags and concluded sprint reports. A proposed decision reads as a proposal, never as a rule. Other projects and other members' chats stay out of reach.</p>
+<p>Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions with their status, flags and concluded sprint reports. A proposed decision reads as a proposal, never as a rule. They read who decided or changed a record, and never another member's chat. Other projects stay out of reach.</p>
 <p>In an Ask, Build or Sprint the agent also keeps the records current, as you: it opens, adds to and resolves flags, moves the card it is working on, adds a card or saves a doc you asked for, and submits the <a href="#decisions-and-documents">decisions</a> you make. No agent can accept one. Frozen specs never change. Each change is listed under the turn with a link, so you can check it and undo it there. In an Ask the agent changes only what you asked for, plus flags and decisions. A reviewed Build or Team sprint only reads: the host records its findings.</p>
 <h2 id="ask-an-agent-to-use-the-docs" tabindex="-1">Ask an agent to use the docs</h2>
 <p>Tell the role what you want to get done. For example, ask ADM “How do I set up Live drive for this project?” As a project admin, tell ADM what to configure and it does it. DevOps handles shared machines. A role can look up a procedure even when another person has to perform it.</p>
@@ -434,13 +449,13 @@ Check what this project still needs before I can drive the checkout flow.
 <li><strong>Claude Code sign-in</strong>: amber in the last 7 days before it ends, red in the last day, after it ends or when the owner is signed out. Sign in again from <strong>Connections</strong>.</li>
 <li><strong>Codex signed out</strong>: amber for the server owner.</li>
 <li><strong>GitHub signed out</strong>: red for the server owner. A CLI that is not installed is not a notification.</li>
-<li><strong>Vault tokens</strong>: amber in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its <strong>Settings → Tokens</strong> section.</li>
+<li><strong>Vault tokens</strong>: amber when your reminder to rotate has come and in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its <strong>Settings → Tokens</strong> section.</li>
 <li><strong>Research</strong>: amber when the chosen web client cannot be used: its key is missing, rejected, or the vault is locked.</li>
 <li><strong>Exposed secrets</strong>: red for each secret seen in an agent's context until it is handled; the count in the header opens <strong>Check in</strong>. See <a href="#token-vault">Exposure notices</a>.</li>
 </ul>
-<p>Members see only their own Claude Code sign-in ending, never the owner's accounts or vault. Sign-in status is checked again at most every five minutes, or whenever you open <strong>Connections</strong>.</p>
+<p>Members see only their own Claude Code sign-in ending and their own vault keys, never the owner's. Sign-in status is checked again at most every five minutes, or whenever you open <strong>Connections</strong>.</p>
 <h2 id="token-vault" tabindex="-1">Token vault</h2>
-<p>The server owner keeps provider keys and other secrets in one place: <strong>Global settings → Vault</strong> for keys every project shares, and <strong>Settings → Tokens</strong> in a project for that project only. A project entry replaces the global entry of the same kind. Members never see either section.</p>
+<p>The server owner keeps provider keys and other secrets in one place: <strong>Global settings → Vault</strong> for keys every project shares, and <strong>Settings → Tokens</strong> in a project for that project only. A project entry replaces the global entry of the same kind. Members have the same two sections for <a href="#members-keys">their own keys</a>.</p>
 <ul>
 <li><strong>Add token</strong> stores a value. AI provider keys (OpenAI, Anthropic, DeepSeek, Ollama Cloud, OpenAI-compatible), <a href="#research-web">research</a> search keys (Brave Search, Tavily; global only), the TypeSafe key for <a href="#decisions-and-documents">decisions</a> (global only) and a project's GitHub token are <em>integrated</em>: write-only, shown only by their last four characters. Cloudflare and <strong>Other</strong> values are <em>stash</em>: you can <strong>Reveal</strong> or <strong>Copy</strong> them on the server itself. A revealed value hides again after 30 seconds.</li>
 <li><strong>Rotate</strong> is the one place to change a value. Paste the new one; for an integrated key the app reminds you to delete the old key at the provider. An expiry date shows a warning in the last 14 days.</li>
@@ -448,7 +463,25 @@ Check what this project still needs before I can drive the checkout flow.
 <li>From a terminal: <code>./scripts/subfloor cli vault add &quot;Deploy token&quot; --kind custom</code> asks for the value with typing hidden, or reads it from a pipe such as <code>pass show deploy-token | ./scripts/subfloor cli vault add &quot;Deploy token&quot; --kind custom</code>. Then use <code>sf vault list</code>, <code>sf vault rotate NAME</code>, <code>sf vault test NAME</code>, <code>sf vault reveal NAME</code> and <code>sf vault rm NAME</code>. Values are read from standard input only, never from arguments, so they stay out of your shell history.</li>
 <li>Over Tailscale the owner can add, rotate, test and edit tokens. Reveal, delete, base URL changes and key reset work only on the server's own loopback address.</li>
 </ul>
-<p>Values are sealed with a key file, <code>vault.key</code> in the state directory (or <code>SF_VAULT_KEY_FILE</code>). <strong>Back up <code>vault.key</code> separately from the database.</strong> A database dump alone cannot open any value, but a backup holding both the key and the database can. Each value is also bound to its project, provider id and base URL, so a database edit cannot move a key to another project or endpoint. When the vault is locked, the Vault page and <code>sf vault list</code> say why:</p>
+<h3 id="how-keys-are-handled" tabindex="-1">How keys are handled</h3>
+<ul>
+<li><strong>Stored:</strong> sealed in the database under a key file kept outside it. Names, notes and the last four characters are the only readable parts.</li>
+<li><strong>Used:</strong> by the server only, at the moment of the request, for the runs of the person who added the key. Agents are given a throwaway token or nothing, never the key, and never enter or rotate one for you. What this cannot stop is under <a href="#members-keys">Members' keys</a> and <strong>Redaction</strong> below.</li>
+<li><strong>Rotated:</strong> by you, in one place. The next request uses the new value; the old one stays hidden from agents' text for seven more days. After an <a href="#token-vault">exposure notice</a>, rotate first and look into it afterwards.</li>
+<li><strong>Reminded:</strong> <strong>Remind me to rotate it</strong> counts 30, 90, 180 or 365 days from each rotation, then shows <strong>Time to rotate</strong> and an amber mark. It is off unless you choose it, and the key keeps working. <code>sf vault rotate NAME --remind 90</code> sets it too.</li>
+<li><strong>Retired:</strong> delete the key at the provider first, then here. A deleted entry leaves nothing to restore.</li>
+</ul>
+<h3 id="members-keys" tabindex="-1">Members' keys</h3>
+<p>Every project member can keep their own AI provider keys (for <a href="models.html#configure-opencode">OpenCode</a>) and search keys (for <a href="#research-web">research</a>) in the same screens, over their normal Tailscale access: add, <strong>Test</strong>, <strong>Rotate</strong> and <strong>Delete</strong>. GitHub tokens, the TypeSafe key and stash values stay the server owner's.</p>
+<ul>
+<li>An entry belongs to the person who added it. Nobody else lists, uses, tests, rotates or deletes it, including project admins and the server owner, and no one can show its value again.</li>
+<li>A run uses the entries of the person whose chat it is: their project key, else their global key. Without one it stops with a message that says what to add. It never uses someone else's.</li>
+<li>An OpenAI-compatible base URL must be a public HTTPS address. To change it, delete the entry and add it again with its key.</li>
+<li>Removing a member from a project ends their run tokens there at once, and their runs and research with them. Their entries stay sealed and unusable, like their chats and CLI sign-ins, and work again if they rejoin. Delete your keys before you leave if you want them gone.</li>
+<li>Redaction and the GitHub secret check cover everyone's values in every run and push. Only the key's owner is told its name.</li>
+</ul>
+<p>The keys rest on the server under its key file. As with everything there, whoever runs the server's account can reach them, so use a server you trust.</p>
+<p>Values are sealed with a key file, <code>vault.key</code> in the state directory (or <code>SF_VAULT_KEY_FILE</code>). <strong>Back up <code>vault.key</code> separately from the database.</strong> A database dump alone cannot open any value, but a backup holding both the key and the database can. Each value is also bound to its owner, project, provider id and base URL, so a database edit cannot move a key to another person, project or endpoint. When the vault is locked, the Vault page and <code>sf vault list</code> say why:</p>
 <ul>
 <li><strong>vault.key is missing:</strong> restore the file and restart, or choose <strong>Reset vault key</strong> and paste each value again with Rotate.</li>
 <li><strong>vault.key is not private:</strong> the file is fine but its permissions, owner or links are not. Run <code>chmod 600</code> on it and restart. Reset is not offered for this case.</li>
@@ -456,12 +489,12 @@ Check what this project still needs before I can drive the checkout flow.
 </ul>
 <p>A reset never deletes the old key file: it is kept beside the new one as <code>vault.key.&lt;time&gt;.old</code>, so you can still restore it. Names and notes survive a reset.</p>
 <p>The vault protects values in database dumps and keeps them out of the API, logs and the CLI except when revealed. It does not protect against another program running as the same user on the server, which can read the key file. Copy on a stash value clears the clipboard after 30 seconds if it still holds that value, where the browser allows it.</p>
-<p>A project's <strong>GitHub</strong> token is used for that project's GitHub reads (pull request checks and maintenance lookups): the server sets it as <code>GH_TOKEN</code> for the one short <code>gh</code> command it runs, and never passes it to an agent, a sandbox or any other project. Without a GitHub token, or while the vault is locked, those reads use the server owner's <code>gh</code> login as before. The AI provider keys serve <a href="models.html#configure-opencode">OpenCode</a> through the key proxy below, for the server owner's runs only.</p>
+<p>A project's <strong>GitHub</strong> token is used for that project's GitHub reads (pull request checks and maintenance lookups): the server sets it as <code>GH_TOKEN</code> for the one short <code>gh</code> command it runs, and never passes it to an agent, a sandbox or any other project. Without a GitHub token, or while the vault is locked, those reads use the server owner's <code>gh</code> login as before. The AI provider keys serve <a href="models.html#configure-opencode">OpenCode</a> through the key proxy below, each for its owner's runs only.</p>
 <p><strong>Redaction.</strong> Every current vault value, and a rotated value for seven days after its replacement, is replaced with <code>[redacted secret]</code> wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with &quot;A vault value appears in the candidate. Rotate it.&quot;, because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records written through <code>sf</code>. A project record an agent writes with its records tool is refused if it contains a vault value, and what it reads back is redacted. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.</p>
 <p><strong>Exposure notices.</strong> When a secret reaches an agent, the app tells you so you can rotate it; you do not depend on the agent mentioning it. Nothing is stopped, paused or changed: the turn finishes exactly as it would have, and redaction removes what it always removed. Two kinds of notice appear in <strong>Check in</strong> under <strong>Exposed secrets</strong>, on the red count in the header and as a small mark on the turn where it happened:</p>
 <ul>
-<li><strong>Key exposed to an agent. Rotate NAME.</strong> A vault value appeared in a place redaction covers, or in a message you sent. <strong>Rotate</strong> opens that entry's Rotate. The notice closes by itself once the entry is rotated, or with <strong>Mark handled</strong>. Only the server owner sees these, since only the owner can rotate.</li>
-<li><strong>Possible GitHub token seen in chat X (command output, …).</strong> Text shaped like a known token (AWS, GitHub, <code>sk-</code> keys, Slack, Google, JSON web tokens, private keys, <code>password=</code> values) that is not in the vault. Information only: <strong>Mark handled</strong> closes it. A project admin sees the project's notices; a member sees those from their own chats. Notices from DevOps chats and from server text that belongs to no project go to the owner and also show in DevOps.</li>
+<li><strong>Key exposed to an agent. Rotate NAME.</strong> A vault value appeared in a file an agent read, the output of a command it ran, its own words or a message you sent. <strong>Rotate</strong> opens that entry's Rotate. The notice closes by itself once the entry is rotated, or with <strong>Mark handled</strong>. Only the entry's owner sees these, since only they can rotate it.</li>
+<li><strong>Possible GitHub token seen in chat X (command output, …).</strong> Text shaped like a known token (AWS, GitHub, <code>sk-</code> keys, Slack, Google, JSON web tokens, private keys, <code>password=</code> values) that is not in the vault. In files and command output only a key in its issuer's exact format counts, so example passwords in code stay quiet. Information only: <strong>Mark handled</strong> closes it. A project admin sees the project's notices; a member sees those from their own chats. Notices from DevOps chats and from server text that belongs to no project go to the owner and also show in DevOps.</li>
 </ul>
 <p>The same secret seen again in a project adds to one notice with a count, first and last seen, and the last ten places; seen again after <strong>Mark handled</strong>, it opens again. The app never stores the value: only a 12-character fingerprint made with a salt kept in <code>exposure.salt</code> in the state directory, the kind or vault entry, and where it appeared (a path or the first words of a command, with secrets removed). Matching runs on the server, with no model and nothing sent anywhere. The same limits as redaction apply, and when the server is very busy some text may go unscanned; the turn is then marked <strong>Partly unscanned</strong>.</p>
 <h3 id="key-proxy" tabindex="-1">Key proxy</h3>
@@ -469,7 +502,7 @@ Check what this project still needs before I can drive the checkout flow.
 <ul>
 <li>It listens only on a private socket in the state directory (<code>vault-proxy.sock</code>, owner-only), not on a network port.</li>
 <li>OpenCode's sandbox has no network of its own. A small forwarder inside the sandbox (Subfloor's own program) listens on the sandbox's private loopback address and passes bytes unchanged to that socket, which is the sandbox's only way out. OpenCode therefore cannot reach the Subfloor API, other programs on the server, your network or the internet.</li>
-<li>A run token works for one owner run, one provider and that project's key (the project entry, else the global one). It stops working when the run ends or its time runs out, and any answer still streaming is cut off.</li>
+<li>A run token works for one run, one provider and the keys of the person whose run it is (their project entry, else their global one). It stops working when the run ends or its time runs out, and any answer still streaming is cut off.</li>
 <li>The key is looked up for every request, so a rotated key applies to the next request without restarting anything.</li>
 <li>Only the one request path OpenCode uses for each provider is forwarded, to the provider's fixed address (or the base URL of an OpenAI-compatible entry). Redirects are not followed, and only the headers the provider needs are passed on, in both directions.</li>
 <li>When the provider rejects the key, the request gets the fixed message &quot;Subfloor vault: the provider rejected the stored key. Rotate it in Settings → Vault.&quot; and the entry shows <strong>Rejected by provider</strong>. Rate limits and other provider errors pass through so OpenCode can retry.</li>
@@ -482,19 +515,19 @@ Check what this project still needs before I can drive the checkout flow.
 <li><strong>Native</strong>, the default, lets each harness use its own web tools.</li>
 <li><strong>Ollama</strong>, <strong>Brave</strong> or <strong>Tavily</strong>: research uses only that client, with its key from <strong>Global settings → Vault</strong>. Ollama uses the same Ollama Cloud key as OpenCode. Brave Search and Tavily keys are global only. <strong>Add key</strong> beside a client opens the vault form for it.</li>
 <li>A client can be picked once its key is stored. If the key is later deleted or rejected, the choice stays: research pauses, the section shows <strong>Not ready</strong> and <strong>Research</strong> gets an amber triangle. Add or rotate the key, or pick <strong>Native</strong>.</li>
-<li>Only the server owner changes the setting, here or with <code>sf research web brave</code> (<code>sf research web</code> prints the current choice). Members see it read-only.</li>
+<li>Only the server owner changes the setting, here or with <code>sf research web brave</code> (<code>sf research web</code> prints the current choice). Members see it read-only. A client uses the key of the person whose research it is, so a member adds their own.</li>
 </ul>
 <h3 id="research-runs" tabindex="-1">Research runs</h3>
 <p><code>sf research &quot;What changed in the latest stable Rust release?&quot; --wait</code> researches a question on the web and prints the report with its sources. Add <code>--project ID</code> to file it under a project, or <code>--follow N</code> to follow up on your research number N. <code>sf research list</code>, <code>sf research show N --wait</code>, <code>sf research cancel N</code> and <code>sf research delete N</code> manage your runs; only you see them.</p>
 <ul>
 <li>The research lead is picked in this order: DeepSeek Flash (OpenCode), Sol (Codex), Sonnet (Claude Code). Each follows the latest listed model. <code>sf research lead</code> shows which are available and why not; <code>sf research lead sol</code> picks yours, and <code>sf research lead auto</code> goes back to Automatic. A picked lead is never swapped for another. DeepSeek Flash needs OpenCode on the server and a DeepSeek or Ollama Cloud key in the vault.</li>
 <li>The web comes from the <a href="#research-web">research web</a> setting when the run starts. With a client, research uses only that client and stops with a fixed message if its key is not usable.</li>
-<li>Each run gets 60 searches, 120 page reads and 45 minutes unless you change them in the form. Sources the harness did not actually see are marked &quot;reported by the model&quot;. A server restart stops a run; start it again.</li>
+<li>Each run gets 60 searches, 120 page reads and 45 minutes unless you change them in the form. Sources the harness did not actually see are marked &quot;reported by the model&quot;. After a server restart a run starts again with the same question. At a usage limit it moves to another available lead once, or waits for the reset.</li>
 <li>With <strong>Native</strong>, a Claude Code run gets only its web search and page tools, in a sandbox with no checkout and no files. It reaches the internet only through the server's egress proxy, which refuses this machine, its local network and the tailnet; the run lists each host it reached. If the server cannot build that sandbox, Sonnet is shown as unavailable.</li>
 <li>With a client, a Claude Code run gets only the server's own search and page tools and no network sandbox.</li>
 <li>With <strong>Native</strong>, an OpenCode run gets only its own page and search tools in that same sandbox, and the server checks each request before it runs. OpenCode's search sends your queries to Exa's hosted search service, not to the model provider; picking a search client stops that.</li>
 <li>With a client, an OpenCode run stays offline like any OpenCode run and gets only the server's own search and page tools for that run.</li>
-<li>Members research with their own Codex while the web setting is <strong>Native</strong>.</li>
+<li>Members research with their own accounts: their Codex, their Claude Code, or DeepSeek Flash and a search client with their own keys.</li>
 </ul>
 <p>Choose <strong>Research</strong> in the navigation drawer to start research without a lead and to open, cancel or delete your runs. Pick the lead in <strong>Global settings → Research</strong>: <strong>Automatic</strong>, or one default with its model and effort.</p>
 <p>PLN, DEV and ADM chats in Asks, Builds and sprints, and DevOps, can research when the work needs current outside facts or you ask for it. In this version Codex, Claude Code and OpenCode leads can. A lead starts at most 10 runs per turn and reads each report as untrusted data with numbered sources. The run appears under the turn and in <strong>Check in</strong> while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, <strong>Save to Docs</strong> or <strong>Follow up</strong>. Reviewers never research. When a provider gains research, an open chat on it starts one fresh session on its next turn, with the chat history replayed.</p>

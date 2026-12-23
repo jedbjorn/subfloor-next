@@ -66,12 +66,15 @@
 <a class="h2" href="workspace.html#find-an-item-by-number-and-name">Find an item by number and name</a>
 <a class="h2" href="workspace.html#add-a-project">Add a project</a>
 <a class="h2" href="workspace.html#share-a-project">Share a project</a>
+<a class="h3" href="workspace.html#what-teammates-see">What teammates see</a>
 <a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
 <a class="h2" href="workspace.html#what-agents-read-and-change">What agents read and change</a>
 <a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
 <a class="h2" href="workspace.html#skills">Skills</a>
 <a class="h2" href="workspace.html#notifications">Notifications</a>
 <a class="h2" href="workspace.html#token-vault">Token vault</a>
+<a class="h3" href="workspace.html#how-keys-are-handled">How keys are handled</a>
+<a class="h3" href="workspace.html#members-keys">Members' keys</a>
 <a class="h3" href="workspace.html#key-proxy">Key proxy</a>
 <a class="h3" href="workspace.html#research-web">Research web</a>
 <a class="h3" href="workspace.html#research-runs">Research runs</a>
@@ -95,6 +98,7 @@
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#start-with-a-card">Start with a card</a>
 <a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
 <a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
 <a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
@@ -102,6 +106,8 @@
 <a class="h2" href="delivery.html#keep-roadmap-streams-specific">Keep roadmap streams specific</a>
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
+<a class="h4" href="delivery.html#with-github-side-by-side">With GitHub: side by side</a>
+<a class="h4" href="delivery.html#without-github-one-after-another">Without GitHub: one after another</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
 <a class="h3" href="delivery.html#yolo-deliver-without-stopping-to-ask">YOLO: deliver without stopping to ask</a>
 <a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
@@ -111,6 +117,7 @@
 <a class="h2" href="delivery.html#answer-a-live-question">Answer a live question</a>
 <a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
 <a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
+<a class="h3" href="delivery.html#ci-and-review-at-the-same-time">CI and review at the same time</a>
 <a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
 <a class="h3" href="delivery.html#merge-a-pull-request-subfloor-opened">Merge a pull request Subfloor opened</a>
 <a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
@@ -274,7 +281,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha5-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.5 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha8-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.8 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -291,7 +298,7 @@
     </details>
     <main id="main" tabindex="-1"><h1 id="models-conversation-history-and-usage" tabindex="-1">Models, conversation history and usage</h1>
 <h2 id="choose-a-lead" tabindex="-1">Choose a lead</h2>
-<p>From an empty DEV chat, pick <strong>Quick fix</strong>, <strong>Medium feature</strong> or <strong>Something big</strong> on a card marked <strong>Build</strong> to prepare an implementation. The card shows the <a href="delivery.html#delivery-defaults">delivery default</a> for that workload. <strong>Ask a question</strong> never edits files. Inside an advisory draft or conversation, changing the workload or lead by itself keeps the action you already selected.</p>
+<p>A new chat begins with <a href="delivery.html#start-with-a-card">what the role can do</a>. Each card picks the preset that fits its task. Change it with the workload and the model below the composer: that keeps the task and the mode you already selected. A Build uses the <a href="delivery.html#delivery-defaults">delivery default</a> for its workload.</p>
 <p>Select the model beside the composer. <strong>Search models</strong> can find a provider, model ID, model name, role, workload or source. It includes saved primary and fallback choices across this project, earlier leads from this chat, the models Codex and Claude Code <a href="#where-model-lists-come-from">list for your account</a> and compatible <a href="#configure-opencode">OpenCode choices</a>. Below the search, <strong>Model</strong> offers the same harness models by name, with the ID each one saves. <strong>Other…</strong> accepts any ID the installed CLI takes, such as a model released after the list was read. Your installed harness and account determine which choices work.</p>
 <p>Select the effort where supported. <strong>Apply to chat</strong> pins the explicit model for subsequent sends and disables automatic fallback for this choice. <strong>Follow preset</strong> restores the latest saved route. <strong>Apply to sprint</strong> changes that assignment. Choosing another model leaves saved defaults intact. A model change while an agent is working takes effect on a future turn.</p>
 <p>Open <strong>Settings → Model presets</strong>, pick a workload, then choose <strong>Edit</strong> beside DEV, ADM, REV or PLN. Select the lead and effort, and <strong>Save preset</strong>. Presets belong to your login on the selected project. Existing chats keep their lead and routing policy until you choose a new workload or follow the updated preset. In reviewed builds and sprints, DEV, REV and PLN each resolve their own role selection. The launch captures these selections and their authorized reserve policies. Every controlled model dispatch respects the recorded choice, including repairs and conclusion. A live update stays with the current DEV recipient. <strong>Use host defaults</strong> resets the selected role and workload to Codex host settings.</p>
@@ -301,7 +308,7 @@
 <ul>
 <li>Claude Code answers the stream-json <code>initialize</code> control request with its selectable models, display names, descriptions and effort levels. The host sends only that request to <code>claude -p</code>, with the cleared environment and restricted flags of a tool-less turn and no session persistence, then closes input before any message. The CLI's own default entry becomes <strong>Claude Code default</strong>.</li>
 <li>Codex answers app-server <code>model/list</code>. The host keeps visible entries with their display names, descriptions and the effort levels a lead accepts, and notes which one is the CLI default. A separate <code>account/read</code> only tells whether a login exists. The list goes into your private Codex cache, the same one <strong>Refresh Codex</strong> updates.</li>
-<li>OpenCode choices still come from your <a href="#configure-opencode">OpenCode profile</a>.</li>
+<li>OpenCode models come from <a href="#configure-opencode">your keys</a>. The effort levels of each model are OpenCode's own: the host opens a session in its sandbox without a key, a network or a prompt and reads what each model offers. A model without levels shows no <strong>Reasoning effort</strong>.</li>
 </ul>
 <p>Lists are cached per login and provider. The host reads one again after six hours, after the CLI binary changes, or when you choose <strong>Refresh</strong> under the field. A failed or signed-out reading is tried again after a minute. Members read their own profile. The line under the field names the source and age, says <strong>Sign in under Connections to list models</strong> when the CLI has no login, or that built-in names are shown when the CLI gave no list. A failed refresh keeps the last good list and says so.</p>
 <p>Effort choices follow the levels the harness reports for the selected model, or for its default. Codex can also report levels such as <code>max</code> and <code>ultra</code>. Subfloor leads do not accept those yet, so they are left out. A saved ID that is no longer listed stays selected under <strong>Other…</strong> and saving keeps it. <strong>Claude Code default</strong> and <strong>Codex default</strong> save no ID, so the CLI or <code>SF_MODEL</code> decides.</p>
@@ -333,7 +340,7 @@
 </code></pre>
 <p>A project's own key of the same kind (<strong>Settings → Tokens</strong>) replaces the global key for that project's runs; the model list stays on the global entry. <strong>Rotate</strong> in the vault applies to the next provider request, even during a run. A rejected key fails the turn with &quot;The provider rejected the API key. Rotate the … key in Settings → Vault&quot; and the vault entry shows <strong>Rejected by provider</strong>. A locked vault, or a provider without a usable key, fails the turn at once with a message pointing to <strong>Settings → Vault</strong>.</p>
 <p><strong>Earlier setups.</strong> Before the vault, OpenCode read a plaintext key from <code>profiles/local/opencode/account.json</code> in the state directory. When that file is still there, <strong>Connections</strong> and <strong>Vault</strong> show <strong>Plaintext OpenCode key found</strong> with an <strong>Import</strong> button (on the server itself), and <code>./scripts/subfloor cli vault import</code> does the same. The import keeps your model IDs and provider id, so saved lead choices keep working, refuses to replace a key already in the vault, and deletes the file afterwards. The key was stored in plain text: rotate it at the provider, then <strong>Rotate</strong> it in the vault.</p>
-<p><strong>Collaborators.</strong> Vault keys serve the server owner's runs only. For other members OpenCode is unavailable, with the message &quot;OpenCode uses the server owner's vault keys and is not yet available to collaborators.&quot; Their Codex and Claude Code accounts are unaffected, and any file they kept in their own profile is left alone.</p>
+<p><strong>Members.</strong> Everyone in a project uses OpenCode with their own keys, added in the same <strong>Vault</strong> and <strong>Tokens</strong> screens over their normal Tailscale access. A run uses the keys of the person whose chat it is. It never falls back to the server owner's or anyone else's: without a key, the message says to add one in <strong>Settings → Vault</strong>. The model lists show the models on your own keys, so a preset or choice whose key you no longer have is shown as unavailable until you add one or pick another lead. An OpenAI-compatible endpoint a member adds must be a public HTTPS address. See <a href="workspace.html#members-keys">members' keys</a>.</p>
 <div class="table"><table>
 <thead>
 <tr>
@@ -355,8 +362,12 @@
 <td>Choose Codex or Claude Code for independent inspection or several work units. Background job follow-ups require Codex.</td>
 </tr>
 <tr>
+<td>Effort</td>
+<td>Pick one of the levels OpenCode reports for the model, or leave <strong>Default effort</strong>. A level belongs to its model, so another model starts from its own default.</td>
+</tr>
+<tr>
 <td>Usage</td>
-<td>A manual ID has no effort selection or automatic fallback. The host records token counts where supplied. It has no provider quota reading for this route.</td>
+<td>There is no automatic fallback. The host records token counts where supplied. It has no provider quota reading for this route.</td>
 </tr>
 </tbody>
 </table></div>
@@ -367,7 +378,7 @@
 <li>If you use Codex, check that your Codex list is current: choose <strong>Refresh</strong> under a Codex model field or <strong>Status → Refresh Codex</strong>. The suggestions use the saved list.</li>
 <li>Open <strong>Settings → Model presets → Suggested presets</strong> in the project. The action appears while any choices are missing. Choose <strong>Codex</strong>, <strong>Claude Code</strong> or <strong>Both · usage reserve</strong>. Check your login and the project name. <a href="../guide/preview/suggested-presets.png">See the preview</a>.</li>
 <li>Check each model ID. Suggestions use the newest numbered Astra, Sol and Luna entries they recognize in your Codex list. You can enter different IDs. Each field suggests the IDs your harness lists. With Claude Code, the Opus, Sonnet and Fable aliases are filled in for you. Check that your account lists them or supply an exact ID. A blank field inherits that provider’s default. The installed harness checks support at launch.</li>
-<li>Review the primary, effort and optional alternate in each cell. For <strong>Something big</strong> with both providers, PLN starts with the Claude planning choice at high effort and has Astra high as the alternate. DEV starts with Astra high, with Opus high as the alternate. REV starts with Opus high and can use Astra medium. Codex effort can change to match reported support. Check the preview before saving.</li>
+<li>Review the primary, effort and optional alternate in each cell. For <strong>Something big</strong> with both providers, PLN starts with the Claude planning choice at high effort and has Astra high as the alternate. DEV starts with Astra high, with Opus high as the alternate. REV starts with Opus high and can use Astra medium. With both providers, the suggested REV is always of another AI family than DEV. Codex effort can change to match reported support. Check the preview before saving.</li>
 <li>Choose <strong>Fill missing presets</strong>. The update fills missing choices across all 16 combinations in one transaction. Existing choices marked <strong>Kept</strong> stay intact. If another tab changed a choice, review the updated preview first.</li>
 </ol>
 <p>The setup leaves Solo or Team mode as it was. It starts no work and never changes queued work or the lead pinned to an existing chat. Reset or edit an individual slot at any time. The starter choices keep their concrete IDs unless you opt into <a href="#follow-the-latest-compatible-model">following a compatible model</a>. Provider aliases and inherited defaults can resolve differently as the provider or server changes.</p>
