@@ -442,8 +442,10 @@ if not isolated and ("Choose a report layout" in request or "Ask it again if it 
     ask(request, frame)
 else:
     reply(frame, turn={"id":turn})
-if "HOLD:" in prompt:
-    hold_turn(prompt, Path(os.environ["CODEX_HOME"]))
+# Not the titles of active work that PLN is told about after the request.
+_asked = prompt.split("\nActive work. You manage")[0]
+if "HOLD:" in _asked:
+    hold_turn(_asked, Path(os.environ["CODEX_HOME"]))
 def say_halfway():
     emit("item/started",item={"type":"agentMessage","id":"halfway"})
     emit("item/completed",item={"type":"agentMessage","id":"halfway","phase":"commentary","text":"I’m halfway there."})

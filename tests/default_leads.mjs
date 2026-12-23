@@ -71,15 +71,19 @@ try {
 
     // One's own choice, and back.
     await button('Edit PLN preset').click()
-    assert.equal(await dialog.getByRole('combobox', { name: 'Provider' }).inputValue(), 'claude')
+    assert.equal(await dialog.getByRole('combobox', { name: 'Provider', exact: true }).inputValue(), 'claude')
     assert.equal(await button('Back to default', dialog).count(), 0)
     await shots('editor')
-    await dialog.getByRole('combobox', { name: 'Provider' }).selectOption('opencode')
-    await dialog.getByLabel('Model ID').selectOption('ollama-cloud/kimi-k3.1-pro')
+    // The default's fallbacks come along; one goes, the others stay in order.
+    assert.equal(await dialog.getByRole('button', { name: /^Remove fallback/ }).count(), 3)
+    await dialog.getByRole('button', { name: /^Remove fallback/ }).first().click()
+    await dialog.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('opencode')
+    await dialog.getByLabel('Model ID', { exact: true }).selectOption('ollama-cloud/kimi-k3.1-pro')
     await button('Save preset').click()
     await dialog.waitFor({ state: 'detached' })
     await role('PLN').getByText('ollama-cloud/kimi-k3.1-pro').waitFor()
-    assert.doesNotMatch(await role('PLN').innerText(), /Then|Default\n/)
+    await role('PLN').getByText(/At 90% → Claude Code · opus .*, then kimi-k3\.1-pro/).waitFor()
+    assert.doesNotMatch(await role('PLN').innerText(), /Default\n/)
     await button('Edit PLN preset').click()
     await button('Back to default', dialog).click()
     await dialog.waitFor({ state: 'detached' })

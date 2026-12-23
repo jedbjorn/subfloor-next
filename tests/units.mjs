@@ -272,7 +272,7 @@ export async function units(page, browser, url, { project, title, question }, sh
   await updates.first().getByLabel('Accepted by Claude Code', { exact: true }).waitFor()
   await button('Review changes').click()
   await review.getByRole('button', { name: /Cover fractional inputs/ }).click()
-  await dialog.getByText(/Using your fallback/).waitFor()
+  await dialog.getByText(/the next fallback/).waitFor()
   assert.match(await dialog.innerText(), /DEV · Claude Code · sonnet/)
   await fits()
   console.log('✓ Cancellation during read-only work skips later units. Fallback routing, live updates and receipts agree.')

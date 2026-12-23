@@ -337,8 +337,13 @@ def exercise(h, project, fresh):
     concluded = current(run)["delivery"]["conclusion"]
     assert current(run)["delivery"]["stage"] == "concluded" and card() == "shipped"
     assert current(run)["card"]["pull_request"]["number"] == pull["number"]
+    # The sprint may merge, and CI is Off here: it still waits for the running
+    # check, and the red one is repaired first.
+    until(lambda: watch(run)["merge"]["wait"] == "checks_running", what="the merge waits for the running check")
     report(head_of(pull), [job("Tests", "timed_out")])
     until(lambda: card() == "in_progress", what="the card back in progress")
+    assert not (root / "merge-calls.log").exists() and git("rev-parse", "main") == base
+    request("runs/" + run["id"] + "/merges", {"allow": False})
     until(lambda: len(rounds(run)) == 2, what="the sprint's repair round")
     run = h.wait_for(run, "verified", timeout=60)
     assert card() == "shipped"
@@ -348,7 +353,7 @@ def exercise(h, project, fresh):
     assert after["stage"] == "concluded" and after["conclusion"] == concluded
     assert sql("SELECT count(*) FROM documents") == documents
     assert len(commits(reviewed(run))) == 2 and current(run)["git_handoff"]
-    print("✓ A concluded sprint repairs a late red check and keeps its conclusion. Its card goes back until it is approved again.", flush=True)
+    print("✓ A concluded sprint waits for a running check, repairs a late red one and keeps its conclusion. Its card goes back until it is approved again.", flush=True)
 
     # ---- The secret check refuses the push: the review goes on
     ci({"1": [job("Tests")]})
