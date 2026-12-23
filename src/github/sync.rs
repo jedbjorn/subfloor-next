@@ -8,9 +8,27 @@
 use super::{credential, push};
 use crate::runner::{follow, process};
 use anyhow::{Context, Result, ensure};
-use std::{path::Path, time::Duration};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, LazyLock, Mutex},
+    time::Duration,
+};
 use tokio::time::timeout;
 use uuid::Uuid;
+
+/// One fetch per project at a time: both hops write the same refs.
+static FETCHING: LazyLock<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
+
+fn slot(project: Uuid) -> Arc<tokio::sync::Mutex<()>> {
+    FETCHING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(project)
+        .or_default()
+        .clone()
+}
 
 /// Fetch `default` from the bound repository into its `refs/subfloor/base/` ref.
 /// `have` is a commit the project already has. Returns the fetched commit.
@@ -22,6 +40,8 @@ pub(crate) async fn fetch(
     have: &str,
 ) -> Result<String> {
     ensure!(super::broker::valid_base(default), "Invalid default branch");
+    let slot = slot(project);
+    let _one = slot.lock().await;
     ensure!(
         matches!(have.len(), 40 | 64) && have.bytes().all(|c| c.is_ascii_hexdigit()),
         "Invalid base commit"

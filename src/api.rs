@@ -1011,6 +1011,14 @@ pub(crate) async fn enqueue(
             "YOLO needs a sprint or mini-sprint with independent review.",
         ));
     }
+    // A reviewed Build in the chat of a sprint's unit that stopped goes on
+    // with that unit.
+    let unit = if t.reviewer.is_some() && t.kind == "build" && t.conversation_id.is_some() {
+        crate::conductor::parallel::unit_of(tx, cid).await?
+    } else {
+        None
+    };
+    let (sprint, item) = unit.as_ref().map(|(s, i, ..)| (*s, *i)).unzip();
     let mut delivery = None;
     if let Some(reviewer) = t.reviewer.as_ref() {
         if t.kind == "ask" || t.wake_on_jobs {
@@ -1037,6 +1045,9 @@ pub(crate) async fn enqueue(
             crate::delivery::plan(app, tx, id, login, feature_id, prompt, options).await?;
         plan.maintenance_base = t.maintenance_base.clone();
         plan.bot_pr = t.bot_pr.take();
+        if let Some((_, _, before, task)) = unit {
+            plan.go_on_with(before, task);
+        }
         delivery = Some(sqlx::types::Json(plan));
     } else if t.live_drive || t.planner.is_some() || t.repairs.is_some() {
         return Err(bad(
@@ -1057,13 +1068,16 @@ pub(crate) async fn enqueue(
         .and_then(|plan| plan.decision_ids.as_deref())
         .unwrap_or_default();
     sqlx::query("INSERT INTO runs
-        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant)
+        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item)
         SELECT $1,$2,$3,$4,$5,$6,$7,p.machine_id,p.environment_revision,e.packs,e.pack_versions,e.revit_year,$9,$10,$11,
-               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12
+               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14
         FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
         WHERE p.id=$8 RETURNING id")
-        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant)
+        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item)
         .fetch_one(&mut **tx).await?;
+    if let Some(item) = item {
+        crate::conductor::parallel::takes_over(tx, item, rid).await?;
+    }
     if let (Some(plan), Some(feature), Some(scope)) = (&delivery, feature_id, &scope) {
         let shown = format!("{scope}{}", plan.decisions);
         crate::planning::scope::save(tx, id, feature, rid, &shown).await?;
@@ -1167,6 +1181,7 @@ pub(crate) async fn cancel_run(app: &App, login: &str, id: Uuid) -> Api<()> {
         return Err(conflict("No active run to cancel."));
     };
     crate::scheduler::interrupt(id);
+    crate::conductor::parallel::stop_units(app, id).await?;
     // Research the conversation started keeps running after a turn ends,
     // but not after the operator cancels it.
     crate::research::stop_conversation(app, login, conversation).await?;

@@ -206,6 +206,62 @@ pub(super) async fn base_revision(repo: &Path, worktree: &Path) -> Result<String
     start(repo).await
 }
 
+/// Create a conversation's worktree at `commit`, a commit of the default
+/// branch the host fetched, whatever the operator's checkout is on.
+pub(super) async fn place(repo: &Path, path: &Path, commit: &str) -> Result<()> {
+    let repo = fs::canonicalize(repo).await?;
+    top_level(&repo).await?;
+    let parent = path.parent().context("Missing workspace parent")?;
+    fs::create_dir_all(parent).await?;
+    ensure!(
+        !fs::canonicalize(parent).await?.starts_with(&repo),
+        "Keep Subfloor data outside the project checkout"
+    );
+    let mut add = git(&repo);
+    add.args(["worktree", "add", "--detach", "--quiet", "--"])
+        .arg(path)
+        .arg(commit);
+    process::output(&mut add, 16384)
+        .await
+        .context("Cannot create a detached conversation worktree")?;
+    query(path, &["update-ref", BASE, commit])
+        .await
+        .context("Cannot record the worktree's base revision")?;
+    Ok(())
+}
+
+/// Take back a worktree that was placed and never used.
+pub(super) async fn unplace(repo: &Path, path: &Path) -> Result<()> {
+    let mut remove = git(repo);
+    remove
+        .args(["worktree", "remove", "--force", "--"])
+        .arg(path);
+    process::output(&mut remove, 16384).await?;
+    Ok(())
+}
+
+/// Move a conversation's worktree without edits of its own to `commit`. Its
+/// recorded base stays, so its changes are everything since then.
+pub(super) async fn move_to(path: &Path, commit: &str) -> Result<()> {
+    let path = fs::canonicalize(path).await?;
+    top_level(&path).await?;
+    let clean = query(&path, &["rev-parse", "--verify", "HEAD^{tree}"]).await?;
+    ensure!(
+        query(&path, &["rev-parse", "--symbolic-full-name", "HEAD"]).await? == "HEAD"
+            && task_tree(&path, true).await? == clean,
+        "The sprint's own worktree has edits"
+    );
+    query(&path, &["checkout", "--detach", "--quiet", commit]).await?;
+    Ok(())
+}
+
+/// The work until here is on the default branch: later work in this
+/// conversation is measured from where its worktree is now.
+pub(super) async fn settle_base(path: &Path) -> Result<()> {
+    query(path, &["update-ref", BASE, "HEAD"]).await?;
+    Ok(())
+}
+
 /// A text file of a revision, following links that stay inside the
 /// repository. None when it is absent or a link leaves it.
 pub(super) async fn file_at(

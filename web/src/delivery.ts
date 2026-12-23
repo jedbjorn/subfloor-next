@@ -88,6 +88,8 @@ export function liveRound(delivery: Delivery) {
 type Result = Pick<Run, 'status' | 'kind' | 'delivery'>
 
 function approved(delivery: Delivery) {
+  // Units side by side were each approved in a run of their own.
+  if (delivery.parallel) return !!delivery.merged
   const latest = delivery.rounds.at(-1)
   return latest?.check === 'passed' && latest.verdict === 'approved' && latest.reviewer &&
     latest.tree && latest.base && latest.evidence?.trim() && !latest.gaps?.trim() &&

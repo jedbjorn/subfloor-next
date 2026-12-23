@@ -215,6 +215,7 @@ async fn ended(
     if let Some(owner) = owner {
         app.private_changed(&owner);
     }
+    crate::conductor::parallel::wake();
     Ok(())
 }
 

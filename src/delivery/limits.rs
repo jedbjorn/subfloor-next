@@ -153,13 +153,20 @@ impl Sprint<'_> {
 
     async fn pinned(&self, seat: &str, unit: Option<usize>) -> Result<Vec<(Lead, &'static str)>> {
         let rows = sqlx::query_as::<_, (String, Option<String>, Option<String>, bool)>(
-            "SELECT DISTINCT ON (set_by, unit IS NULL) provider,model,effort,set_by='operator'
-             FROM route_overrides WHERE run_id=$1 AND role=$2 AND (unit IS NULL OR unit=$3)
-             ORDER BY set_by, unit IS NULL, created_at DESC, id DESC",
+            // A unit of a sprint also takes what was picked on the sprint: for
+            // this unit like its own picks, for every unit after them.
+            "SELECT DISTINCT ON (set_by, broad) provider,model,effort,operator FROM (
+                SELECT *,set_by='operator' AS operator,
+                    unit IS NULL AND ($4::uuid IS NULL OR run_id=$4) AS broad
+                FROM route_overrides WHERE role=$2 AND ((run_id=$1 AND (unit IS NULL OR unit=$3))
+                    OR (run_id=$4 AND (unit IS NULL OR unit=$5)))) o
+             ORDER BY set_by, broad, created_at DESC, id DESC",
         )
         .bind(self.id)
         .bind(seat)
         .bind(unit.map(|u| u as i32))
+        .bind(self.plan.part().map(|p| p.sprint))
+        .bind(self.plan.part().map(|p| p.unit as i32))
         .fetch_all(&self.app.db)
         .await?;
         let mut picks: Vec<_> = rows
@@ -611,7 +618,7 @@ async fn opencode_listed(app: &App, login: &str, run: Uuid, seat: &str, lead: &L
 }
 
 /// The seat a running delivery stage belongs to, if a model runs it.
-fn stage_seat(stage: &str) -> Option<&'static str> {
+pub(super) fn stage_seat(stage: &str) -> Option<&'static str> {
     match stage {
         "planning" | "concluding" => Some("PLN"),
         "development" | "repair" => Some("DEV"),
@@ -699,12 +706,23 @@ pub(crate) async fn set_route(
     if waiting_seat(&plan, &request.role, request.unit) {
         go_on(&mut tx, id, &mut plan, &lead).await?;
     }
+    let mut stopped = Vec::new();
+    if plan.side_by_side() && request.role != "PLN" {
+        stopped = parallel::forward(&mut tx, id, &request.role, request.unit, &lead, request.now)
+            .await?
+            .0;
+    }
     tx.commit().await?;
     if stopping {
-        crate::scheduler::interrupt(id);
+        stopped.push(id);
+    }
+    for id in &stopped {
+        crate::scheduler::interrupt(*id);
     }
     app.changed();
-    Ok(axum::Json(json!({"ok":true,"stopping":stopping})))
+    Ok(axum::Json(
+        json!({"ok":true,"stopping":!stopped.is_empty()}),
+    ))
 }
 
 #[derive(Deserialize)]

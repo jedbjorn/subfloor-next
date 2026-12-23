@@ -935,6 +935,9 @@ elif readonly:
         answer = route_directive(prompt, request)
     else:
         answer = prompt if "repeat context" in request else "Claude inspected the checkout read-only."
+elif "\nSprint unit: {" in prompt and "DO {" in request and not repairing:
+    import fixture_parallel
+    answer = fixture_parallel.build(prompt, request, resumed)
 elif Path("analytics.py").is_file():
     import analytics_case
     answer = analytics_case.build(repairing, prompt)

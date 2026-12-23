@@ -157,6 +157,9 @@ impl Plan {
         if self.plan.as_ref().is_some_and(|s| !s.feasible()) {
             return Some(Next::Settle);
         }
+        if self.parallel {
+            return self.sprint_step();
+        }
         let Some((attempt, round)) = self.rounds.iter().enumerate().next_back() else {
             if self.bot_pr.is_some() {
                 return Some(Next::Assess);
@@ -183,13 +186,9 @@ impl Plan {
         }
     }
 
-    /// The next unit to build. Units still run one at a time, in their
-    /// planned order.
-    ///
-    /// HOOK (parallel units, a later slice): every unit whose prerequisites
-    /// are done is ready here. Starting them together means returning them
-    /// all, queueing one step per work item, and replacing the migration's
-    /// `one_active_step` index with one active step per item.
+    /// The next unit to build where units share the sprint's checkout: one
+    /// at a time, in their planned order. With pull requests of their own
+    /// they run side by side instead (`sprint_step`).
     fn ready_unit(&self) -> Option<usize> {
         let mut units: Vec<_> = self.units.iter().collect();
         units.sort_by_key(|u| u.order);
@@ -415,6 +414,9 @@ impl Sprint<'_> {
                 job.background = None;
                 job.session = None;
                 job.inbox = None;
+                if self.plan.parallel {
+                    return self.conclude_merged(job, stop).await;
+                }
                 let last = self.plan.rounds.len().saturating_sub(1);
                 let saved = self.saved_candidate(last).await?;
                 runner::confirm_delivery(job, &saved).await?;
@@ -492,7 +494,8 @@ impl Sprint<'_> {
                 "The maintenance source changed."
             );
         }
-        if let Some(spec) = &self.plan.plan {
+        // A unit with its own pull request starts from the default branch.
+        if let Some(spec) = self.plan.plan.as_ref().filter(|_| self.plan.part.is_none()) {
             let checkout = runner::planned_checkout(job).await?;
             ensure!(
                 checkout.tree == spec.tree(),

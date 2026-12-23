@@ -309,8 +309,12 @@ def merging(root, method, route, listed, pulls, remote):
                 reply(405, {"message": "Pull Request is still a draft"})
             if body["sha"] != head:
                 reply(409, {"message": "Head branch was modified. Review and try the merge again."})
-            tree = git("rev-parse", head + "^{tree}").stdout.strip()
             parent = git("rev-parse", "refs/heads/main").stdout.strip()
+            # A squash merges both sides since they parted, as GitHub does.
+            joined = git("merge-tree", "--write-tree", "--allow-unrelated-histories", parent, head)
+            if joined.returncode:
+                reply(405, {"message": "Pull Request is not mergeable"})
+            tree = joined.stdout.split()[0]
             people = {"GIT_AUTHOR_NAME": "GitHub", "GIT_AUTHOR_EMAIL": "noreply@github.invalid",
                       "GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.invalid"}
             sha = git("commit-tree", tree, "-p", parent, "-m", body["commit_title"],
@@ -361,9 +365,17 @@ def scripted_ci(root, method, route, listed, remote):
     assert method == "GET", route
     config = json.loads((root / "ci.json").read_text())
 
+    def git(*args):
+        return subprocess.run(["git", "--git-dir", str(remote), *args], capture_output=True, text=True)
+
     def checks(sha):
         if sha in config.get("commits", {}):
             return config["commits"][sha]
+        # Or by what the commit holds: a file it has, one it lacks (parallel.py).
+        for has, lacks, found in config.get("files", []):
+            names = git("ls-tree", "--name-only", sha).stdout.split()
+            if has in names and lacks not in names:
+                return found
         names = subprocess.run(["git", "--git-dir", str(remote), "log", "--first-parent", "--format=%an", sha],
                                capture_output=True, text=True).stdout.splitlines()
         own = next((i for i, name in enumerate(names) if name != "Subfloor Next"), len(names))
@@ -373,7 +385,9 @@ def scripted_ci(root, method, route, listed, remote):
     found = re.fullmatch(rf"/repos/{REPO}/pulls/(\d+)", route)
     if found:
         pull = next(p for p in listed if str(p["number"]) == found.group(1))
-        answer(200, {}, {"merged": False, "mergeable_state": "clean", **pull})
+        head = git("rev-parse", "--verify", "-q", "refs/heads/" + pull["head"]["ref"]).stdout.strip()
+        apart = head and git("merge-tree", "--write-tree", "refs/heads/main", head).returncode
+        answer(200, {}, {"merged": False, "mergeable_state": "dirty" if apart else "clean", **pull})
         return True
     found = re.fullmatch(rf"/repos/{REPO}/commits/([0-9a-f]{{40}})/(check-runs|statuses)\?.*", route)
     if found:

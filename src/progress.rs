@@ -167,7 +167,8 @@ fn timed(query: &str) -> String {
     format!(
         "WITH measured AS (
             SELECT t.* FROM timed_deliveries t
-            WHERE NOT EXISTS (
+            -- Units side by side wait for merges, which measure people.
+            WHERE t.delivery->>'parallel' IS NULL AND NOT EXISTS (
               SELECT FROM jsonb_array_elements(t.delivery->'units') AS units(item)
               WHERE item->>'state' IS DISTINCT FROM 'done'
                  OR ((t.milestones->>'development1')::bigint >= run_ms(t.started_at)
@@ -450,7 +451,13 @@ fn steps(run: &Value, clock: &Value, success: bool, waits: &Waits) -> (Vec<Value
     let repairing =
         delivery["stage"] == "repair" || !marks[format!("repair{}", rounds.len() + 1)].is_null();
     let n = (rounds.len() + usize::from(repairing)).max(1);
+    // Units side by side are checked and reviewed in runs of their own.
+    let apart = delivery["parallel"] == true;
     for round in 1..=n {
+        if apart {
+            phases.push(("development", 1));
+            break;
+        }
         phases.push((if round == 1 { "development" } else { "repair" }, round));
         if clock["check"] == true {
             phases.push(("checking", round));
@@ -549,7 +556,7 @@ fn unit_steps(
     waits: &Waits,
 ) {
     let units = ordered_units(&run["delivery"]);
-    if units.is_empty() {
+    if units.is_empty() || run["delivery"]["parallel"] == true {
         return;
     }
     let Some(dev) = steps.iter().position(|s| s["stage"] == "development") else {
@@ -652,10 +659,14 @@ pub(crate) fn project(mut run: Value) -> Value {
     if clock.is_null() {
         return run;
     }
-    let history = &clock["forecast"];
+    let delivery = &run["delivery"];
+    let history = if delivery["parallel"] == true {
+        &Value::Null
+    } else {
+        &clock["forecast"]
+    };
     let start = &clock["started_ms"];
     let end = &clock["ended_ms"];
-    let delivery = &run["delivery"];
     let closed = if delivery["planner"].is_null() {
         delivery.is_null() || delivery["stage"] == "approved"
     } else {
@@ -688,7 +699,7 @@ pub(crate) fn project(mut run: Value) -> Value {
         "interrupted":clock["interrupted"],"steps":steps,
         "mixed_routes":history["mixed_routes"]==true,"samples":history["samples"].as_u64().unwrap_or_default(),"last_seconds":history["last_seconds"],
         "initial":forecast(start,&history["initial"],finish,&waits), "refined":refined,
-        "planner":planner(&clock,&run["delivery"]["plan"]["estimate_minutes"],finish,&waits)
+        "planner":planner(&clock,if history.is_null() { history } else { &run["delivery"]["plan"]["estimate_minutes"] },finish,&waits)
     });
     waits.annotate(&mut run["timing"], "started_ms", end.as_i64());
     if let Some((at, expiry)) = waits.pending

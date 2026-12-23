@@ -23,6 +23,7 @@ FROM (
     JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
     CROSS JOIN LATERAL (SELECT r.delivery->>'stage' AS at) s
     WHERE r.status IN ('queued','running','blocked') AND r.kind IN ('build','sprint') AND NOT r.cancel_requested
+      AND r.sprint_run IS NULL
       AND c.project_id=$1 AND c.owner_login<>$2
       AND EXISTS(SELECT FROM members WHERE project_id=$1 AND login=$2)
       -- Work that stopped waits for its person only while nothing follows it.

@@ -242,6 +242,7 @@ pub(crate) async fn answer(
     let round = open.round;
     let objections = open.objections.clone();
     let rewrite = open.rewrite;
+    let mut rewritten = None;
     let reply = match answer.choice.as_str() {
         "go" => {
             if kind == "sprint"
@@ -325,6 +326,7 @@ pub(crate) async fn answer(
             if let Some(open) = plan.escalations.last_mut() {
                 open.choice = Some("rewrite".into());
             }
+            rewritten = plan.part().map(|p| p.sprint);
             sqlx::query(
                 "UPDATE runs SET delivery=$2,question=NULL,status='cancelled',cancel_requested=true,
                     progress='Cancelled to rewrite the spec' WHERE id=$1",
@@ -339,6 +341,14 @@ pub(crate) async fn answer(
         _ => return Err(crate::bad("Choose keep going or stop.")),
     };
     tx.commit().await?;
+    // The spec is the whole sprint's: rewriting it from one unit ends them all.
+    if let Some(sprint) = rewritten {
+        match crate::api::cancel_run(&app, &login, sprint).await {
+            // It ended by itself meanwhile.
+            Err(crate::ApiError(axum::http::StatusCode::CONFLICT, _)) => {}
+            ended => ended?,
+        }
+    }
     app.changed();
     Ok(axum::Json(reply))
 }

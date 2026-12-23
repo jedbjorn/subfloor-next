@@ -29,6 +29,14 @@ SELECT jsonb_build_object(
         'live_drive',CASE WHEN r.delivery->>'live_drive' IS NOT NULL THEN true END,
         'repairs',r.delivery->'repairs','timeout_seconds',r.delivery->'timeout_seconds',
         'units',r.delivery->'units','max_units',r.delivery->'max_units',
+        -- Units side by side: what REV approved in each one's pull request.
+        'parts',CASE WHEN r.delivery->>'parallel'='true' THEN (
+            SELECT jsonb_agg(jsonb_build_object('unit',i.unit,'title',i.title,'kind',i.kind,'task',i.task,
+                'requires',i.requires,'summary',i.summary,'number',q.number,'repository',q.repository,
+                'rounds',jsonb_array_length(u.delivery->'rounds'),'last',u.delivery#>'{rounds,-1}',
+                'liberties',u.delivery->'liberties','yolo',u.delivery->'yolo') ORDER BY i.position)
+            FROM work_items i LEFT JOIN runs u ON u.id=i.unit_run LEFT JOIN pull_requests q ON q.run_id=u.id
+            WHERE i.run_id=r.id) END,
         'rounds',r.delivery->'rounds','yolo',r.delivery->'yolo','liberties',r.delivery->'liberties'))
 FROM runs r JOIN conversations c ON r.conversation_id=c.id
 JOIN projects p ON p.id=c.project_id
@@ -42,9 +50,9 @@ LEFT JOIN document_numbers sn ON sn.project_id=p.id AND sn.document_id=spec.id
 LEFT JOIN document_numbers gn ON gn.project_id=p.id AND gn.document_id=guide.id
 WHERE r.id=$1 AND c.owner_login=$2 AND r.kind='sprint' AND r.status='verified'
   AND r.finished_at IS NOT NULL AND NOT r.cancel_requested AND NOT r.interrupted
-  AND named_checks_passed(r.named_checks,r.delivery#>'{rounds,-1,checks}',r.delivery#>>'{rounds,-1,tree}')
+  AND (r.delivery->>'parallel'='true' OR (named_checks_passed(r.named_checks,r.delivery#>'{rounds,-1,checks}',r.delivery#>>'{rounds,-1,tree}')
   AND (r.named_checks='[]' OR r.review_fingerprint=reviewed_version(r)
-      OR (r.review_fingerprint IS NULL AND r.diff=''))
+      OR (r.review_fingerprint IS NULL AND r.diff=''))))
   AND r.delivery->>'stage'='concluded' AND r.delivery#>>'{plan,feasible}'='true'
   AND r.delivery#>>'{plan,spec}'=spec.body
   AND r.delivery#>>'{conclusion,spec_id}'=d.spec_id::text

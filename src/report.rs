@@ -42,22 +42,9 @@ pub async fn open(
     );
     let delivery = &run["delivery"];
     let rounds = delivery["rounds"].as_array().ok_or_else(missing)?;
-    let (last, previous) = rounds.split_last().ok_or_else(missing)?;
-    if last["verdict"] != "approved"
-        || !unit_chain(delivery, &rounds[0]["tree"])
-        || previous.iter().any(|r| r["verdict"] != "changes_requested")
-        || last["check"] != "passed"
-        || last["reviewer"].is_null()
-        || ["base", "tree", "evidence"]
-            .iter()
-            .any(|k| text(&last[k]).trim().is_empty())
-        || !text(&last["gaps"]).trim().is_empty()
-        || (delivery["live_drive"] == true && last["drive"]["passed"] != true)
-        || text(&delivery["conclusion"]["summary"]).trim().is_empty()
-    {
+    if text(&delivery["conclusion"]["summary"]).trim().is_empty() || !reviewed(delivery, rounds) {
         return Err(missing());
     }
-
     // Only the files attested for this exact round are eligible. No developer
     // attachments, no reliance on filenames alone and no second durable copy.
     let media = sqlx::query_as::<_, Media>(
@@ -106,6 +93,29 @@ pub async fn open(
         Html(html),
     )
         .into_response())
+}
+
+/// REV approved the whole candidate, or each unit that had its own.
+fn reviewed(delivery: &Value, rounds: &[Value]) -> bool {
+    if !delivery["parts"].is_null() {
+        return items(&delivery["parts"]).iter().all(|p| {
+            p["kind"] == "report"
+                || (p["last"]["verdict"] == "approved" && p["last"]["check"] == "passed")
+        });
+    }
+    let Some((last, previous)) = rounds.split_last() else {
+        return false;
+    };
+    last["verdict"] == "approved"
+        && unit_chain(delivery, &rounds[0]["tree"])
+        && previous.iter().all(|r| r["verdict"] == "changes_requested")
+        && last["check"] == "passed"
+        && !last["reviewer"].is_null()
+        && ["base", "tree", "evidence"]
+            .iter()
+            .all(|k| !text(&last[k]).trim().is_empty())
+        && text(&last["gaps"]).trim().is_empty()
+        && (delivery["live_drive"] != true || last["drive"]["passed"] == true)
 }
 
 fn text(v: &Value) -> &str {
@@ -286,6 +296,73 @@ fn work_units(html: &mut String, delivery: &Value, clock: &Value) {
                 escape(&unit["after"])
             );
         }
+        *html += "</div>";
+    }
+    *html += "</section>";
+}
+
+/// The units of a sprint that ran side by side, each as REV approved it.
+fn parts(html: &mut String, parts: &[Value]) {
+    let built = parts.iter().filter(|p| p["kind"] != "report");
+    let count = built.clone().count();
+    let reviews: u64 = built.filter_map(|p| p["rounds"].as_u64()).sum();
+    *html += &format!(
+        r#"<dl><div><dt>Units</dt><dd>{}</dd></div>
+<div><dt>Pull requests</dt><dd>{}</dd></div>
+<div><dt>Reviews</dt><dd>{reviews}</dd></div>
+<div><dt>Repairs</dt><dd>{}</dd></div></dl></section>
+<section class="units"><h2>DEV work units</h2>"#,
+        parts.len(),
+        parts.iter().filter(|p| p["number"].is_u64()).count(),
+        reviews.saturating_sub(count as u64)
+    );
+    for part in parts {
+        let last = &part["last"];
+        let mut about = vec![
+            if part["kind"] == "report" {
+                "Read-only report"
+            } else {
+                "Build"
+            }
+            .to_owned(),
+        ];
+        if let Some(number) = part["number"].as_u64() {
+            about.push(format!("{}#{number}", escape(&part["repository"])));
+        }
+        match part["rounds"].as_u64() {
+            Some(1) => about.push("1 review round".into()),
+            Some(rounds) => about.push(format!("{rounds} review rounds")),
+            None => {}
+        }
+        let needs: Vec<_> = items(&part["requires"])
+            .iter()
+            .filter_map(Value::as_u64)
+            .map(|n| n.to_string())
+            .collect();
+        if !needs.is_empty() {
+            about.push(format!("After unit {}", needs.join(", ")));
+        }
+        *html += &format!(
+            r#"<div class="unit"><h3>Unit {} · {}</h3><div class="note">{}</div><p><b>PLN task</b> · {}</p>"#,
+            part["unit"].as_u64().unwrap_or_default(),
+            escaped_label(&part["title"]),
+            about.join(" · "),
+            escape(&part["task"])
+        );
+        if !text(&part["summary"]).is_empty() {
+            *html += &format!("<p><b>DEV summary</b> · {}</p>", escape(&part["summary"]));
+        }
+        if !last.is_null() {
+            *html += &format!(
+                r#"<p><b>REV approved</b> · {}</p><div class="note"><b>DEV</b> {} &nbsp; <b>REV</b> {}<br>
+Tree <code>{}</code></div>"#,
+                escape(&last["evidence"]),
+                ran(&last["developer"], &last["dev_route_reason"]),
+                ran(&last["reviewer"], &last["route_reason"]),
+                escape(&last["tree"])
+            );
+        }
+        liberties(html, part);
         *html += "</div>";
     }
     *html += "</section>";
@@ -495,20 +572,31 @@ impl Report<'_> {
 <div class="line"><span class="overline">{}</span><span>{}</span></div>
 <h1>{title}</h1>{feature}
 <p class="summary">{}</p>
-<p class="byline"><strong>PLN concluded</strong> · REV approved round {}. Release remains with the operator.</p>
+<p class="byline"><strong>PLN concluded</strong> · REV approved {}. Release remains with the operator.</p>
 "#,
             include_str!("report.css"),
             include_str!("../web/public/mark.svg"),
             escaped_label(&r["project"]),
             escape(&r["closed"]),
             escape(&d["conclusion"]["summary"]),
-            rounds.len()
+            if d["parts"].is_null() {
+                format!("round {}", rounds.len())
+            } else {
+                "each unit in its own pull request".to_owned()
+            }
         );
         if r["outdated"] == true {
             html += "<p class='notice'>The dev target has changed. Results apply only to the recorded environment.</p>";
         }
         if r["later"] == true {
             html += "<p class='notice'>Later work in this conversation may have changed the worktree.</p>";
+        }
+        if !d["parts"].is_null() {
+            parts(&mut html, items(&d["parts"]));
+            self.records(&mut html);
+            html += r##"<footer><span>Private sprint report</span><a href="#top">Back to top ↑</a></footer>
+</main></body></html>"##;
+            return html;
         }
         let count = rounds.len();
         let flags = r["flags"].as_object().map_or(0, |f| f.len());

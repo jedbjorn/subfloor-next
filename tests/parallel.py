@@ -1,0 +1,327 @@
+"""Units of a sprint side by side, run via integration.py --parallel.
+
+Each unit that builds has its own chat, worktree, branch and draft pull
+request. git_push.py's file:// repository and the gh fixture stand in for
+GitHub; fixture_parallel.py is the models. Held turns (HOLD:name) show what
+runs at the same time."""
+import json
+import subprocess
+import time
+import uuid
+from pathlib import Path
+
+import draft_pr
+import git_push
+import merge
+
+REPO = git_push.REPO
+job = draft_pr.job
+
+
+def exercise(h, project, fresh):
+    request, root, sql, repo = h.request, h.state.parent, h.sql, h.repo
+    remote = git_push.remote_root(h) / f"{REPO}.git"
+    ci_file, pulls_file = root / "ci.json", root / "pulls.json"
+    calls, merges_log = root / "github-calls.log", root / "merge-calls.log"
+    codex_holds, claude_holds = Path(h.env["CODEX_HOME"]) / "holds", Path(h.env["CLAUDE_CONFIG_DIR"]) / "holds"
+    for folder in (codex_holds, claude_holds):
+        folder.mkdir(exist_ok=True)
+    path = "projects/" + project["id"]
+    git_push.expect(h, (root / "gh-login-token").read_text())
+    codex = {"provider": "codex", "workload": "medium"}
+    claude = {"provider": "claude", "model": "sonnet", "workload": "medium"}
+
+    def until(check, timeout=30, what="condition"):
+        try:
+            return merge.pr_watch.until(check, timeout, 0.05, what)
+        except AssertionError:
+            print("\n".join((root / "daemon.log").read_text(errors="replace").splitlines()[-25:]))
+            print(sql("SELECT run_id,unit,state,waits,unit_run FROM work_items ORDER BY id"))
+            print(sql("SELECT id,kind,step,status,held,progress,delivery->>'stage',question FROM runs ORDER BY created_at DESC LIMIT 25"))
+            print(sql("SELECT run_id,number,state,draft,approved_tree IS NOT NULL,ci_state,mergeable_state,merge_wait FROM pull_requests ORDER BY number"))
+            print(sql("SELECT run_id,next_at,failures,note FROM draft_pulls"), flush=True)
+            raise
+
+    def finished(run, timeout=30):
+        """The run, once it ended as approved."""
+        def ended():
+            row = current(run)
+            assert row["status"] in ("queued", "running", "verified"), row
+            return row["status"] == "verified" and row
+        return until(ended, timeout, "the end of " + run["id"])
+
+    def git(*args, **kwargs):
+        return git_push.git("--git-dir", str(remote), *args, **kwargs)
+
+    def write_ci(data):
+        part = ci_file.with_suffix(".part")
+        part.write_text(json.dumps({"commits": {}, "rounds": {}, "log": "E  broken\n", **data}))
+        part.replace(ci_file)
+
+    def text(units):
+        """The request: what PLN returns, its markers kept from every other prompt."""
+        for unit in units:
+            for marker in ("HOLD:", "CUT:", "LIMIT_", "REV_"):
+                unit["task"] = unit["task"].replace(marker, marker[:-1] + "~" + marker[-1:])
+        return "Keep notes beside the calculator.\nPARALLEL " + json.dumps(units)
+
+    def unit(title, task="", requires=(), kind="build", **work):
+        return {"title": title, "kind": kind, "requires": list(requires),
+                "task": (task + " DO " + json.dumps(work)) if work else task}
+
+    def sprint(*units, expect=None, **extra):
+        return request(path + "/runs", {"prompt": text(list(units)), "kind": "sprint", "selection": codex,
+                                        "reviewer": claude, "planner": codex, "max_units": 5, **extra}, **(expect or {}))
+
+    def current(run):
+        return next(r for r in request("state?conversation=" + run["conversation_id"])["runs"] if r["id"] == run["id"])
+
+    def board(run):
+        return next(r for r in request("state?project=" + project["id"])["sprints"] if r["id"] == run["id"])
+
+    def units(run):
+        return {u["unit"]: u for u in board(run).get("unit_runs") or []}
+
+    def unit_run(run, n):
+        u = until(lambda: (u := units(run).get(n)) and u.get("run") and u, what=f"unit {n} started")
+        return {"id": u["run"], "conversation_id": u["conversation_id"]}
+
+    def watch(run):
+        return request(path + "/pull-requests")["pull_requests"].get(run["id"])
+
+    def number(run):
+        return until(lambda: watch(run), what="its pull request")["number"]
+
+    def let(name, folder=None):
+        for holds in ([folder] if folder else [codex_holds, claude_holds]):
+            (holds / name).touch()
+
+    def started(name, folder=codex_holds):
+        file = folder / (name + ".started")
+        return len(file.read_text().splitlines()) if file.exists() else 0
+
+    def allow(n):
+        return request(f"{path}/pull-requests/{n}/merge", {"via": "button", "request_id": str(uuid.uuid4())})
+
+    def merged():
+        return [json.loads(line)["number"] for line in merges_log.read_text().splitlines()] if merges_log.exists() else []
+
+    def notes():
+        return sorted(n for n in git("ls-tree", "--name-only", "main").split() if n.endswith(".txt"))
+
+    def waits(run, n, words):
+        return until(lambda: units(run)[n].get("waits") == words, what=f"unit {n}: {words}")
+
+    def commit(name, body):
+        """Someone else's work lands on the default branch."""
+        work = root / "someone"
+        if not work.exists():
+            subprocess.run(["git", "clone", "-q", str(remote), str(work)], check=True)
+        merge.git(work, "pull", "-q", "origin", "main")
+        (work / name).write_text(body)
+        merge.git(work, "add", name)
+        merge.git(work, "commit", "-qm", "Change " + name)
+        # Around the push hook, which is for the server's own pushes.
+        git("fetch", "-q", str(work), "HEAD:refs/heads/main")
+        return git("rev-parse", "main")
+
+    # The default branch starts working: the calculator is right already.
+    if merge.git(repo, "symbolic-ref", "--short", "HEAD") != "main":
+        merge.git(repo, "branch", "-m", "main")
+    source = repo / "calculator.py"
+    source.write_text(source.read_text().replace("a - b", "a + b"))
+    (repo / "shared.txt").write_text("".join(f"line {n}\n" for n in range(1, 10)))
+    merge.git(repo, "add", "calculator.py", "shared.txt")
+    merge.git(repo, "commit", "-qm", "Correct addition")
+    request(path, {**project, "mode": "small"})
+    write_ci({"rounds": {str(n): [job("Tests")] for n in range(5)}})
+
+    # ---- No GitHub connection: one unit after another, in one checkout
+    run = sprint(unit("First note", "HOLD:old-one", write={"one.txt": "1\n"}), unit("Second note", write={"two.txt": "2\n"}))
+    until(lambda: started("old-one"), what="the first unit")
+    row = current(run)["delivery"]
+    assert "parallel" not in row and [u["state"] for u in row["units"]] == ["active", "pending"], row
+    assert "unit_runs" not in board(run) and sql("SELECT count(*) FROM runs WHERE sprint_run IS NOT NULL") == "0"
+    request("runs/" + run["id"] + "/cancel", {})
+    let("old-one")
+    h.wait_for(run, "cancelled")
+    assert not calls.exists()
+    print("✓ Without GitHub units share the sprint's checkout and run one after another, as before.", flush=True)
+
+    base = merge.git(repo, "rev-parse", "HEAD")
+    git("fetch", "-q", str(repo), base + ":refs/heads/main")
+    request(path + "/github", {"repository": REPO, "ci": "required", "required": [merge.TESTS], "revision": 0})
+
+    # ---- Two at once, a dependent one after the merge, nothing without the word
+    run = sprint(
+        unit("Note one", "HOLD:a1", write={"one.txt": "1\n"}),
+        unit("Note two", "HOLD:a2", write={"two.txt": "2\n"}),
+        unit("Note three", "HOLD:a3", requires=[1], needs=["one.txt"], without=["two.txt"], write={"three.txt": "3\n"}))
+    until(lambda: started("a1") and started("a2"), what="two DEV steps at once")
+    one, two = unit_run(run, 1), unit_run(run, 2)
+    now = units(run)
+    assert [now[n]["state"] for n in (1, 2, 3)] == ["active", "active", "pending"], now
+    assert {now[1]["seat"], now[2]["seat"]} == {"DEV"} and {now[1]["lane"], now[2]["lane"]} == {1, 2}, now
+    assert now[3]["waits"] == "Starts after unit 1" and "run" not in now[3], now
+    assert sql("SELECT count(*) FROM runs WHERE seat='DEV' AND status='running'") == "2"
+    trees = [current(u)["worktree"] for u in (one, two)]
+    assert len({*trees, current(run)["worktree"]}) == 3
+    assert [r["id"] for r in request("state?project=" + project["id"])["mini_sprints"]] == [], "units are on the sprint's card"
+    let("a1")
+    row = finished(one)
+    n1 = number(one)
+    waits(run, 1, f"Waits for you to merge #{n1}")
+    waits(run, 3, f"Starts when you merge #{n1}")
+    until(lambda: current(run)["progress"] == f"0 of 3 units done · Merge #{n1} to start unit 3", what="the sprint's line")
+    mine, = [m for m in request("check-in")["merges"] if m["number"] == n1]
+    assert (mine["wait"], mine["unit"], mine["starts"]) == ("yours", 1, [3]), mine
+    until(lambda: watch(one)["checks"]["state"] == "green", what="green")
+    time.sleep(1)
+    assert git("rev-parse", "main") == base and not merged() and started("a3") == 0
+    assert units(run)[2]["state"] == "active", "an unrelated unit goes on"
+    allow(n1)
+    until(lambda: units(run)[1]["state"] == "done", what="unit 1 merged")
+    tip = git("rev-parse", "main")
+    until(lambda: started("a3"), what="unit 3")
+    three = unit_run(run, 3)
+    assert units(run)[2]["state"] == "active" and started("a2") == 1
+    assert git_push.git("-C", current(three)["worktree"], "rev-parse", "HEAD") == tip
+    let("a2")
+    let("a3")
+    for part in (two, three):
+        finished(part)
+    n2, n3 = number(two), number(three)
+    assert len({n1, n2, n3}) == 3 and len(json.loads(pulls_file.read_text())) == 3
+    waits(run, 2, f"Waits for you to merge #{n2}")
+    assert merged() == [n1]
+    allow(n2)
+    until(lambda: units(run)[2]["state"] == "done", what="unit 2 merged")
+    allow(n3)
+    done = finished(run, 60)
+    assert merged() == [n1, n2, n3] and notes() == ["one.txt", "shared.txt", "three.txt", "two.txt"]
+    assert done["delivery"]["stage"] == "concluded" and done["delivery"]["merged"] == git("rev-parse", "main")
+    assert f"All units are merged: #{n1} #{n2} #{n3}. Files: one.txt shared.txt three.txt two.txt." in done["answer"], done["answer"]
+    report = request("runs/" + run["id"] + "/report", raw=True)[1].decode()
+    assert "each unit in its own pull request" in report and f"{REPO}#{n3}" in report and "Unit 3 · Note three" in report
+    assert not any(s["stage"] in ("checking", "review") for s in done["timing"]["steps"]) and not done["timing"]["initial"]
+    label = json.loads(sql(f"SELECT work_ref FROM work_references WHERE run_id='{two['id']}'"))
+    assert label["number"] == done["work_ref"]["number"] and label["unit"] == 2 and label["title"] == "Note two", label
+    pull = next(p for p in json.loads(pulls_file.read_text()) if p["number"] == n2)
+    assert "Note two" in pull["title"], pull["title"]
+    print("✓ Two DEV seats at once, each with its own worktree and PR. The dependent unit starts from the merge;"
+          " nothing merges without the person's word, and the sprint says which merge it waits for.", flush=True)
+
+    # ---- Merges allowed at launch: by itself. A red unit holds up no other
+    green = {"rounds": {str(n): [job("Tests")] for n in range(5)}}
+    # Unit 1 is red; its repair stays in CI until the test says so.
+    write_ci({**green, "files": [["ci_ok.txt", "-", [job("Tests", None)]], ["red.txt", "-", [job("Tests", "failure")]]]})
+    run = sprint(
+        unit("Red note", write={"red.txt": "r\n"}),
+        unit("Green note", "HOLD:b2", write={"green.txt": "g\n"}),
+        unit("After red", requires=[1], needs=["red.txt", "ci_ok.txt"], write={"after-red.txt": "x\n"}),
+        unit("After green", requires=[2], needs=["green.txt"], write={"after-green.txt": "x\n"}),
+        merge_approved=True)
+    red = unit_run(run, 1)
+    until(lambda: len(current(red)["delivery"]["rounds"]) == 2, what="the red unit's repair")
+    let("b2")
+    waits(run, 1, f"#{number(red)} merges when its checks pass")
+    until(lambda: units(run)[4]["state"] == "done", timeout=60, what="the other branch of the plan done")
+    assert units(run)[1]["state"] == "active" and units(run)[3]["state"] == "pending", units(run)
+    assert units(run)[3]["waits"] == "Starts after unit 1"
+    write_ci(green)
+    done = finished(run, 60)
+    assert "Repaired the check." in current(red)["answer"] and len(current(red)["delivery"]["rounds"]) == 2
+    assert {"after-red.txt", "after-green.txt", "ci_ok.txt"} <= set(notes()) and len(merged()) == 7
+    print("✓ With merges allowed at launch each unit merges when approved and green. A red unit is repaired"
+          " while the others go on and merge.", flush=True)
+
+    # ---- Reports beside builds; REV's findings; an empty sprint grant stays its own
+    write_ci({"rounds": {str(n): [job("Tests")] for n in range(5)}})
+    run = sprint(
+        unit("Look around", "Say what is there.", kind="report"),
+        unit("Reviewed note", "REV_REPAIR", requires=[1], write={"reviewed.txt": "v\n"}),
+        unit("Free note", write={"free.txt": "f\n"}),
+        unit("Look again", "Say what is there now.", kind="report", requires=[2, 3]), merge_approved=True)
+    done = finished(run, 60)
+    reviewed = unit_run(run, 2)
+    assert len(current(reviewed)["delivery"]["rounds"]) == 2 and len(current(unit_run(run, 3))["delivery"]["rounds"]) == 1
+    told = [json.loads(line) for line in sql(
+        f"SELECT to_jsonb(summary) FROM work_items WHERE run_id='{run['id']}' AND kind='report' ORDER BY position").splitlines()]
+    assert "free.txt" not in told[0] and "green.txt" in told[0], told
+    assert "free.txt" in told[1] and "note-2.txt" in told[1], told
+    print("✓ Reports run in the sprint's own checkout, from what is merged by then. Review rounds are the unit's own.", flush=True)
+
+    # ---- A restart with two units running: both go on
+    run = sprint(
+        unit("Cut one", "CUT:c1", write={"cut1.txt": "1\n"}),
+        unit("Cut two", "CUT:c2", write={"cut2.txt": "2\n"}), merge_approved=True)
+    until(lambda: started("c1") and started("c2"), what="two running")
+    h.stop()
+    h.launch()
+    until(lambda: started("c1") == started("c2") == 2, what="both back")
+    let("c1")
+    let("c2")
+    done = finished(run, 90)
+    cut = [unit_run(run, n) for n in (1, 2)]
+    assert sql(f"SELECT count(*) FROM runs WHERE sprint_run='{run['id']}'") == "2"
+    assert sql(f"SELECT count(*) FROM runs WHERE restarts>0 AND parent_run IN ('{cut[0]['id']}','{cut[1]['id']}')") == "2"
+    assert {"cut1.txt", "cut2.txt", "partial.txt"} <= set(notes()), notes()
+    print("✓ After a restart both running units go on from their worktrees, in the same runs.", flush=True)
+
+    # ---- A usage limit on one unit; the model picked on the sprint goes on
+    run = sprint(
+        unit("Limited note", "LIMIT_DEV_CODEX_START", write={"limited.txt": "l\n"}),
+        unit("Other note", write={"other.txt": "o\n"}), merge_approved=True)
+    paused = unit_run(run, 1)
+    until(lambda: current(paused)["delivery"]["stage"] == "limited", what="the pause")
+    waits(run, 1, "Paused at a usage limit")
+    until(lambda: units(run)[2]["state"] == "done", what="the other unit")
+    assert current(run)["status"] == "running" and units(run)[1]["state"] == "active"
+    request("runs/" + run["id"] + "/route", {"role": "DEV", "unit": 1, "provider": "claude", "model": "sonnet", "effort": None})
+    done = finished(run, 60)
+    assert current(paused)["delivery"]["rounds"][0]["developer"]["provider"] == "claude"
+    assert "limited.txt" in notes() and "other.txt" in notes()
+    print("✓ A usage limit pauses its own unit only. A model picked for it on the sprint lets it go on.", flush=True)
+
+    # ---- A question, a stop and the person going on in the unit's chat
+    run = sprint(
+        unit("Asking note", ask="Shall I use capitals?", write={"asking.txt": "a\n"}),
+        unit("Free note", write={"free2.txt": "f\n"}), merge_approved=True)
+    asking = unit_run(run, 1)
+    waits(run, 1, "Waits for your answer")
+    until(lambda: units(run)[2]["state"] == "done", what="the other unit")
+    assert current(run)["progress"].endswith("Unit 1 waits for your answer"), current(run)["progress"]
+    reply = request(path + "/runs", {
+        "conversation_id": asking["conversation_id"], "prompt": "Yes, please.", "kind": "build",
+        "selection": codex, "reviewer": claude})
+    finished(reply)
+    assert unit_run(run, 1)["id"] == reply["id"], units(run)
+    n = number(reply)
+    waits(run, 1, f"Waits for you to merge #{n}")
+    until(lambda: watch(reply)["checks"]["state"] == "green", what="green")
+    time.sleep(1)
+    assert n not in merged(), "the sprint's grant covers what the sprint launched, nothing else"
+    allow(n)
+    finished(run, 60)
+    print("✓ A unit's question waits for the person alone. Their own turn in its chat takes the unit over and"
+          " merges on their word only.", flush=True)
+
+    # ---- Cancel ends the units too
+    run = sprint(unit("Long one", "HOLD:d1", write={"d1.txt": "1\n"}), unit("Long two", "HOLD:d2", write={"d2.txt": "2\n"}),
+                 merge_approved=True)
+    until(lambda: started("d1") and started("d2"), what="two running")
+    request("runs/" + run["id"] + "/cancel", {})
+    h.wait_for(run, "cancelled")
+    for n in (1, 2):
+        h.wait_for(unit_run(run, n), "cancelled")
+    let("d1")
+    let("d2")
+    assert sql(f"SELECT count(*) FROM pull_requests p JOIN runs r ON r.id=p.run_id WHERE r.sprint_run='{run['id']}'") == "0"
+    print("✓ Cancelling the sprint stops every unit.", flush=True)
+
+    # Every gh call was on the closed list; only sf/ branches and merges moved.
+    for line in calls.read_text().splitlines():
+        assert any(rule.fullmatch(line) for rule in draft_pr.ALLOWED), line
+    assert all(ref == "refs/heads/main" or ref.startswith("refs/heads/sf/")
+               for ref in git("for-each-ref", "--format=%(refname)").split())
+    print("✓ Only closed-list GitHub calls and sf/ branches.", flush=True)

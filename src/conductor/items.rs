@@ -52,11 +52,14 @@ pub(crate) async fn load<'e>(
 }
 
 /// Write every unit's row with the envelope's record, inside its transaction.
+/// Side by side, the units that build have runs of their own and their rows
+/// belong to `parallel`: here they are only created.
 pub(crate) async fn sync(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     run: Uuid,
     units: &[Unit],
     round: usize,
+    side_by_side: bool,
 ) -> Result<()> {
     for unit in units {
         let row = unit.row();
@@ -71,7 +74,8 @@ pub(crate) async fn sync(
                 before_tree=EXCLUDED.before_tree,after_tree=EXCLUDED.after_tree,summary=EXCLUDED.summary,
                 developer=EXCLUDED.developer,route_reason=EXCLUDED.route_reason,
                 session_id=EXCLUDED.session_id,resumed=EXCLUDED.resumed,fresh=EXCLUDED.fresh,
-                started_ms=EXCLUDED.started_ms,ended_ms=EXCLUDED.ended_ms",
+                started_ms=EXCLUDED.started_ms,ended_ms=EXCLUDED.ended_ms
+             WHERE NOT $21 OR work_items.kind='report'",
         )
         .bind(run)
         .bind(row.unit)
@@ -93,6 +97,7 @@ pub(crate) async fn sync(
         .bind(row.fresh)
         .bind(row.started_ms)
         .bind(row.ended_ms)
+        .bind(side_by_side)
         .execute(&mut **tx)
         .await?;
     }

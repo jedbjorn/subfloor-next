@@ -11,6 +11,9 @@ BUILD = "Updated add in calculator.py to return the sum of both inputs."
 
 
 def plan(request, result):
+    import fixture_parallel
+    if fixture_parallel.plan(request, result):
+        return
     alias = ALIAS in request
     if not alias and "UNITS_" not in request:
         return
@@ -68,6 +71,9 @@ def assignment(prompt):
 def deliver(prompt, item, readonly, resumed):
     assert not any(name.startswith("SF_JOB") for name in os.environ)
     assert readonly == (item["kind"]=="report")
+    if "PARALLEL " in prompt:
+        import fixture_parallel
+        return fixture_parallel.report(prompt, item, readonly)
     if readonly:
         assert not resumed and prompt.startswith("Subfloor. Role DEV. Read-only report.")
         assert Path("candidate/.git").read_bytes()==b""

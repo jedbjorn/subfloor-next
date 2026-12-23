@@ -345,6 +345,12 @@ export interface Delivery {
   escalations?: Escalation[]
   max_units?: UnitLimit
   units?: WorkUnit[]
+  /** The units build side by side, each a run of its own (`Run.unit_runs`). */
+  parallel?: boolean
+  /** The default branch with every unit merged. */
+  merged?: string
+  /** The unit of a sprint this run builds. */
+  part?: { sprint: string; unit: number; of: number }
   active_unit?: number | null
   timeout_seconds?: number
   live_drive?: string | null

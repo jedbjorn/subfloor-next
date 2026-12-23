@@ -6,6 +6,7 @@ mod bot_pr;
 pub(crate) mod ci;
 pub(crate) mod escalation;
 pub(crate) mod limits;
+pub(crate) mod parallel;
 mod planning;
 mod review;
 pub(crate) mod routes;
@@ -72,6 +73,16 @@ pub(crate) struct Plan {
     #[serde(default)]
     units: Vec<units::Unit>,
     active_unit: Option<usize>,
+    /// Units that build run side by side, each with its own pull request.
+    /// A sprint without it, or from before it, goes unit by unit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    parallel: bool,
+    /// The default branch with every unit in it, for PLN to conclude on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merged: Option<String>,
+    /// The unit of a sprint this run builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    part: Option<parallel::Part>,
     /// An ending the last step decided, until it is written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ending: Option<steps::Ending>,
@@ -283,6 +294,9 @@ pub(crate) async fn plan(
         max_units,
         units: Vec::new(),
         active_unit: None,
+        parallel: false,
+        merged: None,
+        part: None,
         ending: None,
         readings_lost: false,
         reviewer: lead,
@@ -416,8 +430,14 @@ impl Sprint<'_> {
     /// Each unit's row, written with the record.
     async fn sync_units(&self, tx: &mut Transaction<'_, Postgres>) -> Result<()> {
         if self.plan.multi() {
-            crate::conductor::items::sync(tx, self.id, &self.plan.units, self.plan.rounds.len())
-                .await?;
+            crate::conductor::items::sync(
+                tx,
+                self.id,
+                &self.plan.units,
+                self.plan.rounds.len(),
+                self.plan.parallel,
+            )
+            .await?;
         }
         Ok(())
     }
@@ -500,8 +520,12 @@ impl Sprint<'_> {
         // YOLO work that ended before its check still shows what it took.
         if self.plan.yolo && self.plan.liberties.is_none() {
             self.plan.liberties = Some(
-                self.unchecked_report("The work ended before the check could run.")
-                    .await?,
+                self.unchecked_report(if self.plan.parallel {
+                    "Each unit's own liberties were checked with it."
+                } else {
+                    "The work ended before the check could run."
+                })
+                .await?,
             );
         } else if !self.plan.yolo {
             self.plan.liberties = yolo::decided(&self.app.db, self.id).await?;
@@ -559,7 +583,14 @@ impl Sprint<'_> {
             )
             .await?;
         }
-        if status == "verified" {
+        if status == "verified" && self.plan.parallel {
+            // Its units had pull requests of their own: what the chat is told
+            // is PLN's summary.
+            sqlx::query("UPDATE runs SET answer=delivery#>>'{conclusion,summary}' WHERE id=$1")
+                .bind(self.id)
+                .execute(&mut *tx)
+                .await?;
+        } else if status == "verified" {
             // The draft pull request is marked reviewed next.
             crate::github::draft::again(&mut *tx, self.id).await?;
         }
@@ -681,13 +712,14 @@ impl Sprint<'_> {
             .filter(|(_, repair)| *repair)
             .map(|(body, _)| body)
             .collect();
-        Ok(
-            json!({"assignment": self.request, "accepted_updates_in_order": all,
+        let mut scope = json!({"assignment": self.request, "accepted_updates_in_order": all,
             "repair_updates_in_order":repair,
             "linked_scope": self.scope,"project_decisions":self.plan.decisions,
-            "spec": self.plan.spec(),"units":self.plan.review_units()})
-            .to_string(),
-        )
+            "spec": self.plan.spec(),"units":self.plan.review_units()});
+        if let Some(part) = &self.plan.part {
+            scope["sprint_unit"] = part.describe();
+        }
+        Ok(scope.to_string())
     }
 
     async fn record(

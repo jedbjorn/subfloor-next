@@ -99,7 +99,7 @@ impl Checkout {
 }
 
 /// Is `older` an ancestor of (or equal to) `newer`?
-async fn ancestor(repo: &Path, older: &str, newer: &str) -> Result<bool> {
+pub(crate) async fn ancestor(repo: &Path, older: &str, newer: &str) -> Result<bool> {
     let mut cmd = git(repo);
     cmd.args(["merge-base", "--is-ancestor", older, newer]);
     let (status, _, _) = process::execute(&mut cmd, &[], |p| process::capture(p, 1024)).await?;

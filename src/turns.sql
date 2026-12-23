@@ -8,6 +8,8 @@ WITH selected AS MATERIALIZED (
  LEFT JOIN runs f ON $4::text IS NOT NULL AND f.job_parent=r.id AND f.conversation_id=c.id
  WHERE ($5::uuid IS NULL OR (r.created_at,r.id)<(SELECT created_at,id FROM runs WHERE conversation_id=$1 AND id=$5))
    AND ($6::uuid IS NULL OR r.id=$6)
+   -- A unit of a sprint is on the sprint's card, not one of its own.
+   AND ($4 IS NULL OR r.sprint_run IS NULL)
    AND c.project_id=$2 AND c.owner_login=$3 AND
        (($4 IS NOT NULL AND r.kind=$4 AND r.job_parent IS NULL) OR ($4 IS NULL AND r.conversation_id=$1))
  ORDER BY CASE WHEN $4 IS NULL THEN 0
@@ -109,6 +111,23 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
 ),'role_messages',CASE WHEN $4 IS NULL THEN role_message_items(page.id,$3) END
  -- What the role proposed to start in this turn (`launch`).
  ,'launch',CASE WHEN $4 IS NULL THEN launch_proposal_item(page.id) END
+ -- Units that run side by side, each with the run that builds it.
+ ,'unit_runs',CASE WHEN page.kind='sprint' AND page.delivery->>'parallel'='true' THEN (
+    SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('unit',w.unit,'order',w.position,'title',w.title,'kind',w.kind,
+        'state',w.state,'waits',w.waits,'started_ms',w.started_ms,'ended_ms',w.ended_ms,'run',u.id,
+        'conversation_id',CASE WHEN u.id IS NOT NULL THEN u.conversation_id END,'status',u.status,
+        'stage',u.delivery->>'stage','progress',left(u.progress,240),
+        'question',CASE WHEN NOT u.question_set_aside THEN u.question END,
+        'rounds',nullif(jsonb_array_length(u.delivery->'rounds'),0),
+        'check',u.delivery#>>'{rounds,-1,check}','verdict',u.delivery#>>'{rounds,-1,verdict}',
+        'seat',st.seat,'lane',st.lane,
+        'lead',CASE WHEN st.id IS NOT NULL THEN jsonb_build_object('provider',st.provider,'model',st.model,'effort',st.effort)
+            ELSE coalesce(u.delivery#>'{rounds,-1,developer}',w.developer) END)) ORDER BY w.position)
+    FROM work_items w LEFT JOIN runs u ON u.id=w.unit_run
+    LEFT JOIN LATERAL (SELECT s.id,s.seat,s.lane,s.provider,s.model,s.effort FROM runs s
+        WHERE s.status='running' AND s.seat IS NOT NULL AND s.parent_run=coalesce(u.id,w.run_id)
+          AND (u.id IS NOT NULL OR s.item_id=w.id) LIMIT 1) st ON true
+    WHERE w.run_id=page.id) END
 ))||CASE WHEN $4 IS NULL AND page.delivery IS NOT NULL THEN jsonb_build_object(
  'delivery_documents',(
     SELECT jsonb_build_object(
