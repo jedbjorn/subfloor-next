@@ -10,29 +10,39 @@
   let { report }: { report: Report } = $props()
   let counts = $derived(report.counts)
   let current = $derived(counts.decisions - counts.superseded)
-  let sections = $derived([
+  let preview = $derived(report.state === 'preview')
+  // A newer export's preview lists only what it would add, update or keep.
+  let changes = $derived(preview && !!report.topup)
+  let sections = $derived(([
     ['document', 'Documents', counts.documents, counts.drafts + (counts.drafts === 1 ? ' draft' : ' drafts') + ' · ' + counts.frozen + ' frozen · ' + counts.retired + ' retired'],
     ['feature', 'Features', counts.features, counts.blockers + (counts.blockers === 1 ? ' blocker link' : ' blocker links')],
     ['stream', 'Streams', counts.streams, 'Roadmap'],
     ['task', 'Tasks', counts.tasks, counts.unfinished_tasks + ' unfinished'],
     ['flag', 'Flags', counts.flags, counts.open_flags + ' open'],
-    ['decision', 'Decisions', counts.decisions, current + (report.activate ? ' active' : ' proposed') + ' · ' + counts.superseded + ' superseded'],
-  ] as const)
-  const names = { stream: 'Stream', feature: 'Feature', document: 'Doc', decision: 'Decision', task: 'Task', flag: 'Flag' }
+    ['decision', 'Decisions', counts.decisions, (report.topup ? '' : current + (report.activate ? ' active' : ' proposed') + ' · ') + counts.superseded + ' superseded'],
+    ...counts.skills ? [['skill', 'Skills', counts.skills, 'Switched off'] as const] : [],
+  ] as const).map(([kind, name, count, detail]) => {
+    if (!changes) return [kind, name, count, detail] as const
+    const found = report.items.filter(i => i.kind === kind)
+    const parts = (['new', 'updated', 'kept'] as const).map(o => [found.filter(i => i.outcome === o).length, o] as const)
+    return [kind, name, found.length, parts.filter(p => p[0]).map(p => p.join(' ')).join(' · ') || 'No changes'] as const
+  }))
+  const names = { stream: 'Stream', feature: 'Feature', document: 'Doc', decision: 'Decision', task: 'Task', flag: 'Flag', skill: 'Skill' }
   let source = $derived(new Map(report.items.map(i => [i.kind + '/' + i.source_id, i])))
-  let preview = $derived(report.state === 'preview')
-  let selected = $state<Entry['kind']>(untrack(() => preview && current ? 'decision' : sections.find(s => s[2])![0]))
+  let selected = $state<Entry['kind']>(untrack(() => preview && !changes && current ? 'decision' : sections.find(s => s[2])![0]))
   let query = $state('')
-  let status = $state(untrack(() => preview && current ? (report.activate ? 'active' : 'proposed') : ''))
+  let status = $state(untrack(() => preview && !changes && current ? (report.activate ? 'active' : 'proposed') : ''))
   let ids = $state(false)
   const batch = 30
   let limit = $state(batch)
   let rows = $derived(report.items.filter(i => i.kind === selected))
   let statuses = $derived([...new Set(rows.flatMap(i => i.retired && i.frozen ? ['retired', 'frozen'] : [i.status])),
-    ...rows.some(i => i.changes?.length) ? ['changed'] : []])
+    ...rows.some(i => i.changes?.length) ? ['changed'] : [],
+    ...(['new', 'updated', 'kept'] as const).filter(o => rows.some(i => i.outcome === o))])
   let number = $derived(/^#\d+$/.test(query.trim()) ? Number(query.trim().slice(1)) : undefined)
   let results = $derived(rows.filter(i =>
-    (!status || i.status === status || status === 'frozen' && i.frozen || status === 'changed' && !!i.changes?.length) &&
+    (!status || i.status === status || status === 'frozen' && i.frozen || status === 'changed' && !!i.changes?.length ||
+      !!status && i.outcome === status) &&
     (number !== undefined ? i.source_id === number || i.next?.number === number
       : !query.trim() || matches(query, original(i), target(i), i.text, i.id ?? undefined))))
   function select(kind: Entry['kind']) {
@@ -84,13 +94,14 @@
     if (item.kind === 'document' || item.kind === 'task') ws.navigate({ tab: 'Docs', doc: id, stream: undefined })
     else if (item.kind === 'flag') ws.navigate({ tab: 'Flags', flag: id, stream: undefined })
     else if (item.kind === 'decision') ws.navigate({ tab: 'Decisions', decision: id })
+    else if (item.kind === 'skill') ws.navigate({ tab: 'Settings', settings: 'skills' })
     else if (item.kind === 'stream') ws.navigate({ tab: 'Roadmap', stream: id })
     else ws.navigate({ tab: 'Roadmap', feature: id, stream: undefined })
   }
 </script>
 
 <Card as="section" aria-label="Import records">
-  <div class="categories" role="group" aria-label="Record type">
+  <div class={['categories', sections.length > 6 && 'seven']} role="group" aria-label="Record type">
     {#each sections as [kind, name, count, detail]}
       <button aria-pressed={kind === selected} disabled={!count} onclick={() => select(kind)}>
         <span class="row"><strong>{count}</strong> {name}</span>
@@ -131,7 +142,7 @@
         {#if feature}<small class="dim">{feature}</small>{/if}
         {#if ids}<code class="dim">{item.id}</code>{/if}
       </div>
-      <small class="status">{item.retired && item.frozen ? 'frozen · ' : ''}{item.status.replaceAll('_', ' ')}</small>
+      <small class="status">{item.outcome ? (item.outcome === 'kept' ? 'kept as in Next' : item.outcome) + ' · ' : ''}{item.retired && item.frozen ? 'frozen · ' : ''}{item.status.replaceAll('_', ' ')}</small>
     </article>
   {:else}
     <p class="empty">No records match these filters.</p>
@@ -161,6 +172,9 @@
   .title button { text-align: left; white-space: normal; font-size: 13px; max-width: 100% }
   .status { color: var(--soft); text-transform: capitalize }
   footer { text-align: center }
+  @media (min-width: 1161px) {
+    .seven { grid-template-columns: repeat(7,minmax(0,1fr)) }
+  }
   @media (max-width: 1160px) {
     .categories { grid-template-columns: repeat(3,minmax(0,1fr)) }
   }

@@ -108,6 +108,7 @@ def exercise(h, root):
     delta = repository(repos / "delta", "database")
     with sqlite3.connect(delta / ".super-coder" / "shell_db.db") as db:
         db.execute("UPDATE shell_decisions SET rationale=? WHERE decision_id=3", (f"Staging uses {KEY}.",))
+        db.execute("INSERT INTO skills(skill_id,name,content,common) VALUES(3,'staging',?,0)", (f"Sign in with {KEY}.",))
     (repos / "plain").mkdir()
     (repos / "escape").symlink_to("/usr/share")
     repository(home / ".hidden-repo")
@@ -116,6 +117,8 @@ def exercise(h, root):
         "Onboard my v1 projects in ~/Repos": {"kind": "onboard", "folder": "~/Repos"},
         "Onboard ~/Repos/gamma": {"kind": "onboard", "folder": "~/Repos/gamma"},
         "Onboard ~/Repos/delta": {"kind": "onboard", "folder": "~/Repos/delta"},
+        "Export gamma again": {"op": {"action": "export_v1", "project": "p3"}},
+        "Bring in gamma's newer v1 records": {"op": {"action": "import_v1", "project": "p3"}},
         "Export delta again and import it anyway": {"kind": "reexport", "name": "delta"},
         "Import delta anyway": {"kind": "import", "name": "delta"},
         "Keep looking in plain": {"kind": "repeat", "folder": "~/Repos/plain"},
@@ -232,9 +235,19 @@ def exercise(h, root):
     assert len(calls("Onboard ~/Repos/gamma")) == 3
     print("✓ A finished onboarding ends with DevOps's own summary after the host receipts", flush=True)
 
+    # A later export of the same v1 project adds what is new to it.
+    with sqlite3.connect(repos / "gamma" / ".super-coder" / "shell_db.db") as db:
+        db.execute("INSERT INTO shell_decisions(decision_id,decision,priority) VALUES(5,'A later ruling.','M')")
+        db.execute("INSERT INTO skills(skill_id,name,content,common) VALUES(3,'test_bench','Restore the bench.',0)")
+    assert "4 decisions, 2 flags, 4 tasks, 1 skills." in ask("Export gamma again")["answer"]
+    newer = ask("Bring in gamma's newer v1 records")["answer"]
+    assert "Brought newer v1 records into \"gamma\": 2 new, 0 updated. New decisions wait as proposed" in newer, newer
+    assert "already has this import" in ask("Bring in gamma's newer v1 records")["answer"]
+    print("✓ A second export brings only the newer v1 records into the same project", flush=True)
+
     # The secret check: where and what kind, never the value. The owner decides.
     flagged = ask("Onboard ~/Repos/delta", "blocked")
-    assert "The secret check flagged 1 place. Values are not shown.\n- decision 3 rationale: API key" in flagged["answer"]
+    assert "The secret check flagged 2 places. Values are not shown.\n- decision 3 rationale: API key\n- skill 3 body: API key" in flagged["answer"]
     assert flagged["answer"].endswith('Stopped before importing "delta". The owner decides on what the secret check flagged.')
     assert KEY not in json.dumps(api("ops?conversation_id=" + flagged["conversation_id"]))
     assert all(KEY not in c["prompt"] for c in calls())
@@ -246,6 +259,8 @@ def exercise(h, root):
     later = ask("Import delta anyway")
     assert "The owner chose to import it despite the secret check." in later["answer"]
     assert api(f"projects/{delta_id}/legacy/report")["receipt"]["state"] == "imported"
+    assert "0 skills, switched off (1 left out by the secret check)" in later["answer"]
+    assert sql(f"SELECT count(*) FROM project_skills WHERE project_id='{delta_id}'") == "0"
     print("✓ Flagged exports wait for the owner: never imported in the request that flagged them", flush=True)
 
     # The step ceiling bounds one request.

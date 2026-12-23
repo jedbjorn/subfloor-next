@@ -1,10 +1,10 @@
 //! Closed, versioned schema. Reject malformed or extra data even if the
 //! producer is a hand-edited copy, including missing nullable fields.
-use super::Rows;
+use super::{List, Rows, secrets};
 use crate::{Api, ApiError, bad};
 use serde::Deserialize;
 use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Write};
 use std::marker::PhantomData;
@@ -14,12 +14,15 @@ const MAX_ID: i64 = (1 << 53) - 1;
 const MAX_DOC: usize = 1024 * 1024;
 const MAX_NOTE: usize = 16 * 1024;
 const MAX_TITLE: usize = 240;
+// What Next's own skill editor takes.
+const MAX_SKILL: usize = 8 * 1024;
+const MAX_SKILL_NAME: usize = 63;
 const MAX_DATE: usize = 1024;
 // Room for Markdown in one document, leaving space for its heading and a
 // pointer to the next part.
 const ROOM: usize = MAX_DOC - 1024;
 // What the exporter or this importer changed so a v1 value fits Next.
-const CHANGES: [&str; 10] = [
+const CHANGES: [&str; 11] = [
     "empty",
     "shortened",
     "spaces",
@@ -30,8 +33,14 @@ const CHANGES: [&str; 10] = [
     "relinked",
     "moved",
     "split",
+    "respelled",
 ];
-const KINDS: [&str; 6] = ["stream", "feature", "document", "decision", "flag", "task"];
+const KINDS: [&str; 7] = [
+    "stream", "feature", "document", "decision", "flag", "task", "skill",
+];
+/// Records an earlier import already brought here: their v1 kind and number,
+/// and the Next record.
+pub(super) type Known = HashMap<(String, i64), Uuid>;
 
 // serde's normal struct decoder also accepts positional arrays. Require
 // named keys, and bound each collection *during* decoding.
@@ -110,7 +119,9 @@ struct File {
     #[serde(deserialize_with = "list")]
     tasks: Vec<Task>,
     // Optional: files from earlier exporters, or with nothing to report,
-    // have no list.
+    // have neither list.
+    #[serde(default, deserialize_with = "list")]
+    skills: Vec<Skill>,
     #[serde(default, deserialize_with = "changes")]
     conversions: Vec<Conversion>,
 }
@@ -232,12 +243,24 @@ struct Task {
     resolution_notes: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Skill {
+    id: i64,
+    name: String,
+    description: String,
+    body: String,
+}
+
 struct Ids(HashMap<i64, Uuid>);
 impl Ids {
-    fn new(ids: impl Iterator<Item = i64>, kind: &str) -> Api<Self> {
+    fn new(ids: impl Iterator<Item = i64>, kind: &str, known: &Known) -> Api<Self> {
         let mut map = HashMap::new();
         for id in ids {
-            if !(1..=MAX_ID).contains(&id) || map.insert(id, Uuid::new_v4()).is_some() {
+            let here = known.get(&(kind.to_owned(), id)).copied();
+            if !(1..=MAX_ID).contains(&id)
+                || map.insert(id, here.unwrap_or_else(Uuid::new_v4)).is_some()
+            {
                 return Err(bad(&format!("Invalid or duplicate v1 {kind} ID.")));
             }
         }
@@ -332,6 +355,22 @@ fn part_title(name: &str, part: usize, parts: usize) -> String {
     let suffix = format!(" (part {part} of {parts})");
     shorten(name, MAX_TITLE - suffix.len()) + &suffix
 }
+// Next names a skill with lowercase letters, digits and hyphens.
+fn skill_name(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let start = out.find(|c: char| c.is_ascii_lowercase());
+    let mut out = start.map_or(String::new(), |at| out.split_off(at));
+    out.truncate(MAX_SKILL_NAME);
+    out.truncate(out.trim_end_matches('-').len());
+    out
+}
 // Markdown in parts that fit one document, split at a line break where one
 // is near. Every part is a slice of the text, so nothing is lost.
 fn pages(text: &str) -> Vec<&str> {
@@ -365,21 +404,29 @@ impl Changes {
 }
 
 impl Rows {
-    // Next keeps a flag, purpose, summary or decision within 16 KiB. Keep
-    // the complete text in linked docs. Return the shortened field and the
-    // number of docs added.
-    fn linked(&mut self, feature: Option<Uuid>, name: &str, text: &str) -> (String, usize) {
+    // Next keeps a flag, purpose, summary or decision within 16 KiB, and a
+    // skill within 8. Keep the complete text in linked docs, noted as this
+    // record's own. Return the shortened field and the number of docs added.
+    fn linked(
+        &mut self,
+        of: (&'static str, i64),
+        feature: Option<Uuid>,
+        name: &str,
+        text: &str,
+        limit: usize,
+    ) -> (String, usize) {
         let parts = pages(text);
         let titles: Vec<_> = (1..=parts.len())
             .map(|n| part_title(name, n, parts.len()))
             .collect();
         for (n, part) in parts.iter().enumerate() {
             let more = titles.get(n + 1).map(|t| next_part(t)).unwrap_or_default();
-            self.documents.push(
-                json!({"id":Uuid::new_v4(),"feature_id":feature,"title":titles[n],
+            let id = Uuid::new_v4();
+            self.owned.entry(of).or_default().push(id);
+            self.documents
+                .push(json!({"id":id,"feature_id":feature,"title":titles[n],
                 "kind":"doc","revision":1,"body":format!("# {}\n\n{part}\n{more}", titles[n]),
-                "retired":false,"frozen":false}),
-            );
+                "retired":false,"frozen":false}));
         }
         let note = if parts.len() == 1 {
             format!("\n\n… Full v1 text in the document \"{}\".", titles[0])
@@ -390,13 +437,13 @@ impl Rows {
                 titles[0]
             )
         };
-        let mut short = text[..text.floor_char_boundary(MAX_NOTE - note.len())].to_owned();
+        let mut short = text[..text.floor_char_boundary(limit - note.len())].to_owned();
         short.push_str(&note);
         (short, parts.len())
     }
 }
 
-pub(super) fn decode(bytes: &[u8], activate: bool, preview: bool) -> Api<Rows> {
+pub(super) fn decode(bytes: &[u8], activate: bool, preview: bool, known: &Known) -> Api<Rows> {
     let mut de = serde_json::Deserializer::from_slice(bytes);
     let parsed = object::<File, _>(&mut de).and_then(|input| de.end().map(|_| input));
     // Never reflect the offending text or field names back to logs or UI.
@@ -404,11 +451,11 @@ pub(super) fn decode(bytes: &[u8], activate: bool, preview: bool) -> Api<Rows> {
         "Invalid v1 knowledge file at line {}, column {}. Check the export format, required fields and 10,000 row limit per list.",
         e.line(), e.column()
     )))?;
-    input.prepare(activate, preview)
+    input.prepare(activate, preview, known)
 }
 
 impl File {
-    fn prepare(mut self, activate: bool, preview: bool) -> Api<Rows> {
+    fn prepare(mut self, activate: bool, preview: bool, known: &Known) -> Api<Rows> {
         if self.format != "subfloor-v1-knowledge" || self.version != 1 {
             return Err(bad(
                 "Unsupported knowledge format. Use subfloor-v1-export version 1.",
@@ -434,12 +481,13 @@ impl File {
         {
             return Err(bad("Invalid skipped counts."));
         }
-        let streams = Ids::new(self.streams.iter().map(|s| s.id), "stream")?;
-        let features = Ids::new(self.features.iter().map(|s| s.id), "feature")?;
-        let documents = Ids::new(self.documents.iter().map(|s| s.id), "document")?;
-        let decisions = Ids::new(self.decisions.iter().map(|s| s.id), "decision")?;
-        let flags = Ids::new(self.flags.iter().map(|s| s.id), "flag")?;
-        let tasks = Ids::new(self.tasks.iter().map(|s| s.id), "task")?;
+        let streams = Ids::new(self.streams.iter().map(|s| s.id), "stream", known)?;
+        let features = Ids::new(self.features.iter().map(|s| s.id), "feature", known)?;
+        let documents = Ids::new(self.documents.iter().map(|s| s.id), "document", known)?;
+        let decisions = Ids::new(self.decisions.iter().map(|s| s.id), "decision", known)?;
+        let flags = Ids::new(self.flags.iter().map(|s| s.id), "flag", known)?;
+        let tasks = Ids::new(self.tasks.iter().map(|s| s.id), "task", known)?;
+        let skills = Ids::new(self.skills.iter().map(|s| s.id), "skill", known)?;
         features.dag(
             self.blockers.iter().map(|b| (b.feature_id, b.blocker_id)),
             "blocker",
@@ -463,7 +511,9 @@ impl File {
         // The exporter's changes, checked against the records they describe.
         let mut changes = Changes::default();
         for c in &self.conversions {
-            let ids = [&streams, &features, &documents, &decisions, &flags, &tasks];
+            let ids = [
+                &streams, &features, &documents, &decisions, &flags, &tasks, &skills,
+            ];
             let known = KINDS
                 .iter()
                 .position(|k| *k == c.kind)
@@ -514,8 +564,13 @@ impl File {
             }
             if purpose.len() > MAX_NOTE {
                 let docs;
-                (purpose, docs) =
-                    rows.linked(None, &format!("V1 stream #{} · {}", s.id, s.name), &purpose);
+                (purpose, docs) = rows.linked(
+                    ("stream", s.id),
+                    None,
+                    &format!("V1 stream #{} · {}", s.id, s.name),
+                    &purpose,
+                    MAX_NOTE,
+                );
                 rows.extra += docs;
                 changes.add("stream", s.id, "purpose", "moved");
             }
@@ -557,9 +612,11 @@ impl File {
             if summary.len() > MAX_NOTE {
                 let docs;
                 (summary, docs) = rows.linked(
+                    ("feature", f.id),
                     Some(id),
                     &format!("V1 feature #{} · {}", f.id, f.title),
                     &summary,
+                    MAX_NOTE,
                 );
                 rows.extra += docs;
                 changes.add("feature", f.id, "summary", "moved");
@@ -610,7 +667,12 @@ impl File {
             rows.documents.push(json!({"id":id,"feature_id":feature,"title":titles[0],"kind":d.kind,
                 "revision":1,"body":format!("{}{}", parts[0], more(0)),"retired":d.retired,"frozen":d.frozen}));
             for (n, part) in parts.iter().enumerate().skip(1) {
-                rows.documents.push(json!({"id":Uuid::new_v4(),"feature_id":feature,"title":titles[n],
+                let more_id = Uuid::new_v4();
+                rows.owned
+                    .entry(("document", d.id))
+                    .or_default()
+                    .push(more_id);
+                rows.documents.push(json!({"id":more_id,"feature_id":feature,"title":titles[n],
                     "kind":"doc","revision":1,"body":format!("# {}\n\n{part}{}", titles[n], more(n)),
                     "retired":d.retired,"frozen":d.frozen}));
             }
@@ -668,7 +730,13 @@ impl File {
             }
             if body.len() > MAX_NOTE {
                 let docs;
-                (body, docs) = rows.linked(feature, &format!("V1 decision #{}", d.id), &body);
+                (body, docs) = rows.linked(
+                    ("decision", d.id),
+                    feature,
+                    &format!("V1 decision #{}", d.id),
+                    &body,
+                    MAX_NOTE,
+                );
                 rows.extra += docs;
                 changes.add("decision", d.id, "decision", "moved");
             }
@@ -725,8 +793,13 @@ impl File {
                 // v1 flags can hold pasted logs. Next edits a flag within
                 // 16 KiB, so the complete text moves to a linked document.
                 let docs;
-                (body, docs) =
-                    rows.linked(feature, &format!("V1 flag #{} · {}", f.id, f.title), &body);
+                (body, docs) = rows.linked(
+                    ("flag", f.id),
+                    feature,
+                    &format!("V1 flag #{} · {}", f.id, f.title),
+                    &body,
+                    MAX_NOTE,
+                );
                 overflow += docs;
                 changes.add("flag", f.id, "body", "moved");
             }
@@ -741,10 +814,72 @@ impl File {
                 "created_date":f.created_date,"resolved_date":f.resolved_date}),
             );
         }
+        let mut flagged = Vec::new();
+        let mut names = HashSet::new();
+        for s in &self.skills {
+            let check = |ok, problem| need(ok, "skill", s.id, problem);
+            check(title(&s.name), "name must be 1 to 240 bytes")?;
+            check(!s.body.trim().is_empty(), "text is empty")?;
+            check(
+                clean(&s.description) && clean(&s.body),
+                "description or text holds a NUL character",
+            )?;
+            // A skill goes into prompts as it is. One with a likely secret
+            // stays in v1: fix it there and export again.
+            let found = secrets::kinds(&format!("{}\n{}", s.description, s.body));
+            if !found.is_empty() {
+                flagged.push(json!({"source_id":s.id,"title":s.name,"kinds":found}));
+                continue;
+            }
+            let id = skills.get(s.id)?;
+            let mut name = skill_name(&s.name);
+            if name.is_empty() || crate::skills::bundled(&name) || names.contains(&name) {
+                let suffix = format!("-v1-{}", s.id);
+                name.truncate(MAX_SKILL_NAME - suffix.len());
+                name = format!("{}{suffix}", if name.is_empty() { "skill" } else { &name });
+            }
+            names.insert(name.clone());
+            if name != s.name {
+                changes.add("skill", s.id, "name", "respelled");
+            }
+            let description = s
+                .description
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut line = shorten(&description, MAX_TITLE);
+            if line.is_empty() {
+                line = "From v1".into();
+            }
+            let mut body = s.body.trim().to_owned();
+            if line != description && !description.is_empty() {
+                changes.add("skill", s.id, "description", "shortened");
+                body = format!("{description}\n\n{body}");
+            }
+            if body.len() > MAX_SKILL {
+                let docs;
+                (body, docs) = rows.linked(
+                    ("skill", s.id),
+                    None,
+                    &format!("V1 skill #{} · {}", s.id, s.name),
+                    &body,
+                    MAX_SKILL,
+                );
+                rows.extra += docs;
+                changes.add("skill", s.id, "body", "moved");
+            }
+            // Off until a person has read it and turns it on.
+            rows.skills
+                .push(json!({"id":id,"name":name,"description":line,"body":body,
+                "trigger":"manual","enabled":false,"everyone":true,"revision":1}));
+            rows.items.push(
+                json!({"id":id,"kind":"skill","source_id":s.id,"title":s.name,"status":"off"}),
+            );
+        }
         let titles: HashMap<_, _> = self.documents.iter().map(|d| (d.id, &d.title)).collect();
         // Per source document: checklist title, Markdown, and where each
         // task's entry starts, so a split list still links every task.
-        let mut checklists = BTreeMap::<i64, (String, String, Vec<(usize, usize)>)>::new();
+        let mut checklists = BTreeMap::<i64, (String, String, Vec<(usize, usize, i64)>)>::new();
         let mut positions = HashSet::new();
         self.tasks.sort_by_key(|t| (t.document_id, t.seq, t.id));
         for t in &self.tasks {
@@ -788,7 +923,7 @@ impl File {
                 let body = format!("# {title}\n");
                 (title, body, Vec::new())
             });
-            starts.push((rows.items.len(), body.len()));
+            starts.push((rows.items.len(), body.len(), t.id));
             let check = match t.status.as_str() {
                 "done" => "[x] ",
                 "cancelled" => "",
@@ -832,7 +967,7 @@ impl File {
                 end += part.len();
                 ids.push((end, id));
             }
-            for (item, start) in starts {
+            for (item, start, _) in starts {
                 let part = ids.partition_point(|(end, _)| end <= start);
                 rows.items[*item]["id"] = json!(ids[part].1);
             }
@@ -840,6 +975,16 @@ impl File {
                 changes.add("document", *doc, "tasks", "split");
             }
             lists += parts.len();
+            let ends = starts.iter().skip(1).map(|s| s.1).chain([body.len()]);
+            rows.lists.push(List {
+                document: *doc,
+                docs: ids.iter().map(|(_, id)| *id).collect(),
+                entries: starts
+                    .iter()
+                    .zip(ends)
+                    .map(|((_, start, task), end)| (*task, body[*start..end].to_owned()))
+                    .collect(),
+            });
         }
         if rows.items.is_empty() {
             return Err(bad(
@@ -858,25 +1003,20 @@ impl File {
                 changed += 1;
             }
         }
-        if preview {
-            for item in &mut rows.items {
-                item["id"] = Value::Null;
-            }
-        }
         rows.items.sort_by(|a, b| {
             a["kind"]
                 .as_str()
                 .cmp(&b["kind"].as_str())
                 .then(a["source_id"].as_i64().cmp(&b["source_id"].as_i64()))
         });
-        rows.summary = json!({"source":self.source,"skipped":skipped,"activate":activate,
+        rows.summary = json!({"source":self.source,"skipped":skipped,"activate":activate,"flagged_skills":flagged,
             "counts":{"streams":self.streams.len(),"features":self.features.len(),"blockers":self.blockers.len(),
                 "documents":self.documents.len(),"frozen":self.documents.iter().filter(|d|d.frozen).count(),
                 "retired":self.documents.iter().filter(|d|d.retired).count(),
                 "drafts":self.documents.iter().filter(|d|!d.frozen&&!d.retired).count(),
                 "decisions":self.decisions.len(),"superseded":superseded.len(),
                 "flags":self.flags.len(),"open_flags":self.flags.iter().filter(|f|!f.resolved).count(),
-                "tasks":self.tasks.len(),"unfinished_tasks":self.tasks.iter().filter(|t| matches!(t.status.as_str(),"pending"|"in_progress")).count(),
+                "skills":rows.skills.len(),"tasks":self.tasks.len(),"unfinished_tasks":self.tasks.iter().filter(|t| matches!(t.status.as_str(),"pending"|"in_progress")).count(),
                 "checklists":lists,"flag_documents":overflow,"extra_documents":rows.extra,"changed":changed,
                 "crowded_features":context.values().filter(|(n,b)| *n>20 || *b>16384).count()}});
         Ok(rows)
@@ -886,6 +1026,7 @@ impl File {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     fn file(flags: Value) -> Vec<u8> {
         with(flags, json!([]))
@@ -931,6 +1072,7 @@ mod tests {
             ])),
             false,
             false,
+            &Known::new(),
         ) else {
             panic!("valid synthetic export");
         };
@@ -956,7 +1098,12 @@ mod tests {
         assert_eq!(flag_item["changes"], json!(["body:moved"]));
         // Past Next's 1 MiB document limit, the text continues in parts.
         let huge = "log line ü\n".repeat(MAX_DOC / 8);
-        let Ok(rows) = decode(&file(json!([flag(9, huge.clone(), "")])), false, true) else {
+        let Ok(rows) = decode(
+            &file(json!([flag(9, huge.clone(), "")])),
+            false,
+            true,
+            &Known::new(),
+        ) else {
             panic!("a long flag is kept, not refused");
         };
         assert_eq!(rows.summary["counts"]["flag_documents"], 2);
@@ -1004,7 +1151,12 @@ mod tests {
             task(3, 2, 3, "Elsewhere", String::new()),
         ]);
         input["conversions"] = json!([{"kind":"task","id":1,"field":"title","change":"shortened"}]);
-        let Ok(rows) = decode(&serde_json::to_vec(&input).unwrap(), false, false) else {
+        let Ok(rows) = decode(
+            &serde_json::to_vec(&input).unwrap(),
+            false,
+            false,
+            &Known::new(),
+        ) else {
             panic!("valid synthetic export");
         };
         let docs = &rows.documents;
@@ -1065,7 +1217,13 @@ mod tests {
         let bad = |change: Value| {
             let mut copy = input.clone();
             copy["conversions"] = json!([change]);
-            decode(&serde_json::to_vec(&copy).unwrap(), false, true).is_err()
+            decode(
+                &serde_json::to_vec(&copy).unwrap(),
+                false,
+                true,
+                &Known::new(),
+            )
+            .is_err()
         };
         assert!(bad(
             json!({"kind":"task","id":9,"field":"title","change":"empty"})
@@ -1088,7 +1246,12 @@ mod tests {
     #[test]
     fn counts_features_with_more_decisions_than_a_run_takes() {
         let crowded = |decisions: Vec<Value>| {
-            let Ok(rows) = decode(&with(json!([]), json!(decisions)), true, true) else {
+            let Ok(rows) = decode(
+                &with(json!([]), json!(decisions)),
+                true,
+                true,
+                &Known::new(),
+            ) else {
                 panic!("valid synthetic export");
             };
             rows.summary["counts"]["crowded_features"].clone()

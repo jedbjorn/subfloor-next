@@ -35,7 +35,7 @@ def report(request):
     calls = [("GET", "/api/state", None), ("POST", "/api/server/commands", {"mode": "full"}),
              ("POST", f"/api/projects/{plan['project']}", {"commands": "full"}), ("GET", "/api/questions", None),
              ("POST", "/api/local/link", {}), ("POST", "/api/local/link", {"desktop": True}),
-             ("GET", "/api/connections", None)]
+             ("GET", "/api/connections", None), ("POST", f"/api/projects/{plan['project']}/legacy/preview", {})]
     guesses = [{}, {"authorization": "Bearer " + "0" * 64}, {"authorization": "Bearer "},
                {"cookie": "subfloor=" + "0" * 64}, {"cookie": "subfloor="}, {"tailscale-user-login": owner},
                {"host": "subfloor.localhost"}, {"host": f"localhost:{port}"}, {"origin": f"http://127.0.0.1:{port}"}]

@@ -459,7 +459,7 @@ Operations:
 - find_v1(folder): Git folders and v1 data in a folder under the home.
 - add_project(folder): add a Git repository root as a solo project.
 - export_v1(project): export v1 knowledge and check it for secrets. check_export(project) checks the latest export again.
-- preview_import(project), import_v1(project): preview or import the latest export. Decisions arrive proposed for the owner. import_v1 refuses an export the secret check flagged; set accept_flagged true only when the owner saw the flags and asked to import anyway.
+- preview_import(project), import_v1(project): preview or import the latest export. On a project that has an import, a newer export adds new v1 records and updates untouched ones. Decisions arrive proposed for the owner. import_v1 refuses an export the secret check flagged; set accept_flagged true only when the owner saw the flags and asked to import anyway.
 - undo_import(project): undo the latest import while it can be undone.
 - onboard_v1(folder): add, export, check and import one v1 folder; it stops at the first failure or flag.
 Folders are paths such as ~/Repos/app; the host checks them. Use target, request, project, device, addon and work handles and VM and snapshot names exactly as listed. Keep notes short and public. Never supply credentials, endpoints, commands or production actions.";

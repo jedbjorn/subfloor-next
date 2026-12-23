@@ -2,6 +2,7 @@
 //! a folder or a project handle; the host resolves and checks the folder,
 //! picks the program and its arguments, and writes every receipt.
 use super::*;
+use crate::legacy::secrets::scan;
 use crate::runner::process;
 use std::{
     os::unix::fs::{DirBuilderExt, PermissionsExt},
@@ -351,9 +352,12 @@ pub(super) fn counts(bytes: &[u8]) -> String {
         "decisions",
         "flags",
         "tasks",
+        "skills",
     ]
     .iter()
-    .map(|k| format!("{} {k}", data[k].as_array().map_or(0, Vec::len)))
+    .map(|k| (k, data[k].as_array().map_or(0, Vec::len)))
+    .filter(|(k, n)| **k != "skills" || *n > 0)
+    .map(|(k, n)| format!("{n} {k}"))
     .collect::<Vec<_>>()
     .join(", ")
 }
@@ -376,57 +380,6 @@ pub(super) fn changed(bytes: &[u8]) -> String {
         if list.len() == 1 { "change" } else { "changes" },
         if records == 1 { "record" } else { "records" }
     )
-}
-
-/// Likely secrets in an export: where and what kind, never the value.
-pub(super) fn scan(bytes: &[u8]) -> Vec<String> {
-    let data: Value = serde_json::from_slice(bytes).unwrap_or_default();
-    let mut found = Vec::new();
-    fn walk(value: &Value, at: &str, found: &mut Vec<String>) {
-        match value {
-            Value::String(text) => {
-                for kind in kinds(text) {
-                    found.push(format!("{at}: {kind}"));
-                }
-            }
-            Value::Array(items) => {
-                for (i, item) in items.iter().enumerate() {
-                    let label = match item.get("id").and_then(Value::as_i64) {
-                        Some(id) => format!("{} {id}", singular(at)),
-                        None => format!("{} {}", singular(at), i + 1),
-                    };
-                    walk(item, &label, found);
-                }
-            }
-            Value::Object(fields) => {
-                for (key, item) in fields {
-                    let label = if at.is_empty() || item.is_array() {
-                        key.clone()
-                    } else {
-                        format!("{at} {key}")
-                    };
-                    walk(item, &label, found);
-                }
-            }
-            _ => {}
-        }
-    }
-    walk(&data, "", &mut found);
-    found
-}
-
-fn singular(list: &str) -> String {
-    list.strip_suffix('s').unwrap_or(list).to_owned()
-}
-
-/// Kinds of likely secrets in one text, each kind once. The shapes are the
-/// shared detector's (`vault::detect`); a vault value is one more kind.
-pub(super) fn kinds(text: &str) -> Vec<&'static str> {
-    let mut kinds = crate::vault::detect::kinds(text);
-    if crate::vault::scrub::contains_secret(text) {
-        kinds.push("a value stored in the vault");
-    }
-    kinds
 }
 
 pub(super) fn findings(list: &[String]) -> String {
@@ -694,7 +647,12 @@ impl Session<'_> {
         let mut tx = self.begin(None).await?;
         let (preview, _) =
             crate::legacy::exchange(&mut tx, k.id, export.bytes, false, None).await?;
-        let receipt = if preview["state"] == "preview" {
+        let receipt = if let Some(change) = topped_up(&preview, false) {
+            format!(
+                "Previewed newer v1 records for {}: {change} Nothing was saved.",
+                json!(k.name)
+            )
+        } else if preview["state"] == "preview" {
             format!(
                 "Previewed {}'s import: {}. Decisions would arrive proposed. Nothing was saved.",
                 json!(k.name),
@@ -741,6 +699,26 @@ impl Session<'_> {
         let token = preview["token"].as_str().ok_or_else(stale)?.to_owned();
         let (receipt, _) =
             crate::legacy::exchange(&mut tx, k.id, export.bytes, false, Some(&token)).await?;
+        let (outcome, undo, which) = match topped_up(&receipt, true) {
+            Some(change) => (
+                format!("Brought newer v1 records into {}: {change}", json!(k.name)),
+                if receipt["can_undo"] == true {
+                    " Undo removes the whole import, until the project changes."
+                } else {
+                    ""
+                },
+                "New decisions",
+            ),
+            None => (
+                format!(
+                    "Imported {}'s v1 knowledge: {}.",
+                    json!(k.name),
+                    imported(&receipt)
+                ),
+                " Undo stays available on the project's import screen until it changes.",
+                "Decisions",
+            ),
+        };
         let flagged = if found.is_empty() {
             ""
         } else {
@@ -748,11 +726,7 @@ impl Session<'_> {
         };
         self.commit(
             tx,
-            &format!(
-                "Imported {}'s v1 knowledge: {}. Decisions wait as proposed for the owner to accept. Undo stays available on the project's import screen until it changes.{flagged}",
-                json!(k.name),
-                imported(&receipt)
-            ),
+            &format!("{outcome} {which} wait as proposed for the owner to accept.{undo}{flagged}"),
         )
         .await
     }
@@ -794,7 +768,7 @@ impl Session<'_> {
         if current.is_some_and(|r| r["state"] == "imported") {
             return self
                 .note(&format!(
-                    "{} already has a v1 import. Skipped it.",
+                    "{} already has a v1 import. Skipped it. Export and import it to bring in newer v1 records.",
                     json!(k.name)
                 ))
                 .await;
@@ -817,6 +791,41 @@ fn no_export(k: &Known) -> crate::ApiError {
     ))
 }
 
+/// What a newer export brings to a project that has an import, with the
+/// records kept as they are in Next. None for a first import.
+fn topped_up(report: &Value, done: bool) -> Option<String> {
+    let n = |key: &str| report["topup"][key].as_u64();
+    let (new, updated, kept) = (n("new")?, n("updated")?, n("kept")?);
+    if done && report["state"] != "imported" || !done && report["state"] != "preview" {
+        return None;
+    }
+    let items = report["items"].as_array().into_iter().flatten();
+    let mut names: Vec<_> = items
+        .filter(|i| i["outcome"] == "kept")
+        .map(|i| {
+            format!(
+                "{} #{}",
+                i["kind"].as_str().unwrap_or_default(),
+                i["source_id"]
+            )
+        })
+        .collect();
+    let more = names.len().saturating_sub(12);
+    names.truncate(12);
+    let kept = match (kept, more) {
+        (0, _) => String::new(),
+        (_, 0) => format!(
+            " Changed in both, Next's version kept: v1 {}.",
+            names.join(", ")
+        ),
+        _ => format!(
+            " Changed in both, Next's version kept: v1 {} and {more} more.",
+            names.join(", ")
+        ),
+    };
+    Some(format!("{new} new, {updated} updated.{kept}"))
+}
+
 fn imported(summary: &Value) -> String {
     let c = &summary["counts"];
     let n = |key: &str| c[key].as_u64().unwrap_or_default();
@@ -825,8 +834,16 @@ fn imported(summary: &Value) -> String {
         1 => ", 1 record changed to fit Next".into(),
         k => format!(", {k} records changed to fit Next"),
     };
+    let skills = match (
+        n("skills"),
+        summary["flagged_skills"].as_array().map_or(0, Vec::len),
+    ) {
+        (0, 0) => String::new(),
+        (n, 0) => format!(", {n} skills, switched off"),
+        (n, out) => format!(", {n} skills, switched off ({out} left out by the secret check)"),
+    };
     format!(
-        "{} streams, {} features, {} documents, {} decisions, {} flags ({} open), {} tasks{changed}",
+        "{} streams, {} features, {} documents, {} decisions, {} flags ({} open), {} tasks{skills}{changed}",
         n("streams"),
         n("features"),
         n("documents"),
@@ -840,6 +857,7 @@ fn imported(summary: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::legacy::secrets::kinds;
 
     #[test]
     fn the_secret_check_names_kinds_and_places_never_values() {

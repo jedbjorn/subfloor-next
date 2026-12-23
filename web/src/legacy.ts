@@ -1,7 +1,7 @@
 import { ApiError } from './api'
 
 export type Entry = {
-  kind: 'stream' | 'feature' | 'document' | 'decision' | 'task' | 'flag'
+  kind: 'stream' | 'feature' | 'document' | 'decision' | 'task' | 'flag' | 'skill'
   next?: { number: number; title: string | null; revision?: number }
   source_id: number; id: string | null; title: string; status: string
   doc_kind?: 'doc' | 'spec'; frozen?: boolean; retired?: boolean; seq?: number
@@ -10,6 +10,8 @@ export type Entry = {
   blockers?: number[]; priority?: string; text?: string
   // field:change, for each way a v1 value was changed to fit Next
   changes?: string[]
+  // What a newer export did with it. None: nothing changed in v1.
+  outcome?: 'new' | 'updated' | 'kept'
 }
 
 export type Report = {
@@ -18,11 +20,15 @@ export type Report = {
   project: { id: string; name: string; path: string }
   source: { name: string; sha256: string }; file_sha256: string; bytes: number
   skipped: Record<string, number>
+  // Set once a newer export of the same v1 project came in, or in its preview.
+  topup?: { new: number; updated: number; kept: number; unchanged: number; missing: number; undo: boolean; at?: string }
+  flagged?: string[]
+  flagged_skills?: { source_id: number; title: string; kinds: string[] }[]
   counts: {
     streams: number; features: number; blockers: number; documents: number
     frozen: number; retired: number; drafts: number; decisions: number; superseded: number
     flags: number; open_flags: number; tasks: number; unfinished_tasks: number; checklists: number
-    flag_documents?: number; crowded_features?: number; extra_documents?: number; changed?: number
+    flag_documents?: number; skills?: number; crowded_features?: number; extra_documents?: number; changed?: number
   }
   items: Entry[]
 }
@@ -50,8 +56,9 @@ const changeLabels: Record<string, string> = {
   as_text: 'was a number or binary value, now text',
   reset: 'was not a whole number, now 0',
   relinked: 'differs from its document’s feature',
-  moved: 'over 16 KiB: full text in a linked doc',
+  moved: 'too long for one record: full text in a linked doc',
   split: 'over 1 MiB: split into numbered docs',
+  respelled: 'spelled the way Next names skills',
 }
 const fieldLabels: Record<string, string> = {
   body: 'Text', decision: 'Text', feature_id: 'Feature', seq: 'Sequence', sort_order: 'Sort order',
@@ -74,10 +81,14 @@ export async function readKnowledge(file: File) {
   const bytes = await file.arrayBuffer().catch(() => { throw new Error('Couldn’t read this file. Select it again.') })
   try {
     const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
-    // Optional, and only present when the exporter changed something.
-    const changes = data && Object.hasOwn(data, 'conversions') ? data.conversions : []
+    // Both optional: written only when the exporter changed something or
+    // found skills of the project's own.
+    const optional = ['conversions', 'skills'].filter(key => data && Object.hasOwn(data, key))
+    const changes = data?.conversions ?? []
+    const skills = data?.skills ?? []
     if (data?.format === 'subfloor-v1-knowledge' && data.version === 1 &&
-        Object.keys(data).length === Object.keys(fields).length + 4 + Number(Object.hasOwn(data, 'conversions')) &&
+        Object.keys(data).length === Object.keys(fields).length + 4 + optional.length &&
+        Array.isArray(skills) && skills.length <= 10_000 && skills.every((s: unknown) => row(s, ['id','name','description','body'])) &&
         Array.isArray(changes) && changes.length <= 100_000 && changes.every((c: unknown) => row(c, ['kind','id','field','change'])) &&
         row(data.source, ['name','sha256']) && row(data.skipped, [
           'deleted_streams','deleted_decisions','deleted_flags','system_flags','skills',
@@ -108,7 +119,8 @@ export async function transfer(project: string, signal: AbortSignal, file: Knowl
   })
   const data = await response.json().catch(() => null)
   if (!response.ok) throw new ApiError(response.status, data?.error ?? 'Subfloor returned ' + response.status + '.')
-  if (data?.project?.id !== project || data.bytes !== file.bytes.byteLength || data.file_sha256 !== file.sha256 || data.activate !== activate ||
+  if (data?.project?.id !== project || data.bytes !== file.bytes.byteLength || data.file_sha256 !== file.sha256 ||
+      data.state === 'preview' && data.activate !== activate ||
       !(data.state === 'imported' && data.id || !token && data.state === 'preview' && data.token)) {
     throw new Error('Unexpected import response. Refresh to check the receipt.')
   }

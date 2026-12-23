@@ -46,6 +46,11 @@ fn builtin(source: &str) -> (&str, &str, &str) {
     )
 }
 
+/// A name this build ships a skill under.
+pub(crate) fn bundled(name: &str) -> bool {
+    BUILTINS.iter().any(|source| builtin(source).0 == name)
+}
+
 #[cfg(test)]
 pub(crate) fn name(source: &str) -> &str {
     builtin(source).0
@@ -146,7 +151,7 @@ async fn save(
         || !name
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-        || BUILTINS.iter().any(|source| builtin(source).0 == name)
+        || bundled(name)
     {
         return Err(bad(
             "Choose a unique, lowercase skill name with letters, digits and hyphens.",

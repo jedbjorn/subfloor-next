@@ -16,16 +16,21 @@
   const base = '/projects/' + projectId + '/legacy/'
   const lifetime = new AbortController()
   let project = $derived(ws.project!)
-  let version = $derived(JSON.stringify([project.name, project.path, project.mode, project.environment_revision,
-    project.plan_revision, project.shared, ws.data!.conversations.length, ws.data!.decisions.length]))
+  let report = $state.raw<Report | null>()
+  // Undo and a first import need a project nobody touched. A newer export
+  // does not: it compares every record again when it is confirmed.
+  let settled = $derived(report?.topup ? !report.topup.undo : report?.state === 'imported' && !report.can_undo)
+  let version = $derived(JSON.stringify([project.name, project.path, ...settled ? [] : [project.mode, project.environment_revision,
+    project.plan_revision, project.shared, ws.data!.conversations.length, ws.data!.decisions.length]]))
   // The ADM chat may walk the owner through this; other chats mean work started.
   let occupied = $derived(project.shared || project.active_jobs || ws.data!.conversations.some(t => t.role !== 'ADM') || ws.data!.decisions.length ||
     ws.plan.streams.length || ws.plan.features.length || ws.plan.docs.length || ws.plan.flags.length)
   let observed = $state('')
   let changed = $derived(observed && observed !== version)
-  let report = $state.raw<Report | null>()
   let preview = $derived(report?.state === 'preview')
-  let current = $derived(report ? report.counts.decisions - report.counts.superseded : 0)
+  let topup = $derived(report?.topup)
+  let brings = $derived(!topup || topup.new + topup.updated > 0)
+  let current = $derived(report && !topup ? report.counts.decisions - report.counts.superseded : 0)
   let error = $state('')
   let confirming = $state(false)
   let file: Knowledge | undefined
@@ -33,6 +38,7 @@
   // Live, so the summary stays true after the decisions are accepted.
   let pending = $derived(ws.data!.decisions.filter(d => d.imported && d.status === 'proposed').length)
   const count = (n: number, word: string) => n + ' ' + word + (n === 1 ? '' : 's')
+  const undoText = 'Undo removes the whole import, until anything else changes.'
   const progress = { report: 'Checking import status…', preview: 'Checking the file…', import: 'Importing records…', undo: 'Undoing import…' }
   let busy = $state<keyof typeof progress>()
 
@@ -77,14 +83,14 @@
         if (action !== 'report') await ws.refresh()
       }
       if (lifetime.signal.aborted) return
-      observed = version
       report = result
+      observed = version
     } catch (e) {
       if (lifetime.signal.aborted) return
       file = undefined
       const rejected = e instanceof ApiError && e.status < 500
       const retryFile = action === 'preview' && (!(e instanceof ApiError) || [400,413].includes(e.status))
-      report = retryFile ? null : undefined
+      report = action === 'preview' && previous?.state === 'imported' ? previous : retryFile ? null : undefined
       error = !rejected && (action === 'import' || action === 'undo')
         ? 'Couldn’t confirm the ' + action + '. Refresh to check the receipt before trying again.'
         : message(e)
@@ -110,6 +116,19 @@
 
 <svelte:window onpagehide={() => { lifetime.abort(); file = undefined; report = undefined }}
   onpageshow={e => { if (e.persisted) location.reload() }}/>
+
+{#snippet choose(label: string, primary: boolean)}
+  <div class="row wrap">
+    <input hidden type="file" accept=".json,application/json" aria-label="Reviewed knowledge JSON" bind:this={picker}
+      onchange={e => {
+        const selected = e.currentTarget.files?.[0]
+        e.currentTarget.value = ''
+        if (selected) void run('preview', selected)
+      }}/>
+    <Button variant={primary ? 'primary' : undefined} size={primary ? 'lg' : undefined} onclick={() => picker?.click()}><FileUp size={16}/> {label}</Button>
+    <small class="dim">Upload to {location.host} · 16 MiB max</small>
+  </div>
+{/snippet}
 
 {#snippet target(name: string, path: string)}
   <div class="identity">
@@ -149,16 +168,7 @@
         {:else}
           <p>v1 on this server? Ask DevOps to onboard it: it exports, checks and imports for you. From another machine, pause v1 and make the JSON there.</p>
           <code class="command">./scripts/subfloor-v1-export --from V1_REPO v1-backup.db --output knowledge.json</code>
-          <div class="row wrap">
-            <input hidden type="file" accept=".json,application/json" aria-label="Reviewed knowledge JSON" bind:this={picker}
-              onchange={e => {
-                const selected = e.currentTarget.files?.[0]
-                e.currentTarget.value = ''
-                if (selected) void run('preview', selected)
-              }}/>
-            <Button variant="primary" size="lg" onclick={() => picker?.click()}><FileUp size={16}/> Choose JSON</Button>
-            <small class="dim">Upload to {location.host} · 16 MiB max</small>
-          </div>
+          {@render choose('Choose JSON', true)}
         {/if}
       </Card>
       {#if report}
@@ -170,12 +180,12 @@
         <div class="row wrap">
           <div class="grow row wrap heading">
             <h2 class="grow row" aria-live="polite">
-              {#if preview}Preview{:else}<Status state="done" size="heading" decorative/> Import complete{/if}
+              {#if preview}{topup ? 'Newer v1 records' : 'Preview'}{:else}<Status state="done" size="heading" decorative/> Import complete{/if}
             </h2>
           </div>
           {#if preview}
             <Button onclick={() => run('report')}>Discard preview</Button>
-            <Button variant="primary" onclick={() => confirming = true}>Import records</Button>
+            {#if brings}<Button variant="primary" onclick={() => confirming = true}>Import records</Button>{/if}
           {:else if report.can_undo}
             <Button variant="danger" onclick={() => confirming = true}>Undo import</Button>
           {/if}
@@ -188,9 +198,26 @@
           </div>
           {@render target(report.project.name, report.project.path)}
         </div>
+        {#if topup}
+          <p>{preview ? '' : 'Last update from v1 · ' + timestamp(topup.at!, true) + ' · '}{topup.new} new · {topup.updated} updated · {topup.kept} kept as in Next · {topup.unchanged} unchanged</p>
+          {#if topup.kept}<p class="dim">Kept records changed in v1 and in Next. Filter records by Kept to compare them.</p>{/if}
+          {#if topup.missing}<p class="dim">{count(topup.missing, 'record')} imported earlier {topup.missing === 1 ? 'is' : 'are'} not in this file. Nothing is removed.</p>{/if}
+        {/if}
+        {#if report.counts.skills}
+          <p>{count(report.counts.skills, 'skill')} from v1, switched off until someone reads and enables {report.counts.skills === 1 ? 'it' : 'them'}.
+            {#if !preview}<button class="link" onclick={() => ws.navigate({ tab: 'Settings', settings: 'skills' })}>Open skills</button>{/if}</p>
+        {/if}
+        {#if report.flagged_skills?.length}
+          <p class="warn">Left out by the secret check: {report.flagged_skills.map(s => s.title + ' (' + s.kinds.join(', ') + ')').join('; ')}. Fix in v1 and export again.</p>
+        {/if}
         {#if preview}
-          <p>Future chats may use roadmap details and linked drafts.</p>
-          {#if report.counts.changed}
+          {#if report.flagged?.length}
+            <p class="warn">Possible secrets: {report.flagged.slice(0, 12).join('; ')}{report.flagged.length > 12 ? ' and ' + (report.flagged.length - 12) + ' more' : ''}.</p>
+          {/if}
+          {#if !topup}<p>Future chats may use roadmap details and linked drafts.</p>{/if}
+          {#if topup}
+            <p class="dim">{brings ? 'New decisions arrive as proposals.' : 'Nothing to import from this file.'}</p>
+          {:else if report.counts.changed}
             <p class="warn">{count(report.counts.changed, 'record')} changed to fit Next, with no text lost. Filter records by Changed to see each.</p>
           {/if}
           {#if current}
@@ -214,7 +241,7 @@
             {#if pending || c.checklists}
               <p>{[pending && count(pending, 'decision') + (pending === 1 ? ' needs' : ' need') + ' your OK.', c.checklists && count(c.checklists, 'task list') + ' hidden in Docs.'].filter(Boolean).join(' ')}</p>
             {/if}
-            <p class="dim small">Verified · {timestamp(report.imported_at!, true)} · {report.can_undo ? 'Undo before edits, sharing or work.' : 'Undo unavailable. The project changed.'}</p>
+            <p class="dim small">Verified · {timestamp(report.imported_at!, true)} · {!report.can_undo ? 'Undo unavailable. The project changed.' : topup ? undoText : 'Undo before edits, sharing or work.'}</p>
           </div>
           <div class="row wrap">
             {#if pending}
@@ -223,6 +250,7 @@
             <Button onclick={() => ws.navigate({ tab: 'Docs', stream: undefined })}>Open Docs</Button>
             <button class="link" onclick={() => ws.navigate({ admin: 'Environments', target: undefined })}>Check dev settings</button>
           </div>
+          {@render choose('Bring in a newer export', false)}
         {/if}
         <details>
           <summary>File details and exclusions · {report.counts.checklists} {report.counts.checklists === 1 ? 'checklist' : 'checklists'}</summary>
@@ -239,7 +267,7 @@
           </div>
         </details>
       </Card>
-      {#key report}<LegacyRecords {report}/>{/key}
+      {#if report.items.length}{#key report}<LegacyRecords {report}/>{/key}{/if}
     {/if}
   </div>
 </WorkspacePage>
@@ -255,9 +283,14 @@
             ? 'Activate all ' + current + ' decisions for agents.'
             : 'Keep ' + current + ' decisions as proposals.'}</p>
         {/if}
-        <p>Undo before edits, sharing or work.</p>
+        {#if topup}
+          <p>Add {topup.new} and update {topup.updated}. Nothing is deleted.</p>
+          <p>{topup.undo ? undoText : 'There is no undo: this project has changed since the import.'}</p>
+        {:else}
+          <p>Undo before edits, sharing or work.</p>
+        {/if}
       {:else}
-        <p>Remove all imported records and checklists?</p>
+        <p>Remove all imported records and checklists{topup ? ', with the later updates' : ''}?</p>
       {/if}
       <div class="actions">
         <Button data-focus onclick={() => confirming = false}>Cancel</Button>

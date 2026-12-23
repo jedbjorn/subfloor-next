@@ -229,7 +229,7 @@ def check(host, project, fresh, root):
     assert preview["counts"] == {"streams": 2, "features": 4, "blockers": 2, "documents": 77,
                                  "frozen": 2, "retired": 2, "drafts": 74, "decisions": 3,
                                  "superseded": 1, "flags": 2, "open_flags": 1, "tasks": 4,
-                                 "unfinished_tasks": 2, "checklists": 1,
+                                 "unfinished_tasks": 2, "checklists": 1, "skills": 0,
                                  "flag_documents": 0, "crowded_features": 0,
                                  "extra_documents": 0, "changed": 1}
     assert all(item["id"] is None and "next" not in item for item in preview["items"])
@@ -282,7 +282,8 @@ def check(host, project, fresh, root):
     assert upload(host, base + "import", content, token=token) == receipt
     assert upload(host, base + "preview", content) == receipt
     assert call(base + "report", remote=host.OWNER)["receipt"] == receipt
-    upload(host, base + "preview", content + b" ", 409)
+    repeat = upload(host, base + "preview", content + b" ")
+    assert repeat["topup"]["unchanged"] == 92 and not repeat["items"]
     upload(host, base + "import?activate=true", content, 409, token)
     upload(host, base + "import", content, 409, "replacement")
     call(other + "/docs/" + target("document", 1), status=404)
@@ -402,6 +403,8 @@ def check(host, project, fresh, root):
     converted(host, root)
     import legacy_bulk
     legacy_bulk.check(host, root)
+    import legacy_topup
+    legacy_topup.check(host, root)
 
 
 def converted(host, root):

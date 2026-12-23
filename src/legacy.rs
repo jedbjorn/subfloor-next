@@ -1,7 +1,10 @@
 //! Optional, explicit handoff of a curated v1 knowledge file. A preview
 //! persists nothing. The operator re-sends the same bytes on confirmation.
+//! A newer file from the same v1 project tops an import up (`topup`).
 mod format;
+pub(crate) mod secrets;
 mod storage;
+mod topup;
 
 use crate::{
     Api, ApiError, App,
@@ -24,12 +27,19 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 use uuid::Uuid;
 
 pub(crate) type Tx<'a> = Transaction<'a, Postgres>;
 type Upload = Result<Bytes, BytesRejection>;
 const MAX_FILE: usize = 16 * 1024 * 1024;
+
+/// The checklist of one v1 document: its docs, and each task's own text.
+struct List {
+    document: i64,
+    docs: Vec<Uuid>,
+    entries: Vec<(i64, String)>,
+}
 
 #[derive(Default)]
 struct Rows {
@@ -42,6 +52,10 @@ struct Rows {
     flags: Vec<Value>,
     blockers: Vec<Value>,
     links: Vec<Value>,
+    skills: Vec<Value>,
+    lists: Vec<List>,
+    // Docs that hold a record's long text, by its v1 kind and number.
+    owned: HashMap<(&'static str, i64), Vec<Uuid>>,
     // Docs added to hold long v1 text, beyond flags and checklists.
     extra: usize,
 }
@@ -154,19 +168,30 @@ pub(crate) async fn exchange(
     }
     let file = format!("{:x}", Sha256::digest(&bytes));
     let target = storage::target(tx, pid).await?;
-    if let Some(saved) = storage::latest(tx, pid).await?.filter(|r| !r.undone) {
-        if saved.rows.summary["file_sha256"] != file
-            || saved.rows.summary["activate"] != activate
-            || confirmed.is_some_and(|t| t != saved.token)
+    let mut saved = storage::latest(tx, pid).await?.filter(|r| !r.undone);
+    if let Some(saved) = saved.take_if(|s| s.rows.summary["file_sha256"] == file) {
+        if confirmed.is_some_and(|t| t != saved.token || saved.rows.summary["activate"] != activate)
         {
             return Err(conflict(
-                "An import already exists. Review its receipt. No records were replaced.",
+                "This file is already imported. Review its receipt. No records were replaced.",
             ));
         }
         return Ok((saved.report(), false));
     }
-    storage::clean(tx, pid).await?;
-    let token = confirmation(&target.stamp, &file, activate);
+    let token = match &saved {
+        // Work goes on here between a preview and its confirmation. Every
+        // record is compared again then, so only the import itself counts.
+        Some(saved) if !activate => confirmation(saved.token.as_bytes(), &file, false),
+        Some(_) => {
+            return Err(bad(
+                "Decisions from a newer export arrive as proposals. Accept them in Next.",
+            ));
+        }
+        None => {
+            storage::clean(tx, pid).await?;
+            confirmation(&target.stamp, &file, activate)
+        }
+    };
     if confirmed.is_some_and(|t| t != token) {
         return Err(conflict(
             "The file, target or preview changed. Preview again before importing.",
@@ -174,14 +199,27 @@ pub(crate) async fn exchange(
     }
     let size = bytes.len();
     let preview_only = confirmed.is_none();
-    let mut rows =
-        tokio::task::spawn_blocking(move || format::decode(&bytes, activate, preview_only))
-            .await
-            .map_err(|_| bad("Could not validate this knowledge file."))??;
+    let known = saved.as_ref().map(storage::Receipt::known);
+    let (mut rows, flagged) = tokio::task::spawn_blocking(move || {
+        let known = known.unwrap_or_default();
+        let rows = format::decode(&bytes, activate, preview_only, &known)?;
+        let flagged = preview_only.then(|| secrets::scan(&bytes));
+        Ok::<_, ApiError>((rows, flagged))
+    })
+    .await
+    .map_err(|_| bad("Could not validate this knowledge file."))??;
     rows.summary["project"] = target.project;
     rows.summary["file_sha256"] = Value::from(file);
     rows.summary["bytes"] = Value::from(size);
-    if confirmed.is_none() {
+    if let Some(saved) = &saved {
+        let plan = topup::plan(tx, pid, saved, rows).await?;
+        if confirmed.is_some() {
+            return Ok((plan.save(tx, pid, saved, &token).await?, true));
+        }
+        rows = Rows::default();
+        (rows.summary, rows.items) = plan.listed();
+    }
+    if let Some(flagged) = flagged {
         // Reuse the host's decision name rule before any target IDs exist.
         let names = sqlx::query_scalar::<_, String>(
             "SELECT decision_title(body) FROM unnest($1::text[]) WITH ORDINALITY AS d(body,pos) ORDER BY pos",
@@ -192,13 +230,18 @@ pub(crate) async fn exchange(
         for (row, name) in rows
             .items
             .iter_mut()
-            .filter(|row| row["kind"] == "decision")
+            .filter(|row| row["text"].is_string())
             .zip(names)
         {
             row["title"] = Value::String(name);
         }
+        for row in &mut rows.items {
+            row["id"] = Value::Null;
+        }
         let mut result = rows.summary;
         result["state"] = json!("preview");
+        // Where a likely secret is and what kind, never the value.
+        result["flagged"] = json!(flagged);
         result["token"] = Value::from(token);
         result["id"] = Value::Null;
         result["imported_at"] = Value::Null;

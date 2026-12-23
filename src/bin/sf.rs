@@ -21,6 +21,8 @@ mod github;
 mod helpers;
 #[path = "../labels.rs"]
 mod labels;
+#[path = "sf/legacy.rs"]
+mod legacy;
 #[path = "sf/maintenance.rs"]
 mod maintenance;
 #[path = "sf/ops.rs"]
@@ -194,6 +196,9 @@ enum Action {
         #[arg(long, default_value = "")]
         verify: String,
     },
+    /// Preview a v1 export for a project, then import it with --confirm.
+    /// A newer export of the same v1 project adds and updates records
+    ImportV1(legacy::Command),
     /// Show active decisions, conversations and sprint results
     Show {
         project: Uuid,
@@ -816,6 +821,7 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         Action::Vault(command) => return command.execute(&client, &base).await,
+        Action::ImportV1(command) => return command.execute(&client, &base).await,
         Action::Research(command) => return command.execute(&client, &base).await,
         Action::Acceptance { run, command } => acceptance::build(&client, &base, run, command),
         Action::Pr { run, open: true, .. } => {

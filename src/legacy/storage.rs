@@ -38,7 +38,9 @@ pub(super) async fn personal(tx: &mut Tx<'_>, pid: Uuid) -> Api<bool> {
                         WHERE c.project_id=$1 AND c.role='ADM')
          SELECT NOT EXISTS(SELECT FROM members WHERE project_id=$1 AND login<>'local')
            AND NOT EXISTS(SELECT FROM project_invitations WHERE project_id=$1)
-           AND NOT EXISTS(SELECT FROM project_skills WHERE project_id=$1)
+           AND NOT EXISTS(SELECT FROM project_skills s WHERE project_id=$1
+                          AND NOT EXISTS(SELECT FROM legacy_items l JOIN legacy_imports i ON i.id=l.import_id
+                              WHERE l.id=s.id AND l.kind='skill' AND i.undone_at IS NULL))
            AND NOT EXISTS(SELECT FROM conversations WHERE project_id=$1 AND role IS DISTINCT FROM 'ADM')
            AND NOT EXISTS(SELECT FROM run_requests WHERE project_id=$1
                           AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM setup)))
@@ -91,7 +93,7 @@ impl Table<'_> {
     }
 }
 impl Rows {
-    fn tables(&self) -> [Table<'_>; 7] {
+    fn tables(&self) -> [Table<'_>; 8] {
         [
             Table {
                 name: "streams",
@@ -124,6 +126,12 @@ impl Rows {
                 key: "id",
             },
             Table {
+                name: "project_skills",
+                fields: "id,name,description,body,trigger,enabled,everyone,revision",
+                rows: &self.skills,
+                key: "id",
+            },
+            Table {
                 name: "feature_blockers",
                 fields: "feature_id,blocker_id",
                 rows: &self.blockers,
@@ -140,7 +148,7 @@ impl Rows {
 }
 
 // PostgreSQL error detail can contain imported text. Return a fixed error.
-fn failed(_: sqlx::Error) -> ApiError {
+pub(super) fn failed(_: sqlx::Error) -> ApiError {
     ApiError(
         StatusCode::INTERNAL_SERVER_ERROR,
         "Could not save all v1 records. No import changes were committed.".into(),
@@ -194,8 +202,11 @@ async fn fingerprint(
             .bind(pid)
             .fetch_all(&mut **tx)
             .await?;
-        digest.update(t.name);
-        serde_json::to_writer(&mut digest, &found).unwrap();
+        // Left out while empty: an import from before skills can still be undone.
+        if t.name != "project_skills" || !found.is_empty() {
+            digest.update(t.name);
+            serde_json::to_writer(&mut digest, &found).unwrap();
+        }
         if verify {
             let mut expected: HashSet<_> = t.rows.iter().collect();
             for (mut row, _) in found {
@@ -218,7 +229,7 @@ async fn fingerprint(
     Ok(digest.finalize().to_vec())
 }
 
-pub(super) async fn save(tx: &mut Tx<'_>, pid: Uuid, rows: &Rows, token: &str) -> Api<Value> {
+pub(super) async fn insert(tx: &mut Tx<'_>, pid: Uuid, rows: &Rows) -> Api<()> {
     for t in rows.tables() {
         if t.rows.is_empty() {
             continue;
@@ -240,6 +251,82 @@ pub(super) async fn save(tx: &mut Tx<'_>, pid: Uuid, rows: &Rows, token: &str) -
         }
         query.execute(&mut **tx).await.map_err(failed)?;
     }
+    Ok(())
+}
+
+/// Write the ledger's items with their hashes, new ones with their numbers.
+pub(super) async fn record(
+    tx: &mut Tx<'_>,
+    import: Uuid,
+    items: &[Value],
+    digests: &[String],
+) -> Api<()> {
+    // What an earlier top-up kept or added is history once a newer one ran.
+    sqlx::query("UPDATE legacy_items SET details=details-'outcome' WHERE import_id=$1 AND details ? 'outcome'")
+        .bind(import)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO legacy_items(import_id,kind,source_id,id,details,digest)
+         SELECT $1,v->>'kind',(v->>'source_id')::bigint,(v->>'id')::uuid,v-'kind'-'source_id'-'id',digest
+         FROM ROWS FROM(jsonb_array_elements($2),unnest($3::text[])) AS t(v,digest)
+         ON CONFLICT (import_id,kind,source_id) DO UPDATE
+            SET id=excluded.id,details=excluded.details,digest=excluded.digest",
+    )
+    .bind(import)
+    .bind(sqlx::types::Json(items))
+    .bind(digests)
+    .execute(&mut **tx)
+    .await
+    .map_err(failed)?;
+    // A skill has no number.
+    sqlx::query(
+        "INSERT INTO legacy_numbers SELECT * FROM legacy_number_sources
+         WHERE import_id=$1 AND (number IS NOT NULL OR kind<>'skill') ON CONFLICT DO NOTHING",
+    )
+    .bind(import)
+    .execute(&mut **tx)
+    .await
+    .map_err(failed)?;
+    Ok(())
+}
+
+/// Close a top-up: the receipt now describes the newer file. An import that
+/// could still be undone still can, with what the top-up brought.
+pub(super) async fn renew(
+    tx: &mut Tx<'_>,
+    pid: Uuid,
+    saved: &Receipt,
+    mut summary: Value,
+    token: &str,
+) -> Api<Value> {
+    bump(tx, pid).await?;
+    summary["topup"]["at"] = sqlx::query_scalar("SELECT to_jsonb(clock_timestamp())")
+        .fetch_one(&mut **tx)
+        .await?;
+    sqlx::query("UPDATE legacy_imports SET token=$2,summary=$3 WHERE id=$1")
+        .bind(saved.id)
+        .bind(token)
+        .bind(&summary)
+        .execute(&mut **tx)
+        .await?;
+    let mut now = latest(tx, pid).await?.ok_or_else(mismatch)?;
+    if saved.can_undo {
+        let stamp = target(tx, pid).await?.stamp;
+        let signature = fingerprint(tx, pid, &stamp, &now.rows, false).await?;
+        sqlx::query("UPDATE legacy_imports SET project_stamp=$2,fingerprint=$3 WHERE id=$1")
+            .bind(saved.id)
+            .bind(stamp)
+            .bind(signature)
+            .execute(&mut **tx)
+            .await?;
+        now = latest(tx, pid).await?.ok_or_else(mismatch)?;
+    }
+    Ok(now.report())
+}
+
+pub(super) async fn save(tx: &mut Tx<'_>, pid: Uuid, rows: &Rows, token: &str) -> Api<Value> {
+    insert(tx, pid, rows).await?;
     bump(tx, pid).await?;
     let stamp = target(tx, pid).await?.stamp;
     let signature = fingerprint(tx, pid, &stamp, rows, true).await?;
@@ -255,26 +342,7 @@ pub(super) async fn save(tx: &mut Tx<'_>, pid: Uuid, rows: &Rows, token: &str) -
     .fetch_one(&mut **tx)
     .await
     .map_err(failed)?;
-    sqlx::query(
-        "INSERT INTO legacy_items(import_id,kind,source_id,id,details)
-         SELECT $1,v->>'kind',(v->>'source_id')::bigint,(v->>'id')::uuid,v-'kind'-'source_id'-'id'
-         FROM jsonb_array_elements($2) v",
-    )
-    .bind(id)
-    .bind(sqlx::types::Json(&rows.items))
-    .execute(&mut **tx)
-    .await
-    .map_err(failed)?;
-    let numbered = sqlx::query(
-        "INSERT INTO legacy_numbers SELECT * FROM legacy_number_sources WHERE import_id=$1",
-    )
-    .bind(id)
-    .execute(&mut **tx)
-    .await
-    .map_err(failed)?;
-    if numbered.rows_affected() != rows.items.len() as u64 {
-        return Err(mismatch());
-    }
+    record(tx, id, &rows.items, &super::topup::digests(rows)).await?;
     let saved = latest(tx, pid).await?.ok_or_else(mismatch)?;
     if saved.id != id
         || saved.token != token
@@ -297,6 +365,19 @@ pub(super) struct Receipt {
     labels: Vec<(Option<i32>, Option<String>)>,
 }
 impl Receipt {
+    /// Where its records are now. Checklists are matched by their tasks.
+    pub fn known(&self) -> super::format::Known {
+        let items = self.rows.items.iter().filter(|i| i["kind"] != "task");
+        items
+            .filter_map(|i| {
+                let id = i["id"].as_str()?.parse().ok()?;
+                Some((
+                    (i["kind"].as_str()?.to_owned(), i["source_id"].as_i64()?),
+                    id,
+                ))
+            })
+            .collect()
+    }
     pub fn report(mut self) -> Value {
         // Keep the receipt fingerprint on the original v1 metadata. A live
         // ruling's display name is read through the authorized project only,

@@ -26,7 +26,7 @@ def check(ctx, project, fresh, root):
     assert not ctx.request("projects/" + fresh["id"] + "/plan")["docs"]
     state = ctx.request("state?project=" + project["id"])
     assert not state["conversations"] and not state["runs"]
-    assert [d["status"] for d in state["decisions"]] == ["proposed", "proposed"]
+    assert [d["status"] for d in state["decisions"]] == ["proposed"] * 3
     assert next(p for p in state["projects"] if p["id"] == project["id"])["verify"] == ctx.CHECK
     print("✓ Unchanged backup, working edits, dev checks, second project and no agent activity", flush=True)
     scaled = root.parent / "scaled"

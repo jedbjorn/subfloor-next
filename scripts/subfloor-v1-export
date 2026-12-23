@@ -23,9 +23,37 @@ MAX_BACKUP = 8 * 1024 * 1024 * 1024
 # to linked docs and splits longer Markdown; the summary predicts both.
 MAX_TITLE = 240
 MAX_NOTE = 16 * 1024
+MAX_SKILL = 8 * 1024
 MAX_DOC = 1024 * 1024
 MAX_DATE = 1024
 FORMAT = "subfloor-v1-knowledge"
+# Skills v1 shipped, in any release: its own tool divides built-in from local
+# skills by name too. dev_kit is a starter a project may rewrite, so only the
+# shipped texts count as built-in.
+BUILT_IN_SKILLS = set("""
+    admin_git agents api-design app_deploy_setup authoring_syntax blueprint bootstrap cartographer
+    cli_orchestration configure_winbox curate database-migrations db_map delegation dev_sprint docs
+    drive_browser engine_database engine_migrations engine_surgery flags flag_sweep fork_skill_design git
+    git_cleanup harness_readiness issue_reporting local_skill_management memory messaging
+    migration_management onboard plan_sprint pm2 query_authoring_pg redline_review remote_seats review
+    rev_sprint self_update snapshot spec spec_authoring spec_execution sprint sprint_close sprint_cond
+    sprint_dev sprint_onboarding sprint_orchestration sprint_orchestration_close
+    sprint_orchestration_recover sprint_pln sprint_prep sprint_protocol sprint_rev sprint_review
+    surface_catalogue tailscale tailscale_diagnostics test_authoring test_authoring_pg test_authoring_sqlite
+    themed_markdown wake web_search windows_devkit windows_testing windows_vm_gui
+""".split())
+SHIPPED_DEV_KIT = {
+    "1e1bfbbb5efa716d",
+    "9f0a821d83cfdb81",
+    "9066f31cff36f301",
+    "fa2aab9fc59e385c",
+    "66ae67912cdc5bd8",
+    "07b0fb51684b3fbf",
+    "b8b267b7aa28ed50",
+    "aa13be0f93aab512",
+    "661bbae6c9dc2606",
+    "0034e40b41481e35",
+}
 # Control characters and line separators cannot sit in a one-line title.
 BREAKS = re.compile(r"\s*[\x00-\x1f\x7f-\x9f\u2028\u2029]+\s*")
 CHANGES = {
@@ -38,7 +66,7 @@ CHANGES = {
     "reset": "was not a whole number, so it is 0",
     "relinked": "differs from its document's feature; a task's checklist follows the document, "
                 "a decision links to the feature it names",
-    "moved": "is over 16 KiB, so Next keeps the full text in a linked doc",
+    "moved": "is too long for one record, so Next keeps the full text in a linked doc",
     "split": "is over 1 MiB, so Next splits it across numbered docs",
 }
 
@@ -228,6 +256,9 @@ class Snapshot:
             "source": source,
             "streams": [], "features": [], "blockers": [], "documents": [],
             "decisions": [], "flags": [], "tasks": [],
+            # The project's own skills. Older importers refuse the key, so
+            # it is only written when there are any.
+            "skills": [],
             "skipped": {
                 "deleted_streams": 0, "deleted_decisions": 0, "deleted_flags": 0,
                 "system_flags": 0, "skills": 0, "links_to_deleted_streams": 0,
@@ -362,19 +393,13 @@ class Snapshot:
         self.read_flags()
         self.read_tasks()
         self.read_blockers()
-        self.table("skills", ("skill_id",), (
-            "name", "description", "category", "content", "command", "common", "is_deleted",
-        ))
-        # The schema has no durable engine/local origin field. A count is all
-        # we can safely infer without consulting instance files or runtime.
-        count = self.db.execute("SELECT COUNT(*) FROM main.skills").fetchone()[0]
-        require(type(count) is int and count >= 0, "Unreadable v1 skill count.")
-        self.payload["skipped"]["skills"] = count
-        categories = ("streams", "features", "documents", "decisions", "flags", "tasks")
+        self.read_skills()
+        categories = ("streams", "features", "documents", "decisions", "flags", "tasks", "skills")
         require(any(self.payload[key] for key in categories),
                 "No transferable project knowledge. Check the selected backup.")
-        if not self.payload["conversions"]:
-            del self.payload["conversions"]
+        for optional in ("conversions", "skills"):
+            if not self.payload[optional]:
+                del self.payload[optional]
         return self.payload
 
     def read_streams(self):
@@ -633,6 +658,26 @@ class Snapshot:
             self.add("blockers", {"feature_id": feature, "blocker_id": blocker})
         check_acyclic(edges, "Feature blocker links", "feature")
 
+    def read_skills(self):
+        self.table("skills", ("skill_id",), (
+            "name", "description", "category", "content", "command", "common", "is_deleted",
+        ))
+        for row in self.rows("skills", "skill_id,name,description,content,is_deleted", order="ORDER BY skill_id"):
+            ident = self.key(row["skill_id"], "skills")
+            record = Record(self, "skill", ident)
+            content = row["content"]
+            if (row["is_deleted"] or row["name"] in BUILT_IN_SKILLS or not isinstance(content, str) or not content.strip()
+                    or row["name"] == "dev_kit"
+                    and hashlib.sha256(content.strip().encode("utf-8")).hexdigest()[:16] in SHIPPED_DEV_KIT):
+                self.skip("skills")
+                continue
+            name, full = record.title(row["name"], "name")
+            body = lead(full, record.text(content, "body"), "name")
+            if len(body.encode("utf-8")) > MAX_SKILL:
+                record.predict("body", "moved")
+            self.add("skills", {"id": ident, "name": name,
+                                "description": record.text(row["description"], "description"), "body": body})
+
     def check_parents(self, category, field, kind):
         edges = {}
         ids = self.ids(category)
@@ -803,8 +848,8 @@ def summarize(payload, predicted, written, backup=None):
     if backup is not None:
         print("v1 backup written with private permissions. Keep it for recovery.")
     print("Knowledge file written with private permissions." if written else "Backup validated. No output file was requested.")
-    for name in ("streams", "features", "blockers", "documents", "decisions", "flags", "tasks"):
-        print(f"  {name}: {len(payload[name])}")
+    for name in ("streams", "features", "blockers", "documents", "decisions", "flags", "tasks", "skills"):
+        print(f"  {name}: {len(payload.get(name, []))}")
     print("Skipped knowledge records and links:")
     for name, count in payload["skipped"].items():
         print(f"  {name.replace('_', ' ')}: {count}")
@@ -822,8 +867,8 @@ def summarize(payload, predicted, written, backup=None):
         print(f"Review warning: this export has {current} current decisions and Next imports up to 5,000. "
               "Retire or supersede some in v1, then export again.")
     print("Conversations, shell identities, jobs, runtime settings and credentials are excluded.")
-    print("Skills require separate review. Check all included text for private data and obsolete instructions "
-          "before sharing or importing the file.")
+    print("Project skills arrive switched off; v1's built-in ones are skipped. Check all included text for private data "
+          "and obsolete instructions before sharing or importing the file.")
     print("Keep the original completed backup private for recovery.")
 
 

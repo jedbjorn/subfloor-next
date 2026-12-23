@@ -95,9 +95,9 @@ def fixture(path):
                 (2,1,2,1,'Index implementation','Build a local index.','in_progress',NULL,NULL),
                 (3,1,2,2,'Old prototype','Delete the temporary prototype.','cancelled','2025-01-04','Re-scoped.'),
                 (4,1,2,3,'Verification','Check search and restart.','pending',NULL,NULL);
-            INSERT INTO skills(skill_id,name,content,command,common) VALUES
-                (1,'engine-skill','EXCLUDED_ENGINE_SKILL','EXCLUDED_CMD',1),
-                (2,'fork-procedure','EXCLUDED_CUSTOM_SKILL','EXCLUDED_LOCAL_COMMAND',0);
+            INSERT INTO skills(skill_id,name,content,command,common,is_deleted) VALUES
+                (1,'git','EXCLUDED_BUILT_IN_SKILL','EXCLUDED_CMD',1,0),
+                (2,'fork-procedure','EXCLUDED_DELETED_SKILL','EXCLUDED_LOCAL_COMMAND',0,1);
             INSERT INTO users VALUES(1,'EXCLUDED_USERNAME','EXCLUDED_HASH');
             INSERT INTO shells VALUES(1,'EXCLUDED_SHELL_NAME','EXCLUDED_SYSTEM_PROMPT');
             INSERT INTO conversations VALUES('EXCLUDED_SESSION','EXCLUDED_SESSION_REF');
@@ -283,6 +283,25 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(self.output.read_bytes(), raw)
         self.assertEqual(self.backup.read_bytes(), before)
         self.assertFalse(list(self.root.glob(".subfloor-v1-export-*")))
+
+    def test_project_skills_without_built_in_ones(self):
+        with sqlite3.connect(self.backup) as con:
+            con.executemany("INSERT INTO skills(skill_id,name,description,content,command,common) VALUES(?,?,?,?,?,0)", [
+                (3, "test_bench", "Reset the test bench.", "# Bench\n\nRestore it first.\n", "EXCLUDED_CMD"),
+                (4, "dev_kit", None, "How this project runs its checks.", None),
+                (5, "empty", None, "  ", None),
+                (6, "windows_testing", None, "EXCLUDED_BUILT_IN_SKILL", None)])
+        result = self.export()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("  skills: 2\n", result.stdout)
+        self.assertNotIn("Restore it first", result.stdout)
+        raw = self.output.read_bytes()
+        payload = json.loads(raw)
+        self.assertEqual(payload["skills"], [
+            {"id": 3, "name": "test_bench", "description": "Reset the test bench.", "body": "# Bench\n\nRestore it first.\n"},
+            {"id": 4, "name": "dev_kit", "description": "", "body": "How this project runs its checks."}])
+        self.assertEqual(payload["skipped"]["skills"], 4)
+        self.assertNotIn(b"EXCLUDED_", raw)
 
     def test_no_read_from_sidecars_or_symlinks(self):
         for suffix in ("-wal", "-journal"):
@@ -526,7 +545,7 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         flag = json.loads(self.output.read_bytes())["flags"][1]
         self.assertEqual((flag["body"], flag["resolution_notes"]), (log, log))
-        self.assertIn("v1 flag #2 text is over 16 KiB", result.stdout)
+        self.assertIn("v1 flag #2 text is too long for one record", result.stdout)
         self.output.unlink()
         self.mutate("UPDATE flags SET description=? WHERE flag_id=2", ("x" * (1024 * 1024 + 1),))
         result = self.export()
@@ -601,7 +620,7 @@ class ExportTest(unittest.TestCase):
         self.assertIn("v1 task #5 title was over 240 bytes, so it is shortened and the full text starts the record's text", listed)
         self.assertIn("v1 task #8 feature differs from its document's feature; a task's checklist follows the document, "
                       "a decision links to the feature it names", listed)
-        self.assertIn("v1 stream #4 purpose is over 16 KiB, so Next keeps the full text in a linked doc", listed)
+        self.assertIn("v1 stream #4 purpose is too long for one record, so Next keeps the full text in a linked doc", listed)
         for private in ("every saved record", "Standing note", "Because.", "Odd bytes"):
             self.assertNotIn(private, result.stdout + result.stderr)
 
