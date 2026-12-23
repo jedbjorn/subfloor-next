@@ -13,7 +13,9 @@
   import { featureLabel, reference } from './references'
   import { groupByStream, groupLabel, labelled } from './streamGroups'
   import FeatureDetail from './FeatureDetail.svelte'
-  import { GroupLabel, Segmented } from './lib/ui'
+  import TeamWork from './TeamWork.svelte'
+  import { teamStages } from './teammates'
+  import { GroupLabel, Segmented, Status } from './lib/ui'
 
   let { features }: { features: Feature[] } = $props()
   let retired = $state(false)
@@ -31,6 +33,9 @@
     features.filter(f => retired === (f.status === 'retired')).sort((a, b) => a.number - b.number),
     ws.plan.streams, f => f.stream_id))
   let named = $derived(labelled(groups, ws.route.stream))
+  // In a stream only its own features' work, and there none without a feature.
+  let team = $derived(ws.route.stream
+    ? ws.data!.team_work.filter(w => features.some(f => f.id === w.feature?.id)) : ws.data!.team_work)
 
   function clear() { dragging = undefined; target = undefined }
 
@@ -61,6 +66,7 @@
   <span class="dim small">{#if retired}Open a feature to restore it.{:else}Drag or open a card to change its status.{/if}</span>
 </div>
 {#if error}<p class="alert" role="alert">{error}</p>{/if}
+{#if !retired}<TeamWork items={team}/>{/if}
 <div class={['board', { retired }]} aria-busy={busy}>
   {#each columns as status}
     {const inColumn = $derived(groups.map(group => ({ ...group, items: group.items.filter(f => f.status === status) }))
@@ -93,6 +99,7 @@
               {#each group.items as feature (feature.id)}
                 {const flags = $derived(ws.plan.flags.filter(f => f.feature_id === feature.id && !f.resolved))}
                 {const docs = $derived(ws.plan.docs.filter(d => d.feature_id === feature.id && activeDocument(d)))}
+                {const working = $derived(ws.data!.team_work.filter(w => w.feature?.id === feature.id))}
                 {const blockers = $derived(feature.blockers.filter(id => featureFor(id)?.status !== 'shipped'))}
                 <button class={['card surface',{ dragging: dragging?.id === feature.id }]} draggable={!busy}
                   ondragstart={e => {
@@ -105,6 +112,12 @@
                   ondragend={clear} onclick={() => openFeature(feature.id)} aria-label={featureLabel(feature)} aria-describedby={label}>
                   <strong>{reference(feature)}</strong>
                   {#if feature.summary}<p>{feature.summary}</p>{/if}
+                  {#each working as work, i (i)}
+                    {const at = $derived(teamStages[work.stage])}
+                    <span class="row team" title={work.by + ' · ' + at.label}>
+                      <Status state={at.state} size="dense" live={false} decorative/><span class="truncate">{work.by}</span>
+                    </span>
+                  {/each}
                   {#if blockers.length || flags.length || docs.length || feature.decisions.length}
                     <small class="row wrap">
                       {#if blockers.length}<span class="row warn" title="Pending blockers"><CirclePause size={13}/> {blockers.length}</span>{/if}
@@ -166,6 +179,7 @@
   .card p { color: var(--dim); font-size: 12px; display: -webkit-box; line-clamp: 3; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
   .card small { gap: 14px; color: var(--dim); border-top: 1px solid var(--line); padding-top: 9px; font-size: 11.5px }
   .card small span { gap: 4px }
+  .team { min-width: 0; gap: 6px; color: var(--dim); font-size: 12px }
   .vacant { font-size: 12px; color: var(--faint); border: 1px dashed var(--line); padding: 28px 4px; text-align: center; border-radius: 9px }
   @media (max-width: 680px) {
     .board { grid-template-columns: minmax(0,1fr) }

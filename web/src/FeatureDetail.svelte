@@ -15,6 +15,7 @@
   import DocumentEditor from './DocumentEditor.svelte'
   import Markdown from './Markdown.svelte'
   import FeatureWork from './FeatureWork.svelte'
+  import TeamWork from './TeamWork.svelte'
   import { documentLabel, featureLabel, reference, streamLabel } from './references'
   import StreamHints from './StreamHints.svelte'
 
@@ -155,8 +156,12 @@
             <span>{assigned ? streamLabel(assigned) : 'Unassigned'}</span>
           </div>
           <h2>{featureLabel(feature)}</h2>
+          {#if feature.changed_by && feature.changed_at}
+            <p class="small dim">Changed by {feature.changed_by} · {timestamp(feature.changed_at)}</p>
+          {/if}
           {#if feature.summary}<Markdown text={feature.summary}/>{/if}
         </div>
+        <TeamWork feature items={ws.data!.team_work.filter(w => w.feature?.id === feature.id)}/>
         {#if feature.criteria}
           <section><h3>Acceptance criteria</h3><Markdown text={feature.criteria}/></section>
         {/if}

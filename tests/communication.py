@@ -194,7 +194,10 @@ def exercise(h, project, fresh):
     # identical syntax. The UI projection must keep every line.
     legacy = f"Feature: {title}\n{summary}\n"
     h.sql(f"UPDATE runs SET feature_context='{legacy}' WHERE id='{full['id']}'")
-    assert wait(full, "verified")["delivery"]["scope"] == legacy + "\nProject decisions at submission:\n- " + decision_label + "\n"
+    # The project has two members, so a decision says who made it and when.
+    credit = f" · {h.OWNER.split('@')[0]} " + h.sql(f"SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD') "
+                                                  f"FROM decisions WHERE id='{ruling['id']}'")
+    assert wait(full, "verified")["delivery"]["scope"] == legacy + "\nProject decisions at submission:\n- " + decision_label + credit + "\n"
     print("✓ Structured PLN and REV handoffs, report, resumed DEV edits, repair and frozen spec", flush=True)
 
     # Advice is distinct from a host operation, even with a guide link. The

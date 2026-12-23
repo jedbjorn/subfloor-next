@@ -49,6 +49,7 @@ mod sharing;
 mod skills;
 mod steering;
 mod team;
+mod teammates;
 #[cfg(test)]
 mod test_db;
 mod vault;

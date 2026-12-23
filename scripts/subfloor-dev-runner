@@ -35,7 +35,7 @@ MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
 MAX_BROWSERS = 1024 * 1024 * 1024
 MAX_UNPACKED = 3 * 1024 * 1024 * 1024
-RUNNER_VERSION = "1.3.0"
+RUNNER_VERSION = "1.3.1"
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1},
@@ -128,8 +128,28 @@ def recover_workspaces():
             # TemporaryDirectory uses eight lowercase letters, digits or '_'.
             if (re.fullmatch(r"candidate-[a-z0-9_]{8}", entry.name)
                     and private_directory(entry.stat(follow_symlinks=False))):
+                end_leftovers(Path(entry.path))
                 shutil.rmtree(entry.path)
     return root
+
+
+def end_leftovers(root):
+    """End what a check left running, even in a session of its own."""
+    # Its processes inherit the HOME that check_environment made inside this
+    # one checkout. Only Linux shows it. Never match a name or a stored PID.
+    if SYSTEM != "linux":
+        return
+    mark = b"HOME=" + os.fsencode(root / "home")
+    for attempt in range(20):
+        found = False
+        for path in Path("/proc").glob("[0-9]*/environ"):
+            with contextlib.suppress(OSError):
+                if mark in path.read_bytes().split(b"\0"):
+                    os.kill(int(path.parent.name), signal.SIGKILL if attempt > 9 else signal.SIGTERM)
+                    found = True
+        if not found:
+            return
+        time.sleep(0.1)
 
 
 def windows_drive_job():
@@ -790,6 +810,8 @@ def verify(request, revit, root):
         return dict(observation=observation, unchanged=git("write-tree").strip().decode() == tree)
 
     with contextlib.ExitStack() as cleanup:
+        # Last, once the add-ons below have stopped in their own way.
+        cleanup.callback(end_leftovers, root)
         def tool(*cmd):
             sp.run(cmd, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
                    env=env, cwd=root, check=True, timeout=30)

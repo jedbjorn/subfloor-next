@@ -47,7 +47,13 @@ type State = {
   server_ms:number, timeout_seconds:number, is_owner:boolean, user:string, model:string, effort:string,
   projects:Project[], project_id:string|null, invitations:object[], presets:object[], questions:number,
   conversations:Thread[], conversation_id:string|null, runs:Run[], linked_run:Run|null,
-  sprints:Run[], mini_sprints:Run[], decisions:object[], preferences:Preferences
+  sprints:Run[], mini_sprints:Run[], decisions:object[], team_work:TeamWork[], preferences:Preferences
+}
+// Other members' open Builds and Sprints in the selected project, newest first, at most 100. Nothing from their chats.
+type TeamWork = {
+  by:string, kind:'build'|'mini-sprint'|'sprint', started_at:string,
+  stage:'queued'|'planning'|'building'|'review'|'finishing'|'waiting'|'paused',
+  feature:{id:string,number:number,title:string}|null
 }
 type Preferences = {
   profile:string, style:string, theme:'Light'|'Dark'|'System',
@@ -290,8 +296,8 @@ A Team member can start a fresh read-only consultation with `POST /runs` under t
 
 | Method and path | Behavior |
 | --- | --- |
-| GET `/plan` | Streams, features, documents and flags plus private feature run references for the caller. |
-| GET `/docs/{doc_id}` | Single document including the body, freeze and retirement metadata. |
+| GET `/plan` | Streams, features, documents and flags plus private feature run references for the caller. `changed_by` names who changed a record last, with ` via ROLE` for an agent in their chat. It is null for a project's sole member and when nobody was recorded. |
+| GET `/docs/{doc_id}` | Single document including the body, freeze and retirement metadata and `changed_by`. Each prior revision has its own. |
 | POST `/docs` | Save Markdown up to 1 MiB. Send the current revision when editing. An unchanged save preserves the revision. Frozen records reject edits. |
 | GET `/docs/{doc_id}/history` | `{number,revision,history}` returns the current revision and prior metadata newest first, up to 20 previous saves and 4 MiB of previous bodies. |
 | GET `/docs/{doc_id}/history/{revision}` | Shared prior revision with body. Restore through an ordinary new save using the latest revision. |
@@ -304,7 +310,7 @@ A Team member can start a fresh read-only consultation with `POST /runs` under t
 | GET `/stream-splits/{run_id}` | The requesting operator’s planning result with `stream_id,number,name,stale,children`. A null draft leaves the recommendation in chat. |
 | POST `/decisions` | `{body,supersedes?}`. Admin publishes, user proposes. `POST /api/decisions/{id}/accept {}` accepts a proposal as admin. |
 | GET `/decisions/record` | For the current login: `{noted,submitted,undone,by_hand,undone_decisions:[{id,number,title,body,undone_at}]}`. |
-| POST `/decisions/accept` | `{ids}` accepts 1 to 500 proposals as admin, each by the single action's rules and in its own savepoint. Returns `{ok,accepted:[id],skipped:[{id,error}]}`. A proposal that is no longer pending or is not in this project is skipped, the rest land. Non-admins get 404. State decisions carry `stream_id`, `submission` when an agent submitted them, and `imported` for v1 imports, and plan docs `task_list` for checklists made from v1 tasks. |
+| POST `/decisions/accept` | `{ids}` accepts 1 to 500 proposals as admin, each by the single action's rules and in its own savepoint. Returns `{ok,accepted:[id],skipped:[{id,error}]}`. A proposal that is no longer pending or is not in this project is skipped, the rest land. Non-admins get 404. State decisions carry `author` (null for a project's sole member), `accepted_by` when that was someone else, `stream_id`, `submission` when an agent submitted them, and `imported` for v1 imports, and plan docs `task_list` for checklists made from v1 tasks. |
 | GET or POST `/skills` | Read catalog or save an admin-authored skill with trigger and audience. Built-ins are read-only. |
 | GET `/admin/overview` | Admin-only [local inventory](admin.md). |
 | GET `/environments` | Attached environments with revision, availability observation, verify, named_checks, live_drive, active, packs, pack_versions, revit_year, readiness, paused, pause_note and catalog. |

@@ -791,10 +791,9 @@ impl Caller {
             &crate::vault::scrub::scrub(&argv.join(" ")),
         )
         .await?;
-        let ran = transport::exec(
+        let ran = transport::run(
             &target,
             &format!("{prefix}{command}"),
-            vec![],
             64 * 1024,
             Duration::from_secs(timeout as u64),
         )

@@ -106,6 +106,12 @@ def environment(path):
     return dict(pair.split("=", 1) for pair in pairs if pair)
 
 
+def owner(state):
+    # Releases before the owner token count any local caller as the owner.
+    token = Path(state, "owner/token")
+    return {"Authorization": "Bearer " + token.read_text().strip()} if token.exists() else {}
+
+
 def reap():
     # Only the test's own descendants, including detached hosts and PostgreSQL.
     until = time.monotonic() + 5
@@ -174,7 +180,11 @@ def upgrade_entries(previous, candidate, home, first):
     pilot = apps / "dev.subfloor.next-trial.desktop"
     regular = apps / "dev.subfloor.next.local.desktop"
     trial = apps / "dev.subfloor.next.trial.desktop"
-    # 0.1 and 0.2 installed only the regular entry. This is the original
+    # 0.1 and 0.2 installed only an entry with the older ID. Later releases use
+    # the regular one, so give those the entry an early install left behind.
+    if not old.exists():
+        regular.rename(old)
+    # This is the original
     # pilot's separate trial entry, pointing at a different installation.
     original = f"""[Desktop Entry]
 Type=Application
@@ -192,7 +202,7 @@ StartupNotify=true
     custom.write_text(original.replace("Exec=env", "Exec=nice env"))
     assert f'Exec="{previous}/scripts/subfloor" desktop' in old.read_text()
     # One install, one client: the trial entries of older builds go; a customized one stays.
-    launch(candidate, "trial install", env, "trial [start|desktop|status|stop]")
+    launch(candidate, "trial install", env, "trial [start|desktop|link|status|stop]")
     assert pilot.exists() and trial.exists()
     for _ in range(2):
         launch(candidate, "install", env)
@@ -253,16 +263,18 @@ def trial(candidate, home, first, old_pid, opener):
             assert client[f"XDG_{key.upper()}_HOME"] == str(path) and path.is_dir()
         assert launcher.read_text() == original_entry and server.read_text() == ordinary
 
-    def api(endpoint, body=None, host=url):
+    def api(endpoint, body=None, host=url, folder=None):
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(host + "/api/" + endpoint, data, {"Content-Type": "application/json"})
+        headers = {"Content-Type": "application/json"} | owner(
+            folder or (first["SF_STATE"] if host == ordinary else state))
+        req = urllib.request.Request(host + "/api/" + endpoint, data, headers)
         with opener.open(req, timeout=5) as response:
             return json.load(response)
 
     for bad in ("", "1023", "65536", "00123", "1234/path", "1+2000"):
         launch(candidate, "trial", dict(env, SF_TRIAL_PORT=bad), "numeric SF_TRIAL_PORT")
     for action in ("serve", "db", "install", "start extra", "desktop extra"):
-        launch(candidate, "trial " + action, env, "trial [start|desktop|status|stop]")
+        launch(candidate, "trial " + action, env, "trial [start|desktop|link|status|stop]")
     launch(candidate, "trial cli", env, "trial cli COMMAND")
     launch(candidate, "trial cli projects", env, "No trial")
     launch(candidate, "trial cli job list", env, "No trial")
@@ -303,7 +315,7 @@ def trial(candidate, home, first, old_pid, opener):
         assert set(inherited).intersection(settings) == {"SF_DATABASE_URL", "SF_WEB", "PGHOST"}
         web = Path(settings["SF_WEB"])
         assert web.parent == candidate / "web/dist"
-        with opener.open(url, timeout=2) as page:
+        with opener.open(urllib.request.Request(url, headers=owner(state)), timeout=2) as page:
             assert page.read() == (web / "index.html").read_bytes()
         for path in (state, state / "pg", database.parent):
             assert path.stat().st_mode & 0o777 == 0o700
@@ -419,7 +431,7 @@ def trial(candidate, home, first, old_pid, opener):
                      SF_TRIAL_PORT=number, SF_CODEX="/bin/false", SF_CLAUDE="/bin/false")
         try:
             fresh_state = home / "new trial/subfloor-next-trial"
-            launch(candidate, "trial install", fresh, "trial [start|desktop|status|stop]")
+            launch(candidate, "trial install", fresh, "trial [start|desktop|link|status|stop]")
             assert not fresh_state.exists() and not trial_entry.exists()
             # The scratch trial's client has its own profile; the menu entry stays the regular one.
             args = ["env", f"SF_TRIAL_PORT={number}", f"XDG_STATE_HOME={home / 'new trial'}",
@@ -431,7 +443,7 @@ def trial(candidate, home, first, old_pid, opener):
             assert not {"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "SF_TRIAL_PORT"}.intersection(host)
             result = launch(candidate, "trial", fresh)
             assert str(fresh_state) in result.stdout
-            assert "XDG_STATE_HOME=" in result.stdout and not api("state")["projects"]
+            assert "XDG_STATE_HOME=" in result.stdout and not api("state", folder=fresh_state)["projects"]
             assert not (base / "subfloor-next").exists()
             print("✓ trial install is gone. The scratch trial's desktop started its host with the given port "
                   "and state path, and isolated only the client profile.")
@@ -466,11 +478,8 @@ env -0 > "$HOME/client-env"''')
     def verify(tree, env, pid):
         assert Path(env["SF_STATE"], "subfloord.pid").read_text() == pid
         assert Path("/proc", pid.strip(), "exe").samefile(tree / "bin/subfloord")
-        # The previous release has no token and counts any local caller as the owner.
-        token = Path(env["SF_STATE"], "owner/token")
-        headers = {"Authorization": "Bearer " + token.read_text().strip()} if token.exists() else {}
         url = f"http://127.0.0.1:{env['SF_PORT']}/api/status"
-        with opener.open(urllib.request.Request(url, headers=headers), timeout=2) as res:
+        with opener.open(urllib.request.Request(url, headers=owner(env["SF_STATE"])), timeout=2) as res:
             assert json.load(res)["running"] == 0
 
     with socket.socket() as foreign:

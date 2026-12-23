@@ -580,6 +580,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nothing_a_harness_started_outlives_it() {
+        use std::time::{Duration, Instant};
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().canonicalize().unwrap();
+        for case in ["ends", "is stopped", "loses its parent"] {
+            let arg = format!("300.{}", uuid::Uuid::new_v4().as_u128());
+            // Seen from the host, whatever the namespace calls them.
+            let running = || {
+                std::fs::read_dir("/proc")
+                    .unwrap()
+                    .flatten()
+                    .filter_map(|e| std::fs::read(e.path().join("cmdline")).ok())
+                    .filter(|line| *line == format!("sleep\0{arg}\0").into_bytes())
+                    .count()
+            };
+            let then = if case == "ends" { "read -r l" } else { "wait" };
+            let script = format!(
+                "sleep {arg} & setsid sleep {arg} & (setsid sh -c 'sleep {arg} & sleep {arg}' &)
+                 {then}"
+            );
+            // The shell stands for the server that started the harness.
+            let mut cmd = crate::runner::process::command(Path::new("/bin/sh"), &root);
+            let mut child = cmd
+                .args(["-c", "\"$@\"; exit", "sh", BWRAP])
+                .args(arguments(&root, &Masks::default(), None))
+                .args(["/bin/sh", "-c", &script])
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let group = crate::runner::process::ProcessGroup(child.id().unwrap() as i32);
+            let until = Instant::now() + Duration::from_secs(15);
+            while running() < 4 && Instant::now() < until {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(running(), 4, "{case}");
+            match case {
+                "ends" => drop(child.stdin.take()),
+                "is stopped" => drop(group),
+                _ => child.start_kill().unwrap(),
+            }
+            child.wait().await.unwrap();
+            while running() > 0 && Instant::now() < until {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(running(), 0, "{case}");
+        }
+    }
+
+    #[tokio::test]
     async fn an_ask_reads_the_host_and_writes_only_its_own_data() {
         let scratch = tempfile::Builder::new()
             .permissions(std::fs::Permissions::from_mode(0o700))

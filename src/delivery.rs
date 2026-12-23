@@ -218,7 +218,7 @@ pub(crate) async fn plan(
         .fetch_all(&mut **tx)
         .await?;
     let mut ids = Vec::new();
-    let mut decisions = jobs::add_decisions(rows, &mut ids);
+    let mut decisions = jobs::add_decisions(app, login, rows, &mut ids);
     let more = sqlx::query_as::<_, (Uuid, i32, String, bool)>(
         "SELECT d.id,n.number,decision_title(d.body),d.later FROM feature_decisions f
          JOIN decisions d ON d.id=f.decision_id JOIN decision_numbers n ON n.decision_id=d.id

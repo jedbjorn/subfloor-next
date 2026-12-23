@@ -486,7 +486,9 @@ def filing(h, pid, fake, submit, one, act, ident, last, number, home):
     assert row["records"][0]["decision"]["later"] and card(phone)["later"] and card(phone)["status"] == "proposed"
     act(phone, "accept")
     assert ended(phone) == "accepted|false"
-    mark = f"- Decision #{phone} · Backups can be restored from a phone"
+    # The project has two members, so each rule says who decided and when.
+    day = sql(f"SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD') FROM decisions WHERE id='{ident(phone)}'")
+    mark = f"- Decision #{phone} · Backups can be restored from a phone · {h.OWNER.split('@')[0]} {day}"
     later = " · Later: plan for it, do not build it now"
 
     def told(**request):

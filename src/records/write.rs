@@ -100,6 +100,9 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     let mut tx = planning::editing(&g.app, g.project, &g.login)
         .await
         .map_err(|e| refusal(&e))?;
+    crate::teammates::acting(&mut tx, &g.login, Some(&g.role))
+        .await
+        .map_err(|e| refusal(&e.into()))?;
     let receipt = match args.action.as_str() {
         "open_flag" => open_flag(g, &mut tx, &args).await,
         "add_to_flag" => update_flag(g, &mut tx, &args, false).await,

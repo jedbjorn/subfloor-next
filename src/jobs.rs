@@ -7,6 +7,7 @@ use crate::{
     environments::{advice, operations},
     outputs,
     runner::{self, Activity, Job},
+    teammates,
 };
 use anyhow::{Result, bail, ensure};
 use sqlx::FromRow;
@@ -285,29 +286,64 @@ fn started<'a>(
 
 // Reviewed work binds the same bounded context at submission. Ordinary
 // conversations keep resolving the latest active rules when dispatched.
-pub(crate) type Decision = (Uuid, i32, String, String, bool);
+// The last field is who decided and when: none for a project's sole member,
+// and none for a v1 import, which does not say.
+pub(crate) type Decision = (Uuid, i32, String, String, bool, Option<String>);
 /// Beside a decision a person put off or intends for a later version.
 pub(crate) const LATER: &str = "Later: plan for it, do not build it now";
-pub(crate) const DECISIONS: &str =
-    "SELECT d.id,n.number,decision_title(d.body),d.body,d.later FROM decisions d
-        JOIN decision_numbers n ON n.decision_id=d.id
-        WHERE d.project_id=$1 AND d.status='active'
+macro_rules! decided {
+    ($rest:literal) => {
+        concat!(
+            "SELECT d.id,n.number,decision_title(d.body),d.body,d.later,
+                decision_by(d,(SELECT sole_member($1)),'local')
+             FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id ",
+            $rest
+        )
+    };
+}
+pub(crate) const DECISIONS: &str = decided!(
+    "WHERE d.project_id=$1 AND d.status='active'
         ORDER BY EXISTS(SELECT FROM feature_decisions WHERE feature_id=$3 AND decision_id=d.id) DESC,
             coalesce(d.stream_id=(SELECT stream_id FROM features WHERE id=$3),false) DESC, ts_rank(to_tsvector('english',body),
             replace(plainto_tsquery('english',left($2,1000))::text,' & ',' | ')::tsquery)
-            DESC,created_at DESC,d.id LIMIT 20";
+            DESC,created_at DESC,d.id LIMIT 20"
+);
 
-pub(crate) fn add_decisions(rows: Vec<Decision>, seen: &mut Vec<Uuid>) -> String {
+pub(crate) fn add_decisions(
+    app: &App,
+    reader: &str,
+    rows: Vec<Decision>,
+    seen: &mut Vec<Uuid>,
+) -> String {
+    // Names stay short, and apart from each other and the reader's.
+    let credits: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let (login, day) = row.5.as_deref()?.rsplit_once(' ')?;
+            Some((teammates::name(app, login), day.to_owned()))
+        })
+        .collect();
+    let reader = teammates::name(app, reader);
+    let names: Vec<&str> = credits
+        .iter()
+        .flatten()
+        .map(|(name, _)| name.as_str())
+        .chain([reader.as_str()])
+        .collect();
     // Keep 16 KiB for the actual rulings. At most 20 labels, each with a
     // 96-character name, accompany them. Don't repeat a short ruling.
     let mut remaining = 16384;
     let mut additional = String::new();
-    for (id, number, title, body, later) in rows {
+    for ((id, number, title, body, later, _), credit) in rows.into_iter().zip(&credits) {
         if seen.contains(&id) || body.len() > remaining {
             continue;
         }
         remaining -= body.len();
         additional.push_str(&format!("- Decision #{number} · {title}"));
+        if let Some((name, day)) = credit {
+            let name = teammates::short(name, &names);
+            additional.push_str(&format!(" · {name} {day}"));
+        }
         if later {
             additional.push_str(&format!(" · {LATER}"));
         }
@@ -349,10 +385,7 @@ async fn context(
             "This queued assignment has no saved decisions. Check the current plan and launch again."
         ))?;
         let rows = sqlx::query_as::<_, Decision>(
-            "SELECT d.id,n.number,decision_title(d.body),d.body,d.later FROM decisions d
-             JOIN decision_numbers n ON n.decision_id=d.id
-             WHERE d.project_id=$1 AND d.id=ANY($2) AND status='active'
-             ORDER BY array_position($2,id)",
+            decided!("WHERE d.project_id=$1 AND d.id=ANY($2) AND status='active' ORDER BY array_position($2,d.id)"),
         )
         .bind(a.project_id)
         .bind(ids)
@@ -575,6 +608,10 @@ async fn context(
     if a.proposing() && a.messaging(plan.is_some()) {
         dynamic += &crate::launch::now(app, a.id, history.session).await?;
     }
+    // Before a role plans, it knows what teammates already have in hand.
+    if a.kind == "ask" && matches!(a.role.as_str(), "PLN" | "ADM") {
+        dynamic += &teammates::planning(app, a.project_id, &a.owner_login).await?;
+    }
     if history.compacted {
         dynamic += crate::compaction::REGROUND;
     }
@@ -591,10 +628,20 @@ async fn context(
     }
     // A compatible native thread receives just its delta. A later route
     // change needs a full DEV startup even when this lead resumed.
-    let render = |mut instructions: String, rows, mut seen: Vec<Uuid>, loaded: bool, text: &str| {
-        let additional = add_decisions(rows, &mut seen);
+    let render = |mut instructions: String,
+                  rows: Vec<Decision>,
+                  mut seen: Vec<Uuid>,
+                  loaded: bool,
+                  text: &str| {
+        let credited = rows.iter().any(|row| row.5.is_some());
+        let additional = add_decisions(app, &a.owner_login, rows, &mut seen);
         if !additional.is_empty() {
-            instructions.push_str("\nCurrent project decisions:\n");
+            instructions.push_str("\nCurrent project decisions");
+            if credited {
+                let person = teammates::name(app, &a.owner_login);
+                instructions += &format!(", with who decided and when (this person is {person})");
+            }
+            instructions.push_str(":\n");
             instructions.push_str(&additional);
         }
         if !loaded && !procedures.is_empty() {

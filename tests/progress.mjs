@@ -319,6 +319,8 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await mini.waitFor()
   assert.equal(await mini.getByRole('progressbar').getAttribute('aria-valuenow'), '0')
   await viewport(320, 740)
+  // Its start can arrive with the next grouped refresh, up to a second later.
+  await mini.getByRole('button', { name: 'Steer DEV' }).waitFor()
   await page.context().setOffline(true)
   await page.getByText(/Showing last known activity/).waitFor()
   assert(await mini.getByRole('button', { name: 'Steer DEV' }).isDisabled())

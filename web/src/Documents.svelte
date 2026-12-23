@@ -133,6 +133,7 @@
         <div class="grow">
           <h2>{documentLabel(full)}</h2>
           {#if full.retired}<span class="dim small">Retired</span>{/if}
+          {#if full.changed_by}<p class="dim small">{full.changed_by} · {timestamp(full.updated_at)}</p>{/if}
           {#if feature}
             <button class="link" onclick={() => openFeature(feature.id)}><SquareKanban size={13}/>{featureLabel(feature)}</button>
           {:else if full.feature_id}<span class="dim small">Feature unavailable</span>{/if}
