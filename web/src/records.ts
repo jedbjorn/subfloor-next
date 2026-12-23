@@ -3,7 +3,7 @@
 import { reference, type ItemRef } from './references.ts'
 
 export type RecordKind = 'flag' | 'feature' | 'document' | 'decision'
-export type RecordAction = 'opened' | 'added' | 'resolved' | 'moved' | 'created' | 'saved' | 'revised' |
+export type RecordAction = 'opened' | 'added' | 'resolved' | 'moved' | 'edited' | 'created' | 'saved' | 'revised' |
   'published' | 'proposed' | 'noted' | 'asked' | 'same'
 
 /** Where a decision goes, or would go once it is accepted. */
@@ -46,7 +46,7 @@ export interface RecordWrite {
 }
 
 const verbs: Record<RecordAction, string> = {
-  opened: 'Opened', added: 'Added to', resolved: 'Resolved', moved: 'Moved', created: 'Added',
+  opened: 'Opened', added: 'Added to', resolved: 'Resolved', moved: 'Moved', edited: 'Changed', created: 'Added',
   saved: 'Saved', revised: 'Revised', published: 'Published', proposed: 'Proposed',
   noted: 'Noted', asked: 'Your call', same: 'Already decided',
 }
@@ -74,7 +74,7 @@ export function recordLabel(write: Pick<RecordWrite, 'kind' | 'number' | 'title'
 
 // Moves say where from; a proposal says it is not yet a rule.
 export function recordNote(write: Pick<RecordWrite, 'action' | 'detail' | 'decision'>) {
-  if (write.action === 'moved' && write.detail) return write.detail.replaceAll('_', ' ')
+  if ((write.action === 'moved' || write.action === 'edited') && write.detail) return write.detail.replaceAll('_', ' ')
   // The filing under it names what it replaced.
   if (write.action === 'noted' && !decisionEnd(write.decision)) return write.decision?.can_undo && write.decision.replaces ? '' : write.detail
   if (write.action === 'proposed' && !decisionEnd(write.decision)) return 'awaits an admin'

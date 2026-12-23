@@ -8,6 +8,7 @@
   import UserRound from '@lucide/svelte/icons/user-round'
   import Building2 from '@lucide/svelte/icons/building-2'
   import { api, message, type CommandMode, type Mode, type Project } from './api'
+  import AllowedCommands from './AllowedCommands.svelte'
   import { commandHints, commandModes, commandNames } from './commands'
   import { drainNotice, modeNames, modeSeats } from './team'
   import { workspace as ws } from './workspace.svelte'
@@ -139,6 +140,7 @@
         onchange={(e: Event) => commands = (e.currentTarget as HTMLInputElement).checked ? null : serverCommands}>
         Use the server default ({commandNames[serverCommands]})
       </Checkbox>
+      {#if project}<AllowedCommands project={project.id}/>{/if}
     </div>
     <div class="field">
       <div class="row wrap">

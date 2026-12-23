@@ -197,11 +197,26 @@ pub(crate) async fn finish(app: &App, mut tx: Tx<'_>, id: Uuid, query: &'static 
     Ok(Json(receipt))
 }
 
-fn validate(s: &str, limit: usize) -> Api<()> {
-    if s.len() > limit || s.contains('\0') {
-        return Err(bad("Text is invalid or too long."));
+/// A text of one record. Too long, it says what to do about it.
+fn validate(what: &str, s: &str, limit: usize) -> Api<()> {
+    if s.contains('\0') {
+        return Err(bad("Text is invalid."));
+    }
+    if s.len() > limit {
+        return Err(crate::ApiError(
+            axum::http::StatusCode::BAD_REQUEST,
+            too_long(what, s.len(), limit),
+        ));
     }
     Ok(())
+}
+/// What an agent or a person does about a text that is too long.
+pub(crate) fn too_long(what: &str, size: usize, limit: usize) -> String {
+    format!(
+        "{what} is {} KiB; the most is {} KiB. Split it into parts and save each one, or keep the summary here and put the detail in a linked document.",
+        size.div_ceil(1024),
+        limit / 1024
+    )
 }
 fn current(id: Option<Uuid>) -> Api<Uuid> {
     id.ok_or_else(|| {
@@ -227,7 +242,7 @@ struct Stream {
     features: Vec<Uuid>,
 }
 async fn insert_stream(tx: &mut Tx<'_>, pid: Uuid, parent: Option<Uuid>, s: &Stream) -> Api<Uuid> {
-    validate(&s.purpose, 512)?;
+    text(&s.purpose, 512).or_else(|e| if s.purpose.trim().is_empty() { Ok("") } else { Err(e) })?;
     let id = sqlx::query_scalar(
         "INSERT INTO streams(project_id,parent_id,name,purpose)
         VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id",
@@ -356,8 +371,8 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
     ) {
         return Err(bad("Unknown roadmap status."));
     }
-    validate(&f.criteria, 16384)?;
-    validate(&f.summary, 16384)?;
+    validate("This card's acceptance criteria", &f.criteria, 16384)?;
+    validate("This card's summary", &f.summary, 16384)?;
     let closed = matches!(f.status.as_str(), "shipped" | "retired");
     let id=current(sqlx::query_scalar(if f.id.is_some(){
         "UPDATE features SET stream_id=$1,title=$2,summary=$3,criteria=$4,status=$5,revision=revision+1,updated_at=now()
@@ -491,7 +506,7 @@ pub(crate) async fn save_document_in(tx: &mut Tx<'_>, pid: Uuid, d: Document) ->
     }
     // Every saved document opens in MD Converter.
     if let Some(reason) = crate::markdown::unreadable(d.body.as_bytes()) {
-        return Err(bad(reason));
+        return Err(crate::ApiError(axum::http::StatusCode::BAD_REQUEST, reason));
     }
     let title = text(&d.title, 240)?;
     let id = if let Some(id) = d.id {
@@ -564,7 +579,7 @@ async fn save_flag(
 /// Every check of a flag save, inside the caller's `editing` lock.
 pub(crate) async fn save_flag_in(tx: &mut Tx<'_>, pid: Uuid, f: Flag) -> Api<Uuid> {
     check_feature(tx, pid, f.feature_id).await?;
-    validate(&f.body, 16384)?;
+    validate("This flag", &f.body, 16384)?;
     if !matches!(
         f.priority.as_deref(),
         None | Some("high" | "medium" | "low")

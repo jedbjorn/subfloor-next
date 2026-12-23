@@ -237,18 +237,6 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     } else {
         session.finish().await?;
     }
-    if event["permission_denials"]
-        .as_array()
-        .is_some_and(|denials| {
-            denials
-                .iter()
-                .any(|d| matches!(d["tool_name"].as_str(), Some("Edit" | "Write")))
-        })
-    {
-        bail!(
-            "Claude Code could not apply an edit within the permitted workspace. Inspect the worktree and retry."
-        );
-    }
     let answer = event["result"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
@@ -760,6 +748,7 @@ fn fields(input: &Value) -> Option<Vec<questions::Field>> {
             custom: true,
             min: 1,
             max: if multiple { choices.len() + 1 } else { 1 },
+            command: None,
         });
     }
     Some(fields)

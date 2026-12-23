@@ -86,6 +86,9 @@ pub struct Field {
     pub custom: bool,
     pub min: usize,
     pub max: usize,
+    /// The held command itself, when the person may allow it for good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -445,6 +448,18 @@ pub struct Reply {
     reviewed: bool,
 }
 
+impl Reply {
+    /// The answer the person gave for good in an earlier turn.
+    pub(crate) fn standing(answers: Vec<Answer>) -> Self {
+        Reply {
+            id: Uuid::nil(),
+            answers: Some(answers),
+            expired: false,
+            reviewed: false,
+        }
+    }
+}
+
 /// What a missed question tells the agent.
 fn receipt(reviewed: bool) -> String {
     let report = if reviewed {
@@ -515,6 +530,10 @@ impl Reply {
 
     // Successful pipe writes are visible as sent, never as provider approval.
     pub async fn sent(self, job: &Job) -> Result<()> {
+        // Nobody was asked: the command was allowed for good before.
+        if self.id.is_nil() {
+            return Ok(());
+        }
         let inbox = job.inbox.as_ref().context("Question input closed.")?;
         sqlx::query("UPDATE run_questions SET sent_at=clock_timestamp(),
             closed_at=coalesce(closed_at,clock_timestamp()),status=CASE WHEN status='expired' THEN status
@@ -582,6 +601,7 @@ mod tests {
             multiple: true,
             min: 2,
             max: 3,
+            command: None,
             custom: true,
         }
     }

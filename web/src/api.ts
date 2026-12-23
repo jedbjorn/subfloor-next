@@ -85,6 +85,8 @@ interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 
   role_message?: { from_role: string; kind: MessageKind; subject: string }
   /** A command stopped while the person was away: Allow or Deny it here. */
   command?: true
+  /** The command may also be allowed from now on in this project. */
+  command_always?: true
 }
 
 /** A step paused at a provider's usage limit. Nothing failed. */

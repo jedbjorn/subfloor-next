@@ -190,10 +190,10 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
         specs.push(Spec {
             name: WRITE,
             description:
-                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature, priority), add_to_flag (number, note, priority), resolve_flag (number, note on what cleared it), move_feature (number, status), add_feature (title, status, stream, summary, criteria), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, words, supersedes). feature defaults to this chat's feature. A decision is noted, waits for a tap or is kept as a hint, and the answer says which. Every change shows on this turn."
+                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature, priority), add_to_flag (number, note, priority), resolve_flag (number, note on what cleared it), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, words, supersedes). feature defaults to this chat's feature. A decision is noted, waits for a tap or is kept as a hint, and the answer says which. Every change shows on this turn."
                     .into(),
             schema: json!({"type":"object","properties":{
-                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","move_feature","add_feature","save_document","record_decision"]},
+                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","move_feature","add_feature","edit_feature","save_document","record_decision"]},
                 "number":{"type":"integer","description":"The flag, feature or document to change."},
                 "title":{"type":"string"},
                 "body":{"type":"string","description":"Flag details, the whole document in Markdown, or the decision with its reason."},
@@ -201,7 +201,8 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
                 "priority":{"type":"string","enum":["high","medium","low"],"description":"How urgent a flag is; medium when left out."},
                 "feature":{"type":"integer","description":"Number of the feature a new flag or document concerns."},
                 "status":{"type":"string","enum":STATUSES},
-                "stream":{"type":"integer","description":"Stream number for a new feature."},
+                "stream":{"type":"integer","description":"Stream number of a feature; 0 for none."},
+                "blockers":{"type":"array","items":{"type":"integer"},"description":"Numbers of all features this one waits for. Replaces the list."},
                 "summary":{"type":"string"},
                 "criteria":{"type":"string","description":"Acceptance criteria."},
                 "document_kind":{"type":"string","enum":["spec","doc"]},

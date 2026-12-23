@@ -94,7 +94,7 @@ export async function permissions(page, url, { project, conversation, waiting, s
     return stop
   }
   let stop = await open()
-  assert.deepEqual(await stop.locator('.actions button').allTextContents(), ['Allow', 'Deny', 'Open chat'])
+  assert.deepEqual(await stop.locator('.actions button').allTextContents(), ['Allow', 'Deny', 'Always allow in this project', 'Open chat'])
   await capture(stop, 'checkin-light')
   await theme('Dark')
   stop = await open()
