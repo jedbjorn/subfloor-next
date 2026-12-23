@@ -172,7 +172,7 @@
   {#snippet verifyLabel()}Verification command {#if !project?.check_labels?.length}<span class="dim">(optional)</span>{/if}{/snippet}
   <Field label={verifyLabel}>
     <textarea disabled={readonly} aria-label="Verification command" class="mono" bind:value={verify} rows="2" placeholder="npm test" autocapitalize="off" spellcheck="false"></textarea>
-    <small>{remote ? 'Runs in a temporary checkout on the dev machine.' : 'Runs in a clean copy on the server.'}</small>
+    <small>{remote ? 'Runs in a temporary checkout on the dev machine.' : 'Runs in a clean copy on the server. Let it use a free port, not a fixed one.'}</small>
     <CheckSequence labels={project?.check_labels}/>
   </Field>
   {#if needsCommand}<p class="small warn">Remove additional checks in Admin → Environments first.</p>{/if}

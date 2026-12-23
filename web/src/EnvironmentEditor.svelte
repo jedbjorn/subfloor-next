@@ -210,7 +210,7 @@ grep -Fo 'Expected text' "$TMPDIR/page"
         <Field label="Verification command">
           <textarea data-focus class="mono" rows="4" maxlength="8192" bind:value={verify}
             placeholder={target.platform === 'windows' ? 'dotnet test' : 'npm test'}></textarea>
-          <small>{target.kind === 'local' ? 'Runs in a clean copy on the server.' :
+          <small>{target.kind === 'local' ? 'Runs in a clean copy on the server. Let it use a free port, not a fixed one.' :
             'Runs in a temporary checkout on the dev machine.'}</small>
         </Field>
         {#if !verify.trim()}
