@@ -414,7 +414,7 @@ async fn converse(
             Some("end_turn") => {
                 ensure!(
                     !session.text.trim().is_empty(),
-                    "OpenCode completed without a final answer"
+                    "OpenCode finished without an answer. Try again"
                 );
                 return Ok((std::mem::take(&mut session.text), usage));
             }
@@ -428,7 +428,7 @@ async fn converse(
                 session.pending.clear();
                 id += 1;
             }
-            _ => bail!("OpenCode stopped before completing the request"),
+            _ => bail!("OpenCode stopped before it finished. Try again"),
         }
     }
 }
@@ -558,9 +558,8 @@ pub(super) async fn invoke(
     } else {
         "OpenCode started for research with the configured search client"
     });
-    let mut cli = process::Interactive::spawn(&mut cmd).context(
-        "Cannot start OpenCode for research: check Bubblewrap and the OpenCode executable.",
-    )?;
+    let mut cli = process::Interactive::spawn(&mut cmd)
+        .context("OpenCode did not start. Check Bubblewrap and OpenCode on the server.")?;
     let sid = acp::connect(&mut cli, None, (model, None), progress, false).await?;
     if let Some(lease) = &research {
         ensure!(super::lead::connected(lease).await, Posture);

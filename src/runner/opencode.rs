@@ -37,12 +37,12 @@ fn resume(directory: &Path, scope: &Value) -> Result<String> {
             && binding
                 .symlink_metadata()
                 .is_ok_and(|m| m.is_file() && m.nlink() == 1 && m.len() <= 65536),
-        "The saved OpenCode session is missing. Restore it or switch leads."
+        "This chat's OpenCode session is gone. Start a new chat or switch models."
     );
     let record: Value = serde_json::from_slice(&fs::read(binding)?)?;
     ensure!(
         record["scope"] == *scope,
-        "The saved OpenCode session scope changed. Restore it or switch leads."
+        "This chat's OpenCode setup changed. Start a new chat or switch models."
     );
     Ok(record["session"]
         .as_str()
@@ -112,7 +112,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     let (mut command, _egress) =
         launch.command(cwd, scratch.path(), &data, job, &account, &daemon)?;
     let mut cli = process::Interactive::spawn(&mut command)
-        .context("Cannot start OpenCode: check Bubblewrap and the OpenCode executable.")?;
+        .context("OpenCode did not start. Check Bubblewrap and OpenCode on the server.")?;
     let sid = acp::connect(
         &mut cli,
         saved.as_deref(),
@@ -123,9 +123,9 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     .await?;
     daemon.ready().await?;
     progress.note(if ask {
-        "OpenCode is investigating with read-only file tools"
+        "OpenCode is looking into it"
     } else {
-        "OpenCode is working in the conversation checkout"
+        "OpenCode is working"
     });
     if fresh.is_some() {
         fs::write(

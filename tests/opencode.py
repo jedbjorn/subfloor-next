@@ -17,7 +17,7 @@ CODEX = {"workload": "medium", "provider": "codex"}
 # Made-up values. The key lives only in the vault; OpenCode gets a run token.
 KEY = "demo-fixture-private"
 ENTRY = "Demo OpenCode"
-NO_KEY = "Add an AI provider key with its model IDs in Settings → Vault to use OpenCode."
+NO_KEY = "Add a key with its models in Settings → Vault to use OpenCode."
 
 
 def file_exposure(h, launch):
@@ -267,7 +267,7 @@ def check(h, project, fresh):
     assert wait(waiting, "complete")["answer"] == "OpenCode checked the calculator."
     broken = wait(launch("reject next resume"), "complete")
     refused = wait(launch("Continue", conversation_id=broken["conversation_id"]), "failed")
-    assert "resume" in refused["progress"] and not refused["answer"] and not session(refused)
+    assert "could not reopen" in refused["progress"] and not refused["answer"] and not session(refused)
     assert wait(h.cli("admin", pid, "How does the test work?", *manual), "complete")["model"] == SECOND
     blocked = wait(launch("ask for decision"), "blocked")
     assert blocked["question"] == "Which currency?"
@@ -337,8 +337,7 @@ def check(h, project, fresh):
         assert [q["status"] for q in done["questions"]] == ["sent"] and done["answer"] == "OpenCode checked the calculator."
         assert done["questions"][0]["answers"] == [answer]
     unsupported = wait(launch("Choose a recorded color unsupported"), "blocked")
-    assert unsupported["question"] == ("OpenCode asked a question in a form Subfloor cannot show. "
-                                       "Follow up in chat to tell it how to proceed."), unsupported
+    assert unsupported["question"] == "OpenCode asked something Subfloor cannot show. Tell it how to go on in chat.", unsupported
     assert not unsupported["questions"] and not request("questions")
     print("✓ Recorded OpenCode question with model-added keys answered by choice and by text. An unsupported form stopped visibly", flush=True)
 
@@ -464,7 +463,7 @@ def check(h, project, fresh):
     request("runs/" + held["id"] + "/cancel", {})
     wait(held, "cancelled")
     stopped = wait(queued, "blocked")
-    assert not stopped["answer"] and "OpenCode" in stopped["progress"]
+    assert not stopped["answer"] and "Add a key that lists " + MODEL in stopped["progress"], stopped["progress"]
     assert not sql(f"SELECT 1 FROM model_usage WHERE run_id='{queued['id']}'")
     for path in ("connections", "state", "models", "check-in"):
         data = json.dumps(request(path))
@@ -526,7 +525,7 @@ def check(h, project, fresh):
     assert found["status"] == "configured" and "message" not in found, found
     installed.chmod(0o777)
     assert request("connections")["opencode"] == {**blocked, "message": (
-        "Use the standalone OpenCode executable, owned by you or root and writable only by its owner.")}
+        "Install the standalone OpenCode, writable only by its owner.")}
     reject()
     installed.unlink()
     print("✓ OpenCode found in the installer's folder without SF_OPENCODE; missing and unsafe files are named",

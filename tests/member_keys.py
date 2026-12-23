@@ -20,7 +20,7 @@ from vault_upstream import route
 SECOND = "second@example.test"
 OUTSIDER = "outsider@example.test"
 MARK = "[redacted secret]"
-NO_KEY = "Add an AI provider key with its model IDs in Settings → Vault to use OpenCode."
+NO_KEY = "Add a key with its models in Settings → Vault to use OpenCode."
 KEY_MISSING = "Research is paused until you add your key for the chosen client in Settings → Vault."
 PUBLIC = "Use the provider's public HTTPS base URL."
 MODEL = "deepseek/deepseek-flash"
@@ -154,7 +154,8 @@ def exercise(h, project, fresh):
         assert listed(login) == {} and listed(login, pid) == {}
         for path in ("state", "connections", "models", "models/available"):
             assert api(path, remote=login)["opencode"] == {
-                "status": "unavailable", "models": [], "providers": [], "legacy": False}
+                "status": "unavailable", "models": [], "providers": [], "legacy": False,
+                **({"efforts": {}} if path == "models/available" else {})}
         assert ask(login=login, status=400)["error"] == NO_KEY
         assert api(url + "/presets", {"role": "DEV", **DEV}, remote=login, status=400)["error"] == NO_KEY
     assert fake.seen == []

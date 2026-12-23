@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 /// Shown instead of a bound question that Subfloor refuses to display.
-pub(super) const UNSUPPORTED: &str = "OpenCode asked a question in a form Subfloor cannot show. Follow up in chat to tell it how to proceed.";
+pub(super) const UNSUPPORTED: &str =
+    "OpenCode asked something Subfloor cannot show. Tell it how to go on in chat.";
 
 #[derive(Default)]
 pub(super) struct Forms<'a> {

@@ -206,10 +206,10 @@ class ModelSettings {
     if (provider !== 'opencode') return
     if (!supportsOpenCode(role)) return 'Choose Codex or Claude Code for ' + role + '.'
     if (!this.opencode) return 'OpenCode is disabled on this server. Choose another lead.'
-    if (this.opencode.message) return 'OpenCode is unavailable. Check Settings → Connections or choose another lead.'
-    if (this.opencode.status !== 'configured') return 'Add an AI provider key with its models in Settings → Vault, or choose another lead.'
+    if (this.opencode.message) return 'OpenCode is unavailable. Check Settings → Connections.'
+    if (this.opencode.status !== 'configured') return 'Add a key with its models in Settings → Vault.'
     if (!model) return 'Choose an OpenCode model.'
-    if (!this.opencode.models.includes(model)) return 'None of your keys lists this OpenCode model. Add one in Settings → Vault, or choose another lead.'
+    if (!this.opencode.models.includes(model)) return 'None of your keys lists this OpenCode model. Add it in Settings → Vault.'
   }
 
   host(provider: Provider) {
