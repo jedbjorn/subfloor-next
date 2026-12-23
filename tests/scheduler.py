@@ -109,6 +109,7 @@ def exercise(h, calculator, fresh):
     charlie = new_project("charlie", "solo")
     caps = request("server/turns")
     assert (caps["turns"], caps["source"], caps["auto"], caps["checks"], caps["jobs"]) == (4, "host", 4, 1, 1), caps
+    assert set(caps["recent"]) == {"turns", "stalled", "went_on", "cancelled", "died"}, caps
     request("server/turns", remote=h.USER, status=403)
     request("server/turns", {"turns": 5}, status=400)
 

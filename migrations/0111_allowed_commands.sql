@@ -106,3 +106,11 @@ DROP TRIGGER disarm_event_lead ON maintenance_lead;
 CREATE TRIGGER disarm_event_lead AFTER UPDATE OF revision ON maintenance_lead
     FOR EACH ROW WHEN (NEW.login='local' AND OLD.revision<>NEW.revision)
     EXECUTE FUNCTION disarm_maintenance_events();
+
+-- What the owner counts: a turn that showed nothing for two hours, whether
+-- its processes worked or not, whether it then went on by itself, and a
+-- harness that ended before its turn did. `crashes` has the server's own.
+ALTER TABLE runs ADD COLUMN quiet text CHECK (quiet IN ('working','stalled')),
+    ADD COLUMN went_on boolean NOT NULL DEFAULT false,
+    ADD COLUMN died boolean NOT NULL DEFAULT false;
+CREATE INDEX recent_runs ON runs(created_at);

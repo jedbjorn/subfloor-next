@@ -340,6 +340,43 @@ pub(crate) fn push_limits(cmd: &mut Command) {
     }
 }
 
+/// The processes one step of a run started, for how busy they are.
+#[derive(Clone, Default)]
+pub(super) struct Started(Arc<Mutex<Vec<u32>>>);
+
+tokio::task_local! {
+    pub(super) static STARTED: Started;
+}
+
+impl Started {
+    /// The processor time they used so far.
+    pub async fn processor(&self) -> Duration {
+        let roots = self.0.lock().expect("started processes").clone();
+        tokio::task::spawn_blocking(move || crate::scheduler::memory::processor(&roots))
+            .await
+            .unwrap_or_default()
+    }
+}
+
+/// The group of a child just started, noted for the step that started it.
+fn group(child: &tokio::process::Child) -> Result<ProcessGroup> {
+    let pid = child.id().context("missing child PID")?;
+    let _ = STARTED.try_with(|s| s.0.lock().expect("started processes").push(pid));
+    Ok(ProcessGroup(pid as i32))
+}
+
+/// The harness ended by itself before its turn did.
+#[derive(Debug)]
+pub(crate) struct Died(&'static str);
+
+impl std::fmt::Display for Died {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Died {}
+
 // kill_on_drop covers only the direct child. Close any remaining members of
 // its process group on cancellation, timeout, I/O failure and normal exit.
 pub(crate) struct ProcessGroup(pub(crate) i32);
@@ -392,7 +429,7 @@ pub(crate) async fn execute<T, F: Future<Output = Result<T>>>(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let group = ProcessGroup(child.id().context("missing child PID")? as i32);
+    let group = group(&child)?;
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
@@ -431,7 +468,7 @@ pub(crate) async fn follow(
         .spawn()?;
     // The pipe ends when the command's own ends of it close.
     cmd.stdout(Stdio::null()).stderr(Stdio::null());
-    let group = ProcessGroup(child.id().context("missing child PID")? as i32);
+    let group = group(&child)?;
     let mut stdin = child.stdin.take().unwrap();
     let send = async move {
         // A command that ends early need not read all of its input.
@@ -479,7 +516,7 @@ pub(crate) async fn stream(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let group = ProcessGroup(child.id().context("missing child PID")? as i32);
+    let group = group(&child)?;
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
@@ -597,7 +634,7 @@ impl Interactive {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        let group = ProcessGroup(child.id().context("missing provider PID")? as i32);
+        let group = group(&child)?;
         let input = child.stdin.take();
         let pipe = child.stdout.take().context("missing provider output")?;
         let mut noise = child.stderr.take().context("missing provider errors")?;
@@ -668,7 +705,7 @@ impl Interactive {
         // Its output is closed. The exit says why, for the server's log.
         let exit = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
         self.log(exit.ok().and_then(|e| e.ok())).await;
-        anyhow::bail!("The harness closed before completing the response")
+        anyhow::bail!(Died("The harness closed before completing the response"))
     }
     /// One line in the server's log about a process that ended badly. The
     /// person sees a fixed message: provider text can hold what it read.
@@ -688,7 +725,7 @@ impl Interactive {
         let status = self.stop().await?;
         if !status.success() {
             self.log(Some(status)).await;
-            anyhow::bail!("The provider exited unsuccessfully");
+            anyhow::bail!(Died("The provider exited unsuccessfully"));
         }
         Ok(())
     }

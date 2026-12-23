@@ -100,6 +100,7 @@ async fn perform(job: Job) -> Result<Outcome> {
                     Activity::Check(ack) => {
                         let _ = ack.send(());
                     }
+                    Activity::Quiet { .. } | Activity::Moving => {}
                 }
             }
         }
@@ -507,20 +508,28 @@ async fn a_silent_step_is_reported_and_only_a_clock_of_its_own_ends_it() {
     let (channel, mut shown) = mpsc::channel(16);
     let progress = Progress::new(channel, Default::default());
     let every = Duration::from_millis(100);
+    let started = process::Started::default();
     tokio::select! {
-        _ = progress.silence(every) => unreachable!(),
+        _ = progress.silence(every, &started) => unreachable!(),
         _ = progress.expired(None, || Duration::ZERO) => panic!("stopped without a clock"),
-        _ = tokio::time::sleep(Duration::from_millis(350)) => {}
+        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
     }
     let mut lines = 0;
-    while let Ok(Activity::Stage(line)) = shown.try_recv() {
-        assert_eq!(line, "Nothing new for 0 s. Still running.");
-        lines += 1;
+    while let Ok(activity) = shown.try_recv() {
+        match activity {
+            Activity::Stage(line) => {
+                assert_eq!(line, "Nothing new for 0 s. Still running.");
+                lines += 1;
+            }
+            // Nothing it started works.
+            Activity::Quiet { stalled } => assert!(stalled),
+            _ => panic!("went on"),
+        }
     }
-    assert!((1..=3).contains(&lines), "{lines}");
+    assert!((1..=9).contains(&lines), "{lines}");
     // Any sign of progress starts the count again.
     tokio::select! {
-        _ = progress.silence(Duration::from_millis(500)) => unreachable!(),
+        _ = progress.silence(Duration::from_millis(500), &started) => unreachable!(),
         _ = async {
             for _ in 0..12 {
                 progress.touch();

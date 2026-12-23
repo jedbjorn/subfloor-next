@@ -899,6 +899,9 @@ while True:
         assert text.startswith("Operator update:\n")
         updates.append(text.split("\n", 1)[1])
     message(key, "agent_thought_chunk")
+    if "LEAVE:" in text:
+        import fixture_leftovers
+        fixture_leftovers.leave(text)
     if "hold for steering" in request and "finish now" not in text:
         if "leave the token" in request:
             Path("/data/probe-token").write_text(token)

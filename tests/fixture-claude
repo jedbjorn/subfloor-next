@@ -697,6 +697,9 @@ permissions = dict(cwd=str(Path.cwd()), tools=([] if snapshot else option("--too
                    permissionMode="default" if mode == "manual" else mode, mcp_servers=lead_listed,
                    additional_directories=[])
 emit("system", subtype="init", user_message_uuids=[key], **permissions)
+if "LEAVE:" in prompt:
+    import fixture_leftovers
+    fixture_leftovers.leave(prompt)
 if "HOLD:" in prompt:
     hold_turn(prompt, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) / ".claude"))
 def say_halfway():

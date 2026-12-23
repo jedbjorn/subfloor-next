@@ -314,6 +314,12 @@ pub enum Activity {
     Check(tokio::sync::oneshot::Sender<()>),
     Stage(String),
     Message(String),
+    /// Nothing new for `SF_TIMEOUT`. `stalled`: its processes are idle too.
+    Quiet {
+        stalled: bool,
+    },
+    /// Something new after that.
+    Moving,
 }
 
 struct Progress {
@@ -404,18 +410,29 @@ impl Progress {
     /// Never resolves. A step that shows nothing for a while is not stopped,
     /// since a long test looks the same as a hung one: the chat says how long
     /// it has been, and the person decides.
-    async fn silence(&self, every: Duration) {
+    async fn silence(&self, every: Duration, started: &process::Started) {
+        /// The part of one processor a command that really works uses.
+        const WORKS: f64 = 0.05;
         let mut told = Duration::ZERO;
+        let mut before = (tokio::time::Instant::now(), started.processor().await);
         loop {
             let seen = Duration::from_millis(self.seen.load(Ordering::Relaxed));
             let silent = self.started.elapsed().saturating_sub(seen);
+            let now = (tokio::time::Instant::now(), started.processor().await);
             if silent < every {
+                if !told.is_zero() {
+                    let _ = self.channel.send(Activity::Moving).await;
+                }
                 told = Duration::ZERO;
             } else if silent >= told + every {
                 told = silent;
                 let line = format!("Nothing new for {}. Still running.", span(silent));
                 let _ = self.channel.try_send(Activity::Stage(line));
+                let used = now.1.saturating_sub(before.1);
+                let stalled = used < (now.0 - before.0).mul_f64(WORKS);
+                let _ = self.channel.send(Activity::Quiet { stalled }).await;
             }
+            before = now;
             tokio::time::sleep(
                 every
                     .saturating_sub(silent.saturating_sub(told))
@@ -555,11 +572,13 @@ pub async fn run(
         let questions = job.inbox.as_ref().and_then(|i| i.questions.as_ref());
         questions.map_or(Duration::ZERO, crate::questions::Grant::waited)
     };
+    let started = process::Started::default();
+    let work = process::STARTED.scope(started.clone(), deliver(job, phase, &progress));
     let mut out = tokio::select! {
         biased;
         Ok(_) = cancel.wait_for(|requested| *requested) => bail!("Run cancelled"),
-        result = deliver(job, phase, &progress) => result?,
-        _ = progress.silence(Duration::from_secs(QUIET.load(Ordering::Relaxed))) => unreachable!(),
+        result = work => result?,
+        _ = progress.silence(Duration::from_secs(QUIET.load(Ordering::Relaxed)), &started) => unreachable!(),
         _ = progress.expired(job.timeout, waited) => {
             bail!("This turn ran past the {} limit and was stopped.", span(job.timeout.unwrap_or_default()))
         }

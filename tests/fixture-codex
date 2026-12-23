@@ -442,6 +442,9 @@ if not isolated and ("Choose a report layout" in request or "Ask it again if it 
     ask(request, frame)
 else:
     reply(frame, turn={"id":turn})
+if "LEAVE:" in prompt:
+    import fixture_leftovers
+    fixture_leftovers.leave(prompt)
 if "HOLD:" in prompt:
     hold_turn(prompt, Path(os.environ["CODEX_HOME"]))
 def say_halfway():

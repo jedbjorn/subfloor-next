@@ -535,9 +535,8 @@ mod replay {
         }
         let mut lines = vec![];
         while let Ok(event) = events.try_recv() {
-            match event {
-                Activity::Stage(line) => lines.push(line),
-                Activity::Message(_) | Activity::Check(_) => {}
+            if let Activity::Stage(line) = event {
+                lines.push(line);
             }
         }
         assert_eq!(

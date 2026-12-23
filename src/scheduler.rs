@@ -856,6 +856,18 @@ pub fn routes() -> Router<App> {
     Router::new().route("/api/server/turns", get(show).post(set))
 }
 
+/// The last 30 days: turns that ran, the ones that stalled and how that
+/// ended, and the ones whose harness or server died under them. The steps of
+/// one piece of work count as one turn.
+const HEALTH: &str = "SELECT count(*),count(*) FILTER (WHERE stalled),
+        count(*) FILTER (WHERE stalled AND NOT stuck),count(*) FILTER (WHERE stuck AND cancelled),
+        count(*) FILTER (WHERE died)
+    FROM (SELECT coalesce(bool_or(quiet='stalled'),false) AS stalled,
+            coalesce(bool_or(quiet='stalled' AND NOT went_on),false) AS stuck,
+            bool_or(status='cancelled') AS cancelled,bool_or(died OR crashes>0) AS died
+        FROM runs WHERE created_at>now()-interval '30 days' AND started_at IS NOT NULL
+        GROUP BY coalesce(parent_run,id)) r";
+
 async fn snapshot(app: &App) -> Api {
     let settings = settings();
     let owner = owner_turns(app).await?;
@@ -867,8 +879,12 @@ async fn snapshot(app: &App) -> Api {
     )
     .fetch_one(&app.db)
     .await?;
+    let (turns_run, stalled, went_on, cancelled, died): (i64, i64, i64, i64, i64) =
+        sqlx::query_as(HEALTH).fetch_one(&app.db).await?;
     let available = memory::available_mb();
     Ok(Json(json!({
+        "recent": {"turns": turns_run, "stalled": stalled, "went_on": went_on,
+            "cancelled": cancelled, "died": died},
         "turns": turns,
         "source": source,
         "auto": auto_turns(settings.total_mb, memory::cores()),

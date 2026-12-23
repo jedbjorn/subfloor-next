@@ -1662,6 +1662,11 @@ impl Dispatch {
     }
 }
 
+async fn went_on(app: &App, id: Uuid) -> sqlx::Result<()> {
+    let went_on = sqlx::query("UPDATE runs SET went_on=true WHERE id=$1 AND quiet IS NOT NULL");
+    went_on.bind(id).execute(&app.db).await.map(drop)
+}
+
 async fn dispatch_inner(
     app: &App,
     id: Uuid,
@@ -1798,6 +1803,14 @@ async fn dispatch_inner(
                     let _ = ack.send(());
                 }
                 Activity::Stage(text) => pending = Some(text),
+                // Counted for the owner in Settings → Server. A stall stays
+                // one when the turn later works on something long.
+                Activity::Quiet { stalled } => {
+                    sqlx::query("UPDATE runs SET went_on=false,
+                        quiet=CASE WHEN $2 OR quiet='stalled' THEN 'stalled' ELSE 'working' END WHERE id=$1")
+                        .bind(id).bind(stalled).execute(&app.db).await?;
+                }
+                Activity::Moving => went_on(app, id).await?,
                 // Never stream a setup proposal, or the start of one.
                 Activity::Message(text) => {
                     let proposal = match mode {
@@ -1827,6 +1840,14 @@ async fn dispatch_inner(
         return Err(runner::limits::Switched.into());
     }
     let (outcome, ()) = result?;
+    match &outcome {
+        Ok(_) => went_on(app, id).await?,
+        Err(e) if e.is::<runner::process::Died>() => {
+            let died = sqlx::query("UPDATE runs SET died=true WHERE id=$1").bind(id);
+            died.execute(&app.db).await?;
+        }
+        _ => {}
+    }
     let mut result = outcome?;
     if let Dispatch::Advice(grant) = mode {
         advice::current(app, id, grant).await?;

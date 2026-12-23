@@ -108,6 +108,8 @@ A partial reading covers only the work the server could finish within the scan l
 
 **Turns at once** on the same tab shows how much work runs together: the turn cap, checks and background jobs. They are sized from memory and processors: 4 turns, 1 check and 1 job on a 16 GB machine with 4 processors. The owner can pick 1 to 32 turns from **Turn cap**. Work beside your own turns also waits while memory or the processor is short. A team project runs one turn per open seat; Solo runs one at a time. An update to a CLI waits only for that CLI's turns.
 
+**Last 30 days** on that card counts the turns that ran, stalled and died. A turn stalled when it showed nothing new for two hours while its processes did next to nothing; a long command that keeps the processor busy is not a stall, but one that only waits for another machine looks like one. A turn died when its CLI ended before the turn did, or the server went down under it.
+
 ## Choose a dev environment
 
 The agent works on a local conversation worktree. The active dev target determines where the host runs the saved verification command on the candidate. A project can attach several environments and keep a different verification command, Live drive scenario and add-ons for each.
