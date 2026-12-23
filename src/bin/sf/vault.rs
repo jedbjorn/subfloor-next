@@ -34,6 +34,9 @@ pub(super) enum Command {
         models: Vec<String>,
         #[arg(long, value_name = "YYYY-MM-DD")]
         expires: Option<String>,
+        /// Remind you to rotate it this many days after each rotation
+        #[arg(long, value_name = "DAYS")]
+        remind: Option<i32>,
     },
     /// Replace an entry's value: the one rotate spot. Reads stdin
     Rotate {
@@ -41,6 +44,9 @@ pub(super) enum Command {
         entry: String,
         #[arg(long)]
         project: Option<Uuid>,
+        /// Change its reminder to this many days after each rotation; 0 for none
+        #[arg(long, value_name = "DAYS")]
+        remind: Option<i32>,
     },
     /// Check the stored key with its provider. Prints only the outcome
     Test {
@@ -219,20 +225,27 @@ impl Command {
                 base_url,
                 models,
                 expires,
+                remind,
             } => {
                 let value = read_value()?;
                 let body = json!({"name":name,"kind":kind,"project_id":project,"note":note,
                     "alias":alias,"base_url":base_url,"models":models,"expires_at":expires,
+                    "rotate_days":remind,
                     "value":value.as_str()});
                 request(client.post(format!("{base}/vault/entries")).json(&body))
                     .await?
                     .json()
                     .await?
             }
-            Command::Rotate { entry, project } => {
+            Command::Rotate {
+                entry,
+                project,
+                remind,
+            } => {
                 let found = find(client, base, project, &entry).await?;
                 let value = read_value()?;
-                let body = json!({"version":found["version"],"value":value.as_str()});
+                let body = json!({"version":found["version"],"value":value.as_str(),
+                    "rotate_days":remind});
                 let mut receipt: Value = request(
                     client
                         .post(format!(

@@ -921,9 +921,9 @@ async fn pair(
 }
 
 async fn save(app: &App, access: Access, previous: Option<&str>, enabled: bool) -> Api {
-    access.set(app, previous).map_err(|_| {
-        conflict("Unable to save remote access. Refresh and check private state permissions.")
-    })?;
+    access
+        .set(app, previous)
+        .map_err(|_| conflict("Could not save remote access. Refresh and try again."))?;
     app.access_changed();
     crate::maintenance::events::pairing_changed(app).await?;
     Ok(Json(json!({"enabled":enabled})))

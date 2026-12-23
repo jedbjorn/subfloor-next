@@ -105,7 +105,7 @@ export function projectSettingsLabel(project: string, levels: Rollup) {
   if (github !== 'none' && highest(github, levels.projectTokens[project]) === github) {
     return github === 'red' ? 'GitHub access lost' : 'GitHub unreachable'
   }
-  return levels.projectTokens[project] === 'red' ? 'Token needs attention now' : 'Token expires soon'
+  return levels.projectTokens[project] === 'red' ? 'Token needs attention now' : 'Rotate a token soon'
 }
 
 /** One sentence for Settings → GitHub: what GitHub won't answer and since when. */

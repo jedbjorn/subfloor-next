@@ -99,7 +99,7 @@ try {
   await shot(second.page, 'empty-dark')
   await second.page.goto(second.origin + '/?project=' + project + '&tab=settings&settings=presets')
   await second.button('Quick fix').click()
-  await second.page.getByText('Add an AI provider key with its models in Settings → Vault, or choose another lead.').waitFor()
+  await second.page.getByText('Add a key with its models in Settings → Vault.').waitFor()
   await shot(second.page, 'preset-dark')
   await second.page.setViewportSize({ width: 390, height: 844 })
   await shot(second.page, 'preset-phone')

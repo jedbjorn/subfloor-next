@@ -40,7 +40,7 @@ pub(super) fn result(frame: &Value, id: u64, error: &str) -> Result<Option<Value
     );
     ensure!(
         frame["id"] == id,
-        "Unexpected OpenCode reply. Stopped without replay"
+        "OpenCode sent an unexpected reply. Try again"
     );
     ensure!(
         frame["error"].is_null() && frame["result"].is_object(),
@@ -73,7 +73,7 @@ pub(super) fn selected(options: &Value, model: &str) -> Result<()> {
         .map(|option| &option["currentValue"]);
     ensure!(
         values.next().is_some_and(|value| value == model) && values.next().is_none(),
-        "OpenCode did not confirm the requested provider/model. Stopped without replay"
+        "OpenCode did not switch to that model. Nothing was sent"
     );
     Ok(())
 }
@@ -111,7 +111,7 @@ pub(super) async fn choose(
         id,
         "session/set_config_option",
         json!({"sessionId":sid,"configId":config,"value":value}),
-        "OpenCode rejected the requested provider/model",
+        "OpenCode does not offer this model. Choose another",
     )
     .await?;
     ensure!(
@@ -155,13 +155,13 @@ fn compatible(init: &Value) -> Result<&str> {
                 && v.split('.')
                     .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         })
-        .context("OpenCode did not report a release version")?;
+        .context("OpenCode did not report its version. Update it on the server")?;
     ensure!(
         agent["name"] == "OpenCode"
             && version.starts_with("2.")
             && init["protocolVersion"] == 1
             && init["agentCapabilities"]["sessionCapabilities"]["resume"].is_object(),
-        "OpenCode {version} is incompatible. Use OpenCode 2 with ACP v1 session resume"
+        "OpenCode {version} does not work with Subfloor. Update to OpenCode 2 on the server"
     );
     Ok(version)
 }
@@ -189,28 +189,31 @@ pub(super) async fn connect(
         1,
         "initialize",
         initialize,
-        "Check the installed OpenCode ACP version",
+        "This OpenCode does not work with Subfloor. Update it on the server",
     )
     .await
-    .context("Cannot initialize OpenCode. Check SF_OPENCODE and Bubblewrap")?;
+    .context("OpenCode did not start. Update it on the server")?;
     let version = compatible(&init)?;
     progress.note(&format!("OpenCode {version} is selecting {model}"));
     let mut params = json!({"cwd":"/workspace","mcpServers":[]});
     let sid = if let Some(saved) = saved {
-        ensure!(session_id(saved), "Invalid saved OpenCode session");
+        ensure!(
+            session_id(saved),
+            "This chat's OpenCode session is gone. Start a new chat or switch models"
+        );
         params["sessionId"] = json!(saved);
         let resumed = request(
             cli,
             2,
             "session/resume",
             params,
-            "OpenCode could not resume the saved session. Stopped without replay",
+            "OpenCode could not reopen this chat's session. Start a new chat or switch models",
         )
         .await?;
         // ACP resume returns only configOptions in OpenCode 2.6.3.
         ensure!(
             resumed.get("sessionId").is_none_or(|id| id == saved),
-            "OpenCode did not confirm the saved session. Stopped without replay"
+            "OpenCode opened another session. Start a new chat or switch models"
         );
         selected(&resumed["configOptions"], model)?;
         saved.to_owned()
@@ -220,7 +223,7 @@ pub(super) async fn connect(
             2,
             "session/new",
             params,
-            "OpenCode could not start a session. Check the manual profile",
+            "OpenCode could not start a session. Check its key in Settings → Vault",
         )
         .await?;
         selected(&fresh["configOptions"], model)?;
@@ -254,7 +257,7 @@ pub(super) async fn connect(
         selected(&set["configOptions"], model)?;
         ensure!(
             current(&set),
-            "OpenCode did not confirm the requested effort. Stopped without replay"
+            "OpenCode did not switch to that effort. Nothing was sent"
         );
     }
     Ok(sid)
@@ -287,11 +290,7 @@ pub(super) fn provider_error(frame: &Value, id: u64, model: &str, host: &str) ->
     let bare = data.is_none_or(|d| d.as_object().is_some_and(|o| o.is_empty()));
     let status = data.and_then(|d| d["status"].as_u64());
     let alias = model.split_once('/').map_or(model, |(alias, _)| alias);
-    let unreachable = || {
-        format!(
-            "Could not reach {host} after repeated retries. Check the base URL and that the provider is online"
-        )
-    };
+    let unreachable = || format!("Could not reach {host}. Check its address and that it is online");
     match (error.get("code")?.as_i64()?, name, status) {
         // ACP AUTH_REQUIRED. OpenCode sends it with empty data for a bad key.
         (-32000, None, None) if bare => Some(format!(
@@ -304,11 +303,10 @@ pub(super) fn provider_error(frame: &Value, id: u64, model: &str, host: &str) ->
             Some(unreachable())
         }
         (-32603, Some("provider.rate-limit"), _) => Some(format!(
-            "The provider kept rate limiting {alias} after repeated retries. Wait, or check the plan's limits, then try again"
+            "{alias} is rate limited. Wait, or check the plan's limits"
         )),
         (-32603, Some("provider.invalid-request"), Some(423)) => Some(
-            "The Subfloor vault is locked. The server owner can restore vault.key or reset the vault key in Settings → Vault"
-                .to_owned(),
+            "The vault is locked. The server owner can unlock it in Settings → Vault".to_owned(),
         ),
         (-32603, Some("provider.invalid-request"), Some(424)) => Some(format!(
             "The vault has no usable key for {alias}. Add or rotate it in Settings → Vault"
@@ -383,7 +381,7 @@ mod replay {
         );
         assert_eq!(
             explain(&transport),
-            "Could not reach api.example.test after repeated retries. Check the base URL and that the provider is online"
+            "Could not reach api.example.test. Check its address and that it is online"
         );
         // Through the key proxy (opencode 2.6.3, recorded with a fake upstream).
         let rate = fail(
@@ -391,7 +389,7 @@ mod replay {
             json!({"service":"session","errorName":"provider.rate-limit","status":429,"retryAfterMs":2000}),
             "Internal error: rate limited (fake)",
         );
-        assert!(explain(&rate).starts_with("The provider kept rate limiting demo"));
+        assert!(explain(&rate).starts_with("demo is rate limited."));
         let gateway = fail(
             -32603,
             json!({"service":"session","errorName":"provider.internal","status":502}),
@@ -403,7 +401,7 @@ mod replay {
             json!({"service":"session","errorName":"provider.invalid-request","status":423}),
             "Internal error: Subfloor vault: the vault is locked.",
         );
-        assert!(explain(&locked).starts_with("The Subfloor vault is locked."));
+        assert!(explain(&locked).starts_with("The vault is locked."));
         let no_key = fail(
             -32603,
             json!({"service":"session","errorName":"provider.invalid-request","status":424}),
@@ -757,7 +755,7 @@ pub(super) async fn prompt(
                 &frame,
                 id,
                 known.as_deref().unwrap_or(
-                    "OpenCode could not complete the prompt. Check the manual API, key and model",
+                    "OpenCode could not finish. Check the key and model in Settings → Vault",
                 ),
             )? {
                 forms.withdraw(job).await?;
@@ -808,7 +806,7 @@ pub(super) async fn prompt(
                 || stopped.is_some()
                 || missed.is_some()
                 || refused,
-            "OpenCode stopped before completing the request"
+            "OpenCode stopped before it finished. Try again"
         );
         // Notifications are untagged. Only this prompt's matching terminal
         // reply proves that the CLI accepted the correction in this session.
@@ -843,7 +841,7 @@ pub(super) async fn prompt(
         }
         ensure!(
             !answer.text.trim().is_empty(),
-            "OpenCode completed without a final answer"
+            "OpenCode finished without an answer. Try again"
         );
         return Ok((answer.text, usage));
     }

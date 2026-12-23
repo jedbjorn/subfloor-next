@@ -19,8 +19,7 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-const NO_ACCOUNT: &str =
-    "Add an AI provider key with its model IDs in Settings → Vault to use OpenCode.";
+const NO_ACCOUNT: &str = "Add a key with its models in Settings → Vault to use OpenCode.";
 const UNAVAILABLE: &str = "The vault is unavailable. Check Settings → Vault.";
 /// Lease lifetime beyond the turn timeout.
 const MARGIN: Duration = Duration::from_secs(60);
@@ -77,8 +76,7 @@ pub(super) fn private(path: &Path) -> bool {
 }
 
 pub(crate) const MISSING: &str = "Install OpenCode on the server to use it.";
-pub(crate) const UNTRUSTED: &str =
-    "Use the standalone OpenCode executable, owned by you or root and writable only by its owner.";
+pub(crate) const UNTRUSTED: &str = "Install the standalone OpenCode, writable only by its owner.";
 const OFF: &str = "OpenCode is turned off on this server.";
 
 /// Where this server's OpenCode stands. Found like Codex and Claude Code: on
@@ -247,9 +245,8 @@ fn pick(list: Vec<Account>, model: Option<&str>) -> Result<Account> {
     let model = model.context("Choose an OpenCode provider/model")?;
     ensure!(!list.is_empty(), NO_ACCOUNT);
     let id = accounts::pick(&list, model).map(|a| (a.kind, a.id.clone()));
-    let (kind, id) = id.with_context(|| {
-        format!("Add a key that lists {model} in Settings → Vault to use it with OpenCode.")
-    })?;
+    let (kind, id) =
+        id.with_context(|| format!("Add a key that lists {model} in Settings → Vault."))?;
     Ok(list
         .into_iter()
         .find(|a| a.kind == kind && a.id == id)
@@ -290,10 +287,9 @@ impl Launch {
     ) -> Result<Self> {
         let cfg = &app.cfg;
         let binary = binary(cfg)?;
-        let forwarder = forwarder()
-            .context("The Subfloor executable changed on disk. Restart Subfloor to use OpenCode")?;
+        let forwarder = forwarder().context("Subfloor was updated. Restart it to use OpenCode")?;
         let socket = proxy::socket()
-            .context("The vault key proxy is not running. Restart Subfloor to use OpenCode")?
+            .context("OpenCode cannot reach the vault. Restart Subfloor")?
             .to_owned();
         let root = cfg.state.join("profiles");
         // Sessions stay in the person's own profile, never named by login.
@@ -352,7 +348,7 @@ impl Launch {
                 account.alias.as_deref(),
                 self.timeout + MARGIN,
             )
-            .context("The vault key proxy refused this run. Restart Subfloor to use OpenCode")?;
+            .context("OpenCode cannot reach the vault. Restart Subfloor")?;
             *held = Some(Held {
                 lease,
                 kind: account.kind,

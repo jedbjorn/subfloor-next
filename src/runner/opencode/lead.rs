@@ -51,9 +51,9 @@ pub(super) const UNOFFERED: &str = "OpenCode called a Subfloor tool this chat do
 pub(super) const UNCONNECTED: &str = "OpenCode did not connect the Subfloor tools.";
 /// The generated config did not hold the requested tools, or a tool ran
 /// before the prompt.
-pub(super) const POSTURE: &str = "OpenCode did not confirm the requested tool permissions.";
-const REFUSED_LEASE: &str =
-    "The vault key proxy refused this run. Restart Subfloor to use OpenCode";
+pub(super) const POSTURE: &str =
+    "OpenCode did not accept its tool permissions, so nothing was sent.";
+const REFUSED_LEASE: &str = "OpenCode cannot reach the vault. Restart Subfloor";
 
 /// OpenCode opens a session without waiting for its servers, so on a busy
 /// computer the tool list is read some moments later. Give it those.

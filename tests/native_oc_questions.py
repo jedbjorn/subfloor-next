@@ -31,7 +31,7 @@ FOOTER = dict(header="Footer", question="What belongs at the bottom of the page?
 COLOR = dict(header="Color Preference", question="Which color do you prefer?", type="single_select",
              options=[dict(label=c, description=c, value=c) for c in ("red", "blue")])
 RECORDED = "Pick the chart color."
-UNSUPPORTED = "OpenCode asked a question in a form Subfloor cannot show. Follow up in chat to tell it how to proceed."
+UNSUPPORTED = "OpenCode asked something Subfloor cannot show. Tell it how to go on in chat."
 BLOCKED = {
     "Assess the archive.": [dict(FORMAT, question="What is your password?")],
     "Check the shared folder.": [dict(FORMAT, question="Grant access to all folders?")],

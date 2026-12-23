@@ -48,6 +48,7 @@ fn new(name: &str, kind: &str, project: Option<Uuid>) -> NewEntry {
         project,
         note: String::new(),
         expires: None,
+        remind: 0,
         models: vec![],
         alias: None,
         base_url: None,
@@ -295,6 +296,7 @@ async fn resolves_project_overrides_in_sql(c: Case) {
         global,
         1,
         "sk-test-global-new-0123456",
+        None,
         providers::find,
         false,
     )
@@ -309,6 +311,7 @@ async fn resolves_project_overrides_in_sql(c: Case) {
         project,
         1,
         "sk-test-project-new-012345",
+        None,
         providers::find,
         false,
     )
@@ -330,7 +333,7 @@ async fn scrubs_previous_values_inside_the_grace_window(c: Case) {
     )
     .await;
     assert_eq!(values(&v).await, ["sk-test-scrub-old"]);
-    v.rotate(id, 1, "sk-test-scrub-new", providers::find, false)
+    v.rotate(id, 1, "sk-test-scrub-new", None, providers::find, false)
         .await
         .ok()
         .unwrap();
@@ -361,7 +364,7 @@ async fn hooks_fire_after_each_mutation(c: Case) {
     let fired = || count.load(Ordering::SeqCst);
     let id = add(&v, new("Stash", "custom", None), "sk-test-hooks-1").await;
     assert_eq!(fired(), 1);
-    v.rotate(id, 1, "sk-test-hooks-2", providers::find, false)
+    v.rotate(id, 1, "sk-test-hooks-2", None, providers::find, false)
         .await
         .ok()
         .unwrap();
@@ -411,7 +414,7 @@ async fn edits_are_audited_and_checked(c: Case) {
         axum::http::StatusCode::CONFLICT
     );
     // A rotate also moves the revision, so an edit based on older data loses.
-    v.rotate(a, 1, "sk-test-edit-a2", providers::find, false)
+    v.rotate(a, 1, "sk-test-edit-a2", None, providers::find, false)
         .await
         .ok()
         .unwrap();
@@ -437,7 +440,7 @@ async fn base_url_and_scope_are_bound(c: Case) {
         "sk-test-url-first",
     )
     .await;
-    v.rotate(id, 1, "sk-test-url-second", providers::find, false)
+    v.rotate(id, 1, "sk-test-url-second", None, providers::find, false)
         .await
         .ok()
         .unwrap();
@@ -535,8 +538,8 @@ async fn concurrent_rotates_one_wins(c: Case) {
     let v = c.vault().await;
     let id = add(&v, new("Stash", "custom", None), "sk-test-race-0").await;
     let (a, b) = tokio::join!(
-        v.rotate(id, 1, "sk-test-race-a", providers::find, false),
-        v.rotate(id, 1, "sk-test-race-b", providers::find, true),
+        v.rotate(id, 1, "sk-test-race-a", None, providers::find, false),
+        v.rotate(id, 1, "sk-test-race-b", None, providers::find, true),
     );
     let won = [a.is_ok(), b.is_ok()];
     assert_eq!(won.iter().filter(|w| **w).count(), 1);

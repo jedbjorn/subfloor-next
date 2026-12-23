@@ -268,6 +268,15 @@ fn optional_expiry(raw: Option<String>) -> Api<Option<String>> {
         .map_err(bad)
 }
 
+fn reminder(days: Option<i32>) -> Api<Option<i32>> {
+    if days.is_some_and(|d| !(0..=3650).contains(&d)) {
+        return Err(bad(
+            "Choose a reminder between 1 and 3650 days, or 0 for none.",
+        ));
+    }
+    Ok(days)
+}
+
 // ---- handlers ----
 
 #[derive(Deserialize)]
@@ -316,6 +325,8 @@ struct CreateRequest {
     #[serde(default)]
     note: String,
     expires_at: Option<String>,
+    /// Remind this many days after each rotation. 0 or absent is off.
+    rotate_days: Option<i32>,
     #[serde(default)]
     models: Vec<String>,
     alias: Option<String>,
@@ -382,6 +393,7 @@ async fn create(
         name: name(&req.name).map_err(bad)?,
         note: note(&req.note).map_err(bad)?,
         expires: optional_expiry(req.expires_at)?,
+        remind: reminder(req.rotate_days)?.unwrap_or(0),
         provider: p,
         project: req.project_id,
         models,
@@ -404,6 +416,8 @@ struct EditRequest {
     name: Option<String>,
     note: Option<String>,
     expires_at: Option<String>,
+    /// 0 turns the reminder off.
+    rotate_days: Option<i32>,
     models: Option<Vec<String>>,
     base_url: Option<String>,
 }
@@ -452,6 +466,7 @@ async fn edit(
         name: req.name.as_deref().map(name).transpose().map_err(bad)?,
         note: req.note.as_deref().map(note).transpose().map_err(bad)?,
         expires,
+        remind: reminder(req.rotate_days)?,
         models,
         base_url,
     };
@@ -467,6 +482,8 @@ async fn edit(
 struct RotateRequest {
     value: String,
     version: i32,
+    /// Changes the reminder with the value; absent keeps it, 0 turns it off.
+    rotate_days: Option<i32>,
 }
 
 async fn rotate(
@@ -480,7 +497,8 @@ async fn rotate(
     let value = Zeroizing::new(std::mem::take(&mut req.value));
     let v = vault()?;
     scoped(&app, v, id, &login).await?;
-    v.rotate(id, req.version, &value, providers::find, !local)
+    let remind = reminder(req.rotate_days)?;
+    v.rotate(id, req.version, &value, remind, providers::find, !local)
         .await
         .map(Json)
         .map_err(failure)

@@ -19,7 +19,7 @@ Inputs come only from the environment, never from arguments or files:
 
 --opencode  absolute path of the executable (default: $SF_OPENCODE, `opencode` on PATH,
             then ~/.opencode/bin/opencode).
---strict    also FAIL when a rejected key only yields the generic "Check the manual API, key and
+--strict    also FAIL when a rejected key only yields the generic "Check the key and
             model" text, and when cached/total token fields are missing from the usage row.
 --fake      exercise this script's control flow against the repository's fake ACP child
             (tests/opencode_acp.py) with a dummy key. No provider and no network are used.
@@ -40,7 +40,7 @@ import urllib.parse
 import live_support as ls
 from live_support import Fail, Abort
 
-GENERIC = "Check the manual API, key and model"
+GENERIC = "Check the key and model"
 FAKE = {"provider": "demo", "base_url": "http://127.0.0.1:12345/v1", "key": "demo-fixture-private",
         "model": "demo/office-8107"}
 BAD_KEY = "sk-invalid-0000000000000000"

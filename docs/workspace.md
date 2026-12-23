@@ -165,7 +165,7 @@ Inside the drawer each project keeps its own badge, and **Global settings** show
 - **Claude Code sign-in**: amber in the last 7 days before it ends, red in the last day, after it ends or when the owner is signed out. Sign in again from **Connections**.
 - **Codex signed out**: amber for the server owner.
 - **GitHub signed out**: red for the server owner. A CLI that is not installed is not a notification.
-- **Vault tokens**: amber in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its **Settings → Tokens** section.
+- **Vault tokens**: amber when your reminder to rotate has come and in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its **Settings → Tokens** section.
 - **Research**: amber when the chosen web client cannot be used: its key is missing, rejected, or the vault is locked.
 - **Exposed secrets**: red for each secret seen in an agent's context until it is handled; the count in the header opens **Check in**. See [Exposure notices](#token-vault).
 
@@ -180,6 +180,14 @@ The server owner keeps provider keys and other secrets in one place: **Global se
 - **Test** asks the provider whether a stored key still works, with one small read-only request from the server: the model list for AI providers and TypeSafe, your user for GitHub, token verification for Cloudflare, account usage for Tavily, and one single-result search for Brave (Brave counts it). The row then shows **Key works**, **Rejected by provider** or **Could not reach provider** with the time of the check. Only that outcome is kept; nothing the provider says is shown or stored. Rotating a key clears the result. **Other** values have no test.
 - From a terminal: `./scripts/subfloor cli vault add "Deploy token" --kind custom` asks for the value with typing hidden, or reads it from a pipe such as `pass show deploy-token | ./scripts/subfloor cli vault add "Deploy token" --kind custom`. Then use `sf vault list`, `sf vault rotate NAME`, `sf vault test NAME`, `sf vault reveal NAME` and `sf vault rm NAME`. Values are read from standard input only, never from arguments, so they stay out of your shell history.
 - Over Tailscale the owner can add, rotate, test and edit tokens. Reveal, delete, base URL changes and key reset work only on the server's own loopback address.
+
+### How keys are handled
+
+- **Stored:** sealed in the database under a key file kept outside it. Names, notes and the last four characters are the only readable parts.
+- **Used:** by the server only, at the moment of the request, for the runs of the person who added the key. Agents are given a throwaway token or nothing, never the key, and never enter or rotate one for you. What this cannot stop is under [Members' keys](#members-keys) and **Redaction** below.
+- **Rotated:** by you, in one place. The next request uses the new value; the old one stays hidden from agents' text for seven more days. After an [exposure notice](#token-vault), rotate first and look into it afterwards.
+- **Reminded:** **Remind me to rotate it** counts 30, 90, 180 or 365 days from each rotation, then shows **Time to rotate** and an amber mark. It is off unless you choose it, and the key keeps working. `sf vault rotate NAME --remind 90` sets it too.
+- **Retired:** delete the key at the provider first, then here. A deleted entry leaves nothing to restore.
 
 ### Members' keys
 

@@ -71,7 +71,9 @@ impl<'a> Approvals<'a> {
         let (Some(allow), Some(reject)) =
             (option(params, "allow_once"), option(params, "reject_once"))
         else {
-            bail!("OpenCode asked for a decision in a form Subfloor cannot answer.");
+            bail!(
+                "OpenCode asked for something Subfloor cannot show. Tell it how to go on in chat."
+            );
         };
         let call = &params["toolCall"];
         let what = wanted(call);

@@ -377,13 +377,13 @@ def exercise(h, repo):
         return h.request("projects/"+project["id"]+"/runs", {"kind":kind, "prompt":prompt, "selection":selection, **more})
     (repo/"vendor/.git").mkdir(parents=True)
     denied = h.wait_for(turn("ask", FIRST), "failed")
-    assert "nested Git" in denied["progress"] and not CALLS
+    assert "another Git repository" in denied["progress"] and not CALLS
     shutil.rmtree(repo/"vendor")
     hostile(repo)
     link = repo/"link"
     link.symlink_to("/home/agent/.config/opencode/opencode.json")
     denied = h.wait_for(turn("ask", FIRST), "failed")
-    assert "relative links" in denied["progress"] and not CALLS
+    assert "a link or special file" in denied["progress"] and not CALLS
     link.unlink()
     initial = turn("ask", FIRST)
     h.await_input(initial, lambda row: row["input_open"] and STARTED.is_set())

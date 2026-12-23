@@ -133,7 +133,7 @@ try {
     const nav = await drawer(page)
     await flag(globalEntry(page), 'amber')
     const freshRow = nav.getByRole('button').filter({ has: page.getByText('fresh', { exact: true }) })
-    await freshRow.getByRole('img', { name: 'Token expires soon', exact: true }).waitFor()
+    await freshRow.getByRole('img', { name: 'Rotate a token soon', exact: true }).waitFor()
     await shot(page, 'vault-open')
     const segment = await globalSettings(page)
     await flag(segment('Connections'), 'none')

@@ -66,7 +66,7 @@ fn inspect(root: PathBuf) -> Result<()> {
             if name == ".git" && dir == root {
                 ensure!(
                     meta.is_file() || meta.is_dir(),
-                    "Unsupported OpenCode checkout metadata"
+                    "OpenCode cannot work here: the project's .git is not a file or folder"
                 );
                 continue;
             }
@@ -75,7 +75,7 @@ fn inspect(root: PathBuf) -> Result<()> {
             // hold a sign-in, its hooks run on the host.
             ensure!(
                 !name.eq_ignore_ascii_case(".git"),
-                "OpenCode requires a checkout without nested Git repositories"
+                "OpenCode cannot work here: the project contains another Git repository"
             );
             if meta.is_dir() {
                 pending.push(entry.path());
@@ -86,7 +86,7 @@ fn inspect(root: PathBuf) -> Result<()> {
                     (meta.is_file() && meta.nlink() == 1)
                         || (meta.is_symlink()
                             && local_file(&root, &dir, &fs::read_link(entry.path())?)),
-                    "OpenCode supports only regular files and direct relative links to files in the checkout"
+                    "OpenCode cannot work here: the project has a link or special file it must not follow"
                 );
             }
         }
