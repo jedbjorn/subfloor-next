@@ -8,6 +8,8 @@ A data boundary (tenants, members, sharing) sets who can see and use something f
 
 Scale freshness to the consequence and to how it feels to use. A chat message within a second or two feels fast; a stage change in a yearly cycle can wait. Cache locally and update as often as the context needs. Nobody can predict load, so design smart and let the hardware follow: lean queries, no work repeated for every open screen, and an index from day one on any table that will grow fast, like a click log.
 
+What you start ends with your turn. What you hand to Docker, systemd or tmux does not: stop what is no longer needed, and only what you started.
+
 Check the real thing. A flag, a card or another agent's summary is a claim until you have looked.
 
 Do only what was asked. Mention a worthwhile extra in a line.

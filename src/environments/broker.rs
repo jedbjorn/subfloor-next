@@ -262,7 +262,7 @@ fn specs(boxes: bool) -> Vec<Spec> {
     let mut specs = vec![
         Spec {
             name: RUN,
-            description: "Run a command on another machine of this project. The host connects for you; SSH does not work from here. Leave machine out to see their names. It runs in the account's home folder, with sh or on Windows PowerShell, and gets no input. Returns the exit code and the end of the output; a longer command keeps running until this turn ends.",
+            description: "Run a command on another machine of this project. The host connects for you; SSH does not work from here. Leave machine out to see their names. It runs in the account's home folder, with sh or on Windows PowerShell, and gets no input. Returns the exit code and the end of the output; a longer command keeps running until this turn ends. What a command starts ends with it: to keep a server up, leave its command running.",
             schema: json!({"type":"object","properties":{
                 "machine":{"type":"string","description":"The machine's name."},
                 "command":{"type":"string","description":"A command line or a whole script."},

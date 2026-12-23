@@ -130,6 +130,7 @@ DEV Builds and sprints can run commands on the project's other machines. The age
 - This server, production devices and other projects' machines are always refused. So are a paused machine and one that is being set up.
 - Ask, review and planning turns have no such tool.
 - A command ends with its turn. **Stop**, detaching the machine or removing the person's access ends it too, as far as the connection reaches. If the connection drops, the result is reported as unknown and nothing is repeated.
+- What a command started ends with it, background processes included. Exceptions: a process that `sudo` runs as root can stay, and so can a daemon in a session of its own on macOS, or on Linux if it also cleared its environment. What it hands to a service manager, such as `systemctl start` or `docker run -d`, keeps running until someone stops it.
 - Commands run as the dev account, so they can change anything that account can. Give each machine a dedicated account.
 
 Every command is kept with who ran it, the project, the machine and the exit code; its output is not. Ask DevOps for an audit of machines to see the latest.
