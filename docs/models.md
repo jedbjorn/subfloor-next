@@ -63,7 +63,7 @@ A project's own key of the same kind (**Settings → Tokens**) replaces the glob
 
 **Earlier setups.** Before the vault, OpenCode read a plaintext key from `profiles/local/opencode/account.json` in the state directory. When that file is still there, **Connections** and **Vault** show **Plaintext OpenCode key found** with an **Import** button (on the server itself), and `./scripts/subfloor cli vault import` does the same. The import keeps your model IDs and provider id, so saved lead choices keep working, refuses to replace a key already in the vault, and deletes the file afterwards. The key was stored in plain text: rotate it at the provider, then **Rotate** it in the vault.
 
-**Collaborators.** Vault keys serve the server owner's runs only. For other members OpenCode is unavailable, with the message "OpenCode uses the server owner's vault keys and is not yet available to collaborators." Their Codex and Claude Code accounts are unaffected, and any file they kept in their own profile is left alone.
+**Members.** Everyone in a project uses OpenCode with their own keys, added in the same **Vault** and **Tokens** screens over their normal Tailscale access. A run uses the keys of the person whose chat it is. It never falls back to the server owner's or anyone else's: without a key, the message says to add one in **Settings → Vault**. The model lists show the models on your own keys, so a preset or choice whose key you no longer have is shown as unavailable until you add one or pick another lead. An OpenAI-compatible endpoint a member adds must be a public HTTPS address. See [members' keys](workspace.md#members-keys).
 
 | Use | Scope |
 | --- | --- |

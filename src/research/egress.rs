@@ -13,7 +13,6 @@
 //! It records host, port and bytes per lease for the audit. It never logs or
 //! keeps paths, headers or bodies, and every error is a fixed response.
 use super::net::{self, Host, Policy, Refused};
-use crate::auth::LOCAL;
 use base64::Engine;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Serialize;
@@ -495,12 +494,9 @@ impl Egress {
         Self::new(net::policy(), Limits::default())
     }
 
-    /// Mint an egress token for an owner research run. None for any other
-    /// login. `ttl` is capped at 48 hours.
-    pub(crate) fn lease(&self, login: &str, ttl: Duration) -> Option<Lease> {
-        if login != LOCAL {
-            return None;
-        }
+    /// Mint an egress token for one run. It opens the public web and holds
+    /// no key. `ttl` is capped at 48 hours.
+    pub(crate) fn lease(&self, ttl: Duration) -> Option<Lease> {
         let (token, hash) = mint()?;
         let usage = Arc::new(Usage {
             bytes: AtomicU64::new(0),
@@ -726,10 +722,10 @@ pub(crate) fn socket() -> Option<&'static Path> {
     EGRESS.get().map(|(_, path)| path.as_path())
 }
 
-/// Mint an egress lease for a research run of `login` (owner only). Keep
-/// it for the run; dropping it revokes the token and closes its tunnels.
-pub(crate) fn lease(login: &str, ttl: Duration) -> Option<Lease> {
-    EGRESS.get()?.0.lease(login, ttl)
+/// Mint an egress lease for one run. Keep it for the run; dropping it
+/// revokes the token and closes its tunnels.
+pub(crate) fn lease(ttl: Duration) -> Option<Lease> {
+    EGRESS.get()?.0.lease(ttl)
 }
 
 /// Remove the socket file at shutdown.

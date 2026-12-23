@@ -26,7 +26,6 @@
 //! search-provider form stops the run as a posture failure.
 use super::{acp, forward, offline, sandbox::settings};
 use crate::{
-    auth::LOCAL,
     models::Telemetry,
     research::{
         child::{Budget, Child, Posture, Verdict},
@@ -489,7 +488,10 @@ pub(super) async fn invoke(
     let research = if native {
         None
     } else {
-        Some(proxy::research_lease(LOCAL, Arc::downgrade(child), job.timeout).ok_or(Posture)?)
+        Some(
+            proxy::research_lease(&launch.login, Arc::downgrade(child), job.timeout)
+                .ok_or(Posture)?,
+        )
     };
     let mut cmd = if native {
         ensure!(sandbox::available().await, Posture);

@@ -1,4 +1,6 @@
-//! Owner-only token vault: sealed values, one rotate spot, stash and reveal.
+//! Token vault: sealed values, one rotate spot, stash and reveal. An entry
+//! belongs to one person: the server owner, or a member with a key for their
+//! own runs. Nobody lists, uses or changes another person's entry.
 //! Values are sealed with a key file outside the database. No response, log
 //! line, error or Debug output carries a value except the explicit reveal route.
 pub(crate) mod accounts;
@@ -16,6 +18,7 @@ mod store;
 
 pub(crate) use routes::routes;
 
+use crate::auth::LOCAL;
 use sqlx::PgPool;
 use std::{
     path::PathBuf,
@@ -123,7 +126,7 @@ impl From<sqlx::Error> for Error {
 
 /// A resolved value for an in-app consumer. Models come from the global entry
 /// even when a project entry overrides the key.
-#[allow(dead_code)] // Read by the key proxy and consumer slices.
+#[allow(dead_code)] // Whole metadata for whoever resolves a key.
 pub(crate) struct Resolved {
     pub id: Uuid,
     /// Value version, so a check result is never recorded on a newer value.
@@ -133,6 +136,8 @@ pub(crate) struct Resolved {
     pub base_url: Option<String>,
     pub models: Vec<String>,
     pub value: Secret,
+    /// A member's entry: its base URL may only name a public address.
+    pub member: bool,
 }
 
 /// A stored value and the entry it belongs to, for redaction and exposure
@@ -148,6 +153,8 @@ pub(super) struct Target {
     pub version: i32,
     pub base_url: Option<String>,
     pub value: Secret,
+    /// A member's entry: its base URL may only name a public address.
+    pub member: bool,
 }
 
 /// Startup state: no key record is empty unless sealed values exist (a
@@ -316,18 +323,19 @@ impl Vault {
         }
     }
 
-    /// The current value of `kind` for a project: the project entry if it has
+    /// `login`'s current value of `kind` for a project: the project entry if it has
     /// a value, else the global entry. A project entry emptied by a key reset
     /// falls back to the global entry, which still works. `alias` selects an
-    /// openai-compatible entry.
-    #[allow(dead_code)] // Called by the key proxy and consumer slices.
+    /// openai-compatible entry. Never another person's entry: without one of
+    /// their own there is no value.
     pub(crate) async fn resolve(
         &self,
+        login: &str,
         kind: &str,
         alias: Option<&str>,
         project: Option<Uuid>,
     ) -> Result<Option<Resolved>, Error> {
-        let rows = self.candidates(kind, alias, project).await?;
+        let rows = self.candidates(login, kind, alias, project).await?;
         let Some((entry, models)) = store::pick(rows) else {
             return Ok(None);
         };
@@ -347,17 +355,18 @@ impl Vault {
             base_url: entry.base_url,
             models,
             value: Secret(value),
+            member: entry.owner_login != LOCAL,
         }))
     }
 
-    /// Every current value plus previous values still inside their grace
+    /// Everyone's current values plus previous values still inside their grace
     /// window, for exact-match redaction, each with its entry. Unopenable
     /// rows are skipped.
     pub(crate) async fn scrub_values(&self) -> Result<Vec<Tagged>, Error> {
         let rows = sqlx::query_as::<_, store::Sealed>(
             "SELECT id, kind, version, project_id, alias, base_url, sealed,
-                    CASE WHEN previous_until > now() THEN previous END AS previous
-             FROM vault_entries",
+                    CASE WHEN previous_until > now() THEN previous END AS previous, owner_login
+             FROM vault_entries ORDER BY owner_login<>'local', created_at",
         )
         .fetch_all(&self.db)
         .await?;
@@ -397,7 +406,7 @@ impl Vault {
     /// such entry.
     pub(super) async fn open_entry(&self, id: Uuid) -> Result<Option<Target>, Error> {
         let row = sqlx::query_as::<_, store::Sealed>(
-            "SELECT id, kind, version, project_id, alias, base_url, sealed, NULL::bytea AS previous
+            "SELECT id, kind, version, project_id, alias, base_url, sealed, NULL::bytea AS previous, owner_login
              FROM vault_entries WHERE id=$1",
         )
         .bind(id)
@@ -418,6 +427,7 @@ impl Vault {
             version: row.version,
             base_url: row.base_url,
             value: Secret(value),
+            member: row.owner_login != LOCAL,
         }))
     }
 
@@ -475,17 +485,21 @@ pub(crate) struct Notice {
     pub unreadable: bool,
 }
 
-/// Whether the vault is locked, plus every entry that has an expiry, a failed
+/// Whether the vault is locked, plus every entry of `login` that has an expiry, a failed
 /// check or a lost value. `None` when there is no vault or the read fails.
-pub(crate) async fn notices() -> Option<(bool, Vec<Notice>)> {
+pub(crate) async fn notices(login: &str) -> Option<(bool, Vec<Notice>)> {
     let vault = get()?;
     let locked = vault.state().await == State::Locked;
     let rows = sqlx::query_as::<_, (Option<Uuid>, Option<i64>, bool, bool)>(
         "SELECT project_id, extract(epoch FROM expires_at)::bigint,
                 coalesce(check_status = 'rejected', false), sealed IS NULL
-         FROM vault_entries
-         WHERE expires_at IS NOT NULL OR check_status = 'rejected' OR sealed IS NULL",
+         FROM vault_entries v
+         WHERE (expires_at IS NOT NULL OR check_status = 'rejected' OR sealed IS NULL)
+           AND owner_login=$1
+           AND ($1='local' OR project_id IS NULL
+                OR EXISTS(SELECT FROM members m WHERE m.login=$1 AND m.project_id=v.project_id))",
     )
+    .bind(login)
     .fetch_all(&vault.db)
     .await
     .ok()?;

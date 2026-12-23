@@ -125,6 +125,7 @@ impl Failure {
             Failure::Interrupted => "The server restarted before this research finished.",
             Failure::NoLead => lead::NO_LEAD,
             Failure::LeadUnavailable => "Your chosen research lead is not available now.",
+            // Recorded before members had keys of their own.
             Failure::Member => "Members can research only while the web setting is Native.",
             Failure::KeyMissing => settings::KEY_MISSING,
             Failure::KeyRejected => settings::KEY_REJECTED,

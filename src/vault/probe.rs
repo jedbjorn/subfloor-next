@@ -10,6 +10,7 @@ use super::{
     proxy,
     store::{Failure, Refused},
 };
+use crate::research::net;
 use axum::http::header;
 use serde_json::Value;
 use std::{collections::HashMap, sync::OnceLock, time::Duration};
@@ -17,19 +18,10 @@ use uuid::Uuid;
 
 const TIMEOUT: Duration = Duration::from_secs(8);
 
-fn client() -> Option<&'static reqwest::Client> {
-    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never())
-                .referer(false)
-                .timeout(TIMEOUT)
-                .build()
-                .ok()
-        })
+fn client(public: bool) -> Option<&'static reqwest::Client> {
+    static CLIENTS: [OnceLock<Option<reqwest::Client>>; 2] = [OnceLock::new(), OnceLock::new()];
+    CLIENTS[usize::from(public)]
+        .get_or_init(|| proxy::builder(public).timeout(TIMEOUT).build().ok())
         .as_ref()
 }
 
@@ -44,7 +36,9 @@ fn url(p: &Provider, probe: &str, t: &Target, daemon_port: u16) -> Option<String
     match &p.ai {
         Some(ai) => {
             let base = if p.kind == "openai-compatible" {
-                t.base_url.clone()?
+                t.base_url
+                    .clone()
+                    .filter(|b| !t.member || net::policy().provider(b))?
             } else {
                 providers::rebase(ai.upstream, origin)
             };
@@ -88,9 +82,12 @@ fn probe_auth(p: &Provider) -> Auth {
     }
 }
 
-async fn check(url: &str, p: &Provider, key: &str) -> &'static str {
+async fn check(url: &str, p: &Provider, t: &Target) -> &'static str {
     let auth = probe_auth(p);
-    let (Some(client), Some((name, value))) = (client(), proxy::credential(auth, key)) else {
+    let (Some(client), Some((name, value))) = (
+        client(t.member && p.kind == "openai-compatible"),
+        proxy::credential(auth, t.value.expose()),
+    ) else {
         return "unreachable";
     };
     let mut req = client
@@ -112,8 +109,8 @@ pub(super) async fn test(
     id: Uuid,
     remote: bool,
 ) -> Result<(&'static str, Value), Failure> {
-    let (kind, _, _) = v.scope(id).await?.ok_or(Refused::Missing)?;
-    let p = providers::find(&kind).ok_or(Refused::Missing)?;
+    let scope = v.scope(id).await?.ok_or(Refused::Missing)?;
+    let p = providers::find(&scope.kind).ok_or(Refused::Missing)?;
     let (version, base_url, status) = match p.probe {
         None => {
             let (version, base_url): (i32, Option<String>) =
@@ -127,7 +124,7 @@ pub(super) async fn test(
         Some(probe) => {
             let target = v.open_entry(id).await?.ok_or(Refused::Missing)?;
             let status = match url(p, probe, &target, proxy::daemon_port()) {
-                Some(url) => check(&url, p, target.value.expose()).await,
+                Some(url) => check(&url, p, &target).await,
                 None => "unreachable",
             };
             (target.version, target.base_url.clone(), status)
@@ -189,6 +186,7 @@ mod tests {
             version: 1,
             base_url: base.map(str::to_owned),
             value: super::super::Secret(zeroize::Zeroizing::new(String::new())),
+            member: false,
         };
         let find = |k: &str| providers::find(k).unwrap();
         let probe = |k: &str, base| url(find(k), find(k).probe.unwrap(), &t(base), 39170);

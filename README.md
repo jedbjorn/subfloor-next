@@ -23,7 +23,7 @@ Flags, updates and removal are in [INSTALL.md](INSTALL.md). Agents installing Su
 - **It learns, with Jev.** Optional: [Jev](docs/workspace.md#decisions-and-documents), a small decision model from TypeSafe, learns when it can stop asking you, with Undo. It runs on your own TypeSafe key and sees the chat around each decision.
 - **Roles.** Each chat has one job and a code: `PLN` plans, `DEV` builds, `REV` reviews. `ADM` sets up the project, `OPS` the servers.
 - **Sprints with verification.** A planner cuts the work into units. Developers build in their own worktrees; your checkout is left alone. Your checks run, an independent reviewer judges the evidence, and you decide what merges.
-- **Your harnesses.** Claude Code, Codex and OpenCode, on your own accounts. OpenCode is for the server owner only for now.
+- **Your harnesses.** Claude Code, Codex and OpenCode, on your own accounts. Everyone uses OpenCode with their own provider keys.
 - **A vault for keys.** API keys are sealed on the server, global or per project, with one place to rotate them. OpenCode gets a per-run stand-in token, never the key.
 - **Access through your tailnet.** No public login. Tailscale tags decide which devices are owners, servers and work machines, and every machine Subfloor links is on your tailnet.
 - **Test machines.** Dev machines and disposable test boxes, taken for a run and checked for a clean release afterwards.

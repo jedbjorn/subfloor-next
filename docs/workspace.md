@@ -169,11 +169,11 @@ Inside the drawer each project keeps its own badge, and **Global settings** show
 - **Research**: amber when the chosen web client cannot be used: its key is missing, rejected, or the vault is locked.
 - **Exposed secrets**: red for each secret seen in an agent's context until it is handled; the count in the header opens **Check in**. See [Exposure notices](#token-vault).
 
-Members see only their own Claude Code sign-in ending, never the owner's accounts or vault. Sign-in status is checked again at most every five minutes, or whenever you open **Connections**.
+Members see only their own Claude Code sign-in ending and their own vault keys, never the owner's. Sign-in status is checked again at most every five minutes, or whenever you open **Connections**.
 
 ## Token vault
 
-The server owner keeps provider keys and other secrets in one place: **Global settings → Vault** for keys every project shares, and **Settings → Tokens** in a project for that project only. A project entry replaces the global entry of the same kind. Members never see either section.
+The server owner keeps provider keys and other secrets in one place: **Global settings → Vault** for keys every project shares, and **Settings → Tokens** in a project for that project only. A project entry replaces the global entry of the same kind. Members have the same two sections for [their own keys](#members-keys).
 
 - **Add token** stores a value. AI provider keys (OpenAI, Anthropic, DeepSeek, Ollama Cloud, OpenAI-compatible), [research](#research-web) search keys (Brave Search, Tavily; global only), the TypeSafe key for [decisions](#decisions-and-documents) (global only) and a project's GitHub token are *integrated*: write-only, shown only by their last four characters. Cloudflare and **Other** values are *stash*: you can **Reveal** or **Copy** them on the server itself. A revealed value hides again after 30 seconds.
 - **Rotate** is the one place to change a value. Paste the new one; for an integrated key the app reminds you to delete the old key at the provider. An expiry date shows a warning in the last 14 days.
@@ -181,7 +181,19 @@ The server owner keeps provider keys and other secrets in one place: **Global se
 - From a terminal: `./scripts/subfloor cli vault add "Deploy token" --kind custom` asks for the value with typing hidden, or reads it from a pipe such as `pass show deploy-token | ./scripts/subfloor cli vault add "Deploy token" --kind custom`. Then use `sf vault list`, `sf vault rotate NAME`, `sf vault test NAME`, `sf vault reveal NAME` and `sf vault rm NAME`. Values are read from standard input only, never from arguments, so they stay out of your shell history.
 - Over Tailscale the owner can add, rotate, test and edit tokens. Reveal, delete, base URL changes and key reset work only on the server's own loopback address.
 
-Values are sealed with a key file, `vault.key` in the state directory (or `SF_VAULT_KEY_FILE`). **Back up `vault.key` separately from the database.** A database dump alone cannot open any value, but a backup holding both the key and the database can. Each value is also bound to its project, provider id and base URL, so a database edit cannot move a key to another project or endpoint. When the vault is locked, the Vault page and `sf vault list` say why:
+### Members' keys
+
+Every project member can keep their own AI provider keys (for [OpenCode](models.md#configure-opencode)) and search keys (for [research](#research-web)) in the same screens, over their normal Tailscale access: add, **Test**, **Rotate** and **Delete**. GitHub tokens, the TypeSafe key and stash values stay the server owner's.
+
+- An entry belongs to the person who added it. Nobody else lists, uses, tests, rotates or deletes it, including project admins and the server owner, and no one can show its value again.
+- A run uses the entries of the person whose chat it is: their project key, else their global key. Without one it stops with a message that says what to add. It never uses someone else's.
+- An OpenAI-compatible base URL must be a public HTTPS address. To change it, delete the entry and add it again with its key.
+- Removing a member from a project ends their run tokens there at once, and their runs and research with them. Their entries stay sealed and unusable, like their chats and CLI sign-ins, and work again if they rejoin. Delete your keys before you leave if you want them gone.
+- Redaction and the GitHub secret check cover everyone's values in every run and push. Only the key's owner is told its name.
+
+The keys rest on the server under its key file. As with everything there, whoever runs the server's account can reach them, so use a server you trust.
+
+Values are sealed with a key file, `vault.key` in the state directory (or `SF_VAULT_KEY_FILE`). **Back up `vault.key` separately from the database.** A database dump alone cannot open any value, but a backup holding both the key and the database can. Each value is also bound to its owner, project, provider id and base URL, so a database edit cannot move a key to another person, project or endpoint. When the vault is locked, the Vault page and `sf vault list` say why:
 
 - **vault.key is missing:** restore the file and restart, or choose **Reset vault key** and paste each value again with Rotate.
 - **vault.key is not private:** the file is fine but its permissions, owner or links are not. Run `chmod 600` on it and restart. Reset is not offered for this case.
@@ -191,13 +203,13 @@ A reset never deletes the old key file: it is kept beside the new one as `vault.
 
 The vault protects values in database dumps and keeps them out of the API, logs and the CLI except when revealed. It does not protect against another program running as the same user on the server, which can read the key file. Copy on a stash value clears the clipboard after 30 seconds if it still holds that value, where the browser allows it.
 
-A project's **GitHub** token is used for that project's GitHub reads (pull request checks and maintenance lookups): the server sets it as `GH_TOKEN` for the one short `gh` command it runs, and never passes it to an agent, a sandbox or any other project. Without a GitHub token, or while the vault is locked, those reads use the server owner's `gh` login as before. The AI provider keys serve [OpenCode](models.md#configure-opencode) through the key proxy below, for the server owner's runs only.
+A project's **GitHub** token is used for that project's GitHub reads (pull request checks and maintenance lookups): the server sets it as `GH_TOKEN` for the one short `gh` command it runs, and never passes it to an agent, a sandbox or any other project. Without a GitHub token, or while the vault is locked, those reads use the server owner's `gh` login as before. The AI provider keys serve [OpenCode](models.md#configure-opencode) through the key proxy below, each for its owner's runs only.
 
 **Redaction.** Every current vault value, and a rotated value for seven days after its replacement, is replaced with `[redacted secret]` wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with "A vault value appears in the candidate. Rotate it.", because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records written through `sf`. A project record an agent writes with its records tool is refused if it contains a vault value, and what it reads back is redacted. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.
 
 **Exposure notices.** When a secret reaches an agent, the app tells you so you can rotate it; you do not depend on the agent mentioning it. Nothing is stopped, paused or changed: the turn finishes exactly as it would have, and redaction removes what it always removed. Two kinds of notice appear in **Check in** under **Exposed secrets**, on the red count in the header and as a small mark on the turn where it happened:
 
-- **Key exposed to an agent. Rotate NAME.** A vault value appeared in a place redaction covers, or in a message you sent. **Rotate** opens that entry's Rotate. The notice closes by itself once the entry is rotated, or with **Mark handled**. Only the server owner sees these, since only the owner can rotate.
+- **Key exposed to an agent. Rotate NAME.** A vault value appeared in a place redaction covers, or in a message you sent. **Rotate** opens that entry's Rotate. The notice closes by itself once the entry is rotated, or with **Mark handled**. Only the entry's owner sees these, since only they can rotate it.
 - **Possible GitHub token seen in chat X (command output, …).** Text shaped like a known token (AWS, GitHub, `sk-` keys, Slack, Google, JSON web tokens, private keys, `password=` values) that is not in the vault. Information only: **Mark handled** closes it. A project admin sees the project's notices; a member sees those from their own chats. Notices from DevOps chats and from server text that belongs to no project go to the owner and also show in DevOps.
 
 The same secret seen again in a project adds to one notice with a count, first and last seen, and the last ten places; seen again after **Mark handled**, it opens again. The app never stores the value: only a 12-character fingerprint made with a salt kept in `exposure.salt` in the state directory, the kind or vault entry, and where it appeared (a path or the first words of a command, with secrets removed). Matching runs on the server, with no model and nothing sent anywhere. The same limits as redaction apply, and when the server is very busy some text may go unscanned; the turn is then marked **Partly unscanned**.
@@ -208,7 +220,7 @@ OpenCode never holds a real AI provider key. Each run gets a throwaway run token
 
 - It listens only on a private socket in the state directory (`vault-proxy.sock`, owner-only), not on a network port.
 - OpenCode's sandbox has no network of its own. A small forwarder inside the sandbox (Subfloor's own program) listens on the sandbox's private loopback address and passes bytes unchanged to that socket, which is the sandbox's only way out. OpenCode therefore cannot reach the Subfloor API, other programs on the server, your network or the internet.
-- A run token works for one owner run, one provider and that project's key (the project entry, else the global one). It stops working when the run ends or its time runs out, and any answer still streaming is cut off.
+- A run token works for one run, one provider and the keys of the person whose run it is (their project entry, else their global one). It stops working when the run ends or its time runs out, and any answer still streaming is cut off.
 - The key is looked up for every request, so a rotated key applies to the next request without restarting anything.
 - Only the one request path OpenCode uses for each provider is forwarded, to the provider's fixed address (or the base URL of an OpenAI-compatible entry). Redirects are not followed, and only the headers the provider needs are passed on, in both directions.
 - When the provider rejects the key, the request gets the fixed message "Subfloor vault: the provider rejected the stored key. Rotate it in Settings → Vault." and the entry shows **Rejected by provider**. Rate limits and other provider errors pass through so OpenCode can retry.
@@ -222,7 +234,7 @@ OpenCode never holds a real AI provider key. Each run gets a throwaway run token
 - **Native**, the default, lets each harness use its own web tools.
 - **Ollama**, **Brave** or **Tavily**: research uses only that client, with its key from **Global settings → Vault**. Ollama uses the same Ollama Cloud key as OpenCode. Brave Search and Tavily keys are global only. **Add key** beside a client opens the vault form for it.
 - A client can be picked once its key is stored. If the key is later deleted or rejected, the choice stays: research pauses, the section shows **Not ready** and **Research** gets an amber triangle. Add or rotate the key, or pick **Native**.
-- Only the server owner changes the setting, here or with `sf research web brave` (`sf research web` prints the current choice). Members see it read-only.
+- Only the server owner changes the setting, here or with `sf research web brave` (`sf research web` prints the current choice). Members see it read-only. A client uses the key of the person whose research it is, so a member adds their own.
 
 ### Research runs
 
@@ -235,7 +247,7 @@ OpenCode never holds a real AI provider key. Each run gets a throwaway run token
 - With a client, a Claude Code run gets only the server's own search and page tools and no network sandbox.
 - With **Native**, an OpenCode run gets only its own page and search tools in that same sandbox, and the server checks each request before it runs. OpenCode's search sends your queries to Exa's hosted search service, not to the model provider; picking a search client stops that.
 - With a client, an OpenCode run stays offline like any OpenCode run and gets only the server's own search and page tools for that run.
-- Members research with their own Codex while the web setting is **Native**.
+- Members research with their own accounts: their Codex, their Claude Code, or DeepSeek Flash and a search client with their own keys.
 
 Choose **Research** in the navigation drawer to start research without a lead and to open, cancel or delete your runs. Pick the lead in **Global settings → Research**: **Automatic**, or one default with its model and effort.
 

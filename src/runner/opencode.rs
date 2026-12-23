@@ -13,8 +13,8 @@ use super::{Job, Progress, Reply, process};
 use crate::models::Telemetry;
 use anyhow::{Context, Result, ensure};
 pub(crate) use profile::{
-    Executable, Launch, MEMBER, MISSING, UNTRUSTED, check, endpoint, forwarder, locate, models,
-    pin, settle, valid_model,
+    Executable, Launch, MISSING, UNTRUSTED, check, endpoint, forwarder, locate, models, pin,
+    settle, valid_model,
 };
 pub(crate) use sandbox::offline;
 use serde_json::{Value, json};
@@ -86,7 +86,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     };
     // The lead tools for this run only; the lease dies with `daemon`.
     let mut daemon = lead::Daemon::new(job);
-    daemon.open(super::ceiling(job.timeout))?;
+    daemon.open(&launch.login, super::ceiling(job.timeout))?;
     // `_egress` (Full access only) keeps the run's web lease until it ends.
     let (mut command, _egress) =
         launch.command(cwd, scratch.path(), &data, job, &account, &daemon)?;

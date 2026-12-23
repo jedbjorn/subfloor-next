@@ -2,6 +2,7 @@
 //! so a key reset cannot interleave with a create, rotate or base URL change.
 //! Lock order everywhere: the key guard first, then row locks.
 use super::{Error, Keyring, Lock, Secret, Vault, crypto, crypto::Binding, providers::Provider};
+use crate::auth::LOCAL;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -18,6 +19,12 @@ pub(super) struct Candidate {
     pub models: Vec<String>,
     pub version: i32,
     pub sealed: Option<Vec<u8>>,
+    pub owner_login: String,
+}
+
+/// Who a value is bound to besides the server owner.
+fn member(owner: &str) -> Option<&str> {
+    (owner != LOCAL).then_some(owner)
 }
 
 impl Candidate {
@@ -29,6 +36,7 @@ impl Candidate {
             project: self.project_id,
             alias: self.alias.as_deref(),
             base_url: self.base_url.as_deref(),
+            member: member(&self.owner_login),
         }
     }
 }
@@ -44,6 +52,7 @@ pub(super) struct Sealed {
     pub base_url: Option<String>,
     pub sealed: Option<Vec<u8>>,
     pub previous: Option<Vec<u8>>,
+    pub owner_login: String,
 }
 
 impl Sealed {
@@ -55,6 +64,7 @@ impl Sealed {
             project: self.project_id,
             alias: self.alias.as_deref(),
             base_url: self.base_url.as_deref(),
+            member: member(&self.owner_login),
         }
     }
 }
@@ -80,6 +90,8 @@ pub(super) fn pick(rows: Vec<Candidate>) -> Option<(Candidate, Vec<String>)> {
 }
 
 pub(super) struct NewEntry {
+    /// The login the entry belongs to.
+    pub owner: String,
     pub name: String,
     pub provider: &'static Provider,
     pub project: Option<Uuid>,
@@ -166,27 +178,49 @@ pub(super) struct ResetDone {
     pub kept: Option<String>,
 }
 
+/// Whose entry it is, for the checks before anything is done with it.
+#[derive(sqlx::FromRow)]
+pub(super) struct Scope {
+    pub kind: String,
+    pub project_id: Option<Uuid>,
+    pub alias: Option<String>,
+    pub owner_login: String,
+}
+
 impl Vault {
+    /// `login`'s own entries for one kind. A member's count only while they
+    /// are in the project, or in any project for a run outside one: removal
+    /// ends their use with the next request.
     pub(super) async fn candidates(
         &self,
+        login: &str,
         kind: &str,
         alias: Option<&str>,
         project: Option<Uuid>,
     ) -> sqlx::Result<Vec<Candidate>> {
         sqlx::query_as(
-            "SELECT id, project_id, alias, base_url, models, version, sealed FROM vault_entries
+            "SELECT id, project_id, alias, base_url, models, version, sealed, owner_login
+             FROM vault_entries
              WHERE kind=$1 AND coalesce(alias,'')=coalesce($2,'')
-               AND (project_id IS NULL OR project_id=$3)",
+               AND (project_id IS NULL OR project_id=$3) AND owner_login=$4
+               AND ($4=$5 OR EXISTS(SELECT FROM members m
+                    WHERE m.login=$4 AND ($3::uuid IS NULL OR m.project_id=$3)))",
         )
         .bind(kind)
         .bind(alias)
         .bind(project)
+        .bind(login)
+        .bind(LOCAL)
         .fetch_all(&self.db)
         .await
     }
 
-    /// Metadata of one scope. Never selects a value column.
-    pub(super) async fn list(&self, project: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
+    /// Metadata of `login`'s entries in one scope. Never selects a value column.
+    pub(super) async fn list(
+        &self,
+        login: &str,
+        project: Option<Uuid>,
+    ) -> sqlx::Result<Vec<Value>> {
         let rows: Value = sqlx::query_scalar(
             "SELECT coalesce(jsonb_agg(jsonb_build_object(
                 'id',id,'name',name,'kind',kind,'project_id',project_id,'alias',alias,
@@ -197,9 +231,10 @@ impl Vault {
                 'revision',revision,'locked',sealed IS NULL,
                 'previous_hint',CASE WHEN previous_until>now() THEN previous_hint END
              ) ORDER BY lower(name)),'[]'::jsonb)
-             FROM vault_entries WHERE project_id IS NOT DISTINCT FROM $1",
+             FROM vault_entries WHERE project_id IS NOT DISTINCT FROM $1 AND owner_login=$2",
         )
         .bind(project)
+        .bind(login)
         .fetch_one(&self.db)
         .await?;
         Ok(match rows {
@@ -226,6 +261,7 @@ impl Vault {
             project: new.project,
             alias: new.alias.as_deref(),
             base_url: new.base_url.as_deref(),
+            member: member(&new.owner),
         };
         let sealed = key.seal(&at, value.as_bytes()).ok_or(Error::KeyFile)?;
         let fingerprint = key.fingerprint(value.as_bytes());
@@ -233,8 +269,8 @@ impl Vault {
         let mut tx = self.db.begin().await?;
         sqlx::query(&format!(
             "INSERT INTO vault_entries(expires_at,id,project_id,kind,name,note,alias,base_url,
-                models,sealed,hint,fingerprint)
-             VALUES ({EXPIRES},$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)"
+                models,sealed,hint,fingerprint,owner_login)
+             VALUES ({EXPIRES},$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)"
         ))
         .bind(&new.expires)
         .bind(id)
@@ -248,6 +284,7 @@ impl Vault {
         .bind(&sealed)
         .bind(&hint)
         .bind(&fingerprint)
+        .bind(&new.owner)
         .execute(&mut *tx)
         .await?;
         event(&mut tx, Some(id), "create", remote).await?;
@@ -265,7 +302,7 @@ impl Vault {
             revision: i32,
         }
         let row = sqlx::query_as::<_, Row>(
-            "SELECT id, kind, version, project_id, alias, base_url, sealed, previous, revision
+            "SELECT id, kind, version, project_id, alias, base_url, sealed, previous, owner_login, revision
              FROM vault_entries WHERE id=$1 FOR UPDATE",
         )
         .bind(id)
@@ -327,12 +364,8 @@ impl Vault {
         )
     }
 
-    /// Kind, scope and alias of an entry, for checks before an edit.
-    pub(super) async fn scope(
-        &self,
-        id: Uuid,
-    ) -> sqlx::Result<Option<(String, Option<Uuid>, Option<String>)>> {
-        sqlx::query_as("SELECT kind, project_id, alias FROM vault_entries WHERE id=$1")
+    pub(super) async fn scope(&self, id: Uuid) -> sqlx::Result<Option<Scope>> {
+        sqlx::query_as("SELECT kind, project_id, alias, owner_login FROM vault_entries WHERE id=$1")
             .bind(id)
             .fetch_optional(&self.db)
             .await
@@ -450,7 +483,7 @@ impl Vault {
         find: impl Fn(&str) -> Option<&'static Provider>,
     ) -> Result<Secret, Failure> {
         let row = sqlx::query_as::<_, Sealed>(
-            "SELECT id, kind, version, project_id, alias, base_url, sealed, NULL::bytea AS previous
+            "SELECT id, kind, version, project_id, alias, base_url, sealed, NULL::bytea AS previous, owner_login
              FROM vault_entries WHERE id=$1",
         )
         .bind(id)
@@ -547,6 +580,7 @@ mod tests {
             models: models.iter().map(|m| m.to_string()).collect(),
             version: 1,
             sealed: Some(vec![1]),
+            owner_login: LOCAL.to_owned(),
         }
     }
 

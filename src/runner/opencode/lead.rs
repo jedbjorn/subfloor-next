@@ -23,7 +23,6 @@ use super::super::{
     lead_tools::{self, Answer, LeadTools},
 };
 use crate::{
-    auth::LOCAL,
     research::{
         mcp::{self, Call, Message},
         tool::{Pending, Reply},
@@ -141,9 +140,9 @@ impl Daemon {
         self.tools.any()
     }
 
-    /// Mint this run's lead lease, owner runs only. Nothing when the job is
+    /// Mint this run's lead lease. Nothing when the job is
     /// entitled to no tool.
-    pub(super) fn open(&mut self, timeout: Duration) -> Result<()> {
+    pub(super) fn open(&mut self, login: &str, timeout: Duration) -> Result<()> {
         if !self.offered() {
             return Ok(());
         }
@@ -151,7 +150,7 @@ impl Daemon {
         let (calls, received) = mpsc::channel(8);
         let server = Arc::new(Server { tools, calls });
         let weak = Arc::downgrade(&server);
-        let lease = proxy::lead_lease(LOCAL, weak, timeout + MARGIN).context(REFUSED_LEASE)?;
+        let lease = proxy::lead_lease(login, weak, timeout + MARGIN).context(REFUSED_LEASE)?;
         self.server = Some(server);
         self.lease = Some(lease);
         self.calls = Some(received);

@@ -368,6 +368,24 @@ impl Policy {
         self.hooked(&Host::Ip(ip), port) || public(ip)
     }
 
+    /// Whether `raw` may be a member's own provider: HTTPS at a public
+    /// address, so nobody reaches this server's own ports or its private
+    /// networks by naming them as a provider. Names are checked again, with
+    /// their answers, by `Pinned` at connect time.
+    pub(crate) fn provider(&self, raw: &str) -> bool {
+        let Ok(url) = reqwest::Url::parse(raw) else {
+            return false;
+        };
+        let host = url.host_str().and_then(|h| parse_host(h).ok());
+        let (Some(host), Some(port)) = (host, url.port_or_known_default()) else {
+            return false;
+        };
+        match &host {
+            Host::Ip(ip) => self.hooked(&host, port) || (url.scheme() == "https" && public(*ip)),
+            Host::Name(_) => url.scheme() == "https",
+        }
+    }
+
     async fn answers(&self, name: &str) -> Result<Vec<IpAddr>, Refused> {
         match &self.lookup {
             Lookup::System => {

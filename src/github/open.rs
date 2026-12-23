@@ -237,7 +237,7 @@ pub(crate) async fn open(
 /// Keep what the secret check found for a person to decide.
 pub(super) async fn refuse(app: &App, work: &Work, mut findings: Vec<Finding>) -> sqlx::Result<()> {
     let repository = work.repository.as_deref().unwrap_or_default();
-    boundary::name(&app.db, &mut findings).await?;
+    boundary::name(&app.db, work.run, &mut findings).await?;
     boundary::store(&app.db, work.run, work.project, repository, &findings).await?;
     app.changed();
     app.private_changed(&work.owner);

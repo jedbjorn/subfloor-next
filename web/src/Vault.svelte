@@ -7,6 +7,7 @@
   import Dialog from './Dialog.svelte'
   import { api, message } from './api'
   import { attention } from './attention.svelte'
+  import { workspace as ws } from './workspace.svelte'
 
   type Kind = { kind: string; label: string; scope: 'global' | 'project' | 'both'; integrated: boolean; revealable: boolean; ai: boolean }
   type Entry = {
@@ -17,7 +18,8 @@
   }
   type Listing = {
     state: 'empty' | 'ready' | 'locked'; lock: 'missing' | 'not_private' | 'different_key' | null; message: string | null
-    local: boolean; entries: Entry[]; kinds: Kind[]
+    /** `manage`: may delete an entry or add their own endpoint from here. */
+    local: boolean; manage: boolean; entries: Entry[]; kinds: Kind[]
   }
 
   /** Open the add form for this kind once the listing loads (Research → Add key),
@@ -37,15 +39,17 @@
   let formError = $state('')
   let notice = $state('')
   let legacy = $state(false)
+  // A member keeps keys here for their own runs; the rest is the owner's.
+  let owner = $derived(!!ws.data?.is_owner)
 
   let kinds = $derived((data?.kinds ?? []).filter(k =>
-    (project ? k.scope !== 'global' : k.scope !== 'project') && (k.kind !== 'openai-compatible' || data?.local)))
+    (project ? k.scope !== 'global' : k.scope !== 'project') && (k.kind !== 'openai-compatible' || data?.manage)))
   let chosen = $derived(kinds.find(k => k.kind === form.kind))
 
   async function load() {
     try {
       data = await api<Listing>('/vault' + (project ? '?project=' + project : ''))
-      if (!project) legacy = (await api<{ found: boolean }>('/vault/import')).found
+      if (!project && owner) legacy = (await api<{ found: boolean }>('/vault/import')).found
       error = ''
     } catch (e) { error = message(e) }
   }
@@ -190,8 +194,10 @@
 {#if error}<p role="alert" class="alert">{error}</p>{/if}
 {#if notice}<p role="status" class="page-note">{notice}</p>{/if}
 {#if data}
-  <p class="page-note">{project ? 'This project only. Replaces a global key of the same kind.' : 'Available to every project.'}
-    Integrated keys are write-only.</p>
+  <p class="page-note">
+    {#if owner}{project ? 'This project only. Replaces a global key of the same kind.' : 'Available to every project.'} Integrated keys are write-only.
+    {:else}{project ? 'Your runs in this project only. Replaces your global key of the same kind.' : 'Your runs only, in every project. Keys are write-only.'}{/if}
+  </p>
   {#if data.state === 'locked'}
     <Card as="section" pad class="vault" aria-label="Vault locked">
       <p class="warn">{data.message}</p>
@@ -246,7 +252,7 @@
               <Button size="sm" aria-label={(revealed[entry.id] !== undefined ? 'Hide ' : 'Reveal ') + entry.name} onclick={() => reveal(entry)}>{revealed[entry.id] !== undefined ? 'Hide' : 'Reveal'}</Button>
               <Button size="sm" aria-label={'Copy ' + entry.name} onclick={() => copy(entry)}>Copy</Button>
             {/if}
-            {#if data.local}
+            {#if data.manage}
               <Button variant="danger" size="sm" aria-label={'Delete ' + entry.name} onclick={() => open({ mode: 'delete', entry })} disabled={busy}>Delete</Button>
             {/if}
           </div>
@@ -255,8 +261,12 @@
     </Card>
   {:else if data.state !== 'locked'}
     <Card as="section" pad class="vault empty">
-      <p>Global tokens serve every project; a project token overrides the global one of its kind.</p>
-      <p>Integrated keys (AI providers for OpenCode, search clients for research, GitHub) are write-only. Stash values (Cloudflare, Other) can be revealed here.</p>
+      {#if owner}
+        <p>Global tokens serve every project; a project token overrides the global one of its kind.</p>
+        <p>Integrated keys (AI providers for OpenCode, search clients for research, GitHub) are write-only. Stash values (Cloudflare, Other) can be revealed here.</p>
+      {:else}
+        <p>{project ? 'Add a key here to use another one in this project.' : 'Add an AI provider key for OpenCode, or a search key for research.'}</p>
+      {/if}
     </Card>
   {/if}
 {/if}

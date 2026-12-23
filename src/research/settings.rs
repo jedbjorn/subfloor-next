@@ -1,8 +1,9 @@
 //! The server-wide web switch for research. `Native` (the default) lets each
 //! harness use its own web tools in research runs. A client (Ollama, Brave,
-//! Tavily) means research uses only that provider with its global vault key.
-//! There is no fallback: when the chosen client's key is gone or rejected the
-//! setting stays as chosen and research is not ready until the owner acts.
+//! Tavily) means research uses only that provider, with the global vault key
+//! of the person whose research it is. There is no fallback, to another web
+//! or to another person's key: when theirs is missing or rejected the setting
+//! stays as chosen and their research is not ready until they act.
 //! Key values are never opened here; only vault metadata is read.
 use crate::{
     Api, App,
@@ -27,7 +28,7 @@ pub fn routes() -> Router<App> {
 pub(crate) const NEEDS_KEY: &str = "Add this client's key in the Vault first.";
 /// Not ready: the chosen client's global key is missing or was dropped by a key reset.
 pub(crate) const KEY_MISSING: &str =
-    "Research is paused until the chosen client's key is back in the Vault.";
+    "Research is paused until you add your key for the chosen client in Settings → Vault.";
 /// Not ready: the provider refused the chosen client's key on its last check.
 pub(crate) const KEY_REJECTED: &str =
     "Research is paused because the provider rejected the chosen client's key.";
@@ -181,8 +182,8 @@ pub(crate) async fn current(db: &PgPool) -> sqlx::Result<Backend> {
     Backend::parse(&raw).ok_or_else(|| sqlx::Error::Decode("unknown research backend".into()))
 }
 
-/// The setting plus key states, from vault metadata only.
-pub(crate) async fn status(db: &PgPool) -> sqlx::Result<Status> {
+/// The setting plus `login`'s own key states, from vault metadata only.
+pub(crate) async fn status(db: &PgPool, login: &str) -> sqlx::Result<Status> {
     let (raw, revision): (String, i64) =
         sqlx::query_as("SELECT backend, revision FROM research_settings")
             .fetch_one(db)
@@ -192,9 +193,11 @@ pub(crate) async fn status(db: &PgPool) -> sqlx::Result<Status> {
     let kinds: Vec<&str> = Backend::ALL.iter().filter_map(|b| b.vault_kind()).collect();
     let rows: Vec<(String, bool, bool)> = sqlx::query_as(
         "SELECT kind, sealed IS NOT NULL, coalesce(check_status = 'rejected', false)
-         FROM vault_entries WHERE project_id IS NULL AND alias IS NULL AND kind = ANY($1)",
+         FROM vault_entries WHERE project_id IS NULL AND alias IS NULL AND kind = ANY($1)
+           AND owner_login=$2",
     )
     .bind(&kinds)
+    .bind(login)
     .fetch_all(db)
     .await?;
     let keys = Backend::ALL
@@ -221,8 +224,8 @@ pub(crate) async fn status(db: &PgPool) -> sqlx::Result<Status> {
 }
 
 /// Any signed-in login may read the setting; only the owner changes it.
-async fn read(State(app): State<App>) -> Api {
-    Ok(Json(status(&app.db).await?.json()))
+async fn read(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
+    Ok(Json(status(&app.db, &login).await?.json()))
 }
 
 #[derive(Deserialize)]
@@ -242,7 +245,7 @@ async fn write(
     }
     let choice: Choice = serde_json::from_slice(&body).map_err(|_| bad(FIELDS))?;
     let backend = Backend::parse(&choice.backend).ok_or_else(|| bad(UNKNOWN))?;
-    let before = status(&app.db).await?;
+    let before = status(&app.db, &login).await?;
     if before.revision != choice.revision {
         return Err(conflict(STALE));
     }
@@ -259,7 +262,7 @@ async fn write(
     .await?
     .ok_or_else(|| conflict(STALE))?;
     app.private_changed(&login);
-    Ok(Json(status(&app.db).await?.json()))
+    Ok(Json(status(&app.db, &login).await?.json()))
 }
 
 #[cfg(test)]

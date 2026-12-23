@@ -17,7 +17,7 @@ CODEX = {"workload": "medium", "provider": "codex"}
 # Made-up values. The key lives only in the vault; OpenCode gets a run token.
 KEY = "demo-fixture-private"
 ENTRY = "Demo OpenCode"
-MEMBER_MESSAGE = "OpenCode uses the server owner's vault keys and is not yet available to collaborators."
+NO_KEY = "Add an AI provider key with its model IDs in Settings → Vault to use OpenCode."
 
 
 def without_opencode(h):
@@ -123,7 +123,7 @@ def check(h, project, fresh):
     presets = url + "/presets"
     home = h.state / "profiles/local/opencode"
     configured = {"status": "configured", "models": [MODEL, SECOND], "providers": ["demo"], "legacy": False}
-    member_view = {"status": "unavailable", "models": [], "providers": [], "message": MEMBER_MESSAGE}
+    member_view = {"status": "unavailable", "models": [], "providers": [], "legacy": False}
 
     def entry(name=ENTRY):
         return next(e for e in request("vault")["entries"] if e["name"] == name)
@@ -392,8 +392,8 @@ def check(h, project, fresh):
         upstream.close()
     print("✓ No network in the sandbox, run token swapped for the vault key, streamed, revoked after the run, rotation without restart", flush=True)
 
-    # Collaborators: vault keys serve the owner's runs only. A member's own
-    # pre-vault account.json is never read, imported or deleted.
+    # Members use their own vault keys (member_keys.py), never the owner's.
+    # Their own pre-vault account.json is never read, imported or deleted.
     member_home = Path(request("connections/profile", {"login": h.USER})["home"])
     guest_file = legacy(member_home / "opencode", provider="guest", key="guest-fixture-private")
     guest_bytes = guest_file.read_bytes()
@@ -402,16 +402,16 @@ def check(h, project, fresh):
     for selection in (DEV, {**DEV, "model": "guest/office-8107"}):
         denied = request(runs, {"kind": "ask", "selection": selection, "prompt": "Member question"},
                          remote=h.USER, status=400)
-        assert denied["error"] == MEMBER_MESSAGE, denied
+        assert denied["error"] == NO_KEY, denied
         denied = request(presets, {"role": "DEV", **selection}, remote=h.USER, status=400)
-        assert denied["error"] == MEMBER_MESSAGE, denied
+        assert denied["error"] == NO_KEY, denied
     request("vault/import", None, remote=h.USER, status=403)
     request("vault/import", {}, remote=h.USER, status=403)
     assert guest_file.read_bytes() == guest_bytes
     assert request("connections")["opencode"] == {**configured, "providers": ["demo", "probe"],
                                                   "models": [MODEL, SECOND, "probe/net"]}
     assert not sql("SELECT 1 FROM model_presets WHERE login <> 'local'")
-    print("✓ Collaborators get one fixed message and keep their own files untouched; the owner is unaffected", flush=True)
+    print("✓ A member without a key gets one sentence and keeps their own files untouched; the owner is unaffected", flush=True)
 
     # An edited host config after queueing cannot buy a planning turn.
     held = launch("hold for steering")
@@ -474,7 +474,7 @@ def check(h, project, fresh):
     h.launch()
     blocked = {"status": "unavailable", "models": [], "providers": []}
     assert request("connections")["opencode"] == {**blocked, "message": "Install OpenCode on the server to use it."}
-    assert request("connections", remote=h.USER)["opencode"] == member_view
+    assert request("connections", remote=h.USER)["opencode"] == request("connections")["opencode"]
     installed = Path(h.env["HOME"]) / ".opencode/bin/opencode"
     installed.parent.mkdir(parents=True)
     installed.write_bytes((h.state / "fixture-opencode").read_bytes())

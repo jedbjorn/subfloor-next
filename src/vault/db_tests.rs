@@ -42,6 +42,7 @@ impl Case {
 
 fn new(name: &str, kind: &str, project: Option<Uuid>) -> NewEntry {
     NewEntry {
+        owner: LOCAL.to_owned(),
         name: name.to_owned(),
         provider: providers::find(kind).unwrap(),
         project,
@@ -67,7 +68,12 @@ async fn add(v: &Vault, entry: NewEntry, value: &str) -> Uuid {
 }
 
 async fn value(v: &Vault, kind: &str, alias: Option<&str>, project: Option<Uuid>) -> String {
-    let found = v.resolve(kind, alias, project).await.ok().unwrap().unwrap();
+    let found = v
+        .resolve(LOCAL, kind, alias, project)
+        .await
+        .ok()
+        .unwrap()
+        .unwrap();
     found.value.expose().to_owned()
 }
 
@@ -118,6 +124,12 @@ fn database_paths() {
             .execute(&template)
             .await
             .unwrap();
+        // As startup does before anyone can add an entry.
+        sqlx::query("INSERT INTO operators(login) VALUES ($1)")
+            .bind(LOCAL)
+            .execute(&template)
+            .await
+            .unwrap();
         template.close().await;
         let mut n = 0;
         let mut case = async || {
@@ -160,6 +172,7 @@ fn database_paths() {
         reset_keeps_a_loose_but_valid_key(case().await).await;
         reset_failure_after_rename_stays_locked(case().await).await;
         hints_and_kinds(case().await).await;
+        entries_belong_to_one_person(case().await).await;
     });
 }
 
@@ -222,7 +235,7 @@ async fn resolves_project_overrides_in_sql(c: Case) {
     .await;
 
     let found = v
-        .resolve("openai", None, Some(c.project))
+        .resolve(LOCAL, "openai", None, Some(c.project))
         .await
         .ok()
         .unwrap()
@@ -239,7 +252,7 @@ async fn resolves_project_overrides_in_sql(c: Case) {
         "sk-test-global-0123456789"
     );
     assert!(
-        v.resolve("anthropic", None, Some(c.project))
+        v.resolve(LOCAL, "anthropic", None, Some(c.project))
             .await
             .ok()
             .unwrap()
@@ -250,14 +263,14 @@ async fn resolves_project_overrides_in_sql(c: Case) {
         "sk-test-compat-0123"
     );
     assert!(
-        v.resolve("openai-compatible", Some("other"), None)
+        v.resolve(LOCAL, "openai-compatible", Some("other"), None)
             .await
             .ok()
             .unwrap()
             .is_none()
     );
     assert!(
-        v.resolve("openai-compatible", None, None)
+        v.resolve(LOCAL, "openai-compatible", None, None)
             .await
             .ok()
             .unwrap()
@@ -275,7 +288,7 @@ async fn resolves_project_overrides_in_sql(c: Case) {
     // the global entry as soon as that one has a value again.
     v.reset().await.ok().unwrap();
     assert!(matches!(
-        v.resolve("openai", None, Some(c.project)).await,
+        v.resolve(LOCAL, "openai", None, Some(c.project)).await,
         Err(Error::NoValue)
     ));
     v.rotate(
@@ -439,7 +452,7 @@ async fn base_url_and_scope_are_bound(c: Case) {
     ))
     .await;
     let resolved = v
-        .resolve("openai-compatible", Some("local-llm"), None)
+        .resolve(LOCAL, "openai-compatible", Some("local-llm"), None)
         .await;
     assert!(matches!(resolved, Err(Error::Unreadable)));
     assert_eq!(values(&v).await, Vec::<String>::new());
@@ -453,7 +466,8 @@ async fn base_url_and_scope_are_bound(c: Case) {
     ))
     .await;
     assert!(matches!(
-        v.resolve("openai-compatible", Some("moved"), None).await,
+        v.resolve(LOCAL, "openai-compatible", Some("moved"), None)
+            .await,
         Err(Error::Unreadable)
     ));
     c.exec(&format!(
@@ -468,7 +482,7 @@ async fn base_url_and_scope_are_bound(c: Case) {
     };
     v.edit(id, 2, edit, false).await.ok().unwrap();
     let found = v
-        .resolve("openai-compatible", Some("local-llm"), None)
+        .resolve(LOCAL, "openai-compatible", Some("local-llm"), None)
         .await
         .ok()
         .unwrap()
@@ -652,4 +666,82 @@ async fn hints_and_kinds(c: Case) {
             .await
             .is_ok()
     );
+}
+
+async fn entries_belong_to_one_person(c: Case) {
+    const ONE: &str = "one@example.com";
+    const TWO: &str = "two@example.com";
+    let v = c.vault().await;
+    c.exec(&format!(
+        "INSERT INTO operators(login) VALUES ('{ONE}'),('{TWO}')"
+    ))
+    .await;
+    for (login, project) in [(ONE, c.project), (TWO, c.project), (TWO, c.other)] {
+        c.exec(&format!(
+            "INSERT INTO members(project_id,login,role) VALUES ('{project}','{login}','user')"
+        ))
+        .await;
+    }
+    let by = |login: &str, entry: NewEntry| NewEntry {
+        owner: login.to_owned(),
+        ..entry
+    };
+    // The same kind and name, once per person.
+    add(&v, new("OpenAI", "openai", None), "sk-test-of-owner").await;
+    let one = add(
+        &v,
+        by(ONE, new("OpenAI", "openai", None)),
+        "sk-test-of-one-1",
+    )
+    .await;
+    let resolve = async |login: &str, project: Option<Uuid>| {
+        let found = v.resolve(login, "openai", None, project).await;
+        found
+            .ok()
+            .unwrap()
+            .map(|r| (r.value.expose().to_owned(), r.member))
+    };
+    let mine = |value: &str| Some((value.to_owned(), true));
+    let p = Some(c.project);
+    assert_eq!(
+        resolve(LOCAL, p).await,
+        Some(("sk-test-of-owner".into(), false))
+    );
+    assert_eq!(resolve(ONE, p).await, mine("sk-test-of-one-1"));
+    // Without a key of their own there is none, and none where they are no
+    // member.
+    assert_eq!(resolve(TWO, p).await, None);
+    assert_eq!(resolve(ONE, Some(c.other)).await, None);
+    add(&v, by(ONE, new("Here", "openai", p)), "sk-test-of-one-2").await;
+    assert_eq!(resolve(ONE, p).await, mine("sk-test-of-one-2"));
+    assert_eq!(resolve(ONE, None).await, mine("sk-test-of-one-1"));
+    // Lists show the caller's entries; redaction knows everyone's values.
+    for (login, count) in [(LOCAL, 1), (ONE, 1), (TWO, 0)] {
+        assert_eq!(v.list(login, None).await.unwrap().len(), count, "{login}");
+    }
+    assert_eq!(
+        values(&v).await,
+        ["sk-test-of-one-1", "sk-test-of-one-2", "sk-test-of-owner"]
+    );
+    // Removed from their last project: the entries stay, unusable.
+    c.exec(&format!("DELETE FROM members WHERE login='{ONE}'"))
+        .await;
+    assert_eq!(resolve(ONE, p).await, None);
+    assert_eq!(resolve(ONE, None).await, None);
+    assert_eq!(values(&v).await.len(), 3);
+    // An entry cannot be handed over by editing its row, and a member keeps
+    // provider and search keys only.
+    c.exec(&format!(
+        "UPDATE vault_entries SET owner_login='{TWO}' WHERE id='{one}'"
+    ))
+    .await;
+    let moved = v.resolve(TWO, "openai", None, None).await;
+    assert!(matches!(moved, Err(Error::Unreadable)));
+    for kind in ["github", "custom", "cloudflare", "typesafe"] {
+        let entry = by(TWO, new("Other", kind, None));
+        assert!(
+            v.create(entry, "sk-test-not-yours", false).await.is_err(),
+            "{kind}"
+        );
+    }
 }

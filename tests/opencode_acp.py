@@ -796,6 +796,8 @@ while True:
         updates.append(text.split("\n", 1)[1])
     message(key, "agent_thought_chunk")
     if "hold for steering" in request and "finish now" not in text:
+        if "leave the token" in request:
+            Path("/data/probe-token").write_text(token)
         message("I’m checking the calculator.")
         assert receive("session/cancel")["params"]["sessionId"] == session
         reply(frame, stopReason="cancelled")

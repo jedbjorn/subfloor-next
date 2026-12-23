@@ -104,6 +104,15 @@ pub(crate) struct Provider {
     pub search: Option<Search>,
 }
 
+impl Provider {
+    /// A member may keep a key of this kind for their own runs: the AI
+    /// providers OpenCode uses and the research search clients. The rest
+    /// serves a project or the server and stays the owner's.
+    pub(crate) fn personal(&self) -> bool {
+        self.ai.is_some() || self.search.is_some()
+    }
+}
+
 /// A research search client. Values are opened only by the daemon's own
 /// search adapter and the Test probe; no child process ever receives one.
 pub(crate) struct Search {
@@ -401,10 +410,12 @@ pub(crate) fn rebase(url: &str, origin: Option<&str>) -> String {
     format!("{origin}{path}")
 }
 
-pub(crate) fn kinds() -> serde_json::Value {
+/// The kinds a person may add: all of them for the server owner.
+pub(crate) fn kinds(owner: bool) -> serde_json::Value {
     serde_json::Value::Array(
         PROVIDERS
             .iter()
+            .filter(|p| owner || p.personal())
             .map(|p| {
                 serde_json::json!({
                     "kind": p.kind, "label": p.label, "scope": p.scope,

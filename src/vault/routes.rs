@@ -1,13 +1,17 @@
-//! Owner-only vault API. Members get the standard 403. Reveal, delete, reset
-//! and base URL changes need physical loopback; create, rotate and metadata
-//! edits also work for the owner over the Serve socket.
+//! Vault API. Everyone works on their own entries only: `person()` first,
+//! then `scoped()`, which answers 404 for an entry that is not theirs,
+//! whoever asks.
 //!
-//! Later slices add their routes (test, import) to `routes()` and keep the
-//! same checks: `owner()` first, then `loopback()` where the table says so.
+//! The server owner's entries: reveal, delete, reset and base URL changes
+//! need physical loopback; create, rotate and metadata edits also work over
+//! the Serve socket. A member is never on loopback: they add, rotate, edit,
+//! test and delete their own provider and search keys over Serve. A base
+//! URL is set once, when they paste the key; no one can send a stored key
+//! somewhere else.
 use super::{
     Error, KEY_FILE, NO_VALUE, RESET_FAILED, State as VaultState, UNREADABLE, Vault,
     providers::{self, Provider, RESERVED_ALIASES},
-    store::{Edit, Failure, NewEntry, Refused},
+    store::{Edit, Failure, NewEntry, Refused, Scope},
 };
 use crate::{
     Api, ApiError, App,
@@ -45,6 +49,9 @@ pub fn routes() -> Router<App> {
 const DUPLICATE: &str = "This scope already has an entry with that name or kind.";
 const STALE: &str = "This token changed elsewhere. Reload and try again.";
 const FIELDS: &str = "Check the request fields.";
+const MEMBER_LOCKED: &str = "The vault is locked. Ask the server owner to unlock it.";
+const MEMBER_KIND: &str = "Add an AI provider or search key. Other tokens are the server owner's.";
+const MEMBER_BASE: &str = "Use the provider's public HTTPS base URL.";
 
 type Caller = (Extension<Operator>, Extension<LocalConnection>);
 
@@ -54,6 +61,18 @@ fn owner(login: &str) -> Api<()> {
     } else {
         Err(denied())
     }
+}
+
+/// The server owner, or a member of at least one project.
+async fn person(app: &App, login: &str) -> Api<()> {
+    if login == LOCAL {
+        return Ok(());
+    }
+    let member: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM members WHERE login=$1)")
+        .bind(login)
+        .fetch_one(&app.db)
+        .await?;
+    if member { Ok(()) } else { Err(denied()) }
 }
 
 fn loopback(local: bool) -> Api<()> {
@@ -106,17 +125,18 @@ fn find(kind: &str) -> Api<&'static Provider> {
     providers::find(kind).ok_or_else(|| bad("Choose a supported kind."))
 }
 
-/// An entry's kind, project and alias, after the project-existence and
+/// One of the caller's own entries, after the project-existence and
 /// membership check that `list` and `create` apply.
-async fn scoped(
-    app: &App,
-    v: &Vault,
-    id: Uuid,
-    login: &str,
-) -> Api<(String, Option<Uuid>, Option<String>)> {
-    let scope = v.scope(id).await?.ok_or_else(missing)?;
-    if let Some(pid) = scope.1 {
-        crate::api::access(app, pid, login, true).await?;
+async fn scoped(app: &App, v: &Vault, id: Uuid, login: &str) -> Api<Scope> {
+    let scope = v
+        .scope(id)
+        .await?
+        .filter(|s| s.owner_login == login)
+        .ok_or_else(missing)?;
+    if let Some(pid) = scope.project_id {
+        // The owner's project tokens serve the project, a member's only
+        // their own runs in it.
+        crate::api::access(app, pid, login, login == LOCAL).await?;
     }
     Ok(scope)
 }
@@ -260,14 +280,15 @@ async fn list(
     (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
     Query(q): Query<ListQuery>,
 ) -> Api {
-    owner(&login)?;
+    person(&app, &login).await?;
+    let mine = login == LOCAL;
     if let Some(pid) = q.project {
         crate::api::access(&app, pid, &login, false).await?;
     }
     let v = vault()?;
     let state = v.state().await;
     let lock = v.lock().await;
-    let mut entries = v.list(q.project).await?;
+    let mut entries = v.list(&login, q.project).await?;
     for entry in &mut entries {
         let p = entry["kind"].as_str().and_then(providers::find);
         entry["integrated"] = json!(p.is_some_and(|p| p.integrated));
@@ -276,9 +297,12 @@ async fn list(
             entry["locked"] = json!(true);
         }
     }
+    // Only the owner can do something about a lock.
+    let message = lock.map(|l| if mine { l.message() } else { MEMBER_LOCKED });
     Ok(Json(json!({
-        "state": state, "lock": lock, "message": lock.map(|l| l.message()),
-        "local": local, "entries": entries, "kinds": providers::kinds(),
+        "state": state, "lock": lock.filter(|_| mine), "message": message,
+        "local": local, "manage": local || !mine,
+        "entries": entries, "kinds": providers::kinds(mine),
     })))
 }
 
@@ -303,10 +327,14 @@ async fn create(
     (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
     body: Bytes,
 ) -> Api {
-    owner(&login)?;
+    person(&app, &login).await?;
+    let member = login != LOCAL;
     let mut req: CreateRequest = parse(&body)?;
     let value = Zeroizing::new(std::mem::take(&mut req.value));
     let p = find(&req.kind)?;
+    if member && !p.personal() {
+        return Err(bad(MEMBER_KIND));
+    }
     if !p.scope.allows(req.project_id.is_some()) {
         return Err(bad(if req.project_id.is_some() {
             "Add this kind in Global settings."
@@ -315,14 +343,20 @@ async fn create(
         }));
     }
     if let Some(pid) = req.project_id {
-        crate::api::access(&app, pid, &login, true).await?;
+        crate::api::access(&app, pid, &login, !member).await?;
     }
     let (alias, base_url) = if p.kind == "openai-compatible" {
-        // Choosing where a key is sent is loopback-only.
-        loopback(local)?;
+        // Choosing where the owner's key is sent is loopback-only. A member
+        // names a public provider for the key they paste with it.
+        let base = req.base_url.as_deref().unwrap_or("");
+        if !member {
+            loopback(local)?;
+        } else if !crate::research::net::policy().provider(base) {
+            return Err(bad(MEMBER_BASE));
+        }
         (
             Some(alias(req.alias.as_deref().unwrap_or("")).map_err(bad)?),
-            Some(base_url(req.base_url.as_deref().unwrap_or("")).map_err(bad)?),
+            Some(base_url(base).map_err(bad)?),
         )
     } else if req.alias.is_some() || req.base_url.is_some() {
         return Err(bad(
@@ -344,6 +378,7 @@ async fn create(
         models(&req.models, id).map_err(bad)?
     };
     let new = NewEntry {
+        owner: login.clone(),
         name: name(&req.name).map_err(bad)?,
         note: note(&req.note).map_err(bad)?,
         expires: optional_expiry(req.expires_at)?,
@@ -353,11 +388,13 @@ async fn create(
         alias,
         base_url,
     };
-    vault()?
+    let made = vault()?
         .create(new, &value, !local)
         .await
-        .map(Json)
-        .map_err(failure)
+        .map_err(failure)?;
+    // Their model lists follow their keys on every open screen.
+    app.private_changed(&login);
+    Ok(Json(made))
 }
 
 #[derive(Deserialize)]
@@ -377,10 +414,15 @@ async fn edit(
     Path(id): Path<Uuid>,
     body: Bytes,
 ) -> Api {
-    owner(&login)?;
+    person(&app, &login).await?;
     let req: EditRequest = parse(&body)?;
     let v = vault()?;
-    let (kind, project, alias) = scoped(&app, v, id, &login).await?;
+    let Scope {
+        kind,
+        project_id: project,
+        alias,
+        ..
+    } = scoped(&app, v, id, &login).await?;
     let p = find(&kind)?;
     let base_url = match req.base_url {
         Some(url) if p.kind == "openai-compatible" => {
@@ -413,10 +455,12 @@ async fn edit(
         models,
         base_url,
     };
-    v.edit(id, req.revision, edit, !local)
+    let done = v
+        .edit(id, req.revision, edit, !local)
         .await
-        .map(Json)
-        .map_err(failure)
+        .map_err(failure)?;
+    app.private_changed(&login);
+    Ok(Json(done))
 }
 
 #[derive(Deserialize)]
@@ -431,7 +475,7 @@ async fn rotate(
     Path(id): Path<Uuid>,
     body: Bytes,
 ) -> Api {
-    owner(&login)?;
+    person(&app, &login).await?;
     let mut req: RotateRequest = parse(&body)?;
     let value = Zeroizing::new(std::mem::take(&mut req.value));
     let v = vault()?;
@@ -453,12 +497,15 @@ async fn delete(
     Path(id): Path<Uuid>,
     body: Bytes,
 ) -> Api {
-    owner(&login)?;
-    loopback(local)?;
+    person(&app, &login).await?;
+    if login == LOCAL {
+        loopback(local)?;
+    }
     let req: VersionRequest = parse(&body)?;
     let v = vault()?;
     scoped(&app, v, id, &login).await?;
-    v.delete(id, req.version, false).await.map_err(failure)?;
+    v.delete(id, req.version, !local).await.map_err(failure)?;
+    app.private_changed(&login);
     Ok(Json(json!({})))
 }
 
@@ -475,14 +522,14 @@ async fn reveal(
     Ok(Json(json!({"value": secret.expose()})))
 }
 
-/// Check the stored key with the provider. Allowed for the owner over Serve;
-/// only the outcome is returned, never provider text.
+/// Check the stored key with the provider. Allowed over Serve; only the
+/// outcome is returned, never provider text.
 async fn test(
     State(app): State<App>,
     (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
     Path(id): Path<Uuid>,
 ) -> Api {
-    owner(&login)?;
+    person(&app, &login).await?;
     let v = vault()?;
     scoped(&app, v, id, &login).await?;
     let (status, checked_at) = super::probe::test(v, id, !local).await.map_err(failure)?;

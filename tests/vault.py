@@ -48,7 +48,7 @@ VALUES = [STASH, CLOUD, CLOUD_NEW, OPENAI, OPENAI_NEW, COMPAT, PROJECT, GITHUB,
 KINDS = {"openai", "anthropic", "deepseek", "ollama-cloud", "openai-compatible",
          "github", "brave", "tavily", "typesafe", "cloudflare", "custom"}
 NEEDS_KEY = "Add this client's key in the Vault first."
-KEY_MISSING = "Research is paused until the chosen client's key is back in the Vault."
+KEY_MISSING = "Research is paused until you add your key for the chosen client in Settings → Vault."
 KEY_REJECTED = "Research is paused because the provider rejected the chosen client's key."
 GLOBAL_ONLY = "Add this kind in Global settings."
 
@@ -84,10 +84,11 @@ def check(h, project, fresh):
     assert {k["kind"] for k in empty["kinds"] if k["revealable"]} == {"custom", "cloudflare"}
     assert not key.exists()
     assert not get(remote=h.OWNER)["local"]
-    for path, body in (("vault", None), ("vault/entries", {"name": "x", "kind": "custom", "value": STASH}),
-                       ("vault/reset", {"confirm": "reset"}), (f"vault?project={pid}", None)):
-        api(path, body, remote=h.USER, status=403)
-    print("✓ Empty vault, owner-only listing and kinds", flush=True)
+    # Members keep their own provider keys (member_keys.py), nothing else.
+    api("vault/reset", {"confirm": "reset"}, remote=h.USER, status=403)
+    api("vault/entries", {"name": "x", "kind": "custom", "value": STASH}, remote=h.USER, status=400)
+    assert get(remote=h.USER)["entries"] == [] and not key.exists()
+    print("✓ Empty vault, listing and kinds", flush=True)
 
     stash = api("vault/entries", {"name": "Deploy notes", "kind": "custom", "value": STASH,
                                   "note": "ops runbook"})
@@ -140,7 +141,7 @@ def check(h, project, fresh):
     # Rotate: the one rotate spot, optimistic version, previous hint kept.
     error(f"vault/entries/{openai['id']}/rotate", {"value": OPENAI_NEW, "version": 7}, 409)
     error(f"vault/entries/{openai['id']}/rotate", {"value": "bad value", "version": 1}, 400)
-    api(f"vault/entries/{openai['id']}/rotate", {"value": OPENAI_NEW, "version": 1}, remote=h.USER, status=403)
+    api(f"vault/entries/{openai['id']}/rotate", {"value": OPENAI_NEW, "version": 1}, remote=h.USER, status=404)
     turned = api(f"vault/entries/{openai['id']}/rotate", {"value": OPENAI_NEW, "version": 1}, remote=h.OWNER)
     clean(json.dumps(turned), "rotate")
     assert turned["version"] == 2 and turned["hint"] == OPENAI_NEW[-4:]
@@ -189,7 +190,7 @@ def check(h, project, fresh):
     compat_rev = entry("Local LLM")["revision"]
     for body in ({"name": "x"}, {"note": "x"}, {"expires_at": soon}, {"models": ["gpt-5"]},
                  {"base_url": "https://llm.example.test/v1"}):
-        error(f"vault/entries/{compat['id']}", {"revision": compat_rev, **body}, 403, remote=h.USER)
+        error(f"vault/entries/{compat['id']}", {"revision": compat_rev, **body}, 404, remote=h.USER)
     error(f"vault/entries/{compat['id']}", {"revision": compat_rev, "base_url": "https://llm.example.test/v1"},
           403, remote=h.OWNER)
     for body in ({"name": "Local LLM"}, {"note": "remote"}, {"expires_at": soon}, {"models": ["qwen3"]}):
@@ -208,7 +209,7 @@ def check(h, project, fresh):
     assert sql("SELECT string_agg(remote::text, ',' ORDER BY id) FROM vault_events WHERE action='edit'") == \
         "true,false,true,true,true,true,false,true"
     error(f"vault/entries/{compat['id']}/delete", {"version": 1}, 403, remote=h.OWNER)
-    error(f"vault/entries/{compat['id']}/delete", {"version": 1}, 403, remote=h.USER)
+    error(f"vault/entries/{compat['id']}/delete", {"version": 1}, 404, remote=h.USER)
     error(f"vault/entries/{compat['id']}/delete", {"version": 4}, 409)
     api(f"vault/entries/{compat['id']}/delete", {"version": 1})
     assert "Local LLM" not in [e["name"] for e in get()["entries"]]
@@ -230,7 +231,7 @@ def check(h, project, fresh):
     assert "GitHub" not in [e["name"] for e in get()["entries"]]
     assert get(f"vault?project={other}")["entries"] == []
     assert api(f"vault/entries/{repo['id']}/reveal", {})["value"] == PROJECT
-    api(f"vault?project={pid}", remote=h.USER, status=403)
+    assert api(f"vault?project={pid}", remote=h.USER)["entries"] == []
     assert override["hint"] == OPENAI[-4:]
     print("✓ Project entries, project override of a global kind, per-scope names and isolation", flush=True)
 
@@ -523,8 +524,8 @@ def research(h, get, entry, error, pid):
         assert keys(paused)["tavily"] == "rejected"
         assert research_items() == [("research", "research-not-ready", "amber")]
         assert research_items(remote=h.USER) == []
-        # Members read the same state but get no notice.
-        assert settings(remote=h.USER)["message"] == KEY_REJECTED
+        # A member's research needs their own key: no notice, the reason in Research.
+        assert settings(remote=h.USER)["message"] == KEY_MISSING
 
         # The key is deleted: still Tavily, never a silent switch to Native.
         api(f"vault/entries/{tavily['id']}/delete", {"version": entry("Tavily")["version"]})
@@ -622,7 +623,7 @@ def probe(h, get, entry, error, pid):
         test(cloud, "unreachable", "/client/v4/user/tokens/verify")
         test(runbook, "unsupported")
         assert entry("Deploy runbook")["check_status"] == "unsupported"
-        api(f"vault/entries/{openai}/test", {}, remote=h.USER, status=403)
+        api(f"vault/entries/{openai}/test", {}, remote=h.USER, status=404)
         api("vault/entries/00000000-0000-0000-0000-000000000000/test", {}, status=404)
         # A rotate clears the stored result.
         version = entry("Ollama")["version"]
@@ -638,7 +639,7 @@ def probe(h, get, entry, error, pid):
             api(f"vault/entries/{made[name]}/delete", {"version": entry(name)["version"]})
         api(f"vault/entries/{compat}/delete", {"version": 1})
         print("✓ Test probe: ok, rejected, unreachable, unsupported per kind on loopback fakes; owner over Serve, "
-              "member 403; only status stored; audit event; sf vault test", flush=True)
+              "member 404; only status stored; audit event; sf vault test", flush=True)
     finally:
         fake.close()
 

@@ -1,19 +1,14 @@
-//! Who runs a research turn. Automatic tries the owner's order, DeepSeek
+//! Who runs a research turn. Automatic tries the default order, DeepSeek
 //! Flash → Sol → Sonnet, and takes the first lead available at dispatch.
 //! "Latest" is resolved then too: Sol through the Codex family list, Sonnet
 //! through the `sonnet` alias (its resolved model recorded), Flash through
-//! the flash matcher over the ids on the owner's OpenCode key. A login may
+//! the flash matcher over the ids on their OpenCode key. A login may
 //! pick one lead instead; a pick is used alone and never replaced.
 //!
-//! Members research with their own Codex only: the OpenCode lead uses the
-//! owner's vault keys, and Claude research needs an egress lease (native)
-//! or the owner's client key, which members cannot get yet. Native Claude
+//! Everyone researches on their own accounts: their Codex, their Claude Code
+//! and the keys they added to the vault, never the owner's. Native Claude
 //! and OpenCode research also need the research sandbox on this host.
-use crate::{
-    Api, App,
-    auth::{LOCAL, Operator},
-    bad, connections, models,
-};
+use crate::{Api, App, auth::Operator, bad, connections, models};
 use axum::{
     Json,
     body::Bytes,
@@ -26,7 +21,6 @@ use sqlx::types::Json as DbJson;
 /// No lead can run research for this login now.
 pub(crate) const NO_LEAD: &str =
     "Research needs Codex, Claude Code or an OpenCode key. Ask DevOps.";
-const MEMBER: &str = "Members research with their own Codex for now.";
 const OPENCODE_OFF: &str = "OpenCode is not enabled on this server.";
 const OPENCODE_MISSING: &str = crate::runner::opencode::MISSING;
 const OPENCODE_UNTRUSTED: &str = crate::runner::opencode::UNTRUSTED;
@@ -53,7 +47,7 @@ pub(crate) enum Pick {
 }
 
 impl Pick {
-    /// The owner's Automatic order.
+    /// The Automatic order.
     pub(crate) const ORDER: [Pick; 3] = [Pick::Flash, Pick::Sol, Pick::Sonnet];
 
     pub(crate) fn provider(self) -> &'static str {
@@ -114,7 +108,7 @@ pub(crate) struct Harness {
     pub models: Vec<Row>,
 }
 
-/// The owner's OpenCode key for the Flash lead, from vault metadata.
+/// The person's OpenCode key for the Flash lead, from vault metadata.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum FlashKey {
     #[default]
@@ -139,7 +133,6 @@ pub(crate) enum OpenCode {
 /// What the host knows about each harness for one login.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Facts {
-    pub owner: bool,
     /// The web setting is Native: sandboxed harnesses need the sandbox.
     pub native: bool,
     /// The research sandbox works on this host.
@@ -239,9 +232,6 @@ pub(crate) fn resolve(
     };
     match pick {
         Pick::Flash => {
-            if !facts.owner {
-                return Err(MEMBER);
-            }
             match facts.opencode {
                 OpenCode::Found => {}
                 OpenCode::Off => return Err(OPENCODE_OFF),
@@ -295,9 +285,6 @@ pub(crate) fn resolve(
             }
         }
         Pick::Sonnet => {
-            if !facts.owner {
-                return Err(MEMBER);
-            }
             if !facts.claude.connected {
                 return Err(CLAUDE_OFF);
             }
@@ -394,12 +381,13 @@ fn rows(listing: &models::Listing) -> Vec<Row> {
         .collect()
 }
 
-async fn flash_key(app: &App) -> sqlx::Result<FlashKey> {
+async fn flash_key(app: &App, login: &str) -> sqlx::Result<FlashKey> {
     let entries = sqlx::query_as::<_, (String, Vec<String>, bool, bool)>(
         "SELECT kind, models, sealed IS NOT NULL, coalesce(check_status = 'rejected', false)
          FROM vault_entries WHERE project_id IS NULL AND alias IS NULL
-           AND kind IN ('deepseek','ollama-cloud')",
+           AND kind IN ('deepseek','ollama-cloud') AND owner_login=$1",
     )
+    .bind(login)
     .fetch_all(&app.db)
     .await?;
     let mut found = FlashKey::Missing;
@@ -447,9 +435,8 @@ async fn harness(app: &App, login: &str, provider: &'static str) -> Harness {
     }
 }
 
-/// Gather what `picks` need. Members never reach OpenCode or Claude.
+/// Gather what `picks` need, from `login`'s own accounts and keys.
 pub(crate) async fn facts(app: &App, login: &str, picks: &[Pick]) -> sqlx::Result<Facts> {
-    let owner = login == LOCAL;
     let wants = |p| picks.contains(&p);
     // Found on every read: an OpenCode installed after startup counts.
     let opencode = match crate::runner::opencode::locate(&app.cfg) {
@@ -459,8 +446,8 @@ pub(crate) async fn facts(app: &App, login: &str, picks: &[Pick]) -> sqlx::Resul
         crate::runner::opencode::Executable::Untrusted => OpenCode::Untrusted,
     };
     let flash = async {
-        if owner && wants(Pick::Flash) && opencode == OpenCode::Found {
-            flash_key(app).await
+        if wants(Pick::Flash) && opencode == OpenCode::Found {
+            flash_key(app, login).await
         } else {
             Ok(FlashKey::Missing)
         }
@@ -473,7 +460,7 @@ pub(crate) async fn facts(app: &App, login: &str, picks: &[Pick]) -> sqlx::Resul
         }
     };
     let claude = async {
-        if owner && wants(Pick::Sonnet) {
+        if wants(Pick::Sonnet) {
             harness(app, login, "claude").await
         } else {
             Harness::default()
@@ -482,14 +469,10 @@ pub(crate) async fn facts(app: &App, login: &str, picks: &[Pick]) -> sqlx::Resul
     let native = super::settings::current(&app.db).await? == super::settings::Backend::Native;
     let sandbox = async {
         // Probed only when native Claude or OpenCode research could run.
-        owner
-            && native
-            && (wants(Pick::Sonnet) || wants(Pick::Flash))
-            && super::sandbox::available().await
+        native && (wants(Pick::Sonnet) || wants(Pick::Flash)) && super::sandbox::available().await
     };
     let (flash, codex, claude, sandbox) = tokio::join!(flash, codex, claude, sandbox);
     Ok(Facts {
-        owner,
         native,
         sandbox,
         opencode,
@@ -565,7 +548,7 @@ pub(crate) fn models(facts: &Facts, pick: Pick) -> Vec<Value> {
     let row = |r: &Row| json!({"id": r.id, "efforts": r.efforts});
     match pick {
         Pick::Flash => match &facts.flash {
-            FlashKey::Present(ids) if facts.owner && facts.opencode == OpenCode::Found => ids
+            FlashKey::Present(ids) if facts.opencode == OpenCode::Found => ids
                 .iter()
                 .filter(|id| {
                     id.split_once('/')
@@ -582,7 +565,7 @@ pub(crate) fn models(facts: &Facts, pick: Pick) -> Vec<Value> {
             .filter(|r| models::release_family(&r.id) == Some("sol"))
             .map(row)
             .collect(),
-        Pick::Sonnet if facts.owner && facts.claude.connected => facts
+        Pick::Sonnet if facts.claude.connected => facts
             .claude
             .models
             .iter()
@@ -701,7 +684,6 @@ pub(crate) async fn write(
 #[cfg(test)]
 pub(crate) const MESSAGES: &[&str] = &[
     NO_LEAD,
-    MEMBER,
     OPENCODE_OFF,
     OPENCODE_MISSING,
     OPENCODE_UNTRUSTED,

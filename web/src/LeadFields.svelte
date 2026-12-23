@@ -78,7 +78,7 @@
         <option value="codex">{providers.codex}</option>
         <option value="claude">{providers.claude}</option>
         {#if profile || provider === 'opencode'}
-          <option value="opencode" disabled={!available}>OpenCode{available ? '' : ' · Check Connections'}</option>
+          <option value="opencode" disabled={!available}>OpenCode{available ? '' : profile?.message ? ' · Check Connections' : ' · Add a key'}</option>
         {/if}
       </select>
     </Field>

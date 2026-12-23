@@ -111,10 +111,8 @@ pub(crate) async fn offer(
             );
         }
     }
-    // OpenCode: the vault's providers for this project, DEV seats only.
-    if login == crate::auth::LOCAL
-        && let Ok((_, models)) =
-            crate::runner::opencode::models(&app.cfg, login, Some(project)).await
+    // OpenCode: this person's own providers for this project, DEV seats only.
+    if let Ok((_, models)) = crate::runner::opencode::models(&app.cfg, login, Some(project)).await
         && !models.is_empty()
     {
         lists.insert(

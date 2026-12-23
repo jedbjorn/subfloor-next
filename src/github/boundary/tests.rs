@@ -277,6 +277,7 @@ fn the_receipt_names_place_kind_and_repair() {
         kind: kind.map(str::to_owned),
         entry: None,
         name: name.map(str::to_owned),
+        holder: None,
         digest: None,
     };
     let text = receipt(&[

@@ -8,9 +8,8 @@ fn row(id: &str, efforts: &[&str]) -> Row {
     }
 }
 
-fn owner() -> Facts {
+fn ready() -> Facts {
     Facts {
-        owner: true,
         native: true,
         sandbox: true,
         opencode: OpenCode::Found,
@@ -96,7 +95,7 @@ fn newest_flash_prefers_the_moving_alias_then_the_highest_version() {
 
 #[test]
 fn automatic_order_is_flash_then_sol_then_sonnet() {
-    let facts = owner();
+    let facts = ready();
     // Every lead can run research; the first available one is used.
     let all = statuses(&facts, None, &[]);
     assert_eq!(
@@ -147,7 +146,7 @@ fn automatic_order_is_flash_then_sol_then_sonnet() {
 
 #[test]
 fn availability_reasons_are_fixed() {
-    let base = owner();
+    let base = ready();
     let reason = |f: &Facts, pick| resolve(pick, f, None).err();
     let mut f = base.clone();
     for (state, message) in [
@@ -185,17 +184,6 @@ fn availability_reasons_are_fixed() {
     f.native = false;
     assert_eq!(reason(&f, Pick::Sonnet), None);
     assert_eq!(reason(&f, Pick::Flash), None);
-    let mut members = f.clone();
-    members.owner = false;
-    assert_eq!(reason(&members, Pick::Sonnet), Some(MEMBER));
-
-    // Members research with their own Codex only.
-    let mut member = base.clone();
-    member.owner = false;
-    let all = statuses(&member, None, &[]);
-    assert_eq!(all[0].reason, Some(MEMBER));
-    assert_eq!(all[1].reason, None);
-    assert_eq!(all[2].reason, Some(MEMBER));
     // Usage at 90% skips a lead.
     let held = statuses(&base, None, &[Pick::Flash]);
     assert_eq!(held[0].reason, Some(RESERVED));
@@ -210,7 +198,7 @@ fn availability_reasons_are_fixed() {
 
 #[test]
 fn a_pick_is_validated_and_used_alone() {
-    let facts = owner();
+    let facts = ready();
     let pick = |lead, model: Option<&str>, effort: Option<&str>| Choice {
         lead,
         model: model.map(String::from),
@@ -316,7 +304,7 @@ fn messages_are_short_fixed_sentences() {
 #[test]
 fn the_picker_lists_each_defaults_own_models() {
     let ids = |pick| {
-        models(&owner(), pick)
+        models(&ready(), pick)
             .iter()
             .map(|m| m["id"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>()
@@ -325,17 +313,14 @@ fn the_picker_lists_each_defaults_own_models() {
     assert_eq!(ids(Pick::Sol), ["gpt-6.2-sol", "gpt-6.3-sol"]);
     assert_eq!(ids(Pick::Sonnet), ["sonnet"]);
     assert_eq!(
-        models(&owner(), Pick::Sol)[0]["efforts"],
+        models(&ready(), Pick::Sol)[0]["efforts"],
         json!(["low", "medium", "high"])
     );
-    // Members get Sol only, and nothing lists for a signed-out harness.
-    let member = Facts {
-        owner: false,
-        ..owner()
-    };
-    assert!(models(&member, Pick::Flash).is_empty() && models(&member, Pick::Sonnet).is_empty());
-    assert_eq!(models(&member, Pick::Sol).len(), 2);
-    let mut signed_out = owner();
+    // Nothing lists without a key or for a signed-out harness.
+    let mut keyless = ready();
+    keyless.flash = FlashKey::Missing;
+    assert!(models(&keyless, Pick::Flash).is_empty());
+    let mut signed_out = ready();
     signed_out.codex.connected = false;
     assert!(models(&signed_out, Pick::Sol).is_empty());
 }

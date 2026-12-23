@@ -58,6 +58,9 @@ pub(crate) struct Finding {
     /// The vault entry's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The member whose entry it is. None for the server owner's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder: Option<String>,
     /// What Allow stores, for an unknown key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digest: Option<String>,
@@ -226,25 +229,37 @@ fn finding(place: String, line: Option<usize>, commit: Option<String>, found: &M
         kind,
         entry,
         name: None,
+        holder: None,
         digest: found.digest.clone(),
     }
 }
 
-/// Add the vault entries' names.
-pub(crate) async fn name(db: &PgPool, findings: &mut [Finding]) -> sqlx::Result<()> {
+/// Add the vault entries' names. A member's entry is named in their own
+/// `run` only: to everyone else it is "a vault value".
+pub(crate) async fn name(db: &PgPool, run: Uuid, findings: &mut [Finding]) -> sqlx::Result<()> {
     let ids: Vec<Uuid> = findings.iter().filter_map(|f| f.entry).collect();
     if ids.is_empty() {
         return Ok(());
     }
-    let names: HashMap<Uuid, String> =
-        sqlx::query_as("SELECT id,left(name,80) FROM vault_entries WHERE id=ANY($1)")
-            .bind(ids)
-            .fetch_all(db)
-            .await?
-            .into_iter()
-            .collect();
+    let names: HashMap<Uuid, (String, Option<String>)> =
+        sqlx::query_as::<_, (Uuid, String, String)>(
+            "SELECT v.id,left(v.name,80),v.owner_login FROM vault_entries v
+             WHERE v.id=ANY($1) AND (v.owner_login=$3 OR v.owner_login=(SELECT c.owner_login
+                FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=$2))",
+        )
+        .bind(ids)
+        .bind(run)
+        .bind(LOCAL)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(|(id, name, owner)| (id, (name, (owner != LOCAL).then_some(owner))))
+        .collect();
     for finding in findings {
-        finding.name = finding.entry.and_then(|id| names.get(&id).cloned());
+        if let Some((name, holder)) = finding.entry.and_then(|id| names.get(&id).cloned()) {
+            finding.name = Some(name);
+            finding.holder = holder;
+        }
     }
     Ok(())
 }
@@ -272,7 +287,7 @@ pub(crate) async fn preflight(db: &PgPool, run: Uuid, patch: &str) -> Vec<Findin
             .await
             .map_err(anyhow::Error::msg)?;
         let mut findings = checker.patch(patch).await?;
-        name(db, &mut findings).await?;
+        name(db, run, &mut findings).await?;
         Ok::<_, anyhow::Error>(findings)
     };
     found.await.unwrap_or_else(|e| {
@@ -334,7 +349,7 @@ fn key(finding: &Finding) -> Option<&str> {
 }
 
 impl Refusal {
-    /// What a person sees. Vault entry names go to the server owner only, as
+    /// What a person sees. A vault entry's name goes to its owner only, as
     /// everywhere else.
     fn view(&self, login: &str) -> Value {
         let findings: Vec<Value> = self
@@ -343,7 +358,7 @@ impl Refusal {
             .map(|f| {
                 json!({
                     "place": f.place, "line": f.line, "commit": f.commit, "kind": f.kind,
-                    "name": f.name.as_ref().filter(|_| login == LOCAL), "key": key(f),
+                    "name": f.name.as_ref().filter(|_| f.holder.as_deref().unwrap_or(LOCAL) == login), "key": key(f),
                 })
             })
             .collect();

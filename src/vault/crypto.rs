@@ -39,6 +39,8 @@ pub(super) struct Binding<'a> {
     pub project: Option<Uuid>,
     pub alias: Option<&'a str>,
     pub base_url: Option<&'a str>,
+    /// The member an entry belongs to; None for the server owner.
+    pub member: Option<&'a str>,
 }
 
 impl Key {
@@ -134,6 +136,14 @@ fn aad(at: &Binding) -> Vec<u8> {
                 out.extend_from_slice(bytes);
             }
         }
+    }
+    // Only when present: the owner's values keep the encoding they had
+    // before members could store keys. A further length-prefixed field never
+    // equals a shorter binding.
+    if let Some(member) = at.member {
+        out.push(1);
+        out.extend_from_slice(&(member.len() as u32).to_le_bytes());
+        out.extend_from_slice(member.as_bytes());
     }
     out
 }
@@ -310,6 +320,7 @@ mod tests {
             project: None,
             alias: None,
             base_url: None,
+            member: None,
         }
     }
 
@@ -349,10 +360,24 @@ mod tests {
                 base_url: Some("https://evil.example.test/v1"),
                 ..b
             },
+            Binding {
+                member: Some("tester@example.com"),
+                ..b
+            },
         ] {
             assert!(k.open(&moved, &sealed).is_none());
         }
         assert!(key(2).open(&b, &sealed).is_none());
+        // A member's value opens as theirs only, not as the owner's.
+        let mine = Binding {
+            member: Some("tester@example.com"),
+            ..b
+        };
+        let theirs = k.seal(&mine, b"sk-test-mine").unwrap();
+        assert_eq!(k.open(&mine, &theirs).unwrap().as_str(), "sk-test-mine");
+        for member in [None, Some("tester2@example.com")] {
+            assert!(k.open(&Binding { member, ..b }, &theirs).is_none());
+        }
         // Scoped and aliased values open only under their own binding.
         let scoped = Binding {
             kind: "openai-compatible",

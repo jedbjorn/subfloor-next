@@ -40,7 +40,7 @@ Checks U04 S03 S04 U08 W06
 2. An amber exclamation takes priority over blue activity and a green check. [Check in](#check-in-across-projects) takes you to the exact chat. Check **Jobs** for failed commands. Green means your work finished successfully in the last 24 hours.
 3. To open the current repository, choose **Status → Repository**. For a local checkout, **Copy path** gives you the path on the server.
 4. Choose **Global settings** from the drawer for personal preferences and connections. Project model presets stay in the project's **Settings** tab.
-5. As the server owner, keep shared provider keys in **Global settings → Vault** and one project's tokens in its **Settings → Tokens**. Use **Rotate** to change a value. See the [token vault](workspace.md#token-vault).
+5. Keep your provider keys in **Global settings → Vault** and one project's in its **Settings → Tokens**. They serve your own runs; the server owner also keeps project tokens such as GitHub there. Use **Rotate** to change a value. See the [token vault](workspace.md#token-vault).
 
 Checks S01 U15 U16 U17 M10 M11 S11
 
