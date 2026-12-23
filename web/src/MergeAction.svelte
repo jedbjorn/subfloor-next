@@ -49,5 +49,5 @@
 {/if}
 
 <style>
-  .link { display: inline-flex; align-items: center; gap: 4px }
+  .link { display: inline-flex; align-items: center; justify-self: start; gap: 4px }
 </style>

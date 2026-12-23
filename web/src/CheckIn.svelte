@@ -330,11 +330,11 @@
   :global(.item.thread) h4 { color: var(--soft); font-size: 13px }
   :global(.item.question) p { font-weight: 500; margin: 5px 0 }
   .actions { justify-content: space-between; gap: 12px }
-  .link { min-height: 34px }
+  .link { display: inline-flex; align-items: center; min-height: 34px }
   .open::after { content: ''; position: absolute; inset: 0; border-radius: 12px }
   .link:not(.open) { position: relative }
-  /* Above the card-wide link, so the pointer reaches the sign. */
-  .actions :global(.sig), .actions :global(.st) { position: relative; z-index: 1 }
+  /* Above the card-wide link, so the pointer reaches them. */
+  .actions :global(.sig), .actions :global(.st), .actions :global(button.link) { position: relative; z-index: 1 }
   .aside { margin-left: auto; color: var(--dim) }
   @media (max-width: 600px) {
     .link { min-height: 40px }

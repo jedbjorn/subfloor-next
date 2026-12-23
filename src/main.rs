@@ -48,6 +48,7 @@ mod scheduler;
 mod server_update;
 mod sharing;
 mod skills;
+mod starters;
 mod steering;
 mod team;
 mod teammates;

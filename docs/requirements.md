@@ -78,6 +78,7 @@ An available feature can still depend on a trusted Linux host, an installed harn
 | W22 | Available | Refer to a feature by a short, stable number. | Roadmap, feature detail, cli features | Move a card or split its stream and check that its number stays with the same project and feature. Reimported records get fresh numbers. An ambiguous title asks for the number before starting work. |
 | W23 | Available | Launch a quick or medium implementation with a preferred delivery preset. | Settings → Model presets → Delivery defaults, then Chats → DEV | Set Quality once. Choose a quick or medium Build, type the goal and send. The next client gets the same review, drive and helper choices. A one-off Direct exception leaves your defaults intact. |
 | W24 | Available | Start work from a chat without finding a button. | Chats → a role's reply → launch form | Describe a fix to DEV. Its reply opens the launch form filled in. Change a value and start: that is what runs. Escape leaves a card with Open. A value the server corrected shows a note, and merging stays off unless you asked for it yourself. |
+| W25 | Available | Begin a role's usual task from one card. | New chat → a card | Choose **Mini-sprint** and send. DEV settles a spec with you and opens the launch form; your Start launches it. PLN, REV and ADM show their own cards. A member sees no ADM task. The next turn keeps the session. |
 
 ## Integrated review and verification
 
@@ -115,7 +116,7 @@ These are the delivery paths to compare with the original Subfloor. Preserve the
 | ID | Status | Requirement | Where to find it | How to check it and what remains |
 | --- | --- | --- | --- | --- |
 | M01 | Available | Save project presets per user and per role. | Settings → Model presets | Change DEV for one project. PLN, another project and another login retain their own settings. |
-| M02 | Available | Choose a preset at launch. | New chat or Start sprint | Choose Something big, Medium feature, Quick fix or Ask a question. Empty DEV cards marked Build explicitly select implementation. Changing the workload or model in an Ask draft alone keeps it an Ask. |
+| M02 | Available | Choose a preset at launch. | New chat or Start sprint | Choose a card and see its preset below the composer, then pick another workload or model. The task stays. Changing the workload or model in an Ask draft alone keeps it an Ask. |
 | M03 | Available | Choose a primary and fallback with model and effort. | Settings → Model presets → role | Set Codex and Claude Code alternatives. The lead can be pinned for a chat. Follow preset returns to the saved choice. |
 | M04 | Available | Offer ready-made model families and follow the latest compatible release. | Settings → Model presets, Status | Fill missing presets across workloads and roles. Opt into the latest compatible numbered Astra, Sol or Luna for a primary or alternate on explicit Codex refresh. Claude uses editable aliases or supplied IDs. Full discovery remains open in M12. |
 | M05 | Available | Hold back the last part of a reported usage window, 10 percent unless the owner moves it. | Model presets → fallback, Status | With a configured fallback, new assignments check applicable windows. At the reserve the host can switch or block. **Go over** lets that turn or launch continue. An explicit override bypasses routing. Active work continues. |

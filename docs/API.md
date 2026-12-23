@@ -127,7 +127,7 @@ type Selection = {
 type RunRequest = {
   request_id?:string, conversation_id?:string|null, prompt:string, kind:Kind, role?:Role,
   feature_id?:string, selection?:Selection, reviewer?:Selection, planner?:Selection,
-  setup?:boolean, spec_review?:{ document_id:string, revision:number },
+  setup?:boolean, starter?:string, spec_review?:{ document_id:string, revision:number },
   launch?:{project:string, user:string, grant:string, timeout_seconds:number,
            expected:DeliveryPolicy|null, override?:boolean, from_run?:string} |
           {use_current:true, drive?:boolean},
@@ -140,6 +140,8 @@ type RunRequest = {
 ```
 
 An optional `request_id` binds an assignment's full submitted options within the project and login. Exact retries return the original receipt. Conflicting content under the same ID returns 409. Retry the original request with its preserved selections. The browser keeps an in-memory retry action for lost responses. A new request intentionally authorizes new work. Prompts are capped at 32 KiB.
+
+`starter` begins a new Ask with a role's task: `mini-sprint` for DEV; `explore-idea`, `follow-up-spec` or `big-feature` for PLN; `investigate-problem` for REV; `add-machine`, `set-up-project` or `admin-work` for ADM and a project admin. It adds a procedure and records to the first instructions and grants nothing. Any other use returns 400.
 
 A reviewer requires a saved check. Reviewed assignments default to automatic repair (`repairs:1`); `0` stops at the first request for changes. Repairs repeat until REV approves, stalls or fails; after the delivery default `review_rounds` (5) without approval the run blocks with a question until `POST /runs/{id}/escalation`. `planner` requires Sprint and reviewer. Live drive includes automatic repairs. It requires a reviewer, a saved scenario and at least one repair. Omit `repairs` for the default. An explicit zero with `live_drive:true` is rejected before queueing. `wake_on_jobs` requires an unreviewed Codex Build/Sprint. `yolo` requires a reviewed Build or Sprint: steps decide instead of asking, the round-5 check-in continues automatically (recorded in `escalations` with `auto:true`), and before settling a `liberties` step checks the declared liberties into `delivery.liberties`. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
 

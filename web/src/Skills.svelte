@@ -21,8 +21,10 @@
     name: string
     description: string
     body: string
-    trigger: keyof typeof triggers
+    trigger: keyof typeof triggers | 'starter'
     builtin: boolean
+    /** The role whose New chat card gives it. */
+    role?: string
     everyone: boolean
     users: string[]
     enabled: boolean
@@ -34,11 +36,12 @@
   const bytes = (value: string) => new TextEncoder().encode(value).length
   const person = (login: string) => login === 'local' ? 'Host operator' : login
   function triggerLabel(skill: Skill) {
+    if (skill.role) return skill.role + ' card'
     if (skill.builtin && skill.name === 'plan-feature') return 'PLN'
     if (skill.builtin && skill.name === 'review-change') return 'REV'
     if (skill.builtin && skill.name === 'configure-dev') return 'ADM setup'
     if (skill.builtin && skill.name === 'manage-fleet') return 'DevOps'
-    return triggers[skill.trigger]
+    return skill.trigger === 'starter' ? 'Card' : triggers[skill.trigger]
   }
   let endpoint = $derived('/projects/' + ws.project!.id + '/skills')
   let admin = $derived(ws.project!.role === 'admin')

@@ -93,7 +93,7 @@ Checks D19 D07 S07 A06 D03
 
 ## Set up a project with ADM
 
-1. As a project admin, choose **Set up dev** in chat or **Admin → Environments → Manage with ADM**. Check any draft already open. There is no mode to switch: ADM answers a question and acts on a request.
+1. As a project admin, choose **ADM → New chat → Set up this project** or **Admin → Environments → Manage with ADM**. Check any draft already open. There is no mode to switch: ADM answers a question and acts on a request.
 2. Describe the outcome, such as “Use Builder with PostgreSQL, run the usual checks and exercise the checkout flow.” ADM inspects the repository and runs the setup. The server checks its authority before acting.
 3. Look for the committed revision, check results and active target in the receipt. A failed baseline keeps the old settings. A machine that was attached during setup can remain available.
 4. If the project needs a shared machine, ask ADM to request one. The owner can offer it through DevOps. Tell ADM to continue with the assigned machine. Another project can reuse it without repeating enrollment.
@@ -162,13 +162,13 @@ Checks U13 U14 O01 O06 P05 P06 D18
 ## Set up Quality once
 
 1. In **Settings → Model presets → Delivery defaults** choose **Use Quality for quick and medium**. Add **Live drive** to either workload if it should exercise the running candidate. Select **Save defaults**. Your choice follows your account in this project.
-2. In an empty DEV chat, choose **Quick fix** or **Medium feature** on a card marked **Build**. The card shows the delivery choice. Describe the change and send. The new mini-sprint appears on the board.
+2. In an empty DEV chat, choose **Quick fix**, or **Build** and **Medium feature** under the composer. The line below shows the delivery choice. Describe the change and send. The new mini-sprint appears on the board.
 3. If a check or scenario is missing, choose **Open Admin**. Tell ADM what success looks like. Return to your draft once ADM has tested the settings. An existing ADM draft stays intact.
 4. **Live drive** includes automatic repairs. You can change the delivery options for one request. For example, use **Direct this time** if you want to proceed without independent review.
 
 Checks W23 V22 V16 W17 Q06
 
-![Pick a workload](preview/delivery-start.png)
+![Pick a card](preview/delivery-start.png)
 ![Personal settings](preview/delivery-defaults.png)
 ![Saved options on a phone](preview/delivery-defaults-phone.png)
 ![One choice to start](preview/delivery-start-phone.png)
@@ -253,6 +253,17 @@ Checks V11 V23 P09 P10
 ![Review in chat](preview/spec-chat.png)
 ![Earlier version](preview/phone-review-source.png)
 ![Restore draft](preview/phone-restore-preview.png)
+
+## Start a role on a task
+
+1. Open **Chats → DEV → New chat** and choose **Mini-sprint**. Say what you want in a sentence, or just send.
+2. DEV asks what would change the result, drafts a short spec and goes through it with you.
+3. Once you agree, the launch form opens with that spec. Check it and start. Nothing runs before that.
+4. Try the other roles: PLN explores an idea, plans a follow-up or a big feature. REV investigates a problem and changes nothing. ADM adds a machine, sets up the project or looks after it.
+
+Choose a card again to take it back, or ignore the cards and write.
+
+Checks W25 W24 W17
 
 ## Let a role open the launch form
 

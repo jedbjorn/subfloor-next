@@ -160,6 +160,7 @@ try {
   else if (path === '--sprint-go-ui') await (await import('./sprint_go.mjs')).sprintGo(page, url, JSON.parse(verification), shot)
   else if (path === '--defaults-ui') await (await import('./defaults.mjs')).defaults(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--launch-form-ui') await (await import('./launch_form.mjs')).launchForm(page, url, JSON.parse(verification), shot)
+  else if (path === '--role-starters') await (await import('./role_starters.mjs')).roleStarters(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--communication-ui') await (await import('./communication.mjs')).communication(page, url, JSON.parse(verification), shot)
   else if (path === '--questions-ui') await (await import('./questions.mjs')).questions(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--select-model') await (await import('./select_model.mjs')).selectModel(page, browser, url, JSON.parse(verification), shot)

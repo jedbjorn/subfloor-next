@@ -46,6 +46,11 @@ fn builtin(source: &str) -> (&str, &str, &str) {
     )
 }
 
+#[cfg(test)]
+pub(crate) fn name(source: &str) -> &str {
+    builtin(source).0
+}
+
 /// A bundled skill's instructions without its front matter.
 pub(crate) fn body(source: &str) -> &str {
     builtin(source).2
@@ -97,6 +102,15 @@ async fn list(
             json!({"id":name,"name":name,"description":description,"body":body,
             "builtin":true,"everyone":true,"enabled":true,"revision":2,"users":[],
             "trigger":if name=="deliver-sprint"{"sprint"}else{"manual"}}),
+        );
+    }
+    // What the New chat cards give a role (src/starters.rs), for reading.
+    for starter in crate::starters::STARTERS {
+        let (name, description, body) = builtin(starter.source);
+        skills.push(
+            json!({"id":format!("starter/{name}"),"name":name,"description":description,"body":body,
+            "builtin":true,"everyone":true,"enabled":true,"revision":1,"users":[],
+            "trigger":"starter","role":starter.role}),
         );
     }
     Ok(Json(json!({"members":members,"skills":skills})))

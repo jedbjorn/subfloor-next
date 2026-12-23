@@ -37,7 +37,6 @@ def exercise(h, project, fresh):
             return merge.pr_watch.until(check, timeout, 0.05, what)
         except AssertionError:
             print("\n".join((root / "daemon.log").read_text(errors="replace").splitlines()[-25:]))
-            print((claude_holds.parent / "crash.log").read_text() if (claude_holds.parent / "crash.log").exists() else "no crash")#TMP
             print(sql("SELECT run_id,unit,state,waits,unit_run FROM work_items ORDER BY id"))
             print(sql("SELECT id,kind,step,status,held,progress,delivery->>'stage',question FROM runs ORDER BY created_at DESC LIMIT 25"))
             print(sql("SELECT run_id,number,state,draft,approved_tree IS NOT NULL,ci_state,mergeable_state,merge_wait FROM pull_requests ORDER BY number"))
@@ -144,7 +143,7 @@ def exercise(h, project, fresh):
     merge.git(repo, "add", "calculator.py", "shared.txt")
     merge.git(repo, "commit", "-qm", "Correct addition")
     request(path, {**project, "mode": "small"})
-    write_ci({"rounds": {str(n): [job("Tests")] for n in range(5)}})
+    write_ci({"rounds": {str(n): [job("Tests")] for n in range(20)}})
 
     # ---- No GitHub connection: one unit after another, in one checkout
     run = sprint(unit("First note", "HOLD:old-one", write={"one.txt": "1\n"}), unit("Second note", write={"two.txt": "2\n"}))
@@ -224,7 +223,7 @@ def exercise(h, project, fresh):
           " nothing merges without the person's word, and the sprint says which merge it waits for.", flush=True)
 
     # ---- Merges allowed at launch: by itself. A red unit holds up no other
-    green = {"rounds": {str(n): [job("Tests")] for n in range(5)}}
+    green = {"rounds": {str(n): [job("Tests")] for n in range(20)}}
     # Unit 1 is red; its repair stays in CI until the test says so.
     write_ci({**green, "files": [["ci_ok.txt", "-", [job("Tests", None)]], ["red.txt", "-", [job("Tests", "failure")]]]})
     run = sprint(
@@ -248,7 +247,7 @@ def exercise(h, project, fresh):
           " while the others go on and merge.", flush=True)
 
     # ---- The default branch moves under approved units
-    write_ci({"rounds": {str(n): [job("Tests")] for n in range(5)}})
+    write_ci({"rounds": {str(n): [job("Tests")] for n in range(20)}})
     before = len(merged())
     run = sprint(
         unit("First in", write={"sync-first.txt": "1\n"}),
@@ -333,7 +332,7 @@ def exercise(h, project, fresh):
           " a conflict to DEV, and none counts as a round. The branch only grows.", flush=True)
 
     # ---- Reports beside builds; REV's findings; an empty sprint grant stays its own
-    write_ci({"rounds": {str(n): [job("Tests")] for n in range(5)}})
+    write_ci({"rounds": {str(n): [job("Tests")] for n in range(20)}})
     run = sprint(
         unit("Look around", "Say what is there.", kind="report"),
         unit("Reviewed note", "REV_REPAIR", requires=[1], write={"reviewed.txt": "v\n"}),

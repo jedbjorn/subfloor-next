@@ -185,6 +185,10 @@ fn alive(pid: u32) -> bool {
 /// The update in flight, if any. A finished or abandoned run is recorded
 /// as the outcome to show once, and its state file is removed.
 async fn ingest(app: &App) -> Option<&'static str> {
+    // One at a time: two requests that both read the finished run would
+    // record it twice, and show an outcome again that was already seen.
+    static RECORDING: Mutex<()> = Mutex::const_new(());
+    let _one = RECORDING.lock().await;
     let path = folder(app).join("status.json");
     let mut progress = read_progress(&path)?;
     if progress.state != "finished" {

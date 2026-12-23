@@ -259,7 +259,7 @@ async function chats() {
 }
 async function delivery() {
   await page.goto(url + '&draft=DEV')
-  await button('Build Quick fix · Direct').click()
+  await button('Quick fix').click()
   assert.equal(await field('Wake DEV when jobs finish').count(), 0)
   await button('Review and Live drive').click()
   await dialog.getByLabel(/Independent review/).check()

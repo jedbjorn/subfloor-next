@@ -120,9 +120,14 @@ fn lines(rows: Vec<Value>, feature: Option<Uuid>) -> String {
     out
 }
 
-/// What teammates have in progress, for the turns that plan: PLN's and ADM's.
+/// What teammates have in progress, one line each.
+pub(crate) async fn work_now(app: &App, project: Uuid, login: &str) -> sqlx::Result<String> {
+    Ok(lines(work(app, project, login).await?, None))
+}
+
+/// The same for the turns that plan: PLN's and ADM's.
 pub(crate) async fn planning(app: &App, project: Uuid, login: &str) -> sqlx::Result<String> {
-    let lines = lines(work(app, project, login).await?, None);
+    let lines = work_now(app, project, login).await?;
     Ok(if lines.is_empty() {
         lines
     } else {

@@ -1,5 +1,6 @@
 import type { Role } from './api'
 import { initialSelection } from './models.svelte'
+import { setupPrompt } from './starters'
 import { draftScope, workspace as ws } from './workspace.svelte'
 
 export function draftKey(role: Role, thread?: string, context?: string) {
@@ -25,14 +26,13 @@ export function askDraft(role: Role, prompt: string) {
   ws.newChat(role)
 }
 
-export const setupPrompt = 'Set up dev for this project. Find and run the usual checks on the active target and save them if they pass.'
-
 // Keep existing questions, unconfirmed turns and drafts in other roles intact.
 export function setupDraft(prompt = setupPrompt) {
   if (ws.project?.role !== 'admin') return
   const key = draftKey('ADM')
   if (!hasDraft('ADM')) {
-    ws.drafts[key] = createAskDraft('ADM', prompt, ws.drafts[key]?.selection)
+    ws.drafts[key] = { ...createAskDraft('ADM', prompt, ws.drafts[key]?.selection),
+      starter: prompt === setupPrompt ? 'set-up-project' : undefined }
   }
   ws.newChat('ADM')
 }

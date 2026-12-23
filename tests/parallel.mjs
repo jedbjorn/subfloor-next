@@ -52,7 +52,8 @@ try {
       await page.getByRole('button', { name: 'Check in', exact: true }).click()
       const panel = page.getByRole('dialog', { name: 'Check in' })
       await panel.getByText('PR #' + pull + ' · Ready to merge · starts unit 4').waitFor()
-      await panel.getByRole('button', { name: 'Merge when ready' }).first().waitFor()
+      // Reached by the pointer, not covered by the card's own link.
+      await panel.getByRole('button', { name: 'Merge when ready' }).first().click({ trial: true })
       await shot('checkin')
     }
     await page.close()

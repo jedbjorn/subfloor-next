@@ -64,7 +64,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   }
 
   await page.goto(draft('PLN'))
-  await button('Something big').click()
+  await page.getByLabel('Workload', { exact: true }).selectOption('big')
   assert.match(await lead.innerText(), /planner.*high/)
   await lead.click()
   await choices.getByText('gpt-6.3-luna', { exact: true }).click()
@@ -74,7 +74,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   assert(await apply.isEnabled())
   await page.keyboard.press('Escape')
   assert.match(await lead.innerText(), /planner.*high/)
-  await button('Ask a question').click()
+  await page.getByLabel('Workload', { exact: true }).selectOption('question')
   const first = 'Compare two plans for rounding calculator totals.'
   await prompt.fill(first)
   await lead.press('Enter')

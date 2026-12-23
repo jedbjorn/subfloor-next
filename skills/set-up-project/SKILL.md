@@ -1,0 +1,5 @@
+---
+name: set-up-project
+description: Get a project ready for work that can be built and checked.
+---
+Get this project to where DEV can build and REV can trust the result: a dev target that fits, a check that proves the project works, and only the add-ons its tests need. See what is there, fix what is missing and run the check. Then say what works now and, in a line each, what else would be worth setting up.

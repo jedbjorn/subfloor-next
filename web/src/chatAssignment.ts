@@ -1,6 +1,7 @@
 import { models } from './models.svelte'
 import { helperChoices, matchesGrant } from './mixed'
 import { needsSetup } from './deliveryDefaults'
+import { starterCard } from './starters'
 import { workspace as ws, type Assignment, type Draft } from './workspace.svelte'
 
 // Resolve exactly what Send will use, independent of message edits. Each
@@ -11,6 +12,7 @@ export function chatAssignment(draft: Draft) {
   const { workload } = draft.selection
   const expected = build && workload !== 'question' ? ws.data!.delivery_defaults![workload] : null
   const latest = ws.runs.at(-1)
+  const card = starterCard(ws.role, project.role === 'admin', draft.starter)
   const linked = ws.thread ? latest?.feature_id : ws.route.context
   const selection = models.request(ws.role, draft.selection)
   const role = draft.review?.reviewer
@@ -31,6 +33,7 @@ export function chatAssignment(draft: Draft) {
   const fields: Omit<Assignment, 'prompt'> = {
     kind: draft.kind, role: ws.role, conversation_id: ws.thread?.id ?? null,
     feature_id: !ws.thread ? ws.route.context : undefined,
+    starter: !ws.thread && !build && card?.opening ? card.key : undefined,
     selection, wake_on_jobs: build && !review && !mixed && selection.expected.provider === 'codex' && draft.wake,
     mixed_helpers: mixed?.choices, reviewer: review?.reviewer, live_drive: review?.live_drive, repairs: review?.repairs,
     yolo: review && 'yolo' in review && review.yolo ? true : undefined,

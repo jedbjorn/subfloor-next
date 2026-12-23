@@ -226,6 +226,11 @@ pub(crate) async fn merged_onto(
         .context("Timed out merging the default branch")?
 }
 
+/// What every candidate's evidence opens with: what was checked.
+fn evidence(base: &str, tree: &str) -> String {
+    format!("Base commit {base}\nCandidate tree {tree}\n")
+}
+
 /// Move this work's worktree to that merge: the new candidate.
 pub(crate) async fn sync(
     job: &Job,
@@ -239,6 +244,7 @@ pub(crate) async fn sync(
         let tree = checkout.snapshot().await?;
         let diff = clean(checkout.patch(&tree).await?)?;
         Ok(Outcome {
+            verification: evidence(&checkout.base, &tree),
             base: checkout.base,
             tree,
             diff,
@@ -782,7 +788,7 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     }
     // Even with a question pending, a candidate holding a vault value stops here.
     out.diff = clean(std::mem::take(&mut out.diff))?;
-    out.verification = format!("Base commit {}\nCandidate tree {}\n", out.base, out.tree);
+    out.verification = evidence(&out.base, &out.tree);
     if out.question.is_some() {
         out.verification
             .push_str("Stopped before verification for an operator decision.");

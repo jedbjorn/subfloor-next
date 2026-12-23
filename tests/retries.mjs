@@ -107,7 +107,7 @@ export async function retries(page, url, project) {
   await send('Recover the original workload')
   await button('Retry original request').waitFor()
   await button('Build').click()
-  await button('Medium feature').click()
+  await page.getByLabel('Workload', { exact: true }).selectOption('medium')
   assert(await button('Send message').isDisabled())
   await page.getByRole('alert').getByText(/ask · DEV · Ask a question/).waitFor()
   await page.unroute('**/api/state?*')

@@ -49,6 +49,8 @@ export type Draft = {
   target?: string; updateId?: string; wake: boolean; busy?: boolean; error?: string
   review?: BuildReview | null
   helpers?: HelperGrant | null
+  /** The New chat card chosen for this draft (starters.ts). */
+  starter?: string
   snapshot?: string
   choseLead?: boolean
   literal?: boolean
@@ -66,6 +68,8 @@ export type Assignment = {
   mixed_helpers?: HelperChoice[]
   stream_split?: { stream_id: string }
   selection: LeadRequest; wake_on_jobs: boolean; feature_id?: string | null
+  /** The task a new chat begins with (starters.ts). */
+  starter?: string
   reviewer?: LeadRequest; planner?: LeadRequest; repairs?: RepairLimit; live_drive?: boolean; max_units?: UnitLimit
   yolo?: boolean
   merge_approved?: boolean
@@ -557,7 +561,12 @@ class Workspace {
       void this.refresh()
       connect()
     }
-    const offline = () => { this.stale = true }
+    const offline = () => {
+      // A read that was already in flight would report the lost connection as live.
+      this.request?.abort()
+      this.request = undefined
+      this.stale = true
+    }
     const check = setInterval(() => {
       if (!document.hidden && !this.connected && !this.request) void this.refresh()
     }, 5000)
