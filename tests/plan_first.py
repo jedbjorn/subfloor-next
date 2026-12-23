@@ -227,11 +227,11 @@ def exercise(h, project, fresh):
         {names}
         DROP FUNCTION handoff_offer_item(uuid);
         DROP TABLE handoff_offers;
-        DELETE FROM _sqlx_migrations WHERE version>=106;
+        DELETE FROM _sqlx_migrations WHERE version BETWEEN 106 AND 108;
         COMMIT;""")
     assert not count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'")
     h.launch()
-    assert count("_sqlx_migrations", "version>=106") == 3
+    assert count("_sqlx_migrations", "version BETWEEN 106 AND 108") == 3
     assert count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'") == 1
     for run in (going, queued):
         run = wait(run, "verified", timeout=120)
