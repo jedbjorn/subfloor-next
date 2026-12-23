@@ -242,7 +242,13 @@ struct Stream {
     features: Vec<Uuid>,
 }
 async fn insert_stream(tx: &mut Tx<'_>, pid: Uuid, parent: Option<Uuid>, s: &Stream) -> Api<Uuid> {
-    text(&s.purpose, 512).or_else(|e| if s.purpose.trim().is_empty() { Ok("") } else { Err(e) })?;
+    text(&s.purpose, 512).or_else(|e| {
+        if s.purpose.trim().is_empty() {
+            Ok("")
+        } else {
+            Err(e)
+        }
+    })?;
     let id = sqlx::query_scalar(
         "INSERT INTO streams(project_id,parent_id,name,purpose)
         VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id",

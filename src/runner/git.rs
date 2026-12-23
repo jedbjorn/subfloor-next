@@ -193,6 +193,179 @@ pub(super) async fn objects(path: &Path) -> Result<PathBuf> {
     Ok(fs::canonicalize(query(path, &args).await?).await?)
 }
 
+/// A tree with its submodules' files in place of the links to them, in a
+/// private repository of its own. The project is not changed.
+pub(super) struct Flat {
+    pub checkout: Checkout,
+    pub tree: String,
+    _scratch: super::scratch::Scratch,
+    missing: Vec<String>,
+}
+
+impl Flat {
+    /// What a person reads when a submodule was not on this computer.
+    pub fn note(&self) -> Option<String> {
+        (!self.missing.is_empty()).then(|| {
+            format!(
+                "Submodules not on the server, so left out: {}. Run git submodule update --init in the project.\n",
+                self.missing.join(", ")
+            )
+        })
+    }
+}
+
+/// The submodule links of a tree: commit and path.
+async fn links(repo: &Path, tree: &str) -> Result<Vec<(String, String)>> {
+    ensure!(object_id(tree), "Invalid tree");
+    let mut cmd = git(repo);
+    cmd.args(["ls-tree", "-r", "-z", tree]);
+    let room = crate::scheduler::memory::room();
+    let (status, out, _) = process::execute(&mut cmd, &[], |p| process::capture(p, room)).await?;
+    ensure!(status.success() && !out.truncated, "Cannot read the tree");
+    Ok(out
+        .bytes
+        .split(|b| *b == 0)
+        .filter_map(|row| row.strip_prefix(b"160000 commit "))
+        .filter_map(|row| {
+            let (id, path) = std::str::from_utf8(row).ok()?.split_once('\t')?;
+            object_id(id).then(|| (id.to_owned(), path.to_owned()))
+        })
+        .collect())
+}
+
+fn object_id(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+pub(super) async fn has_submodules(repo: &Path, tree: &str) -> Result<bool> {
+    Ok(!links(repo, tree).await?.is_empty())
+}
+
+/// The tree with every submodule's files in it. None when it has none.
+pub(super) async fn flat(checkout: &Checkout, tree: &str) -> Result<Option<Flat>> {
+    let repo = &checkout.path;
+    let first = links(repo, tree).await?;
+    if first.is_empty() {
+        return Ok(None);
+    }
+    let scratch = process::scratch()?;
+    let own = scratch.path().join("flat");
+    fs::create_dir(&own).await?;
+    let format = query(repo, &["rev-parse", "--show-object-format"]).await?;
+    let format = format!("--object-format={format}");
+    query(&own, &["init", "--quiet", "--bare", "--template=", &format]).await?;
+    let mut stores = vec![objects(repo).await?];
+    // Where a repository keeps the submodules it has downloaded.
+    let mut homes = Vec::new();
+    for of in ["--git-dir", "--git-common-dir"] {
+        let dir = query(repo, &["rev-parse", "--path-format=absolute", of]).await?;
+        homes.push(PathBuf::from(dir).join("modules"));
+    }
+    save_stores(&own, &stores).await?;
+    let index = own.join("flat-index");
+    let edit = async |args: &[&str]| {
+        let mut cmd = git(&own);
+        // Git edits an index only beside a work tree. No file is written there.
+        cmd.env("GIT_INDEX_FILE", &index)
+            .env("GIT_DIR", &own)
+            .env("GIT_WORK_TREE", &own)
+            .args(args);
+        process::output(&mut cmd, 16384).await
+    };
+    edit(&["read-tree", tree]).await?;
+    let mut missing = Vec::new();
+    // A submodule can have its own: (tree that names it, its path, commit, homes).
+    let mut queue: Vec<_> = first
+        .into_iter()
+        .map(|(id, path)| (tree.to_owned(), String::new(), path, id, homes.clone()))
+        .collect();
+    while let Some((parent, prefix, path, id, homes)) = queue.pop() {
+        let whole = format!("{prefix}{path}");
+        edit(&["update-index", "--force-remove", "--", &whole]).await?;
+        let mut found = None;
+        if let Some(name) = module_name(&own, &parent, &path).await {
+            for home in &homes {
+                let dir = home.join(&name);
+                if !stores.contains(&dir.join("objects")) && dir.join("objects").is_dir() {
+                    stores.push(dir.join("objects"));
+                    save_stores(&own, &stores).await?;
+                }
+                if found.is_none()
+                    && query(&own, &["cat-file", "-e", &format!("{id}^{{commit}}")])
+                        .await
+                        .is_ok()
+                {
+                    found = Some(dir.join("modules"));
+                }
+            }
+        }
+        let Some(home) = found else {
+            missing.push(whole);
+            continue;
+        };
+        let inner = query(&own, &["rev-parse", "--verify", &format!("{id}^{{tree}}")]).await?;
+        edit(&["read-tree", &format!("--prefix={whole}/"), &inner]).await?;
+        for (id, path) in links(&own, &inner).await? {
+            queue.push((
+                inner.clone(),
+                format!("{whole}/"),
+                path,
+                id,
+                vec![home.clone()],
+            ));
+        }
+    }
+    let tree = edit(&["write-tree"]).await?.trim().to_owned();
+    missing.sort();
+    Ok(Some(Flat {
+        checkout: Checkout {
+            path: own,
+            base: checkout.base.clone(),
+        },
+        tree,
+        _scratch: scratch,
+        missing,
+    }))
+}
+
+async fn save_stores(own: &Path, stores: &[PathBuf]) -> Result<()> {
+    let mut list = String::new();
+    for store in stores {
+        let path = store.to_str().context("Unsupported path")?;
+        ensure!(!path.contains('\n'), "Unsupported path");
+        list += path;
+        list.push('\n');
+    }
+    Ok(fs::write(own.join("objects/info/alternates"), list).await?)
+}
+
+/// The name `.gitmodules` gives the submodule at `path`: also the folder of
+/// its repository, so only a plain relative path counts.
+async fn module_name(repo: &Path, tree: &str, path: &str) -> Option<String> {
+    let blob = format!("{tree}:.gitmodules");
+    let list = query(
+        repo,
+        &[
+            "config",
+            "--blob",
+            &blob,
+            "--get-regexp",
+            r"^submodule\..*\.path$",
+        ],
+    )
+    .await
+    .ok()?;
+    let name = list.lines().find_map(|line| {
+        let (key, value) = line.split_once(' ')?;
+        (value == path).then_some(key.strip_prefix("submodule.")?.strip_suffix(".path")?)
+    })?;
+    Path::new(name)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+        .then(|| name.to_owned())
+        .filter(|n| !n.is_empty())
+}
+
 async fn files(repo: &Path, tree: &str, dir: &Path) -> Result<()> {
     ensure!(
         matches!(tree.len(), 40 | 64) && tree.bytes().all(|c| c.is_ascii_hexdigit()),
@@ -206,6 +379,7 @@ async fn files(repo: &Path, tree: &str, dir: &Path) -> Result<()> {
     let mut checkout = git(repo);
     checkout
         .env("GIT_INDEX_FILE", index)
+        .env("GIT_WORK_TREE", dir)
         .args(["checkout-index", "--all"])
         .arg(format!("--prefix={}/", dir.display()));
     process::output(&mut checkout, 16384)
@@ -682,6 +856,73 @@ impl Checkout {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[tokio::test]
+    async fn submodules_come_with_the_copy_a_check_runs_in() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let make = async |name: &str, file: &str| -> Result<PathBuf> {
+            let path = root.path().join(name);
+            fs::create_dir(&path)?;
+            initialize(&path).await?;
+            query(&path, &["config", "user.name", "Test"]).await?;
+            query(&path, &["config", "user.email", "test@example.com"]).await?;
+            fs::write(path.join(file), name)?;
+            query(&path, &["add", "."]).await?;
+            query(&path, &["commit", "-qm", "Start"]).await?;
+            Ok(path)
+        };
+        let nest = async |outer: &Path, inner: &Path, at: &str| -> Result<()> {
+            let allow = ["-c", "protocol.allow=always", "submodule", "--quiet", "add"];
+            let from = inner.to_str().unwrap();
+            query(outer, &[&allow[..], &[from, at]].concat()).await?;
+            query(outer, &["commit", "-qm", "Nest"]).await?;
+            Ok(())
+        };
+        let deep = make("deep", "deep.txt").await?;
+        let lib = make("lib", "lib.txt").await?;
+        nest(&lib, &deep, "vendor/deep").await?;
+        let gone = make("gone", "gone.txt").await?;
+        let app = make("app", "app.txt").await?;
+        nest(&app, &lib, "libs/lib").await?;
+        nest(&app, &gone, "gone").await?;
+        let mut deeper = git(&app);
+        deeper.args([
+            "-c",
+            "protocol.allow=always",
+            "submodule",
+            "--quiet",
+            "update",
+        ]);
+        deeper.args(["--init", "--recursive"]);
+        process::output(&mut deeper, 16384).await?;
+        fs::remove_dir_all(app.join(".git/modules/gone"))?;
+        let checkout = Checkout {
+            path: app.clone(),
+            base: String::new(),
+        };
+        let tree = query(&app, &["rev-parse", "HEAD^{tree}"]).await?;
+        assert!(has_submodules(&app, &tree).await?);
+        let flat = flat(&checkout, &tree).await?.unwrap();
+        let copy = root.path().join("copy");
+        fs::create_dir(&copy)?;
+        task_copy(&flat.checkout.path, &flat.tree, &copy).await?;
+        assert_eq!(fs::read_to_string(copy.join("libs/lib/lib.txt"))?, "lib");
+        let inner = copy.join("libs/lib/vendor/deep/deep.txt");
+        assert_eq!(fs::read_to_string(&inner)?, "deep");
+        assert!(flat.checkout.copy_matches(&copy, &flat.tree).await?);
+        fs::write(inner, "changed")?;
+        assert!(!flat.checkout.copy_matches(&copy, &flat.tree).await?);
+        assert!(flat.note().unwrap().contains("left out: gone."));
+        assert!(
+            super::flat(
+                &checkout,
+                &query(&deep, &["rev-parse", "HEAD^{tree}"]).await?
+            )
+            .await
+            .is_err()
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn a_candidate_tree_cannot_include_tracked_proofs() -> Result<()> {

@@ -497,7 +497,7 @@ pub(super) async fn invoke(
                 Arc::downgrade(child),
                 crate::runner::lease_time(job.timeout),
             )
-                .ok_or(Posture)?,
+            .ok_or(Posture)?,
         )
     };
     let mut cmd = if native {

@@ -143,6 +143,21 @@ impl Snapshot {
             "Dependabot integration requires the local runner."
         );
         ensure!(oid(base, base.len()) && oid(tree, base.len()));
+        // Submodules live beside the project's own objects. Each step puts
+        // their files in its copy (`git::flat`).
+        if git::has_submodules(Path::new(path), tree).await? {
+            return Ok(Self {
+                checkout: git::Checkout {
+                    path: path.into(),
+                    base: base.to_owned(),
+                },
+                _scratch: process::scratch()?,
+                tree: tree.into(),
+                remote,
+                packs,
+                bot_pr,
+            });
+        }
         let mut cmd = bundle::object_command(Path::new(path)).await?;
         cmd.args([
             include_str!("acceptance.sh"),

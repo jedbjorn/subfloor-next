@@ -167,6 +167,10 @@ pub(super) async fn observe(
             .await?
     } else {
         let _lease = super::dev::lease(crate::environments::HERE).await;
+        let flat = git::flat(checkout, tree).await?;
+        let (checkout, tree) = flat
+            .as_ref()
+            .map_or((checkout, tree), |f| (&f.checkout, f.tree.as_str()));
         let scratch = super::scratch::drive()?;
         let dir = scratch.path().join("checkout");
         fs::create_dir(&dir).await?;

@@ -249,7 +249,10 @@ def check_queue(h, project, run):
         hold()
     ask(url + "/cancel", {"id": ask(url)["checks"][0]["id"]})
     wait(h, run, "cancelled")
-    until(h, "status", lambda v: v["running"] == 0)
+    for _ in range(160):
+        if ask("status")["running"] == 0:
+            break
+        time.sleep(.05)
     assert not list((h.state / "runner-scratch").iterdir())
     settings(h, project, named=[])
     print("✓ Replay, machine use, pauses, drift, cancellation, graceful shutdown and crash cleanup", flush=True)

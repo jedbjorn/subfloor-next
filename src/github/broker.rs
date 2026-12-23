@@ -688,7 +688,10 @@ fn next_page(link: &str) -> Result<Option<String>> {
         .flat_map(|(_, query)| query.split('&'))
         .find(|pair| pair.starts_with("page=") || pair.starts_with("after="))
         .filter(|pair| {
-            pair.len() <= 400 && pair.bytes().all(|b| b.is_ascii_alphanumeric() || b"=%_-.".contains(&b))
+            pair.len() <= 400
+                && pair
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"=%_-.".contains(&b))
         });
     match place {
         Some(pair) => Ok(Some(format!("&{pair}"))),
@@ -1122,17 +1125,33 @@ mod tests {
         assert_eq!(ok.value["number"], 7);
         assert!(ok.next.is_none());
         let page = |link: &str| {
-            classify(&format!("HTTP/2.0 200 OK\r\nLink: {link}\r\n\r\n[1]"), "", now)
+            classify(
+                &format!("HTTP/2.0 200 OK\r\nLink: {link}\r\n\r\n[1]"),
+                "",
+                now,
+            )
         };
         let base = "<https://api.github.com/repositories/1/x?per_page=100";
-        let more = page(&format!("{base}&page=1>; rel=\"prev\", {base}&page=3>; rel=\"next\"")).unwrap();
+        let more = page(&format!(
+            "{base}&page=1>; rel=\"prev\", {base}&page=3>; rel=\"next\""
+        ))
+        .unwrap();
         assert_eq!(more.next.as_deref(), Some("&page=3"));
         let more = page(&format!("{base}&after=Y3Vyc29y%3D>; rel=\"next\"")).unwrap();
         assert_eq!(more.next.as_deref(), Some("&after=Y3Vyc29y%3D"));
-        assert!(page(&format!("{base}&page=1>; rel=\"prev\"")).unwrap().next.is_none());
+        assert!(
+            page(&format!("{base}&page=1>; rel=\"prev\""))
+                .unwrap()
+                .next
+                .is_none()
+        );
         assert!(page("<PRIVATE>; rel=\"next\"").is_err());
         let mut whole = serde_json::json!({"total_count":2,"check_runs":[1]});
-        append(&mut whole, serde_json::json!({"total_count":2,"check_runs":[2]})).unwrap();
+        append(
+            &mut whole,
+            serde_json::json!({"total_count":2,"check_runs":[2]}),
+        )
+        .unwrap();
         assert_eq!(whole["check_runs"], serde_json::json!([1, 2]));
         assert!(append(&mut whole, serde_json::json!({"message":"x"})).is_err());
         for status in [

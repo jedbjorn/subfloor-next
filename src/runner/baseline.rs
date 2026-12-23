@@ -380,7 +380,7 @@ impl Lease<'_> {
         )
         .await
         else {
-            steps.record("blocked. Check Git objects, submodules and the 64 MiB snapshot limit.");
+            steps.record("blocked. Check the project's Git objects and the 64 MiB snapshot limit.");
             return Ok(false);
         };
         steps.phase = None;

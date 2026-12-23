@@ -941,6 +941,10 @@ impl Remote {
                     .map_err(anyhow::Error::msg)?,
             )
         };
+        let flat = super::git::flat(checkout, tree).await?;
+        let (checkout, tree) = flat
+            .as_ref()
+            .map_or((checkout, tree), |f| (&f.checkout, f.tree.as_str()));
         if packs.iter().any(|p| p == "browser") {
             let prepared = probe["components"]["playwright-browsers"]["version"]
                 .as_str()

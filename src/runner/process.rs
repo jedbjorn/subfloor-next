@@ -238,8 +238,9 @@ fn file_room(cwd: &Path) -> libc::rlim_t {
         Some(state) if cwd == Path::new("/") => state,
         _ => cwd,
     };
-    crate::outputs::free_space(folder)
-        .map_or(libc::RLIM_INFINITY, |free| free.saturating_sub(KEEP).max(LEAST))
+    crate::outputs::free_space(folder).map_or(libc::RLIM_INFINITY, |free| {
+        free.saturating_sub(KEEP).max(LEAST)
+    })
 }
 
 pub(crate) fn command(executable: &Path, cwd: &Path) -> Command {

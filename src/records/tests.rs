@@ -569,14 +569,19 @@ async fn flags_features_and_documents_round_trip(c: Case) {
     let r = write(&g, json!({"action": "add_feature", "title": "Login"})).await;
     assert!(r.ok, "{r:?}");
     // The new card gets a criteria text and waits for the chat's own card.
-    let mine: i32 = c.scalar("SELECT number FROM feature_numbers ORDER BY number LIMIT 1").await;
+    let mine: i32 = c
+        .scalar("SELECT number FROM feature_numbers ORDER BY number LIMIT 1")
+        .await;
     let new: i32 = c.scalar("SELECT max(number) FROM feature_numbers").await;
     let r = write(
         &g,
         json!({"action": "edit_feature", "number": new, "criteria": "Signs in", "title": "Sign in", "blockers": [mine]}),
     )
     .await;
-    assert!(r.ok && r.text.contains("(title, criteria, blockers)"), "{r:?}");
+    assert!(
+        r.ok && r.text.contains("(title, criteria, blockers)"),
+        "{r:?}"
+    );
     let r = write(
         &g,
         json!({"action": "edit_feature", "number": new, "criteria": "Signs in", "blockers": [mine]}),
@@ -596,7 +601,9 @@ async fn flags_features_and_documents_round_trip(c: Case) {
     )
     .await;
     assert!(
-        !r.ok && r.text.contains("20 KiB; the most is 16 KiB. Split it into parts"),
+        !r.ok
+            && r.text
+                .contains("20 KiB; the most is 16 KiB. Split it into parts"),
         "{r:?}"
     );
     let r = write(

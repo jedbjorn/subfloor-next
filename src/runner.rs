@@ -412,8 +412,12 @@ impl Progress {
                 let line = format!("Nothing new for {}. Still running.", span(silent));
                 let _ = self.channel.try_send(Activity::Stage(line));
             }
-            tokio::time::sleep(every.saturating_sub(silent.saturating_sub(told)).max(every / 8))
-                .await;
+            tokio::time::sleep(
+                every
+                    .saturating_sub(silent.saturating_sub(told))
+                    .max(every / 8),
+            )
+            .await;
         }
     }
 
@@ -1002,6 +1006,14 @@ pub async fn background_command(
 ) -> Result<tokio::process::Command> {
     let dir = scratch.path().join("checkout");
     tokio::fs::create_dir(&dir).await?;
+    let checkout = git::Checkout {
+        path: repo.to_owned(),
+        base: String::new(),
+    };
+    let flat = git::flat(&checkout, tree).await?;
+    let (repo, tree) = flat
+        .as_ref()
+        .map_or((repo, tree), |f| (f.checkout.path.as_path(), &f.tree));
     git::task_copy(repo, tree, &dir).await?;
     let mut cmd = sandbox(&dir, scratch)?;
     cmd.arg("--").args(argv);
@@ -1093,6 +1105,10 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
     authorized: impl FnOnce() -> F,
 ) -> Result<checks::Execution> {
     let _lease = dev::lease(crate::environments::HERE).await;
+    let flat = git::flat(checkout, tree).await?;
+    let (checkout, tree) = flat
+        .as_ref()
+        .map_or((checkout, tree), |f| (&f.checkout, f.tree.as_str()));
     let scratch = process::scratch()?;
     let dir = scratch.path().join("checkout");
     tokio::fs::create_dir(&dir).await?;
@@ -1103,7 +1119,10 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
     );
     authorized().await?;
     browser_matches(&dir, packs)?;
-    let result = check_dev_mode(&dir, script, packs, true).await?;
+    let mut result = check_dev_mode(&dir, script, packs, true).await?;
+    if let Some(note) = flat.as_ref().and_then(git::Flat::note) {
+        result.log.insert_str(0, &note);
+    }
     if !checkout.copy_matches(&dir, tree).await? {
         return Err(checks::Stop::ChangedFiles.error("The saved check changed project files."));
     }

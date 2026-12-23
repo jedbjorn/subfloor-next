@@ -315,7 +315,8 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     }
     // OpenCode gets the person's vault key only as a key-proxy run token.
     let opencode = if lead.provider == "opencode" {
-        match runner::opencode::Launch::new(app, &a.login, None, lead.model.as_deref(), Some(wall)).await
+        match runner::opencode::Launch::new(app, &a.login, None, lead.model.as_deref(), Some(wall))
+            .await
         {
             Ok(launch) => Some(launch),
             Err(e) => {

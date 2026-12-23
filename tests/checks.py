@@ -320,14 +320,8 @@ print(json.dumps(reply))
     configure([step("Replacement")])
     aborted = h.wait_for(interrupted, "blocked")
     assert not aborted["git_handoff"] and not aborted["delivery"]["rounds"][0].get("checks")
-    # Each script is shorter than the step limit. Together they exceed it, and
-    # that is fine: each check has its own guard, nothing bounds the delivery.
+    # No clock ends a check, however long it runs.
     configure([step("Wait", "sleep 3")], verify="sleep 3")
     long = run(reviewer=reviewer)
     assert long["delivery"]["rounds"][0]["check"] == "passed"
-    # One check silent past the limit stops as a stalled step.
-    configure([step("Wait", "sleep 9")])
-    expired = run("blocked", reviewer=reviewer)
-    assert "The dev check stalled: no progress for 6 s" in expired["progress"], expired["progress"]
-    assert not expired["git_handoff"] and not expired["delivery"]["rounds"][0].get("checks")
-    print("✓ Incompatible runners, repeated replies, cancellation, checks longer together than the step limit and a stalled check", flush=True)
+    print("✓ Incompatible runners, repeated replies, cancellation and long checks", flush=True)

@@ -29,7 +29,10 @@ pub(crate) fn text(s: &str, limit: usize) -> Result<&str, ApiError> {
     if s.len() > limit {
         Err(ApiError(
             StatusCode::BAD_REQUEST,
-            format!("This text is {} bytes; the most is {limit}. Shorten it, or split it into parts.", s.len()),
+            format!(
+                "This text is {} bytes; the most is {limit}. Shorten it, or split it into parts.",
+                s.len()
+            ),
         ))
     } else if s.is_empty() || s.contains('\0') {
         Err(bad("Value is empty or invalid."))

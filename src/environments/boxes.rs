@@ -917,9 +917,14 @@ impl Caller {
         }
         let (machine, target, _) = self.holding().await?;
         let scratch = self.app.cfg.state.join("runner-scratch");
-        let put = transport::put(&target, std::path::Path::new(worktree), &scratch, self.project)
-            .await
-            .map_err(|_| conflict("The worktree could not be sent to the box."))?;
+        let put = transport::put(
+            &target,
+            std::path::Path::new(worktree),
+            &scratch,
+            self.project,
+        )
+        .await
+        .map_err(|_| conflict("The worktree could not be sent to the box."))?;
         match put.outcome {
             Outcome::Exited(0) => Ok(json!({"state":"put",
                 "path":transport::work_dir(self.project).replace("\"$HOME", "~").replace('"', ""),
