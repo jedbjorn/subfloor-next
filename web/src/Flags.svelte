@@ -9,7 +9,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { featureFor, openFeature, scopeIds } from './planView'
   import { message, timestamp } from './api'
-  import type { Flag } from './planning'
+  import { priorities, type Flag, type Priority } from './planning'
   import { groupByStream, groupLabel, labelled } from './streamGroups'
   import { Button, Card, Field, GroupLabel, Picker, Segmented } from './lib/ui'
 
@@ -19,13 +19,15 @@
   let title = $state('')
   let body = $state('')
   let linked = $state('')
+  let priority = $state<Priority>('medium')
+  const rank = Object.keys(priorities)
   let busy = $state(false)
   let error = $state('')
   let draft = $state.raw<Flag>()
-  // A flag sits with its feature's stream. Inside a stream the newest flag is first.
+  // A flag sits with its feature's stream. Inside a stream the most urgent, then the newest, is first.
   let streamOf = $derived(new Map(ws.plan.features.map(f => [f.id, f.stream_id])))
   let groups = $derived(groupByStream(
-    items.filter(f => f.resolved === resolved).sort((a, b) => b.number - a.number),
+    items.filter(f => f.resolved === resolved).sort((a, b) => rank.indexOf(a.priority) - rank.indexOf(b.priority) || b.number - a.number),
     ws.plan.streams, f => streamOf.get(f.feature_id ?? '')))
   let named = $derived(labelled(groups, ws.route.stream))
   const close = () => ws.navigate({ flag: undefined, feature: undefined })
@@ -35,6 +37,7 @@
       draft = ws.plan.flags.find(f => f.id === id)
       title = draft?.title ?? ''
       body = draft?.body ?? ''
+      priority = draft?.priority ?? 'medium'
       linked = draft?.feature_id ?? ws.route.feature ?? ''
       error = ''
     })
@@ -46,7 +49,7 @@
     try {
       const update = flag
         ? { id: flag.id, revision: flag.revision, title: flag.title, body: flag.body, feature_id: flag.feature_id, resolved: !flag.resolved }
-        : { id: draft?.id, revision: draft?.revision, title: title.trim(), body, feature_id: linked || null, resolved: draft?.resolved ?? false }
+        : { id: draft?.id, revision: draft?.revision, title: title.trim(), body, priority, feature_id: linked || null, resolved: draft?.resolved ?? false }
       await ws.savePlan('flags', update)
       if (!flag) {
         resolved = update.resolved
@@ -84,6 +87,7 @@
           </div>
           {#if flag.body}<Markdown text={flag.body}/>{/if}
           <div class="row wrap small dim">
+            {#if flag.priority !== 'medium'}<strong class={flag.priority}>{priorities[flag.priority]}</strong>{/if}
             <time title={timestamp(flag.updated_at,true)}>{timestamp(flag.updated_at)}</time>
             {#if flag.changed_by}<span class="truncate">{flag.changed_by}</span>{/if}
             {#if feature}<button class="link feature" onclick={() => openFeature(feature.id)}>{featureLabel(feature)}</button>{/if}
@@ -117,6 +121,14 @@
       {#if draft}<h3>{reference(draft, 'Flag')}</h3>{/if}
       <Field label="Flag title"><input data-focus required maxlength="240" bind:value={title}/></Field>
       <Field label="Details"><textarea rows="5" bind:value={body} placeholder="What needs attention?"></textarea></Field>
+      <div class="field">
+        <span>Priority</span>
+        <Segmented label="Priority">
+          {#each Object.entries(priorities) as [value, label]}
+            <button type="button" aria-pressed={priority === value} onclick={() => priority = value as Priority}>{label}</button>
+          {/each}
+        </Segmented>
+      </div>
       <Field label="Linked feature">
         <Picker wrap label="Linked feature" bind:value={linked} selected={linked ? featureLabel(featureFor(linked)) : 'Project-wide'}>
           <option value="">Project-wide</option>
@@ -138,6 +150,8 @@
   .group :global(.group-label) { margin: 10px 0 12px }
   .name { text-align: left; justify-content: flex-start; font-weight: 580 }
   .name:hover { color: var(--accent) }
+  .high { color: var(--text) }
+  .low { font-weight: 500 }
   .feature { white-space: normal; text-align: left; max-width: 100%; justify-content: flex-start }
   @media (max-width: 540px) {
     .feature { flex-basis: 100%; order: -1 }

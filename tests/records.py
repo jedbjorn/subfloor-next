@@ -50,7 +50,7 @@ def exercise(h, api, url, feature, doc, numbers):
     feature_after = h.sql(f"SELECT status||' '||revision FROM features WHERE id='{feature['id']}'")
     assert feature_after == "in_progress 2", feature_after
     flag = h.sql(f"SELECT resolved||'|'||(feature_id='{feature['id']}')||'|'||body FROM flags WHERE id='{flag_id}'")
-    assert flag == "true|true|Blocks sign in\n\nResolved: Cleared by the fix", flag
+    assert flag == "true|true|Blocks sign in\n\nNobody can sign in\n\nResolved: Cleared by the fix", flag
     assert h.sql("SELECT body||' '||revision FROM documents WHERE title='Shipped login'") == "FROZEN_SPEC_BODY 1"
     history = api(f"{url}/docs/{doc['id']}/history")
     assert history["revision"] == 2 and [r["revision"] for r in history["history"]] == [1], history
@@ -61,10 +61,10 @@ def exercise(h, api, url, feature, doc, numbers):
     assert any(f["id"] == flag_id and f["resolved"] for f in plan["flags"])
     # The turn shows what its agent wrote, labelled as written.
     got = [(r["kind"], r["action"], r["title"], r["role"]) for r in row["records"]]
-    assert got == [("flag", "opened", "Records flag", "PLN"), ("flag", "resolved", "Records flag", "PLN"),
+    assert got == [("flag", "opened", "Records flag", "PLN"), ("flag", "added", "Records flag", "PLN"), ("flag", "resolved", "Records flag", "PLN"),
                    ("feature", "moved", "Records login", "PLN"), ("document", "revised", "Runbook", "PLN"),
                    ("decision", "asked", "Admin records rule", "PLN")], got
-    assert row["records"][2]["detail"] == "from next to in_progress" and row["records"][2]["number"] == feature["number"]
+    assert row["records"][3]["detail"] == "from next to in_progress" and row["records"][3]["number"] == feature["number"]
     print("✓ A lead reads a frozen spec and a doc, opens and resolves a flag, moves its feature, revises a doc "
           "and submits a decision that waits for the admin's tap; a frozen spec refuses, a replay writes once, receipts on the turn",
           flush=True)

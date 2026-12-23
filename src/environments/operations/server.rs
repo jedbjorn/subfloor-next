@@ -99,7 +99,7 @@ pub(super) async fn projects(tx: &mut Tx<'_>) -> Api<(Value, Vec<(String, Known)
                AND j.state IN ('queued','running')) AS jobs,
             (SELECT count(*) FROM flags f WHERE f.project_id=p.id AND NOT f.resolved) AS open_flags,
             ARRAY(SELECT left(f.title,100) FROM flags f WHERE f.project_id=p.id AND NOT f.resolved
-                  ORDER BY f.updated_at DESC,f.id LIMIT 5) AS flags,
+                  ORDER BY array_position(ARRAY['high','medium','low'],f.priority),f.updated_at DESC,f.id LIMIT 5) AS flags,
             (SELECT count(*) FROM decisions x WHERE x.project_id=p.id AND x.status='proposed') AS proposed_decisions,
             (SELECT CASE WHEN l.undone_at IS NULL THEN 'imported' ELSE 'undone' END FROM legacy_imports l
              WHERE l.project_id=p.id ORDER BY l.undone_at IS NULL DESC,l.imported_at DESC LIMIT 1) AS import

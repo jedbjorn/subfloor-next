@@ -38,6 +38,7 @@ def exercise(h, project):
     assert revision() == before + 1 and len(plan()["docs"]) == 1
     flag, = plan()["flags"]
     assert flag["title"] == "Clarify the calculator example" and flag["feature_id"] == feature
+    assert flag["priority"] == "low"
     assert active["delivery"]["rounds"][0]["flags"] == [flag["id"]]
 
     # Another member edits the source and resolves the issue before re-review.

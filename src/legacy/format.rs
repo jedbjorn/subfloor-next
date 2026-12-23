@@ -732,7 +732,8 @@ impl File {
             }
             rows.flags
                 .push(json!({"id":id,"feature_id":feature,"title":f.title,
-                "body":body,"resolved":f.resolved,"revision":1}));
+                "body":body,"resolved":f.resolved,"revision":1,
+                "priority":f.priority.to_lowercase()}));
             let status = if f.resolved { "resolved" } else { "open" };
             rows.items.push(
                 json!({"id":id,"kind":"flag","source_id":f.id,"title":f.title,"status":status,

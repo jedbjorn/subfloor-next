@@ -322,7 +322,7 @@ Checks V03 V06 V10 W06 W18
 ## Review and repair
 
 1. Open **Sprints → Review run → Requirements**. DEV implements the agreed change. REV independently inspects the exact tree, patch, spec, accepted corrections and dev evidence in a fresh read-only session. DEV’s answer and private tool history stay out of that review.
-2. REV can approve, request changes, reject or stall. A fix request groups high and medium findings into one DEV repair. High includes serious damage or a material spec failure. Medium covers concrete problems a user could encounter. Low findings become shared **Flags**.
+2. REV can approve, request changes, reject or stall. A fix request groups high and medium findings into one DEV repair. High includes serious damage or a material spec failure. Medium covers concrete problems a user could encounter. Low findings become shared **Flags** of low priority.
 3. Each repair gets fresh checks and another REV decision. Live drive always includes automatic repair; for other reviewed work you can turn it off. There is no fixed number of rounds. Most work takes 3 or 4. After 5 without approval, then every 3, **Check in** asks whether to keep going or stop. By round 8 the spec is the likely problem: a feature sprint can be cancelled and the spec rewritten with PLN. With **YOLO** on, the round-5 check-in goes on by itself and the work ends with a checked list of the [liberties taken](delivery.md#yolo-deliver-without-stopping-to-ask); round 8 and sign-ins still ask.
 4. **REV stalled** records the reviewer’s judgment. **Changes requested** can remain at the spending limit. A missing provider, unavailable runner or timeout has a separate explanation. Inspect the evidence before deliberately starting new work.
 
@@ -698,7 +698,7 @@ Checks U14 P05 P06 P08 V11 W21
 ## Keep project knowledge
 
 1. Use **Docs → New document** to write a project note or spec. In **Frozen docs and specs**, open a finished sprint’s immutable spec and choose **New draft** for future edits. Working drafts survive closeout.
-2. On **Roadmap**, select a stream and use **Split stream** to distribute cards while preserving links. Choose **Raise flag** on a feature to track an issue. Open **Flags** to resolve or reopen it.
+2. On **Roadmap**, select a stream and use **Split stream** to distribute cards while preserving links. Choose **Raise flag** on a feature to track an issue. Open **Flags** to resolve or reopen it. High priority comes first.
 3. Under **Decisions**, choose **Propose decision** or, as admin, **New decision → Publish decision**. An accepted decision informs future work. Use **Supersede** to replace it explicitly.
 4. For repeatable instructions, admins can use **Settings → Skills → New skill**. Set a trigger and audience, then **Create skill**. Members can invoke an assigned skill by its dollar-prefixed name.
 

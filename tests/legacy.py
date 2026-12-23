@@ -162,6 +162,7 @@ def state_checks(host, url, receipt, source):
     for row in source["flags"]:
         current = next(x for x in plan["flags"] if x["id"] == target("flag", row["id"]))
         assert current["resolved"] == row["resolved"] and current["title"] == row["title"]
+        assert current["priority"] == row["priority"].lower()
         assert current["feature_id"] == target("feature", row["feature_id"])
         assert row["body"] in current["body"] and row["resolution_notes"] in current["body"]
     for row in source["documents"]:

@@ -63,10 +63,13 @@ export function reviewStatus({ status, answered }: SpecReview) {
 }
 export const activeDocument = (doc: PlanDoc) => !doc.retired && !doc.frozen
 export const frozenLabel = (doc: PlanDoc) => doc.kind === 'spec' ? 'Frozen spec' : 'Frozen document'
+export type Priority = 'high' | 'medium' | 'low'
+export const priorities: Record<Priority, string> = { high: 'High', medium: 'Medium', low: 'Low' }
 export interface Flag extends Entry {
   body: string
   feature_id: string | null
   resolved: boolean
+  priority: Priority
 }
 export interface FeatureRun extends WorkRefs {
   id: string

@@ -70,6 +70,8 @@ def lead(session, turn, request, prompt):
     text = change(action="open_flag", title="Records flag", body="Blocks sign in")
     flag = re.match(r"Opened Flag #(\d+) · Records flag\.", text)
     assert flag, text
+    change(action="add_to_flag", number=int(flag.group(1)), note="Nobody can sign in", priority="high")
+    assert f"Flag #{flag.group(1)} · Records flag · open · high priority" in lookup(kind="flag", status="open")
     text = change(action="resolve_flag", number=int(flag.group(1)), note="Cleared by the fix")
     assert text.startswith(f"Resolved Flag #{flag.group(1)} · Records flag"), text
     text = change(action="move_feature", status="in_progress")

@@ -119,7 +119,7 @@ impl Rows {
             },
             Table {
                 name: "flags",
-                fields: "id,feature_id,title,body,resolved,revision",
+                fields: "id,feature_id,title,body,resolved,revision,priority",
                 rows: &self.flags,
                 key: "id",
             },
@@ -178,6 +178,9 @@ async fn fingerprint(
         let row = if t.name == "decisions" {
             "CASE WHEN stream_id IS NULL AND NOT later AND later_changed IS NULL
                 THEN to_jsonb(t)-ARRAY['stream_id','later','later_changed'] ELSE to_jsonb(t) END"
+        } else if t.name == "flags" {
+            // The same for a flag of ordinary priority.
+            "CASE WHEN priority='medium' THEN to_jsonb(t)-'priority' ELSE to_jsonb(t) END"
         } else {
             "to_jsonb(t)"
         };
@@ -200,6 +203,9 @@ async fn fingerprint(
                 fields.remove("project_id");
                 fields.remove("updated_at");
                 fields.remove("created_at");
+                if t.name == "flags" {
+                    fields.entry("priority").or_insert_with(|| json!("medium"));
+                }
                 if !expected.remove(&row) {
                     return Err(mismatch());
                 }
