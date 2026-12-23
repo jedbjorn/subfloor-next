@@ -48,7 +48,8 @@ export interface RunCommands { mode: CommandMode; source: 'project' | 'server' |
 export interface Invitation { id: string; name: string; role: Project['role']; invited_by: string }
 
 export interface WorkRefs {
-  work_ref?: ItemRef | null
+  /** `unit`: the unit of that sprint, where it has a run of its own. */
+  work_ref?: ItemRef & { unit?: number } | null
   feature_ref?: ItemRef | null
 }
 
@@ -162,10 +163,13 @@ export interface RoleMessage {
   held?: 'hops' | 'hourly' | 'gone'; woke?: boolean; pending?: boolean
   reply?: { kind: MessageKind; body: string; created_at: string; from_role: string }
 }
-/** A pull request whose merge waits on the person's approval on GitHub. */
+/** A pull request whose merge waits on the person: on GitHub, or for their word here. */
 export type MergeWait = {
   run_id: string; project_id: string; project_name: string; number: number; repository: string
-  url: string; conversation_id: string; wait: 'approval' | 'blocked'; since: number
+  url: string; conversation_id: string; since: number
+  wait: 'approval' | 'blocked' | 'yours'
+  /** `yours`: the sprint's unit it holds, and the units that start after it. */
+  unit?: number; starts?: number[]
 }
 
 export interface Output {
@@ -268,6 +272,32 @@ export interface WorkUnit {
   ended_ms?: number | null
 }
 
+/** A unit of a sprint whose units run side by side, with the run that builds it. */
+export interface UnitRun {
+  unit: number
+  order: number
+  title: string
+  kind: 'build' | 'report'
+  state: 'pending' | 'active' | 'done' | 'stopped'
+  /** What it waits for, in a few words. */
+  waits?: string
+  started_ms?: number
+  ended_ms?: number
+  run?: string
+  conversation_id?: string
+  status?: Status
+  stage?: Delivery['stage']
+  progress?: string
+  question?: string
+  rounds?: number
+  check?: DeliveryRound['check']
+  verdict?: DeliveryRound['verdict']
+  /** The seat at work now. */
+  seat?: string
+  lane?: number
+  lead?: Lead
+}
+
 export interface DriveReceipt {
   passed: boolean
   log?: string
@@ -307,6 +337,8 @@ export interface DeliveryRound {
   flags?: string[]
   /** Checks GitHub reported red for this tree. */
   ci?: { failing: string[]; judged?: boolean }
+  /** The default branch moved and made this round. `carried`: REV's approval of that round stands. */
+  sync?: { conflicts?: string[]; both?: string[]; resolved?: boolean; carried?: number }
   evidence?: string
   gaps?: string
 }
@@ -415,6 +447,8 @@ export interface Run extends WorkRefs {
   stream_split?: { stream_id: string; number?: number; name: string; proposed: boolean }
   git_handoff?: boolean
   question?: string
+  /** The units of a sprint that run side by side. */
+  unit_runs?: UnitRun[] | null
   request_id: string | null
   delivery: Delivery | null
   lead_policy: { primary: Lead; fallback: Fallback } | null

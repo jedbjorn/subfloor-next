@@ -101,11 +101,23 @@ The role instructions adapt the tuned original Subfloor posture, preserving the 
 
 In a full sprint, leave **DEV work units** at **Single unit** for the usual path. For a larger feature, choose a ceiling of two to ten units. This lets PLN decide how much separation helps. A sprint might first investigate an import format, then implement the reader and finally update the interface. PLN can choose fewer units than you allowed.
 
-Each unit has a task and lists the units it needs first. The server runs one ready unit at a time in the same isolated candidate. Other chats and sprints run beside it. You can close the app. A **report** investigates a read-only copy and hands findings to later work. A **build** edits the candidate. At least one unit must implement a change. For an investigation alone use **Ask**.
+Each unit has a task and lists the units it needs first. You can close the app. A **report** investigates a read-only copy and hands findings to later work. A **build** changes the code. At least one unit must implement a change. For an investigation alone use **Ask**.
 
 Open the sprint to see each unit's execution order, dependencies, lead, time, tree and result. The unit number in the plan stays with it even if a prerequisite runs first. You can steer an editing DEV unit while it accepts input. If DEV has moved on, check the intended recipient before reusing a draft. An explicit question or interruption stops further handoffs. Earlier results and the partial candidate remain available for inspection.
 
-The host runs the saved check and any selected Live drive on the combined candidate. REV judges the result against the full scope. The same repair budget applies to the whole sprint. There is one final PLN closeout on approval. The runtime keeps one shared worktree for this sprint and avoids concurrent branch merges. With **Merge approved units** on, an approved sprint's PR merges once its checks pass; **Pause merges** on the sprint card stops that.
+#### With GitHub: side by side
+
+On a team project connected to GitHub with **Open a draft PR before review** on, units that don't need each other run at the same time, up to the free DEV seats and the server's turns. Each has its own chat, worktree, branch and draft PR, with its own checks, review rounds, repairs, questions and pauses. A red unit, or one that waits for you, holds up only the units that need it.
+
+A unit that needs others starts once they are merged, from the default branch as it is then. With **Merge approved units** on, each unit's PR merges when REV approved it and its checks pass; **Pause merges** on the sprint card stops that. Without it approved units wait for your word. The sprint card says which merge comes next, for example **Merge #12 to start unit 3**, with **Merge when ready** beside it, and Check in lists them too.
+
+When the default branch moves under an approved unit, the server brings the unit up to date with a merge commit on its branch, never a force push, and runs the check again. REV's approval stands when no file changed on both sides; otherwise REV looks at it. A conflict goes to DEV. None of this counts as a review round. Commits from outside the sprint that touch none of the unit's files leave it as it is.
+
+The sprint's own chat plans, writes reports and holds the conclusion: PLN concludes on the default branch with every unit in it. **Switch model** on the sprint reaches every unit or one. **Cancel** stops them all; what is merged stays. To go on with a unit that stopped, build in its chat: your turn takes the unit over, and its merge waits for your own word.
+
+#### Without GitHub: one after another
+
+Without the connection, or when the server checkout holds commits GitHub doesn't have, ready units run one at a time in the same isolated candidate. The host runs the saved check and any selected Live drive on the combined candidate and REV judges it against the full scope, with one repair budget and one PR for the sprint. A sprint that started this way finishes this way.
 
 ### Repair, stall and failure
 
@@ -227,7 +239,7 @@ Subfloor cleans up temporary check, live-drive and inspection resources and proc
 
 ### CI and review at the same time
 
-With the project connected under **Settings → GitHub**, each Build, mini-sprint or sprint opens a draft PR as soon as a round goes to REV. The server rebuilds the tree as one commit on the base, pushes it to a new `sf/` branch and opens the PR with the item's title and the developer's summary. CI starts while REV reads. The PR says **Not reviewed yet** and its chip **Not reviewed** until REV approves exactly that tree. It stays a GitHub draft after that, so nobody is asked to look before you say so; the merge marks it ready. Where GitHub has no draft PRs, as for private repositories on some plans, it opens as an ordinary one with the same **Not reviewed yet** and the same rules.
+With the project connected under **Settings → GitHub**, each Build, mini-sprint or sprint opens a draft PR as soon as a round goes to REV. The server rebuilds the tree as one commit on the base, pushes it to a new `sf/` branch and opens the PR with the item's title and the developer's summary. A sprint's units can each have [their own](#with-github-side-by-side). CI starts while REV reads. The PR says **Not reviewed yet** and its chip **Not reviewed** until REV approves exactly that tree. It stays a GitHub draft after that, so nobody is asked to look before you say so; the merge marks it ready. Where GitHub has no draft PRs, as for private repositories on some plans, it opens as an ordinary one with the same **Not reviewed yet** and the same rules.
 
 Each repair round adds one commit to the same branch and PR. Subfloor never force-pushes, never pushes outside `sf/` branches and checks for secrets before every push.
 
@@ -251,7 +263,7 @@ Subfloor merges its own PR only on your word: choose **Merge when ready** on the
 
 With your word, the server merges when all of this holds at the PR's current head: the giver can still merge here, the GitHub connection is the one you gave it for, REV approved exactly that tree, the checks allow it under the project's CI setting (Off: not needed; Advisory: recorded once finished; Required: the selected checks green), and GitHub says it can merge. It marks a draft ready and squash-merges with the PR title, telling GitHub the exact head it checked. A restart halfway merges once.
 
-Until then the line under the PR says what it waits on: **Waiting for REV** when you gave your word during the review, **Waiting for checks**, **Checks failed · waiting for green**, **Needs your approval on GitHub** or **Blocked on GitHub** (both in Check in; Subfloor never approves and never tries a blocked merge), **Blocked by a repository rule** with its name, **Behind the base branch** or **Conflicts with the base branch** (fix on GitHub for now), or **Head changed since approval · not merging**. Waiting never fails the work.
+Until then the line under the PR says what it waits on: **Waiting for REV** when you gave your word during the review, **Waiting for checks**, **Checks failed · waiting for green**, **Needs your approval on GitHub** or **Blocked on GitHub** (both in Check in; Subfloor never approves and never tries a blocked merge), **Blocked by a repository rule** with its name, **Behind the base branch** or **Conflicts with the base branch** (a sprint's unit is synced by itself; fix other work on GitHub), or **Head changed since approval · not merging**. Waiting never fails the work.
 
 After the merge the server deletes the `sf/` branch and fetches the default branch into `refs/subfloor/base/<branch>` without handing the token to anything that reads the project's Git settings. New worktrees start from there when the checkout is on that branch and its commit is part of it, so local commits are never skipped. A clean checkout on the default branch moves forward and the integration check runs on the merge commit by itself; turn this off with `cli merge PROJECT_ID --follow-checkout off`. A checkout with local changes, local commits, Git filters such as LFS, or on another branch is left alone with one line saying so.
 

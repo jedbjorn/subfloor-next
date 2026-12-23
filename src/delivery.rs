@@ -11,6 +11,7 @@ mod planning;
 mod review;
 pub(crate) mod routes;
 mod steps;
+pub(crate) mod sync;
 mod units;
 pub(crate) mod yolo;
 use escalation::{Escalation, review_rounds};
@@ -83,6 +84,9 @@ pub(crate) struct Plan {
     /// The unit of a sprint this run builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     part: Option<parallel::Part>,
+    /// The default branch moved: the merge the next step takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sync: Option<sync::Moved>,
     /// An ending the last step decided, until it is written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ending: Option<steps::Ending>,
@@ -129,6 +133,9 @@ struct Round {
     /// The checks that failed on GitHub for this tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ci: Option<ci::Ci>,
+    /// The default branch made this round, not DEV's own work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sync: Option<sync::Synced>,
     #[serde(flatten)]
     assessment: Option<Assessment>,
 }
@@ -297,6 +304,7 @@ pub(crate) async fn plan(
         parallel: false,
         merged: None,
         part: None,
+        sync: None,
         ending: None,
         readings_lost: false,
         reviewer: lead,
@@ -947,7 +955,9 @@ impl Sprint<'_> {
         self.plan.repair_route_reason = reason.clone();
         self.save(
             "repair",
-            &if self.plan.red(attempt) {
+            &if self.plan.conflicted(attempt) {
+                "DEV is resolving the conflicts with the default branch".to_owned()
+            } else if self.plan.red(attempt) {
                 "DEV is repairing the checks that failed on GitHub".to_owned()
             } else {
                 format!("DEV is addressing the round {} findings", attempt + 1)

@@ -1,0 +1,398 @@
+//! The default branch moved under a unit whose pull request is approved and
+//! still open. The host merges the two (`runner::merged_onto`) and queues the
+//! same work again: its first step moves the worktree, and the check runs on
+//! the result. REV's approval stands when no file was changed on both sides;
+//! otherwise REV looks at it. What does not merge is a DEV repair. None of
+//! this counts as a review round, and the branch only grows: the push is a
+//! merge commit on what is there (`github::open`).
+use super::*;
+use std::path::Path;
+
+/// The merge the host made, for the step that moves the worktree to it.
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) struct Moved {
+    /// The default branch it was merged with.
+    base: String,
+    tree: String,
+    #[serde(flatten)]
+    synced: Synced,
+}
+
+/// A round that comes from the default branch, not from DEV's own work.
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub(crate) struct Synced {
+    /// Files left with conflicts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    conflicts: Vec<String>,
+    /// Files changed on both sides, conflicts among them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    both: Vec<String>,
+    /// DEV resolved the conflicts here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    resolved: bool,
+    /// The round whose approval stands for this one, from 1. The database
+    /// checks it (`git_handoff`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    carried: Option<usize>,
+}
+
+/// File names in a prompt, bounded.
+fn names(files: &[String]) -> String {
+    let mut text = files
+        .iter()
+        .take(40)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if files.len() > 40 {
+        text += &format!(" and {} more", files.len() - 40);
+    }
+    text
+}
+
+impl Synced {
+    pub(super) fn conflicted(&self) -> bool {
+        !self.conflicts.is_empty() && !self.resolved
+    }
+
+    /// Merged without a file changed on both sides.
+    fn apart(&self) -> bool {
+        self.both.is_empty() && self.conflicts.is_empty()
+    }
+
+    /// The round DEV's resolution makes.
+    pub(super) fn resolved(&self) -> Self {
+        Self {
+            resolved: true,
+            ..self.clone()
+        }
+    }
+
+    /// What REV is told about this round.
+    fn review(&self) -> String {
+        if self.resolved {
+            format!(
+                "Synced with the default branch: DEV resolved conflicts in {}. Check that both sides are kept.",
+                names(&self.conflicts)
+            )
+        } else if self.apart() {
+            "Synced with the default branch since your approval. repair.patch holds what came in."
+                .into()
+        } else {
+            format!(
+                "Synced with the default branch since your approval. Both sides changed {}. repair.patch holds what came in. Judge whether the change still does what was agreed.",
+                names(&self.both)
+            )
+        }
+    }
+}
+
+impl Plan {
+    /// Review rounds up to this one, without the ones the default branch made.
+    pub(super) fn counted(&self, attempt: usize) -> usize {
+        attempt + 1
+            - self
+                .rounds
+                .iter()
+                .take(attempt + 1)
+                .filter(|r| r.sync.is_some())
+                .count()
+    }
+
+    pub(super) fn conflicted(&self, attempt: usize) -> bool {
+        self.rounds
+            .get(attempt)
+            .and_then(|r| r.sync.as_ref())
+            .is_some_and(Synced::conflicted)
+    }
+
+    /// Whether REV is needed for this round before its check has run.
+    pub(super) fn needs_review(&self, attempt: usize) -> bool {
+        !self.rounds[attempt]
+            .sync
+            .as_ref()
+            .is_some_and(Synced::apart)
+    }
+
+    /// Keep the approval of the round before on a synced one, once its check
+    /// and Live drive passed. False when REV has to look.
+    fn carry_approval(&mut self, attempt: usize) -> bool {
+        let Some((round, before)) = self.rounds[..=attempt].split_last_mut() else {
+            return false;
+        };
+        let (Some(sync), Some(last)) = (&mut round.sync, before.last()) else {
+            return false;
+        };
+        let approved = last
+            .assessment
+            .as_ref()
+            .filter(|a| a.verdict == Verdict::Approved);
+        let (true, true, true, Some(approved)) = (
+            sync.apart(),
+            round.check == "passed",
+            self.live_drive.is_none() || round.drive.as_ref().is_some_and(|d| d.passed),
+            approved,
+        ) else {
+            return false;
+        };
+        sync.carried = Some(
+            last.sync
+                .as_ref()
+                .and_then(|s| s.carried)
+                .unwrap_or(attempt),
+        );
+        round.assessment = Some(approved.clone());
+        round.reviewer = last.reviewer.clone();
+        round.route_reason = last.route_reason.clone();
+        // Checks REV already judged are not a reason to repair again.
+        round.ci = last.ci.clone();
+        true
+    }
+}
+
+impl Round {
+    /// Whether REV's approval of an earlier round stands for this one.
+    pub(super) fn kept(&self) -> bool {
+        self.sync.as_ref().is_some_and(|s| s.carried.is_some())
+    }
+}
+
+impl Sprint<'_> {
+    pub(super) fn sync_note(&self, attempt: usize) -> String {
+        self.plan.rounds[attempt]
+            .sync
+            .as_ref()
+            .map(|s| format!("{}\n", s.review()))
+            .unwrap_or_default()
+    }
+
+    /// Move the worktree to the merge and record it as a round. Run again
+    /// after a restart, it ends in the same place.
+    pub(super) async fn sync_step(&mut self, job: &Job) -> Result<()> {
+        let moved = self.plan.sync.clone().context("Nothing to sync.")?;
+        let attempt = self.plan.rounds.len();
+        let last = self.plan.rounds.last().context("Nothing to sync.")?;
+        let before = (!self.restarted).then_some(last.tree.as_str());
+        let mut candidate = runner::sync(job, before, &moved.base, &moved.tree).await?;
+        candidate.answer = self.saved_candidate(attempt - 1).await?.answer;
+        candidate.readings_saved = true;
+        let conflicted = moved.synced.conflicted();
+        let assessment = conflicted.then(|| {
+            Assessment::requested(
+                "Conflicts with the default branch",
+                &format!(
+                    "The default branch moved. {} hold conflict markers, or only one side. Keep what both sides mean and leave no markers. This work's version: git show {}:<file>. The default branch's: git show {}:<file>.",
+                    names(&moved.synced.conflicts),
+                    last.tree,
+                    moved.base
+                ),
+            )
+        });
+        let mut synced = moved.synced;
+        if candidate.tree != moved.tree && synced.apart() {
+            // Ignore rules that came in leave files out: REV looks.
+            synced.both.push(".gitignore".into());
+        }
+        self.plan.rounds.push(Round {
+            developer: last.developer.clone(),
+            dev_route_reason: None,
+            drive: None,
+            flags: Vec::new(),
+            base: candidate.base.clone(),
+            tree: candidate.tree.clone(),
+            has_patch: !candidate.diff.is_empty(),
+            binary_omitted: candidate
+                .diff
+                .lines()
+                .any(|line| line == "GIT binary patch"),
+            // Conflicts are never checked, reviewed or pushed.
+            check: if conflicted { "blocked" } else { "pending" }.into(),
+            checks: Vec::new(),
+            verification: String::new(),
+            reviewer: None,
+            route_reason: None,
+            ci: None,
+            sync: Some(synced),
+            assessment,
+        });
+        self.plan.sync = None;
+        self.save(
+            "checking",
+            if conflicted {
+                "Conflicts with the default branch. DEV resolves them."
+            } else {
+                "Synced with the default branch"
+            },
+            Some(&candidate),
+        )
+        .await
+    }
+
+    /// After a round's check: a synced round may keep REV's approval.
+    pub(super) async fn keep_approval(&mut self, attempt: usize) -> Result<()> {
+        if self.plan.carry_approval(attempt) {
+            self.save("review", KEPT, None).await?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) const KEPT: &str = "Synced with the default branch. REV's approval stands.";
+
+/// The default branch is at `base` now. Queue the unit's work again when its
+/// approved pull request has to follow; false when it stands as it is.
+/// `always`: also when nothing overlaps, because the units of one sprint are
+/// built without sight of each other.
+pub(crate) async fn follow(
+    app: &App,
+    id: Uuid,
+    repo: &Path,
+    base: &str,
+    always: bool,
+) -> Result<bool> {
+    let open = format!("SELECT r.delivery,r.worktree,c.owner_login {}", ci::OPEN);
+    let found = sqlx::query_as::<_, (Json<Plan>, String, String)>(&open)
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?;
+    let Some((Json(plan), worktree, _)) = found else {
+        return Ok(false);
+    };
+    let Some(round) = plan.rounds.last().filter(|r| r.base != base) else {
+        return Ok(false);
+    };
+    let Some(merge) = runner::merged_onto(repo, &round.base, &round.tree, base).await? else {
+        return Ok(false);
+    };
+    let synced = Synced {
+        conflicts: merge.conflicts,
+        both: merge.both,
+        ..Synced::default()
+    };
+    if (synced.apart() && !always)
+        || (synced.conflicted() && plan.repairs == 0)
+        || !runner::worktree_is(Path::new(&worktree), &round.tree).await
+    {
+        return Ok(false);
+    }
+    let tree = round.tree.clone();
+    let mut tx = app.db.begin().await?;
+    let still = sqlx::query_as::<_, (Json<Plan>, String, String)>(&format!(
+        "{open} FOR UPDATE OF r,q FOR SHARE OF c,m"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((Json(mut plan), _, owner)) =
+        still.filter(|(plan, ..)| plan.rounds.last().is_some_and(|r| r.tree == tree))
+    else {
+        return Ok(false);
+    };
+    // A repair takes its own liberties: check them again.
+    if synced.conflicted() && plan.yolo {
+        plan.liberties = None;
+    }
+    plan.sync = Some(Moved {
+        base: base.to_owned(),
+        tree: merge.tree,
+        synced,
+    });
+    plan.stage = "resuming".into();
+    sqlx::query(
+        "UPDATE runs SET delivery=$2,status='queued',finished_at=NULL,review_fingerprint=NULL,
+            progress='The default branch moved. Queued to sync.' WHERE id=$1",
+    )
+    .bind(id)
+    .bind(Json(&plan))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    app.changed();
+    app.private_changed(&owner);
+    crate::scheduler::wake();
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(rounds: Value) -> Plan {
+        serde_json::from_value(json!({
+            "stage":"review","reviewer":{"provider":"codex","model":null,"effort":null},
+            "decisions":"","workload":"big","fallback":null,"rounds":rounds,
+            "active_unit":null,"live_drive":null,"planner":null,"planner_workload":null,
+            "planner_fallback":null,"plan":null,"conclusion":null,"repairer":null,
+            "repair_route_reason":null,"legacy":false
+        }))
+        .unwrap()
+    }
+
+    fn round(check: &str, verdict: Option<&str>, sync: Value) -> Value {
+        let mut round = json!({
+            "developer":{"provider":"codex","model":null,"effort":null},"dev_route_reason":null,
+            "drive":null,"base":"b","tree":"t","has_patch":true,"binary_omitted":false,
+            "check":check,"verification":"","reviewer":null,"route_reason":null
+        });
+        if let Some(verdict) = verdict {
+            round["reviewer"] = json!({"provider":"claude","model":null,"effort":null});
+            round["verdict"] = json!(verdict);
+            round["evidence"] = json!("e");
+            round["gaps"] = json!("");
+            round["findings"] = json!([]);
+        }
+        if !sync.is_null() {
+            round["sync"] = sync;
+        }
+        round
+    }
+
+    #[test]
+    fn an_approval_is_kept_only_where_nothing_overlaps_and_the_check_passed() {
+        let approved = || round("passed", Some("approved"), Value::Null);
+        let mut clean = plan(json!([approved(), round("passed", None, json!({}))]));
+        assert!(!clean.needs_review(1) && clean.carry_approval(1));
+        assert_eq!(clean.rounds[1].sync.as_ref().unwrap().carried, Some(1));
+        assert!(clean.rounds[1].reviewer.is_some());
+        // A second sync still names the round REV judged.
+        let next: Round = serde_json::from_value(round("passed", None, json!({}))).unwrap();
+        clean.rounds.push(next);
+        assert!(clean.carry_approval(2));
+        assert_eq!(clean.rounds[2].sync.as_ref().unwrap().carried, Some(1));
+        for (check, sync) in [
+            ("failed", json!({})),
+            ("passed", json!({"both":["a.py"]})),
+            (
+                "passed",
+                json!({"conflicts":["a.py"],"both":["a.py"],"resolved":true}),
+            ),
+            ("passed", Value::Null),
+        ] {
+            let mut other = plan(json!([approved(), round(check, None, sync)]));
+            assert!(!other.carry_approval(1));
+            assert!(other.rounds[1].assessment.is_none());
+        }
+        let refused = round("passed", Some("changes_requested"), Value::Null);
+        assert!(!plan(json!([refused, round("passed", None, json!({}))])).carry_approval(1));
+    }
+
+    #[test]
+    fn what_the_default_branch_made_is_not_a_review_round() {
+        let asked = || round("passed", Some("changes_requested"), Value::Null);
+        let conflict = json!({"conflicts":["a.py"],"both":["a.py"]});
+        let resolved = json!({"conflicts":["a.py"],"both":["a.py"],"resolved":true});
+        let plan = plan(json!([
+            asked(),
+            asked(),
+            asked(),
+            round("passed", Some("approved"), Value::Null),
+            round("blocked", Some("changes_requested"), conflict),
+            round("passed", Some("changes_requested"), resolved),
+            asked()
+        ]));
+        assert_eq!(plan.counted(3), 4);
+        assert_eq!(plan.counted(5), 4);
+        assert!(!plan.escalation_due(4) && !plan.escalation_due(5));
+        assert!(plan.escalation_due(6));
+    }
+}

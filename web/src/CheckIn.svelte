@@ -21,6 +21,8 @@
   import ExposureCard from './ExposureCard.svelte'
   import RefusalDetail from './RefusalDetail.svelte'
   import { refusalLine } from './refusal'
+  import { mergeWords } from './merge'
+  import MergeAction from './MergeAction.svelte'
 
   let { visit, research, leave }: {
     visit: (item: CheckItem, review?: boolean) => void
@@ -151,7 +153,7 @@
       {/if}
       {#if group.key === 'questions'}
         {#each items.merges ?? [] as pr (pr.run_id)}
-          {const words = $derived(pr.wait === 'blocked' ? 'Blocked on GitHub' : 'Needs your approval on GitHub')}
+          {const words = $derived(mergeWords(pr))}
           <Card as="article" class="item question">
             <div class="row wrap meta small dim">
               <span class="row source"><FolderGit2 size={14}/><strong>{pr.project_name}</strong></span>
@@ -159,6 +161,7 @@
             </div>
             <h4 class="row"><Status state="you" label={words} size="dense" decorative/> PR #{pr.number} · {words}</h4>
             <div class="row actions">
+              {#if pr.wait === 'yours'}<MergeAction runId={pr.run_id} compact/>{/if}
               <a class="link open" href={pr.url} target="_blank" rel="noopener noreferrer">Open on GitHub <ArrowRight size={14}/></a>
               <button class="link" onclick={() => ws.openThread(pr.conversation_id, pr.run_id, pr.project_id)}>Review</button>
             </div>

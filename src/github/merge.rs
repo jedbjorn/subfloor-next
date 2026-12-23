@@ -38,7 +38,7 @@ const TICK: f64 = 30.0;
 
 static WAKE: Notify = Notify::const_new();
 /// A pull request's approval was recorded: look at its grants now.
-pub(super) fn wake() {
+pub(crate) fn wake() {
     WAKE.notify_one();
 }
 
@@ -916,6 +916,12 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
             return Ok(wait(app, &row, Some(Wait::HeadMoved), None).await?);
         }
         Err(_) => return Ok(wait(app, &row, Some(Wait::Github), None).await?),
+    }
+    // Another unit was merged since this one last saw the default branch:
+    // the sprint looks at that first, and asks for this merge again.
+    if crate::conductor::parallel::looks_first(&app.db, row.id).await? {
+        crate::conductor::parallel::wake();
+        return Ok(wait(app, &row, Some(Wait::Behind), None).await?);
     }
     let checks =
         (row.ci_head.as_deref() == Some(pr.head.as_str())).then_some(row.ci_state.as_str());

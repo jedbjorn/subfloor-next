@@ -124,11 +124,11 @@ async fn verify(db: &PgPool, request: Request<'_>) -> Result<Value, &'static str
     let source = read(Read::Commit(pr.head)).await?;
     // One commit on the base, or the last of the host's own for the rounds.
     let recorded =
-        super::draft::recorded_parent(db, request.project, request.base, request.tree, pr.head)
+        super::draft::recorded_parents(db, request.project, request.base, request.tree, pr.head)
             .await
             .map_err(|_| UNAVAILABLE)?;
-    let parent = recorded.as_deref().unwrap_or(request.base);
-    if !matches_commit(repo.name, &source, pr.head, request.tree, &[parent]) {
+    let parents = recorded.unwrap_or_else(|| vec![request.base.to_owned()]);
+    if !matches_commit(repo.name, &source, pr.head, request.tree, &parents) {
         return Err(
             "The PR head must have the approved tree and only the reviewed base as parent.",
         );

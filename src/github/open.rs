@@ -277,12 +277,21 @@ impl From<sqlx::Error> for Stop {
 struct Commit {
     repository: String,
     branch: String,
+    base_sha: String,
     parent_sha: String,
+    second_parent: Option<String>,
     tree: String,
     head_sha: String,
     made_at: i64,
     message: String,
     pushed: bool,
+}
+
+impl Commit {
+    /// Whether it holds this round: the same tree on the same base.
+    fn is(&self, work: &Work) -> bool {
+        self.tree == work.tree && self.base_sha == work.base
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -336,7 +345,7 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
     };
     let current = pull(app, work.run).await?;
     let commits: Vec<Commit> = sqlx::query_as(
-        "SELECT repository,branch,parent_sha,tree,head_sha,made_at,message,pushed_at IS NOT NULL AS pushed
+        "SELECT repository,branch,base_sha,parent_sha,second_parent,tree,head_sha,made_at,message,pushed_at IS NOT NULL AS pushed
          FROM branch_commits WHERE run_id=$1 ORDER BY position",
     )
     .bind(work.run)
@@ -353,7 +362,7 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
     let last = commits.last().filter(|c| same(&c.repository));
     // Without a PR here the push is made again: it changes nothing when
     // GitHub still has the branch, and restores one that is gone.
-    let sent = last.filter(|c| current.is_some() && c.pushed && c.tree == work.tree);
+    let sent = last.filter(|c| current.is_some() && c.pushed && c.is(work));
     let pushed_now = current
         .as_ref()
         .is_some_and(|p| sent.is_some_and(|c| c.head_sha == p.head_sha));
@@ -401,7 +410,7 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
     let (number, described) = match current {
         Some(p) => {
             if p.head_sha != sent.head {
-                watch::pushed(&app.db, p.id, &sent.head, &work.tree).await?;
+                watch::pushed(&app.db, p.id, &sent.head, &work.tree, &work.base).await?;
                 app.private_changed(&work.owner);
             }
             (p.number, p.described)
@@ -451,7 +460,15 @@ async fn send(
     let default = described["default_branch"].as_str().unwrap_or_default();
     let earlier: Vec<String> = commits
         .iter()
-        .map(|c| push::raw_commit(&c.tree, &c.parent_sha, c.made_at, &c.message))
+        .map(|c| {
+            push::raw_commit(
+                &c.tree,
+                &c.parent_sha,
+                c.second_parent.as_deref(),
+                c.made_at,
+                &c.message,
+            )
+        })
         .collect();
     let now = std::time::SystemTime::UNIX_EPOCH
         .elapsed()
@@ -460,13 +477,23 @@ async fn send(
         || push::branch(&work.kind, work.run, title),
         |c| c.branch.clone(),
     );
+    // The work was synced with a later default branch: the commit brings
+    // that in, and the branch only grows.
+    let second = last.and_then(|c| match c.is(work) {
+        true => c.second_parent.as_deref(),
+        false => (c.base_sha != work.base).then_some(work.base.as_str()),
+    });
     let (parent, when, message) = match last {
         // The same commit again: a push that failed, or a restart after it.
-        Some(c) if c.tree == work.tree => (c.parent_sha.clone(), c.made_at, c.message.clone()),
+        Some(c) if c.is(work) => (c.parent_sha.clone(), c.made_at, c.message.clone()),
         Some(c) => (
             c.head_sha.clone(),
             now,
-            format!("{title}\n\nReview round {}.", work.round),
+            if second.is_some() {
+                format!("{title}\n\nSynced with the default branch.")
+            } else {
+                format!("{title}\n\nReview round {}.", work.round)
+            },
         ),
         None => (work.base.clone(), now, format!("{title}\n\n{summary}")),
     };
@@ -482,6 +509,7 @@ async fn send(
         branch: &branch,
         message: &message,
         parent: &parent,
+        second,
         earlier: &earlier,
     };
     let failed = |failure: push::Failure| Stop::Failed {
@@ -493,7 +521,10 @@ async fn send(
     // the tree as one commit on what GitHub has. The pull request merges as
     // one commit anyway, and the person's own branch stays as it is.
     let known = checked.known.take();
-    let held = checked.findings.iter().any(|f| f.commit.is_some());
+    // Not after a sync: what GitHub has may then be the default branch alone.
+    let held = second.is_none()
+        && commits.iter().all(|c| c.second_parent.is_none())
+        && checked.findings.iter().any(|f| f.commit.is_some());
     if let Some(known) = known.as_deref().filter(|id| held && *id != parent) {
         send.parent = known;
         checked = send.check(&token.value, checker).await.map_err(failed)?;
@@ -507,9 +538,9 @@ async fn send(
     let head = checked.commit;
     sqlx::query(
         "INSERT INTO branch_commits(run_id,position,project_id,repository,branch,base_sha,parent_sha,
-            tree,head_sha,made_at,message)
+            tree,head_sha,made_at,message,second_parent)
          SELECT $1,(SELECT coalesce(max(position),0)+1 FROM branch_commits WHERE run_id=$1),
-            $2,$3,$4,$5,$6,$7,$8,$9,$10
+            $2,$3,$4,$5,$6,$7,$8,$9,$10,$11
          WHERE NOT EXISTS(SELECT FROM branch_commits WHERE run_id=$1 AND head_sha=$8)",
     )
     .bind(work.run)
@@ -522,6 +553,7 @@ async fn send(
     .bind(&head)
     .bind(when)
     .bind(&message)
+    .bind(second)
     .execute(&app.db)
     .await?;
     let pushed = send.push(&head, &token.value).await;

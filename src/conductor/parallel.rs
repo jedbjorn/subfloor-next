@@ -9,7 +9,9 @@
 //! units it requires are merged; it starts from the default branch as GitHub
 //! has it then. The host fetches that; if it cannot, the start waits and is
 //! tried again. Nothing here merges or allows a merge: `github::merge` does,
-//! on the person's word. The sprint only says which merge it waits for.
+//! on the person's word. The sprint only says which merge it waits for. When
+//! the default branch moves, approved units that are still open are brought
+//! up to date with it first (`crate::delivery::sync`).
 //!
 //! Locks: the sprint's row, then its units' rows.
 use crate::{
@@ -32,6 +34,10 @@ use uuid::Uuid;
 /// Seconds before a start GitHub held up is tried again, and between looks
 /// when nothing says a unit moved.
 const RETRY: f64 = 30.0;
+/// Seconds between looks at the default branch for commits from outside this
+/// server, and before one that GitHub's word on a pull request asks for.
+const OUTSIDE: f64 = 600.0;
+const TOLD: f64 = 60.0;
 
 static WAKE: Notify = Notify::const_new();
 /// Sprints being looked after now, and whether to look again after.
@@ -112,6 +118,8 @@ struct Line {
     merged: bool,
     merge_sha: Option<String>,
     note: Option<String>,
+    look: bool,
+    apart: bool,
 }
 
 const LINES: &str =
@@ -123,7 +131,11 @@ const LINES: &str =
         coalesce(EXISTS(SELECT FROM merge_grants g WHERE g.revoked_at IS NULL AND g.project_id=p.project_id
             AND (g.pr_id=p.id OR g.sprint_run_id=granting_sprint(r.id))),false) AS granted,
         coalesce(p.state='merged' OR m.state='merged',false) AS merged,
-        CASE WHEN m.state='merged' AND m.merge_sha<>m.head_sha THEN m.merge_sha END AS merge_sha,d.note
+        CASE WHEN m.state='merged' AND m.merge_sha<>m.head_sha THEN m.merge_sha END AS merge_sha,d.note,
+        coalesce(r.status='verified' AND r.diff<>'' AND p.state='open' AND m.id IS NULL
+            AND p.approved_tree=p.pushed_tree AND (base_moved(w) OR w.seen_at<now()-$2*interval '1 second'
+                OR (p.mergeable_state IN ('dirty','behind') AND w.seen_at<now()-$3*interval '1 second')),false) AS look,
+        coalesce(p.mergeable_state='behind' OR sibling_merged(w),false) AS apart
      FROM work_items w LEFT JOIN runs r ON r.id=w.unit_run LEFT JOIN pull_requests p ON p.run_id=r.id
      LEFT JOIN merges m ON m.pull_request=p.id LEFT JOIN draft_pulls d ON d.run_id=r.id
      WHERE w.run_id=$1 ORDER BY w.position";
@@ -298,6 +310,9 @@ struct Due {
     first: bool,
     /// Merge commits the default branch must hold before anything starts.
     merges: Vec<String>,
+    /// Approved units to compare with the default branch: the run, its row,
+    /// and whether to sync it also when nothing overlaps.
+    looks: Vec<(Uuid, i64, bool)>,
 }
 
 /// Bring the units' rows up to date and say what is due. None when the
@@ -388,6 +403,11 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
         conclude: !stepping && status == "running" && lines.iter().all(|l| l.state == "done"),
         first: lines.iter().all(|l| l.run.is_none() && l.state != "done"),
         merges: lines.iter().filter_map(|l| l.merge_sha.clone()).collect(),
+        looks: lines
+            .iter()
+            .filter(|l| l.look)
+            .filter_map(|l| Some((l.run?, l.id, l.apart)))
+            .collect(),
     }))
 }
 
@@ -423,7 +443,12 @@ async fn open(
 }
 
 async fn lines(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<Vec<Line>> {
-    Ok(sqlx::query_as(LINES).bind(id).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as(LINES)
+        .bind(id)
+        .bind(pulls::secs(OUTSIDE))
+        .bind(pulls::secs(TOLD))
+        .fetch_all(&mut **tx)
+        .await?)
 }
 
 #[derive(sqlx::FromRow)]
@@ -441,10 +466,11 @@ async fn tend(app: &App, id: Uuid) -> Result<()> {
     let Some(due) = follow(app, id).await? else {
         return Ok(());
     };
-    if due.start.is_empty() && due.report.is_none() && !due.conclude {
+    let still = due.start.is_empty() && due.report.is_none() && !due.conclude;
+    if still && due.looks.is_empty() {
         return Ok(());
     }
-    if due.report == Some(false) && due.start.is_empty() {
+    if due.report == Some(false) && due.start.is_empty() && due.looks.is_empty() {
         super::advance_one(app, id).await?;
         return Ok(());
     }
@@ -462,10 +488,17 @@ async fn tend(app: &App, id: Uuid) -> Result<()> {
         PathBuf::from(&project.worktree),
     );
     let planned = runner::base_revision(&repo, &own).await?;
+    // What is merged after this moment is for the next look.
+    let seen: String = sqlx::query_scalar("SELECT clock_timestamp()::text")
+        .fetch_one(&app.db)
+        .await?;
     let base = match default_branch(app, &project, &planned, &due.merges).await {
         Ok(base) => base,
         Err(error) => {
             // The next look tries again; the line says why nothing starts.
+            if still {
+                return Ok(());
+            }
             let line = format!("Waiting for GitHub: {error:#}");
             say(app, id, &line.chars().take(240).collect::<String>()).await?;
             return Ok(());
@@ -477,7 +510,10 @@ async fn tend(app: &App, id: Uuid) -> Result<()> {
         return one_by_one(app, id).await;
     }
     for unit in &due.start {
-        start(app, id, *unit, &project, &repo, &base).await?;
+        start(app, id, *unit, &project, &repo, &base, &seen).await?;
+    }
+    for (run, item, apart) in &due.looks {
+        look(app, *run, *item, *apart, &repo, &base, &seen).await?;
     }
     if due.report == Some(true) || due.conclude {
         runner::move_to(&own, &base).await?;
@@ -580,6 +616,59 @@ async fn one_by_one(app: &App, id: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Compare an approved unit with the default branch at `base`, and queue it
+/// to be brought up to date where it has to be. Otherwise it stands as it is,
+/// and a merge that waited for this look goes on.
+async fn look(
+    app: &App,
+    run: Uuid,
+    item: i64,
+    apart: bool,
+    repo: &std::path::Path,
+    base: &str,
+    seen: &str,
+) -> Result<()> {
+    let queued = crate::delivery::sync::follow(app, run, repo, base, apart)
+        .await
+        .unwrap_or_else(|error| {
+            // GitHub's own check of the merge still stands before any merge.
+            eprintln!("Could not sync unit {run} with the default branch: {error:#}");
+            false
+        });
+    sqlx::query("UPDATE work_items SET seen_at=$2::timestamptz WHERE id=$1")
+        .bind(item)
+        .bind(seen)
+        .execute(&app.db)
+        .await?;
+    if queued {
+        wake();
+        return Ok(());
+    }
+    let waited = sqlx::query(
+        "UPDATE pull_requests SET merge_next_at=now() WHERE run_id=$1 AND merge_wait='behind' AND state='open'",
+    )
+    .bind(run)
+    .execute(&app.db)
+    .await?;
+    if waited.rows_affected() > 0 {
+        crate::github::merge::wake();
+    }
+    Ok(())
+}
+
+/// Whether a unit's pull request waits for that look before it is merged.
+pub(crate) async fn looks_first(db: &sqlx::PgPool, pull: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM pull_requests p JOIN work_items w ON w.unit_run=p.run_id
+            JOIN runs s ON s.id=w.run_id
+            WHERE p.id=$1 AND NOT s.cancel_requested AND base_moved(w)
+              AND (s.status='running' OR (s.status='blocked' AND s.resume_at IS NOT NULL)))",
+    )
+    .bind(pull)
+    .fetch_one(db)
+    .await
+}
+
 /// Launch one unit from `base`: its chat, worktree and run. The scheduler
 /// gives it a seat and a turn like any other work.
 async fn start(
@@ -589,11 +678,12 @@ async fn start(
     project: &Project,
     repo: &std::path::Path,
     base: &str,
+    seen: &str,
 ) -> Result<()> {
     let (chat, run) = (Uuid::new_v4(), Uuid::new_v4());
     let tree = app.cfg.state.join("worktrees").join(chat.to_string());
     runner::place(repo, &tree, base).await?;
-    let launched = launch(app, id, unit, project.id, chat, run).await;
+    let launched = launch(app, id, unit, project.id, chat, run, seen).await;
     if !matches!(launched, Ok(true)) {
         // Cancelled meanwhile, or not saved: nothing refers to it.
         let _ = runner::unplace(repo, &tree).await;
@@ -613,6 +703,7 @@ async fn launch(
     project: Uuid,
     chat: Uuid,
     run: Uuid,
+    seen: &str,
 ) -> Result<bool> {
     let mut tx = app.db.begin().await?;
     let Some((plan, owner, _, _)) = open(&mut tx, id).await? else {
@@ -676,11 +767,13 @@ async fn launch(
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "UPDATE work_items SET unit_run=$2,conversation_id=$3,state='active',waits=NULL WHERE id=$1",
+        "UPDATE work_items SET unit_run=$2,conversation_id=$3,state='active',waits=NULL,seen_at=$4::timestamptz
+         WHERE id=$1",
     )
     .bind(item)
     .bind(run)
     .bind(chat)
+    .bind(seen)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -793,6 +886,8 @@ mod tests {
             merged: false,
             merge_sha: None,
             note: None,
+            look: false,
+            apart: false,
         }
     }
 

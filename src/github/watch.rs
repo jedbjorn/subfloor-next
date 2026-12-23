@@ -123,9 +123,10 @@ pub(crate) async fn pushed(
     pull_request: Uuid,
     head: &str,
     tree: &str,
+    base: &str,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE pull_requests SET head_sha=$2,pushed_tree=$4,approved_tree=NULL,
+        "UPDATE pull_requests SET head_sha=$2,pushed_tree=$4,base_sha=$5,approved_tree=NULL,
             observed_head=$2,head_seen_at=now(),updated_at=now(),
             next_poll_at=CASE WHEN state='open' AND failure_class IS DISTINCT FROM 'access_lost'
                 THEN now()+$3*interval '1 second' ELSE next_poll_at END
@@ -135,6 +136,7 @@ pub(crate) async fn pushed(
     .bind(head)
     .bind(secs(FIRST))
     .bind(tree)
+    .bind(base)
     .execute(db)
     .await?;
     WAKE.notify_one();

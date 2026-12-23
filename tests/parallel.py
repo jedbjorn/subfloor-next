@@ -5,6 +5,7 @@ request. git_push.py's file:// repository and the gh fixture stand in for
 GitHub; fixture_parallel.py is the models. Held turns (HOLD:name) show what
 runs at the same time."""
 import json
+import os
 import subprocess
 import time
 import uuid
@@ -36,6 +37,7 @@ def exercise(h, project, fresh):
             return merge.pr_watch.until(check, timeout, 0.05, what)
         except AssertionError:
             print("\n".join((root / "daemon.log").read_text(errors="replace").splitlines()[-25:]))
+            print((claude_holds.parent / "crash.log").read_text() if (claude_holds.parent / "crash.log").exists() else "no crash")#TMP
             print(sql("SELECT run_id,unit,state,waits,unit_run FROM work_items ORDER BY id"))
             print(sql("SELECT id,kind,step,status,held,progress,delivery->>'stage',question FROM runs ORDER BY created_at DESC LIMIT 25"))
             print(sql("SELECT run_id,number,state,draft,approved_tree IS NOT NULL,ci_state,mergeable_state,merge_wait FROM pull_requests ORDER BY number"))
@@ -112,6 +114,10 @@ def exercise(h, project, fresh):
     def waits(run, n, words):
         return until(lambda: units(run)[n].get("waits") == words, what=f"unit {n}: {words}")
 
+    def own_rounds(run):
+        """Its rounds without the ones the default branch made."""
+        return [r for r in current(run)["delivery"]["rounds"] if "sync" not in r]
+
     def commit(name, body):
         """Someone else's work lands on the default branch."""
         work = root / "someone"
@@ -124,6 +130,10 @@ def exercise(h, project, fresh):
         # Around the push hook, which is for the server's own pushes.
         git("fetch", "-q", str(work), "HEAD:refs/heads/main")
         return git("rev-parse", "main")
+
+    def browse(name, run, pull):
+        subprocess.run(["node", "tests/parallel.mjs", str(h.port), json.dumps(
+            {"project": project["id"], "run": run["id"], "name": name, "pull": pull})], check=True)
 
     # The default branch starts working: the calculator is right already.
     if merge.git(repo, "symbolic-ref", "--short", "HEAD") != "main":
@@ -179,6 +189,8 @@ def exercise(h, project, fresh):
     time.sleep(1)
     assert git("rev-parse", "main") == base and not merged() and started("a3") == 0
     assert units(run)[2]["state"] == "active", "an unrelated unit goes on"
+    if os.environ.get("SF_SCREENSHOTS"):
+        browse("running", run, n1)
     allow(n1)
     until(lambda: units(run)[1]["state"] == "done", what="unit 1 merged")
     tip = git("rev-parse", "main")
@@ -230,10 +242,95 @@ def exercise(h, project, fresh):
     assert units(run)[3]["waits"] == "Starts after unit 1"
     write_ci(green)
     done = finished(run, 60)
-    assert "Repaired the check." in current(red)["answer"] and len(current(red)["delivery"]["rounds"]) == 2
+    assert "Repaired the check." in current(red)["answer"] and len(own_rounds(red)) == 2
     assert {"after-red.txt", "after-green.txt", "ci_ok.txt"} <= set(notes()) and len(merged()) == 7
     print("✓ With merges allowed at launch each unit merges when approved and green. A red unit is repaired"
           " while the others go on and merge.", flush=True)
+
+    # ---- The default branch moves under approved units
+    write_ci({"rounds": {str(n): [job("Tests")] for n in range(5)}})
+    before = len(merged())
+    run = sprint(
+        unit("First in", write={"sync-first.txt": "1\n"}),
+        unit("Second line", replace={"shared.txt": ["line 2\n", "line 2 of unit 2\n"]}),
+        unit("Eighth line", replace={"shared.txt": ["line 8\n", "line 8 of unit 3\n"]}))
+    first, second, eighth = (unit_run(run, n) for n in (1, 2, 3))
+    numbers = {}
+    for n, part in ((1, first), (2, second), (3, eighth)):
+        finished(part)
+        numbers[n] = number(part)
+        waits(run, n, f"Waits for you to merge #{numbers[n]}")
+
+    def head(part):
+        return sql(f"SELECT head_sha FROM pull_requests WHERE run_id='{part['id']}'")
+
+    def settled(part, count):
+        """Approved and pushed again, with this many rounds."""
+        def there():
+            row = current(part)
+            rounds = row["delivery"]["rounds"]
+            assert row["status"] in ("queued", "running", "verified") and len(rounds) <= count, row
+            tree = sql(f"SELECT approved_tree FROM pull_requests WHERE run_id='{part['id']}'")
+            return row["status"] == "verified" and len(rounds) == count and tree == rounds[-1]["tree"] and row
+        return until(there, 60, f"{count} rounds")
+
+    def reviews(part):
+        return int(sql(f"SELECT count(*) FROM runs WHERE parent_run='{part['id']}' AND step='review'"))
+
+    heads = {n: [head(part)] for n, part in ((2, second), (3, eighth))}
+    # A sibling is merged and nothing overlaps: synced, checked, still approved.
+    allow(numbers[1])
+    for n, part in ((2, second), (3, eighth)):
+        row = settled(part, 2)
+        last = row["delivery"]["rounds"][-1]
+        assert last["sync"] == {"carried": 1} and last["verdict"] == "approved" and last["check"] == "passed", last
+        assert last["base"] == git("rev-parse", "main") and reviews(part) == 1
+        assert row["progress"] == "Synced with the default branch. REV's approval stands.", row["progress"]
+        heads[n].append(head(part))
+        assert git("show", "-s", "--format=%P", heads[n][1]).split() == [heads[n][0], last["base"]]
+        assert git_push.git("-C", row["worktree"], "rev-parse", "HEAD") == last["base"]
+        assert "sync-first.txt" in git("ls-tree", "--name-only", heads[n][1]).split()
+        waits(run, n, f"Waits for you to merge #{numbers[n]}")
+    # Someone else's commit that touches none of its files: nothing to do.
+    commit("outside.txt", "o\n")
+    seen = f"SELECT min(seen_at)>clock_timestamp()-interval '1 second' FROM work_items WHERE run_id='{run['id']}' AND unit>1"
+    time.sleep(1.5)
+    until(lambda: sql(seen) == "t", 60, "a look at the default branch")
+    assert all(len(current(p)["delivery"]["rounds"]) == 2 for p in (second, eighth))
+    # The same file, another place: REV looks at it again.
+    commit("shared.txt", git("show", "main:shared.txt").replace("line 5", "line five") + "\n")
+    for n, part in ((2, second), (3, eighth)):
+        last = settled(part, 3)["delivery"]["rounds"][-1]
+        assert last["sync"] == {"both": ["shared.txt"]} and "Looked at the sync." in last["evidence"], last
+        assert reviews(part) == 2
+        heads[n].append(head(part))
+    # The same line: DEV resolves it, and REV looks. Not a review round.
+    commit("shared.txt", git("show", "main:shared.txt").replace("line 2", "line two") + "\n")
+    row = settled(second, 5)
+    conflict, last = row["delivery"]["rounds"][-2:]
+    assert conflict["sync"]["conflicts"] == ["shared.txt"] and conflict["check"] == "blocked", conflict
+    assert last["sync"]["resolved"] and "Resolved the conflict in shared.txt." in row["answer"], last
+    assert "Looked at the sync." in last["evidence"] and len(own_rounds(second)) == 1
+    settled(eighth, 4)
+    for n, part in ((2, second), (3, eighth)):
+        heads[n].append(head(part))
+    assert sql(f"SELECT count(*) FROM branch_commits WHERE tree='{conflict['tree']}'") == "0", "markers never leave"
+    # Both allowed at once: the second waits for a look at the first's merge.
+    allow(numbers[2])
+    allow(numbers[3])
+    done = finished(run, 90)
+    assert merged()[before:] in ([numbers[1], numbers[2], numbers[3]], [numbers[1], numbers[3], numbers[2]]), merged()
+    text_now = git("show", "main:shared.txt")
+    assert all(words in text_now for words in ("line two", "line 2 of unit 2", "line five", "line 8 of unit 3")), text_now
+    assert "<<<<" not in text_now
+    later = second if merged()[-1] == numbers[2] else eighth
+    assert current(later)["delivery"]["rounds"][-1]["sync"]["both"] == ["shared.txt"]
+    # Every head GitHub ever had is still under the last one: never forced.
+    for n, part in ((2, second), (3, eighth)):
+        for earlier in heads[n]:
+            git("merge-base", "--is-ancestor", earlier, head(part))
+    print("✓ The default branch moves: a clean sync keeps the approval, a file both sides changed goes to REV,"
+          " a conflict to DEV, and none counts as a round. The branch only grows.", flush=True)
 
     # ---- Reports beside builds; REV's findings; an empty sprint grant stays its own
     write_ci({"rounds": {str(n): [job("Tests")] for n in range(5)}})
@@ -244,7 +341,7 @@ def exercise(h, project, fresh):
         unit("Look again", "Say what is there now.", kind="report", requires=[2, 3]), merge_approved=True)
     done = finished(run, 60)
     reviewed = unit_run(run, 2)
-    assert len(current(reviewed)["delivery"]["rounds"]) == 2 and len(current(unit_run(run, 3))["delivery"]["rounds"]) == 1
+    assert len(own_rounds(reviewed)) == 2 and len(own_rounds(unit_run(run, 3))) == 1
     told = [json.loads(line) for line in sql(
         f"SELECT to_jsonb(summary) FROM work_items WHERE run_id='{run['id']}' AND kind='report' ORDER BY position").splitlines()]
     assert "free.txt" not in told[0] and "green.txt" in told[0], told
@@ -318,6 +415,23 @@ def exercise(h, project, fresh):
     let("d2")
     assert sql(f"SELECT count(*) FROM pull_requests p JOIN runs r ON r.id=p.run_id WHERE r.sprint_run='{run['id']}'") == "0"
     print("✓ Cancelling the sprint stops every unit.", flush=True)
+
+    # ---- What the person sees
+    run = sprint(
+        unit("Import the rates", write={"rates.txt": "1\n"}),
+        unit("Show the totals", write={"totals.txt": "2\n"}),
+        unit("Check the currency", ask="Which currency is the default?", write={"currency.txt": "3\n"}),
+        unit("Export the report", requires=[2], write={"export.txt": "4\n"}))
+    rates, totals = unit_run(run, 1), unit_run(run, 2)
+    finished(rates)
+    allow(number(rates))
+    until(lambda: units(run)[1]["state"] == "done", what="unit 1 merged")
+    settled(totals, 2)
+    waits(run, 4, f"Starts when you merge #{number(totals)}")
+    waits(run, 3, "Waits for your answer")
+    browse("waits", run, number(totals))
+    request("runs/" + run["id"] + "/cancel", {})
+    h.wait_for(run, "cancelled")
 
     # Every gh call was on the closed list; only sf/ branches and merges moved.
     for line in calls.read_text().splitlines():

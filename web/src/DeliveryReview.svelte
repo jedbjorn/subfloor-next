@@ -4,7 +4,7 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import { active, type Delivery, type DeliveryRound, type Run } from './api'
   import { describeLead } from './models.svelte'
-  import { canSteer, changedDev, checkLabel, concluded, liveRound, outcome, prerequisites, repairText, stepLimit, turnText, unitLabel, unitState } from './delivery'
+  import { canSteer, changedDev, checkLabel, concluded, liveRound, outcome, prerequisites, repairText, roundName, stepLimit, turnText, unitLabel, unitState } from './delivery'
   import { reference, specLabel } from './references'
   import { workspace as ws } from './workspace.svelte'
   import { openDoc } from './planView'
@@ -17,6 +17,7 @@
   import { botLabel } from './github'
   import GitHubResults from './GitHubResults.svelte'
   import Liberties from './Liberties.svelte'
+  import UnitRuns from './UnitRuns.svelte'
 
   let { run, delivery, inspect }: { run: Run; delivery: Delivery; inspect: (id: number) => void } = $props()
   let title = $derived(run.kind === 'sprint' ? 'Sprint review' : 'Build review')
@@ -137,7 +138,9 @@
       </div>
     </details>
   {/if}
-  {#if units.length}
+  {#if run.unit_runs?.length}
+    <UnitRuns units={run.unit_runs}/>
+  {:else if units.length}
     <div class="units">
       <h4>{units.length} work units <span class="dim">· Execution order · Limit {delivery.max_units}</span></h4>
       {#each units as unit (unit.id)}
@@ -186,11 +189,11 @@
     {@render roundDetails(current, delivery.rounds.length)}
     {#each delivery.rounds.slice(0, -1) as previous, i}
       <details class="earlier" open={!current.verdict && !active(run.status)}>
-        <summary>Round {i + 1} · {previous.verdict ? verdict[previous.verdict] : checkLabel(previous.check, false)}</summary>
+        <summary>Round {i + 1} · {previous.sync ? roundName(delivery.rounds, i) : previous.verdict ? verdict[previous.verdict] : checkLabel(previous.check, false)}</summary>
         {@render roundDetails(previous, i + 1)}
       </details>
     {/each}
-  {:else}
+  {:else if !delivery.parallel}
     <div class="small dim">
       <p><b>DEV selected</b> {describeLead(run.lead_policy?.primary ?? run)}</p>
       <p><b>REV selected</b> {describeLead(delivery.reviewer)}</p>
@@ -214,7 +217,7 @@
 {#snippet roundDetails(round: DeliveryRound, number: number)}
   <article aria-label={'Round ' + number}>
     <div class="row wrap">
-      <h4>Round {number} · {number === 1 ? units.length ? 'Combined candidate' : 'Original' : 'Repair ' + (number - 1)}</h4>
+      <h4>Round {number} · {roundName(delivery.rounds, number - 1, !!units.length)}</h4>
       <span class="grow dim"><Status state={round.check === 'pending' && !active(run.status) ? 'stopped' : checkStates[round.check]}
         label={checkLabel(round.check, active(run.status))} written/></span>
       {#if round.has_patch}
@@ -267,6 +270,7 @@
         {#if round.route_reason}<p>{round.route_reason}</p>{/if}
       </div>
     </div>
+    {#if round.sync?.carried}<p class="dim">REV’s approval of round {round.sync.carried} stands.</p>{/if}
     {#if round.ci?.failing.length}
       <p><Status state="failed" label={'Failed on GitHub · ' + round.ci.failing.join(', ')} size="dense" written/></p>
     {/if}

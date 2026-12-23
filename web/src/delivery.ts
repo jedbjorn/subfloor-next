@@ -8,7 +8,10 @@ type Assignment = Pick<Run, 'kind' | 'work_ref' | 'feature_ref'>
 
 export function workLabel(item: Assignment) {
   if (item.kind === 'ask') return 'Ask'
-  return reference(item.work_ref ?? {}, item.kind === 'build' ? 'Mini-sprint' : 'Sprint')
+  const ref = item.work_ref
+  // A unit with a run of its own shares its sprint's number.
+  if (ref?.unit) return reference({ number: ref.number, title: 'Unit ' + ref.unit + ' · ' + (ref.title ?? '') }, 'Sprint')
+  return reference(ref ?? {}, item.kind === 'build' ? 'Mini-sprint' : 'Sprint')
 }
 
 export function matchesWork(query: string, item: Assignment, ...parts: (string | undefined)[]) {
@@ -114,7 +117,8 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
     case 'running':
       if (delivery.stage === 'development' && delivery.units?.length) {
         const unit = activeUnit(delivery)
-        return { status, label: unit ? unitLabel(unit.id, delivery.units) + (unit.kind === 'report' ? ' · Read-only report' : '') : 'DEV handoff' }
+        return { status, label: unit ? unitLabel(unit.id, delivery.units) + (unit.kind === 'report' ? ' · Read-only report' : '') :
+          delivery.parallel ? 'Units in progress' : 'DEV handoff' }
       }
       return { status, label: {
         planning: 'PLN planning', development: 'DEV working', checking: 'Checking · round ' + delivery.rounds.length,
@@ -149,6 +153,16 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
     default:
       return { status }
   }
+}
+
+/** What a round is, after its number. */
+export function roundName(rounds: DeliveryRound[], index: number, units = false) {
+  const { sync } = rounds[index]
+  if (sync?.resolved) return 'Conflicts resolved'
+  if (sync?.conflicts?.length) return 'Conflicts with the default branch'
+  if (sync) return 'Synced with the default branch'
+  const repairs = rounds.slice(0, index).filter(r => !r.sync).length
+  return repairs ? 'Repair ' + repairs : units ? 'Combined candidate' : 'Original'
 }
 
 export function checkLabel(check: DeliveryRound['check'], active: boolean) {

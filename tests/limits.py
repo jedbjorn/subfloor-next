@@ -249,7 +249,7 @@ def exercise(h, project):
     assert said["answer"] == (f"REV of Sprint #{m} runs on Claude Code · sonnet · medium and goes on now. "
                               "Your own picks still come first."), said["answer"]
     told = (Path(h.env["CLAUDE_CONFIG_DIR"]) / "posture.log").read_text()
-    assert "waits on a usage limit" in told and r'\"paused_at_limit\":{\"provider\":\"codex\",\"seat\":\"REV\"' in told, told[-3000:]
+    assert "waits on a usage limit" in told and r'\"paused_at_limit\":[{\"provider\":\"codex\",\"seat\":\"REV\"' in told, told[-3000:]
     by_planner = woken(second)["delivery"]["rounds"]
     assert len(by_planner) == 1 and by_planner[0]["reviewer"]["provider"] == "claude", by_planner
     assert by_planner[0]["reviewer"]["model"] == "sonnet" and by_planner[0]["route_reason"] == "switched by planner"

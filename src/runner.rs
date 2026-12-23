@@ -200,6 +200,56 @@ pub(crate) async fn move_to(path: &Path, commit: &str) -> Result<()> {
         .context("Timed out moving the worktree")?
 }
 
+pub(crate) use git::Merged;
+
+/// `tree` merged with the default branch at `tip`: see `git::merged_onto`. A
+/// result this host could not deliver (its size, a secret) is an error.
+pub(crate) async fn merged_onto(
+    repo: &Path,
+    from: &str,
+    tree: &str,
+    tip: &str,
+) -> Result<Option<Merged>> {
+    let work = async {
+        let merged = git::merged_onto(repo, from, tree, tip).await?;
+        if let Some(merged) = &merged {
+            let at = git::Checkout {
+                path: repo.to_owned(),
+                base: tip.to_owned(),
+            };
+            clean(at.patch(&merged.tree).await?)?;
+        }
+        Ok(merged)
+    };
+    timeout(Duration::from_secs(120), work)
+        .await
+        .context("Timed out merging the default branch")?
+}
+
+/// Move this work's worktree to that merge: the new candidate.
+pub(crate) async fn sync(
+    job: &Job,
+    before: Option<&str>,
+    tip: &str,
+    tree: &str,
+) -> Result<Outcome> {
+    let work = async {
+        git::sync(&job.worktree, before, tip, tree).await?;
+        let checkout = git::Checkout::prepare(job).await?;
+        let tree = checkout.snapshot().await?;
+        let diff = clean(checkout.patch(&tree).await?)?;
+        Ok(Outcome {
+            base: checkout.base,
+            tree,
+            diff,
+            ..Outcome::default()
+        })
+    };
+    timeout(Duration::from_secs(300), work)
+        .await
+        .context("Timed out moving the worktree")?
+}
+
 pub(crate) async fn settle_base(path: &Path) -> Result<()> {
     git::settle_base(path).await
 }

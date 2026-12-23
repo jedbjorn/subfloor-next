@@ -22,7 +22,9 @@ ALTER TABLE work_items
     -- The run that builds this unit now.
     ADD COLUMN unit_run uuid REFERENCES runs ON DELETE SET NULL,
     -- What the unit waits for, in a few words for the sprint's page.
-    ADD COLUMN waits text CHECK (length(waits)<=240);
+    ADD COLUMN waits text CHECK (length(waits)<=240),
+    -- When its work was last compared with the default branch.
+    ADD COLUMN seen_at timestamptz;
 
 -- The sprint whose "Merge approved units" covers this run's pull request: the
 -- run itself, or the sprint that launched it as a unit, until that sprint is
@@ -101,3 +103,86 @@ CREATE OR REPLACE VIEW work_references AS
         CASE WHEN number IS NOT NULL THEN jsonb_build_object('id',run_id,'number',number,'title',title)
             ||CASE WHEN unit IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('unit',unit) END END AS work_ref
     FROM work_labels;
+
+-- The default branch moves under an open unit (src/delivery/sync.rs). Another
+-- unit of the sprint was merged since this one was compared with it:
+CREATE FUNCTION sibling_merged(w work_items) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT EXISTS(SELECT FROM work_items o LEFT JOIN pull_requests p ON p.run_id=o.unit_run
+        LEFT JOIN merges m ON m.pull_request=p.id AND m.state='merged'
+        WHERE o.run_id=w.run_id AND o.id<>w.id AND o.kind='build'
+          -- Merged on GitHub by hand: only the unit's row says when.
+          AND coalesce(m.merged_at>w.seen_at,o.state='done' AND o.ended_ms>run_ms(w.seen_at)))
+$$;
+-- that, or any merge the host knows of in the project.
+CREATE FUNCTION base_moved(w work_items) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT sibling_merged(w) OR EXISTS(SELECT FROM pull_requests p JOIN merges m ON m.project_id=p.project_id
+        WHERE p.run_id=w.unit_run AND m.state='merged' AND m.merged_at>w.seen_at)
+$$;
+CREATE INDEX merges_merged ON merges(project_id,merged_at) WHERE state='merged';
+
+ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_step_check;
+ALTER TABLE runs ADD CONSTRAINT runs_step_check CHECK (step IN
+    ('plan','assess','develop','unit','check','review','repair','sync','conclude','liberties','settle'));
+
+-- The default branch's commit that a sync brought into the branch: the
+-- second parent of that merge commit. The branch only grows.
+ALTER TABLE branch_commits ADD COLUMN second_parent text
+    CHECK (second_parent ~ '^([0-9a-f]{40}|[0-9a-f]{64})$');
+
+-- A clean sync keeps REV's approval: the round names the one REV judged, with
+-- only such syncs in between. Everything else is as in 0064.
+CREATE OR REPLACE FUNCTION git_handoff(r runs, project uuid, check_media boolean DEFAULT false)
+RETURNS boolean LANGUAGE plpgsql STABLE AS $$
+DECLARE
+    plan jsonb := r.delivery;
+    rounds jsonb := plan->'rounds';
+    last_round jsonb := rounds->-1;
+    drive jsonb := last_round->'drive';
+    -- The round REV judged, where its approval stands for a clean sync.
+    kept integer := (last_round#>>'{sync,carried}')::integer;
+BEGIN
+    IF r.review_fingerprint IS NULL OR r.status<>'verified' OR r.cancel_requested
+        OR r.interrupted OR r.finished_at IS NULL OR r.question IS NOT NULL
+        OR octet_length(r.diff) NOT BETWEEN 1 AND 2097152 THEN
+        RETURN false;
+    END IF;
+    IF (r.review_fingerprint=reviewed_version(r)
+        AND last_round @> '{"has_patch":true,"check":"passed","verdict":"approved"}'
+        AND last_round->>'evidence' ~ '[^[:space:]]'
+        AND r.verify<>'' AND r.verification<>'' AND r.verification=last_round->>'verification'
+        AND EXISTS (
+            SELECT FROM model_usage u WHERE u.run_id=r.id
+                AND u.step=CASE coalesce(kept,jsonb_array_length(rounds)) WHEN 1 THEN 'review' WHEN 2 THEN 'recheck' ELSE 'recheck2' END
+                AND u.route->>'provider'=last_round#>>'{reviewer,provider}')) IS NOT TRUE THEN
+        RETURN false;
+    END IF;
+    IF kept IS NOT NULL AND (kept BETWEEN 1 AND jsonb_array_length(rounds)-1
+        AND rounds->(kept-1) @> '{"check":"passed","verdict":"approved"}'
+        AND rounds#>(ARRAY[(kept-1)::text,'reviewer'])=last_round->'reviewer'
+        AND NOT EXISTS (SELECT FROM jsonb_array_elements(rounds) WITH ORDINALITY x(round,n)
+            WHERE n>kept AND (round#>>'{sync,carried}')::integer IS DISTINCT FROM kept)) IS NOT TRUE THEN
+        RETURN false;
+    END IF;
+    IF plan->>'live_drive' IS NOT NULL THEN
+        IF (drive->'passed'='true' AND drive->>'log'<>'' AND jsonb_typeof(drive->'proofs')='array')
+            IS NOT TRUE THEN RETURN false; END IF;
+        IF EXISTS (
+            SELECT FROM jsonb_array_elements(drive->'proofs') proof WHERE NOT EXISTS (
+                SELECT FROM outputs o WHERE o.run_id=r.id AND o.drive_round=jsonb_array_length(rounds)
+                  AND o.id::text=proof->>'id' AND o.name=proof->>'name' AND o.kind=proof->>'kind'
+                  AND (NOT check_media OR o.expires_at<=statement_timestamp()
+                       OR encode(sha256(o.bytes),'hex')=proof->>'sha256'))
+        ) THEN RETURN false; END IF;
+    END IF;
+    IF plan->>'planner' IS NULL THEN
+        RETURN coalesce(plan->>'stage'='approved',false);
+    END IF;
+    RETURN EXISTS (
+        SELECT FROM delivery_documents d
+        JOIN documents spec ON spec.id=d.spec_id AND spec.project_id=project AND spec.frozen
+        JOIN documents guide ON guide.id=d.doc_id AND guide.project_id=project
+        WHERE d.run_id=r.id AND r.kind='sprint' AND plan->>'stage'='concluded'
+          AND plan#>'{plan,feasible}'='true' AND plan#>>'{plan,spec}'=spec.body
+          AND plan#>>'{conclusion,spec_id}'=d.spec_id::text
+          AND plan#>>'{conclusion,doc_id}'=d.doc_id::text);
+END $$;

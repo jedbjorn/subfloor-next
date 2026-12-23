@@ -480,26 +480,28 @@ fn clean(text: &str) -> String {
 
 // ---------------------------------------------------------------- one branch
 
-/// The parent of a head the host itself made for this project from `base`
+/// The parents of a head the host itself made for this project on `base`
 /// with exactly this tree. A branch with repair rounds has several commits;
 /// their IDs are hashes, so a recorded head fixes every commit down to the
-/// base. None for a commit anyone else made.
-pub(super) async fn recorded_parent(
+/// base, or to the one that brought that base in. None for a commit anyone
+/// else made.
+pub(super) async fn recorded_parents(
     db: &PgPool,
     project: Uuid,
     base: &str,
     tree: &str,
     head: &str,
-) -> sqlx::Result<Option<String>> {
+) -> sqlx::Result<Option<Vec<String>>> {
     sqlx::query_scalar(
         "WITH RECURSIVE up AS (
-             SELECT run_id,parent_sha,parent_sha AS first,1 AS depth FROM branch_commits
+             SELECT run_id,parent_sha,second_parent,array_remove(ARRAY[parent_sha,second_parent],NULL) AS parents,
+                 1 AS depth FROM branch_commits
              WHERE project_id=$1 AND head_sha=$4 AND base_sha=$2 AND tree=$3
              UNION ALL
-             SELECT b.run_id,b.parent_sha,up.first,up.depth+1 FROM up JOIN branch_commits b
+             SELECT b.run_id,b.parent_sha,b.second_parent,up.parents,up.depth+1 FROM up JOIN branch_commits b
                ON b.run_id=up.run_id AND b.head_sha=up.parent_sha
-             WHERE up.parent_sha<>$2 AND up.depth<10000)
-         SELECT first FROM up WHERE parent_sha=$2 LIMIT 1",
+             WHERE up.parent_sha<>$2 AND up.second_parent IS DISTINCT FROM $2 AND up.depth<10000)
+         SELECT parents FROM up WHERE parent_sha=$2 OR second_parent=$2 LIMIT 1",
     )
     .bind(project)
     .bind(base)

@@ -23,6 +23,8 @@ pub(crate) enum Next {
     Review(usize),
     /// DEV repairs round n's findings, making round n + 1.
     Repair(usize),
+    /// The host brings approved work to a default branch that moved.
+    Sync,
     /// PLN concludes the approved work.
     Conclude,
     /// A cheap REV check of the liberties YOLO work took (`yolo`).
@@ -41,6 +43,7 @@ impl Next {
             Self::Check(_) => "check",
             Self::Review(_) => "review",
             Self::Repair(_) => "repair",
+            Self::Sync => "sync",
             Self::Conclude => "conclude",
             Self::Liberties => "liberties",
             Self::Settle => "settle",
@@ -82,6 +85,7 @@ impl Next {
             Self::Check(n) => format!("Round {} check", n + 1),
             Self::Review(n) => format!("Round {} review", n + 1),
             Self::Repair(n) => format!("Round {} repair", n + 1),
+            Self::Sync => "Sync with the default branch".into(),
             Self::Conclude => "PLN conclusion".into(),
             Self::Liberties => "Liberty check".into(),
             Self::Settle => "Recording the outcome".into(),
@@ -98,6 +102,7 @@ impl Next {
             "check" => Self::Check(round()?),
             "review" => Self::Review(round()?),
             "repair" => Self::Repair(round()?),
+            "sync" => Self::Sync,
             "conclude" => Self::Conclude,
             "liberties" => Self::Liberties,
             "settle" => Self::Settle,
@@ -138,6 +143,9 @@ impl Plan {
                 "conclude" => Some(Next::Conclude),
                 _ => None,
             };
+        }
+        if self.sync.is_some() {
+            return Some(Next::Sync);
         }
         // The operator said keep going after a review check-in.
         if let Some(round) = self.resume_after() {
@@ -212,7 +220,11 @@ impl Plan {
             Verdict::Approved => After::End(
                 "approved",
                 "verified",
-                "Dev verification passed and REV approved this candidate.",
+                if self.rounds[attempt].kept() {
+                    sync::KEPT
+                } else {
+                    "Dev verification passed and REV approved this candidate."
+                },
             ),
             Verdict::Stalled => After::End(
                 "stalled",
@@ -410,6 +422,12 @@ impl Sprint<'_> {
                 self.candidate_ready(job, repaired, reason, attempt + 1)
                     .await
             }
+            Next::Sync => {
+                job.background = None;
+                job.session = None;
+                job.inbox = None;
+                self.sync_step(job).await
+            }
             Next::Conclude => {
                 job.background = None;
                 job.session = None;
@@ -558,6 +576,11 @@ impl Sprint<'_> {
             reviewer: None,
             route_reason: None,
             ci: None,
+            sync: attempt
+                .checked_sub(1)
+                .and_then(|n| self.plan.rounds[n].sync.as_ref())
+                .filter(|s| s.conflicted())
+                .map(sync::Synced::resolved),
             assessment: None,
         });
         if candidate.question.is_some() {
@@ -644,7 +667,7 @@ impl Sprint<'_> {
             let candidate = self.unchecked(attempt).await?;
             // Confirm availability before running checks on behalf of REV.
             // Legacy review-only sprints check first, as before.
-            if !self.plan.legacy {
+            if !self.plan.legacy && self.plan.needs_review(attempt) {
                 self.select_reviewer(job, attempt).await?;
                 self.save(
                     "checking",
@@ -702,7 +725,8 @@ impl Sprint<'_> {
                     .await;
             }
             if attempt > 0
-                && (self.plan.rounds[0].base != candidate.base
+                && self.plan.rounds[attempt].sync.is_none()
+                && (self.plan.rounds[attempt - 1].base != candidate.base
                     || (self.plan.legacy && self.plan.rounds[attempt - 1].tree == candidate.tree))
             {
                 return self.end(job,&candidate,"changes_requested","blocked",
@@ -736,7 +760,7 @@ impl Sprint<'_> {
             self.save("driving", "Recording Live drive evidence", None)
                 .await?;
         }
-        Ok(())
+        self.keep_approval(attempt).await
     }
 
     /// REV reviews round n, and its verdict decides what comes next.
@@ -985,6 +1009,7 @@ mod tests {
             Next::Check(0),
             Next::Review(4),
             Next::Repair(2),
+            Next::Sync,
             Next::Conclude,
             Next::Liberties,
             Next::Settle,

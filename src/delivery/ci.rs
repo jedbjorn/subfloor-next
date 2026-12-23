@@ -170,19 +170,17 @@ impl Plan {
     }
 }
 
-/// Checks went red on an approved run's pull request: queue the same work
-/// again for a repair round. Only while its approval still stands, nothing
-/// merged, the chat has not moved on, and the worktree and dev settings are
-/// the ones REV approved. Otherwise the run stays approved and shows them.
-pub(crate) async fn reopen(app: &App, id: Uuid) -> Result<()> {
-    const OPEN: &str = "SELECT r.delivery,r.worktree,c.owner_login FROM runs r
+/// An approved run whose pull request the host may take up again: its
+/// approval still stands, nothing merged, the chat has not moved on, and the
+/// dev settings are the ones REV approved.
+pub(super) const OPEN: &str = "FROM runs r
          JOIN conversations c ON c.id=r.conversation_id
          JOIN projects p ON p.id=c.project_id
          JOIN members m ON m.project_id=p.id AND m.login=c.owner_login
          JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
          JOIN pull_requests q ON q.run_id=r.id
          WHERE r.id=$1 AND r.conducted AND p.draft_prs AND r.delivery->>'maintenance_base' IS NULL
-           AND git_handoff(r,p.id,true) AND r.delivery->>'repairs'<>'0'
+           AND git_handoff(r,p.id,true)
            AND q.state='open' AND q.approved_tree=r.delivery#>>'{rounds,-1,tree}'
            AND q.pushed_tree=q.approved_tree
            AND EXISTS(SELECT FROM branch_commits b WHERE b.run_id=r.id AND b.head_sha=q.head_sha)
@@ -195,7 +193,14 @@ pub(crate) async fn reopen(app: &App, id: Uuid) -> Result<()> {
            AND p.machine_id=r.machine_id AND p.dev=r.dev AND p.verify=r.verify
            AND p.environment_revision=r.environment_revision AND e.named_checks=r.named_checks
            AND (r.delivery->>'live_drive' IS NULL OR r.delivery->>'live_drive'=p.live_drive)";
-    let found = sqlx::query_as::<_, (Json<Plan>, String, String)>(OPEN)
+
+/// Checks went red on an approved run's pull request: queue the same work
+/// again for a repair round. Only while its approval still stands, nothing
+/// merged, the chat has not moved on, and the worktree and dev settings are
+/// the ones REV approved. Otherwise the run stays approved and shows them.
+pub(crate) async fn reopen(app: &App, id: Uuid) -> Result<()> {
+    let open = format!("SELECT r.delivery,r.worktree,c.owner_login {OPEN}");
+    let found = sqlx::query_as::<_, (Json<Plan>, String, String)>(&open)
         .bind(id)
         .fetch_optional(&app.db)
         .await?;
@@ -208,14 +213,15 @@ pub(crate) async fn reopen(app: &App, id: Uuid) -> Result<()> {
     let Some(failing) = crate::github::draft::red(app, id, &round.tree, false).await else {
         return Ok(());
     };
-    if round.judged(&failing)
+    if plan.repairs == 0
+        || round.judged(&failing)
         || !runner::worktree_is(std::path::Path::new(&worktree), &round.tree).await
     {
         return Ok(());
     }
     let mut tx = app.db.begin().await?;
     let still = sqlx::query_as::<_, (Json<Plan>, String, String)>(&format!(
-        "{OPEN} FOR UPDATE OF r,q FOR SHARE OF c,m"
+        "{open} FOR UPDATE OF r,q FOR SHARE OF c,m"
     ))
     .bind(id)
     .fetch_optional(&mut *tx)
