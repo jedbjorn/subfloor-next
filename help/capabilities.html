@@ -162,7 +162,10 @@
 <a class="h3" href="admin.html#test-a-shared-setup">Test a shared setup</a>
 <a class="h2" href="admin.html#inspect-the-project">Inspect the project</a>
 <a class="h2" href="admin.html#bring-in-a-production-health-summary">Bring in a production health summary</a>
-<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a></section>
+<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a>
+<a class="h3" href="admin.html#bring-in-newer-v1-records">Bring in newer v1 records</a>
+<a class="h3" href="admin.html#start-without-the-old-decisions">Start without the old decisions</a>
+<a class="h3" href="admin.html#project-skills">Project skills</a></section>
 <section hidden><h2>Tailscale and devices</h2><a class="h1" href="tailscale.html#connect-devices-to-subfloor-next" hidden>Connect devices to Subfloor Next</a>
 <a class="h2" href="tailscale.html#1-set-up-access-in-tailscale">1. Set up access in Tailscale</a>
 <a class="h3" href="tailscale.html#test-boxes">Test boxes</a>
@@ -283,7 +286,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section data-current><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha9-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.9 MVP capability map</a>
+<section data-current><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha11-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.11 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -298,7 +301,7 @@
         <p hidden role="status">No matching sections</p>
       </nav>
     </details>
-    <main id="main" tabindex="-1"><h1 id="subfloor-next-040-alpha9-mvp-capability-map" tabindex="-1">Subfloor Next 0.4.0-alpha.9 MVP capability map</h1>
+    <main id="main" tabindex="-1"><h1 id="subfloor-next-040-alpha11-mvp-capability-map" tabindex="-1">Subfloor Next 0.4.0-alpha.11 MVP capability map</h1>
 <p>The Linux host builds as one Rust package with two binaries. The Tauri client has its own Cargo workspace. Each server owns its state, projects and execution. This map identifies the implementation to extend.</p>
 <div class="table"><table>
 <thead>
@@ -452,7 +455,7 @@
 <tr>
 <td>v1 transfer</td>
 <td><code>scripts/subfloor-v1-export</code>, <code>src/legacy.rs</code>, <code>web/src/LegacyImport.svelte</code>, <code>src/environments/operations/v1.rs</code></td>
-<td>Explicit completed backup export, bounded preview, knowledge import with IDs and relationships, current-decision activation opt-in, receipt/retry/undo while pristine. DevOps finds, adds, exports, secret-checks and imports v1 projects on the server through host operations</td>
+<td>Explicit completed backup export, bounded preview, knowledge import with IDs and relationships, current-decision activation opt-in, receipt/retry/undo while pristine, newer exports of the same project, project skills switched off, <code>sf import-v1</code>, <code>sf clear-v1-decisions</code>. DevOps finds, adds, exports, secret-checks and imports v1 projects on the server through host operations</td>
 </tr>
 <tr>
 <td>Desktop and web UI</td>
@@ -467,12 +470,12 @@
 </tbody>
 </table></div>
 <h2 id="can-next-replace-v1-for-a-project" tabindex="-1">Can Next replace v1 for a project?</h2>
-<p>Use Next 0.4.0-alpha.9 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a>, <a href="v1-transfer.html">v1 transfer mapping</a> and <a href="../guide/index.html#v1">original Subfloor parity inventory</a>.</p>
+<p>Use Next 0.4.0-alpha.11 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a>, <a href="v1-transfer.html">v1 transfer mapping</a> and <a href="../guide/index.html#v1">original Subfloor parity inventory</a>.</p>
 <div class="table"><table>
 <thead>
 <tr>
 <th>Workflow</th>
-<th>Available in 0.4.0-alpha.9</th>
+<th>Available in 0.4.0-alpha.11</th>
 <th>Longer-term capability</th>
 </tr>
 </thead>

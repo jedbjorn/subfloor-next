@@ -162,7 +162,10 @@
 <a class="h3" href="admin.html#test-a-shared-setup">Test a shared setup</a>
 <a class="h2" href="admin.html#inspect-the-project">Inspect the project</a>
 <a class="h2" href="admin.html#bring-in-a-production-health-summary">Bring in a production health summary</a>
-<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a></section>
+<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a>
+<a class="h3" href="admin.html#bring-in-newer-v1-records">Bring in newer v1 records</a>
+<a class="h3" href="admin.html#start-without-the-old-decisions">Start without the old decisions</a>
+<a class="h3" href="admin.html#project-skills">Project skills</a></section>
 <section hidden><h2>Tailscale and devices</h2><a class="h1" href="tailscale.html#connect-devices-to-subfloor-next" hidden>Connect devices to Subfloor Next</a>
 <a class="h2" href="tailscale.html#1-set-up-access-in-tailscale">1. Set up access in Tailscale</a>
 <a class="h3" href="tailscale.html#test-boxes">Test boxes</a>
@@ -283,7 +286,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha9-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.9 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha11-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.11 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -558,6 +561,7 @@ type LiveQuestion = {
 <h2 id="live-steering-and-reviewed-delivery" tabindex="-1">Live steering and reviewed delivery</h2>
 <p><code>POST /runs/{id}/steer</code> takes <code>{id,body,stage?,round?,unit?}</code> with a client-generated UUID. For integrated DEV updates, stage is <code>development</code> or <code>repair</code> and the one-based round identifies the candidate (first build is 1). During a split build, include the current <code>active_unit</code> ID as <code>unit</code> when an editing turn has input open. Report units are read-only. Omit the unit during repair. From the second repair on, a repair update requires its round. Supply stage and round from the currently open run to reject a stale intent. Exact message retries reuse the ID and body and return their existing status. Each run allows up to 64 updates, with up to 16 KiB per update and 64 KiB total. The initial result is <code>pending</code>. Inspect current receipts to verify acceptance. A run that has closed input cannot accept a new update. With <code>X-Subfloor-References: 1</code> a unit-specific receipt can include <code>unit_ref</code> with <code>number</code> and <code>title</code>, including on a retry. The CLI writes the unit label to stderr.</p>
 <p><code>POST /runs/{id}/escalation</code> takes <code>{choice,round}</code> from the run's owner while it waits after <code>round</code> review rounds without approval (<code>delivery.stage:&quot;escalated&quot;</code>, the question in <code>question</code>, details in the last <code>delivery.escalations</code> entry). <code>go</code> requeues the same run to repair from the saved candidate and asks again 3 rounds later; <code>stop</code> ends it as <code>changes_requested</code>; <code>rewrite</code>, only when the entry has <code>rewrite:true</code>, cancels it and returns <code>{feature_id,round,objections}</code> for a PLN chat. Nothing expires the wait. A stale round or an answered question returns 409.</p>
+<p><code>POST /runs/{id}/card</code> takes <code>{choice:&quot;ship&quot;|&quot;keep&quot;}</code> from the run's owner while its approved work waits for a word on its Roadmap card; otherwise 409. Runs carry <code>card:{state:&quot;shipped&quot;|&quot;asked&quot;|&quot;kept&quot;|&quot;left&quot;,feature,left?,pull_request?}</code> once they settled a card; <code>pull_request</code> is present while it is open. <code>GET /check-in</code> adds <code>cards</code> with those still asked, and a plan's feature has <code>delivered:{left?}</code> while delivered work leaves it open.</p>
 <p><code>POST /runs/{id}/route</code> takes <code>{role,unit?,provider,model,effort?,now?}</code> from the owner of reviewed work that is queued, running or waiting (<code>limited</code> or <code>escalated</code>). <code>role</code> is <code>PLN</code>, <code>DEV</code> or <code>REV</code>; <code>unit</code> (1–10) only with <code>DEV</code>. <code>provider</code> is <code>claude</code>, <code>codex</code> or <code>opencode</code>, and <code>model</code> and <code>effort</code> must be in that provider's current <code>GET /models/available</code> list. For <code>opencode</code> the list is <code>opencode.models</code>, the models on your own vault keys for the run's project; it takes the <code>DEV</code> seat only, with an <code>effort</code> from <code>opencode.efforts</code> or none, and a read-only report unit stays on the preset. The pick applies from the seat's next step for the rest of the work and outranks a planner's pick and the preset. With <code>now:true</code> and that seat's step running, the step stops and continues on the pick in the same checkout. The reply is <code>{ok,stopping}</code>. A finished run returns 409. Maintenance work keeps its lead.</p>
 <p><code>POST /runs/{id}/hold</code> takes <code>{paused,unit?}</code> from the owner of unfinished reviewed work and returns <code>{ok,paused}</code>. A running step finishes and the next one waits; <code>Run.on_hold</code> says so. <code>unit</code> pauses one unit of a sprint whose units run side by side (<code>unit_runs[].paused</code>). Merges already allowed still go through.</p>
 <p>A step at a usage limit with no usable fallback blocks with <code>delivery.stage:&quot;limited&quot;</code>, the line in <code>question</code> and <code>delivery.paused</code> <code>{seat,unit?,step,round,lead,provider,reset_at?,choice?}</code>. <code>POST /runs/{id}/limit</code> takes <code>{choice:&quot;continue&quot;,pick:{provider,model,effort?}}</code>, with the same rules as a route pick for the paused seat, which requeues it on the pick, or <code>{choice:&quot;wait&quot;}</code>. Either way it resumes by itself once <code>reset_at</code> passes, or tries again with growing gaps when none is known. A run that moves on, or is about to, shows <code>delivery.stage:&quot;continuing&quot;</code>. Each round, unit and planner step records <code>route_reason</code>, which includes <code>fallback after limit</code>, <code>switched by you</code> or <code>switched by planner</code>. An Ask, unreviewed Build or DevOps request at a limit continues on its fallback, or pauses: <code>blocked</code> with <code>limited:{provider,reset_at}</code> and <code>resume_ms</code>, when it goes on by itself. The same endpoint takes the same choices for it. A new message in the chat or a cancel ends the wait.</p>
@@ -701,7 +705,7 @@ type Timing = {queued_ms:number,started_ms:number|null,ended_ms:number|null,inte
 </tr>
 <tr>
 <td>GET or POST <code>/skills</code></td>
-<td>Read catalog or save an admin-authored skill with trigger and audience. Built-ins are read-only.</td>
+<td>Read catalog or save an admin-authored skill with trigger, audience and <code>roles</code> (PLN, DEV, REV, ADM; empty is every role; left out, an edit keeps them). Built-ins are read-only.</td>
 </tr>
 <tr>
 <td>GET <code>/admin/overview</code></td>
@@ -856,7 +860,7 @@ type Timing = {queued_ms:number,started_ms:number|null,ended_ms:number|null,inte
 <h2 id="background-jobs" tabindex="-1">Background jobs</h2>
 <p><code>GET /projects/{id}/jobs</code> lists up to 100 recent owned jobs. Local-only <code>POST /projects/{id}/jobs</code> accepts <code>{label,argv:string[],timeout,request_key}</code> for a command on committed HEAD and returns the job. Agent-started jobs use the private chat-local command mailbox and current candidate snapshot. <code>GET /jobs/{id}</code> reads status and log, and <code>POST /jobs/{id}/kill {}</code> requests cancellation. Each record includes <code>id</code>, <code>label</code>, <code>state</code>, <code>exit_code</code>, <code>cancel_requested</code>, <code>tree</code>, <code>project_id</code>, optional <code>conversation_id</code> and <code>source_run</code>, timestamps, <code>timeout_seconds</code>, <code>log</code>, <code>expired</code>, <code>wake</code>, <code>follow_up</code> and <code>follow_up_status</code>. Job state is <code>queued</code>, <code>running</code>, <code>succeeded</code>, <code>failed</code>, <code>cancelled</code>, <code>timed_out</code> or <code>lost</code>. Logs retain up to 32 KiB, expiring 24 hours after finish. See <a href="jobs.html">jobs</a> for commands, execution boundaries and wake authorization.</p>
 <h2 id="v1-knowledge-transfer" tabindex="-1">v1 knowledge transfer</h2>
-<p>Owner and project admin only. A clean personal project is required. Consult <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a> and <a href="v1-transfer.html">format and field mapping</a>.</p>
+<p>Server owner only. A first import needs a clean personal project. A newer export of the same v1 project can follow at any time. Consult <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a> and <a href="v1-transfer.html">format and field mapping</a>.</p>
 <p>A receipt can include <code>next</code> with the target number and original title, plus the initial revision for a document or task checklist. Keep it separate from the v1 source number. A preview has no target yet. After undo, earlier numbers remain historical. Removed decisions no longer expose a ruling through the receipt.</p>
 <div class="table"><table>
 <thead>
@@ -868,7 +872,7 @@ type Timing = {queued_ms:number,started_ms:number|null,ended_ms:number|null,inte
 <tbody>
 <tr>
 <td>POST <code>/projects/{id}/legacy/preview?activate=false</code></td>
-<td>Reviewed raw JSON file bytes, <code>Content-Type: application/json</code>, up to 16 MiB. Returns preview report and token. <code>activate=true</code> opts in to making current legacy decisions active.</td>
+<td>Reviewed raw JSON file bytes, <code>Content-Type: application/json</code>, up to 16 MiB. Returns preview report and token. <code>activate=true</code> opts in to making current legacy decisions active. <code>decisions=again</code> in its place, on both steps, proposes the decisions removed by <code>clear-decisions</code> once more.</td>
 </tr>
 <tr>
 <td>POST <code>/projects/{id}/legacy/import?activate=false</code></td>
@@ -882,9 +886,15 @@ type Timing = {queued_ms:number,started_ms:number|null,ended_ms:number|null,inte
 <td>POST <code>/projects/{id}/legacy/undo</code></td>
 <td><code>{id}</code> of receipt. Removes imported records while still pristine and returns an undone receipt.</td>
 </tr>
+<tr>
+<td>POST <code>/projects/{id}/legacy/clear-decisions</code></td>
+<td><code>{}</code> previews and <code>{confirm:token}</code> removes the imported decisions nobody touched in Next: `{state:'preview'</td>
+</tr>
 </tbody>
 </table></div>
-<p>Report includes <code>state:'preview'|'imported'|'undone'</code>, receipt <code>id</code>, preview-only <code>token</code>, <code>imported_at</code>, <code>undone_at</code>, <code>activate</code>, <code>can_undo</code>, <code>project</code> identity, <code>source</code> label and backup SHA-256, <code>file_sha256</code>, <code>bytes</code>, <code>counts</code>, <code>skipped</code> and <code>items</code> for record identity/status/link metadata. Preview decision text is reviewable context. The receipt retains identity and metadata. No runtime assignments are imported. Always bind the preview to the actual selected server/project and refresh after an ambiguous submit.</p>
+<p>Report includes <code>state:'preview'|'imported'|'undone'</code>, receipt <code>id</code>, preview-only <code>token</code>, <code>imported_at</code>, <code>undone_at</code>, <code>activate</code>, <code>can_undo</code>, <code>project</code> identity, <code>source</code> label and backup SHA-256, <code>file_sha256</code>, <code>bytes</code>, <code>counts</code>, <code>skipped</code> and <code>items</code> for record identity/status/link metadata. Preview decision text is reviewable context. The receipt retains identity and metadata. No runtime assignments are imported.</p>
+<p>With an import in place, a different file is a newer export. <code>activate=true</code> is refused, and an export of another v1 project returns 409. The report then has <code>topup:{new,updated,kept,unchanged,missing,undo,at}</code>, with <code>removed</code> when it left out decisions removed in Next, and each changed item an <code>outcome</code> of <code>new</code>, <code>updated</code> or <code>kept</code>; its preview lists only those items. A preview also has <code>flagged</code>, the places the secret check found, and <code>flagged_skills</code>, the skills left out because of it. Neither holds a value.</p>
+<p>Always bind the preview to the actual selected server/project and refresh after an ambiguous submit.</p>
 </main>
   </div>
 </body>

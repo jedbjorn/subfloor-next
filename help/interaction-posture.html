@@ -162,7 +162,10 @@
 <a class="h3" href="admin.html#test-a-shared-setup">Test a shared setup</a>
 <a class="h2" href="admin.html#inspect-the-project">Inspect the project</a>
 <a class="h2" href="admin.html#bring-in-a-production-health-summary">Bring in a production health summary</a>
-<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a></section>
+<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a>
+<a class="h3" href="admin.html#bring-in-newer-v1-records">Bring in newer v1 records</a>
+<a class="h3" href="admin.html#start-without-the-old-decisions">Start without the old decisions</a>
+<a class="h3" href="admin.html#project-skills">Project skills</a></section>
 <section hidden><h2>Tailscale and devices</h2><a class="h1" href="tailscale.html#connect-devices-to-subfloor-next" hidden>Connect devices to Subfloor Next</a>
 <a class="h2" href="tailscale.html#1-set-up-access-in-tailscale">1. Set up access in Tailscale</a>
 <a class="h3" href="tailscale.html#test-boxes">Test boxes</a>
@@ -283,7 +286,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha9-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.9 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha11-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.11 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -350,19 +353,23 @@
 <li><strong>REV</strong> judges against the request, spec and evidence. It can pass, fail or call a stall. It looks for services with overlapping responsibilities and explains where reuse or consolidation would help. Optional improvements stay low. A reproducible material defect warrants a bounded repair. A speculative concern can be recorded without starting a loop.</li>
 </ul>
 <p>Roles resolve questions between themselves along a fixed chain: PLN, DEV and REV escalate to ADM, ADM to DevOps, and DevOps back to the ADM of any project. ADM writes to DEV only on the operator's word in the ADM chat. A role messages another only when it must act or needs to know, replies done when a task it was sent is done, and sends no thanks or confirmations. The host enforces who may write to whom and stops a thread that loops.</p>
-<p>Every role works from one shared text (<code>src/posture.md</code>), in ordinary chats, in DevOps and in each delivery step:</p>
+<p>Each role has one target. Before anything goes into a prompt, a skill list or a tool, ask whether that role needs it to hit its own. If not, it goes to the role that does, or stays out. The system does the lifting, so an agent can keep its eye on the work.</p>
+<p>Every role works from one short shared text (<code>src/posture.md</code>), in ordinary chats, in DevOps and in each delivery step:</p>
 <ul>
 <li>Be proactive. Investigate first, do everything the role allows, and never hand the person a step the agent could take. Stop for a real decision, a sign-in or something it may not do.</li>
-<li>Let the person's intent set the depth. Offer the lightest version that does the job and name what it leaves open.</li>
 <li>Read the project's decisions first. Honor one or openly propose replacing it. When the person is not there to answer, decide from the active decisions, then the superseded and retired ones, and report what was decided. The project's records are the memory.</li>
-<li>A data boundary sets who can see and use something from here on. It never rewrites, redacts or deletes what already happened, in the project or in the apps it builds. An owner deleting their data, or asking for it, is normal.</li>
-<li>Scale freshness to the consequence and to how it feels to use. A chat message within a second or two feels fast; a stage change in a yearly cycle can wait. Cache locally and update as often as the context needs.</li>
-<li>Nobody can predict load, so design smart and let the hardware follow: lean queries, no work repeated for every open screen, and an index from day one on any table that will grow fast, like a click log.</li>
 <li>What an agent starts ends with its turn. What it hands to Docker, systemd or tmux does not, so it stops what is no longer needed, and only what it started.</li>
 <li>Check the real thing, not a report about it.</li>
 <li>Do what was asked and nothing more.</li>
 </ul>
-<p>Each role adds a little. DEV asks the question that could delete the work and says which trade-off it picked. PLN never turns an unconfirmed suggestion into a requirement. REV judges what a real user will plausibly hit and seeks the smallest remedy. Two people saving at once is not a finding: last writer wins, people are accountable for what they do, and what is recorded is recorded. ADM owns the project's floor and acts on a project admin's request from the same chat as any question. Given a marked-up screenshot, a chat says what it sees and proposes, then waits for a yes.</p>
+<p>PLN and REV also read what makes a good design (<code>src/design.md</code>), in chat and in delivery. PLN puts it in the spec and REV looks for it:</p>
+<ul>
+<li>A data boundary sets who can see and use something from here on. It never rewrites, redacts or deletes what already happened, in the project or in the apps it builds. An owner deleting their data, or asking for it, is normal.</li>
+<li>Scale freshness to the consequence and to how it feels to use. A chat message within a second or two feels fast; a stage change in a yearly cycle can wait. Cache locally and update as often as the context needs.</li>
+<li>Nobody can predict load, so design smart and let the hardware follow: lean queries, no work repeated for every open screen, and an index from day one on any table that will grow fast, like a click log.</li>
+</ul>
+<p>In chat, PLN, ADM and DevOps let the person's intent set the depth (<code>src/depth.md</code>): they offer the lightest version that does the job and name what it leaves open.</p>
+<p>Each role adds a little. DEV builds the spec as written, or the request when there is no spec, and says so when it cannot work. PLN asks the question that could delete the work and never turns an unconfirmed suggestion into a requirement. REV judges what a real user will plausibly hit and seeks the smallest remedy. Two people saving at once is not a finding: last writer wins, people are accountable for what they do, and what is recorded is recorded. ADM owns the project's floor and acts on a project admin's request from the same chat as any question. Given a marked-up screenshot, a chat says what it sees and proposes, then waits for a yes.</p>
 <p>Use judgment to decide what matters. Let the host do the repeatable work of routing, applying authority, running checks, keeping evidence and recovering receipts. Give each role fresh facts and tools that work in its scope. Never ask a person to relay results between authorized roles or to repeat a selection the host can recover.</p>
 <p><strong>Live drive includes fixing.</strong> When a drive exposes a defect in the requested behavior, REV sends the actionable findings to DEV together. Run the checks and the scenario again on the repaired candidate. There is no separate repair switch or second permission prompt. REV can stall when a runner is down, essential proof is missing or another attempt has no credible path forward. A failed drive can never pass as a verified result.</p>
 <p><strong>Put the next step beside the blocker.</strong> If the project needs a verification command or a scenario, explain what is missing where the operator requested Live drive. Show “Set up dev environment for Live drive” and an <strong>Open Admin</strong> action for an authorized person. Keep their work in place so they can come back to it. When an operator lacks access, point to the role that can help. Apply the same rule to a missing model, device, account or project setting.</p>

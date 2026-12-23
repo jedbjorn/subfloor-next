@@ -162,7 +162,10 @@
 <a class="h3" href="admin.html#test-a-shared-setup">Test a shared setup</a>
 <a class="h2" href="admin.html#inspect-the-project">Inspect the project</a>
 <a class="h2" href="admin.html#bring-in-a-production-health-summary">Bring in a production health summary</a>
-<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a></section>
+<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a>
+<a class="h3" href="admin.html#bring-in-newer-v1-records">Bring in newer v1 records</a>
+<a class="h3" href="admin.html#start-without-the-old-decisions">Start without the old decisions</a>
+<a class="h3" href="admin.html#project-skills">Project skills</a></section>
 <section hidden><h2>Tailscale and devices</h2><a class="h1" href="tailscale.html#connect-devices-to-subfloor-next" hidden>Connect devices to Subfloor Next</a>
 <a class="h2" href="tailscale.html#1-set-up-access-in-tailscale">1. Set up access in Tailscale</a>
 <a class="h3" href="tailscale.html#test-boxes">Test boxes</a>
@@ -283,7 +286,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha9-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.9 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha11-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.11 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -694,7 +697,7 @@ url='http://127.0.0.1:8090/add?x=2&amp;y=3'
 curl -fs --retry 5 --retry-connrefused --retry-delay 1 &quot;$url&quot; &gt; &quot;$TMPDIR/page&quot;
 grep -F 'Live result: 5' &quot;$TMPDIR/page&quot;
 </code></pre>
-<p>With the <a href="#browser-testing">Browser</a> add-on on a Linux target, append the following to open the real page in Chrome and save a screenshot. The project's own <code>playwright</code> package drives the host's prepared browser; nothing is downloaded.</p>
+<p>With the <a href="#browser-testing">Browser</a> add-on, append the following to open the real page in Chrome and save a screenshot. The project's own <code>playwright</code> package drives the host's prepared browser; nothing is downloaded.</p>
 <pre><code class="language-sh">URL=&quot;$url&quot; node &lt;&lt;'SHOT'
 const { chromium } = require('playwright')
 ;(async () =&gt; {
@@ -744,18 +747,21 @@ SHOT
 <td>Windows pack, .NET and Revit in its default Autodesk directory. Optionally select a specific installed year. The check receives <code>REVIT_EXE</code>. Include the actual add-in loading test in your saved check.</td>
 </tr>
 <tr>
-<td>Browser testing (Linux)</td>
-<td>The host prepares Playwright's pinned Chrome for Testing. The operator installs Chrome's system libraries. The check receives <code>PLAYWRIGHT_BROWSERS_PATH</code>, <code>PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1</code>, <code>SF_CHROME</code> and <code>SF_PLAYWRIGHT_VERSION</code>.</td>
+<td>Browser testing</td>
+<td>The host prepares Playwright's pinned Chrome for Testing on Linux, Windows and Macs with Apple silicon. On Linux the operator installs Chrome's system libraries. The check receives <code>PLAYWRIGHT_BROWSERS_PATH</code>, <code>PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1</code>, <code>SF_CHROME</code> and <code>SF_PLAYWRIGHT_VERSION</code>.</td>
 </tr>
 </tbody>
 </table></div>
 <p>Revit also enables its required Windows pack. Removing an add-on changes the selected project's requirements. Tool detection and a Ready environment report prerequisites. Actual test coverage and any application's behavior depend on the saved verification command. Keep dev-only systems and credentials in the selected environments.</p>
 <h3 id="browser-testing" tabindex="-1">Browser testing</h3>
-<p>Each Subfloor release pins one Playwright version and its browser builds. The host downloads them once from <code>cdn.playwright.dev</code>, which redirects Chrome for Testing to Google's <code>chrome-for-testing-public</code> bucket and ffmpeg to <code>playwright.download.prss.microsoft.com</code>; no other host is followed. It checks every archive's SHA-256 against the pin and prepares them on Local, on Linux dev machines and on Linux test boxes where a project uses the add-on. The line reads, for example, <code>Chrome for Testing · Playwright 1.66.1 · Ready</code>.</p>
+<p>Each Subfloor release pins one Playwright version and its browser builds. The host downloads them once from <code>cdn.playwright.dev</code>, which redirects Chrome for Testing to Google's <code>chrome-for-testing-public</code> bucket and ffmpeg to <code>playwright.download.prss.microsoft.com</code>; no other host is followed. It checks every archive's SHA-256 against the pin and prepares them on Local, on dev machines and on Linux test boxes where a project uses the add-on. Each platform has its own builds, downloaded only when a machine of that platform needs them: about 360 MB for Linux, 480 MB for Windows and 310 MB for macOS. The line reads, for example, <code>Chrome for Testing · Playwright 1.66.1 · Ready</code>.</p>
 <ul>
 <li>The project's lockfile must name the pinned Playwright. If it names another version, checks stop with one sentence; ask ADM to propose the update.</li>
 <li>Playwright publishes no checksums for its browsers and there is no independent mirror to compare with. A release records the hashes of one download; a newer version the owner <strong>Use</strong>s is hashed on its first download and pinned from then on.</li>
-<li>The setup test reads Chrome's libraries with <code>ldd</code>. Install what it names with the machine's package manager: nss, atk, cups, libdrm, mesa (gbm), libxkbcommon, pango and alsa-lib.</li>
+<li><strong>Use</strong> takes a newer version for that machine's platform. Do it for each platform the project tests on, so they match its lockfile.</li>
+<li>On Windows and macOS the setup test opens one blank page in the headless Chrome. On Linux it reads Chrome's libraries with <code>ldd</code>. Install what it names with the machine's package manager: nss, atk, cups, libdrm, mesa (gbm), libxkbcommon, pango and alsa-lib.</li>
+<li>A dev runner from 0.4.0-alpha.9 or earlier cannot prepare the browsers on Windows or macOS. Replace it with this server's <code>scripts/subfloor-dev-runner</code>, then check the machine.</li>
+<li>On Windows an update waits while one of these browsers is running.</li>
 <li>On a test box the browsers live in <code>/opt/subfloor/browser</code>. They are the host's: the cleanup check never counts them as the agent's leftovers.</li>
 </ul>
 <h3 id="desktop-control-on-windows" tabindex="-1">Desktop control on Windows</h3>
@@ -831,9 +837,35 @@ SHOT
 <li>Open <strong>Admin → Import from v1 → Choose JSON</strong>. Check the target server, project, source identity, counts and record links. Inspect the feature, document and decision content. The preview creates no work assignments.</li>
 <li>Current legacy decisions import as proposals by default. To enable them immediately, explicitly select <strong>Activate all current decisions</strong> after reviewing their contents. Future agents can receive active decisions and linked draft specs as context. One run takes at most 20 of a feature's active decisions within 16 KiB, and the preview counts features that have more; retire or unlink some before working on those. Choose <strong>Import records</strong> and confirm the preview. The import is atomic and saves a receipt. If a response is lost, <strong>Refresh</strong> the receipt before attempting a new import. Exact retries are deduplicated.</li>
 <li>On the finish screen, <strong>Review decisions</strong> opens the imported proposals. Select all or a range with Shift, then accept them in one confirmed step. Accepting changes the project, so <strong>Undo import</strong> is gone afterward. <strong>Docs</strong> hides the checklists made from v1 tasks behind a count and a <strong>Show</strong> switch. Flags keep the v1 open or resolved state and their priority, so nothing needs sorting there. Check <strong>Roadmap</strong>, <strong>Docs</strong>, <strong>Decisions</strong> and <strong>Flags</strong>. An imported spec opens in MD Converter. Feature blockers, frozen and retired docs and superseded decisions carry over. Unfinished and finished tasks become linked checklist documents. A flag, purpose, summary or decision longer than 16 KiB keeps its full text in a linked doc, and Markdown over 1 MiB continues in numbered docs. Sort order, dates, flag parent links, document sequence and successors, and which decision replaced which stay in the import receipt. Use <strong>Environments</strong> to check your separately selected dev setup.</li>
-<li>The receipt offers <strong>Undo import</strong> only before later activity, sharing or changes. Confirm to remove the imported records while the project remains pristine. Choose the file again for a new preview afterward. Retiring v1, migrating hooks or old worktrees, and transferring operational authority to Next remain explicit operator tasks. Keep the original repository and backup intact, and use one active owning runtime per project.</li>
+<li>The receipt offers <strong>Undo import</strong> only before later activity, sharing or changes. Confirm to remove the imported records, with any later update from v1, while the project remains pristine. Choose the file again for a new preview afterward. Retiring v1, migrating hooks or old worktrees, and transferring operational authority to Next remain explicit operator tasks. Keep the original repository and backup intact, and use one active owning runtime per project.</li>
 </ol>
-<p>Conversations, sessions, old shell identities, jobs, wakes, skills, operational settings, logins and credentials stay in the legacy archive. Review custom skills manually before adding them to Next. No legacy work is launched by the import. The <a href="v1-transfer.html">v1 transfer notes</a> describe field mapping, supported backup shapes, validation limits and test evidence.</p>
+<h3 id="bring-in-newer-v1-records" tabindex="-1">Bring in newer v1 records</h3>
+<p>If v1 changed after the import, export again and choose the new file under <strong>Admin → Import from v1 → Bring in a newer export</strong>, or ask DevOps to export and import the project again. The project can be shared and at work by now. The preview counts what is new, updated, kept and unchanged:</p>
+<ul>
+<li>A record that is new in v1 is added. New decisions always arrive as proposals.</li>
+<li>A record that changed in v1 is updated only if nobody changed it in Next. Otherwise Next's version is kept and listed. A decision you accepted, dismissed or retired is always kept.</li>
+<li>Nothing is deleted or added twice, and the same file again changes nothing. An export of another v1 project is refused.</li>
+</ul>
+<p>Undo covers the whole import. A project that was still pristine can undo the import and its updates together. A project already in use has no undo, so read the preview first.</p>
+<p>The server owner can do the same in a terminal on the server. The first command saves nothing and prints counts, never record text. The second imports exactly that preview:</p>
+<pre><code class="language-sh">./scripts/subfloor cli import-v1 PROJECT_ID knowledge.json
+./scripts/subfloor cli import-v1 PROJECT_ID knowledge.json --confirm TOKEN
+</code></pre>
+<h3 id="start-without-the-old-decisions" tabindex="-1">Start without the old decisions</h3>
+<p>The server owner can remove the decisions an import brought, one project at a time, to start with none. The first command saves nothing and counts what would go. The second removes exactly that:</p>
+<pre><code class="language-sh">./scripts/subfloor cli clear-v1-decisions PROJECT_ID
+./scripts/subfloor cli clear-v1-decisions PROJECT_ID --confirm TOKEN
+</code></pre>
+<ul>
+<li>Only decisions nobody touched go: still proposed or superseded, as v1 left them. One you accepted, retired, filed, or repeated in a chat stays, and so does every decision made in Next.</li>
+<li>Streams, features, documents, flags, tasks and skills stay. That includes a doc named &quot;V1 decision #…&quot;, which holds the full text of a decision over 16 KiB. The preview names these, so you can retire them in <strong>Docs</strong>.</li>
+<li>The feature each removed decision named in v1 is no longer linked by accepting it. Its number in Next isn't used again.</li>
+<li>Nothing counts as turned down, so what Jev learns from is unchanged.</li>
+</ul>
+<p>There is no undo in Next. The decisions stay in v1, and a newer export doesn't bring them back. To propose them again, add <code>--decisions-again</code> to both <code>import-v1</code> steps. The last export file works too.</p>
+<h3 id="project-skills" tabindex="-1">Project skills</h3>
+<p>The export includes the skills your team wrote for the project, not the ones v1 shipped. They arrive switched off. Read each one under <strong>Settings → Skills</strong>, choose with <strong>Edit</strong> which roles it is for, and <strong>Enable</strong> it. A name is respelled when Next needs it, so <code>test_bench</code> becomes <code>test-bench</code>. A skill longer than 8 KiB is shortened and keeps its full text in a linked doc. One that looks like it holds a secret is left out and named in the preview: fix it in v1 and export again.</p>
+<p>Conversations, sessions, old shell identities, jobs, wakes, operational settings, logins and credentials stay in the legacy archive. No legacy work is launched by the import. The <a href="v1-transfer.html">v1 transfer notes</a> describe field mapping, supported backup shapes, validation limits and test evidence.</p>
 </main>
   </div>
 </body>
