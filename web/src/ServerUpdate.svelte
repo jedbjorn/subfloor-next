@@ -7,7 +7,8 @@
 
   // Admin → Server: the running version, the last check and, when a newer
   // version exists, Update or Update when idle. The update restarts the server;
-  // this card keeps asking until the next server answers, then shows the result once.
+  // this card keeps asking until the next server answers. The result shows on
+  // every page (UpdateResult).
   type Snapshot = {
     running: { version: string; revision: string | null; kind: 'clone' | 'archive' | null; label: string }
     supported: boolean
@@ -18,7 +19,6 @@
     notice: boolean
     idle: boolean
     progress: 'waiting' | 'preparing' | 'restarting' | null
-    outcome: { ok: boolean; message: string } | null
   }
   type Action = 'check' | 'update' | 'update-when-idle' | 'cancel' | 'seen'
 
@@ -38,7 +38,6 @@
   let data = $state.raw<Snapshot>()
   let posting = $state<Action>()
   let error = $state('')
-  let outcome = $state.raw<Snapshot['outcome']>(null)
   // Set when an update was started here or is in flight: a missing server is then expected.
   let following = $state(false)
   let lost = $state(false)
@@ -48,7 +47,7 @@
   let long = $state(false)
 
   function apply(next: Snapshot) {
-    // A new build serves new web assets: load them, and the result shows there.
+    // A new build serves new web assets: load them.
     if (loaded && next.running.label !== loaded) {
       location.reload()
       return
@@ -57,8 +56,7 @@
     lost = false
     data = next
     if (!next.progress) following = false
-    if (next.outcome) outcome = next.outcome
-    if (next.outcome || next.notice) void seen()
+    if (next.notice) void seen()
   }
 
   async function seen() {
@@ -83,7 +81,6 @@
     if (posting) return
     posting = action
     error = ''
-    outcome = null
     try {
       if (action === 'update' || action === 'update-when-idle') following = true
       apply(await api<Snapshot>('/server-update', { action }, AbortSignal.timeout(120000)))
@@ -165,7 +162,6 @@
       </div>
     </div>
   {/if}
-  {#if outcome && !updating}{@render status(outcome.message, outcome.ok ? 'done' : 'failed')}{/if}
   {#if data?.problem && !updating}{@render status(data.problem, 'warning')}{/if}
   {#if error}{@render status(error, 'failed', true)}{/if}
 </Card>

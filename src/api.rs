@@ -310,8 +310,13 @@ pub async fn state(
     .fetch_one(db)
     .await?;
     let opencode = crate::connections::opencode(&app, &login).await;
+    let update_result = if login == LOCAL {
+        crate::server_update::result(&app).await?
+    } else {
+        None
+    };
     Ok(Json(
-        json!({"timeout_seconds":app.cfg.timeout,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,
+        json!({"build":crate::server_update::running(),"update_result":update_result,"timeout_seconds":app.cfg.timeout,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,
         "decisions":decisions,"team_work":team_work,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
         "commands_default":crate::commands::server_default(db).await?,

@@ -192,8 +192,12 @@ def paired(install):
 def outcome_once(install, message):
     found = install.update_state()["outcome"]
     assert found and found["message"] == message, found
+    # Every page of the owner is told. Seeing the version does not close it.
+    assert install.request("state")["update_result"] == found
     install.request("server-update", {"action": "seen"})
-    assert install.update_state()["outcome"] is None
+    assert install.update_state()["outcome"] == found
+    install.request("server-update", {"action": "close"})
+    assert install.update_state()["outcome"] is None and install.request("state")["update_result"] is None
 
 
 # ---------- The clone ----------
@@ -621,7 +625,12 @@ def archive_suite(scratch, port, upstream_port, new_server):
         server = install.pid()
         code, lines = install.run("update", "--yes")
         assert code == 1 and last(lines) == "Issue: " + CHECKSUM, lines
-        outcome_once(install, CHECKSUM)
+        # A member of the project is not told; the owner is, on any page, until they close it.
+        install.request(f"projects/{project}/members", {"login": USER, "role": "user"})
+        member = install.request("state", remote=USER)
+        assert member["update_result"] is None and member["build"] == VERSION, member
+        browser(install, "failed", project, CHECKSUM)
+        assert install.update_state()["outcome"] is None
         code, lines = install.run("update", "--yes", "--to", LATER)
         assert code == 1 and last(lines) == f"Issue: Release {LATER} has no download for linux-{ARCH}. Nothing changed.", lines
         code, lines = install.run("update", "--yes", "--to", VERSION)
@@ -629,7 +638,6 @@ def archive_suite(scratch, port, upstream_port, new_server):
         code, lines = install.run("update", "--to", "latest")
         assert code == 2, lines
         assert install.pid() == server and (root / "VERSION").read_text() == VERSION + "\n"
-        install.request("server-update", {"action": "seen"})
         assert [p.name for p in apps.iterdir()] == [root.name]
         print("✓ Release: a bad checksum, another platform's release and an older version are refused", flush=True)
 
@@ -703,7 +711,7 @@ def archive_suite(scratch, port, upstream_port, new_server):
         assert install.pid() == server
         print("✓ Release: running work refuses Update; Update when idle waits and can be cancelled", flush=True)
 
-        # Update from the page: it follows a slow restart and shows the result once.
+        # Update from the page: it follows a slow restart. Every page shows the result until it is closed.
         startup(install, "update_probe", "PERFORM pg_sleep(60)")
         proxy = (install.state / "proxy-port").read_text()
         browser(install, "update", project)

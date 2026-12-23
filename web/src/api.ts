@@ -602,6 +602,10 @@ export interface State {
   team_work: TeamWork[]
   user: string
   is_owner: boolean
+  /** The version this server runs. */
+  build: string
+  /** How the last update ended, for the owner until they close it. */
+  update_result: { ok: boolean; message: string } | null
   /** Percent of a plan's usage that holds new work. */
   reserve: number
   can_maintain?: boolean

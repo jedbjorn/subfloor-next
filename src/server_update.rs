@@ -183,10 +183,11 @@ fn alive(pid: u32) -> bool {
 }
 
 /// The update in flight, if any. A finished or abandoned run is recorded
-/// as the outcome to show once, and its state file is removed.
+/// as the outcome to show until the owner closes it, and its state file is
+/// removed.
 async fn ingest(app: &App) -> Option<&'static str> {
     // One at a time: two requests that both read the finished run would
-    // record it twice, and show an outcome again that was already seen.
+    // record it twice, and show an outcome again that was already closed.
     static RECORDING: Mutex<()> = Mutex::const_new(());
     let _one = RECORDING.lock().await;
     let path = folder(app).join("status.json");
@@ -287,9 +288,12 @@ const FIRST_CHECK: Duration = Duration::from_secs(600);
 
 pub async fn worker(app: App, mut stop: watch::Receiver<bool>) {
     let started = Instant::now();
+    let status = folder(&app).join("status.json");
     loop {
+        // While an update runs, every open page hears its result at once.
+        let wait = if status.exists() { 1 } else { 15 };
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(15)) => {}
+            _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
             _ = stop.changed() => return,
         }
         ingest(&app).await;
@@ -374,6 +378,23 @@ fn newer(install: &Install, row: &Row) -> bool {
     }
 }
 
+/// The result of the last update, until the owner closes it.
+fn outcome(row: &Row) -> Option<Value> {
+    let code = row.outcome.as_deref().filter(|_| !row.outcome_shown)?;
+    Some(json!({"ok": matches!(code, "updated" | "current"),
+                "message": outcome_message(code, &running())}))
+}
+
+/// The same for the workspace state, which every page of the owner follows.
+pub(crate) async fn result(app: &App) -> sqlx::Result<Option<Value>> {
+    Ok(outcome(&row(app).await?))
+}
+
+/// The version this server runs. A page that loaded from another one is old.
+pub(crate) fn running() -> String {
+    install::detect().map_or_else(|| env!("CARGO_PKG_VERSION").into(), label)
+}
+
 /// Which build answers. The one update fact told without a sign-in: the
 /// update script of an older version checks it before keeping this one.
 pub(crate) fn build() -> Value {
@@ -399,14 +420,6 @@ async fn snapshot(app: &App) -> Api {
         Kind::Clone => json!({"revision": row.available.as_deref().map(|r| &r[..r.len().min(7)]),
                               "commits": row.commits}),
     });
-    let outcome = row
-        .outcome
-        .as_deref()
-        .filter(|_| !row.outcome_shown)
-        .map(|code| {
-            json!({"ok": matches!(code, "updated" | "current"),
-               "message": outcome_message(code, &install.map(label).unwrap_or_default())})
-        });
     let problem = if usable.is_none() {
         Some(UNSUPPORTED)
     } else {
@@ -423,7 +436,7 @@ async fn snapshot(app: &App) -> Api {
         "notice": available.is_some() && row.seen != row.available,
         "idle": idle(app).await?,
         "progress": progress,
-        "outcome": outcome,
+        "outcome": outcome(&row),
     })))
 }
 
@@ -455,7 +468,14 @@ async fn act(
 /// One owner action on this server's update. The route and DevOps share it.
 pub(crate) async fn perform(app: &App, action: &str) -> Api {
     let app = app.clone();
-    // A run that just finished is recorded first, so "seen" covers its outcome.
+    if action == "close" {
+        // Before a run that just finished is recorded: nobody read that yet.
+        sqlx::query("UPDATE server_update SET outcome_shown=true")
+            .execute(&app.db)
+            .await?;
+        app.private_changed(LOCAL);
+        return snapshot(&app).await;
+    }
     let in_flight = ingest(&app).await;
     match action {
         "check" => {
@@ -466,7 +486,7 @@ pub(crate) async fn perform(app: &App, action: &str) -> Api {
             let _ = tokio::time::timeout(Duration::from_secs(100), check(&app)).await;
         }
         "seen" => {
-            sqlx::query("UPDATE server_update SET seen=available,outcome_shown=true")
+            sqlx::query("UPDATE server_update SET seen=available")
                 .execute(&app.db)
                 .await?;
             app.private_changed(LOCAL);
@@ -491,18 +511,19 @@ pub(crate) async fn perform(app: &App, action: &str) -> Api {
             if !when_idle && !idle(&app).await? {
                 return Err(conflict(BUSY));
             }
+            // First: this one can end within moments, and its result stays open.
+            sqlx::query("UPDATE server_update SET seen=available,outcome_shown=true")
+                .execute(&app.db)
+                .await?;
             if let Err(e) = start(&app, install, when_idle) {
                 eprintln!("Update not started: {}", e.kind());
                 return Err(conflict(NOT_STARTED));
             }
-            sqlx::query("UPDATE server_update SET seen=available")
-                .execute(&app.db)
-                .await?;
             app.private_changed(LOCAL);
         }
         _ => {
             return Err(bad(
-                "Choose check, update, update-when-idle, cancel or seen.",
+                "Choose check, update, update-when-idle, cancel, seen or close.",
             ));
         }
     }
@@ -527,6 +548,8 @@ fn child_env(app: &App) -> Vec<(String, std::ffi::OsString)> {
         "SSH_AUTH_SOCK",
         "SF_PORT_DEFAULT",
         "SF_UPDATES_UPSTREAM",
+        // A scratch server beside the real one stays one while it updates.
+        "SF_SCRATCH_SERVER",
         "GIT_CONFIG_GLOBAL",
         "GIT_CONFIG_NOSYSTEM",
     ] {
@@ -599,7 +622,6 @@ fn start(app: &App, install: &Install, when_idle: bool) -> std::io::Result<()> {
 /// The version and update facts the owner sees in Global settings, for
 /// DevOps. Read-only: no progress file is ingested here.
 pub async fn picture(app: &App) -> Value {
-    let install = install::detect();
     let usable = supported(app);
     let row = row(app).await.ok();
     let available = usable
@@ -608,7 +630,7 @@ pub async fn picture(app: &App) -> Value {
         .and_then(|(_, row)| row.available.as_deref())
         .map(|v| v[..v.len().min(12)].to_owned());
     json!({
-        "running": install.map(label).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()),
+        "running": running(),
         "can_update_itself": usable.is_some(),
         "available": available,
         "problem": usable.and(row.as_ref()).and_then(|r| r.problem.as_deref()).map(problem_message),

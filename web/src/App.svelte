@@ -25,6 +25,7 @@
   import Decisions from './Decisions.svelte'
   import NavigationDrawer from './NavigationDrawer.svelte'
   import Badge from './Badge.svelte'
+  import UpdateResult from './UpdateResult.svelte'
   import { levelLabels } from './attention'
   import { attention } from './attention.svelte'
 
@@ -196,6 +197,7 @@
       {#if ws.data}<Usage showUsage={showWorkspace}/>{/if}
     </div>
   </header>
+  <UpdateResult/>
 
   {#if ws.error && !ws.loading}
     <main class="center">

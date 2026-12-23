@@ -74,6 +74,8 @@ class DevOps {
   /** The chat in view: empty for a new one. */
   chat = $derived(this.selected ?? '')
   draft = $derived(this.drafts[this.selected ?? ''])
+  /** Words or a sent turn not confirmed yet, in any chat. */
+  get unsent() { return Object.values(this.drafts).some(d => d.prompt.trim() || d.retry) }
   turns = $derived(this.selected && this.page?.conversation_id === this.selected
     ? [...this.older, ...this.page.turns] : [])
   last = $derived(this.turns.at(-1))

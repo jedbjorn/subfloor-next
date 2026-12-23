@@ -1,6 +1,8 @@
 // Run only through integration.py --update, against its disposable release install.
 // fresh: no project yet, the drawer leads to Global settings → Server and its newer version;
-// available: the same from a project; update: click Update, follow the restart and see the result once.
+// failed: how an update ended shows on a project page until it is closed (`version` is its message);
+// available: the version from a project; update: click Update, follow the restart, and see the result on
+// every open page until it is closed.
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -15,11 +17,24 @@ const browser = await chromium.launch({
   args: ['--disable-dev-shm-usage', '--disable-gpu'],
 })
 const issues = []
+// The result as a person sees it, in both themes and on a phone.
+async function looks(page, name) {
+  if (!process.env.SF_SCREENSHOTS) return
+  for (const look of ['Light', 'Dark']) {
+    await page.evaluate(t => { document.documentElement.dataset.theme = t }, look)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await shot(page, name + '-' + look.toLowerCase())
+    await page.setViewportSize({ width: 390, height: 844 })
+    await shot(page, name + '-phone-' + look.toLowerCase())
+  }
+  await page.setViewportSize({ width: 1280, height: 900 })
+}
 async function shot(target, name) {
   if (process.env.SF_SCREENSHOTS) await target.screenshot({ path: process.env.SF_SCREENSHOTS + '/update-' + name + '.png', animations: 'disabled' })
 }
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+  const page = await context.newPage()
   page.setDefaultTimeout(15000)
   page.on('pageerror', e => issues.push(e.message))
   const card = () => page.getByRole('region', { name: 'Server version' })
@@ -54,6 +69,24 @@ try {
     // Seen once: the notice goes away.
     await page.waitForFunction(t => !t.getAttribute('aria-describedby'), await tab.elementHandle(), { timeout: 30_000 })
     console.log('✓ With no project, the drawer leads to Global settings → Server and its newer version')
+  } else if (phase === 'failed') {
+    await page.goto(local + '/?project=' + project)
+    const result = page.getByRole('status', { name: 'Server update' })
+    await result.getByText(version).waitFor()
+    await looks(page, 'failed')
+    // Loading the page or looking at the version does not count as read.
+    await page.goto(local + '/?global=server')
+    await card().getByText('Subfloor Next').waitFor()
+    await card().getByRole('button', { name: 'Check now' }).click()
+    await card().getByRole('button', { name: 'Check now' }).and(page.locator(':enabled')).waitFor()
+    await page.reload()
+    await result.getByText(version).waitFor()
+    await result.getByRole('button', { name: 'Close' }).click()
+    await result.waitFor({ state: 'detached' })
+    await page.reload()
+    await card().getByText('Subfloor Next').waitFor()
+    assert.equal(await result.count(), 0)
+    console.log('✓ How an update ended shows on every page until the owner closes it')
   } else if (phase === 'available') {
     // Project admin's Server tab is about machines; the version is not there.
     await page.goto(admin('Environments'))
@@ -74,6 +107,17 @@ try {
     // The address keeps Global settings → Server, so the reload after the update lands here again.
     await page.goto(local + '/?global=server')
     await card().getByText(`Version ${version} is available.`).waitFor()
+    // Two more pages of the same person, on a chat: one idle, one with an unsent message.
+    const [idle, writing] = [await context.newPage(), await context.newPage()]
+    const draft = writing.getByRole('textbox', { name: 'Message' })
+    for (const other of [idle, writing]) {
+      other.on('pageerror', e => issues.push(e.message))
+      await other.goto(local + '/?project=' + project)
+      await other.getByRole('textbox', { name: 'Message' }).waitFor()
+      await other.evaluate(() => { window.before = true })
+    }
+    await draft.fill('Not sent yet')
+    await page.bringToFront()
     await card().getByRole('button', { name: 'Update', exact: true }).click()
     await card().getByText(/Preparing the update|Restarting the server/).waitFor()
     await shot(card(), 'updating')
@@ -90,20 +134,28 @@ try {
       }
       await page.setViewportSize({ width: 1280, height: 900 })
     }
-    // The server stops and the next one starts; the page reconnects, loads the new assets
-    // and shows the outcome once.
-    await card().getByText(`Updated to ${version}.`).waitFor({ timeout: 300_000 })
+    // The server stops and the next one starts; each page reconnects by itself and shows the result.
+    const result = p => p.getByRole('status', { name: 'Server update' })
+    for (const p of [page, idle, writing]) await result(p).getByText(`Updated to ${version}.`).waitFor({ timeout: 300_000 })
     await card().getByText(`Subfloor Next ${version}`).waitFor()
     await shot(card(), 'updated')
     assert.equal(await card().getByRole('button', { name: 'Update', exact: true }).count(), 0)
-    // The page marks the result as seen right after showing it. Closed before that
-    // lands, it would show once more; wait, so the next check reads it marked.
-    // (waitForFunction takes the promise itself for a yes, so ask from here.)
-    for (let i = 0; await page.evaluate(async () => (await (await fetch('/api/server-update')).json()).outcome) !== null; i++) {
-      assert.ok(i < 120, 'The outcome was never marked as seen')
-      await page.waitForTimeout(500)
-    }
-    console.log('✓ Update from the page follows the restart and shows the result')
+    // The idle page loaded the new version. The other keeps its unsent message, and loads it once that is gone.
+    assert.equal(await idle.evaluate(() => window.before), undefined)
+    assert.equal(await writing.evaluate(() => window.before), true)
+    assert.equal(await draft.inputValue(), 'Not sent yet')
+    await looks(idle, 'result')
+    // Checking again does not take the result away. Closing it does, on every page.
+    await card().getByRole('button', { name: 'Check now' }).click()
+    await card().getByRole('button', { name: 'Check now' }).and(page.locator(':enabled')).waitFor()
+    await result(page).getByText(`Updated to ${version}.`).waitFor()
+    await draft.fill('')
+    await result(page).getByRole('button', { name: 'Close' }).click()
+    for (const p of [page, idle, writing]) await result(p).waitFor({ state: 'detached' })
+    await writing.waitForFunction(() => !window.before)
+    await draft.waitFor()
+    assert.equal((await (await fetch(local + '/api/server-update')).json()).outcome, null)
+    console.log('✓ Update from the page follows the restart; every open page loads the new version and shows the result until it is closed')
   }
   assert.deepEqual(issues, [])
 } finally {
