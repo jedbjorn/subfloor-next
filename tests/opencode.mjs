@@ -240,6 +240,8 @@ async function chats() {
   await provider.selectOption('codex')
   await button('Apply to chat').click()
   await page.getByText(/Next turn starts fresh with Codex/).waitFor()
+  // The page hears of the turn's end within a second; until then it steers.
+  await page.getByPlaceholder(/^Steer /).waitFor({ state: 'hidden' })
   await send('What does the calculator return?')
   await log.getByText('Investigated in read-only mode.').waitFor()
   await lead.click()

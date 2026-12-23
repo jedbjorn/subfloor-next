@@ -1,0 +1,364 @@
+//! Managing a running sprint: pause and resume it or one of its units, change
+//! what starts first, tell DEV something. The person does it on the sprint's
+//! card; the planner on the person's word in its chat (`routes`). A pause
+//! never cuts a turn off, and nothing here changes the spec or allows a merge.
+use super::Plan;
+use crate::{
+    Api, App, api::Turn, auth::Operator, bad, conflict, models::Selection, questions,
+    questions::Field,
+};
+use axum::{
+    Extension, Json,
+    extract::{Path, State as Shared},
+};
+use serde::Deserialize;
+use serde_json::json;
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+/// One thing the planner does to a sprint on the person's word.
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Act {
+    Pause {
+        sprint: i32,
+        #[serde(default)]
+        unit: Option<i32>,
+    },
+    Resume {
+        sprint: i32,
+        #[serde(default)]
+        unit: Option<i32>,
+    },
+    Order {
+        sprint: i32,
+        units: Vec<i32>,
+    },
+    Tell {
+        sprint: i32,
+        #[serde(default)]
+        unit: Option<i32>,
+        text: String,
+    },
+}
+
+impl Act {
+    pub(super) fn sprint(&self) -> i32 {
+        match self {
+            Self::Pause { sprint, .. }
+            | Self::Resume { sprint, .. }
+            | Self::Order { sprint, .. }
+            | Self::Tell { sprint, .. } => *sprint,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Hold {
+    paused: bool,
+    #[serde(default)]
+    unit: Option<i32>,
+}
+
+/// The person's own pause on the card, for a mini-sprint too.
+pub(crate) async fn set_hold(
+    Shared(app): Shared<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Json(wish): Json<Hold>,
+) -> Api {
+    hold(&app, &login, id, wish.unit, wish.paused).await?;
+    Ok(Json(json!({"ok":true,"paused":wish.paused})))
+}
+
+/// The person's unfinished work, its row held.
+async fn mine(
+    tx: &mut Transaction<'_, Postgres>,
+    login: &str,
+    id: Uuid,
+) -> sqlx::Result<Option<bool>> {
+    sqlx::query_scalar(
+        "SELECT coalesce(r.delivery->>'parallel'='true',false) FROM runs r
+         JOIN conversations c ON c.id=r.conversation_id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE r.id=$1 AND c.owner_login=$2 AND r.conducted AND NOT r.cancel_requested
+           AND r.status IN ('queued','running','blocked') FOR UPDATE OF r FOR SHARE OF c,m",
+    )
+    .bind(id)
+    .bind(login)
+    .fetch_optional(&mut **tx)
+    .await
+}
+
+const ENDED: &str = "This work has ended or is no longer yours.";
+const IN_TURN: &str = "Its units share one checkout and run one after another. Pause the whole sprint, or change the order.";
+
+pub(super) async fn hold(app: &App, login: &str, id: Uuid, unit: Option<i32>, on: bool) -> Api<()> {
+    let mut tx = app.db.begin().await?;
+    let Some(side_by_side) = mine(&mut tx, login, id).await? else {
+        return Err(conflict(ENDED));
+    };
+    let changed = match unit {
+        None => sqlx::query("UPDATE runs SET on_hold=$2 WHERE id=$1")
+            .bind(id)
+            .bind(on),
+        Some(_) if !side_by_side => return Err(conflict(IN_TURN)),
+        Some(unit) => sqlx::query(
+            "UPDATE work_items SET on_hold=$2 WHERE run_id=$1 AND unit=$3 AND state<>'done'",
+        )
+        .bind(id)
+        .bind(on)
+        .bind(unit),
+    }
+    .execute(&mut *tx)
+    .await?;
+    if changed.rows_affected() == 0 {
+        return Err(conflict("That unit is done or not in this sprint."));
+    }
+    tx.commit().await?;
+    app.private_changed(login);
+    crate::conductor::parallel::wake();
+    crate::scheduler::wake();
+    Ok(())
+}
+
+/// Put `first` before the other units that have not started, as far as what
+/// each needs allows. Returns the order they start in now.
+pub(super) async fn order(app: &App, login: &str, id: Uuid, first: &[i32]) -> Api<Vec<i32>> {
+    let mut tx = app.db.begin().await?;
+    if mine(&mut tx, login, id).await?.is_none() {
+        return Err(conflict(ENDED));
+    }
+    let rows = sqlx::query_as::<_, (i32, i32, Vec<i32>)>(
+        // Launched units that still wait for a seat have not started either.
+        "SELECT w.unit,w.position,w.requires FROM work_items w LEFT JOIN runs u ON u.id=w.unit_run
+         WHERE w.run_id=$1 AND ((u.status='queued' AND u.started_at IS NULL)
+             OR (w.state='pending' AND w.unit_run IS NULL AND NOT EXISTS(
+                 SELECT FROM runs s WHERE s.item_id=w.id AND s.status IN ('queued','running'))))
+         ORDER BY w.position FOR UPDATE OF w",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if first.is_empty()
+        || !first
+            .iter()
+            .all(|u| rows.iter().any(|(unit, ..)| unit == u))
+    {
+        return Err(conflict(
+            "Only units that have not started can change places.",
+        ));
+    }
+    let waiting: Vec<_> = rows
+        .iter()
+        .map(|(unit, _, needs)| (*unit, needs.as_slice()))
+        .collect();
+    let now = arrange(&waiting, first);
+    for (unit, (_, position, _)) in now.iter().zip(&rows) {
+        sqlx::query("UPDATE work_items SET position=$3 WHERE run_id=$1 AND unit=$2")
+            .bind(id)
+            .bind(unit)
+            .bind(position)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    app.private_changed(login);
+    crate::conductor::parallel::wake();
+    crate::scheduler::wake();
+    Ok(now)
+}
+
+/// The waiting units, `first` ahead where nothing they need stands behind.
+fn arrange(waiting: &[(i32, &[i32])], first: &[i32]) -> Vec<i32> {
+    let mut wish: Vec<(i32, &[i32])> = first
+        .iter()
+        .filter_map(|u| waiting.iter().find(|(unit, _)| unit == u))
+        .copied()
+        .collect();
+    wish.extend(waiting.iter().filter(|(unit, _)| !first.contains(unit)));
+    let mut now: Vec<i32> = Vec::new();
+    while now.len() < waiting.len() {
+        let next = wish.iter().find(|(unit, needs)| {
+            !now.contains(unit)
+                && needs
+                    .iter()
+                    .all(|n| now.contains(n) || !waiting.iter().any(|(unit, _)| unit == n))
+        });
+        // PLN's plan has no circles.
+        let Some((unit, _)) = next else { break };
+        now.push(*unit);
+    }
+    now
+}
+
+/// The run a message for a unit goes to, and what it is doing.
+#[derive(sqlx::FromRow)]
+struct Listener {
+    run: Uuid,
+    status: String,
+    stage: Option<String>,
+    open: bool,
+    active: Option<i32>,
+    round: i32,
+    part: bool,
+    project: Uuid,
+    chat: Uuid,
+    workload: Option<String>,
+    delivery: sqlx::types::Json<Plan>,
+    ask: Option<Uuid>,
+    fields: Option<sqlx::types::Json<Vec<Field>>>,
+}
+
+const LISTENER: &str = "SELECT u.id AS run,u.status,u.delivery->>'stage' AS stage,u.input_open AS open,
+        (u.delivery->>'active_unit')::int AS active,jsonb_array_length(u.delivery->'rounds')+1 AS round,
+        u.sprint_run IS NOT NULL AS part,c.project_id AS project,c.id AS chat,u.workload,u.delivery,q.id AS ask,q.fields
+     FROM runs r JOIN conversations o ON o.id=r.conversation_id
+     JOIN members m ON m.project_id=o.project_id AND m.login=o.owner_login
+     LEFT JOIN work_items w ON w.run_id=r.id AND w.unit=$3
+     JOIN runs u ON u.id=CASE WHEN $3 IS NULL OR r.delivery->>'parallel' IS NULL THEN r.id ELSE w.unit_run END
+     JOIN conversations c ON c.id=u.conversation_id
+     LEFT JOIN LATERAL (SELECT id,fields FROM run_questions WHERE run_id=u.id AND status='pending'
+         ORDER BY created_at DESC LIMIT 1) q ON true
+     WHERE r.id=$1 AND o.owner_login=$2 AND NOT r.cancel_requested";
+
+async fn listener(app: &App, login: &str, id: Uuid, unit: Option<i32>) -> Api<Option<Listener>> {
+    Ok(sqlx::query_as(LISTENER)
+        .bind(id)
+        .bind(login)
+        .bind(unit)
+        .fetch_optional(&app.db)
+        .await?)
+}
+
+/// Pass the person's words to DEV: as the answer to its open question, into
+/// the turn that runs, or as a new turn of a unit that stopped.
+pub(super) async fn tell(
+    app: &App,
+    login: &str,
+    id: Uuid,
+    unit: Option<i32>,
+    text: &str,
+) -> Api<&'static str> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(bad("Say what DEV should hear."));
+    }
+    let Some(to) = listener(app, login, id, unit).await? else {
+        return Err(conflict("That unit has not started."));
+    };
+    if unit.is_some() && !to.part && to.active != unit {
+        return Err(conflict("DEV is not on that unit now."));
+    }
+    let me = || Extension(Operator(login.to_owned()));
+    if let (Some(ask), Some(fields)) = (to.ask, to.fields) {
+        let [field] = fields.0.as_slice() else {
+            return Err(conflict(
+                "DEV asked several questions. Answer them in its chat.",
+            ));
+        };
+        if field.header == questions::COMMAND {
+            return Err(conflict(
+                "Only you can allow a command. Answer it in its chat.",
+            ));
+        }
+        let choice = field
+            .options
+            .iter()
+            .position(|o| o.label.trim().eq_ignore_ascii_case(text));
+        let answer = match choice {
+            Some(n) => json!({"choices":[n],"text":""}),
+            None => {
+                json!({"choices":[],"text":text.split_whitespace().collect::<Vec<_>>().join(" ")})
+            }
+        };
+        let given = json!({"id":Uuid::new_v4(),"answers":[answer]});
+        let _ =
+            questions::submit(Shared(app.clone()), me(), Path((to.run, ask)), Json(given)).await?;
+        return Ok("DEV has your answer.");
+    }
+    if to.status == "running" && to.open {
+        let update = crate::steering::Update::now(text, to.stage, to.round, to.active);
+        let none = axum::http::HeaderMap::new();
+        let _ = crate::steering::send(Shared(app.clone()), me(), Path(to.run), none, Json(update))
+            .await?;
+        return Ok("DEV gets it in the turn that runs now.");
+    }
+    match (to.status.as_str(), to.stage.as_deref()) {
+        ("queued" | "running", _) => Err(conflict(
+            "DEV is not in a turn there right now. Say it again when it is.",
+        )),
+        (_, Some("escalated")) => Err(conflict(
+            "It waits after its review rounds: keep going (resume) or cancel it.",
+        )),
+        (_, Some("limited")) => Err(conflict(
+            "It is paused at a usage limit. Another model lets it go on.",
+        )),
+        ("blocked" | "failed" | "cancelled", _) if to.part => {
+            let plan = to.delivery.0;
+            let turn = Turn::follow_up(
+                to.chat,
+                "build".into(),
+                format!("{text}\n\n(Passed on by PLN.)"),
+                Selection::continuing(to.workload.unwrap_or_else(|| "medium".into()), to.run),
+            )
+            .reviewed(Selection::medium(Some(plan.reviewer)))
+            .on_terms(plan.repairs, plan.yolo, plan.live_drive.is_some());
+            let mut tx = app.db.begin().await?;
+            let _ =
+                crate::api::enqueue(app, &mut tx, to.project, login, turn, Uuid::new_v4()).await?;
+            tx.commit().await?;
+            app.changed();
+            app.private_changed(login);
+            crate::scheduler::wake();
+            Ok("DEV goes on with it in its chat. Its merge waits for your own word.")
+        }
+        _ => Err(conflict("Reply in its chat.")),
+    }
+}
+
+/// Resume: lift the pause, and let work that waits after its review rounds
+/// keep going.
+pub(super) async fn resume(app: &App, login: &str, id: Uuid, unit: Option<i32>) -> Api<()> {
+    hold(app, login, id, unit, false).await?;
+    let Some(to) = listener(app, login, id, unit).await? else {
+        return Ok(());
+    };
+    if to.status == "blocked"
+        && let Some(round) = to.delivery.0.open_escalation()
+    {
+        super::escalation::go(app, login, to.run, round).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn a_new_order_keeps_what_each_unit_needs() {
+        // 2 needs 1, 4 needs 3; unit 9 is done or running already.
+        let waiting: [(i32, &[i32]); 4] = [(1, &[]), (2, &[1]), (3, &[9]), (4, &[3])];
+        assert_eq!(arrange(&waiting, &[3]), [3, 1, 2, 4]);
+        assert_eq!(arrange(&waiting, &[4, 2]), [1, 2, 3, 4]);
+        assert_eq!(arrange(&waiting, &[4, 3, 2, 1]), [3, 4, 1, 2]);
+        assert_eq!(arrange(&waiting, &[]), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn an_act_names_its_sprint_and_nothing_else() {
+        let act = |v: Value| serde_json::from_value::<Act>(v);
+        assert_eq!(act(json!({"do":"pause","sprint":3})).unwrap().sprint(), 3);
+        assert!(act(json!({"do":"tell","sprint":3,"unit":2,"text":"EUR"})).is_ok());
+        for bad in [
+            json!({"do":"merge","sprint":3}),
+            json!({"do":"pause"}),
+            json!({"do":"order","sprint":3}),
+        ] {
+            assert!(act(bad).is_err());
+        }
+    }
+}

@@ -41,11 +41,11 @@ try {
           await page.waitForFunction(on => document.querySelector('.panels input[type=checkbox]')?.checked === on, on)
         }
       }
-      await box.scrollIntoViewIfNeeded()
+      await box.evaluate(e => e.scrollIntoView({ block: 'center' }))
     } else {
       const chip = page.locator('.pr-chip').filter({ hasText: new RegExp(text) }).first()
       await chip.waitFor()
-      await chip.scrollIntoViewIfNeeded()
+      await chip.evaluate(e => e.scrollIntoView({ block: 'center' }))
     }
     const wide = await page.locator('.pr-chip, .panels').evaluateAll(rows =>
       rows.filter(el => el.getBoundingClientRect().right > innerWidth + 1).map(el => el.className))

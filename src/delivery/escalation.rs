@@ -208,6 +208,29 @@ pub(crate) struct Answer {
     round: usize,
 }
 
+impl Plan {
+    /// The round after which this work waits for the person.
+    pub(super) fn open_escalation(&self) -> Option<usize> {
+        (self.stage == "escalated")
+            .then(|| self.escalations.last().filter(|e| e.choice.is_none()))
+            .flatten()
+            .map(|e| e.round)
+    }
+}
+
+/// The person's "keep going", said to the planner.
+pub(super) async fn go(app: &App, login: &str, id: Uuid, round: usize) -> Api<()> {
+    let choice = "go".into();
+    answer(
+        State(app.clone()),
+        Extension(Operator(login.to_owned())),
+        Path(id),
+        axum::Json(Answer { choice, round }),
+    )
+    .await
+    .map(drop)
+}
+
 pub(crate) async fn answer(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,

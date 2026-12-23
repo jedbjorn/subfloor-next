@@ -17,7 +17,7 @@ WITH selected AS MATERIALIZED (
                WHEN coalesce(f.status,r.status)='blocked' THEN 1 ELSE 2 END,
           r.created_at DESC,r.id DESC LIMIT 50
 ), page AS (
- SELECT r.id,(r.reserve_held AND r.status='blocked') AS reserve_held,q.request_id,r.mixed_helpers,u.cached_input_tokens,r.skills,r.feature_id,w.work_ref,w.feature_ref,r.workload,r.provider,r.model_override,r.context_stats,r.model,r.effort,r.kind,r.conversation_id,r.created_at,r.finished_at,r.status,r.progress,r.worktree,
+ SELECT r.id,(r.reserve_held AND r.status='blocked') AS reserve_held,q.request_id,r.mixed_helpers,u.cached_input_tokens,r.skills,r.feature_id,w.work_ref,w.feature_ref,r.workload,r.provider,r.model_override,r.context_stats,r.model,r.effort,r.kind,r.conversation_id,r.created_at,r.finished_at,r.status,r.progress,r.on_hold,r.worktree,
         (r.setup_grant IS NOT NULL AND (r.setup_taken OR coalesce((r.context_stats->>'receipt')::int,0)>0)) AS setup,r.cancel_requested,CASE WHEN r.kind<>'ask' THEN
             run_clock(r) || jsonb_build_object('waits',operator_waits(r.id,r.conversation_id)) END AS timing,
         CASE WHEN $4 IS NULL AND r.status='verified' AND r.delivery IS NOT NULL
@@ -114,7 +114,7 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
  -- Units that run side by side, each with the run that builds it.
  ,'unit_runs',CASE WHEN page.kind='sprint' AND page.delivery->>'parallel'='true' THEN (
     SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('unit',w.unit,'order',w.position,'title',w.title,'kind',w.kind,
-        'state',w.state,'waits',w.waits,'started_ms',w.started_ms,'ended_ms',w.ended_ms,'run',u.id,
+        'state',w.state,'waits',w.waits,'paused',nullif(w.on_hold,false),'started_ms',w.started_ms,'ended_ms',w.ended_ms,'run',u.id,
         'conversation_id',CASE WHEN u.id IS NOT NULL THEN u.conversation_id END,'status',u.status,
         'stage',u.delivery->>'stage','progress',left(u.progress,240),
         'question',CASE WHEN NOT u.question_set_aside THEN u.question END,

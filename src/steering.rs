@@ -20,6 +20,19 @@ pub struct Update {
     unit: Option<i32>,
 }
 
+impl Update {
+    /// The person's words for the stage that runs now.
+    pub(crate) fn now(body: &str, stage: Option<String>, round: i32, unit: Option<i32>) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            body: body.into(),
+            stage,
+            round: Some(round),
+            unit,
+        }
+    }
+}
+
 pub async fn send(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,

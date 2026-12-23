@@ -228,7 +228,7 @@ def exercise(h, project):
         f"ROUTE_DIRECTIVE sprint={m} role=REV provider=claude model=not-listed":
             "No model changed. That model is not in the current list. Refresh the list and pick again.",
         f"ROUTE_DIRECTIVE sprint={m} role=REV provider=claude model=sonnet turn={first['id']}":
-            "No model changed. That instruction was not for this turn.",
+            "Nothing changed. That instruction was not for this turn.",
         "ROUTE_DIRECTIVE sprint=999 role=REV provider=claude model=sonnet":
             "No model changed. Sprint #999 is not an active sprint of yours in this project.",
         f"ROUTE_DIRECTIVE sprint={m} role=OPS provider=claude model=sonnet":

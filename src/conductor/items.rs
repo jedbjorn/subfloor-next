@@ -26,6 +26,7 @@ pub(crate) struct Row {
     pub session_id: Option<Uuid>,
     pub resumed: bool,
     pub fresh: bool,
+    pub on_hold: bool,
     pub started_ms: Option<i64>,
     pub ended_ms: Option<i64>,
 }
@@ -39,7 +40,7 @@ pub(crate) async fn load<'e>(
 ) -> Result<Option<Vec<Unit>>> {
     let rows = sqlx::query_as::<_, Row>(
         "SELECT unit,position,title,task,kind,requires,state,base,before_tree,after_tree,summary,
-            developer,route_reason,session_id,resumed,fresh,started_ms,ended_ms
+            developer,route_reason,session_id,resumed,fresh,on_hold,started_ms,ended_ms
          FROM work_items WHERE run_id=$1 ORDER BY unit",
     )
     .bind(run)
@@ -52,6 +53,7 @@ pub(crate) async fn load<'e>(
 }
 
 /// Write every unit's row with the envelope's record, inside its transaction.
+/// Its place is the row's own: a step that runs may hold an older order.
 /// Side by side, the units that build have runs of their own and their rows
 /// belong to `parallel`: here they are only created.
 pub(crate) async fn sync(
@@ -69,7 +71,7 @@ pub(crate) async fn sync(
                 session_id,resumed,fresh,started_ms,ended_ms)
              SELECT r.id,$2,$3,$4,$5,$6,$7,$8,$9,r.conversation_id,r.worktree,$10,$11,$12,$13,$14,$15,
                 $16,$17,$18,$19,$20 FROM runs r WHERE r.id=$1
-             ON CONFLICT (run_id,unit) DO UPDATE SET position=EXCLUDED.position,state=EXCLUDED.state,
+             ON CONFLICT (run_id,unit) DO UPDATE SET state=EXCLUDED.state,
                 round=EXCLUDED.round,worktree=EXCLUDED.worktree,base=EXCLUDED.base,
                 before_tree=EXCLUDED.before_tree,after_tree=EXCLUDED.after_tree,summary=EXCLUDED.summary,
                 developer=EXCLUDED.developer,route_reason=EXCLUDED.route_reason,

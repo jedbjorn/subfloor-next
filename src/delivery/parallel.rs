@@ -62,7 +62,7 @@ impl Plan {
         let mut reports: Vec<_> = self
             .units
             .iter()
-            .filter(|u| self.report_unit(u.id) && u.state != State::Done)
+            .filter(|u| self.report_unit(u.id) && u.state != State::Done && !u.on_hold)
             .filter(|u| u.requires().iter().all(|id| self.done(*id)))
             .collect();
         reports.sort_by_key(|u| u.order);

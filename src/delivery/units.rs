@@ -67,6 +67,9 @@ pub(crate) struct Unit {
     fresh: bool,
     #[serde(skip)]
     base: Option<String>,
+    /// The person paused it.
+    #[serde(skip)]
+    pub(super) on_hold: bool,
 }
 
 impl Unit {
@@ -102,6 +105,7 @@ impl Unit {
             session: row.session_id,
             fresh: row.fresh,
             base: row.base,
+            on_hold: row.on_hold,
         }
     }
 
@@ -133,6 +137,7 @@ impl Unit {
             session_id: self.session,
             resumed: self.resumed,
             fresh: self.fresh,
+            on_hold: self.on_hold,
             started_ms: self.started_ms,
             ended_ms: self.ended_ms,
         }
@@ -202,6 +207,7 @@ impl Proposal {
                 started_ms: None,
                 ended_ms: None,
                 session: None,
+                on_hold: false,
                 fresh: false,
                 base: None,
             });

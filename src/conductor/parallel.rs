@@ -120,6 +120,8 @@ struct Line {
     note: Option<String>,
     look: bool,
     apart: bool,
+    on_hold: bool,
+    stepping: bool,
 }
 
 const LINES: &str =
@@ -135,7 +137,8 @@ const LINES: &str =
         coalesce(r.status='verified' AND r.diff<>'' AND p.state='open' AND m.id IS NULL
             AND p.approved_tree=p.pushed_tree AND (base_moved(w) OR w.seen_at<now()-$2*interval '1 second'
                 OR (p.mergeable_state IN ('dirty','behind') AND w.seen_at<now()-$3*interval '1 second')),false) AS look,
-        coalesce(p.mergeable_state='behind' OR sibling_merged(w),false) AS apart
+        coalesce(p.mergeable_state='behind' OR sibling_merged(w),false) AS apart,w.on_hold,
+        EXISTS(SELECT FROM runs s WHERE s.parent_run=r.id AND s.status='running') AS stepping
      FROM work_items w LEFT JOIN runs r ON r.id=w.unit_run LEFT JOIN pull_requests p ON p.run_id=r.id
      LEFT JOIN merges m ON m.pull_request=p.id LEFT JOIN draft_pulls d ON d.run_id=r.id
      WHERE w.run_id=$1 ORDER BY w.position";
@@ -179,10 +182,19 @@ impl Line {
             return match self.state.as_str() {
                 "active" => at("active", None),
                 "done" => at("done", None),
+                _ if self.on_hold => at("pending", Some("Paused".into())),
                 _ => at("pending", self.after(all)),
             };
         };
         match status {
+            "queued" | "running" if self.on_hold => at(
+                "active",
+                Some(if self.stepping {
+                    "Pauses after this step".into()
+                } else {
+                    "Paused".into()
+                }),
+            ),
             "queued" | "running" => at("active", None),
             _ if self.paused => at("active", Some("Paused at a usage limit".into())),
             _ if self.asks => yours(
@@ -322,6 +334,10 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
     let Some((plan, owner, status, stepping)) = open(&mut tx, id).await? else {
         return Ok(None);
     };
+    let on_hold: bool = sqlx::query_scalar("SELECT on_hold FROM runs WHERE id=$1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
     if plan.next() == Some(crate::delivery::Next::Conclude) {
         // Merged and moved already: only the step is missing.
         tx.commit().await?;
@@ -374,7 +390,11 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
         changed |=
             sqlx::query("UPDATE runs SET progress=$2 WHERE id=$1 AND progress IS DISTINCT FROM $2")
                 .bind(id)
-                .bind(summary(&lines, &standings))
+                .bind(if on_hold {
+                    format!("Paused · {}", summary(&lines, &standings))
+                } else {
+                    summary(&lines, &standings)
+                })
                 .execute(&mut *tx)
                 .await?
                 .rows_affected()
@@ -384,7 +404,12 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
     if changed {
         app.private_changed(&owner);
     }
-    let ready = |l: &&Line| l.run.is_none() && l.state == "pending" && l.unmet(&lines).is_empty();
+    if on_hold {
+        return Ok(None);
+    }
+    let ready = |l: &&Line| {
+        l.run.is_none() && l.state == "pending" && !l.on_hold && l.unmet(&lines).is_empty()
+    };
     let report = lines.iter().filter(ready).find(|l| !l.builds());
     Ok(Some(Due {
         start: lines
@@ -888,6 +913,8 @@ mod tests {
             note: None,
             look: false,
             apart: false,
+            on_hold: false,
+            stepping: false,
         }
     }
 
