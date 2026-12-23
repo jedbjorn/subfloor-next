@@ -411,7 +411,7 @@ Set this up on the server as the owner. You need project admin access for each p
 
 Changing the shared lead invalidates pending fixes across participating projects. Changing a project's maintenance mode also invalidates pending fixes for that project. Revisit **GitHub events** after either change and check which subscriptions need to be enabled again.
 
-**Pick up one** chooses a new eligible alert by severity and authorizes one Build. The shared lead stays pinned for DEV and any repair. Each dispatch checks reported usage. At the usage reserve in an applicable current window, the fix stops and you can let it go over. If usage is unknown, the pinned lead can still run. REV follows the project's preset and its own fallback policy.
+**Pick up one** chooses a new eligible alert by severity and authorizes one Build. The shared lead, from any provider, runs DEV and any repair, with the fallbacks you gave it. Each dispatch checks reported usage. At the usage reserve in an applicable current window the next fallback takes over; without one the fix stops and you can let it go over. If usage is unknown, the lead can still run. REV follows the project's preset and its own fallback policy.
 
 The server CLI can show saved results or request a single scan. Replace `PROJECT_ID` with the project UUID. If the reply is lost, repeat the same command with `--request-id` and the UUID printed before the scan.
 

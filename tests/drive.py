@@ -222,7 +222,6 @@ def exercise(h, project):
 
     direct = wait(launch(live_drive=False, reviewer=None), "verified")
     assert not direct["delivery"]
-    request(url + "/runs", {**body, "repairs": 0}, status=400)
     quick = wait(h.cli("run", pid, "build", body["prompt"], "--live-drive",
                        "--provider", "claude", "--review-provider", "codex"), "verified")
     assert quick["delivery"]["repairs"] == 1

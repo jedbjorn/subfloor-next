@@ -229,11 +229,7 @@ export async function launchForm(page, url, data, shot) {
   console.log('✓ A form nobody watched waits in Check in until the person looks at it')
 
   // ---- Where merging deploys, a sprint leaves its pull requests to the person.
-  await page.goto(url + '/?project=' + data.project + '&settings=github')
-  const deploys = page.getByRole('checkbox', { name: 'Merging deploys to production' })
-  await deploys.check()
-  await page.getByText('A sprint leaves its pull requests for you to merge.').waitFor()
-  await looks('merging-deploys')
+  await post('projects/' + data.project + '/merge-settings', { merge_deploys: true })
   await page.goto(url + '/?project=' + data.project + '&tab=sprints')
   await page.getByRole('button', { name: 'Start sprint' }).click()
   await sprint.waitFor()

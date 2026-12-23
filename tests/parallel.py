@@ -72,7 +72,7 @@ def exercise(h, project, fresh):
 
     def sprint(*units, expect=None, **extra):
         return request(path + "/runs", {"prompt": text(list(units)), "kind": "sprint", "selection": codex,
-                                        "reviewer": claude, "planner": codex, "max_units": 5, **extra}, **(expect or {}))
+                                        "reviewer": claude, "planner": codex, "max_units": 5, "merge_approved": False, **extra}, **(expect or {}))
 
     def current(run):
         return next(r for r in request("state?conversation=" + run["conversation_id"])["runs"] if r["id"] == run["id"])
@@ -164,7 +164,7 @@ def exercise(h, project, fresh):
     git("fetch", "-q", str(repo), base + ":refs/heads/main")
     request(path + "/github", {"repository": REPO, "ci": "required", "required": [merge.TESTS], "revision": 0})
 
-    # ---- Two at once, a dependent one after the merge, nothing without the word
+    # ---- Two at once, a dependent one after the merge, nothing merged when the person keeps that
     run = sprint(
         unit("Note one", "HOLD:a1", write={"one.txt": "1\n"}),
         unit("Note two", "HOLD:a2", write={"two.txt": "2\n"}),

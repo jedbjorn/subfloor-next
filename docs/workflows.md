@@ -288,7 +288,7 @@ A form from a Build or a turn you did not watch waits in **Check in**. A [mini-s
 
 Checks W24 W05 W17 Q05
 
-![Filled in by DEV](preview/launch-form.png)
+![Filled in by PLN](preview/launch-form.png)
 ![On a phone](preview/launch-form-phone.png)
 ![Left on the reply](preview/launch-form-card.png)
 
@@ -475,7 +475,7 @@ Checks D15 D16 V09 R03 R04 R05
 ## Handle dependency updates
 
 1. On the server, connect a repository under **Settings → GitHub**. Open **Admin → Maintenance** and change the project's mode from **Off** to **Track only**. Choose **Sync GitHub**. Review coverage for alerts and PRs. Incomplete results can miss open items.
-2. To authorize fixes, use **Set lead** once for all participating projects. Save a dev check. Choose **Reviewed fixes** on this project or **Fixes + Live drive** for a saved scenario. Independent REV uses your Medium feature preset. At the usage reserve, the pinned DEV stops and you can let it go over. Unknown usage still allows work.
+2. To authorize fixes, use **Set lead** once for all participating projects. Save a dev check. Choose **Reviewed fixes** on this project or **Fixes + Live drive** for a saved scenario. Independent REV uses your Medium feature preset. At the usage reserve, DEV goes on with the lead's fallback, or stops without one and you can let it go over. Unknown usage still allows work.
 3. Choose **Pick up one** for a new eligible alert or **Prepare fix** for a specific item. If the bot already opened a PR, [check the proposed update](#verify-a-dependabot-pr). Pickup skips projects with an open Dependabot PR. Confirm one Build with up to one repair. Ordinary sync and opening this screen never start the model.
 4. Use **Open run** to steer or **View evidence** to inspect the result. **Ready for integration** means the local candidate passed. After merging, [verify the integrated commit](#verify-the-integrated-commit). You handle any production rollout.
 

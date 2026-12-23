@@ -170,9 +170,12 @@ export async function roleFlow(page, browser, shot) {
     await drive.check()
     assert(await independent.isChecked())
     assert.equal(await planning.count(), 0)
-    // Live drive always repairs: the choice shows, on and locked.
-    assert(await repairs.isChecked() && await repairs.isDisabled())
-    await dialog.getByText(/Live drive always repairs/).waitFor()
+    // Live drive and repair are two choices.
+    assert(await repairs.isChecked())
+    await repairs.uncheck()
+    await dialog.getByText('Stops at the first request for changes.').waitFor()
+    assert(await drive.isChecked())
+    await repairs.check()
     await button('Choose REV model').click()
     await dialog.getByRole('combobox', { name: 'Provider' }).selectOption('claude')
     await pickModel(dialog, 'sonnet')

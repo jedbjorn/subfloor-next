@@ -41,6 +41,17 @@ try {
           await page.waitForFunction(on => document.querySelector('.panels input[type=checkbox]')?.checked === on, on)
         }
       }
+      // A project that deploys on merge keeps sprint merges with the person.
+      const deploys = page.getByRole('checkbox', { name: 'Merging deploys to production' })
+      assert.equal(await deploys.isChecked(), false)
+      await page.getByText('A sprint merges each approved PR once its checks pass.').waitFor()
+      await deploys.click()
+      await page.getByText('A sprint leaves its pull requests for you to merge.').waitFor()
+      await page.reload()
+      await page.getByText('A sprint leaves its pull requests for you to merge.').waitFor()
+      assert.equal(await deploys.isChecked(), true)
+      await deploys.click()
+      await page.getByText('A sprint merges each approved PR once its checks pass.').waitFor()
       await box.evaluate(e => e.scrollIntoView({ block: 'center' }))
     } else {
       const chip = page.locator('.pr-chip').filter({ hasText: new RegExp(text) }).first()

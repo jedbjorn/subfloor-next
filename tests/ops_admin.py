@@ -308,6 +308,12 @@ def exercise(h, project, fresh, root):
     assert row["answer"] in next_input["prompt"] and prior["handle"] != next_input["handle"]
     assert '"verification_saved":true' in next_input["prompt"] and h.CHECK not in next_input["prompt"]
     assert "configure-dev" not in next_input["prompt"]
+    # Whether merging deploys here is the person's answer, saved for them.
+    for deploys, said in ((True, "leave their pull requests to you"), (False, "merge once their checks pass")):
+        merging = wait(cli("admin", pid, reply(f"Merging deploys: {deploys}", {"action":"merging", "deploys":deploys}),
+                           "--manage", *thread), "complete")
+        assert said in merging["answer"], merging
+        assert api(f"projects/{pid}/merge-settings")["merge_deploys"] is deploys
     ask = reply("Private advisory question", "This is only advice.")
     reply_row = wait(cli("admin", pid, ask, *thread), "complete")
     assert not reply_row["setup"] and log()[-1]["resumed"]

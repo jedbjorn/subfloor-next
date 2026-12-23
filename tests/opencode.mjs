@@ -24,7 +24,7 @@ const button = (name, scope = page) => scope.getByRole('button', { name, exact: 
 const field = name => page.getByLabel(name, { exact: true })
 const lead = button('Choose lead model')
 const dialog = page.getByRole('dialog')
-const provider = dialog.getByRole('combobox', { name: 'Provider' })
+const provider = dialog.getByRole('combobox', { name: 'Provider', exact: true })
 const modelId = field('Model ID')
 const message = field('Message')
 const log = page.getByRole('log', { name: 'Conversation' })

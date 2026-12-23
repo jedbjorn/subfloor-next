@@ -11,7 +11,7 @@ export async function models(page, shot) {
   const drawer = page.getByRole('dialog', { name: 'Status' })
   const launcher = page.locator('#workspace-home')
   const navigation = page.getByRole('dialog', { name: 'Navigation' })
-  const provider = page.getByRole('combobox', { name: 'Provider' })
+  const provider = page.getByRole('combobox', { name: 'Provider', exact: true })
   const effort = page.getByLabel('Reasoning effort', { exact: true })
   const previous = page.url()
   const draft = 'Keep this draft when the usage drawer opens.'
