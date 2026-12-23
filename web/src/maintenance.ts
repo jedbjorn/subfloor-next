@@ -2,7 +2,8 @@ import { reference, type WorkRef } from './references'
 import { botLabel, type BotSource, type GitHubSettings, type Receipt } from './github'
 
 export type Lead = { provider: 'codex' | 'claude'; model: string; effort: string }
-export type Dashboard = { revision: number; lead: Lead | null; projects: Project[] }
+/** `owner`: the server owner looks, who alone connects events and alerts. */
+export type Dashboard = { revision: number; lead: Lead | null; owner: boolean; projects: Project[] }
 type Coverage = 'never' | 'incomplete' | 'complete'
 export type AlertSetting = { revision: string; enabled: boolean }
 type Notifications = AlertSetting & {
@@ -22,7 +23,7 @@ export type GitHubEvents = {
 export type Project = {
   id: string; name: string; repository: string; github_revision: number; revision: number
   pr_local: boolean; ci: GitHubSettings['ci']
-  environment_revision: number; mode: Mode; dev: string; verify: string; live_drive: string; paused: boolean
+  environment_revision: number; mode: Mode; run_by: string | null; dev: string; verify: string; live_drive: string; paused: boolean
   check_labels?: string[]
   checked_ms: number | null; alerts: Coverage; prs: Coverage; items: Item[]; notify?: Notifications; events?: GitHubEvents
 }

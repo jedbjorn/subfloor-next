@@ -202,7 +202,7 @@ async function manual() {
   assert.equal(posts.filter(p => p.operation === 'verify_pr').length, 1)
   for (const login of [member, owner]) {
     const remote = await collaborator(browser, repo, login)
-    remote.on('request', r => { if (r.url().includes('/maintenance')) issues.push('Remote settings') })
+    remote.on('request', r => { if (login === member && r.url().includes('/maintenance')) issues.push('Remote settings') })
     try {
       const host = 'https://subfloor.example.ts.net'
       await remote.goto(host + '/?review=' + original.run_id)
@@ -214,8 +214,7 @@ async function manual() {
         await panel.getByText('DEV assessment').waitFor()
         await shot('owner-phone-dark', panel, remote)
         await remote.goto(host + admin)
-        await button('Environments', remote).waitFor()
-        assert.equal(await button('Maintenance', remote).count(), 0)
+        await button('Maintenance', remote).waitFor()
       }
     } finally { await remote.close() }
   }

@@ -434,18 +434,20 @@ The check shows its own target, state, log, optional PR and CI snapshot, optiona
 
 ## Dependency maintenance
 
-Only the server owner on loopback can use this API. Check `can_maintain` in state. Projects must also have the owner as an admin. See [the operator workflow](delivery.md#maintain-dependencies-across-projects).
+For project admins, from any device. Each sees the projects they administer and has their own lead. The admin who last set a project's mode runs its maintenance with their own accounts: `run_by` names them to the others, who take over by setting the mode. `events` and `notify` are for the server owner only. See [the operator workflow](delivery.md#maintain-dependencies-across-projects).
 
-- `GET /maintenance` returns the saved `{revision,lead,projects}` without contacting GitHub. `POST /maintenance` takes the displayed revision and an explicit `lead:{provider,model,effort}` for Codex or Claude. This sets the shared DEV. REV follows the project's preset.
-- Projects carry `id,name,repository,revision,github_revision,environment_revision,mode,dev,verify,live_drive,paused,pr_local,ci,checked_ms,alerts,prs,items`. Source coverage for `alerts` and `prs` is independently `never`, `complete` or `incomplete`. Old evidence can remain visible during a failed scan.
+- `GET /maintenance` returns the saved `{revision,lead,projects}` without contacting GitHub. `POST /maintenance` takes the displayed revision and an explicit `lead:{provider,model,effort}` for Codex or Claude. This sets your DEV for the projects you run. REV follows the project's preset.
+- Projects carry `id,name,repository,revision,github_revision,environment_revision,mode,run_by,dev,verify,live_drive,paused,pr_local,ci,checked_ms,alerts,prs,items`. Source coverage for `alerts` and `prs` is independently `never`, `complete` or `incomplete`. Old evidence can remain visible during a failed scan.
 - Items have `id,source,number,checked_ms,state,can_prepare,can_verify,hold` and optional alert or PR facts, `run_id` and `conversation_id`. States are `open,queued,running,blocked,integration,closed,tracked`. Integration means a reviewed candidate. For a bot PR the current snapshot must also match. Closed means an item left a complete list of open records.
 - On a linked PR, `bot_pr` carries `number,package,from,to,base,head,tree,local,receipt`. The version pair describes the locked dependency. `local` marks a repair with a different tree. A missing or stale receipt cannot establish readiness for the original PR. See [Verify a Dependabot PR](delivery.md#verify-a-dependabot-pr).
-- `POST /projects/{id}/maintenance` includes the displayed project `revision,github_revision,environment_revision`, the shared `model_revision`, a UUID `request_id` and one `operation`. Use `set` with `mode` of `off`, `track`, `prepare` or `drive`. Use `sync` for one read. Operations `prepare` for a security alert, `verify_pr` for one PR and `pickup` for an eligible alert authorize a fresh read and at most one reviewed Build. The first two need the selected `item` UUID. An unsupported PR can return a dashboard with a `hold` reason and no new assignment. Never retry under a new ID after a lost response. Reload the dashboard on a conflict.
+- `POST /projects/{id}/maintenance` includes the displayed project `revision,github_revision,environment_revision`, your lead's `model_revision`, a UUID `request_id` and one `operation`. Use `set` with `mode` of `off`, `track`, `prepare` or `drive`. Use `sync` for one read. Operations `prepare` for a security alert, `verify_pr` for one PR and `pickup` for an eligible alert authorize a fresh read and at most one reviewed Build. The first two need the selected `item` UUID. An unsupported PR can return a dashboard with a `hold` reason and no new assignment. Never retry under a new ID after a lost response. Reload the dashboard on a conflict.
 - Successful posts return the current dashboard. A successful response alone does not establish complete GitHub coverage or a queued run. Check the returned project and item.
 
 ### Maintenance events
 
 `GET /maintenance` includes each project's `events` object with an opaque `revision`, profile `availability`, `action`, installation and repository IDs, `today`, the automatic starts of the UTC day, and the last receipt when present. Profile states are `unconfigured`, `invalid`, `changed` or `ready`. Reading the dashboard makes no GitHub request.
+
+Events and alerts belong to the server: only its owner turns them on, for projects whose maintenance they run.
 
 `POST /projects/{id}/maintenance/events` takes the displayed `revision` and `action`. Use `off` to disable. Choose `sync` to track, `prepare` to allow eligible alert fixes, `verify_pr` for supported PRs or `prepare_and_verify` for both. The automatic choices run one assignment at a time per project. To enable any of these, also provide the decimal ID strings `repository_id` and `installation_id`. Re-read the dashboard after any conflict. The IDs are verified against the approved local profile and GitHub repository.
 
@@ -455,7 +457,7 @@ The receipt reports a status and a short reason. The CLI writes just the status 
 
 ### Private maintenance notifications
 
-The local owner's project entry in `GET /maintenance` includes `notify:{revision,enabled,availability,last}`. The profile, credential, destination and subscription are outside the API. `availability` is one of `unconfigured,unpaired,invalid,changed,ready`. Ready describes local setup. It makes no network request. An enabled destination can be paused if eligibility changes.
+The owner's project entry in `GET /maintenance` includes `notify:{revision,enabled,availability,last}`. The profile, credential, destination and subscription are outside the API. `availability` is one of `unconfigured,unpaired,invalid,changed,ready`. Ready describes local setup. It makes no network request. An enabled destination can be paused if eligibility changes.
 
 `POST /projects/{id}/maintenance/notify` takes the opaque notification `revision` and an `enabled` boolean. On success it returns the dashboard. Reload on conflict. Only eligible projects can enable delivery. Turning it off remains possible after configuration changes. The optional last attempt includes `kind,at_ms,status` with kind `integration`, `blocked` or `deployment` and status `accepted` or `unconfirmed`. An accepted publication cannot prove phone receipt. See [server setup](delivery.md#get-a-private-ntfy-alert).
 

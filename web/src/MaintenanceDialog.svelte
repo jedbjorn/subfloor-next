@@ -27,7 +27,7 @@
   let model = $state(lead?.model ?? '')
   let effort = $state(lead?.effort ?? '')
   let checked = $state(false)
-  let title = $derived(choice.kind === 'lead' ? 'Shared maintenance lead' : choice.kind === 'mode'
+  let title = $derived(choice.kind === 'lead' ? 'Your maintenance lead' : choice.kind === 'mode'
     ? 'Project maintenance' : !item ? 'Pick up one fix' : pr ? 'Verify PR' : item.state === 'blocked' ? 'Retry fix' : 'Prepare fix')
   let valid = $derived(/^[a-z0-9][a-z0-9_.:/-]{0,127}$/i.test(model.trim()))
   let latest = $derived(current.projects.find(p => p.id === project?.id))
@@ -57,7 +57,7 @@
       : latest?.events && latest.events.action !== 'off'
     const resets = [!shared && latest?.notify?.enabled && 'ntfy alerts', events && 'GitHub events'].filter(Boolean).join(' and ')
     const changes = [pending && 'invalidates pending fixes', resets && 'turns off ' + resets].filter(Boolean).join(' and ')
-    return changes ? 'Saving ' + changes + (shared ? ' across projects.' : '.') : ''
+    return changes ? 'Saving ' + changes + (shared ? ' across your projects.' : '.') : ''
   })
 
   function submit() {

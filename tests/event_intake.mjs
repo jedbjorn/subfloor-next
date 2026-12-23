@@ -151,7 +151,7 @@ async function prepare() {
   await summary.getByText(/Automatic starts today .*0/).waitFor()
   assert.deepEqual(posts, [{action:'prepare', revision:current.events.revision, installation_id:installation, repository_id:repoId}])
   await button('Change lead').click()
-  await dialog.getByText(/turns off GitHub events across projects/).waitFor()
+  await dialog.getByText(/turns off GitHub events across your projects/).waitFor()
   await button('Cancel', dialog).click()
   console.log('✓ Synced receipt, project filter, mode reset, stale draft cleared and bounded opt-in')
 }
@@ -176,7 +176,7 @@ async function review() {
     const remote = await collaborator(browser, repo, login)
     remote.on('pageerror', e => issues.push(e.name))
     remote.on('request', r => {
-      if (/\/api\/maintenance|\/maintenance\/events|\/assets\/Maintenance-/.test(r.url())) issues.push('Remote settings')
+      if (login === member && /\/api\/maintenance|\/maintenance\/events|\/assets\/Maintenance-/.test(r.url())) issues.push('Remote settings')
     })
     try {
       const host = 'https://subfloor.example.ts.net'
@@ -195,12 +195,11 @@ async function review() {
       assert.equal(current.get('conversation'), conversation)
       await shot('review-phone-dark', remote)
       await remote.goto(host + admin)
-      await button('Environments', remote).waitFor()
-      assert.equal(await button('Maintenance', remote).count(), 0)
+      await button('Maintenance', remote).waitFor()
     } finally { await remote.close() }
   }
   assert.equal(posts.length, 0)
-  console.log('✓ Exact local and paired phone review, no member access or remote maintenance controls')
+  console.log('✓ Exact local and paired phone review, no member access')
 }
 
 async function held() {

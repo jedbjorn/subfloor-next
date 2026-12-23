@@ -82,13 +82,11 @@ async function sync(project = calc) {
 }
 async function setup() {
   const remote = await collaborator(browser, repo, owner)
-  const attempts = []
-  remote.on('request', r => attempts.push(r.url()))
   try {
     await remote.goto('https://subfloor.example.ts.net' + route)
     await button('Environments', remote).waitFor()
-    assert.equal(await button('Maintenance', remote).count(), 0)
-    assert(!attempts.some(path => path.includes('/api/maintenance') || path.includes('/assets/Maintenance-')))
+    // An admin has it on any device.
+    await remote.getByRole('heading', { name: 'Your DEV lead' }).waitFor()
   } finally { await remote.close() }
   await page.goto(origin + '/?project=' + project + '&tab=admin')
   await button('Maintenance').click()

@@ -162,9 +162,9 @@ def exercise(h, project, *, through_acceptance=False):
         change(True)
         return check(1), settings, change
     before = settings()["revision"]
+    assert "notify" not in json.dumps(ask("maintenance", remote=h.USER))
+    ask(endpoint + "/notify", {"revision": before, "enabled": True}, remote=h.USER, status=403)
     for login in (h.USER, h.OWNER):
-        ask("maintenance", remote=login, status=403)
-        ask(endpoint + "/notify", {"revision": before, "enabled": True}, remote=login, status=403)
         assert "notify" not in json.dumps(ask("state", remote=login))
     for field in ("token", "topic", "server", "path", "message", "owner", "host", "click"):
         assert "PRIVATE" not in json.dumps(change(True, 400, **{field: "PRIVATE"}))
@@ -308,7 +308,7 @@ def exercise(h, project, *, through_acceptance=False):
     change(True)
     old = settings()["revision"]
     h.sql(f"UPDATE members SET role='user' WHERE project_id='{pid}' AND login='local'")
-    change(False, 404, old)
+    change(False, 403, old)
     h.sql(f"UPDATE members SET role='admin' WHERE project_id='{pid}' AND login='local'")
     assert not settings()["enabled"] and get()["mode"] == "off"
     ask(endpoint, form("set", mode="prepare"))

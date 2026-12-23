@@ -23,7 +23,7 @@ FIRST_RUN = docs_url("help/workspace.html#start-the-server-and-connect-an-accoun
 def install(h):
     communication.install(h)
     claude = Path(h.env["SF_CLAUDE"])
-    ops_admin.private_copy(claude, claude, 'advice = prompt.startswith("Subfloor. DEV helper.")', ops_server.CLAUDE)
+    ops_admin.private_copy(claude, claude, 'advice = prompt.startswith(("Subfloor. DEV helper.", "Subfloor. Summarize the output of "))', ops_server.CLAUDE)
     opencode.configure(h)
     acp = Path(h.env["SF_OPENCODE"])
     ops_admin.private_copy(acp, acp, '        answer = "OpenCode checked the calculator."', f'''
@@ -169,12 +169,15 @@ def exercise(h, project, fresh):
         assert docs_url("help/models.html#consult-other-models-during-a-build") in delta and "Use actual observation" not in delta
         final = turn("How do I add a login to our app?", conversation_id=first["conversation_id"])
         assert final["context_stats"]["resumed"] and SKILL not in final["skills"]
-        delta = prompts(h)[-1].strip()
+        # An Ask's output folder is its own each turn.
+        assert "For shareable outputs, use directory " in prompts(h)[-1]
+        delta = "\n".join(line for line in prompts(h)[-1].split("\n")
+                          if not line.startswith("For shareable outputs, use directory ")).strip()
         if role == "ADM":
             assert delta.startswith("Current project dev facts\n")
             assert MARKER not in delta and guidance not in delta and "Subfloor. Role" not in delta
             delta = delta.split("\n\n")[-1]
-        assert delta == "Current operator request:\n" + final["prompt"]
+        assert delta == "Current operator request:\n" + final["prompt"], delta
     assert len(prompts(h)) == start + 12
     print("✓ Four Ask roles, one dispatch per request and clean resumed turns with project skills", flush=True)
 

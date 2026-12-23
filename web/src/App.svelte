@@ -275,7 +275,7 @@
           </Deferred>
         {/key}
       {:else if ws.route.tab === 'Admin' && ws.project.role === 'admin'}
-        {#if ws.route.admin === 'Maintenance' && ws.data.can_maintain}
+        {#if ws.route.admin === 'Maintenance'}
           <Deferred label="maintenance" load={() => import('./Maintenance.svelte')}>
             {#snippet children(Maintenance)}<Maintenance/>{/snippet}
           </Deferred>

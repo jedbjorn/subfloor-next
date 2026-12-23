@@ -10,7 +10,7 @@
 <div class="page-tools">
   <Tabs label="Project admin sections">
     {#each adminViews as item}
-      {#if item === 'Maintenance' ? ws.data!.can_maintain : ws.data!.is_owner || (item !== 'Server' && item !== 'Import from v1')}
+      {#if ws.data!.is_owner || (item !== 'Server' && item !== 'Import from v1')}
         <NavItem pressed={(ws.route.admin ?? 'Environments') === item}
           onclick={() => ws.navigate({ admin: item, target: undefined })}>{item}{#if item === 'Server' && attention.levels.server !== 'none'}
           <Badge kind="settings" size="inline" level={attention.levels.server} label={serverLabel(attention.items)}/>{/if}</NavItem>

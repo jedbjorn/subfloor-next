@@ -106,7 +106,7 @@ def exercise(h, project):
     print("✓ Unit-bound steering with retries, cumulative patches and Live drive, one grouped fix, flag and conclusion",flush=True)
 
     for marker in ("UNITS_INVALID","UNITS_MISSING","UNITS_DUPLICATE","UNITS_REPORT_ONLY","UNITS_UNKNOWN",
-                   "UNITS_MALFORMED","UNITS_OVERSIZED","UNITS_CHAIN"):
+                   "UNITS_MALFORMED","UNITS_CHAIN"):
         invalid=verify(marker,"blocked",max_units=2)
         assert usage(invalid)=="plan" and not invalid["diff"] and not invalid["delivery"]["rounds"]
     infeasible=verify("PLN_IMPOSSIBLE UNITS_INVALID","blocked")
@@ -168,7 +168,8 @@ def exercise(h, project):
         assert states(stopped)==["stopped"]+["pending"]*(len(ordered(stopped))-1)
         question=stopped["question"]
         assert stopped["answer"].endswith("Question for you: "+question)
-        assert len(ordered(stopped)[0]["summary"].encode())<=8192
+        # A long report is kept whole.
+        assert (ordered(stopped)[0]["summary"].count("水")==9000)==("UNITS_LONG" in marker)
         assert bool(stopped["diff"])==("UNITS_LONG" in marker)
         current=next(q for q in request("check-in")["questions"] if q["id"]==stopped["id"])
         assert current["question"]==question

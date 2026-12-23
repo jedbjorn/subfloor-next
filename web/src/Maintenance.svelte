@@ -150,7 +150,7 @@
       </div>
       <div class="lead row">
         <div class="grow">
-          <h3>Shared DEV lead</h3>
+          <h3>Your DEV lead</h3>
           <p>{data.lead ? describeLead(data.lead) : 'No model selected'}</p>
         </div>
         <Button disabled={disabled} onclick={() => show({ kind: 'lead' })}>
@@ -159,7 +159,7 @@
       </div>
     </div>
     {#if enabled.length}
-      <div class="counts row wrap" aria-label="Server totals">
+      <div class="counts row wrap" aria-label="Totals">
         <span><strong>{open.length}</strong> known open</span>
         <span title="Queued or running"><strong>{inFlight}</strong> active</span>
         <span><strong>{ready}</strong> ready for integration</span>
@@ -167,7 +167,7 @@
       </div>
     {/if}
     {#each projects as project (project.id)}
-      <MaintenanceProject {project} {show} {disabled} lead={data.lead} full={inFlight >= 3} busy={posting === project.id}
+      <MaintenanceProject {project} {show} {disabled} lead={data.lead} owner={data.owner} busy={posting === project.id}
         noPickup={noPickup?.id === project.id && noPickup.revision === project.revision}
         configure={setting => submit(data!, setting, project)}
         sync={() => submit(data!, { operation: 'sync' }, project)}/>

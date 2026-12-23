@@ -113,7 +113,7 @@ async fn each_job_gets_exactly_its_tools_on_every_harness() {
     let specs = LeadTools::new(&job("ask", "claude", true)).specs();
     assert_eq!(
         specs[0].description,
-        "Read Subfloor guides by topic or page#section. Cite the returned help link. Up to 6 calls per turn. No secrets."
+        "Read Subfloor guides by topic or page#section. Cite the returned help link. No secrets."
     );
     assert_eq!(specs[0].schema["required"], serde_json::json!(["query"]));
     let research = tool::specs();
@@ -191,7 +191,10 @@ async fn research_calls_replay_refuse_while_busy_and_run_alone() {
     let reply = pending.await;
     assert_eq!(
         (reply.ok, reply.text.as_str()),
-        (false, "Send id, and optionally wait_seconds from 0 to 240.")
+        (
+            false,
+            "Send id, and optionally wait_seconds from 0 to 240 and page from 1."
+        )
     );
     // Its replay is the first answer.
     let again = ready(

@@ -171,8 +171,8 @@ def exercise(h, api, home, fakes, project, fresh):
     # ---- the brief ----
     api("vault/entries", {"name": "Brave Search", "kind": "brave", "value": BRAVE})
     start(api, "", status=400)
-    start(api, "x" * 1025, status=400)
-    start(api, "q", status=400, context="y" * 4097)
+    start(api, "x" * (128 * 1024 + 1), status=400)
+    start(api, "q", status=400, context="y" * (128 * 1024 + 1))
     start(api, "q", status=400, unknown=True)
     assert start(api, f"look up {BRAVE}", status=400)["error"] == SECRET
     assert start(api, "q", status=400, context=f"key {BRAVE}")["error"] == SECRET

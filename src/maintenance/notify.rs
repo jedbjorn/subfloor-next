@@ -1,6 +1,6 @@
 //! A single private server-owner profile. Only an opaque opt-in is durable.
 //! A publish can fail, time out or lose its receipt without affecting work.
-use super::{Actor, Api, App, Connection, Json, Path, Project, State, Uuid, dashboard, owner};
+use super::{Actor, Api, App, Json, Path, Project, State, Uuid, dashboard, owner};
 use crate::{auth::LOCAL, bad, conflict, connections};
 use axum::extract::rejection::JsonRejection;
 use serde::Deserialize;
@@ -76,14 +76,13 @@ pub(super) struct Setting {
 pub(super) async fn change(
     State(app): State<App>,
     actor: Actor,
-    connection: Connection,
     Path(id): Path<Uuid>,
     request: Result<Json<Setting>, JsonRejection>,
 ) -> Api {
-    owner(actor, connection)?;
+    owner(actor)?;
     let Json(setting) = request.map_err(|_| bad("Check the notification setting."))?;
     let mut tx = app.db.begin().await?;
-    let p = Project::lock(&mut tx, id).await?;
+    let p = Project::lock(&mut tx, id, LOCAL).await?;
     let stale = || conflict("Notification settings or access changed. Reload Maintenance.");
     let pin = if setting.enabled {
         Some(profile(&app).map_err(|_| stale())?.pin)
@@ -93,7 +92,7 @@ pub(super) async fn change(
     sqlx::query(
         "UPDATE maintenance_projects s SET notify_pin=$2,notify_revision=gen_random_uuid()
         WHERE project_id=$1 AND notify_revision(s,$2)=$3 AND (notify_pin IS NULL)=$4
-        AND (NOT $4 OR mode IN ('prepare','drive')) RETURNING project_id",
+        AND (NOT $4 OR (mode IN ('prepare','drive') AND login='local')) RETURNING project_id",
     )
     .bind(p.id)
     .bind(pin)
@@ -104,7 +103,7 @@ pub(super) async fn change(
     .ok_or_else(stale)?;
     tx.commit().await?;
     app.private_changed(LOCAL);
-    dashboard(&app).await
+    dashboard(&app, LOCAL).await
 }
 
 // A former owner or destination must never resume on a later re-pairing.
@@ -119,14 +118,14 @@ pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
     .await?;
     let Some(pin) = pin else { return Ok(()) };
     // Only bridge a crash between completion and claim, never replay a
-    // claimed attempt. The host admits at most three active assignments.
+    // claimed attempt.
     let runs = sqlx::query_scalar(
         "SELECT a.run_id FROM maintenance_attempts a JOIN runs r ON r.id=a.run_id
         JOIN maintenance_projects s ON s.project_id=a.project_id AND s.notify_revision=a.notify_revision
         WHERE s.notify_pin=$1 AND NOT r.interrupted AND r.status IN ('verified','failed','blocked')
         AND NOT EXISTS (
             SELECT FROM maintenance_notifications n WHERE n.event_id=a.run_id)
-        AND r.finished_at>now()-interval '90 seconds' ORDER BY r.finished_at DESC LIMIT 3",
+        AND r.finished_at>now()-interval '90 seconds' ORDER BY r.finished_at DESC",
     )
     .bind(pin).fetch_all(&app.db)
     .await?;

@@ -56,8 +56,6 @@ def plan(request, result):
     if "UNITS_TEN" in request:
         stages=[fix,{**check,"requires":[1]}]+[
             {"title":f"Extra check {n}","task":f"Add extra check {n} in test_extra_{n}.py.","requires":[1]} for n in range(3,11)]
-    if "UNITS_OVERSIZED" in request:
-        stages=[fix,{**check,"task":"X"*4097}]
     result["units"]=stages
 
 

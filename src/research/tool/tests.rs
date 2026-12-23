@@ -164,7 +164,7 @@ async fn limits_refusals_and_replays() {
         .call(
             START,
             "c",
-            json!({"question": "q", "context": "x".repeat(4097)}),
+            json!({"question": "q", "context": "x".repeat(super::super::MAX_TEXT + 1)}),
         )
         .await;
     assert_eq!(long.text, super::super::CONTEXT);

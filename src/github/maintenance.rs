@@ -3,7 +3,7 @@
 use super::{
     Pin, Settings, bot_pr::Source, broker::Repository, checks, invalidate, lookup, receipt, review,
 };
-use crate::{Api, App, auth::LOCAL, bad, runner::acceptance};
+use crate::{Api, App, bad, runner::acceptance};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use sqlx::PgConnection;
@@ -149,7 +149,13 @@ impl Observation {
     pub(crate) async fn publish(mut self, db: &mut PgConnection, run: Uuid) -> Result<()> {
         // The delivery transaction has locked the authorization and saved
         // the review fingerprint. Bind the observation to that same result.
-        let mut approved = review(db, run, LOCAL, true)
+        let login: String = sqlx::query_scalar(
+            "SELECT c.owner_login FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=$1",
+        )
+        .bind(run)
+        .fetch_one(&mut *db)
+        .await?;
+        let mut approved = review(db, run, &login, true)
             .await
             .map_err(|_| anyhow::anyhow!(CHANGED))?;
         ensure!(
@@ -159,7 +165,7 @@ impl Observation {
         if !acceptance::still_head(&approved.path, &approved.base).await {
             invalidate(&mut self.receipt);
         }
-        approved.save(db, run, LOCAL, self.receipt).await?;
+        approved.save(db, run, &login, self.receipt).await?;
         Ok(())
     }
 }

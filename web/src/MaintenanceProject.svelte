@@ -12,16 +12,16 @@
   import { modes as ciModes } from './github'
   import { workLabel } from './delivery'
 
-  let { project: p, disabled, busy, full, noPickup, show, sync, configure, lead }: {
-    project: Project; disabled: boolean; busy: boolean; full: boolean; noPickup: boolean; show: (edit: Edit) => void; sync: () => void
+  let { project: p, disabled, busy, owner, noPickup, show, sync, configure, lead }: {
+    project: Project; disabled: boolean; busy: boolean; owner: boolean; noPickup: boolean; show: (edit: Edit) => void; sync: () => void
     configure: (setting: AlertSetting | EventSetting) => void; lead: Lead | null
   } = $props()
   let open = $derived(p.items.filter(i => i.state !== 'closed'))
   let closed = $derived(p.items.filter(i => i.state === 'closed'))
   let needsSetup = $derived(!p.verify.trim() || (p.mode === 'drive' && !p.live_drive.trim()))
   let hold = $derived(p.paused ? 'Dev target paused.' : needsSetup ? 'Save the required dev checks.'
-    : open.some(active) ? 'One fix at a time per project.' : full ? 'Three fixes are active on this server.' : '')
-  let fixes = $derived(preparing(p.mode))
+    : open.some(active) ? 'One fix at a time per project.' : '')
+  let fixes = $derived(!p.run_by && preparing(p.mode))
   let overlap = $derived(hasPR(p))
   const alertKinds = { integration: 'Needs integration', blocked: 'Blocked', deployment: 'Needs my deployment' }
   const setup = {
@@ -116,7 +116,7 @@
         {/if}
       {/if}
       {#if alert && fixes && item.can_prepare}
-        <Button disabled={disabled || full} onclick={() => show({ kind: 'work', project: p, item })}>
+        <Button {disabled} onclick={() => show({ kind: 'work', project: p, item })}>
           {item.state === 'blocked' ? 'Retry fix' : 'Prepare fix'}
         </Button>
       {:else if !alert && fixes && p.pr_local && lead && item.can_verify}
@@ -145,7 +145,8 @@
         <Button onclick={() => settings('github')}>GitHub settings</Button>
       {/if}
     </div>
-    {#if p.mode !== 'off'}
+    {#if p.run_by}<p class="dim">Run by {p.run_by}. Choose a mode to take over.</p>
+    {:else if p.mode !== 'off'}
       <Button disabled={disabled} onclick={sync} title="Read alerts and PRs without starting a Build">
         <RefreshCw size={14} class={busy ? 'spin' : ''}/> Sync GitHub
       </Button>
@@ -155,13 +156,13 @@
       {/if}
     {/if}
   </header>
-  {#if p.events && (p.mode !== 'off' || p.events.action !== 'off')}
+  {#if owner && !p.run_by && p.events && (p.mode !== 'off' || p.events.action !== 'off')}
     <!-- A new authorization requires reviewing the setup and entering the ID again. -->
     {#key p.events.revision}
       <MaintenanceEvents project={p} events={p.events} {lead} {configure} {disabled}/>
     {/key}
   {/if}
-  {#if p.notify && (fixes || p.notify.enabled)}
+  {#if owner && p.notify && (fixes || p.notify.enabled)}
     {const alerts = $derived(p.notify)}
     {const ready = $derived(alerts.availability === 'ready' && fixes)}
     {const last = $derived(alerts.last)}

@@ -688,7 +688,7 @@ mod tests {
     #[test]
     fn a_shortened_text_keeps_its_ends() {
         let text = format!("start{}end", "語".repeat(10_000));
-        let short = ends(&text, Some("a.md"), 3000);
+        let short = ends(&text, Some(&path("a.md")), 3000);
         assert!(short.len() <= 3000 && short.starts_with("start") && short.ends_with("end"));
         assert!(short.contains(".subfloor-outputs/full/a.md"));
     }
