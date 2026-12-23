@@ -288,7 +288,7 @@ def exercise(h, project, fake, key):
     assert text == ("Not noted: it does not look like something lasting the person settled. "
                     "It is kept, so it counts if they say it again."), text
     assert last("outcome,decision_id") == "hint" and not row.get("records") and waiting() == []
-    fake.sure(lasting=.2, repeat="hint_1")
+    fake.sure(lasting=.15, repeat="hint_1")
     _, text = one("Again: no logo on pages.", "No logo on any page", "no logo on pages")
     assert text.startswith("Asked about"), text
     act(number(text), "accept")

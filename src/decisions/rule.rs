@@ -2,10 +2,11 @@
 //! a hint. Everything asks at first. The model's score only sorts; what this
 //! person did with earlier ones like it is what earns silence.
 
-/// Jev calls it likely from here up. Below, it always asks.
-const LIKELY: f64 = 0.7;
-/// Jev calls it unlikely below this.
-const UNLIKELY: f64 = 0.3;
+/// Jev calls it likely from here up. Below, it always asks. Set on 48 cards the
+/// owner marked: at 0.7 three of sixteen were one-off orders, from 0.85 none.
+const LIKELY: f64 = 0.85;
+/// Jev calls it unlikely below this. Between 0.2 and 0.3 some were wanted.
+const UNLIKELY: f64 = 0.2;
 /// Scores this close count as equally sure.
 const NEAR: f64 = 0.05;
 /// Accepted in a row before one is noted by itself.
@@ -111,6 +112,11 @@ mod tests {
         // Accepting sure ones says nothing about one Jev is less sure of.
         assert_eq!(add(0.8, &kept), Outcome::Ask);
         assert_eq!(add(0.1, &kept), Outcome::Ask);
+        assert_eq!(add(0.84, &vec![past(0.84, End::Kept); 30]), Outcome::Ask);
+        assert_eq!(
+            add(0.25, &vec![past(0.15, End::Unwanted); 30]),
+            Outcome::Ask
+        );
         // Not even a record of accepting unsure ones silences an unsure one.
         assert_eq!(add(0.6, &vec![past(0.6, End::Kept); 30]), Outcome::Ask);
     }
@@ -170,13 +176,13 @@ mod tests {
 
     #[test]
     fn unlikely_ones_go_quiet_only_after_being_turned_down() {
-        let down = vec![past(0.2, End::Unwanted); QUIET];
+        let down = vec![past(0.15, End::Unwanted); QUIET];
         assert_eq!(add(0.1, &down[1..]), Outcome::Ask);
         assert_eq!(add(0.1, &down), Outcome::Hint);
         // Turning down likely ones silences nothing.
         assert_eq!(add(0.1, &vec![past(0.9, End::Unwanted); 20]), Outcome::Ask);
         // One accepted after all opens the question again.
-        let mut mixed = vec![past(0.2, End::Kept)];
+        let mut mixed = vec![past(0.15, End::Kept)];
         mixed.extend(down);
         assert_eq!(add(0.1, &mixed), Outcome::Ask);
     }
