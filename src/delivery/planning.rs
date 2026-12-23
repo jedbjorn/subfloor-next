@@ -179,7 +179,11 @@ After planning: {work}
 While automatic repair is on, each REV request for changes repeats the round. There is no fixed number of rounds: a typical run takes about typical_review_rounds, so judge how many this scope needs. comparable_runs, if given, is the seconds earlier runs took from DEV through conclusion: private context for your own estimate.
 {units}Return one JSON object within 32 KiB. Copy the tree. Always fill reason; when feasible is false it gives the blocker and a useful next step. When you have the evidence, add estimate_minutes [low,high]: positive whole wall-clock MINUTES of AI agent execution after this plan, including plausible repair and conclusion, without queue waits, human schedules or manual deployment.
 {{"tree":"{tree}","feasible":true,"spec":"…","reason":"…"}}"#,
-            guidance = include_str!("planner.md"),
+            guidance = concat!(
+                include_str!("planner.md"),
+                "\n",
+                include_str!("../design.md")
+            ),
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(&job.provider),
             units = self.plan.planning_units(split),

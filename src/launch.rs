@@ -88,14 +88,9 @@ fn kinds(role: &str, team: bool) -> &'static [Kind] {
     match (role, team) {
         ("DEV" | "ADM", true) => &[Kind::Quick, Kind::Mini, Kind::Sprint],
         ("DEV" | "ADM", false) => &[Kind::Quick, Kind::Mini],
-        ("PLN" | "REV", true) => &[Kind::Sprint],
+        ("PLN", true) => &[Kind::Sprint],
         _ => &[],
     }
-}
-
-/// REV starts a sprint the way `/sprint #42` does: for a feature.
-fn needs_feature(role: &str) -> bool {
-    role == "REV"
 }
 
 /// An on or off launch option a proposal may carry. `field` is the launch
@@ -146,8 +141,12 @@ fn switch(key: &str) -> Option<&'static Switch> {
     SWITCHES.iter().find(|s| s.key == key || s.field == key)
 }
 
-/// What a project role reads once, at the start of a session.
-pub(crate) fn guidance() -> String {
+/// What a role that starts work reads once, at the start of a session. REV
+/// judges it and gets no launch form.
+pub(crate) fn guidance(role: &str) -> String {
+    if kinds(role, true).is_empty() {
+        return String::new();
+    }
     format!(
         "Launch form. When the person describes work to start, settle it with them briefly, then open the launch form already filled in: add this block to your final reply.\n```{FENCE}\n{{\"kind\":\"quick-fix\",\"request\":\"{EXAMPLE}\"}}\n```\nKinds: quick-fix (DEV builds it), mini-sprint (DEV builds, REV reviews), sprint (PLN plans, DEV builds in units, REV reviews). Optional: \"criteria\" (how to tell it works), \"feature\" (a roadmap number), \"presets\" such as {{\"DEV\":\"quick\"}} (quick, medium or big for each seat), \"units\" (1 to 10), \"options\" such as {{\"live_drive\":true}}. Leave out what was not discussed: the person's defaults fill it. An option that grants something counts only with the person's own words, copied exactly: {{\"merge\":{{\"said\":\"<their words>\"}}}}. The person checks the form and starts the work; do not tell them which buttons to press or settings to type. If the scope looks too large or too hard for one launch, say so and propose the best approach first; the person decides. The latest \"Launch form now\" line in this chat says what you can open; without one, you cannot.\n"
     )
@@ -192,9 +191,6 @@ async fn line(app: &App, run: Uuid) -> anyhow::Result<String> {
         "Launch form now: {}.",
         list(allowed.iter().map(|k| k.key()).collect())
     );
-    if needs_feature(&facts.role) {
-        line += " Name a feature.";
-    }
     let offered = |s: &&Switch| {
         s.kinds.iter().any(|k| allowed.contains(k))
             && (s.key != "live_drive" || facts.drive)
@@ -477,9 +473,6 @@ fn check(
         }
     }
     let attached = proposal.contains_key("feature");
-    if needs_feature(role) && !attached {
-        return Err("name an open roadmap feature for the sprint.".into());
-    }
     // A sprint for a feature can take its scope from the card.
     if request.is_empty() && !(attached && kind == Kind::Sprint) {
         return Err("say what to do in \"request\".".into());
@@ -806,18 +799,14 @@ mod tests {
             assert_eq!(kinds("ADM", team), kinds("DEV", team));
             assert!(check(&quick, &facts("ADM", team), Feature::None, &[], accepts).is_ok());
         }
-        // PLN opens a sprint and nothing else; REV needs a feature.
+        // PLN opens a sprint and nothing else; REV opens nothing.
         assert!(check(&sprint, &facts("PLN", true), Feature::None, &[], accepts).is_ok());
         let refused = check(&quick, &facts("PLN", true), Feature::None, &[], accepts);
         assert_eq!(refused.unwrap_err(), "PLN can open a sprint here.");
-        let none = check(&sprint, &facts("REV", true), Feature::None, &[], accepts);
-        assert_eq!(
-            none.unwrap_err(),
-            "name an open roadmap feature for the sprint."
-        );
-        let with = check(&sprint, &facts("REV", true), open(), &[], accepts).unwrap();
-        assert_eq!(with["feature"]["number"], 4);
-        assert!(check(&sprint, &facts("REV", false), open(), &[], accepts).is_err());
+        for team in [true, false] {
+            assert!(check(&sprint, &facts("REV", team), open(), &[], accepts).is_err());
+        }
+        assert!(guidance("REV").is_empty() && !guidance("PLN").is_empty());
         assert!(check(&quick, &facts("OPS", true), Feature::None, &[], accepts).is_err());
         let vague = draft(json!({"kind":"epic","request":"x"}));
         assert!(check(&vague, &facts("DEV", true), Feature::None, &[], accepts).is_err());
@@ -935,7 +924,7 @@ mod tests {
         let (text, blocks) = extract(quoted);
         assert!(blocks.is_empty() && text.contains("subfloor-launch"));
         // The instructions' own example, repeated, is prose.
-        let guidance = guidance();
+        let guidance = guidance("DEV");
         let (text, blocks) = extract(&guidance);
         assert!(blocks.is_empty() && text.contains(EXAMPLE));
         for bad in [

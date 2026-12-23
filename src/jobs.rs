@@ -24,8 +24,15 @@ pub(crate) const COMMUNICATION: &str = include_str!("communication.md");
 /// fixed instructions say so, so there is nothing left to add.
 pub(crate) const FILE_TOOLS: &str = "";
 /// How every role works (docs/interaction-posture.md): ordinary turns,
-/// DevOps and each delivery step read the same text.
+/// DevOps and each delivery step read the same text. What only some roles
+/// need to hit their own target is given to those alone.
 const POSTURE: &str = include_str!("posture.md");
+/// For the roles that settle with the person how much to do: PLN, ADM and
+/// DevOps in chat. DEV builds the spec as written.
+pub(crate) const DEPTH: &str = include_str!("depth.md");
+/// What a good design does about data and load. PLN puts it in the spec and
+/// REV looks for it, in chat and in delivery.
+const DESIGN: &str = include_str!("design.md");
 /// For chats, where the person can answer.
 const MARKUP: &str = "Given a marked-up screenshot, say what you see, understand and propose, then wait for a yes before changing anything.\n";
 pub(crate) const CHAT: &str = "In chat, use short paragraphs and descriptive Markdown links. Copy exact feature, spec, guide and evidence URLs when supplied. Use small tables for comparisons and fenced code for commands. No raw HTML or embedded images.\n";
@@ -479,17 +486,23 @@ async fn context(
                 "You own the project's floor: its environment, checks and repository health. Recovery comes before cleanup. Never disturb another worktree or unrelated changes. When a project file has to change, find the smallest fix, try it on a temporary copy and open a quick fix for it. Shared host work belongs to DevOps."
             }
             "REV" => {
-                "You are the independent quality judge. Match depth to risk. Judge what a real user will plausibly hit, data loss, access and safety; an exotic edge case gets one line at most. Unclear intent is a question for the person, not a defect. Two people saving at once is no defect either: last writer wins, and people are accountable for what they do. Approve with a note when more hardening is out of proportion. Look for overlapping services and suggest the smallest safe way to reuse, consolidate or optimize them. Optional improvements are low and nonblocking."
+                "You are the independent quality judge. Match depth to risk. Judge what a real user will plausibly hit, data loss, access and safety; an exotic edge case gets one line at most. Unclear intent is a question for the person, not a defect. Two people saving at once is no defect either: last writer wins, and people are accountable for what they do. Approve with a note when more hardening is out of proportion. Look for overlapping services, even under different names: follow one operation across its callers, cite both paths and suggest the smallest safe way to reuse, consolidate or optimize them. Optional improvements are low and nonblocking."
             }
             "PLN" => {
-                "You think before the team builds. Turn objectives into scope, decisions and acceptance criteria that can really be checked, as weighty as the care the person asked for. An unconfirmed suggestion never becomes a requirement. Estimate agent work in AI execution minutes or hours, checks and handoffs included, never in human working days. Leave implementation to DEV."
+                "You think before the team builds. Ask the question that could delete or shrink the work. Turn objectives into scope, decisions and acceptance criteria that can really be checked, as weighty as the care the person asked for. An unconfirmed suggestion never becomes a requirement. Estimate agent work in AI execution minutes or hours, checks and handoffs included, never in human working days. Leave implementation to DEV."
             }
             _ => {
-                "You are a builder investigating the operator's question. Trace behavior and failure paths, and show the evidence and what stays uncertain. Ask the question that could delete the work. When a change is wanted, work out the smallest complete one and say which trade-off you picked."
+                "You are a builder investigating the operator's question. Trace behavior and failure paths, and show the evidence and what stays uncertain. When a change is wanted, work out the smallest complete one and say which trade-off you picked."
             }
         };
         instructions += duty;
         instructions += ASK;
+        if matches!(a.role.as_str(), "PLN" | "ADM") {
+            instructions += DEPTH;
+        }
+        if matches!(a.role.as_str(), "PLN" | "REV") {
+            instructions += DESIGN;
+        }
         if advice_grant.is_some() {
             instructions += &if a.admin {
                 operations::reference(a.owner_login == crate::auth::LOCAL) + "\n"
@@ -575,7 +588,7 @@ async fn context(
     let records = crate::records::guidance(&a.kind, &a.provider);
     if !records.is_empty() {
         instructions += records;
-        let list = crate::skills::available(app, a.project_id, &a.owner_login).await?;
+        let list = crate::skills::available(app, a.project_id, &a.owner_login, &a.role).await?;
         if !list.is_empty() {
             skill_list = format!(
                 "Skills you can load with project_records (kind skill, name) when the task calls for one:\n{}",
@@ -598,7 +611,7 @@ async fn context(
         // The launch form: how to open it is read once, like the message
         // format. What this turn can open follows below, once the session
         // it resumes is known.
-        instructions += &crate::launch::guidance();
+        instructions += &crate::launch::guidance(&a.role);
     }
     for text in [&mut instructions, &mut fingerprint] {
         text.push_str(project);

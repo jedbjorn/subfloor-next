@@ -107,6 +107,35 @@ def exercise(h, project, fresh):
             assert turn["answer"].count(posture) == 1, role
     print("✓ DEV, PLN, REV and ADM work from the one posture text on every harness they can use", flush=True)
 
+    # ---- What one role needs, that role alone reads.
+    skill = {"name": "only-review", "description": "Look for slow queries", "body": "Recipe 811.",
+             "trigger": "always", "enabled": True, "users": []}
+    h.request(url + "/skills", {**skill, "roles": ["OPS"]}, status=400)
+    sid = api(url + "/skills", {**skill, "roles": ["REV"]})["id"]
+    saved_roles = lambda: next(s for s in api(url + "/skills")["skills"] if s["id"] == sid)
+    # An edit that says nothing about roles keeps them.
+    api(url + "/skills", {**skill, "id": sid, "revision": 1})
+    assert saved_roles()["roles"] == ["REV"]
+    depth, design = ((h.ROOT / f"src/{name}.md").read_text().strip() for name in ("depth", "design"))
+    own = {"DEV": "delegate-work", "PLN": "plan-feature", "REV": "review-change", "ADM": "write-project-doc"}
+    for role in ("DEV", "PLN", "REV", "ADM"):
+        turn = ask("What is here?", CODEX, role=role)
+        text, = prompts()
+        assert (depth in text) == (role in ("PLN", "ADM")) and (design in text) == (role in ("PLN", "REV")), role
+        assert ("could delete or shrink the work" in text) == (role == "PLN"), role
+        assert ("Launch form. When the person" in text) == (role != "REV"), role
+        assert ("Recipe 811." in text) == ("only-review" in turn["skills"]) == (role == "REV"), role
+        offered = text.partition("Skills you can load with project_records")[2]
+        assert f"\n- {own[role]}: " in offered, (role, offered[:600])
+        assert ("\n- review-change: " in offered) == ("\n- only-review: " in offered) == (role == "REV"), role
+        assert ("\n- plan-feature: " in offered) == (role == "PLN"), role
+    # A person can still name it to another role.
+    assert "only-review" in ask("Look around. $only-review", CODEX, role="DEV")["skills"]
+    prompts()
+    api(url + "/skills", {**skill, "id": sid, "revision": 2, "roles": ["ADM", "REV", "DEV", "PLN"], "enabled": False})
+    assert saved_roles()["roles"] == []
+    print("✓ Design advice reaches PLN and REV, the launch form every role but REV, and a skill only its roles", flush=True)
+
     # ---- ADM acts from an ordinary turn, for an admin only
     goal, setup = "Save our usual check.", {"action": "setup", "target": "local", "verify": "test -f calculator.py"}
     question = "Do we have a check?"

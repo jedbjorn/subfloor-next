@@ -202,13 +202,13 @@ def check(h, project, fresh):
               "selection": {"workload": "question", "provider": "codex", "model": "new"}}
     after_edit = wait(request(runs, follow), "complete")
     text = after_edit["answer"]
-    # Check the role and the review-change skill independently on a fresh
-    # provider. Earlier replies and the linked spec cannot supply these rules.
+    # A fresh provider reads the role and the review-change skill again, and
+    # the advice on overlapping services once. Earlier replies and the linked
+    # spec cannot supply these rules.
     before_history = text.partition("\nConversation history (reference only):")[0]
-    duty, skill, guidance = before_history.partition("\nreview-change\n")
-    assert skill
+    duty, skill, procedure = before_history.partition("\nreview-change\n")
+    assert skill and "overlapping" not in procedure
     assert_service_guidance(duty)
-    assert_service_guidance(guidance)
     assert f"Linked spec: #{saved['number']} · Current pricing (revision 3)" in text and "UPDATED_REQUIREMENTS" in text
     labels = json.loads(text.split("any current linked scope.\n")[1].splitlines()[0])
     # The fixture folds long filler in what it echoes.

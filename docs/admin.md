@@ -447,6 +447,6 @@ The server owner can do the same in a terminal on the server. The first command 
 
 ### Project skills
 
-The export includes the skills your team wrote for the project, not the ones v1 shipped. They arrive switched off. Read each one under **Settings → Skills** and choose **Enable** to use it. A name is respelled when Next needs it, so `test_bench` becomes `test-bench`. A skill longer than 8 KiB is shortened and keeps its full text in a linked doc. One that looks like it holds a secret is left out and named in the preview: fix it in v1 and export again.
+The export includes the skills your team wrote for the project, not the ones v1 shipped. They arrive switched off. Read each one under **Settings → Skills**, choose with **Edit** which roles it is for, and **Enable** it. A name is respelled when Next needs it, so `test_bench` becomes `test-bench`. A skill longer than 8 KiB is shortened and keeps its full text in a linked doc. One that looks like it holds a secret is left out and named in the preview: fix it in v1 and export again.
 
 Conversations, sessions, old shell identities, jobs, wakes, operational settings, logins and credentials stay in the legacy archive. No legacy work is launched by the import. The [v1 transfer notes](research/v1-transfer.md) describe field mapping, supported backup shapes, validation limits and test evidence.

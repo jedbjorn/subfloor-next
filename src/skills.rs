@@ -33,6 +33,24 @@ const BUILTINS: &[&str] = &[
     include_str!("../skills/make-video/SKILL.md"),
 ];
 
+/// The project roles, in the order they are shown.
+const ROLES: [&str; 4] = ["PLN", "DEV", "REV", "ADM"];
+
+/// Who a built-in is for. Another role is not offered it, so each reads only
+/// what its own work needs. A person can still name any of them in a request.
+fn roles(name: &str) -> &'static [&'static str] {
+    match name {
+        "plan-feature" => &["PLN"],
+        "deliver-sprint" | "delegate-work" | "make-presentation" | "make-video" => &["DEV"],
+        "review-change" => &["REV"],
+        "configure-dev" => &["ADM"],
+        "write-project-doc" => &["PLN", "ADM"],
+        "inspect-candidate" => &["REV", "ADM"],
+        "triage-issue" => &["DEV", "REV", "ADM"],
+        _ => &ROLES,
+    }
+}
+
 fn builtin(source: &str) -> (&str, &str, &str) {
     let (meta, body) = source
         .trim_start_matches("---\n")
@@ -106,7 +124,7 @@ async fn list(
         skills.push(
             json!({"id":name,"name":name,"description":description,"body":body,
             "builtin":true,"everyone":true,"enabled":true,"revision":2,"users":[],
-            "trigger":if name=="deliver-sprint"{"sprint"}else{"manual"}}),
+            "roles":roles(name),"trigger":if name=="deliver-sprint"{"sprint"}else{"manual"}}),
         );
     }
     // What the New chat cards give a role (src/starters.rs), for reading.
@@ -132,6 +150,8 @@ struct Skill {
     enabled: bool,
     users: Vec<String>,
     everyone: Option<bool>,
+    /// Empty is every role. Left out, an edit keeps what is saved.
+    roles: Option<Vec<String>>,
 }
 
 async fn save(
@@ -163,6 +183,22 @@ async fn save(
     ) {
         return Err(bad("Unknown skill trigger."));
     }
+    // One order, no repeats; naming all of them is the same as naming none.
+    let mut only = None;
+    if let Some(chosen) = &s.roles {
+        if chosen.iter().any(|r| !ROLES.contains(&r.as_str())) {
+            return Err(bad("Choose from PLN, DEV, REV and ADM."));
+        }
+        let picked: Vec<_> = ROLES
+            .into_iter()
+            .filter(|r| chosen.iter().any(|c| c == r))
+            .collect();
+        only = Some(if picked.len() == ROLES.len() {
+            vec![]
+        } else {
+            picked
+        });
+    }
     let mut tx = app.db.begin().await?;
     sqlx::query(
         "SELECT login FROM members WHERE project_id=$1 AND login=$2 AND role='admin' FOR SHARE",
@@ -172,13 +208,13 @@ async fn save(
     .fetch_one(&mut *tx)
     .await?;
     let id=sqlx::query_scalar::<_,Uuid>(if s.id.is_some(){
-        "UPDATE project_skills SET name=$1,description=$2,body=$3,trigger=$4,enabled=$5,everyone=$6,revision=revision+1
+        "UPDATE project_skills SET name=$1,description=$2,body=$3,trigger=$4,enabled=$5,everyone=$6,roles=coalesce($10,roles),revision=revision+1
          WHERE project_id=$7 AND id=$8 AND revision=$9 RETURNING id"
     }else{
-        "INSERT INTO project_skills(name,description,body,trigger,enabled,everyone,project_id)
-         SELECT $1,$2,$3,$4,$5,$6,$7 WHERE $8::uuid IS NULL AND $9::int IS NULL RETURNING id"
+        "INSERT INTO project_skills(name,description,body,trigger,enabled,everyone,project_id,roles)
+         SELECT $1,$2,$3,$4,$5,$6,$7,coalesce($10::text[],'{}') WHERE $8::uuid IS NULL AND $9::int IS NULL RETURNING id"
     }).bind(name).bind(text(&s.description,240)?).bind(text(&s.body,8192)?)
-        .bind(s.trigger).bind(s.enabled).bind(s.users.is_empty() && s.everyone.unwrap_or(true)).bind(pid).bind(s.id).bind(s.revision)
+        .bind(s.trigger).bind(s.enabled).bind(s.users.is_empty() && s.everyone.unwrap_or(true)).bind(pid).bind(s.id).bind(s.revision).bind(only)
         .fetch_optional(&mut *tx).await?.ok_or_else(||conflict("This skill changed. Refresh before editing."))?;
     sqlx::query("DELETE FROM skill_assignments WHERE skill_id=$1")
         .bind(id)
@@ -251,7 +287,7 @@ pub async fn context(
     let local = sqlx::query_as::<_, (String, String)>(
         "SELECT name,body FROM project_skills s WHERE project_id=$1 AND enabled AND name<>'subfloor-docs'
         AND (everyone OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2))
-        AND (trigger IN ('always',$3) OR name=ANY($4)) ORDER BY name",
+        AND (name=ANY($4) OR (trigger IN ('always',$3) AND (roles='{}' OR $5=ANY(roles)))) ORDER BY name",
     )
     .bind(pid)
     .bind(login)
@@ -266,6 +302,7 @@ pub async fn context(
             })
             .collect::<Vec<_>>(),
     )
+    .bind(role)
     .fetch_all(&app.db)
     .await?;
     for (name, instructions) in local {
@@ -294,25 +331,29 @@ fn loadable(name: &str) -> bool {
     !matches!(name, "subfloor-docs" | "configure-dev")
 }
 
-/// The skills a chat of `login` may load, built-in first: name, one line.
+/// The skills a chat of `login` with this role may load, built-in first:
+/// name, one line.
 pub(crate) async fn available(
     app: &App,
     pid: Uuid,
     login: &str,
+    role: &str,
 ) -> anyhow::Result<Vec<(String, String)>> {
     let mut list: Vec<(String, String)> = BUILTINS
         .iter()
         .map(|src| builtin(src))
-        .filter(|(name, ..)| loadable(name))
+        .filter(|(name, ..)| loadable(name) && roles(name).contains(&role))
         .map(|(name, description, _)| (name.to_owned(), description.to_owned()))
         .collect();
     list.extend(
         sqlx::query_as::<_, (String, String)>(
             "SELECT name,description FROM project_skills s WHERE project_id=$1 AND enabled AND name<>'subfloor-docs'
-             AND (everyone OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2)) ORDER BY name",
+             AND (everyone OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2))
+             AND (roles='{}' OR $3=ANY(roles)) ORDER BY name",
         )
         .bind(pid)
         .bind(login)
+        .bind(role)
         .fetch_all(&app.db)
         .await?,
     );
@@ -347,22 +388,25 @@ pub(crate) async fn load(
     app: &App,
     pid: Uuid,
     login: &str,
+    role: &str,
     name: &str,
 ) -> anyhow::Result<Option<String>> {
     if let Some((_, _, body)) = BUILTINS
         .iter()
         .map(|src| builtin(src))
-        .find(|(n, ..)| *n == name && loadable(n))
+        .find(|(n, ..)| *n == name && loadable(n) && roles(n).contains(&role))
     {
         return Ok(Some(body.to_owned()));
     }
     Ok(sqlx::query_scalar(
         "SELECT body FROM project_skills s WHERE project_id=$1 AND enabled AND name=$3 AND name<>'subfloor-docs'
-         AND (everyone OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2))",
+         AND (everyone OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2))
+         AND (roles='{}' OR $4=ANY(roles))",
     )
     .bind(pid)
     .bind(login)
     .bind(name)
+    .bind(role)
     .fetch_optional(&app.db)
     .await?)
 }

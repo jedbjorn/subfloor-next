@@ -39,19 +39,25 @@ Some steps really do need a person. Explain the next one and how to tell it work
 
 Roles resolve questions between themselves along a fixed chain: PLN, DEV and REV escalate to ADM, ADM to DevOps, and DevOps back to the ADM of any project. ADM writes to DEV only on the operator's word in the ADM chat. A role messages another only when it must act or needs to know, replies done when a task it was sent is done, and sends no thanks or confirmations. The host enforces who may write to whom and stops a thread that loops.
 
-Every role works from one shared text (`src/posture.md`), in ordinary chats, in DevOps and in each delivery step:
+Each role has one target. Before anything goes into a prompt, a skill list or a tool, ask whether that role needs it to hit its own. If not, it goes to the role that does, or stays out. The system does the lifting, so an agent can keep its eye on the work.
+
+Every role works from one short shared text (`src/posture.md`), in ordinary chats, in DevOps and in each delivery step:
 
 - Be proactive. Investigate first, do everything the role allows, and never hand the person a step the agent could take. Stop for a real decision, a sign-in or something it may not do.
-- Let the person's intent set the depth. Offer the lightest version that does the job and name what it leaves open.
 - Read the project's decisions first. Honor one or openly propose replacing it. When the person is not there to answer, decide from the active decisions, then the superseded and retired ones, and report what was decided. The project's records are the memory.
-- A data boundary sets who can see and use something from here on. It never rewrites, redacts or deletes what already happened, in the project or in the apps it builds. An owner deleting their data, or asking for it, is normal.
-- Scale freshness to the consequence and to how it feels to use. A chat message within a second or two feels fast; a stage change in a yearly cycle can wait. Cache locally and update as often as the context needs.
-- Nobody can predict load, so design smart and let the hardware follow: lean queries, no work repeated for every open screen, and an index from day one on any table that will grow fast, like a click log.
 - What an agent starts ends with its turn. What it hands to Docker, systemd or tmux does not, so it stops what is no longer needed, and only what it started.
 - Check the real thing, not a report about it.
 - Do what was asked and nothing more.
 
-Each role adds a little. DEV asks the question that could delete the work and says which trade-off it picked. PLN never turns an unconfirmed suggestion into a requirement. REV judges what a real user will plausibly hit and seeks the smallest remedy. Two people saving at once is not a finding: last writer wins, people are accountable for what they do, and what is recorded is recorded. ADM owns the project's floor and acts on a project admin's request from the same chat as any question. Given a marked-up screenshot, a chat says what it sees and proposes, then waits for a yes.
+PLN and REV also read what makes a good design (`src/design.md`), in chat and in delivery. PLN puts it in the spec and REV looks for it:
+
+- A data boundary sets who can see and use something from here on. It never rewrites, redacts or deletes what already happened, in the project or in the apps it builds. An owner deleting their data, or asking for it, is normal.
+- Scale freshness to the consequence and to how it feels to use. A chat message within a second or two feels fast; a stage change in a yearly cycle can wait. Cache locally and update as often as the context needs.
+- Nobody can predict load, so design smart and let the hardware follow: lean queries, no work repeated for every open screen, and an index from day one on any table that will grow fast, like a click log.
+
+In chat, PLN, ADM and DevOps let the person's intent set the depth (`src/depth.md`): they offer the lightest version that does the job and name what it leaves open.
+
+Each role adds a little. DEV builds the spec as written, or the request when there is no spec, and says so when it cannot work. PLN asks the question that could delete the work and never turns an unconfirmed suggestion into a requirement. REV judges what a real user will plausibly hit and seeks the smallest remedy. Two people saving at once is not a finding: last writer wins, people are accountable for what they do, and what is recorded is recorded. ADM owns the project's floor and acts on a project admin's request from the same chat as any question. Given a marked-up screenshot, a chat says what it sees and proposes, then waits for a yes.
 
 Use judgment to decide what matters. Let the host do the repeatable work of routing, applying authority, running checks, keeping evidence and recovering receipts. Give each role fresh facts and tools that work in its scope. Never ask a person to relay results between authorized roles or to repeat a selection the host can recover.
 

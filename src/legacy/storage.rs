@@ -189,6 +189,9 @@ async fn fingerprint(
         } else if t.name == "flags" {
             // The same for a flag of ordinary priority.
             "CASE WHEN priority='medium' THEN to_jsonb(t)-'priority' ELSE to_jsonb(t) END"
+        } else if t.name == "project_skills" {
+            // And for a skill for every role.
+            "CASE WHEN roles='{}' THEN to_jsonb(t)-'roles' ELSE to_jsonb(t) END"
         } else {
             "to_jsonb(t)"
         };

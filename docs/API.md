@@ -328,7 +328,7 @@ A Team member can start a fresh read-only consultation with `POST /runs` under t
 | POST `/decisions` | `{body,supersedes?}`. Admin publishes, user proposes. `POST /api/decisions/{id}/accept {}` accepts a proposal as admin. |
 | GET `/decisions/record` | For the current login: `{noted,submitted,undone,by_hand,undone_decisions:[{id,number,title,body,undone_at}]}`. |
 | POST `/decisions/accept` | `{ids}` accepts 1 to 500 proposals as admin, each by the single action's rules and in its own savepoint. Returns `{ok,accepted:[id],skipped:[{id,error}]}`. A proposal that is no longer pending or is not in this project is skipped, the rest land. Non-admins get 404. State decisions carry `author` (null for a project's sole member), `accepted_by` when that was someone else, `stream_id`, `submission` when an agent submitted them, and `imported` for v1 imports, and plan docs `task_list` for checklists made from v1 tasks. |
-| GET or POST `/skills` | Read catalog or save an admin-authored skill with trigger and audience. Built-ins are read-only. |
+| GET or POST `/skills` | Read catalog or save an admin-authored skill with trigger, audience and `roles` (PLN, DEV, REV, ADM; empty is every role; left out, an edit keeps them). Built-ins are read-only. |
 | GET `/admin/overview` | Admin-only [local inventory](admin.md). |
 | GET `/environments` | Attached environments with revision, availability observation, verify, named_checks, live_drive, active, packs, pack_versions, revit_year, readiness, paused, pause_note and catalog. |
 | POST `/environments` | Register/attach (server owner), configure/detach (project admin). See actions below. |

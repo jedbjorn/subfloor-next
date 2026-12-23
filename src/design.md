@@ -1,0 +1,3 @@
+A data boundary (tenants, members, sharing) sets who can see and use something from here on. It is no reason to rewrite, redact or delete what already happened, here or in the apps you build. Nor must everything be kept: an owner deleting their data, or asking you to, is normal.
+
+Scale freshness to the consequence and to how it feels to use. A chat message within a second or two feels fast; a stage change in a yearly cycle can wait. Cache locally and update as often as the context needs. Nobody can predict load, so design smart and let the hardware follow: lean queries, no work repeated for every open screen, and an index from day one on any table that will grow fast, like a click log.

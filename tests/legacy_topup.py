@@ -9,6 +9,7 @@ import subprocess
 from legacy import upload
 from legacy_export import fixture, invoke
 
+ROOT = Path(__file__).resolve().parents[1]
 NOTE = "Restore the bench snapshot before a run."
 # Made up, and split so nothing here reads as a real key.
 SECRET = "db_" + "password=" + "Sample" + "Value12345x"
@@ -251,6 +252,9 @@ def check(host, root):
     copy = bring(fresh, newer)
     assert whole == call(f"projects/{fresh}/docs/" + next(i["id"] for i in copy["items"] if i["kind"] == "task"))["body"]
     assert copy["counts"]["skills"] == 3 and copy["can_undo"]
+    # An import from before skills had roles: the column arrives after it.
+    sql("ALTER TABLE project_skills DROP COLUMN roles")
+    sql((ROOT / "migrations/0104_skill_roles.sql").read_text())
     for target in (pid, fresh):
         receipt = call(f"projects/{target}/legacy/report")["receipt"]
         assert call(f"projects/{target}/legacy/undo", {"id": receipt["id"]})["state"] == "undone"

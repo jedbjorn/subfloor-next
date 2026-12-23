@@ -65,8 +65,12 @@ def lead(session, turn, request, prompt):
         assert re.match(r"Proposed Decision #\d+ · Member records rule\.", text) and "not a project rule" in text
         return " Member records done."
     assert "RECORDS_LEAD" in request
-    text = lookup(kind="skill", name="triage-issue")
+    text = lookup(kind="skill", name="plan-feature")
     assert "update_project_record" in text, text
+    # This chat is PLN's: another role's skill is neither listed nor loaded.
+    assert "\n- review-change: " not in prompt
+    refused = call("project_records", {"kind": "skill", "name": "review-change"})
+    assert "No skill named review-change is available to this chat." in refused[1], refused
     text = change(action="open_flag", title="Records flag", body="Blocks sign in")
     flag = re.match(r"Opened Flag #(\d+) · Records flag\.", text)
     assert flag, text

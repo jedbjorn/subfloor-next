@@ -572,7 +572,9 @@ async fn bounded_and_paged(c: Case) {
     let r = read(&g, json!({"kind": "flag", "status": "frozen"})).await;
     assert!(!r.ok, "{r:?}");
     let r = read(&g, json!({"kind": "skill"})).await;
-    assert!(r.ok && r.text.contains("- plan-feature: ") && !r.text.contains("configure-dev"));
+    assert!(r.ok && r.text.contains("- review-change: ") && !r.text.contains("configure-dev"));
+    // This is a REV chat: planning is another role's.
+    assert!(!r.text.contains("- plan-feature: "), "{r:?}");
     let r = read(&g, json!({"kind": "skill", "name": "triage-issue"})).await;
     assert!(r.ok && r.text.contains("update_project_record"), "{r:?}");
     let r = read(&g, json!({"kind": "skill", "name": "configure-dev"})).await;

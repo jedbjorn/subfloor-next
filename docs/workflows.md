@@ -272,7 +272,7 @@ Checks W25 W24 W17
 3. Check it and press **Enter**, or choose the Start button. Nothing runs before that. **Merge approved units** and **YOLO** are on only if you asked for them in your own message; the form quotes your words.
 4. **Escape** keeps the proposal on the reply as a card with **Open**. A later proposal replaces it. A form does not open over a message you are typing; use **Open** on the card.
 
-DEV and ADM open any of the three in a Team project and the first two in Solo. PLN opens a sprint. REV opens a sprint for a Roadmap feature.
+DEV and ADM open any of the three in a Team project and the first two in Solo. PLN opens a sprint. REV opens nothing.
 
 Checks W24 W05 W17 Q05
 
@@ -700,7 +700,7 @@ Checks U14 P05 P06 P08 V11 W21
 1. Use **Docs → New document** to write a project note or spec. In **Frozen docs and specs**, open a finished sprint’s immutable spec and choose **New draft** for future edits. Working drafts survive closeout.
 2. On **Roadmap**, select a stream and use **Split stream** to distribute cards while preserving links. Choose **Raise flag** on a feature to track an issue. Open **Flags** to resolve or reopen it. High priority comes first.
 3. Under **Decisions**, choose **Propose decision** or, as admin, **New decision → Publish decision**. An accepted decision informs future work. Use **Supersede** to replace it explicitly.
-4. For repeatable instructions, admins can use **Settings → Skills → New skill**. Set a trigger and audience, then **Create skill**. Members can invoke an assigned skill by its dollar-prefixed name.
+4. For repeatable instructions, admins can use **Settings → Skills → New skill**. Set a trigger, the audience and the roles it is for, then **Create skill**. Members can invoke an assigned skill by its dollar-prefixed name.
 
 Checks P01 P02 P06 P07 P08 M17 M18
 

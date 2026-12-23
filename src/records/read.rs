@@ -760,7 +760,7 @@ async fn flag(g: &Grant, n: i32, page: usize) -> Found {
 /// The skills this chat may load, or one skill's procedure.
 async fn skill(g: &Grant, name: Option<&str>, page: usize) -> Result<String, String> {
     let lookup = match name.map(str::trim).filter(|n| !n.is_empty()) {
-        Some(name) => crate::skills::load(&g.app, g.project, &g.login, name)
+        Some(name) => crate::skills::load(&g.app, g.project, &g.login, &g.role, name)
             .await
             .map(|body| {
                 body.map(|body| {
@@ -768,7 +768,7 @@ async fn skill(g: &Grant, name: Option<&str>, page: usize) -> Result<String, Str
                 })
                 .ok_or_else(|| format!("No skill named {name} is available to this chat."))
             }),
-        None => crate::skills::available(&g.app, g.project, &g.login)
+        None => crate::skills::available(&g.app, g.project, &g.login, &g.role)
             .await
             .map(|list| Ok(crate::skills::catalogue(&list, usize::MAX))),
     };

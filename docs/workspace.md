@@ -150,9 +150,9 @@ From the Linux installation directory you can read the manual without signing in
 
 ## Skills
 
-Agents see which skills are available to them and load one when the task calls for it. Type `$skill-name` in a request to apply an available procedure yourself. For example, include `$make-presentation` in a Build and describe the audience and result. Open **Settings → Skills** to read the instructions. The completed turn lists which skills were included.
+Agents see the skills for their own role and load one when the task calls for it. Type `$skill-name` in a request to apply an available procedure yourself. For example, include `$make-presentation` in a Build and describe the audience and result. Open **Settings → Skills** to read the instructions. The completed turn lists which skills were included.
 
-Project admins can create a skill for everyone or selected members. Choose **Manual** to invoke it by name, or choose **Ask**, **Build**, **Sprint** or **Every prompt** for an automatic trigger. Reserve automatic use for short instructions that matter on every matching turn. The combined instructions have a 32 KiB limit.
+Project admins can create a skill for everyone or selected members, and choose which roles it is for. Other roles are not offered it; naming it with `$` still works. Choose **Manual** to invoke it by name, or choose **Ask**, **Build**, **Sprint** or **Every prompt** for an automatic trigger. Reserve automatic use for short instructions that matter on every matching turn. The combined instructions have a 32 KiB limit.
 
 Built-in skills are read-only. Add a project procedure under its own name to cover local practice. Disable it when it stops being useful. A skill supplies instructions. The role and current permissions still determine what the host can do.
 

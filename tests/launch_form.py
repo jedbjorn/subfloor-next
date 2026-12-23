@@ -168,11 +168,12 @@ def exercise(h, project, fresh):
     refused = turn("PLN", "LAUNCH_FORM say Fix it now.\n" + opening({"kind": "quick-fix", "request": "Fix it."}))
     assert refused["answer"] == "Fix it now.\n\nLaunch form not opened: PLN can open a sprint here.", refused["answer"]
     assert "launch" not in refused
-    rev = turn("REV", opening(sprint))
-    assert rev["answer"] == "Launch form not opened: name an open roadmap feature for the sprint."
-    assert NOW + "sprint. Name a feature." in prompts()[-1]["prompt"]
-    rev = turn("REV", opening({"kind": "sprint", "feature": 1}))
-    assert rev["launch"]["feature"] == {"id": totals, "number": 1, "title": "Line totals"} and rev["launch"]["request"] == ""
+    # REV judges work: it is told nothing about the form and opens none.
+    rev = turn("REV", unseen({"kind": "sprint", "feature": 1}))
+    assert "launch" not in rev and rev["answer"].endswith("REV starts no work in this project."), rev["answer"]
+    assert GUIDE not in prompts()[-1]["prompt"] and NOW not in prompts()[-1]["prompt"]
+    pln = turn("PLN", opening({"kind": "sprint", "feature": 1}))
+    assert pln["launch"]["feature"] == {"id": totals, "number": 1, "title": "Line totals"} and pln["launch"]["request"] == ""
     adm = turn("ADM", opening({"kind": "quick-fix", "request": "Repair the check."}))
     assert adm["launch"]["kind"] == "quick-fix" and "feature" not in adm["launch"], adm
     # A Solo project has no sprint.
@@ -183,7 +184,7 @@ def exercise(h, project, fresh):
     alone = turn("ADM", opening({"kind": "quick-fix", "request": "Repair the check."}), project_id=solo)
     assert alone["launch"]["kind"] == "quick-fix", alone
     assert NOW + "quick-fix, mini-sprint." in prompts()[-1]["prompt"]
-    print("✓ DEV and ADM open all three kinds, PLN a sprint, REV a sprint for a feature; Solo has no sprint", flush=True)
+    print("✓ DEV and ADM open all three kinds, PLN a sprint, REV nothing; Solo has no sprint", flush=True)
 
     # ---- Not a proposal: the format quoted back, a broken block, a question first.
     proposals = int(sql("SELECT count(*) FROM launch_proposals"))

@@ -16,6 +16,7 @@
   const triggers = {
     manual: 'Manual', ask: 'Ask', build: 'Build', sprint: 'Sprint', always: 'Every prompt',
   }
+  const ROLES = ['PLN', 'DEV', 'REV', 'ADM']
   interface Skill {
     id: string
     name: string
@@ -25,23 +26,26 @@
     builtin: boolean
     /** The role whose New chat card gives it. */
     role?: string
+    /** The roles it is for; empty is every role. */
+    roles?: string[]
     everyone: boolean
     users: string[]
     enabled: boolean
     revision: number
   }
   interface Catalog { members: string[]; skills: Skill[] }
-  type Draft = Omit<Skill, 'id' | 'revision'> & { id?: string; revision?: number }
+  type Draft = Omit<Skill, 'id' | 'revision' | 'roles'> & { id?: string; revision?: number; roles: string[] }
 
   const bytes = (value: string) => new TextEncoder().encode(value).length
   const person = (login: string) => login === 'local' ? 'Host operator' : login
   function triggerLabel(skill: Skill) {
     if (skill.role) return skill.role + ' card'
-    if (skill.builtin && skill.name === 'plan-feature') return 'PLN'
-    if (skill.builtin && skill.name === 'review-change') return 'REV'
     if (skill.builtin && skill.name === 'configure-dev') return 'ADM setup'
     if (skill.builtin && skill.name === 'manage-fleet') return 'DevOps'
-    return skill.trigger === 'starter' ? 'Card' : triggers[skill.trigger]
+    if (skill.trigger === 'starter') return 'Card'
+    const roles = skill.roles ?? []
+    const only = roles.length < ROLES.length ? roles.join(', ') : ''
+    return only && skill.trigger === 'manual' ? only : [only, triggers[skill.trigger]].filter(Boolean).join(' · ')
   }
   let endpoint = $derived('/projects/' + ws.project!.id + '/skills')
   let admin = $derived(ws.project!.role === 'admin')
@@ -59,7 +63,7 @@
     (scope === 'all' || (scope === 'builtin') === s.builtin) &&
     ('$' + s.name + ' ' + s.description).toLowerCase().includes(query.trim().toLowerCase())))
   let invalid = $derived(!draft || !draft.name.trim() || !draft.description.trim() || !draft.body.trim() ||
-    bytes(draft.body) > 8192 || bytes(draft.description) > 240 || (selected && !draft.users.length))
+    bytes(draft.body) > 8192 || bytes(draft.description) > 240 || (selected && !draft.users.length) || !draft.roles.length)
 
   async function load() {
     const request = ++version
@@ -82,8 +86,8 @@
   function edit(skill?: Skill) {
     if (!admin || skill?.builtin) return
     selected = !!skill && !skill.everyone
-    draft = skill ? { ...skill, users: [...skill.users] } : {
-      name: '', description: '', body: '', users: [], everyone: true,
+    draft = skill ? { ...skill, users: [...skill.users], roles: skill.roles?.length ? [...skill.roles] : [...ROLES] } : {
+      name: '', description: '', body: '', users: [], everyone: true, roles: [...ROLES],
       trigger: 'manual', builtin: false, enabled: true,
     }
     editError = ''
@@ -226,6 +230,15 @@
           {#if !draft.users.length}<small>Select at least one member.</small>{/if}
         {/if}
       </div>
+      <div class="field" role="group" aria-label="Roles">
+        <h3>Roles</h3>
+        <div class="row wrap roles">
+          {#each ROLES as role}
+            <Checkbox bind:group={draft.roles} value={role}>{role}</Checkbox>
+          {/each}
+        </div>
+        {#if !draft.roles.length}<small>Select at least one role.</small>{/if}
+      </div>
       {#if editError}<p class="alert" role="alert">{editError}</p>{/if}
       <div class="actions">
         <Button type="button" onclick={() => draft = undefined}>Cancel</Button>
@@ -252,6 +265,7 @@
   .fields :global(.enabled) { margin: 26px 0 0 12px }
   .members { max-height: 150px; overflow: auto; padding: 6px 12px; background: var(--bg); border-radius: 7px }
   .members :global(.checkbox) { padding: 5px 0; font-weight: 400; overflow-wrap: anywhere }
+  .roles { gap: 6px 18px }
   @media (max-width: 650px) {
     article { flex-direction: column; gap: 3px }
     details { width: 100% }

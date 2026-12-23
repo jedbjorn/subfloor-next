@@ -456,8 +456,9 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             )
         };
         let prompt = format!(
-            "Subfloor. Role OPS. You are the server owner's DevOps agent. The host carries out the operations you choose.\n\nmanage-fleet\n{fleet}\n{guide}{advice}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{note}{label}\n{request}",
+            "Subfloor. Role OPS. You are the server owner's DevOps agent. The host carries out the operations you choose.\n\nmanage-fleet\n{fleet}\n{depth}{guide}{advice}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{note}{label}\n{request}",
             fleet = skills::body(include_str!("../skills/manage-fleet/SKILL.md")),
+            depth = jobs::DEPTH,
             guide = jobs::communication(),
             advice = jobs::SETUP_ADVICE,
             research = research::tool::guidance("OPS", "ops", &a.lead.provider),

@@ -278,7 +278,11 @@ Host dev evidence: {evidence}
             } else {
                 ""
             },
-            guidance = include_str!("reviewer.md"),
+            guidance = concat!(
+                include_str!("reviewer.md"),
+                "\n",
+                include_str!("../design.md")
+            ),
             yolo = if self.plan.yolo {
                 super::yolo::REVIEW
             } else {
