@@ -15,7 +15,7 @@ const MOST_ASKED: usize = 1000;
 pub(super) struct Approvals<'a> {
     waiting: Option<Waiting<'a>>,
     asked: usize,
-    /// What the person refused: the next prompt tells OpenCode.
+    /// What was refused: the next prompt tells OpenCode.
     pub refused: Option<String>,
 }
 
@@ -129,11 +129,17 @@ impl<'a> Approvals<'a> {
         Ok(())
     }
 
-    /// The next prompt after a refusal ended the last one.
-    pub fn follow_up(&mut self) -> Option<String> {
+    /// The next prompt after a refusal ended the last one. A review never
+    /// asks the person, so nobody is said to have refused.
+    pub fn follow_up(&mut self, job: &Job) -> Option<String> {
         self.refused.take().map(|what| {
+            let who = if approval::offered(job) {
+                "The person did not allow this in Check in"
+            } else {
+                "This is not allowed here"
+            };
             format!(
-                "The person did not allow this in Check in: {what}\nDo not run it or work around it. Finish what you can without it and say what is left."
+                "{who}: {what}\nDo not run it or work around it. Finish what you can without it and say what is left."
             )
         })
     }
@@ -148,4 +154,17 @@ fn a_shell_call_shows_its_command_and_others_their_title() {
     let params = json!({"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]});
     assert_eq!(option(&params, "reject_once").as_deref(), Some("no"));
     assert!(option(&json!({"options":[]}), "allow_once").is_none());
+}
+
+#[test]
+fn a_review_is_not_told_that_a_person_refused() {
+    let mut review = crate::runner::test_job("review", "opencode", false);
+    review.commands = crate::commands::Mode::Approve;
+    let mut approvals = Approvals {
+        refused: Some("external_directory /etc".into()),
+        ..Default::default()
+    };
+    let text = approvals.follow_up(&review).unwrap();
+    assert!(text.starts_with("This is not allowed here: external_directory /etc\n"));
+    assert!(approvals.follow_up(&review).is_none());
 }

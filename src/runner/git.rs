@@ -209,7 +209,9 @@ async fn files(repo: &Path, tree: &str, dir: &Path) -> Result<()> {
         .env("GIT_INDEX_FILE", index)
         .args(["checkout-index", "--all"])
         .arg(format!("--prefix={}/", dir.display()));
-    process::output(&mut checkout, 16384).await?;
+    process::output(&mut checkout, 16384)
+        .await
+        .context("Cannot write a copy of the code. Check the server's free disk space")?;
     Ok(())
 }
 

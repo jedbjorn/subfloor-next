@@ -134,8 +134,37 @@ def exercise(h, project, leads):
         body = {"kind": "build", "selection": claude, "reviewer": lead, "repairs": 0}
         prompt = "Fix addition REV_LARGE_READ REV_BY_SHELL "
         wait(api(url + "/runs", {**body, "prompt": prompt + "read"}), "verified", pid, timeout=120)
-        blind = wait(api(url + "/runs", {**body, "prompt": prompt + "count"}), "blocked", pid, timeout=120)
-        assert "no successful patch read" in blind["delivery"]["rounds"][0]["gaps"], blind["delivery"]
-    netrc.unlink()
+        for other in ("count", "list"):
+            blind = wait(api(url + "/runs", {**body, "prompt": prompt + other}), "blocked", pid, timeout=120)
+            assert "no successful patch read" in blind["delivery"]["rounds"][0]["gaps"], blind["delivery"]
+    print("✓ A long change read through the shell counts on every harness, and one only counted or listed does not", flush=True)
+
+    # The server dies in the middle of a step: its processes go at once and
+    # its folders, whatever is in them, when the server starts again.
     done.set()
-    print("✓ A long change read through the shell counts on every harness, and one only counted does not", flush=True)
+    scratch = Path(h.state) / "runner-scratch"
+    for lead in leads:
+        name = lead["provider"]
+        row = api(url + "/runs", {"kind": "sprint", "prompt": f"Correct addition. {marker}", "selection": lead,
+                                  "reviewer": lead, "planner": lead, "max_units": 4})
+        until = time.monotonic() + 90
+        while not running(f"left-over-{name}-planning"):
+            assert time.monotonic() < until, (name, "the step did not start")
+            time.sleep(.1)
+        left = list(scratch.glob("work-*"))
+        assert any((folder / "work/modules/example/go.mod").exists() for folder in left), left
+        h.crash()
+        until = time.monotonic() + 10
+        while running(f"left-over-{name}-planning"):
+            assert time.monotonic() < until, (name, "a process outlived the server")
+            time.sleep(.1)
+        h.launch()
+        assert not [folder for folder in left if folder.exists()], name
+        if h.sql(f"SELECT status FROM runs WHERE id='{row['id']}'") not in ("failed", "interrupted", "blocked"):
+            api(f"runs/{row['id']}/cancel", {})
+            wait(row, "cancelled", pid, timeout=60)
+        for home in (Path(h.env["CODEX_HOME"]), Path(h.env["CLAUDE_CONFIG_DIR"])):
+            for note in home.glob("step-*"):
+                note.unlink()
+    netrc.unlink()
+    print("✓ A server that died during a step left no process, and its next start removed the step's folders on every harness", flush=True)

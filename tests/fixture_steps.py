@@ -66,6 +66,11 @@ def probe(prompt, harness, home):
             seen["secrets"] += [path] if Path(path).read_text().strip() else []
         except OSError:
             pass
+    # Go keeps its downloads in folders nobody may write to.
+    kept = Path("work/modules/example")
+    kept.mkdir(parents=True)
+    (kept / "go.mod").write_text("module example\n")
+    kept.chmod(0o555)
     # Outlives its shell, and must not outlive the step.
     tag = f"left-over-{harness}-{step}"
     subprocess.Popen(["setsid", "sh", "-c", f"sleep 300; : {tag}"], stdin=subprocess.DEVNULL,
@@ -84,4 +89,5 @@ def by_shell(prompt):
     """The command a review reads a long change with, or None for its file tool."""
     if "REV_BY_SHELL" not in prompt:
         return None
-    return re.search(r"REV_BY_SHELL (\w+)", prompt).group(1) == "read" and "sed -n 1,50p changes.patch" or "wc -c changes.patch"
+    return {"read": "sed -n 1,50p changes.patch", "count": "wc -c changes.patch",
+            "list": "grep -E '^(diff|index|---|[+]{3}|@@) ' changes.patch"}[re.search(r"REV_BY_SHELL (\w+)", prompt).group(1)]

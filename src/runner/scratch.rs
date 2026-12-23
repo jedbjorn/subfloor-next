@@ -97,8 +97,12 @@ impl Directory {
                 .is_some_and(|s| s.len() == 6 && s.bytes().all(|c| c.is_ascii_alphanumeric()))
             {
                 let meta = entry.metadata()?;
-                if meta.is_dir() && meta.uid() == owner {
-                    fs::remove_dir_all(entry.path())?;
+                // What cannot go now must not keep the server from starting.
+                if meta.is_dir()
+                    && meta.uid() == owner
+                    && let Err(error) = remove(&entry.path())
+                {
+                    eprintln!("Could not remove an old runner folder: {error}");
                 }
             }
         }
@@ -118,16 +122,56 @@ impl Directory {
             path.parent() == Some(&self.path),
             "Runner scratch directory moved"
         );
-        Ok(Scratch {
-            path,
-            _guard: guard,
-        })
+        Ok(Scratch { path, guard })
+    }
+}
+
+/// Remove a folder an agent worked in. It can hold folders without write
+/// permission (Go's module cache makes them), and what a cancelled turn
+/// started can still be ending.
+fn remove(path: &Path) -> std::io::Result<()> {
+    let mut wait = 0;
+    loop {
+        match fs::remove_dir_all(path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(_) if wait < 160 => {}
+            done => return done,
+        }
+        let mut dirs = vec![path.to_owned()];
+        while let Some(dir) = dirs.pop() {
+            // A folder of its own, never what a link leads to.
+            let Ok(file) = File::options()
+                .read(true)
+                .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(&dir)
+            else {
+                continue;
+            };
+            let open = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+            if file.metadata().is_ok_and(|m| m.mode() & 0o700 != 0o700) {
+                let _ = fs::set_permissions(&open, Permissions::from_mode(0o700));
+            }
+            for entry in fs::read_dir(&open).into_iter().flatten().flatten() {
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    dirs.push(dir.join(entry.file_name()));
+                }
+            }
+        }
+        wait = if wait == 0 { 10 } else { wait * 2 };
+        std::thread::sleep(std::time::Duration::from_millis(wait));
     }
 }
 
 pub(crate) struct Scratch {
     path: PathBuf,
-    _guard: tempfile::TempDir,
+    guard: tempfile::TempDir,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // Through the pinned parent, like TempDir, which then finds nothing.
+        let _ = remove(self.guard.path());
+    }
 }
 
 impl Scratch {
@@ -145,7 +189,7 @@ pub(crate) fn create() -> Result<Scratch> {
             .tempdir()?;
         return Ok(Scratch {
             path: guard.path().to_owned(),
-            _guard: guard,
+            guard,
         });
     }
     ROOTS
@@ -167,6 +211,34 @@ pub(super) fn drive() -> Result<Scratch> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn folders_without_write_permission_go_with_the_step_and_after_a_crash() -> Result<()> {
+        let state = tempfile::tempdir()?;
+        let state = state.path().canonicalize()?;
+        fs::create_dir(state.join("worktrees"))?;
+        let locked = |name: &str| -> Result<PathBuf> {
+            let root = state.join("runner-scratch").join(name);
+            let deep = root.join("work/mod/example@v1");
+            fs::create_dir_all(&deep)?;
+            fs::write(deep.join("go.mod"), "module example")?;
+            symlink(state.join("worktrees"), deep.join("link"))?;
+            for (dir, mode) in [(&deep, 0o555), (&root.join("work/mod"), 0o000)] {
+                fs::set_permissions(dir, Permissions::from_mode(mode))?;
+            }
+            Ok(root)
+        };
+        fs::set_permissions(state.join("worktrees"), Permissions::from_mode(0o555))?;
+        let root = Directory::open(&state, "runner-scratch", "work-")?;
+        let left = locked("work-aB3dE9")?;
+        root.sweep()?;
+        assert!(!left.exists());
+        let path = locked("work-now")?;
+        remove(&path)?;
+        assert!(!path.exists());
+        assert_eq!(state.join("worktrees").metadata()?.mode() & 0o777, 0o555);
+        Ok(())
+    }
 
     #[test]
     fn recovery_never_follows_replaced_roots_or_nested_links() -> Result<()> {

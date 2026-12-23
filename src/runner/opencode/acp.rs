@@ -1050,7 +1050,7 @@ pub(super) async fn prompt(
             continue;
         }
         if refused {
-            follow = approvals.follow_up();
+            follow = approvals.follow_up(job);
             id += 1;
             continue;
         }
