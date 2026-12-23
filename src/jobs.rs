@@ -19,9 +19,6 @@ use uuid::Uuid;
 // Human prose also appears inside structured handoffs. Chat formatting and
 // the terminal question convention only belong on conversational replies.
 pub(crate) const COMMUNICATION: &str = include_str!("communication.md");
-/// Appended to a delivery's repair prompt for Claude and OpenCode leads.
-/// Editing work now has a shell on every harness (commands.rs) and the
-/// fixed instructions say so, so there is nothing left to add.
 /// What every turn with a shell can do besides, on every harness.
 pub(crate) const WORK: &str = "Give parts that can run side by side to your own sub-agents and integrate their work. For a long command run sc job start --label NAME --timeout SECONDS -- COMMAND ARGS: detached, in a sandbox copy of this checkout, keeping only logs and the result. Follow it with sc job list, status ID, tail ID, wait ID --for SECONDS or kill ID. It does not count as dev verification.\n";
 /// How every role works (docs/interaction-posture.md): ordinary turns,

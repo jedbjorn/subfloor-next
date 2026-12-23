@@ -426,6 +426,15 @@ def check(h, project, fresh):
     assert [r["provider"] for r in request("models")["recent"][:4]] == ["claude", "codex", "opencode", "claude"]
     print("✓ Verified private Build, independent REV, DEV repair, Live drive and single-unit Team sprint", flush=True)
 
+    # An Ask hands over files, before its chat has a checkout and after.
+    built = wait(launch("Correct addition", kind="build"), "verified")
+    for chat in ({}, {"conversation_id": built["conversation_id"]}):
+        asked = wait(launch("Hand me the totals as files", **chat), "complete")
+        names = sorted(o["name"] for o in asked["outputs"])
+        assert names == ["total-0.md", "total-1.md", "total-2.md"], asked["progress"]
+        assert "Output warning" not in asked["progress"], asked["progress"]
+    print("✓ An OpenCode Ask hands over files and can write nothing else in the project", flush=True)
+
     # A turn has this computer's network, as on the other harnesses. The
     # forwarder reaches only the key proxy, which swaps the run token for the vault key, streams the answer and forgets the token after
     # the run. A rotated key applies to the next request without a restart.

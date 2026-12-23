@@ -134,8 +134,12 @@ def exercise(h, project, fresh):
         assert (depth in text) == (role in ("PLN", "ADM")) and (design in text) == (role in ("PLN", "REV")), role
         assert ("could delete or shrink the work" in text) == (role == "PLN"), role
         # Each role is told how to launch its own kinds, and whose work it is to hand on.
-        assert ("Launch form. When there is a fix" in text) == (role in ("DEV", "ADM")), role
-        assert ("Launch form. You start new work" in text) == (role == "PLN"), role
+        assert ("Starting work. End your final reply" in text) == (role in ("DEV", "PLN", "ADM")), role
+        assert ("You start new work once the person and you agree" in text) == (role == "PLN"), role
+        assert ("quick-fix (you build it" in text) == (role == "DEV"), role
+        assert ("quick-fix (DEV builds it" in text) == (role == "ADM"), role
+        # DEV and PLN can start a mini-sprint, on the person's word only.
+        assert ("Praise (\"great\", \"love it\") is not a go" in text) == (role in ("DEV", "PLN")), role
         assert ("Whose work it is. Is anything" in text) == (role == "DEV"), role
         assert ("Whose work it is. You diagnose" in text) == (role == "REV"), role
         assert ("Recipe 811." in text) == ("only-review" in turn["skills"]) == (role == "REV"), role
