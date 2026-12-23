@@ -196,8 +196,18 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
     assert.equal(response.status(), 200)
     await route.abort()
   }, { times: 2 })
+  // The server has the message, so a refresh would find it and take Retry
+  // away: until the click, no refresh knows of it.
+  const refresh = address => address.pathname === '/api/ops'
+  await page.route(refresh, async route => {
+    const response = await route.fetch()
+    const body = await response.json()
+    body.turns = body.turns.filter(turn => turn.request_id !== opsCalls[1]?.request_id)
+    await route.fulfill({ response, json: body })
+  })
   await send()
   await click('Retry original request')
+  await page.unroute(refresh)
   await received(/Paired dev runner is online/)
   assert.equal(opsCalls.length, 4)
   assert.deepEqual(opsCalls[1], opsCalls[2])
