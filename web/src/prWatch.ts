@@ -35,7 +35,13 @@ export function clock(ms: number, now = Date.now()) {
 export function headline(w: PullWatch): Line {
   if (w.state === 'merged') return { state: 'done', label: 'Pull request merged' }
   if (w.state === 'closed') return { state: 'stopped', label: 'Pull request closed' }
-  return w.reviewed ? { state: 'done', label: 'Pull request open' } : { state: 'waiting', label: 'Draft pull request · not reviewed' }
+  return w.reviewed ? { state: 'done', label: 'Pull request open' } : { state: 'waiting', label: (w.draft ? 'Draft pull request' : 'Pull request') + ' · not reviewed' }
+}
+
+/** How an open PR stands on GitHub. Some repositories have no drafts, so one that is not a draft
+ * is ready for review only once REV approved it. */
+export function stands(w: Pick<PullWatch, 'draft' | 'reviewed'>) {
+  return (w.draft ? 'Draft' : w.reviewed ? 'Ready for review' : 'Open') + (w.reviewed ? '' : ' · Not reviewed')
 }
 
 /** The checks at the current head. Only meaningful while the PR is open. */

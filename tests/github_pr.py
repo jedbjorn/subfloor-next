@@ -187,7 +187,15 @@ def host_pull(root, method, route):
     if route == f"/repos/{REPO}/pulls" and method == "POST":
         body = json.loads(sys.stdin.read())
         assert set(body) == {"title", "head", "base", "body", "draft", "maintainer_can_modify"}, body
-        assert body["draft"] is True and body["maintainer_can_modify"] is False and body["base"] == "main"
+        with (root / "pull-tries.log").open("a") as out:
+            print(json.dumps({"head": body["head"], "draft": body["draft"]}), file=out)
+        refusal = root / "draft-refusal.json"  # GitHub's 422 to a draft PR (draft_pr.py)
+        if body["draft"] and refusal.exists():
+            print("HTTP/2.0 422 Unprocessable Entity\r\n")
+            print(refusal.read_text())
+            print("gh: HTTP 422", file=sys.stderr)
+            sys.exit(1)
+        assert (body["draft"] is True or (root / "ordinary-pulls").exists()) and body["maintainer_can_modify"] is False and body["base"] == "main"
         found = subprocess.run(["git", "--git-dir", str(remote), "rev-parse", "--verify", "-q",
                                 "refs/heads/" + body["head"]], capture_output=True, text=True)
         if found.returncode or any(p["head"]["ref"] == body["head"] and p["state"] == "open" for p in listed):
@@ -203,7 +211,7 @@ def host_pull(root, method, route):
                               capture_output=True, text=True).stdout.strip()
         pull = {"id": 9000 + number, "node_id": f"PR_fixture{number}", "number": number, "state": "open",
                 "url": f"https://api.github.com/repos/{REPO}/pulls/{number}",
-                "draft": True, "title": body["title"], "body": body["body"],
+                "draft": body["draft"], "title": body["title"], "body": body["body"],
                 "head": {"ref": body["head"], "sha": found.stdout.strip(), "repo": repo},
                 "base": {"ref": "main", "sha": main, "repo": repo}}
         pulls.write_text(json.dumps(listed + [pull]))

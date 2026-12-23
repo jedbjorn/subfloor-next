@@ -225,7 +225,7 @@ Subfloor cleans up temporary check, live-drive and inspection resources and proc
 
 ### CI and review at the same time
 
-With the project connected under **Settings → GitHub**, each Build, mini-sprint or sprint opens a draft PR as soon as a round goes to REV. The server rebuilds the tree as one commit on the base, pushes it to a new `sf/` branch and opens the PR with the item's title and the developer's summary. CI starts while REV reads. The PR says **Not reviewed yet** and its chip **Not reviewed** until REV approves exactly that tree. It stays a GitHub draft after that, so nobody is asked to look before you say so; the merge marks it ready.
+With the project connected under **Settings → GitHub**, each Build, mini-sprint or sprint opens a draft PR as soon as a round goes to REV. The server rebuilds the tree as one commit on the base, pushes it to a new `sf/` branch and opens the PR with the item's title and the developer's summary. CI starts while REV reads. The PR says **Not reviewed yet** and its chip **Not reviewed** until REV approves exactly that tree. It stays a GitHub draft after that, so nobody is asked to look before you say so; the merge marks it ready. Where GitHub has no draft PRs, as for private repositories on some plans, it opens as an ordinary one with the same **Not reviewed yet** and the same rules.
 
 Each repair round adds one commit to the same branch and PR. Subfloor never force-pushes, never pushes outside `sf/` branches and checks for secrets before every push.
 

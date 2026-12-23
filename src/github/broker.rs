@@ -60,12 +60,14 @@ pub(crate) enum Read<'a> {
 /// The only changes the host makes on GitHub. Each is a fixed endpoint in
 /// the bound repository; text goes in the JSON body on standard input.
 pub(crate) enum Write<'a> {
-    /// A draft PR from a host `sf/` branch in the same repository.
+    /// A PR from a host `sf/` branch in the same repository: a draft, except
+    /// where GitHub has none.
     CreatePull {
         title: &'a str,
         head: &'a str,
         base: &'a str,
         body: &'a str,
+        draft: bool,
     },
     /// Replace the body of a PR the host opened.
     UpdatePull { number: i32, body: &'a str },
@@ -161,6 +163,7 @@ fn write_request(write: &Write<'_>) -> Result<(&'static str, Target, Option<Valu
             head,
             base,
             body,
+            draft,
         } => {
             ensure!(super::push::valid_branch(head) && valid_base(base));
             ensure!(!title.trim().is_empty() && title.len() <= 256 && body.len() <= 65_000);
@@ -169,7 +172,7 @@ fn write_request(write: &Write<'_>) -> Result<(&'static str, Target, Option<Valu
                 Target::Repo("pulls".into()),
                 Some(serde_json::json!({
                     "title": title, "head": head, "base": base, "body": body,
-                    "draft": true, "maintainer_can_modify": false,
+                    "draft": draft, "maintainer_can_modify": false,
                 })),
                 201,
             )
@@ -228,6 +231,7 @@ fn texts<'a>(write: &Write<'a>) -> Vec<(&'static str, &'a str)> {
             head,
             base,
             body,
+            ..
         } => vec![
             ("pull request title", title),
             ("branch name", head),
@@ -790,6 +794,7 @@ mod tests {
             head: "sf/b0123abcd-fix-add",
             base: "main",
             body: "--method DELETE /repos/x/y",
+            draft: true,
         };
         let (method, target, body, expect) = write_request(&write).unwrap();
         assert_eq!(
@@ -967,6 +972,7 @@ mod tests {
                 head,
                 base,
                 body: "",
+                draft: true,
             };
             assert!(write_request(&write).is_err(), "{head} {base}");
         }
@@ -982,6 +988,7 @@ mod tests {
             head: "sf/b1-x",
             base: "main",
             body: "",
+            draft: true,
         };
         assert!(write_request(&empty).is_err());
     }

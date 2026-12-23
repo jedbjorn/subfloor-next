@@ -3,6 +3,11 @@
 -- project admin turns it off under Settings → GitHub.
 ALTER TABLE projects ADD COLUMN draft_prs boolean NOT NULL DEFAULT true;
 
+-- GitHub refused a draft at this revision of the connection: some plans have
+-- none for private repositories. Pull requests there open as ordinary ones,
+-- marked not reviewed all the same. A changed connection asks once more.
+ALTER TABLE github_projects ADD COLUMN no_drafts_revision bigint;
+
 -- One row per run whose pull request the host keeps in step with its rounds.
 -- next_at is the queue: set when a round goes to review, when REV approves
 -- and when a check goes red. note is the one line shown while GitHub does

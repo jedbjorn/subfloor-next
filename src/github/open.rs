@@ -7,7 +7,7 @@
 //! default branch. Calling it again changes nothing that is already there.
 use super::{
     boundary::{self, Checker, Finding},
-    broker::{Read, Repository, Write},
+    broker::{Read, Reply, Repository, Write},
     credential, push, watch,
 };
 use crate::{Api, App, auth::Operator, conflict, missing};
@@ -571,15 +571,30 @@ async fn create(
             (pr.clone(), described.to_owned())
         }
         None => {
-            let created = repo
-                .write(Write::CreatePull {
+            let ordinary = no_drafts(app, repo).await?;
+            let new = |draft| {
+                repo.send(Write::CreatePull {
                     title,
                     head: branch,
                     base: &sent.default,
                     body: text,
+                    draft,
                 })
-                .await
-                .map_err(|_| not_opened())?;
+            };
+            let mut reply = new(!ordinary).await.map_err(|_| not_opened())?;
+            if !ordinary && refuses_drafts(&reply, branch) {
+                // CI starts on an ordinary PR just as well. Its text and our
+                // record say "not reviewed" either way; no rule of ours goes
+                // by GitHub's draft state.
+                reply = new(false).await.map_err(|_| not_opened())?;
+                if reply.status == 201 {
+                    remember_no_drafts(app, repo).await?;
+                }
+            }
+            if reply.status != 201 {
+                return Err(not_opened());
+            }
+            let created = reply.body;
             if !mine(&created) {
                 return Err(not_opened());
             }
@@ -612,6 +627,40 @@ async fn create(
     .await?;
     watch::wake();
     Ok((number, Some(described)))
+}
+
+/// GitHub has no draft PRs in some repositories (private ones on some plans)
+/// and answers 422 with a message about drafts. The branch name can hold any
+/// word, so it does not count. Every other refusal stays one.
+fn refuses_drafts(reply: &Reply, branch: &str) -> bool {
+    let errors = reply.body["errors"].as_array();
+    reply.status == 422
+        && std::iter::once(&reply.body["message"])
+            .chain(errors.into_iter().flatten().map(|e| &e["message"]))
+            .filter_map(Value::as_str)
+            .any(|m| m.replace(branch, "").to_lowercase().contains("draft"))
+}
+
+/// Whether GitHub refused a draft here since the connection last changed.
+async fn no_drafts(app: &App, repo: &Repository<'_>) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM github_projects WHERE project_id=$1 AND no_drafts_revision=$2)",
+    )
+    .bind(repo.project)
+    .bind(repo.revision)
+    .fetch_one(&app.db)
+    .await
+}
+
+async fn remember_no_drafts(app: &App, repo: &Repository<'_>) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE github_projects SET no_drafts_revision=revision WHERE project_id=$1 AND revision=$2",
+    )
+    .bind(repo.project)
+    .bind(repo.revision)
+    .execute(&app.db)
+    .await?;
+    Ok(())
 }
 
 const OPENS: &str = "<!-- subfloor -->";
@@ -811,6 +860,26 @@ mod tests {
         let mut closed = pr;
         closed["state"] = json!("closed");
         assert!(!own_pull(&closed, "example/calculator", "sf/b1-x", &head));
+    }
+
+    #[test]
+    fn only_a_refusal_of_drafts_opens_an_ordinary_pr() {
+        let reply = |status, body| Reply { status, body };
+        let refuses = |r: &Reply| refuses_drafts(r, "sf/b1-support-draft-prs");
+        let said = "Draft pull requests are not supported in this repository.";
+        assert!(refuses(&reply(422, json!({"message": said}))));
+        let nested = json!({"message":"Validation Failed","errors":[{"message": said}]});
+        assert!(refuses(&reply(422, nested)));
+        // The branch's own words, another reason, another status.
+        let exists = json!({"message":"Validation Failed","errors":[{"message":
+            "A pull request already exists for example:sf/b1-support-draft-prs."}]});
+        assert!(!refuses(&reply(422, exists)));
+        assert!(!refuses(&reply(
+            422,
+            json!({"message":"Validation Failed","errors":[{"field":"head","code":"invalid"}]})
+        )));
+        assert!(!refuses(&reply(404, json!({"message": said}))));
+        assert!(!refuses(&reply(422, Value::Null)));
     }
 
     #[test]

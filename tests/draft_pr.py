@@ -122,13 +122,13 @@ def exercise(h, project, fresh):
         number = watch(run)["number"]
         return next(p for p in pulls() if p["number"] == number)
 
-    def reviewed(run):
+    def reviewed(run, draft=True):
         """Marked reviewed here and on GitHub."""
         def check():
             w = watch(run)
             return w and w["reviewed"] and "Approved tree" in pull_of(run)["body"] and pull_of(run)
         pull = until(check, what="the reviewed mark")
-        assert NOT_YET not in pull["body"] and pull["draft"], pull
+        assert NOT_YET not in pull["body"] and pull["draft"] is draft, pull
         return pull
 
     def commits(pull):
@@ -428,11 +428,65 @@ def exercise(h, project, fresh):
     assert api(path + "/merge-settings", {"draft_prs": True})["draft_prs"] is True
     print("✓ Turned off, nothing goes to GitHub before the approval, and Open pull request works as before.", flush=True)
 
+    # ---- Another refusal of the PR is not about drafts: as any failure
+    def tries(run):
+        lines = [json.loads(line) for line in (root / "pull-tries.log").read_text().splitlines()]
+        branch = sql(f"SELECT branch FROM branch_commits WHERE run_id='{run['id']}' LIMIT 1")
+        return [line["draft"] for line in lines if line["head"] == branch]
+
+    refusal = root / "draft-refusal.json"
+    (root / "ordinary-pulls").touch()
+    refusal.write_text(json.dumps({"message": "Validation Failed", "errors": [
+        {"resource": "PullRequest", "field": "base", "code": "invalid"}]}))
+    ci({"1": [job("Tests")]})
+    run = work(hold("invalid"))
+    note = until(lambda: shown()["notes"].get(run["id"]), what="the note")
+    assert note == "Draft PR waiting · GitHub didn't open the PR" and watch(run) is None, note
+    refusal.unlink()
+    until(lambda: watch(run), what="the retry")
+    assert watch(run)["draft"] and set(tries(run)) == {True}, tries(run)
+    assert sql("SELECT count(*) FROM github_projects WHERE no_drafts_revision IS NOT NULL") == "0"
+    release("invalid")
+    reviewed(h.wait_for(run, "verified"))
+
+    # ---- No draft PRs in this repository: an ordinary one, not reviewed all the same
+    refusal.write_text(json.dumps({"message": "Draft pull requests are not supported in this repository."}))
+    ci({"1": [job("Tests")], "2": [job("Tests")]})
+    run = work("REV_REPAIR " + hold("ordinary"))
+    watched = until(lambda: (w := watch(run)) and w["checks"]["state"] == "green" and w, what="green before REV")
+    assert watched["draft"] is False and watched["reviewed"] is False and tries(run) == [True, False], (watched, tries(run))
+    assert pull_of(run)["body"].count(NOT_YET) == 1 and shown()["notes"] == {}
+    browser("ordinary", r"PR #\d+ · Not reviewed · CI passed$", run)
+    # Green, not a draft and with the person's word: it still waits for REV.
+    asked = len(logged())
+    api(f"{path}/pull-requests/{watched['number']}/merge", {})
+    until(lambda: watch(run)["merge"]["wait"] == "review", what="the merge waits for REV")
+    settle(run)
+    assert not any(line.endswith("graphql") or line.endswith("/merge") for line in logged()[asked:]), logged()[asked:]
+    assert not (root / "merge-calls.log").exists() and git("rev-parse", "main") == base
+    api(f"{path}/pull-requests/{watched['number']}/merge/revoke", {})
+    release("ordinary")
+    run = h.wait_for(run, "verified", timeout=60)
+    pull = reviewed(run, draft=False)
+    assert len(commits(pull)) == 2 and tries(run) == [True, False]
+    # Remembered: the next work asks for an ordinary one at once.
+    ci({"1": [job("Tests")]})
+    run = h.wait_for(work(""), "verified")
+    reviewed(run, draft=False)
+    assert tries(run) == [False], tries(run)
+    # A changed connection asks once more, for a plan that has them by now.
+    refusal.unlink()
+    saved = request(path + "/github")
+    request(path + "/github", {k: saved[k] for k in ("revision", "repository", "ci", "required")})
+    print("✓ Where GitHub has no drafts an ordinary PR opens, not reviewed and not merged until REV approves,"
+          " and the next work does not try a draft. Another refusal stays a failure.", flush=True)
+
     # ---- A granted merge: only once REV approved exactly the head
     ci({"1": [job("Tests")], "2": [job("Tests")]})
     run = work("REV_REPAIR " + hold("merge"))
     until(lambda: (w := watch(run)) and w["checks"]["state"] == "green", what="green before REV")
     number = watch(run)["number"]
+    assert watch(run)["draft"] and tries(run) == [True]
     api(f"{path}/pull-requests/{number}/merge", {})
     until(lambda: watch(run)["merge"]["wait"] == "review", what="the merge waits for REV")
     release("merge")
