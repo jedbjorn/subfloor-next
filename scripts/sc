@@ -91,7 +91,7 @@ def box(args):
         argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
         if not argv:
             raise SystemExit("supply -- COMMAND [ARG ...]")
-        result = ask("box_run", {"argv":argv, "timeout":args.timeout}, args.timeout + 90)
+        result = ask("box_run", {"argv":argv, "timeout":args.timeout}, (args.timeout or 86400) + 90)
         code = {"exited":result.get("exit_code", 1), "timed_out":124}.get(result["state"], 125)
     elif action == "put":
         result = ask("box_put", {}, 900)
@@ -257,7 +257,7 @@ def main():
             p.add_argument("--for", dest="minutes", type=lease_minutes, default=60, help="lease length, e.g. 45m")
             p.add_argument("--wait", type=int, default=1800, help="seconds to wait in the queue")
         if action == "run":
-            p.add_argument("--timeout", type=int, default=600, help="seconds, 1–3600")
+            p.add_argument("--timeout", type=int, help="seconds; without it the command may run until the lease ends")
             p.add_argument("argv", nargs=argparse.REMAINDER)
         if action == "save":
             p.add_argument("image", choices=("fresh", "ready"))

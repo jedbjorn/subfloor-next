@@ -320,15 +320,14 @@ pub fn work_dir(project: uuid::Uuid) -> String {
 /// The run's checkout as a git bundle: the commit at HEAD with its history,
 /// plus one commit on top holding uncommitted changes when there are any.
 pub struct Bundle {
-    pub bytes: Vec<u8>,
+    /// Deleted when this is dropped.
+    pub file: tempfile::NamedTempFile,
     /// The one ref inside the bundle: `refs/subfloor/box-put/<id>`.
     pub reference: String,
     /// The commit the box checks out.
     pub commit: String,
     pub uncommitted: bool,
 }
-
-const BUNDLE_LIMIT: usize = 256 * 1024 * 1024;
 
 fn object_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|c| c.is_ascii_hexdigit())
@@ -343,7 +342,9 @@ async fn git_line(worktree: &Path, args: &[&str]) -> Result<String> {
     Ok(line)
 }
 
-pub async fn bundle(worktree: &Path) -> Result<Bundle> {
+/// Written to a file in `scratch`, whatever its size.
+pub async fn bundle(worktree: &Path, scratch: &Path) -> Result<Bundle> {
+    let file = tempfile::NamedTempFile::new_in(scratch)?;
     let tree = super::job_tree(worktree, true).await?;
     let head = git_line(worktree, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
     let committed = git_line(worktree, &["rev-parse", "--verify", "HEAD^{tree}"]).await?;
@@ -375,19 +376,17 @@ pub async fn bundle(worktree: &Path) -> Result<Bundle> {
     create.args(["update-ref", &reference, &commit]);
     process::output(&mut create, 16 * 1024).await?;
     let mut pack = super::git::git(worktree);
-    pack.args(["bundle", "create", "--quiet", "-", &reference]);
-    let packed = process::execute(&mut pack, &[], |p| process::capture(p, BUNDLE_LIMIT)).await;
+    pack.args(["bundle", "create", "--quiet"])
+        .arg(file.path())
+        .arg(&reference);
+    let packed = process::output(&mut pack, 16 * 1024).await;
     let mut remove = super::git::git(worktree);
     remove.args(["update-ref", "-d", &reference]);
     let removed = process::output(&mut remove, 16 * 1024).await;
-    let (status, bytes, _) = packed?;
+    packed.context("Cannot bundle the worktree")?;
     removed?;
-    ensure!(
-        status.success() && !bytes.truncated,
-        "Cannot bundle the worktree"
-    );
     Ok(Bundle {
-        bytes: bytes.bytes,
+        file,
         reference,
         commit,
         uncommitted,
@@ -414,15 +413,24 @@ fn unpack(dir: &str, reference: &str) -> String {
 
 /// Ship the run's checkout as a git bundle into the work dir. The box gets
 /// real history and the exact commit under test, and never a credential.
-pub async fn put(target: &Target, worktree: &Path, project: uuid::Uuid) -> Result<Put> {
-    let bundle = bundle(worktree).await?;
+pub async fn put(
+    target: &Target,
+    worktree: &Path,
+    scratch: &Path,
+    project: uuid::Uuid,
+) -> Result<Put> {
+    let bundle = bundle(worktree, scratch).await?;
+    let size = std::fs::metadata(bundle.file.path())?.len();
     let dir = work_dir(project);
-    let ran = exec(
+    // Ten minutes, and a second for every further megabyte: a slow line may
+    // take its time, a dead one is noticed.
+    let ran = exec_file(
         target,
         &unpack(&dir, &bundle.reference),
-        bundle.bytes,
+        bundle.file.path(),
+        size,
         16 * 1024,
-        Duration::from_secs(600),
+        Duration::from_secs(600 + (size >> 20)),
     )
     .await?;
     let outcome = match ran.outcome {
@@ -784,20 +792,19 @@ mod tests {
         git(&repo, &["commit", "-qam", "second"]);
         let head = git(&repo, &["rev-parse", "HEAD"]);
 
-        let clean = bundle(&repo).await.unwrap();
+        let clean = bundle(&repo, tmp.path()).await.unwrap();
         assert_eq!(clean.commit, head);
         assert!(!clean.uncommitted);
 
         std::fs::write(repo.join("app.py"), "three\n").unwrap();
         std::fs::write(repo.join("new.txt"), "untracked\n").unwrap();
-        let dirty = bundle(&repo).await.unwrap();
+        let dirty = bundle(&repo, tmp.path()).await.unwrap();
         assert!(dirty.uncommitted && dirty.commit != head);
         // The private ref never outlives the bundle.
         assert_eq!(git(&repo, &["for-each-ref", "refs/subfloor"]), "");
 
         // What the box does with it, minus the transport.
-        let file = tmp.path().join("put.bundle");
-        std::fs::write(&file, &dirty.bytes).unwrap();
+        let file = dirty.file.path();
         let unpack = unpack("\"$WORK\"", &dirty.reference);
         let out = std::process::Command::new("/bin/sh")
             .args(["-c", &unpack])
@@ -806,7 +813,7 @@ mod tests {
             .env("HOME", tmp.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("WORK", tmp.path().join("box/work"))
-            .stdin(std::fs::File::open(&file).unwrap())
+            .stdin(std::fs::File::open(file).unwrap())
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");

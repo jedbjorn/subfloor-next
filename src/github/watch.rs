@@ -390,20 +390,13 @@ async fn read(repo: &Repository<'_>, row: &Row) -> Result<Reading, Failure> {
     let mut seen = Vec::new();
     let mut partial = false;
     if policy.reads(Source::Check) {
-        let Answer {
-            value,
-            partial: more,
-        } = repo.watched(Read::Checks(head)).await?;
+        let Answer { value, .. } = repo.watched(Read::Checks(head)).await?;
         let listed = value["check_runs"].as_array().map_or(0, Vec::len) as u64;
-        partial |= more || value["total_count"].as_u64() != Some(listed);
+        partial |= value["total_count"].as_u64() != Some(listed);
         seen.extend(checks::seen_runs(repo.name, head, &value).map_err(|_| Failure::Unreachable)?);
     }
     if policy.reads(Source::Status) {
-        let Answer {
-            value,
-            partial: more,
-        } = repo.watched(Read::Statuses(head)).await?;
-        partial |= more;
+        let Answer { value, .. } = repo.watched(Read::Statuses(head)).await?;
         seen.extend(
             checks::seen_statuses(repo.name, head, &value).map_err(|_| Failure::Unreachable)?,
         );

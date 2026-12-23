@@ -338,14 +338,31 @@ impl Repository<'_> {
         maintenance: Option<Option<Uuid>>,
     ) -> Result<Value> {
         let path = read_path(&read, self.name)?;
-        let raw = self
-            .call(
-                arguments("GET", false, &self.route(&path)),
-                None,
-                maintenance,
-            )
-            .await?;
-        parse(&raw, 200)
+        let mut whole: Option<Value> = None;
+        let mut next = String::new();
+        loop {
+            let route = self.route(&format!("{path}{next}"));
+            let raw = self
+                .call(arguments("GET", false, &route), None, maintenance)
+                .await?;
+            // Only lists have pages; anything else must come whole.
+            if !listed(&read) {
+                return parse(&raw, 200);
+            }
+            let (page, more) = parse_page(&raw)?;
+            let whole = match &mut whole {
+                Some(list) => {
+                    append(list, page)?;
+                    list
+                }
+                None => whole.insert(page),
+            };
+            match more {
+                Some(more) if more != next => next = more,
+                Some(_) => anyhow::bail!("GitHub repeated a page"),
+                None => return Ok(std::mem::take(whole)),
+            }
+        }
     }
 
     /// The secret check on exactly the words about to be sent. The callers
@@ -448,13 +465,28 @@ impl Repository<'_> {
     pub(crate) async fn watched(&self, read: Read<'_>) -> Result<Answer, Failure> {
         ensure_watched(&read)?;
         let path = read_path(&read, self.name).map_err(|_| Failure::Unreachable)?;
+        let mut answer = self.watched_page(&path).await?;
+        while listed(&read)
+            && let Some(next) = answer.next.take()
+        {
+            let page = self.watched_page(&format!("{path}{next}")).await?;
+            append(&mut answer.value, page.value).map_err(|_| Failure::Unreachable)?;
+            if page.next.as_ref() == Some(&next) {
+                return Err(Failure::Unreachable);
+            }
+            answer.next = page.next;
+        }
+        Ok(answer)
+    }
+
+    async fn watched_page(&self, path: &str) -> Result<Answer, Failure> {
         match self.bound(None).await {
             Ok(true) => {}
             Ok(false) => return Err(Failure::AccessLost),
             Err(_) => return Err(Failure::Unreachable),
         }
         let mut cmd = self.command().await;
-        cmd.0.args(arguments("GET", false, &self.route(&path)));
+        cmd.0.args(arguments("GET", false, &self.route(path)));
         let raw = timeout(
             Duration::from_secs(8),
             process::execute(&mut cmd.0, &[], |pipe| {
@@ -620,10 +652,66 @@ pub(crate) enum Failure {
     AccessLost,
 }
 
-/// A watcher read: the JSON body, and whether GitHub said there is more.
+/// A watcher read: the JSON body of every page.
 pub(crate) struct Answer {
     pub value: Value,
-    pub partial: bool,
+    next: Option<String>,
+}
+
+/// The reads GitHub answers in pages of 100.
+fn listed(read: &Read<'_>) -> bool {
+    matches!(
+        read,
+        Read::Checks(_)
+            | Read::Statuses(_)
+            | Read::Annotations(_)
+            | Read::OpenAlerts(_)
+            | Read::OpenPulls(_)
+    )
+}
+
+/// What to add to our own fixed path for the page after this one: the page
+/// number, or the cursor the alert list uses. Nothing else of the address in
+/// a Link header is used.
+fn next_page(link: &str) -> Result<Option<String>> {
+    let Some(address) = link
+        .split(',')
+        .find(|part| part.contains("rel=\"next\""))
+        .and_then(|part| part.split_once('<')?.1.split_once('>'))
+        .map(|(address, _)| address)
+    else {
+        return Ok(None);
+    };
+    let place = address
+        .split_once('?')
+        .into_iter()
+        .flat_map(|(_, query)| query.split('&'))
+        .find(|pair| pair.starts_with("page=") || pair.starts_with("after="))
+        .filter(|pair| {
+            pair.len() <= 400 && pair.bytes().all(|b| b.is_ascii_alphanumeric() || b"=%_-.".contains(&b))
+        });
+    match place {
+        Some(pair) => Ok(Some(format!("&{pair}"))),
+        None => anyhow::bail!("unreadable next page"),
+    }
+}
+
+/// Add a page's rows to the list read so far.
+fn append(whole: &mut Value, page: Value) -> Result<()> {
+    let page = match page {
+        Value::Object(mut page) => page.remove("check_runs").unwrap_or_default(),
+        page => page,
+    };
+    let rows = if whole.is_array() {
+        Some(whole)
+    } else {
+        whole.get_mut("check_runs")
+    };
+    match (rows.and_then(Value::as_array_mut), page) {
+        (Some(rows), Value::Array(more)) => rows.extend(more),
+        _ => anyhow::bail!("missing list"),
+    }
+    Ok(())
 }
 
 /// The watcher reads a pull request by number and its head's checks. It
@@ -701,7 +789,7 @@ fn classify(raw: &str, stderr: &str, now: i64) -> Result<Answer, Failure> {
     let value = json::parse(body.as_bytes(), None).map_err(|_| Failure::Unreachable)?;
     Ok(Answer {
         value,
-        partial: header("link").is_some(),
+        next: next_page(header("link").unwrap_or_default()).map_err(|_| Failure::Unreachable)?,
     })
 }
 
@@ -741,8 +829,16 @@ fn reply(raw: &str, expect: u16) -> Result<Reply> {
     Ok(Reply { status, body })
 }
 
+/// One page of a list, and where the next one is.
+fn parse_page(raw: &str) -> Result<(Value, Option<String>)> {
+    match classify(raw, "", unix_now()) {
+        Ok(page) => Ok((page.value, page.next)),
+        Err(_) => anyhow::bail!("unreadable page"),
+    }
+}
+
 // gh --include prints a status line and headers. Reject partial data, including
-// short pages with a Link header. Neither headers nor CLI errors leave the broker.
+// anything with a Link header. Neither headers nor CLI errors leave the broker.
 fn parse(raw: &str, expect: u16) -> Result<Value> {
     let Some((headers, body)) = raw
         .split_once("\r\n\r\n")
@@ -1024,9 +1120,21 @@ mod tests {
         let now = 1_800_000_000;
         let ok = classify("HTTP/2.0 200 OK\r\nX: y\r\n\r\n{\"number\":7}", "", now).unwrap();
         assert_eq!(ok.value["number"], 7);
-        assert!(!ok.partial);
-        let more = classify("HTTP/2.0 200 OK\r\nLink: <x>\r\n\r\n[]", "", now).unwrap();
-        assert!(more.partial);
+        assert!(ok.next.is_none());
+        let page = |link: &str| {
+            classify(&format!("HTTP/2.0 200 OK\r\nLink: {link}\r\n\r\n[1]"), "", now)
+        };
+        let base = "<https://api.github.com/repositories/1/x?per_page=100";
+        let more = page(&format!("{base}&page=1>; rel=\"prev\", {base}&page=3>; rel=\"next\"")).unwrap();
+        assert_eq!(more.next.as_deref(), Some("&page=3"));
+        let more = page(&format!("{base}&after=Y3Vyc29y%3D>; rel=\"next\"")).unwrap();
+        assert_eq!(more.next.as_deref(), Some("&after=Y3Vyc29y%3D"));
+        assert!(page(&format!("{base}&page=1>; rel=\"prev\"")).unwrap().next.is_none());
+        assert!(page("<PRIVATE>; rel=\"next\"").is_err());
+        let mut whole = serde_json::json!({"total_count":2,"check_runs":[1]});
+        append(&mut whole, serde_json::json!({"total_count":2,"check_runs":[2]})).unwrap();
+        assert_eq!(whole["check_runs"], serde_json::json!([1, 2]));
+        assert!(append(&mut whole, serde_json::json!({"message":"x"})).is_err());
         for status in [
             "500 Internal",
             "502 Bad Gateway",
