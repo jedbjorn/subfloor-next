@@ -20,7 +20,7 @@ export type MergeView = {
 }
 
 export type Wait = 'checks_running' | 'checks_failed' | 'approval' | 'blocked' | 'rule' | 'behind' | 'conflicted'
-  | 'head_moved' | 'github' | 'closed' | 'binding' | 'authority' | 'approval_changed' | 'refused'
+  | 'head_moved' | 'github' | 'closed' | 'binding' | 'authority' | 'approval_changed' | 'refused' | 'review'
 export type Checkout = 'updated' | 'current' | 'dirty' | 'other_branch' | 'diverged' | 'filters' | 'off' | 'unavailable'
 
 export type Line = { state?: StatusState; label: string }
@@ -40,6 +40,7 @@ export function waitLine(view: MergeView): Line | undefined {
   const named = view.reason ? ' · ' + view.reason : ''
   switch (view.wait) {
     case null: return view.grant ? { state: 'waiting', label: 'Merge when ready' } : undefined
+    case 'review': return { state: 'waiting', label: 'Waiting for REV' }
     case 'checks_running': return { state: 'waiting', label: 'Waiting for checks' }
     case 'checks_failed': return { state: 'waiting', label: 'Checks failed · waiting for green' }
     case 'approval': return { state: 'you', label: 'Needs your approval on GitHub' }

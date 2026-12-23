@@ -206,6 +206,13 @@ pub(crate) async fn origin(path: &Path) -> Option<String> {
         .ok()
 }
 
+/// Whether a worktree's files are exactly this tree right now.
+pub(crate) async fn worktree_is(path: &Path, tree: &str) -> bool {
+    timeout(Duration::from_secs(30), git::task_tree(path, true))
+        .await
+        .is_ok_and(|found| found.is_ok_and(|found| found == tree))
+}
+
 pub(crate) async fn list_worktrees(repo: &Path) -> Result<String> {
     timeout(Duration::from_secs(5), git::list_worktrees(repo))
         .await

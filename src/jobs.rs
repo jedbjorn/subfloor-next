@@ -1001,6 +1001,7 @@ async fn execute(
         restarted: false,
         opening: false,
         probe: None,
+        failing: None,
     });
     // Reviewed work runs one step per turn. A step whose results are
     // already recorded (the server stopped just after) has nothing to do.

@@ -24,6 +24,7 @@ test('who granted the merge', () => {
 
 test('waiting is motion; approval on GitHub needs you; nothing is red', () => {
   const cases: [MergeView['wait'], string, string][] = [
+    ['review', 'waiting', 'Waiting for REV'],
     ['checks_running', 'waiting', 'Waiting for checks'],
     ['checks_failed', 'waiting', 'Checks failed · waiting for green'],
     ['approval', 'you', 'Needs your approval on GitHub'],

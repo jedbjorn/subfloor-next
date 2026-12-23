@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checksLine, chip, headline, heartbeat, notes, problemLine, type PullWatch } from '../src/prWatch.ts'
+import { checksLine, chip, headline, heartbeat, notes, problemLine, stands, type PullWatch } from '../src/prWatch.ts'
 
 const base: PullWatch = {
-  number: 7, state: 'open', draft: true, head: 'a'.repeat(40), head_moved: false,
+  number: 7, state: 'open', draft: true, reviewed: true, head: 'a'.repeat(40), head_moved: false,
   checks: { state: 'pending', total: 5, done: 3, failing: [] },
   mergeable: null, checked_at: 1, next_check_at: 2, problem: null,
 }
@@ -39,6 +39,14 @@ test('merged, closed, moved head, mergeable state and heartbeat', () => {
   assert.deepEqual(headline(watch({ state: 'merged' })), { state: 'done', label: 'Pull request merged' })
   assert.deepEqual(headline(watch({ state: 'closed' })), { state: 'stopped', label: 'Pull request closed' })
   assert.deepEqual(headline(base), { state: 'done', label: 'Pull request open' })
+  assert.deepEqual(headline(watch({ reviewed: false })), { state: 'waiting', label: 'Draft pull request · not reviewed' })
+  // An ordinary PR, where GitHub has no drafts, is not a reviewed one.
+  assert.deepEqual(headline(watch({ reviewed: false, draft: false })), { state: 'waiting', label: 'Pull request · not reviewed' })
+  assert.equal(stands(watch({ reviewed: false })), 'Draft · Not reviewed')
+  assert.equal(stands(watch({ reviewed: false, draft: false })), 'Open · Not reviewed')
+  assert.equal(stands(watch({ draft: false })), 'Ready for review')
+  assert.equal(stands(base), 'Draft')
+  assert.deepEqual(notes(watch({ reviewed: false, head_moved: true })).map(n => n.label), ['New commits on GitHub'])
   assert.deepEqual(notes(watch({ head_moved: true, mergeable: 'dirty' })).map(n => n.label),
     ['New commits on GitHub since approval', 'Merge conflicts'])
   assert.deepEqual(notes(watch({ state: 'merged', head_moved: true })), [])

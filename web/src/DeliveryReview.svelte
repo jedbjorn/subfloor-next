@@ -267,6 +267,9 @@
         {#if round.route_reason}<p>{round.route_reason}</p>{/if}
       </div>
     </div>
+    {#if round.ci?.failing.length}
+      <p><Status state="failed" label={'Failed on GitHub · ' + round.ci.failing.join(', ')} size="dense" written/></p>
+    {/if}
     {#if !round.verdict && !active(run.status)}
       <p class="warn">No REV verdict recorded.</p>
     {/if}

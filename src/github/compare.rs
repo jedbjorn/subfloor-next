@@ -107,6 +107,25 @@ pub(super) async fn head_commit(
     Ok((tree, parents))
 }
 
+/// The reviewed change sits on the base: one commit on it, or the commits the
+/// host itself made for the work's rounds, each on the one before.
+async fn own_branch(
+    repo: &Repository<'_>,
+    base: &str,
+    tree: &str,
+    head: &str,
+    parents: &[String],
+) -> Result<bool> {
+    let [parent] = parents else {
+        return Ok(false);
+    };
+    Ok(parent == base
+        || super::draft::recorded_parent(repo.db, repo.project, base, tree, head)
+            .await?
+            .as_deref()
+            == Some(parent))
+}
+
 pub(super) async fn compare(
     repo: &Repository<'_>,
     number: i32,
@@ -141,7 +160,7 @@ pub(super) async fn compare(
         snapshot.tree = Some(remote.into());
         snapshot.result = if pr.base != base {
             "base_moved"
-        } else if parents.len() != 1 || parents[0] != base {
+        } else if !own_branch(repo, base, tree, pr.head, &parents).await? {
             "wrong_parent"
         } else if remote != tree {
             "wrong_tree"

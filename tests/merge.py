@@ -138,6 +138,8 @@ def exercise(h, project, fresh):
     turn = {"prompt": "Correct addition", "kind": "build", "selection": editor, "reviewer": reviewer}
     request(path, {**project, "mode": "small"})
     policy("off")
+    # This suite opens its PRs by hand and scripts what CI says; draft_pr.py has the rest.
+    request(path + "/merge-settings", {"draft_prs": False})
     # Every piece of work is approved against the same base before anything merges.
     runs = [h.wait_for(request(path + "/runs", turn), "verified") for _ in range(4)]
     sprint_turn = {**turn, "kind": "sprint", "planner": None, "merge_approved": True}

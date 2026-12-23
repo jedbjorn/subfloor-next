@@ -8,6 +8,8 @@ export type PullWatch = {
   number: number
   state: 'open' | 'closed' | 'merged'
   draft: boolean
+  /** REV approved exactly the tree at the PR's head. */
+  reviewed: boolean
   head: string
   head_moved: boolean
   checks: { state: 'pending' | 'red' | 'green' | 'none'; total: number; done: number; failing: string[] }
@@ -33,7 +35,13 @@ export function clock(ms: number, now = Date.now()) {
 export function headline(w: PullWatch): Line {
   if (w.state === 'merged') return { state: 'done', label: 'Pull request merged' }
   if (w.state === 'closed') return { state: 'stopped', label: 'Pull request closed' }
-  return { state: 'done', label: 'Pull request open' }
+  return w.reviewed ? { state: 'done', label: 'Pull request open' } : { state: 'waiting', label: (w.draft ? 'Draft pull request' : 'Pull request') + ' · not reviewed' }
+}
+
+/** How an open PR stands on GitHub. Some repositories have no drafts, so one that is not a draft
+ * is ready for review only once REV approved it. */
+export function stands(w: Pick<PullWatch, 'draft' | 'reviewed'>) {
+  return (w.draft ? 'Draft' : w.reviewed ? 'Ready for review' : 'Open') + (w.reviewed ? '' : ' · Not reviewed')
 }
 
 /** The checks at the current head. Only meaningful while the PR is open. */
@@ -64,7 +72,7 @@ export function problemLine(w: PullWatch, time = clock): Line | undefined {
 export function notes(w: PullWatch): Line[] {
   const out: Line[] = []
   if (w.state !== 'open') return out
-  if (w.head_moved) out.push({ state: 'warning', label: 'New commits on GitHub since approval' })
+  if (w.head_moved) out.push({ state: 'warning', label: w.reviewed ? 'New commits on GitHub since approval' : 'New commits on GitHub' })
   if (w.mergeable === 'dirty') out.push({ state: 'warning', label: 'Merge conflicts' })
   else if (w.mergeable === 'behind') out.push({ label: 'Behind the base branch' })
   else if (w.mergeable === 'blocked') out.push({ label: 'Blocked by repository rules' })

@@ -301,6 +301,8 @@ export interface DeliveryRound {
   verdict?: 'approved' | 'changes_requested' | 'inconclusive' | 'stalled' | 'failed'
   findings?: Finding[]
   flags?: string[]
+  /** Checks GitHub reported red for this tree. */
+  ci?: { failing: string[]; judged?: boolean }
   evidence?: string
   gaps?: string
 }

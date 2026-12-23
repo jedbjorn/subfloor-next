@@ -473,7 +473,17 @@ pub(super) async fn allow(
     }
     tx.commit().await?;
     app.changed();
-    if left.is_empty() && refusal.mine {
+    if left.is_empty() {
+        super::draft::again(&app.db, run).await?;
+    }
+    // Work still in review goes on: its draft follows by itself.
+    let ended = sqlx::query_scalar::<_, bool>(
+        "SELECT status NOT IN ('queued','running') FROM runs WHERE id=$1",
+    )
+    .bind(run)
+    .fetch_one(&app.db)
+    .await?;
+    if left.is_empty() && refusal.mine && ended {
         // On its own task: closing the page does not stop the send half way.
         let send = super::open::open(State(app), Extension(operator), Path(run));
         return tokio::spawn(send).await.unwrap_or_else(|_| {
@@ -498,7 +508,7 @@ pub(super) async fn repair(
         "SELECT c.project_id,c.id,r.workload,r.delivery->'reviewer'
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN github_refusals x ON x.run_id=r.id
-         WHERE r.id=$1 AND c.owner_login=$2
+         WHERE r.id=$1 AND c.owner_login=$2 AND r.status NOT IN ('queued','running')
            AND NOT EXISTS(SELECT FROM runs l WHERE l.conversation_id=c.id AND l.created_at>r.created_at)
          FOR UPDATE OF r",
     )
@@ -507,7 +517,9 @@ pub(super) async fn repair(
     .fetch_optional(&mut *tx)
     .await?;
     let Some((project, conversation, workload, reviewer)) = found else {
-        return Err(conflict("This chat moved on. Ask for the repair there."));
+        return Err(conflict(
+            "This chat is at work or moved on. Ask for the repair there.",
+        ));
     };
     let reviewer = reviewer.and_then(|v| serde_json::from_value(v).ok());
     let turn = crate::api::Turn::follow_up(
