@@ -31,6 +31,7 @@ def trial_environment(home):
                       GIT_CONFIG_NOSYSTEM="1", GIT_TEMPLATE_DIR="", GIT_ALLOW_PROTOCOL="file")
     number = launcher.port("39171")
     host.port = int(number)
+    host.state = home / ".local/state/subfloor-next-trial"
     tools = Path(__file__).resolve().parent
     provider = home / "fixture-codex-home"
     provider.mkdir(mode=0o700)
