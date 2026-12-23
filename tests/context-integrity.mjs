@@ -101,7 +101,7 @@ export async function contextIntegrity(browser, page, url, fixture) {
   // it without reloading for every save.
   await page.goto(url + '/?tab=flags&project=' + project)
   const raise = async title => {
-    const saved = await page.request.post(url + '/api/projects/' + project + '/flags', { data: { title, body: '' } })
+    const saved = await page.request.post(url + '/api/projects/' + project + '/flags', { data: { title, body: '', next_up: 'you' } })
     assert(saved.ok(), await saved.text())
   }
   await raise('Burst 0')

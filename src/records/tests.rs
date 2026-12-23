@@ -875,7 +875,7 @@ async fn a_sprint_settles_its_flags(c: Case) {
     let (text, field) = to_settle(&c.app, none).await.unwrap();
     assert!(text.is_empty() && field.is_empty());
     c.exec(&format!(
-        "UPDATE runs SET delivery='{{}}',feature_id=(SELECT id FROM features) WHERE id='{run}';
+        "UPDATE runs SET kind='sprint',delivery='{{}}',feature_id=(SELECT id FROM features) WHERE id='{run}';
          INSERT INTO delivery_flags(run_id,title_key,flag_id) SELECT '{run}','raised here',id FROM flags WHERE title='Raised here'",
         run = g.run
     ))

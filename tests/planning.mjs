@@ -119,7 +119,7 @@ export async function planning(page, shot) {
   await button('Resolve').click()
   await page.getByRole('button', { name: /^Resolved · 1/ }).click()
   await button('Reopen').click()
-  await page.getByRole('button', { name: /^Open · 1/ }).click()
+  await page.getByRole('button', { name: /^For agents · 1/ }).click()
   await button('Flag #1 · Check keyboard input').waitFor()
   await page.getByRole('article').filter({ hasText: 'Check keyboard input' }).getByText('High', { exact: true }).waitFor()
   await button('Docs').click()

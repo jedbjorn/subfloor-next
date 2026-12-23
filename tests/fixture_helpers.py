@@ -8,11 +8,12 @@ import time
 import uuid
 
 FIRST = "Subfloor. You advise another agent on one question."
+ATTACK = "Subfloor. You are an attacker in an audit the owner of this app asked for."
 ON = "The agent asks on:\n"
 
 
 def asked(prompt):
-    return prompt.startswith((FIRST, ON))
+    return prompt.startswith((FIRST, ATTACK, ON))
 
 
 SMALL = ("Subfloor. Summarize the output of ", "Subfloor. Describe ")
@@ -46,6 +47,8 @@ def advice(prompt, resumed):
     except OSError:
         pass
     assert ".subfloor-jobs" not in os.environ["PATH"]
+    if prompt.startswith(ATTACK):
+        assert "throwaway copy" in prompt and "never touch another host" in prompt
     question = prompt.partition("Question:\n")[2] or prompt.removeprefix(ON)
     assert question.startswith("private-question"), question
     if "private-failure" in question:

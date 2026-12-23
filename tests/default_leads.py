@@ -132,6 +132,35 @@ class Leads:
         self.h.sql("UPDATE rate_windows SET reset_at=1 WHERE login='local'")
 
 
+def audit(at):
+    """A Data Leak Audit attacks with the open-weight models the person's keys serve."""
+    h, wait = at.h, at.h.wait_for
+    opus = {"workload": "quick", "provider": "claude", "model": "opus"}
+
+    def ask(prompt, role="REV", **extra):
+        return wait(at.ask(role, prompt, selection=opus, **extra), "complete", timeout=60)
+
+    def helpers(run):
+        return [(c["workload"], c["expected"]["model"]) for c in (run["mixed_helpers"] or {"choices": []})["choices"]]
+
+    glm = "ollama-cloud/glm-5.2:cloud"
+    expect = {role: at.chain(role) for role in ROWS}
+    at.connect(keys=(KIMI, FLASH, glm, "ollama-cloud/glm-5.2-air"), expect=expect)
+    run = ask("$data-leak-audit CONSULT attacker-1")
+    assert helpers(run) == [("attacker-1", KIMI), ("attacker-2", FLASH), ("attacker-3", glm)], run["mixed_helpers"]
+    assert run["answer"].endswith(" Consulted twice."), run["answer"]
+    calls = run["mixed_helpers"]["calls"]
+    assert [(c["workload"], c["model"], c["status"]) for c in calls] == [("attacker-1", KIMI, "complete")] * 2, calls
+    # The chat keeps them. Another chat, another role and another skill have none.
+    assert helpers(ask("Go on.", conversation_id=run["conversation_id"])) == helpers(run)
+    for other in (ask("Look for leaks"), ask("$ram-audit"), ask("$data-leak-audit", "DEV")):
+        assert not helpers(other), other["mixed_helpers"]
+    at.connect(keys=())
+    assert not helpers(ask("Please start the Data Leak Audit"))
+    at.connect()
+    print("✓ A Data Leak Audit gets one attacker of each open-weight family, and none without a key", flush=True)
+
+
 def exercise(h, project):
     request, wait, sql = h.request, h.wait_for, h.sql
     at = Leads(h, project)
@@ -165,6 +194,8 @@ def exercise(h, project):
     ops = request("ops")
     assert ops["choice"] == {"provider": "claude", "model": "opus", "effort": "medium"} and ops["fallback"]["more"]
     print("✓ Every role takes the first model of its row, for every size of work", flush=True)
+
+    audit(at)
 
     # 3. Signed out, not listed, or no key: the next one, and the rest behind it.
     for state in ({"claude": False}, {"codex": False}, {"codex": False, "claude": False},

@@ -2,8 +2,7 @@
   import { Status } from './lib/ui'
   import { helperStates } from './statusMap'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
-  import { workloads } from './models.svelte'
-  import { helperLabel, fallbackLabel, type HelperReceipt } from './mixed'
+  import { helperLabel, helperName, fallbackLabel, type HelperReceipt } from './mixed'
 
   let { receipt, open = false }: { receipt: HelperReceipt; open?: boolean } = $props()
   let calls = $derived(receipt.calls)
@@ -24,14 +23,14 @@
     <ChevronRight size={14}/>
     <strong>Mixed helpers</strong>
     <span>{calls.length === 1 ? "1 request" : `${calls.length} requests`}</span>
-    {#if last?.status === 'running'}<Status state="working" label={workloads[last.workload] + ' running'} size="dense" live={false} written/>{/if}
+    {#if last?.status === 'running'}<Status state="working" label={helperName(last.workload) + ' running'} size="dense" live={false} written/>{/if}
     {#if warnings}<Status state="warning" label={warnings} size="dense" written/>{/if}
   </summary>
   <div class="info">
     {#each calls as call}
       <div>
         <div class="row wrap">
-          <strong class="grow">{phases[call.phase]}{call.phase === 'lead' ? '' : ' · '}{workloads[call.workload]}</strong>
+          <strong class="grow">{phases[call.phase]}{call.phase === 'lead' ? '' : ' · '}{helperName(call.workload)}</strong>
           <Status state={helperStates[call.status]} label={labels[call.status]} size="dense" live={false} written/>
         </div>
         <p>{helperLabel(call)}</p>
@@ -44,7 +43,7 @@
     <div>
       <strong>Allowed helpers</strong>
       {#each receipt.choices as choice}
-        <p>{workloads[choice.workload]} · {helperLabel(choice.expected)}</p>
+        <p>{helperName(choice.workload)} · {helperLabel(choice.expected)}</p>
         {#if choice.expected_fallback}<p>{fallbackLabel(choice.expected_fallback)}</p>{/if}
       {/each}
     </div>

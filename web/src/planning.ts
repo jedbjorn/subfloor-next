@@ -67,11 +67,19 @@ export const activeDocument = (doc: PlanDoc) => !doc.retired && !doc.frozen
 export const frozenLabel = (doc: PlanDoc) => doc.kind === 'spec' ? 'Frozen spec' : 'Frozen document'
 export type Priority = 'high' | 'medium' | 'low'
 export const priorities: Record<Priority, string> = { high: 'High', medium: 'Medium', low: 'Low' }
+/** Who is next on an open flag: a person, an agent, or something outside the project. */
+export type Next = 'you' | 'agent' | 'outside'
+export const nextUp: Record<Next, string> = { you: 'You', agent: 'An agent', outside: 'Something outside' }
 export interface Flag extends Entry {
   body: string
   feature_id: string | null
+  /** Its own stream, which counts while its feature has none. */
+  stream_id: string | null
   resolved: boolean
   priority: Priority
+  next_up: Next
+  /** What a role says became of it. PLN closes. */
+  reported: 'fixed' | 'duplicate' | null
 }
 export interface FeatureRun extends WorkRefs {
   id: string

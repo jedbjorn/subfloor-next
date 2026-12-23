@@ -1,5 +1,5 @@
 import { workspace as ws } from './workspace.svelte'
-import type { FeatureStatus, Stream } from './planning'
+import type { FeatureStatus, Flag, Stream } from './planning'
 
 export const stages: Record<FeatureStatus, string> = {
   brainstorm: 'Brainstorm', long_term: 'Long term', near_term: 'Near term',
@@ -29,6 +29,11 @@ export function scopeIds(id?: string): Set<string | null> | null {
 
 export function featureFor(id: string | null) {
   return ws.plan.features.find(f => f.id === id)
+}
+
+/** The stream a flag counts for: its feature's, or its own. */
+export function flagStream(flag: Flag) {
+  return featureFor(flag.feature_id)?.stream_id ?? flag.stream_id
 }
 
 export function openFeature(feature: string) {
