@@ -325,6 +325,7 @@ fn job(root: &Path) -> Job {
         commands: Default::default(),
         scope: Vec::new(),
         full: None,
+        pictures: Vec::new(),
         provider: String::new(),
         session: None,
         codex: PathBuf::new(),

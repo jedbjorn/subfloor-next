@@ -162,6 +162,11 @@ pub(crate) fn picture(data: &str) -> Option<&'static str> {
     .find_map(|(start, kind)| data.starts_with(start).then_some(kind))
 }
 
+/// The same for a picture already checked.
+pub(crate) fn kind(data: &str) -> &'static str {
+    picture(data).unwrap_or("image/png")
+}
+
 /// A tool's result as an answer: its text, then its pictures.
 pub(crate) fn result(value: &Value, seen: impl FnOnce(&str)) -> Reply {
     let parts = || value["content"].as_array().into_iter().flatten();

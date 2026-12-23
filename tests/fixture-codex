@@ -534,10 +534,12 @@ if mixed or "MIXED-FORGE" in request:
     sys.dont_write_bytecode = True
     import helpers
     helpers.lead(params, session, turn, prompt, request, mixed)
-if snapshot and prompt.startswith(("Subfloor. DEV helper.", "Subfloor. Summarize the output of ")):
+if snapshot and prompt.startswith(("Subfloor. DEV helper.", "Subfloor. Summarize the output of ", "Subfloor. Describe ")):
     sys.dont_write_bytecode = True
     import helpers
-    answer = helpers.advice(prompt)
+    pictures = frame["params"]["input"][1:]
+    assert all(p["type"] == "image" for p in pictures), pictures
+    answer = helpers.advice(prompt, [p["url"].removeprefix("data:image/png;base64,") for p in pictures])
     tokens = 500000 if "huge-usage" in prompt else 61
     emit("thread/tokenUsage/updated", tokenUsage={"total":{"totalTokens":tokens+21},
         "last":{"inputTokens":tokens,"outputTokens":21}})
@@ -549,7 +551,7 @@ if unit:
     assert readonly == (request in ("ask","fail","noisy"))
     emit("item/started",item={"type":"commandExecution","command":"private tool arguments"})
     if request == "noisy":
-        print("x"*750000,flush=True)
+        print("x"*17_000_000,flush=True)
         print("x"*750000,file=sys.stderr,flush=True)
     elif request == "sandbox":
         emit("item/completed",item={"type":"commandExecution","status":"failed",

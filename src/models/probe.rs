@@ -107,6 +107,12 @@ fn model_list(result: &Value) -> Vec<Value> {
             if m["isDefault"] == true {
                 row["default"] = true.into();
             }
+            // Codex takes a model without this field for one that sees.
+            if let Some(takes) = m["inputModalities"].as_array()
+                && !takes.iter().any(|kind| kind == "image")
+            {
+                row["text_only"] = true.into();
+            }
             Some(row)
         })
         .collect()
@@ -170,14 +176,17 @@ case "$ready $models $limits $account" in
   *) exit 1 ;;
 esac
 echo '{"id":3,"result":{"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":79,"windowDurationMins":300,"resetsAt":1900000000},"secondary":{"usedPercent":101}}},"extra":"discard"}}'
-echo '{"id":2,"result":{"data":[{"model":"sample","displayName":"Sample 1","description":"Fast <b>","isDefault":true,"supportedReasoningEfforts":[{"reasoningEffort":"high"},{"reasoningEffort":"ultra"}]},{"model":"discard","hidden":true}]}}'
+echo '{"id":2,"result":{"data":[{"model":"sample","displayName":"Sample 1","description":"Fast <b>","isDefault":true,"inputModalities":["text","image"],"supportedReasoningEfforts":[{"reasoningEffort":"high"},{"reasoningEffort":"ultra"}]},{"model":"reader","inputModalities":["text"]},{"model":"discard","hidden":true}]}}'
 echo '{"id":4,"result":{"account":null,"userId":"discard","requiresOpenaiAuth":true}}'
 "#).unwrap();
         fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
         let cache = inspect(&cli, None).await.unwrap();
         assert_eq!(
             cache["models"],
-            json!([{"id":"sample","label":"Sample 1","default":true,"efforts":["high"]}])
+            json!([
+                {"id":"sample","label":"Sample 1","default":true,"efforts":["high"]},
+                {"id":"reader","efforts":[],"text_only":true}
+            ])
         );
         assert_eq!(cache["signed_in"], false);
         assert_eq!(cache["windows"][0]["used"], 79.0);

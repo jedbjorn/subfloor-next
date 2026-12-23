@@ -11,6 +11,7 @@ mod levels;
 mod profile;
 mod research;
 mod sandbox;
+mod sight;
 
 use super::{Job, Progress, Reply, process};
 use crate::models::Telemetry;
@@ -22,6 +23,7 @@ pub(crate) use profile::{
 };
 pub(crate) use sandbox::{fits, offline};
 use serde_json::{Value, json};
+pub(crate) use sight::sees;
 use std::{
     fs,
     os::unix::fs::{DirBuilderExt, MetadataExt},

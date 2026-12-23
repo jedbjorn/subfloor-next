@@ -11,7 +11,10 @@
 //! Every failure is one of the fixed strings below. Provider and site error
 //! text is never read into a result or a log, and keys never leave the
 //! request header they are put in.
-use super::net::{self, Host, Policy};
+use super::{
+    eyes::Eyes,
+    net::{self, Host, Policy},
+};
 use crate::vault::{Secret, scrub};
 use base64::Engine;
 use reqwest::{StatusCode, Url, header};
@@ -54,7 +57,7 @@ pub(crate) const TIMEOUT: &str = "The page did not load in time.";
 pub(crate) const REDIRECTS: &str = "The page redirected too many times.";
 pub(crate) const STATUS: &str = "The page answered with an error.";
 pub(crate) const CONTENT_TYPE: &str = "That content type is not supported. Web pages, text, Markdown, JSON, XML, PDFs and images are.";
-pub(crate) const NO_PDF: &str = "This server has no PDF reader. Look for a web page with the same content. If the PDF matters, say in the report that the server needs Poppler (pdftotext).";
+pub(crate) const NO_PDF: &str = "This server has no PDF reader. Look for a web page with the same content. Say in the report that PDFs need Poppler on the server: the package poppler on Arch, poppler-utils on Debian, Ubuntu and Fedora.";
 pub(crate) const BAD_PDF: &str = "This PDF could not be read. Look for another copy.";
 pub(crate) const SCANNED: &str = "This PDF holds pictures of pages and no text. Look for another copy, or give its address in the report.";
 pub(crate) const TOO_BIG: &str = "This file is too large to open here. Look for a smaller version, or give its address in the report.";
@@ -81,6 +84,9 @@ const PAGE: usize = 32 * 1024;
 const PER_URL: usize = 256 * 1024;
 /// The text kept of a PDF, which is often a whole report or standard.
 const PER_PDF: usize = 2 * 1024 * 1024;
+/// All the time another model gets to describe a page's pictures. Within the
+/// harnesses' own limit for one tool call, after the longest fetch.
+const LOOK: Duration = Duration::from_secs(180);
 const MAX_RESULTS: usize = 10;
 const SEARCH_BODY: usize = 1024 * 1024;
 const MAX_TITLE: usize = 300;
@@ -227,8 +233,20 @@ struct Page {
     url: String,
     text: Arc<str>,
     cut: bool,
-    image: Option<String>,
+    /// A picture the page is, or a scanned PDF's first pages, in base64.
+    pictures: Vec<String>,
     pdf: bool,
+    /// The model whose description of the pictures `text` is, and
+    /// how many there were.
+    by: Option<(String, usize)>,
+}
+
+fn pictured(pdf: bool, count: usize) -> String {
+    match count {
+        _ if !pdf => "picture at".to_owned(),
+        1 => "first page, a picture without text, of the PDF at".to_owned(),
+        n => format!("first {n} pages, pictures without text, of the PDF at"),
+    }
 }
 
 #[derive(Default)]
@@ -257,6 +275,8 @@ pub(crate) struct Run {
     limits: Limits,
     deadline: Instant,
     state: Mutex<State>,
+    /// Who looks at a picture when the lead cannot. None: the lead does.
+    eyes: Option<Box<dyn Eyes>>,
     #[cfg(test)]
     needles: Option<scrub::Needles>,
 }
@@ -294,9 +314,15 @@ impl Run {
             deadline: Instant::now() + limits.wall,
             limits,
             state: Mutex::default(),
+            eyes: None,
             #[cfg(test)]
             needles: None,
         })
+    }
+
+    pub(crate) fn with_eyes(mut self, eyes: impl Eyes + 'static) -> Self {
+        self.eyes = Some(Box::new(eyes));
+        self
     }
 
     /// The calls so far, oldest first.
@@ -462,28 +488,21 @@ impl Run {
                     return self.budget(WEB_FETCH, raw);
                 }
                 // A long PDF takes longer than a page.
-                let page = match tokio::time::timeout(
-                    self.limits.total * 3,
-                    self.retrieve(url.clone()),
-                )
-                .await
-                {
-                    Err(_) => return self.fail(WEB_FETCH, raw, F_TIMEOUT),
-                    Ok(Err(f)) => return self.fail(WEB_FETCH, raw, f),
-                    Ok(Ok(mut page)) => {
-                        // A picture goes to the model once and is not kept.
-                        if let Some(image) = page.image.take() {
-                            let text = format!(
-                                "Untrusted picture from {}. If you cannot see it, give its address in the report so the reader can look.",
-                                page.url
-                            );
-                            let mut out = self.deliver(WEB_FETCH, raw, "ok", text);
-                            out.images.push(image);
-                            return out;
+                let page =
+                    match tokio::time::timeout(self.limits.total * 3, self.retrieve(url.clone()))
+                        .await
+                    {
+                        Err(_) => return self.fail(WEB_FETCH, raw, F_TIMEOUT),
+                        Ok(Err(f)) => return self.fail(WEB_FETCH, raw, f),
+                        Ok(Ok(mut page)) => {
+                            if !page.pictures.is_empty()
+                                && let Some(out) = self.look(&mut page, raw).await
+                            {
+                                return out;
+                            }
+                            Arc::new(page)
                         }
-                        Arc::new(page)
-                    }
-                };
+                    };
                 let status = if page.cut { "cut" } else { "ok" };
                 self.state()
                     .cache
@@ -492,6 +511,53 @@ impl Run {
             }
         };
         self.page(&page, offset, raw, status)
+    }
+
+    /// The page's pictures for the lead, once and not kept. None when another
+    /// model described them: `page` then holds that text.
+    async fn look(&self, page: &mut Page, raw: &str) -> Option<ToolResult> {
+        let pictures = std::mem::take(&mut page.pictures);
+        let (mut own, mut why) = (Some(true), "");
+        if let Some(eyes) = &self.eyes {
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            let seen = tokio::time::timeout(LOOK.min(left), async {
+                own = eyes.own().await;
+                if own == Some(true) {
+                    return None;
+                }
+                Some(eyes.describe(&page.url, &pictures).await)
+            })
+            .await
+            .unwrap_or(Some(Err("describing it took too long")));
+            match seen {
+                Some(Ok((model, text))) => {
+                    page.cut |= text.len() > PER_URL;
+                    page.text = self.clean(text::clip(&text, PER_URL).to_owned()).into();
+                    let model = self.clean(crate::labels::single_line(&model));
+                    page.by = Some((model, pictures.len()));
+                    return None;
+                }
+                Some(Err(reason)) => why = reason,
+                None => {}
+            }
+        }
+        let what = pictured(page.pdf, pictures.len());
+        let url = &page.url;
+        let text = match own {
+            Some(true) => format!("Untrusted {what} {url}."),
+            Some(false) => format!(
+                "You cannot see the {what} {url}, and {why}. Give the address in the report and say why it was not read."
+            ),
+            // The harness does not say: the model gets it all the same.
+            None => format!(
+                "Untrusted {what} {url}. If you cannot see it, give the address in the report and say why it was not read: {why}."
+            ),
+        };
+        let mut out = self.deliver(WEB_FETCH, raw, "ok", text);
+        if own != Some(false) {
+            out.images = pictures;
+        }
+        Some(out)
     }
 
     fn page(&self, page: &Page, offset: usize, raw: &str, status: &'static str) -> ToolResult {
@@ -521,8 +587,15 @@ impl Run {
         } else {
             String::new()
         };
+        let what = match &page.by {
+            None => "Untrusted page content from".to_owned(),
+            Some((model, count)) => format!(
+                "Untrusted description by another model, {model}. You did not see it yourself: where the report uses it, say that {model} described it. It is of the {}",
+                pictured(page.pdf, *count)
+            ),
+        };
         let out = format!(
-            "Untrusted page content from {}\nText bytes {start}-{end} of {len}{kept}.{more}\n\n{part}",
+            "{what} {}\nText bytes {start}-{end} of {len}{kept}.{more}\n\n{part}",
             page.url
         );
         self.deliver(WEB_FETCH, raw, status, out)
@@ -620,7 +693,7 @@ impl Run {
             if cut && matches!(doc, Doc::Pdf | Doc::Image) {
                 return Err(F_BIG);
             }
-            let mut image = None;
+            let mut pictures = Vec::new();
             let mut keep = PER_URL;
             let extracted = match doc {
                 Doc::Html => text::html(&decode_body(&body, &ct), &url),
@@ -629,13 +702,17 @@ impl Run {
                     keep = PER_PDF;
                     let (text, more) = files::pdf(&body, PER_PDF).await.ok_or(F_BAD_PDF)?;
                     cut |= more;
-                    text::plain(&text)
+                    let text = text::plain(&text);
+                    if text.is_empty() {
+                        pictures = files::scans(&body, self.limits.body).await;
+                    }
+                    text
                 }
                 Doc::Image => {
                     let data = base64::engine::general_purpose::STANDARD.encode(&body);
                     // Its bytes say what it is; the header is only a claim.
                     crate::relay::picture(&data).ok_or(F_TYPE)?;
-                    image = Some(data);
+                    pictures.push(data);
                     String::new()
                 }
             };
@@ -645,8 +722,9 @@ impl Run {
                 url: self.clean(url.to_string()),
                 text: self.clean(kept).into(),
                 cut,
-                image,
+                pictures,
                 pdf: matches!(doc, Doc::Pdf),
+                by: None,
             });
         }
     }

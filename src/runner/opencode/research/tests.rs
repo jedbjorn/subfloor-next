@@ -83,7 +83,7 @@ fn client_config_is_offline_with_one_mcp_server() {
         json!({"servers":{"research":{
             "type":"remote","url":"http://127.0.0.1:4319/research/mcp",
             "headers":{"Authorization":"Bearer {env:SF_RESEARCH_TOKEN}"},
-            "codemode":false,"timeout":{"execution":60000}}}})
+            "codemode":false,"timeout":{"execution":300000}}}})
     );
     let rules = allowed(&cfg);
     assert_eq!(rules[0], ("*".into(), "deny".into()));

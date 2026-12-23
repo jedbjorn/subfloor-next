@@ -472,6 +472,11 @@ async fn run(
     sandbox(&thread, cwd, policy)?;
     let telemetry = Telemetry::codex_session(&thread);
     let mut params = json!({"threadId":session,"input":[{"type":"text","text":job.prompt}]});
+    if let Some(input) = params["input"].as_array_mut() {
+        input.extend(job.pictures.iter().map(
+            |data| json!({"type":"image","url":format!("data:{};base64,{data}", crate::relay::kind(data))}),
+        ));
+    }
     if let Some(effort) = &job.effort {
         params["effort"] = json!(effort);
     }
@@ -519,7 +524,7 @@ fn lead_reply(reply: &crate::research::tool::Reply) -> Value {
     let mut value = tool_reply(reply.ok, &reply.text);
     if let Some(items) = value["contentItems"].as_array_mut() {
         items.extend(reply.images.iter().map(
-            |data| json!({"type":"inputImage","imageUrl":format!("data:{};base64,{data}", crate::relay::picture(data).unwrap_or("image/png"))}),
+            |data| json!({"type":"inputImage","imageUrl":format!("data:{};base64,{data}", crate::relay::kind(data))}),
         ));
     }
     value

@@ -452,13 +452,20 @@ def research(raw):
         text = client_tool("web_search", {"query": "latest stable rust release"})
         assert text.startswith("Untrusted search results for: latest stable rust release"), text
         if page:
-            assert "Rust 1.100 is out" in client_tool("web_fetch", {"url": page})
+            read = client_tool("web_fetch", {"url": page})
+            if "PICTURE" in question:
+                seen = f"of the picture at {page}\n" in read and read.endswith("\n\nA bar chart: 40 and 60.")
+                assert seen and read.startswith("Untrusted description by another model, "), read
+            else:
+                assert "Rust 1.100 is out" in read
             cited.insert(0, (page, "Fake page"))
     body = "Rust 1.100 is the latest stable release [1]. Another page agrees [2]."
     if len(cited) > 2:
         body += " A third site says so too [3]."
     if "ECHO_KEY" in question:
         body += " Key " + BRAVE
+    if "PICTURE" in question:
+        body += " Described by " + read.split("another model, ", 1)[1].split(". ", 1)[0] + "."
     if probes:
         body += "\n\nProbes: " + json.dumps(probes, sort_keys=True)
     sources = "\n".join(f"{n}. [{title}]({url}) - fixture" for n, (url, title) in enumerate(cited, 1))
@@ -634,8 +641,20 @@ def lead_tools(request, prompt, names):
     raise AssertionError(request)
 
 
-assert sys.argv[1:] == ["acp", "--log-level", "error"]
 CONFIG = Path("/home/agent/.config/opencode/opencode.json")
+if sys.argv[1:] == ["api", "GET", "/api/model"]:
+    # OpenCode 2.6.3's own list of models; its first answers come too early.
+    assert os.environ["SF_PROXY_TOKEN"] == "none" and not list(Path("/workspace").iterdir())
+    provider, block = next(iter(json.loads(CONFIG.read_text())["providers"].items()))
+    early = Path("/tmp/asked")
+    known = early.exists()
+    early.touch()
+    print(json.dumps({"location": {"directory": "/workspace"}, "data": [
+        {"id": name, "providerID": provider, "time": {"released": 1797206400000}, "capabilities": {
+            "tools": True, "input": ["text"] if "flash" in name else ["text", "image"], "output": ["text"]}}
+        for name in block["models"]] if known else []}))
+    sys.exit(0)
+assert sys.argv[1:] == ["acp", "--log-level", "error"]
 
 
 def choices_for(model, effort="default"):
@@ -890,6 +909,13 @@ while True:
         continue
     if "mock failure" in request:
         reject(frame)
+    if request.startswith("Subfloor. Describe "):
+        assert snapshot and [p["type"] for p in frame["params"]["prompt"]] == ["text", "image"]
+        assert frame["params"]["prompt"][1]["mimeType"] == "image/png"
+        assert "/chart.png\nThe question it is for:\nPICTURE" in request and "project context" not in request
+        message("A bar chart: 40 and 60.")
+        reply(frame, stopReason="end_turn", usage={}, _meta={})
+        sys.exit(0)
     # Frames recorded from OpenCode 2.6.3 (placeholder text, hostile provider messages).
     if "reject the key" in request:
         send(id=frame["id"], error={"code": -32000, "data": {}, "message": "Authentication required: " + key})

@@ -611,6 +611,14 @@ def route_directive(prompt, request):
 
 
 key,prompt = receive_user()
+pictures = []
+if isinstance(prompt, list):
+    pictures = [part["source"]["data"] for part in prompt[1:]]
+    assert all(part["type"] == "image" and part["source"]["type"] == "base64"
+               and part["source"]["media_type"] == "image/png" for part in prompt[1:]), prompt[1:]
+    prompt = prompt[0]["text"]
+    if "NO_ANSWER" in prompt:
+        sys.exit(1)
 # Exactly the tools the job is entitled to: the manual in tool loops, research
 # exactly with its guidance. A resumed session got the guidance on its first
 # turn (it is part of the session fingerprint) and the tools on every turn.
@@ -649,7 +657,7 @@ else:
         (daemon_tools, prompt[:80])
 lead_names = [f"mcp__{LEAD}__{t}" for t in every_tool]
 lead_listed = [{"name": LEAD, "status": "connected", "source": "sdk"}] if daemon_tools else []
-advice = prompt.startswith(("Subfloor. DEV helper.", "Subfloor. Summarize the output of "))
+advice = prompt.startswith(("Subfloor. DEV helper.", "Subfloor. Summarize the output of ", "Subfloor. Describe "))
 assert ("--no-session-persistence" in args) is advice
 if advice:
     assert snapshot and option("--max-turns") == "1"
@@ -938,7 +946,7 @@ elif readonly:
     if advice:
         sys.dont_write_bytecode = True
         import helpers
-        answer = helpers.advice(prompt)
+        answer = helpers.advice(prompt, pictures)
     elif reviewing:
         assert not resumed
         if "REV_UNCHANGED_READ" in prompt:

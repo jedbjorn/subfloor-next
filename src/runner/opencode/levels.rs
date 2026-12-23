@@ -85,8 +85,31 @@ async fn session(
     account: &crate::vault::accounts::Account,
     ids: &[String],
 ) -> Result<Levels> {
+    let (_scratch, mut cmd) = offline(binary, account, ids)?;
+    cmd.args(["/h/opencode", "acp", "--log-level", "error"]);
+    let mut cli = process::Interactive::spawn(&mut cmd)?;
+    let (sid, mut request) = acp::open(&mut cli).await?;
+    let mut levels = Levels::new();
+    for id in ids {
+        let set: Value = acp::choose(&mut cli, request, &sid, "model", id).await?;
+        acp::selected(&set["configOptions"], id)?;
+        levels.insert(id.clone(), acp::levels(&set["configOptions"]));
+        request += 1;
+    }
+    Ok(levels)
+}
+
+/// The sandbox for a question to OpenCode itself about `ids` of `account`,
+/// without a key and without network. The caller adds the program; the
+/// folder holds its settings while it runs.
+pub(super) fn offline(
+    binary: &std::path::Path,
+    account: &crate::vault::accounts::Account,
+    ids: &[String],
+) -> Result<(crate::runner::scratch::Scratch, tokio::process::Command)> {
     let scratch = process::scratch()?;
-    let mut config = sandbox::settings(account, &ids[0], sandbox::Files::Read, false, None)?;
+    let first = ids.first().context("model id")?;
+    let mut config = sandbox::settings(account, first, sandbox::Files::Read, false, None)?;
     for id in ids {
         let (_, name) = id.split_once('/').context("model id")?;
         config["providers"][&account.id]["models"][name] = json!({"name":name});
@@ -101,19 +124,9 @@ async fn session(
         .arg(&file)
         .arg("/home/agent/.config/opencode/opencode.json")
         .args(["--tmpfs", "/data", "--tmpfs", "/workspace"])
-        .args(["--chdir", "/workspace", "--remount-ro", "/", "--"])
-        .args(["/h/opencode", "acp", "--log-level", "error"]);
+        .args(["--chdir", "/workspace", "--remount-ro", "/", "--"]);
     sandbox::environment(&mut cmd);
-    // No key and no network: the session never sends a prompt.
+    // No key and no network: nothing here sends a prompt.
     cmd.env("SF_PROXY_TOKEN", "none");
-    let mut cli = process::Interactive::spawn(&mut cmd)?;
-    let (sid, mut request) = acp::open(&mut cli).await?;
-    let mut levels = Levels::new();
-    for id in ids {
-        let set: Value = acp::choose(&mut cli, request, &sid, "model", id).await?;
-        acp::selected(&set["configOptions"], id)?;
-        levels.insert(id.clone(), acp::levels(&set["configOptions"]));
-        request += 1;
-    }
-    Ok(levels)
+    Ok((scratch, cmd))
 }

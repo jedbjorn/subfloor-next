@@ -102,6 +102,8 @@ pub struct Job {
     pub scope: Vec<(String, String)>,
     /// Where this chat's long texts are kept for its agents.
     pub full: Option<crate::full::Files>,
+    /// Pictures beside the prompt, in base64.
+    pub pictures: Vec<String>,
 }
 
 impl Job {

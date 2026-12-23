@@ -32,7 +32,8 @@ impl<R: AsyncRead + Unpin> Events<R> {
     }
 
     pub async fn next(&mut self) -> Result<Option<serde_json::Value>> {
-        const LIMIT: u64 = 512 * 1024;
+        // OpenCode repeats a picture it was given, in base64 on one line.
+        const LIMIT: u64 = 16 * 1024 * 1024;
         loop {
             self.line.clear();
             let size = (&mut self.reader)

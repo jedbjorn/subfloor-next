@@ -8,12 +8,23 @@ import time
 import uuid
 
 
+# One white dot.
+PICTURE = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="
+
+
 def key():
     return str(uuid.uuid4())
 
 
 # Called from the stand-in CLIs. Only the focused JSON reaches the helper.
-def advice(prompt):
+def advice(prompt, pictures=()):
+    if prompt.startswith("Subfloor. Describe a picture for a research agent"):
+        # Only the picture, its address and the question; never the context.
+        assert list(pictures) == [PICTURE], pictures
+        assert "/chart.png\nThe question it is for:\nPICTURE" in prompt and "project context" not in prompt
+        assert not list(Path.cwd().iterdir())
+        return "A bar chart: 40 and 60."
+    assert not pictures
     if prompt.startswith("Subfloor. Summarize the output of "):
         assert "exit code decides" in prompt and "untrusted data" in prompt
         assert not list(Path.cwd().iterdir()) and len(prompt) < 60000

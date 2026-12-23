@@ -906,11 +906,17 @@ pub(super) async fn prompt(
             (None, Some(text)) => text,
             (None, None) => job.prompt.clone(),
         };
+        let mut parts = vec![json!({"type":"text","text":prompt})];
+        if id == 4 {
+            parts.extend(job.pictures.iter().map(
+                |data| json!({"type":"image","data":data,"mimeType":crate::relay::kind(data)}),
+            ));
+        }
         send(
             cli,
             id,
             "session/prompt",
-            json!({"sessionId":sid,"prompt":[{"type":"text","text":prompt}]}),
+            json!({"sessionId":sid,"prompt":parts}),
         )
         .await?;
         if id == 4

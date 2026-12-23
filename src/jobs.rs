@@ -1048,6 +1048,7 @@ async fn execute(
         commands: Default::default(),
         scope: Vec::new(),
         full: a.files(app),
+        pictures: Vec::new(),
         timeout: None,
     };
     // The one place a turn or a conducted step gets its command access.

@@ -5,13 +5,13 @@ use super::{
     Failure,
     child::{Budget, Call, Child, Posture},
     egress::{self, Hit},
-    lead, report,
+    eyes, lead, report,
     settings::{self, Backend},
     web,
 };
 use crate::{
     App, connections,
-    models::reserve,
+    models::{Lead, reserve},
     resume,
     runner::{
         self, Job,
@@ -39,6 +39,13 @@ struct Assignment {
     context: String,
     parent_id: Option<Uuid>,
     size: Option<DbJson<super::Size>>,
+    project_id: Option<Uuid>,
+}
+
+impl Assignment {
+    fn limits(&self) -> web::Limits {
+        self.size.as_ref().map(|s| s.0).unwrap_or_default().limits()
+    }
 }
 
 /// End a running run with `failure` (a cancel request wins).
@@ -235,7 +242,7 @@ async fn prompt(app: &App, a: &Assignment, child: &Child) -> Result<String> {
 }
 
 /// Open `login`'s global key for the chosen client, at the point of use.
-async fn client(login: &str, backend: Backend, limits: web::Limits) -> Result<Child, Failure> {
+async fn client(login: &str, backend: Backend, limits: web::Limits) -> Result<web::Run, Failure> {
     let kind = backend.vault_kind().ok_or(Failure::KeyMissing)?;
     let vault = crate::vault::get().ok_or(Failure::VaultLocked)?;
     let resolved = match vault.resolve(login, kind, None, None).await {
@@ -253,13 +260,12 @@ async fn client(login: &str, backend: Backend, limits: web::Limits) -> Result<Ch
         Backend::Tavily => web::Search::Tavily(resolved.value),
         Backend::Native => return Err(Failure::KeyMissing),
     };
-    let run = web::Run::new(Some(search), limits.clone()).map_err(|_| Failure::Harness)?;
-    Ok(Child::client(run, limits))
+    web::Run::new(Some(search), limits).map_err(|_| Failure::Harness)
 }
 
 pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()> {
     let a = sqlx::query_as::<_, Assignment>(
-        "SELECT login, question, context, parent_id, size FROM research_runs
+        "SELECT login, question, context, parent_id, size, project_id FROM research_runs
          WHERE id=$1 AND status='running'",
     )
     .bind(id)
@@ -295,12 +301,19 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         .execute(&app.db)
         .await?;
     app.private_changed(&a.login);
-    let limits = a.size.as_ref().map(|s| s.0).unwrap_or_default().limits();
     let mut child = if native {
-        Child::native(limits)
+        Child::native(a.limits())
     } else {
-        match client(&a.login, status.backend, limits).await {
-            Ok(child) => child,
+        let eyes = eyes::Others {
+            app: app.clone(),
+            login: a.login.clone(),
+            project: a.project_id,
+            lead: lead.clone(),
+            question: a.question.clone(),
+            found: Default::default(),
+        };
+        match client(&a.login, status.backend, a.limits()).await {
+            Ok(run) => Child::client(run.with_eyes(eyes), a.limits()),
             Err(failure) => return Ok(fail(app, id, failure).await?),
         }
     };
@@ -360,6 +373,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         commands: Default::default(),
         scope: Vec::new(),
         full: None,
+        pictures: Vec::new(),
     };
     let awake = resume::Awake::now();
     let (progress, _) = mpsc::channel(1);
@@ -507,6 +521,23 @@ async fn written(
     patience: std::time::Duration,
 ) -> Option<(String, String)> {
     let lead = lead::dispatch(app, login).await.ok()?.ok()?;
+    let lead = Lead {
+        provider: lead.provider,
+        model: lead.model,
+        effort: lead.effort,
+    };
+    small(app, login, &lead, prompt, Vec::new(), patience).await
+}
+
+/// One text by `lead` from a prompt and pictures alone, without tools or web.
+pub(super) async fn small(
+    app: &App,
+    login: &str,
+    lead: &Lead,
+    prompt: String,
+    pictures: Vec<String>,
+    patience: std::time::Duration,
+) -> Option<(String, String)> {
     let opencode = match lead.provider.as_str() {
         "opencode" => Some(
             runner::opencode::Launch::new(app, login, None, lead.model.as_deref(), Some(patience))
@@ -551,6 +582,7 @@ async fn written(
         commands: Default::default(),
         scope: Vec::new(),
         full: None,
+        pictures,
     };
     let (progress, _) = mpsc::channel(1);
     let (_running, stop) = watch::channel(false);
@@ -567,11 +599,12 @@ async fn written(
     let answer = result
         .inspect_err(|e| {
             let reason = crate::vault::scrub::scrub_owned(format!("{e:#}"));
-            eprintln!("No summary of a long log: {reason}");
+            eprintln!("A small turn failed: {reason}");
         })
         .ok()?
         .answer;
-    Some((lead.model.unwrap_or(lead.provider), answer))
+    let name = lead.model.as_ref().unwrap_or(&lead.provider);
+    Some((name.clone(), answer))
 }
 
 #[cfg(test)]

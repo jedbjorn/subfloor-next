@@ -155,10 +155,9 @@ pub(crate) fn reply_result(id: Value, reply: &super::tool::Reply) -> Value {
     let mut value = tool_result(id, &reply.text, !reply.ok);
     if let Some(content) = value["result"]["content"].as_array_mut() {
         content.extend(
-            reply
-                .images
-                .iter()
-                .map(|data| json!({"type":"image","data":data,"mimeType":crate::relay::picture(data).unwrap_or("image/png")})),
+            reply.images.iter().map(
+                |data| json!({"type":"image","data":data,"mimeType":crate::relay::kind(data)}),
+            ),
         );
     }
     value

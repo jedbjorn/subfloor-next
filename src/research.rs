@@ -11,6 +11,7 @@
 //! it starts again with the same question.
 //! Each login sees only its own runs.
 pub(crate) mod child;
+mod eyes;
 pub(crate) mod lead;
 mod report;
 mod run;

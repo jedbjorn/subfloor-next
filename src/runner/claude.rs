@@ -315,13 +315,25 @@ fn failure(fault: &Value, result: &Value, model: Option<&str>) -> String {
     }
 }
 
-async fn user(session: &mut process::Interactive, id: Uuid, body: &str) -> Result<()> {
+async fn user(session: &mut process::Interactive, id: Uuid, body: impl Into<Value>) -> Result<()> {
     session
         .send(
             &json!({"type":"user","uuid":id,"session_id":"","parent_tool_use_id":null,
-        "message":{"role":"user","content":body}}),
+        "message":{"role":"user","content":body.into()}}),
         )
         .await
+}
+
+/// The prompt, with its pictures when it has any.
+fn opening(job: &Job) -> Value {
+    if job.pictures.is_empty() {
+        return json!(job.prompt);
+    }
+    let mut parts = vec![json!({"type":"text","text":job.prompt})];
+    parts.extend(job.pictures.iter().map(|data| {
+        json!({"type":"image","source":{"type":"base64","media_type":crate::relay::kind(data),"data":data}})
+    }));
+    json!(parts)
 }
 
 async fn stream(
@@ -353,7 +365,7 @@ async fn stream(
     let mut stopped = Stopped::default();
     let mut taps = super::taps::Taps::default();
     let mut held: Option<Held<'_>> = None;
-    user(server, initial, &job.prompt).await?;
+    user(server, initial, opening(job)).await?;
     loop {
         let event = tokio::select! {
             frame=server.recv()=>frame?,
@@ -605,7 +617,7 @@ async fn stream(
                     // A research call of the interrupted message is over
                     // for the CLI; its run keeps going.
                     daemon.abandon();
-                    user(server, update.native_id, &update.body).await?;
+                    user(server, update.native_id, update.body.as_str()).await?;
                     fault = Value::Null;
                     requests.active_message = false;
                     current = update.native_id.to_string();
@@ -913,7 +925,7 @@ impl<'a> Stopped<'a> {
             )
         };
         let id = Uuid::new_v4();
-        user(server, id, &body).await?;
+        user(server, id, body.as_str()).await?;
         reply.sent(job).await?;
         Ok(Some(id))
     }

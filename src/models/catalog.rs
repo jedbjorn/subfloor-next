@@ -54,6 +54,9 @@ pub(crate) struct Model {
     /// Kept for research records only; never sent to the pickers.
     #[serde(skip)]
     resolved: Option<String>,
+    /// The harness says it takes no pictures. Never sent to the pickers.
+    #[serde(skip)]
+    text_only: bool,
 }
 
 impl Model {
@@ -87,6 +90,15 @@ impl Listing {
 
     pub(crate) fn models(&self) -> &[Model] {
         &self.models
+    }
+
+    /// Whether a listed model, or the default one, takes pictures.
+    pub(super) fn sees(&self, model: Option<&str>) -> Option<bool> {
+        let found = match model {
+            Some(id) => self.models.iter().find(|m| m.id == id),
+            None => self.default.as_ref(),
+        };
+        found.map(|m| !m.text_only)
     }
 
     /// The CLI named no models: these are names every release accepts.
@@ -179,6 +191,7 @@ fn built_in() -> Vec<Model> {
         description: None,
         efforts: None,
         resolved: None,
+        text_only: false,
     })
     .collect()
 }
@@ -265,6 +278,7 @@ fn parse_claude(frame: &Value) -> Read {
                 .as_str()
                 .filter(|s| model_id(s))
                 .map(String::from),
+            text_only: false,
         };
         if id == "default" {
             let resolved = m["resolvedModel"].as_str().filter(|s| model_id(s));
@@ -296,6 +310,7 @@ fn codex_rows(rows: &Value) -> Vec<Model> {
                 description: text(&row["description"], 160).map(String::from),
                 efforts: efforts(&row["efforts"], super::effort_level).filter(|e| !e.is_empty()),
                 resolved: None,
+                text_only: row["text_only"] == true,
             })
         })
         .collect()

@@ -50,6 +50,58 @@ pub(crate) async fn available(app: &App, login: &str, provider: &'static str) ->
     catalog::listing(app, login, provider, false).await
 }
 
+/// Every preset `login` saved in `project`: its role, model and fallback.
+pub(crate) async fn saved(
+    app: &App,
+    project: Uuid,
+    login: &str,
+) -> sqlx::Result<Vec<(String, Lead, Option<Fallback>)>> {
+    let rows = sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<DbJson<Fallback>>,
+        ),
+    >(
+        "SELECT role,provider,model,effort,fallback FROM model_presets
+         WHERE project_id=$1 AND login=$2 ORDER BY role,workload",
+    )
+    .bind(project)
+    .bind(login)
+    .fetch_all(&app.db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(role, provider, model, effort, fallback)| {
+            let lead = Lead {
+                provider,
+                model,
+                effort,
+            };
+            (role, lead, fallback.map(|f| f.0))
+        })
+        .collect())
+}
+
+/// Whether this model takes pictures, as its harness says. Claude Code takes
+/// them on every model it runs and lists no exception. None: not said.
+pub(crate) async fn sees(
+    app: &App,
+    login: &str,
+    provider: &str,
+    model: Option<&str>,
+) -> Option<bool> {
+    match provider {
+        "claude" => Some(true),
+        "codex" => available(app, login, "codex").await.sees(model),
+        "opencode" => opencode::sees(&app.cfg, login, model?).await,
+        _ => None,
+    }
+}
+
 /// The newest listed Codex release of `family` with `effort`.
 pub(crate) fn newest_release(rows: &[Value], family: &str, effort: &str) -> Option<String> {
     presets::families::newest(rows, family, effort)

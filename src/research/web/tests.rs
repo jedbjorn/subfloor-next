@@ -64,6 +64,10 @@ fn pdf() -> String {
         format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
     ];
+    document(&objects)
+}
+
+fn document(objects: &[String]) -> String {
     let mut out = "%PDF-1.4\n".to_owned();
     let mut places = Vec::new();
     for (n, object) in objects.iter().enumerate() {
@@ -71,11 +75,29 @@ fn pdf() -> String {
         out += &format!("{} 0 obj\n{object}\nendobj\n", n + 1);
     }
     let start = out.len();
-    out += "xref\n0 6\n0000000000 65535 f \n";
+    let size = objects.len() + 1;
+    out += &format!("xref\n0 {size}\n0000000000 65535 f \n");
     for place in places {
         out += &format!("{place:010} 00000 n \n");
     }
-    out + &format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n")
+    out + &format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n")
+}
+
+/// Three pages that hold a drawing and no text.
+fn scan() -> String {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>".to_owned(),
+    ];
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << >> >>";
+    objects.extend(std::iter::repeat_n(page.to_owned(), 3));
+    let ink = "0 0 1 rg 100 100 200 300 re f";
+    objects.push(format!(
+        "<< /Length {} >>\nstream\n{ink}\nendstream",
+        ink.len()
+    ));
+    document(&objects)
 }
 
 async fn page(State(p): State<Pages>, Path(name): Path<String>) -> Response {
@@ -95,6 +117,7 @@ async fn page(State(p): State<Pages>, Path(name): Path<String>) -> Response {
         ),
         "json" => reply(200, Some("application/ld+json"), r#"{"a":1}"#),
         "pdf" => reply(200, Some("application/pdf"), pdf()),
+        "scan" => reply(200, Some("application/pdf"), scan()),
         "badpdf" => reply(200, Some("application/pdf"), "%PDF-1.4"),
         "image" => reply(
             200,
@@ -879,7 +902,7 @@ async fn compressed_pages_pdfs_and_pictures_are_read() {
     let (kept, cut) = files::unpack(&bomb(), limit).await.unwrap();
     assert!(cut && kept.len() == limit);
     let out = fetch(&r, &at("image")).await;
-    assert!(!out.is_error && out.text.starts_with("Untrusted picture from http"));
+    assert!(!out.is_error && out.text.starts_with("Untrusted picture at http"));
     assert_eq!(crate::relay::picture(&out.images[0]), Some("image/png"));
     let out = fetch(&r, &at("pdf")).await;
     if files::can_read_pdf() {
@@ -888,4 +911,115 @@ async fn compressed_pages_pdfs_and_pictures_are_read() {
     } else {
         assert_eq!(out.text, NO_PDF);
     }
+}
+
+/// A lead that may or may not see, and what another model says.
+struct Stand {
+    own: Option<bool>,
+    says: Result<&'static str, &'static str>,
+    asked: Arc<Mutex<Vec<(String, usize)>>>,
+}
+
+impl Eyes for Stand {
+    fn own(&self) -> crate::research::eyes::Look<'_, Option<bool>> {
+        Box::pin(async { self.own })
+    }
+
+    fn describe<'a>(
+        &'a self,
+        url: &'a str,
+        pictures: &'a [String],
+    ) -> crate::research::eyes::Look<'a, crate::research::eyes::Seen> {
+        Box::pin(async move {
+            let asked = (url.to_owned(), pictures.len());
+            self.asked.lock().unwrap().push(asked);
+            self.says.map(|text| ("other-model".into(), text.into()))
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_picture_the_lead_cannot_see_is_described_by_another_model() {
+    let (p, port) = pages().await;
+    let at = |p: &str| format!("http://127.0.0.1:{port}/p/{p}");
+    let stand = |own, says| {
+        let asked = Arc::default();
+        let eyes = Stand {
+            own,
+            says,
+            asked: Arc::clone(&asked),
+        };
+        (page_run(&p, quick()).with_eyes(eyes), asked)
+    };
+    for own in [Some(false), None] {
+        let text = format!("A chart. Sales: 40. {VAULT_VALUE}");
+        let (r, asked) = stand(own, Ok(text.leak()));
+        let out = fetch(&r, &at("image")).await;
+        assert!(!out.is_error && out.images.is_empty());
+        for part in [
+            "Untrusted description by another model, other-model.",
+            &format!("of the picture at {}\n", at("image")),
+            "\n\nA chart. Sales: 40.",
+        ] {
+            assert!(out.text.contains(part), "{part}: {}", out.text);
+        }
+        assert!(!out.text.contains(VAULT_VALUE));
+        // Asked once; the text is kept like a page's.
+        assert_eq!(fetch(&r, &at("image")).await.text, out.text);
+        assert_eq!(*asked.lock().unwrap(), [(at("image"), 1)]);
+        assert_eq!(r.calls()[1].status, "cached");
+    }
+    // A lead that sees looks itself.
+    let (r, asked) = stand(Some(true), Ok("unused"));
+    let out = fetch(&r, &at("image")).await;
+    assert_eq!(out.text, format!("Untrusted picture at {}.", at("image")));
+    assert_eq!(out.images.len(), 1);
+    assert!(asked.lock().unwrap().is_empty());
+    // Nobody can: the address and the reason. Where the harness does not say,
+    // the lead still gets the picture.
+    for (own, images) in [(Some(false), 0), (None, 1)] {
+        let (r, _) = stand(own, Err("nobody here sees"));
+        let out = fetch(&r, &at("image")).await;
+        assert!(!out.is_error && out.text.contains(&at("image")));
+        assert!(out.text.contains("nobody here sees"), "{}", out.text);
+        assert!(out.text.contains("in the report"), "{}", out.text);
+        assert_eq!(out.images.len(), images);
+    }
+}
+
+#[tokio::test]
+async fn a_scanned_pdf_is_read_from_its_pages() {
+    if !files::can_read_pdf() {
+        return;
+    }
+    let (p, port) = pages().await;
+    let url = format!("http://127.0.0.1:{port}/p/scan");
+    let slow = Limits {
+        total: Duration::from_secs(20),
+        ..quick()
+    };
+    let out = fetch(&page_run(&p, slow.clone()), &url).await;
+    assert!(
+        out.text.starts_with("Untrusted first 3 pages, "),
+        "{}",
+        out.text
+    );
+    assert_eq!(out.images.len(), 3);
+    assert!(
+        out.images
+            .iter()
+            .all(|i| crate::relay::picture(i) == Some("image/jpeg"))
+    );
+    let asked = Arc::default();
+    let r = page_run(&p, slow).with_eyes(Stand {
+        own: Some(false),
+        says: Ok("Three blue boxes"),
+        asked: Arc::clone(&asked),
+    });
+    let out = fetch(&r, &url).await;
+    assert!(out.text.contains("of the first 3 pages, "), "{}", out.text);
+    assert!(out.text.ends_with("\n\nThree blue boxes") && out.images.is_empty());
+    assert_eq!(*asked.lock().unwrap(), [(url, 3)]);
+    // The pages together stay within what one page may hold.
+    assert!(files::scans(scan().as_bytes(), 100).await.is_empty());
 }
