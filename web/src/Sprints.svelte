@@ -17,6 +17,7 @@
   import { Button, Card, Segmented, Status, correction } from './lib/ui'
   import { columnStates, unitRunState } from './statusMap'
   import Cancel from './Cancel.svelte'
+  import Hold from './Hold.svelte'
   import LimitPause from './LimitPause.svelte'
   import RouteSwitch from './RouteSwitch.svelte'
   import Progress from './Progress.svelte'
@@ -139,6 +140,8 @@
                     <Status state="you" label="Question for you" embedded class={'status ' + state.status}/>
                   {:else if waitsForYou(item) && !ws.stale}
                     <Status state="you" label="Waits for you" embedded class={'status ' + state.status}/>
+                  {:else if item.on_hold && active(item.status) && !latest.cancel_requested && !ws.stale}
+                    <Status state="waiting" label="Paused" embedded class={'status ' + state.status}/>
                   {:else}
                     <RunStatus run={latest} {...state} label={unit && !latest.cancel_requested ? 'DEV working' : state.label} embedded/>
                   {/if}
@@ -209,6 +212,7 @@
                 {#if delivery && !delivery.bot_pr && !item.job_followup && (active(item.status) || delivery.stage === 'limited')}
                   <RouteSwitch run={item.id} {delivery}/>
                 {/if}
+                {#if delivery && !delivery.bot_pr && active(item.status)}<Hold run={item}/>{/if}
                 {#if waiting}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Answer in chat</button>
                 {:else if canSteer(latest)}

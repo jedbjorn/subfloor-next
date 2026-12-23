@@ -762,6 +762,12 @@ impl Turn {
         self
     }
 
+    /// With the repairs, YOLO and Live drive of the work it goes on with.
+    pub(crate) fn on_terms(mut self, repairs: u8, yolo: bool, live_drive: bool) -> Self {
+        (self.repairs, self.yolo, self.live_drive) = (Some(repairs), yolo, live_drive);
+        self
+    }
+
     /// Whether a launch request reads an on/off field of this name, so a
     /// role's proposal can carry a switch only if a launch would take it.
     /// Setup is not a switch on a Build or a Sprint.

@@ -240,6 +240,20 @@ enum Action {
     },
     /// Stop the selected queued or running turn
     Cancel { run: Uuid },
+    /// Pause a sprint or a mini-sprint: a running step finishes, the next one waits
+    Pause {
+        run: Uuid,
+        /// One unit of a sprint whose units run side by side
+        #[arg(long, value_parser=clap::value_parser!(u8).range(1..=10))]
+        unit: Option<u8>,
+    },
+    /// Let paused work go on
+    Resume {
+        run: Uuid,
+        /// One unit of a sprint whose units run side by side
+        #[arg(long, value_parser=clap::value_parser!(u8).range(1..=10))]
+        unit: Option<u8>,
+    },
     /// Pick the model for a seat of a running or paused sprint, from its next step on
     Route {
         run: Uuid,
@@ -905,6 +919,12 @@ async fn main() -> Result<()> {
         Action::Cancel { run } => client
             .post(format!("{base}/runs/{run}/cancel"))
             .json(&json!({})),
+        Action::Pause { run, unit } => client
+            .post(format!("{base}/runs/{run}/hold"))
+            .json(&json!({"paused":true,"unit":unit})),
+        Action::Resume { run, unit } => client
+            .post(format!("{base}/runs/{run}/hold"))
+            .json(&json!({"paused":false,"unit":unit})),
         Action::Route {
             run,
             role,

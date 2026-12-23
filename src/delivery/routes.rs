@@ -1,11 +1,12 @@
 //! The sprint's planner manages it. On the operator's instruction in the
 //! planner's chat, PLN may set the model for a seat of one of that
-//! operator's active sprints. Only a whole reply for the current turn
+//! operator's active sprints, or act on the sprint (`manage`). Only a whole reply for the current turn
 //! counts, as for DevOps operations; the host checks the sprint and the
 //! model before anything changes. The operator's own picks still come first.
 use super::{
     Plan,
     limits::{go_on, listed, waiting_seat},
+    manage::{self, Act},
 };
 use crate::{
     App,
@@ -21,7 +22,10 @@ use uuid::Uuid;
 struct Reply {
     version: u8,
     turn: String,
-    route: Route,
+    #[serde(default)]
+    route: Option<Route>,
+    #[serde(default)]
+    manage: Vec<manage::Act>,
 }
 
 #[derive(Deserialize)]
@@ -54,14 +58,21 @@ pub(crate) async fn offer(
     project: Uuid,
     turn: Uuid,
 ) -> anyhow::Result<Option<Offer>> {
-    let sprints = sqlx::query_as::<_, (i32, String, Value, Value, Value)>(
+    let sprints = sqlx::query_as::<_, (i32, String, Value, Value, Value, Value, bool)>(
         "SELECT w.number,w.title,r.delivery,coalesce((SELECT jsonb_agg(jsonb_build_array(o.role,o.unit,o.provider,o.model,o.set_by)
                 ORDER BY o.created_at) FROM route_overrides o WHERE o.run_id=r.id),'[]'),
             -- Units with runs of their own wait at a limit by themselves.
             coalesce((SELECT jsonb_agg(jsonb_build_object('unit',i.unit,'seat',u.delivery#>'{paused,seat}',
                     'provider',u.delivery#>'{paused,provider}','reset_at',u.delivery#>'{paused,reset_at}') ORDER BY i.unit)
                 FROM work_items i JOIN runs u ON u.id=i.unit_run
-                WHERE i.run_id=r.id AND u.status='blocked' AND u.delivery->>'stage'='limited'),'[]')
+                WHERE i.run_id=r.id AND u.status='blocked' AND u.delivery->>'stage'='limited'),'[]'),
+            coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('unit',i.unit,'title',i.title,'state',i.state,
+                    'waits',i.waits,'paused',nullif(i.on_hold,false),'question',left(coalesce(q.fields#>>'{0,question}',u.question),1000)))
+                    ORDER BY i.position)
+                FROM work_items i LEFT JOIN runs u ON u.id=i.unit_run
+                LEFT JOIN LATERAL (SELECT fields FROM run_questions WHERE run_id=u.id AND status='pending'
+                    ORDER BY created_at DESC LIMIT 1) q ON true
+                WHERE i.run_id=r.id),'[]'),r.on_hold
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN work_labels w ON w.run_id=r.id
          WHERE c.project_id=$1 AND c.owner_login=$2 AND r.kind='sprint' AND r.delivery IS NOT NULL
@@ -90,13 +101,7 @@ pub(crate) async fn offer(
     };
     let active: Vec<Value> = sprints
         .iter()
-        .map(|(number, title, plan, picks, waiting)| {
-            let units: Vec<_> = plan["units"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|u| u["id"].clone())
-                .collect();
+        .map(|(number, title, plan, picks, waiting, units, on_hold)| {
             let pause = |p: &Value| {
                 json!({"seat":p["seat"],"unit":p["unit"],"provider":p["provider"],
                     "until":p["reset_at"].as_i64().map(clock)})
@@ -106,7 +111,7 @@ pub(crate) async fn offer(
                 .into_iter()
                 .chain(waiting.as_array().into_iter().flatten().map(pause))
                 .collect();
-            json!({"sprint":number,"title":title,"stage":plan["stage"],"paused_at_limit":(!paused.is_empty()).then_some(paused),
+            json!({"sprint":number,"title":title,"stage":plan["stage"],"paused":on_hold,"paused_at_limit":(!paused.is_empty()).then_some(paused),
                 "preset":{"PLN":lead(&plan["planner"]),"DEV":lead(&plan["rounds"][0]["developer"]),
                     "REV":lead(&plan["reviewer"])},
                 "picks":picks,"units":units})
@@ -153,7 +158,7 @@ pub(crate) async fn offer(
     let example = json!({"version":1,"turn":turn,"route":{"sprint":active[0]["sprint"],"role":"DEV",
         "unit":null,"provider":"codex","model":"<a listed model>","effort":null}});
     let guidance = format!(
-        "\nSprint seats. You manage these active sprints. Only when the operator's current message asks you to change which model runs a seat (PLN, DEV or REV, or one DEV unit), reply with exactly this one JSON object and nothing else:\n{example}\nIt applies from that seat's next step for the rest of the sprint. The operator's own picks come first. Use only a model and effort from the lists; an OpenCode model takes only a DEV seat, with effort null. Otherwise answer normally and never emit this object.{paused}\nActive sprints: {}\nListed models: {}\n",
+        "\nSprint seats. You manage these active sprints. Only when the operator's current message asks you to change which model runs a seat (PLN, DEV or REV, or one DEV unit), reply with exactly this one JSON object and nothing else:\n{example}\nIt applies from that seat's next step for the rest of the sprint. The operator's own picks come first. Use only a model and effort from the lists; an OpenCode model takes only a DEV seat, with effort null. {ACTS} Otherwise answer normally and never emit either object.{paused}\nActive sprints: {}\nListed models: {}\n",
         json!(active),
         Value::Object(lists)
     );
@@ -174,22 +179,95 @@ impl Offer {
             .or_else(|| text.strip_prefix("```"))
             .and_then(|t| t.strip_suffix("```"))
             .map_or(text, str::trim);
-        if !text.starts_with('{') || !text.contains("\"route\"") {
+        if !text.starts_with('{') || !["\"route\"", "\"manage\""].iter().any(|k| text.contains(k)) {
             return None;
         }
-        Some(match self.set(app, text).await {
-            Ok(line) => line,
-            Err(why) => format!("No model changed. {why}"),
+        let reply = match serde_json::from_str::<Reply>(text) {
+            Ok(reply) if reply.version == 1 && reply.turn == self.turn.to_string() => reply,
+            Ok(_) => return Some(format!("{NOTHING} That instruction was not for this turn.")),
+            Err(_) => {
+                return Some(format!(
+                    "{NOTHING} Ask again with one sprint and what to do."
+                ));
+            }
+        };
+        let mut lines = Vec::new();
+        if let Some(route) = reply.route {
+            lines.push(match self.set(app, route).await {
+                Ok(line) => line,
+                Err(why) => format!("No model changed. {why}"),
+            });
+        }
+        for act in &reply.manage {
+            lines.push(match self.act(app, act).await {
+                Ok(line) => line,
+                Err(why) => format!("{NOTHING} {why}"),
+            });
+        }
+        if lines.is_empty() {
+            lines.push(NOTHING.into());
+        }
+        Some(lines.join("\n"))
+    }
+
+    /// One act on a sprint, with the operator's own rights and no others.
+    async fn act(&self, app: &App, act: &Act) -> Result<String, String> {
+        let number = act.sprint();
+        let id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT r.id FROM runs r JOIN conversations c ON c.id=r.conversation_id
+             JOIN work_labels w ON w.run_id=r.id
+             WHERE c.project_id=$1 AND c.owner_login=$2 AND w.number=$3 AND r.kind='sprint'
+               AND r.conducted AND NOT r.cancel_requested AND r.status IN ('queued','running','blocked')",
+        )
+        .bind(self.project)
+        .bind(&self.login)
+        .bind(number)
+        .fetch_optional(&app.db)
+        .await
+        .map_err(|_| UNAVAILABLE.to_owned())?
+        .ok_or_else(|| format!("Sprint #{number} is not an active sprint of yours in this project."))?;
+        let what = |unit: &Option<i32>| match unit {
+            Some(unit) => format!("Unit {unit} of Sprint #{number}"),
+            None => format!("Sprint #{number}"),
+        };
+        let why = |e: crate::ApiError| e.1;
+        Ok(match act {
+            Act::Pause { unit, .. } => {
+                manage::hold(app, &self.login, id, *unit, true)
+                    .await
+                    .map_err(why)?;
+                format!(
+                    "{} is paused. A step that runs now finishes first. Merges you allowed still go through.",
+                    what(unit)
+                )
+            }
+            Act::Resume { unit, .. } => {
+                manage::resume(app, &self.login, id, *unit)
+                    .await
+                    .map_err(why)?;
+                format!("{} goes on.", what(unit))
+            }
+            Act::Order { units, .. } => {
+                let now = manage::order(app, &self.login, id, units)
+                    .await
+                    .map_err(why)?;
+                let now: Vec<_> = now.iter().map(i32::to_string).collect();
+                format!("Next in Sprint #{number}: unit {}.", now.join(", then "))
+            }
+            Act::Tell { unit, text, .. } => {
+                let done = manage::tell(app, &self.login, id, *unit, text)
+                    .await
+                    .map_err(why)?;
+                format!(
+                    "{}: {done}\n\n> {}",
+                    what(unit),
+                    text.trim().replace('\n', "\n> ")
+                )
+            }
         })
     }
 
-    async fn set(&self, app: &App, text: &str) -> Result<String, String> {
-        let reply: Reply = serde_json::from_str(text)
-            .map_err(|_| "Ask again with one sprint, seat and listed model.".to_owned())?;
-        if reply.version != 1 || reply.turn != self.turn.to_string() {
-            return Err("That instruction was not for this turn.".into());
-        }
-        let route = reply.route;
+    async fn set(&self, app: &App, route: Route) -> Result<String, String> {
         if !matches!(route.role.as_str(), "PLN" | "DEV" | "REV")
             || route
                 .unit
@@ -294,4 +372,6 @@ impl Offer {
     }
 }
 
+const ACTS: &str = r#"When it asks you to act on a sprint, reply the same way with "manage" in place of "route": a list of {"do":"pause","sprint":N,"unit":U} (no unit: the whole sprint), {"do":"resume",…} (also to keep going after review rounds), {"do":"order","sprint":N,"units":[U,…]} (what starts first), {"do":"tell","sprint":N,"unit":U,"text":"…"} (answer or steer DEV, in the operator's sense). Merging and changing the spec stay theirs."#;
+const NOTHING: &str = "Nothing changed.";
 const UNAVAILABLE: &str = "The server could not save it. Try again.";

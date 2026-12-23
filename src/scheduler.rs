@@ -276,6 +276,8 @@ pub(crate) enum Wait {
     Turn,
     /// A server update waiting for idle goes before the next step.
     Server,
+    /// The person paused this work.
+    Paused,
 }
 
 fn cli_name(provider: &str) -> &str {
@@ -299,6 +301,7 @@ impl Wait {
             Self::Processor => "Waiting for the processor".into(),
             Self::Turn => "Waiting for a free turn".into(),
             Self::Server => "Waiting for the server update".into(),
+            Self::Paused => "Paused".into(),
         }
     }
 }
@@ -465,16 +468,20 @@ struct Row {
     provider: String,
     class: i32,
     step: bool,
+    on_hold: bool,
     seated: bool,
 }
 
 // A conducted envelope is never a turn: its steps are (src/conductor). A
 // step takes a seat of its own role, preferring the seat its work last had,
 // and keeps its work's place in the queue, so work already running goes on
-// before work launched after it, as when it held one turn throughout. Its
-// class is its envelope's: a step of a job follow-up or a maintenance turn
+// before work launched after it, as when it held one turn throughout. The
+// units of a sprint go in the sprint's order, at the sprint's place. The
+// class is the envelope's: a step of a job follow-up or a maintenance turn
 // is background work, any other step is delivery, as is a role-woken turn.
-const SNAPSHOT: &str = "SELECT r.id,r.status,run_ms(e.created_at) AS created,c.project_id,
+const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_at)+i.position FROM runs s
+            JOIN work_items i ON i.id=e.sprint_item WHERE s.id=e.sprint_run AND e.sprint_launched),
+            run_ms(e.created_at)) AS created,c.project_id,
         coalesce(p.mode,'') AS mode,c.id AS conversation_id,coalesce(r.seat,c.role) AS role,
         CASE WHEN r.parent_run IS NULL THEN c.lane ELSE coalesce(
             (SELECT s.lane FROM runs s WHERE s.parent_run=r.parent_run AND s.seat=r.seat
@@ -485,6 +492,7 @@ const SNAPSHOT: &str = "SELECT r.id,r.status,run_ms(e.created_at) AS created,c.p
              WHEN r.delivery IS NOT NULL OR r.kind IN ('sprint','step') OR r.role_message IS NOT NULL THEN 1
              ELSE 0 END AS class,
         r.parent_run IS NOT NULL AS step,
+        r.parent_run IS NOT NULL AND r.status='queued' AND work_on_hold(e) AS on_hold,
         coalesce(team_size(p.mode,coalesce(r.seat,c.role))>0,false) AS seated
     FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id) JOIN conversations c ON c.id=e.conversation_id
     LEFT JOIN projects p ON p.id=c.project_id
@@ -563,6 +571,10 @@ async fn pass(
     let (mut running, mut queued) = (Vec::new(), Vec::new());
     for row in rows {
         if row.step && row.status == "queued" && !winding.contains(&row.id) {
+            if row.on_hold {
+                paused.push((row.id, Wait::Paused));
+                continue;
+            }
             if server_update {
                 paused.push((row.id, Wait::Server));
                 continue;

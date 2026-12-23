@@ -151,9 +151,12 @@ def exercise(h, project, fresh):
     row = current(run)["delivery"]
     assert "parallel" not in row and [u["state"] for u in row["units"]] == ["active", "pending"], row
     assert "unit_runs" not in board(run) and sql("SELECT count(*) FROM runs WHERE sprint_run IS NOT NULL") == "0"
+    # They have no pause of their own.
+    request("runs/" + run["id"] + "/hold", {"paused": True, "unit": 2}, status=409)
     request("runs/" + run["id"] + "/cancel", {})
     let("old-one")
     h.wait_for(run, "cancelled")
+    request("runs/" + run["id"] + "/hold", {"paused": False}, status=409)
     assert not calls.exists()
     print("✓ Without GitHub units share the sprint's checkout and run one after another, as before.", flush=True)
 
@@ -401,6 +404,61 @@ def exercise(h, project, fresh):
     finished(run, 60)
     print("✓ A unit's question waits for the person alone. Their own turn in its chat takes the unit over and"
           " merges on their word only.", flush=True)
+
+    # ---- The planner runs it on the person's word
+    def pln(*acts):
+        said = request(path + "/runs", {"kind": "ask", "role": "PLN", "selection": claude,
+                                        "prompt": "MANAGE_DIRECTIVE " + json.dumps(acts)})
+        return h.wait_for(said, "complete")["answer"]
+
+    run = sprint(*(unit(f"Task {n}", f"HOLD:p{n}", write={f"p{n}.txt": "p\n"}) for n in range(1, 5)), merge_approved=True)
+    until(lambda: started("p1") and started("p2"), what="two running")
+    until(lambda: "run" in units(run)[4], what="the others in the queue")
+    no = current(run)["work_ref"]["number"]
+    assert pln({"do": "order", "sprint": no, "units": [4]}) == f"Next in Sprint #{no}: unit 4, then 3."
+    assert pln({"do": "order", "sprint": no, "units": [1]}) == \
+        "Nothing changed. Only units that have not started can change places."
+    assert pln({"do": "merge", "sprint": no}) == "Nothing changed. Ask again with one sprint and what to do."
+    assert pln({"do": "pause", "sprint": 999}) == \
+        "Nothing changed. Sprint #999 is not an active sprint of yours in this project."
+    let("p1")
+    until(lambda: started("p4"), what="unit 4 before unit 3")
+    assert not started("p3")
+    paused = "is paused. A step that runs now finishes first. Merges you allowed still go through."
+    assert pln({"do": "pause", "sprint": no, "unit": 3}, {"do": "pause", "sprint": no}) == \
+        f"Unit 3 of Sprint #{no} {paused}\nSprint #{no} {paused}"
+    until(lambda: (current(run)["progress"] or "").startswith("Paused · "), what="the sprint's line")
+    let("p2")
+    until(lambda: current(unit_run(run, 2))["progress"] == "Paused", what="unit 2 between steps")
+    time.sleep(1.5)
+    assert not started("p3") and board(run)["on_hold"] and units(run)[3]["paused"]
+    if os.environ.get("SF_SCREENSHOTS"):
+        browse("paused", run, 0)
+    assert pln({"do": "resume", "sprint": no}) == f"Sprint #{no} goes on."
+    let("p4")
+    until(lambda: units(run)[2]["state"] == units(run)[4]["state"] == "done", 60, "the others done")
+    assert not started("p3"), "paused on its own"
+    assert request("runs/" + run["id"] + "/hold", {"paused": False, "unit": 3})["ok"]
+    let("p3")
+    finished(run, 60)
+    # It passes the person's answer on; the merge stays theirs.
+    run = sprint(unit("Asking again", ask="Which currency?", write={"again.txt": "a\n"}), unit("Later", requires=[1], write={"later.txt": "l\n"}))
+    asked = unit_run(run, 1)["id"]
+    waits(run, 1, "Waits for your answer")
+    no = current(run)["work_ref"]["number"]
+    assert pln({"do": "tell", "sprint": no, "unit": 2, "text": "Hello"}) == "Nothing changed. That unit has not started."
+    assert pln({"do": "tell", "sprint": no, "unit": 1, "text": "Euro."}) == \
+        f"Unit 1 of Sprint #{no}: DEV goes on with it in its chat. Its merge waits for your own word.\n\n> Euro."
+    until(lambda: unit_run(run, 1)["id"] != asked, what="the unit taken over")
+    reply = unit_run(run, 1)
+    prompt = current(reply)["prompt"]
+    assert prompt.startswith("Euro.") and "Passed on by PLN" in prompt, prompt
+    finished(reply)
+    waits(run, 1, f"Waits for you to merge #{number(reply)}")
+    request("runs/" + run["id"] + "/cancel", {})
+    h.wait_for(run, "cancelled")
+    print("✓ On the person's word PLN pauses and resumes a sprint or a unit, changes what starts first and passes"
+          " an answer to DEV. It cannot merge.", flush=True)
 
     # ---- Cancel ends the units too
     run = sprint(unit("Long one", "HOLD:d1", write={"d1.txt": "1\n"}), unit("Long two", "HOLD:d2", write={"d2.txt": "2\n"}),

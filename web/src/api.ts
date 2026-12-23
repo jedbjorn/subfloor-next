@@ -449,6 +449,8 @@ export interface Run extends WorkRefs {
   question?: string
   /** The units of a sprint that run side by side. */
   unit_runs?: UnitRun[] | null
+  /** Paused by the person, or by PLN on their word: the next step waits. */
+  on_hold?: boolean
   request_id: string | null
   delivery: Delivery | null
   lead_policy: { primary: Lead; fallback: Fallback } | null
