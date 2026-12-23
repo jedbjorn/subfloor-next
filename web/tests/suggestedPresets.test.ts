@@ -34,7 +34,7 @@ test('all 16 pairs in both directions and single-provider setup', () => {
   const matrix = {
     DEV: dev, ADM: dev,
     PLN: ['Fable high / Astra high', 'Opus high / Sol high', 'Sonnet medium / Sol medium', 'Sol medium / Sonnet medium'],
-    REV: ['Opus high / Astra medium', 'Sonnet high / Sol high', 'Sol medium / Sonnet medium', 'Sonnet medium / Sol medium'],
+    REV: ['Opus high / Astra medium', 'Sonnet high / Sol high', 'Sonnet medium / Sol medium', 'Sonnet medium / Sol medium'],
   }
   function describe(lead: Lead) {
     return Object.keys(ids).find(key => ids[key] === lead.model) + ' ' + lead.effort
@@ -55,4 +55,7 @@ test('all 16 pairs in both directions and single-provider setup', () => {
     })
     assert.deepEqual(pairs, matrix[role])
   }
+  // REV comes from another AI family than the one that builds.
+  for (const workload of ['big', 'medium', 'quick', 'question'] as Workload[])
+    assert.notEqual(suggest('REV', workload, 'both', ids, catalog, '').provider, suggest('DEV', workload, 'both', ids, catalog, '').provider)
 })
