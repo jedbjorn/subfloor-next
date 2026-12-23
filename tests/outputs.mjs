@@ -108,7 +108,7 @@ try {
   await page.getByText('No files match these filters.').waitFor()
   assert.equal(await filter('File type').inputValue(), 'markdown')
   await filter('Retention').selectOption('kept')
-  await docs.getByRole('link', {name: 'Review Mini-sprint #1 · Correct the invoice total.', exact: true}).click()
+  await docs.getByRole('link', {name: 'Review Quick fix #1 · Correct the invoice total.', exact: true}).click()
   await page.locator('.review').waitFor()
   assert.equal(await page.getByLabel('Select run').inputValue(), run)
   await page.goBack()

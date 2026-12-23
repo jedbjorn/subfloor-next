@@ -92,7 +92,7 @@ impl Batch {
         let kind = if self.kind == "sprint" {
             "Sprint"
         } else {
-            "Build"
+            "Quick fix"
         };
         for (item, label) in [
             (&self.work_ref, kind),

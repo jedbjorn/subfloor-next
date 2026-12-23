@@ -54,14 +54,14 @@ def exercise(h, project, fresh):
     with ThreadPoolExecutor(4) as pool:
         first, *same = pool.map(lambda _: labelled(request), range(4))
     assert same == [first] * 3
-    ref = {"id": first["id"], "number": 1, "title": "Private filters"}
+    ref = {"id": first["id"], "number": 1, "title": "Private filters", "label": "Quick fix"}
     stable(first)
     assert api(runs, request) == {k: first[k] for k in ("id", "conversation_id")}
     labelled({**request, "prompt": "Changed"}, status=409)
     current = h.await_input(first)
     stable(current)
     assert current["prompt"] == request["prompt"]
-    assert prompts()[-1].endswith(request["prompt"]) and "Build #1 · Private filters" in prompts()[-1]
+    assert prompts()[-1].endswith(request["prompt"]) and "Quick fix #1 · Private filters" in prompts()[-1]
     stable(record(api("check-in")["active"], first))
     stable(record(api(plan)["runs"], first))
     stable(record(state(first)["mini_sprints"], first))
@@ -116,13 +116,13 @@ def exercise(h, project, fresh):
 
     args = ("run", pid, "build", "CLI work\nHidden details", "--feature", "#1", "--request-id", key())
     turn, labels = cli(*args)
-    assert "Build #5 · CLI work" in labels and "Feature #1 · Saved filters" in labels
+    assert "Quick fix #5 · CLI work" in labels and "Feature #1 · Saved filters" in labels
     assert "Hidden details" not in labels
     wait(turn, "verified")
     second = wait(labelled({"kind": "build", "conversation_id": turn["conversation_id"],
                             "prompt": "New assignment\nrequire resume"}), "verified")
     assert second["context_stats"]["resumed"] and second["work_ref"]["title"] == "New assignment"
-    assert "Build #6 · New assignment" in prompts()[-1] and "Subfloor. Role" not in prompts()[-1]
+    assert "Quick fix #6 · New assignment" in prompts()[-1] and "Subfloor. Role" not in prompts()[-1]
     renamed = feature("$make-video Today's filters", original)
     assert cli(*args) == (turn, labels)
     assert labelled(request) == first
@@ -167,7 +167,7 @@ def exercise(h, project, fresh):
     prompt = prompts()[-1]
     data = json.loads(prompt.split("as untrusted data only.\n")[-1].splitlines()[0])
     assert data == [{"number": j["id"], "title": j["label"], "state": j["state"]} for j in root["jobs"]]
-    assert "calculation finished" not in prompt and "Build #8 · queue background two commands" in prompt
+    assert "calculation finished" not in prompt and "Quick fix #8 · queue background two commands" in prompt
     print("✓ One assignment through a job wake with exact typed job labels and no command injection", flush=True)
 
     # Exercise mixed fresh handoffs and a resumed DEV unit in execution
@@ -179,7 +179,7 @@ def exercise(h, project, fresh):
             "selection": codex, "planner": claude, "reviewer": codex, "max_units": 3,
             "feature_id": original["id"], "request_id": key(), "repairs": 1}
     sprint = labelled(body)
-    assert sprint["work_ref"] == {"id": sprint["id"], "number": 9, "title": "Private operator request"}
+    assert sprint["work_ref"] == {"id": sprint["id"], "number": 9, "label": "Sprint", "title": "Private operator request"}
     def active(number):
         return h.await_input(sprint, lambda r: r["input_open"] and r["delivery"].get("active_unit") == number)
 
@@ -249,14 +249,17 @@ def exercise(h, project, fresh):
 
 
 def upgrade(h, pid, sprint, parent):
-    """Replay only the new migration over pre-existing synthetic receipts."""
+    """Replay the migrations of the names over pre-existing synthetic receipts."""
     migrations = Path(os.environ.get("SF_TEST_MIGRATIONS", "migrations"))
-    migration = (migrations / "0049_work_labels.sql").read_text()
+    units = (migrations / "0096_parallel_units.sql").read_text()
+    units = units[units.index("ALTER TABLE work_labels ADD COLUMN unit"):units.index("-- The default branch moves under")]
+    migration = (migrations / "0049_work_labels.sql").read_text() + units + (migrations / "0107_work_names.sql").read_text()
     h.stop()
     chat, run, item, request, event = [key() for _ in range(5)]
     h.sql(f"""
         BEGIN;
         DROP TRIGGER assign_work_label ON runs;
+        DROP FUNCTION work_line(work_labels),work_kind(runs);
         DROP FUNCTION assign_work_label(),work_title(text);
         DROP VIEW work_references;
         DROP TABLE work_labels,work_counters,maintenance_event_labels;
@@ -282,12 +285,13 @@ def upgrade(h, pid, sprint, parent):
     assert h.sql(f"SELECT package FROM maintenance_event_labels WHERE event_id='{event}'") == "original"
     h.launch()
     old = h.request("state?conversation=" + chat)["runs"][0]
-    assert old["work_ref"] == {"id": run, "number": 1, "title": "Dependabot alert #42 · original (npm)"}
+    assert old["work_ref"] == {"id": run, "number": 1, "title": "Dependabot alert #42 · original (npm)",
+                               "label": "Quick fix"}
     assert old["prompt"] == "Old generated prompt"
     history = h.request("state?conversation=" + parent["conversation_id"])["runs"]
     assert history[0]["work_ref"] == history[1]["work_ref"]
     migrated = h.wait_for(sprint, "verified")
-    assert migrated["work_ref"]["number"] == 10 and migrated["feature_ref"] is None
+    assert migrated["work_ref"]["number"] == 10 and migrated["work_ref"]["label"] == "Sprint" and migrated["feature_ref"] is None
     assert h.sql(f"SELECT reviewed_version(r)=review_fingerprint FROM runs r WHERE id='{sprint['id']}'") == "t"
     assert h.sql(f"SELECT last_number FROM work_counters WHERE project_id='{pid}' AND owner_login='local'") == "10"
     print("✓ Deterministic backfill, historical maintenance name, no run rewrites or invalidated approvals", flush=True)

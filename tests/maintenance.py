@@ -119,7 +119,7 @@ def exercise(h, project, fresh):
     assert run["delivery"]["rounds"][0]["verdict"] == "approved"
     assert "minimist" in run["prompt"] and "PRIVATE" not in run["prompt"]
     assert item()["work_ref"] == item(2)["work_ref"] == run["work_ref"] == {
-        "id": run["id"], "number": 1, "title": "Dependabot alert #1 · minimist (npm)"
+        "id": run["id"], "number": 1, "label": "Quick fix", "title": "Dependabot alert #1 · minimist (npm)"
     }
     assert item(42, "pr")["work_ref"] is None
     assert item()["state"] == "integration" and item(2)["state"] == "tracked"

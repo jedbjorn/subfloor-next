@@ -136,7 +136,7 @@ Checks M20 D20 U13
 1. In **Chats → DEV → New chat → Ask**, try “Where does this project calculate the total?” Ask runs commands to find out and never edits files. For test suggestions, choose **ADM → New chat → Suggest checks**.
 2. For a quick change, select **DEV → Build**. Sending the request starts one DEV turn and any saved check. The first edit uses a separate worktree from committed HEAD. Follow-ups keep that worktree. Uncommitted edits stay in the source checkout.
 3. To add a reviewer in Solo or Team, choose **Review & Live drive → Independent review with REV** before sending. Confirm the saved check and REV model. Optionally add [Live drive](#set-up-live-drive). Choose **Apply options**.
-4. Send the message. Every Build appears under **Sprints → Mini-sprints**. A supported Codex lead can use up to five native helpers at once, one level deep. Claude Code uses restricted file tools. Open **Review changes** to inspect the result.
+4. Send the message. It appears under **Sprints → Builds** as a numbered quick fix. A supported Codex lead can use up to five native helpers at once, one level deep. Claude Code uses restricted file tools. Open **Review changes** to inspect the result.
 
 Checks W01 W02 W03 W15 W17
 
@@ -162,7 +162,7 @@ Checks U13 U14 O01 O06 P05 P06 D18
 ## Set up Quality once
 
 1. In **Settings → Model presets → Delivery defaults** choose **Use Quality for quick and medium**. Add **Live drive** to either workload if it should exercise the running candidate. Select **Save defaults**. Your choice follows your account in this project.
-2. In an empty DEV chat, choose **Quick fix**, or **Build** and **Medium feature** under the composer. The line below shows the delivery choice. Describe the change and send. The new mini-sprint appears on the board.
+2. In an empty DEV chat, choose **Quick fix**, or **Build** and **Medium feature** under the composer. The line below shows the delivery choice. Describe the change and send. The new quick fix appears on the board.
 3. If a check or scenario is missing, choose **Open Admin**. Tell ADM what success looks like. Return to your draft once ADM has tested the settings. An existing ADM draft stays intact.
 4. **Live drive** includes automatic repairs. You can change the delivery options for one request. For example, use **Direct this time** if you want to proceed without independent review.
 
@@ -348,7 +348,7 @@ Checks V04 V05 V15 V16 V17 V21 V23
 
 ## Track progress
 
-1. Open **Sprints → All**, **Mini-sprints** or **Sprints**. Your private board shows each assignment once. A repair or background follow-up stays on its original card. Read-only questions stay in Chats.
+1. Open **Sprints → All**, **Builds** or **Sprints**. Builds are quick fixes from DEV and mini-sprints from PLN. Your private board shows each assignment once. A repair or background follow-up stays on its original card. Read-only questions stay in Chats.
 2. Open **Review run → Timeline** for the current role, round, pending work and step durations. The bar counts completed steps. A new repair adds steps. A long DEV turn stays active until its actual handoff.
 3. The layered mark moves during model work. Checks, Live drive, queues and job waits have their own indicators. Reduced motion keeps the phase labels. Leave the host running and reconnect from any client.
 4. **Ahead** counts assignments and integrated dev checks sharing the worker. Queue wait is separate from execution time. The server clock measures elapsed work from dispatch. Cancellation, interruption and stalls preserve completed steps and show where work stopped.

@@ -6,7 +6,7 @@ SELECT jsonb_build_object('by',CASE w.owner_login WHEN 'local' THEN $3 ELSE w.ow
     'kind',w.kind,'stage',w.stage,'feature',feature_reference($1,w.feature_id),'started_at',to_char(w.started_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 FROM (
     SELECT c.owner_login,r.feature_id,coalesce(r.started_at,r.created_at) AS started_at,
-        CASE WHEN r.kind='sprint' THEN 'sprint' WHEN r.delivery IS NULL THEN 'build' ELSE 'mini-sprint' END AS kind,
+        CASE WHEN r.kind='sprint' THEN 'sprint' WHEN l.label='Mini-sprint' THEN 'mini-sprint' ELSE 'build' END AS kind,
         CASE WHEN r.status='blocked' THEN CASE
                  WHEN s.at='limited' OR r.resume_at IS NOT NULL THEN 'paused'
                  WHEN s.at='escalated' OR r.reserve_held
@@ -21,6 +21,7 @@ FROM (
                  ELSE 'finishing' END END AS stage
     FROM runs r JOIN conversations c ON c.id=r.conversation_id
     JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+    LEFT JOIN work_labels l ON l.run_id=r.id
     CROSS JOIN LATERAL (SELECT r.delivery->>'stage' AS at) s
     WHERE r.status IN ('queued','running','blocked') AND r.kind IN ('build','sprint') AND NOT r.cancel_requested
       AND r.sprint_run IS NULL

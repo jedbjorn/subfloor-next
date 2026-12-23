@@ -12,7 +12,7 @@ export interface TeamWork {
   started_at: string
 }
 
-const kinds = { build: 'Build', 'mini-sprint': 'Mini-sprint', sprint: 'Sprint' }
+const kinds = { build: 'Quick fix', 'mini-sprint': 'Mini-sprint', sprint: 'Sprint' }
 
 export const teamStages: Record<TeamWork['stage'], { state: StatusState; label: string }> = {
   queued: { state: 'waiting', label: 'Queued' },

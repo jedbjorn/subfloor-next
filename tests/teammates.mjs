@@ -36,13 +36,13 @@ try {
     await page.waitForFunction(t => document.documentElement.dataset.theme === t, look)
     await team().waitFor()
     assert.equal(await team().getByRole('listitem').count(), 10)
-    await team().getByText(/^Build · Feature #\d+ · Sign in · Building · started /).waitFor()
-    await team().getByText(/^Build · Waiting on them · started /).waitFor()
+    await team().getByText(/^Quick fix · Feature #\d+ · Sign in · Building · started /).waitFor()
+    await team().getByText(/^Quick fix · Waiting on them · started /).waitFor()
     await shot('roadmap-' + name)
 
     await page.goto(at('&tab=roadmap&feature=' + ids.signin))
     await page.getByText(new RegExp('^Changed by ' + ids.user + ' · ')).waitFor()
-    await team().last().getByText(/^Build · Building · started /).waitFor()
+    await team().last().getByText(/^Quick fix · Building · started /).waitFor()
     await shot('feature-' + name)
 
     await page.goto(at('&tab=roadmap&stream=' + ids.stream))

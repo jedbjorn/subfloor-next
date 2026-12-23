@@ -825,7 +825,7 @@ async fn execute(
     let Some(mut a)=sqlx::query_as::<_,Assignment>("SELECT r.id,r.conversation_id,c.project_id,c.role,c.owner_login,r.feature_id,r.feature_context,r.provider,r.model,r.effort,r.kind,p.path,r.prompt,r.dev,r.verify,r.named_checks,r.machine_id,r.packs,r.pack_versions,r.revit_year,r.wake_on_jobs,r.job_parent,r.lead_policy,r.delivery,
         r.role_message IS NOT NULL AS woken,
         CASE WHEN r.kind='ask' AND NOT EXISTS(SELECT FROM runs w WHERE w.conversation_id=c.id AND w.kind<>'ask') THEN c.starter END AS starter,
-        CASE WHEN w.unit IS NULL THEN initcap(r.kind)||' #'||w.number ELSE 'Sprint #'||w.number||' unit '||w.unit END||' · '||w.title AS work_label,
+        work_line(w) AS work_label,
         CASE WHEN r.job_parent IS NOT NULL THEN (
             SELECT jsonb_agg(jsonb_build_object('number',j.id,'title',j.label,'state',j.state) ORDER BY j.id)
             FROM background_jobs j JOIN runs parent ON parent.id=j.source_run AND parent.conversation_id=c.id

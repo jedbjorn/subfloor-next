@@ -1,4 +1,4 @@
-import { reference, type ItemRef } from './references'
+import { reference, type WorkRef } from './references'
 import { botLabel, type BotSource, type GitHubSettings, type Receipt } from './github'
 
 export type Lead = { provider: 'codex' | 'claude'; model: string; effort: string }
@@ -33,7 +33,7 @@ export type Item = {
   checked_ms: number; run_id: string | null; conversation_id: string | null; can_prepare: boolean
   can_verify: boolean; hold: string | null
   bot_pr: (Omit<BotSource, 'repository'> & { local: boolean; receipt: Receipt | null }) | null
-  work_ref?: ItemRef | null
+  work_ref?: WorkRef | null
 }
 
 export function samePR(item: Item) {

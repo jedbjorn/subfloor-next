@@ -87,7 +87,7 @@ impl Work {
         let kind = match self.kind.as_str() {
             "sprint" => "a Sprint",
             "mini-sprint" => "a Mini-sprint",
-            _ => "a Build",
+            _ => "a Quick fix",
         };
         let feature = self.feature.as_ref().map_or_else(String::new, |f| {
             let title = crate::labels::single_line(&f.title);
@@ -186,8 +186,8 @@ mod tests {
         let rows = vec![linked, row(Value::Null, "waiting")];
         assert_eq!(
             lines(rows.clone(), None),
-            "- ana@example.com: a Build for Feature #4 · Sign in, in review, started 2026-12-22 14:02 UTC\n\
-             - ana@example.com: a Build, waiting on them, started 2026-12-22 14:02 UTC\n"
+            "- ana@example.com: a Quick fix for Feature #4 · Sign in, in review, started 2026-12-22 14:02 UTC\n\
+             - ana@example.com: a Quick fix, waiting on them, started 2026-12-22 14:02 UTC\n"
         );
         assert_eq!(lines(rows, Some(id)).lines().count(), 1);
         let many = vec![row(Value::Null, "building"); 15];

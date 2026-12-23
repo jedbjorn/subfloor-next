@@ -176,14 +176,39 @@ def exercise(h, project, fresh):
     api(path + "/team", {"mode": team})
     print("✓ A Solo project plans and runs a mini-sprint with no PLN preset saved; a sprint still needs a team", flush=True)
 
+    # ---- What each is called, for the person and for an agent.
+    def called(run):
+        return next(r for r in api("state?review=" + run["id"])["runs"] if r["id"] == run["id"])["work_ref"]
+
+    def told(run):
+        return sql(f"SELECT work_line(w) FROM work_labels w WHERE run_id='{run['id']}'")
+
+    quick = api(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "Tidy the sum", "selection": CODEX})
+    checked = api(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "Add both inputs", "selection": CODEX,
+                                   "reviewer": CODEX, "repairs": 1})
+    planned = mini()
+    refs = [called(run) for run in (quick, checked, planned)]
+    assert [ref["label"] for ref in refs] == ["Quick fix", "Quick fix", "Mini-sprint"], refs
+    assert [ref["number"] for ref in refs] == [refs[0]["number"] + n for n in range(3)], refs
+    assert told(quick) == f"Quick fix #{refs[0]['number']} · Tidy the sum"
+    assert told(planned) == f"Mini-sprint #{refs[2]['number']} · Add both inputs"
+    for run in (quick, checked, planned):
+        wait(run, "verified", timeout=120)
+    prompts = [json.loads(line)["prompt"] for line in logs[0].read_text().splitlines()]
+    assert any(told(quick) in prompt for prompt in prompts), prompts
+    print("✓ A Build from DEV is a quick fix, reviewed or not; PLN's is a mini-sprint; one series of numbers", flush=True)
+
     # ---- Upgrade with work under way: an earlier mini-sprint has no planner and ends with REV.
     before = turn("Tidy up.\n" + opening(kind="quick-fix", request="Tidy up."))
     going = api(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "Add both inputs REV_DELAY", "selection": CODEX,
                                  "reviewer": CODEX, "repairs": 1})
     queued = api(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "Add both inputs", "selection": CODEX,
                                   "reviewer": CODEX, "repairs": 1})
-    h.stop()
+    small = api(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "Add both inputs", "selection": CODEX})
     migrations = Path(os.environ.get("SF_TEST_MIGRATIONS", "migrations"))
+    names = (migrations / "0096_parallel_units.sql").read_text()
+    names = names[names.index("CREATE OR REPLACE FUNCTION assign_work_label"):names.index("-- The default branch moves under")]
+    h.stop()
     team = (migrations / "0065_team.sql").read_text()
     size = team[team.index("CREATE FUNCTION team_size"):team.index("-- A seat is a numbered lane")]
     # The earlier schema, and what an earlier DEV chat proposed there.
@@ -196,18 +221,26 @@ def exercise(h, project, fresh):
         ALTER TABLE runs ADD CONSTRAINT reviewed_delivery CHECK (delivery IS NULL OR
             (kind IN ('sprint','build') AND NOT wake_on_jobs AND job_parent IS NULL AND verify<>''
                 AND (kind='sprint' OR delivery->>'planner' IS NULL)));
+        DROP FUNCTION work_line(work_labels),work_kind(runs) CASCADE;
+        DROP VIEW work_references;
+        ALTER TABLE work_labels DROP COLUMN label;
+        {names}
         DROP FUNCTION handoff_offer_item(uuid);
         DROP TABLE handoff_offers;
-        DELETE FROM _sqlx_migrations WHERE version=106;
+        DELETE FROM _sqlx_migrations WHERE version>=106;
         COMMIT;""")
     assert not count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'")
     h.launch()
-    assert count("_sqlx_migrations", "version=106") == 1
+    assert count("_sqlx_migrations", "version>=106") == 2
     assert count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'") == 1
     for run in (going, queued):
         run = wait(run, "verified", timeout=120)
         assert run["delivery"]["stage"] == "approved" and not run["delivery"].get("agreed"), run["delivery"]
         assert not run["delivery"].get("conclusion") and "conclusion" not in steps(run)
+    # Reviewed work from before keeps its name and number. A plain Build was always a quick fix.
+    assert [called(run)["label"] for run in (going, queued, checked, small, quick)] == \
+        ["Mini-sprint"] * 3 + ["Quick fix"] * 2
+    assert [called(run)["number"] for run in (quick, checked, planned)] == [ref["number"] for ref in refs]
     # The proposal still opens and starts as a mini-sprint.
     row = next(r for r in api("state?conversation=" + before["conversation_id"])["runs"] if r["id"] == before["id"])
     assert row["launch"]["kind"] == "mini-sprint", row["launch"]

@@ -11,14 +11,16 @@ export function workLabel(item: Assignment) {
   const ref = item.work_ref
   // A unit with a run of its own shares its sprint's number.
   if (ref?.unit) return reference({ number: ref.number, title: 'Unit ' + ref.unit + ' · ' + (ref.title ?? '') }, 'Sprint')
-  return reference(ref ?? {}, item.kind === 'build' ? 'Mini-sprint' : 'Sprint')
+  return reference(ref ?? {}, ref?.label ?? (item.kind === 'build' ? 'Quick fix' : 'Sprint'))
 }
 
 export function matchesWork(query: string, item: Assignment, ...parts: (string | undefined)[]) {
   const term = query.trim()
   if (!term) return true
   if (/^#\d+$/.test(term)) return item.work_ref?.number === Number(term.slice(1))
-  return matches(term, workLabel(item), item.feature_ref ? featureLabel(item.feature_ref) : '', ...parts)
+  // Quick fixes were called mini-sprints once: a name written down then still finds its work.
+  const before = item.work_ref?.label === 'Quick fix' && term.includes('#') ? reference(item.work_ref, 'Mini-sprint') : ''
+  return matches(term, workLabel(item), before, item.feature_ref ? featureLabel(item.feature_ref) : '', ...parts)
 }
 
 export function unitLabel(id: number, units?: WorkUnit[]) {

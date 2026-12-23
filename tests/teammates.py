@@ -149,7 +149,7 @@ def exercise(h, project, fresh):
     stages = {"planning": "planning", "development": "building", "repair": "building", "checking": "review",
               "review": "review", "limited": "paused"}
     seeded = [seed("sprint", "blocked" if at == "limited" else "running", {"stage": at}, invoices["id"]) for at in stages]
-    seeded.append(seed("build", "blocked", {"stage": "escalated"}))
+    seeded.append(seed("build", "blocked", {"stage": "escalated", "agreed": True}))
     seeded.append(seed("build", "blocked", None, extra="Which one? " + PROMPT))
     seeded.append(seed("build", "blocked", None))  # over, and waiting for nobody
     # A plain Build at a usage limit goes on by itself.
@@ -176,8 +176,8 @@ def exercise(h, project, fresh):
     assert re.search(rf"- Decision #{new_number} · Totals show two decimals · {owner} {DAY}\n", given), given
     assert re.search(rf"- Decision #{proposed_number} · Sessions last a week · {member} {DAY}\n", given), given
     assert "In progress by teammates. Plan around it" in given
-    assert f"- {h.USER}: a Build for Feature #{signin['number']} · Sign in, building, started " in given, given
-    assert f"- {h.USER}: a Build, waiting on them, started " in given, given
+    assert f"- {h.USER}: a Quick fix for Feature #{signin['number']} · Sign in, building, started " in given, given
+    assert f"- {h.USER}: a Quick fix, waiting on them, started " in given, given
     replaced, before, accepted, listed, feature, document, noted, unnamed, _ = answers
     assert re.search(rf"By {re.escape(h.OWNER)} {DAY}\.", replaced) and re.search(
         rf"Decision #{old_number} · Totals are whole euros \(superseded\) · {re.escape(h.OWNER)} {DAY}", replaced), replaced

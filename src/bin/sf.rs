@@ -585,6 +585,8 @@ impl RunOptions {
 
 fn reference_label(item: &Value, label: &str) -> Option<String> {
     let number = item["number"].as_u64()?;
+    // Work says itself what it is called: a quick fix or a mini-sprint.
+    let label = item["label"].as_str().unwrap_or(label);
     let name = labels::single_line(item["title"].as_str()?);
     Some(format!("{label} #{number} · {name}"))
 }
@@ -666,7 +668,7 @@ async fn main() -> Result<()> {
         Action::Build { .. }
         | Action::Run {
             kind: Kind::Build, ..
-        } => Some("Build"),
+        } => Some("Quick fix"),
         Action::Sprint { .. }
         | Action::Run {
             kind: Kind::Sprint, ..

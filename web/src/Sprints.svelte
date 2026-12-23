@@ -39,7 +39,7 @@
   let query = $state('')
   let filter = $state('')
   let kind = $derived<LaunchKind>(ws.project!.mode === 'solo' ? 'mini-sprint' : 'sprint')
-  const filters = [['', 'All'], ['build', 'Mini-sprints'], ['sprint', 'Sprints']]
+  const filters = [['', 'All'], ['build', 'Builds'], ['sprint', 'Sprints']]
 
   function result(item: Run) {
     const latest = item.job_followup ?? item
@@ -97,7 +97,6 @@
         <button aria-pressed={kind === filter} onclick={() => filter = kind}>{label}</button>
       {/each}
     </Segmented>
-    {#if sprints.length}<p class="small dim">Builds appear as mini-sprints.</p>{/if}
   </div>
   {#if !sprints.length}
     <div class="empty" role="status">
@@ -288,7 +287,7 @@
   @media (max-width: 1030px) { .board { grid-template-columns: repeat(2,minmax(0,1fr)) } }
   @media (max-width: 600px) {
     .board { grid-template-columns: minmax(0,1fr) }
-    .vacantColumn, .page-tools p { display: none }
+    .vacantColumn { display: none }
     .page-tools :global(.segments) { width: 100% }
     .page-tools :global(.segments button) { flex: 1 1 auto; min-height: 32px }
     .running { order: -1 }

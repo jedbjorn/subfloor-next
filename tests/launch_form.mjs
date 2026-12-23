@@ -105,7 +105,7 @@ export async function launchForm(page, url, data, shot) {
   await quick.waitFor({ state: 'hidden' })
   await started.waitFor()
   assert.equal(await card.count(), 0)
-  assert.match(await started.innerText(), /^Started · Mini-sprint #1 · Make add return the sum\.\s*View$/)
+  assert.match(await started.innerText(), /^Started · Quick fix #1 · Make add return the sum\.\s*View$/)
   await looks('started')
   const build = (await work()).mini_sprints.find(run => run.prompt === 'Make add return the sum.')
   assert(build && build.conversation_id === chats.quick && build.workload === 'quick' && !build.delivery, JSON.stringify(build))

@@ -61,7 +61,7 @@ def check(h, project):
     assert json.loads(machine)[0]["title"] == title
     assert not any(c in human + machine for c in ("\x1b", "\u202e"))
     for label in (project["name"], "DEV (codex)", "s left", "Reçus 水 [2J Friday",
-                  "Build #1 · Improve totals", "Feature #1 · Weekly report", "Layout", PROMPT,
+                  "Quick fix #1 · Improve totals", "Feature #1 · Weekly report", "Layout", PROMPT,
                   "1  Summary first", "Lead with the key findings.", "2  Last month",
                   "Date range", "Which period should it cover?", " ".join(command), "--skip", "no permissions"):
         assert label in human, (label, human)

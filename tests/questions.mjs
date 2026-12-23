@@ -299,7 +299,7 @@ export async function questions(page, browser, url, { project, other, turn, batc
     const [active] = (await state(build.conversation_id)).runs
     assert.equal(active.delivery.rounds.length,0)
     await phone.goto(chat(build))
-    await phone.locator('.chatbar').getByText(/Mini-sprint #1 · Choose a report layout/).waitFor()
+    await phone.locator('.chatbar').getByText(/Quick fix #1 · Choose a report layout/).waitFor()
     await phone.locator('.feature').getByText('Feature #' + feature.number + ' · ' + feature.title).waitFor()
     await own(phone).fill('Local draft')
     await keyboard(own(phone))

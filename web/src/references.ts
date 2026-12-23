@@ -4,6 +4,12 @@ export interface ItemRef {
   title: string
 }
 
+/** A Build or sprint, by the name it had at launch: "Quick fix #12". */
+export interface WorkRef extends ItemRef {
+  label?: 'Quick fix' | 'Mini-sprint' | 'Sprint'
+  unit?: number
+}
+
 // Old snapshots may have lost a name or number. Never substitute a
 // different revision, the current title, a list position or a UUID.
 type Label = { number?: number | null; title?: string | null }

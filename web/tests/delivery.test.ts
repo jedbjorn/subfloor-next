@@ -6,10 +6,21 @@ import type { Delivery, Status, WorkUnit } from '../src/api.ts'
 test('work search uses the stored assignment number, even with ambiguous scope and prompt text', () => {
   const run = { kind: 'build', work_ref: { id: 'run', number: 12, title: 'Recent filters' },
     feature_ref: { id: 'feature', number: 1, title: 'Saved views' } } as const
-  assert.equal(workLabel(run), 'Mini-sprint #12 · Recent filters')
+  assert.equal(workLabel(run), 'Quick fix #12 · Recent filters')
   assert.equal(matchesWork('#1', run, 'see #1'), false)
   for (const q of ['#12', 'Recent filters', 'Feature #1 · Saved views']) assert(matchesWork(q, run))
   assert.equal(workLabel({ kind: 'sprint', work_ref: null }), 'Sprint Number unavailable · Name unavailable')
+})
+
+test('a Build has the name it was launched with, and a quick fix is still found by its old one', () => {
+  const build = (label: 'Quick fix' | 'Mini-sprint') =>
+    ({ kind: 'build', work_ref: { id: 'run', number: 4, title: 'Round totals', label }, feature_ref: null }) as const
+  const quick = build('Quick fix'), mini = build('Mini-sprint')
+  assert.equal(workLabel(quick), 'Quick fix #4 · Round totals')
+  assert.equal(workLabel(mini), 'Mini-sprint #4 · Round totals')
+  for (const q of ['quick fix', 'Quick fix #4', 'mini-sprint #4', 'Mini-sprint #4 · Round totals', '#4']) assert(matchesWork(q, quick), q)
+  // Without a number it is the kind of work, not an old name.
+  assert(matchesWork('mini-sprint', mini) && !matchesWork('mini-sprint', quick))
 })
 
 test('a unit with its own run is named by its sprint and unit', () => {

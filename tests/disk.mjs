@@ -69,7 +69,7 @@ try {
   for (const value of secrets) assert(!(await report.innerHTML()).includes(value))
   const rows = report.getByRole('row')
   const trees = report.getByRole('region', { name: 'My storage in this project' })
-  const first = 'Mini-sprint #2 · Repair rounding errors'
+  const first = 'Quick fix #2 · Repair rounding errors'
   assert.deepEqual(await trees.getByRole('link').allInnerTexts(), [first, 'Chat · Export invoice summaries'])
   assert.match(await trees.innerText(), /Partial/)
   assert.match(await report.innerText(), /4 of 4 measured/)

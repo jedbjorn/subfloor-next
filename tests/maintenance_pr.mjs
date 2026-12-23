@@ -162,7 +162,7 @@ async function manual() {
   const result = await press(confirm, 'verify_pr')
   const original = result.items.find(i => i.id === item)
   await ready.waitFor({timeout:30000})
-  const name = 'Mini-sprint #' + original.work_ref.number + ' · Dependabot PR #42 · minimist (npm)'
+  const name = 'Quick fix #' + original.work_ref.number + ' · Dependabot PR #42 · minimist (npm)'
   assert.equal(await evidence.innerText(), 'View evidence · ' + name)
   assert.equal(await row.getByRole('link', {name:'PR #42 · minimist (npm)', exact:true}).getAttribute('href'),
     'https://github.com/' + repository + '/pull/42')
@@ -335,7 +335,7 @@ async function integration() {
   await events.getByText(/today .*1/).waitFor()
   await last.getByRole('link', {name:'PR #42 · minimist (npm)', exact:true}).waitFor()
   assert.equal(await last.getByRole('link', {name:'Open review'}).getAttribute('href'), '?review=' + run)
-  assert((await last.innerText()).includes('Mini-sprint #' + work + ' · Dependabot PR #42 · minimist (npm)'))
+  assert((await last.innerText()).includes('Quick fix #' + work + ' · Dependabot PR #42 · minimist (npm)'))
   await ready.waitFor()
   await row.getByText(/CI · Required/).waitFor()
   await row.getByText(/2 of 2 passed/).waitFor()

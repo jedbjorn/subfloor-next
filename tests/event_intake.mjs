@@ -162,7 +162,7 @@ async function review() {
   await receipt.getByText('Queued').waitFor()
   await calc.getByText('Ready for integration').waitFor()
   const link = await receipt.getByRole('link', {
-    name: 'Open review · Mini-sprint #1 · Dependabot alert #17 · dep-17 (npm)', exact: true,
+    name: 'Open review · Quick fix #1 · Dependabot alert #17 · dep-17 (npm)', exact: true,
   }).getAttribute('href')
   assert.equal(link, '?review=' + run)
   assert.equal(await receipt.getByRole('link', {name:'Alert #17 · dep-17 (npm)', exact:true}).getAttribute('href'),

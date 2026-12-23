@@ -210,7 +210,7 @@ async function prepare() {
   assert.equal(posts.at(-1).item, item.id)
   await alert.getByText('Ready for integration').waitFor({timeout:30000})
   const evidence = alert.getByRole('link',{name:'View evidence'})
-  assert.equal(await evidence.innerText(), 'View evidence · Mini-sprint #' + item.work_ref.number + ' · Dependabot alert #17 · minimist (npm)')
+  assert.equal(await evidence.innerText(), 'View evidence · Quick fix #' + item.work_ref.number + ' · Dependabot alert #17 · minimist (npm)')
   const url = new URL(await evidence.getAttribute('href'),origin)
   assert.equal(url.searchParams.get('project'), project)
   assert.equal(url.searchParams.get('conversation'), item.conversation_id)

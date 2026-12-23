@@ -54,7 +54,7 @@ try {
   assert.equal(query().get('feature'), duplicate.id)
   await go('roadmap', '&feature=' + renamed.id)
   await exact(dialog, feature(renamed))
-  const prior = dialog.getByRole('button', { name:/Mini-sprint #1 · Preserve the last view/ })
+  const prior = dialog.getByRole('button', { name:/Quick fix #1 · Preserve the last view/ })
   await exact(prior, 'At launch · ' + feature(initial.feature_ref))
   assert.doesNotMatch(await dialog.innerText(), /Private instructions/)
   await prior.click()

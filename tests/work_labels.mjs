@@ -32,10 +32,10 @@ const dialog = page.getByRole('dialog')
 const board = page.locator('.board')
 const review = page.locator('.review')
 const picker = page.getByLabel('Select run', { exact: true })
-const one = 'Mini-sprint #1 · Keep cents in totals'
-const two = 'Mini-sprint #2 · Keep cents in totals'
+const one = 'Quick fix #1 · Keep cents in totals'
+const two = 'Quick fix #2 · Keep cents in totals'
 const three = 'Sprint #3 · Add both invoice amounts'
-const four = 'Mini-sprint #4 · ' + name
+const four = 'Quick fix #4 · ' + name
 const original = 'Feature #1 · Line totals'
 const longScope = 'Feature #2 · ' + feature.title.replace('\u202e', '')
 

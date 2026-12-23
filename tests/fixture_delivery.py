@@ -112,7 +112,7 @@ def planner(prompt, tree, scope):
 
 
 def bot_pr(prompt, tree):
-    assert "Build #" in prompt and "minimist" in prompt
+    assert "Quick fix #" in prompt and "minimist" in prompt
     assert "Private assignment reference" in prompt
     assert not any(token in prompt for token in ("PRIVATE_", "Conversation history"))
     assert not any(name.startswith("SF_JOB") for name in os.environ)

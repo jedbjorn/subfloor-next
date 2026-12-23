@@ -1,4 +1,4 @@
-import type { ItemRef } from './references'
+import type { ItemRef, WorkRef } from './references'
 import type { BotSource, Receipt } from './github'
 import type { Preset, Fallback, Lead } from './models.svelte'
 import type { TeamWork } from './teammates'
@@ -49,7 +49,7 @@ export interface Invitation { id: string; name: string; role: Project['role']; i
 
 export interface WorkRefs {
   /** `unit`: the unit of that sprint, where it has a run of its own. */
-  work_ref?: ItemRef & { unit?: number } | null
+  work_ref?: WorkRef | null
   feature_ref?: ItemRef | null
 }
 

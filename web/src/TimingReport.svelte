@@ -65,7 +65,7 @@
 <div class="report">
   <div class="page-tools">
     <Segmented label="Filter timing">
-      {#each [['', 'All'], ['build', 'Mini-sprints'], ['sprint', 'Sprints']] as [kind, label]}
+      {#each [['', 'All'], ['build', 'Builds'], ['sprint', 'Sprints']] as [kind, label]}
         <button aria-pressed={kind === filter} onclick={() => filter = kind}>{label}</button>
       {/each}
     </Segmented>

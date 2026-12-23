@@ -8,7 +8,7 @@ In **Settings → Model presets → Delivery defaults**, choose how you want wor
 
 Start in **Solo** with an Ask, then use a **Direct** Quick fix on a small, well-understood change. Set up a reliable dev check with ADM and switch quick or medium work to **Quality** once it passes reliably. For larger features with saved acceptance criteria, try a Team sprint with one DEV unit. Add **Live drive** when your dev target has a working scenario for the behavior you want to observe.
 
-For example, choose **Use Quality for quick and medium** and save. In an empty DEV chat, choose **Quick fix**, or **Build** and a workload, describe the change and send. The mini-sprint appears under **Sprints**. DEV implements it and the host runs the project checks. REV judges the result and requests a grouped fix if necessary.
+For example, choose **Use Quality for quick and medium** and save. In an empty DEV chat, choose **Quick fix**, or **Build** and a workload, describe the change and send. The quick fix appears under **Sprints**. DEV implements it and the host runs the project checks. REV judges the result and requests a grouped fix if necessary.
 
 | Choice | What happens |
 | --- | --- |
@@ -37,7 +37,7 @@ New things often begin small, in a chat with DEV. When DEV or REV sees that the 
 ## Choose the workflow
 
 - **Ask** investigates with commands, without editing files, and answers in chat.
-- **Build** runs DEV in a separate conversation worktree. Send an ordinary message for a direct implementation with the project's saved check. It appears as a mini-sprint on the board.
+- **Build** runs DEV in a separate conversation worktree. Send an ordinary message for a direct implementation with the project's saved check. It appears on the board as a quick fix, with a review or without.
 - **Reviewed Build** is available in Solo and Team. Choose **Build → Review & Live drive** beneath the composer, select **Independent review with REV**, check the reviewer model, then **Apply options**. Selecting **Live drive** includes REV and automatic repairs and requires a saved scenario. Send the change in the same composer. The original request and linked scope govern DEV and REV. This path can publish shared low-priority flags.
 - **Mini-sprint** is one piece of new work, in Solo and Team. PLN agrees on a short spec with you, DEV builds it, REV reviews it and PLN concludes in a few sentences. The spec is the plan, so there is no second planning turn.
 - **Full Sprint** uses PLN, DEV, REV and PLN again on success. A Small or Large team enables this path. Switching to Solo mid-sprint lets the sprint finish. Choose **Start sprint** from Sprints, a feature card or the PLN composer, or ask PLN in chat. To adopt a specific PLN answer as the launch scope, choose **Start sprint from plan** below it and edit that text. The rest of the planning chat stays private.
@@ -231,7 +231,7 @@ Give one argument per question, in order. The first choice is `1`. Use `1,3` for
 
 ## Progress and private timing
 
-On **Sprints**, filter by **All**, **Mini-sprints** or **Sprints**. Cards show the active phase, completed steps, current role, repair round, elapsed time or queue position. Open a card to return to the exact run, then use its timeline and Review panel. The progress bar is completed durable steps divided by the recorded step count, with further phases added as needed. A long individual DEV step has unknown internal completion. The animated logo displays activity while a model is working, with a different indicator for checks, queues and job waits. It does not expose private reasoning.
+On **Sprints**, filter by **All**, **Builds** or **Sprints**. Quick fixes, mini-sprints and sprints share one series of numbers. Searching for a quick fix by its earlier name, such as `Mini-sprint #12`, still finds it. Cards show the active phase, completed steps, current role, repair round, elapsed time or queue position. Open a card to return to the exact run, then use its timeline and Review panel. The progress bar is completed durable steps divided by the recorded step count, with further phases added as needed. A long individual DEV step has unknown internal completion. The animated logo displays activity while a model is working, with a different indicator for checks, queues and job waits. It does not expose private reasoning.
 
 The clock starts at server dispatch and uses the server timestamp so a reconnect or a phone's clock difference cannot change a recorded duration. Queue wait is shown separately. A waiting turn shows why it waits, such as **Waiting for a DEV seat**, **Waiting for memory** or **Waiting for a free turn**. Otherwise **Ahead** counts earlier queued assignments, without details of other people’s work. A job that outlives its initiating turn and a later opted-in continuation have their own timing. On failure, stall or cancellation, finished steps remain visible. Missing historical timestamps stay unavailable.
 
