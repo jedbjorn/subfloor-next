@@ -148,10 +148,16 @@ blockquote > :last-child { margin-bottom: 0 }
   main { padding-top: 28px }
   td, th { padding: 9px 10px }
 }
+/* the header stays on one line: first the star count goes, then the GitHub link */
+@media (max-width: 520px) {
+  .bar .stars { display: none }
+}
+@media (max-width: 460px) {
+  .bar > a[href^="https:"] { display: none }
+}
 @media (max-width: 420px) {
   .bar { gap: 12px }
   .bar > a:not(.brand) { letter-spacing: 0.08em }
-  .bar > a[href^="https:"] { display: none }
   kbd { display: none }
 }
 @media print {

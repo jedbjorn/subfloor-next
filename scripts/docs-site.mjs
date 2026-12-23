@@ -36,7 +36,7 @@ try {
   const site = name => read('scripts/docs/' + name)
   emit('index.html', landing({ version, base, read }))
   emit('index.css', Buffer.concat([site('tokens.css'), site('home.css')]))
-  for (const name of ['index.js', 'theme.js', 'mark3d.js', 'motion.js', 'share.png']) emit(name, site(name))
+  for (const name of ['index.js', 'theme.js', 'mark3d.js', 'motion.js', 'stars.js', 'share.png']) emit(name, site(name))
   emit('favicon.svg', site('brand/favicon.svg'))
   for (const [family, name] of [['inter', 'Inter'], ['jetbrains-mono', 'JetBrainsMono']]) {
     emit('fonts/' + name + '.woff2', read('web/node_modules/@fontsource-variable/' + family + '/files/' + family + '-latin-wght-normal.woff2'))

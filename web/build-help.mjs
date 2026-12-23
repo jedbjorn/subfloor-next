@@ -178,13 +178,13 @@ function render(doc, docs, previews, published) {
 <html lang="en"${published ? ' class="public-help"' : ''}>
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';${published ? " font-src 'self';" : ''} base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';${published ? " font-src 'self';" : ''}${published?.site ? ' connect-src https://api.github.com;' : ''} base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>${escapeHtml(doc.title)} · Subfloor Help</title>
   <link rel="icon" href="../${published?.site ? 'favicon.svg" type="image/svg+xml' : 'mark.svg'}">
   <link rel="stylesheet" href="style.css">
-  ${published?.site ? '<script src="../theme.js"></script>\n  ' : ''}<script defer src="script.js"></script>
+  ${published?.site ? '<script src="../theme.js"></script>\n  <script defer src="../stars.js"></script>\n  ' : ''}<script defer src="script.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>

@@ -115,13 +115,13 @@ const assets = new Set(entries.filter(item => item.isFile()).map(item =>
 const publishedChapters = [...chapters, 'start', 'install', 'desktop', 'api', 'verification', 'interaction-posture', 'capabilities', 'role-posture', 'v1-transfer']
 assert.deepEqual(new Set([...assets].filter(name => name.startsWith('help/'))),
   new Set(['help/style.css', 'help/script.js', ...publishedChapters.map(name => 'help/' + name + '.html')]))
-const siteFiles = ['index.html', 'index.css', 'index.js', 'theme.js', 'mark3d.js', 'motion.js', 'favicon.svg', 'mark.svg', 'share.png']
+const siteFiles = ['index.html', 'index.css', 'index.js', 'theme.js', 'mark3d.js', 'motion.js', 'stars.js', 'favicon.svg', 'mark.svg', 'share.png']
 for (const name of ['.nojekyll', ...siteFiles,
   'fonts/Inter.woff2', 'fonts/JetBrainsMono.woff2', 'fonts/Inter.txt', 'fonts/JetBrainsMono.txt',
   'examples/sprint-sample.html', 'examples/thinking.html']) {
   assert(assets.has(name), name)
 }
-for (const name of assets) assert(/^(?:\.nojekyll|index\.(?:html|css|js)|theme\.js|mark3d\.js|motion\.js|favicon\.svg|mark\.svg|share\.png|fonts\/(?:Inter|JetBrainsMono)\.(?:woff2|txt)|help\/[a-z0-9-]+\.(?:html|css|js)|guide\/(?:index\.html|script\.js|preview\/[\w-]+\.png)|examples\/(?:sprint-sample|thinking)\.html)$/.test(name), name)
+for (const name of assets) assert(/^(?:\.nojekyll|index\.(?:html|css|js)|theme\.js|mark3d\.js|motion\.js|stars\.js|favicon\.svg|mark\.svg|share\.png|fonts\/(?:Inter|JetBrainsMono)\.(?:woff2|txt)|help\/[a-z0-9-]+\.(?:html|css|js)|guide\/(?:index\.html|script\.js|preview\/[\w-]+\.png)|examples\/(?:sprint-sample|thinking)\.html)$/.test(name), name)
 const built = name => readFileSync(new URL(name, preview))
 for (const [family, source] of [['Inter', 'inter'], ['JetBrainsMono', 'jetbrains-mono']]) {
   assert.equal(built(`fonts/${family}.woff2`).subarray(0, 4).toString(), 'wOF2')
@@ -149,14 +149,21 @@ const pages = new Map()
 try {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 } })
   page.setDefaultTimeout(5000)
+  const starsApi = 'https://api.github.com/repos/' + repo
+  let stars = { json: { stargazers_count: 0 } }, asked = 0
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', message => {
-    if (message.type() === 'error') errors.push((message.location().url || page.url()) + ' → ' + message.text())
+    // The browser itself logs a refused star count; the page stays quiet.
+    if (message.type() === 'error' && message.location().url !== starsApi) errors.push((message.location().url || page.url()) + ' → ' + message.text())
   })
   await page.route('**/*', route => {
     const url = route.request().url()
     const path = url.startsWith(origin) && (url.slice(origin.length) || 'index.html')
     if (assets.has(path)) return route.fulfill({ path: fileURLToPath(new URL(path, preview)) })
+    if (url === starsApi) {
+      asked++
+      return stars ? route.fulfill({ headers: { 'access-control-allow-origin': '*' }, ...stars }) : route.abort()
+    }
     errors.push(url.slice(0, 170))
     return route.abort()
   })
@@ -465,6 +472,72 @@ try {
   }
   await page.emulateMedia({ reducedMotion: 'reduce' })
 
+  // The star count sits in the header's GitHub link, on the home page and in the docs. With no
+  // stars or no answer the header stays exactly as it is without one.
+  const github = page.locator('header').getByRole('link', { name: 'GitHub' })
+  const header = () => page.evaluate(() => [...document.querySelectorAll('header, header a, header button')].map(e => {
+    const { left, top, width, height } = e.getBoundingClientRect()
+    return [left, top, width, height].join(' ')
+  }))
+  const visit = async (path, answer) => {
+    stars = answer
+    await page.evaluate(() => localStorage.clear())
+    const settled = page.waitForEvent(answer ? 'requestfinished' : 'requestfailed', request => request.url() === starsApi)
+    await page.goto(origin + path)
+    await settled
+    await page.waitForTimeout(100)
+  }
+  const gives = n => ({ json: { stargazers_count: n } })
+  for (const [path, widths] of [['index.html', [1366, 1041, 390]], ['help/start.html', [1366, 801, 521, 461, 430, 390]]]) {
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 820 })
+      await visit(path, gives(0))
+      const plain = await header()
+      const quiet = async () => {
+        assert.equal(await page.locator('.stars').count(), 0)
+        assert.equal(await page.locator('header a[href^="https://github.com/"]').getAttribute('aria-label'), null)
+        assert.deepEqual(await header(), plain)
+      }
+      await quiet()
+      for (const answer of [{ status: 403, json: { message: 'API rate limit exceeded' } }, { body: 'not JSON' }, null]) {
+        await visit(path, answer)
+        await quiet()
+      }
+      for (const [n, text, label] of [[1, '1', 'GitHub, 1 star'], [999, '999', 'GitHub, 999 stars'], [1234, '1.2k', 'GitHub, 1,234 stars'], [123456, '123k', 'GitHub, 123,456 stars']]) {
+        await visit(path, gives(n))
+        assert.equal(await page.locator('.stars').textContent(), text)
+        assert.equal(await page.locator('.stars').count(), 1)
+        // One line, as high as before, nothing pushed off the page or onto its neighbour.
+        const boxes = (await header()).map(box => box.split(' ').map(Number)), before = plain.map(box => box.split(' ').map(Number))
+        assert.deepEqual(boxes.map(box => box[3]), before.map(box => box[3]))
+        const row = boxes.slice(1).filter(box => box[2])
+        for (const [i, box] of row.entries()) if (i) assert(box[0] >= row[i - 1][0] + row[i - 1][2], path + ' at ' + width)
+        await fits()
+        assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('header a:not(.brand)')].filter(e => {
+          const range = document.createRange()
+          range.selectNodeContents(e)
+          const lines = [...range.getClientRects()]
+          return Math.max(...lines.map(line => line.bottom)) - Math.min(...lines.map(line => line.top)) > 22
+        }).map(e => e.textContent)), [], path + ' wraps at ' + width)
+        if (await page.locator('.stars').isVisible()) assert.equal(await github.getAttribute('aria-label'), label)
+      }
+    }
+  }
+  // Kept for an hour: the next page does not ask again, one after that does.
+  await page.setViewportSize({ width: 1366, height: 820 })
+  await visit('index.html', gives(12))
+  const before = asked
+  stars = gives(13)
+  await page.goto(origin + 'help/start.html')
+  await page.waitForTimeout(200)
+  assert.equal(await github.getAttribute('aria-label'), 'GitHub, 12 stars')
+  assert.equal(asked, before)
+  await page.evaluate(() => localStorage.setItem('sf-stars', JSON.stringify({ n: 12, at: Date.now() - 3600001 })))
+  await page.reload()
+  await page.locator('.stars', { hasText: '13' }).waitFor()
+  assert.equal(await github.getAttribute('aria-label'), 'GitHub, 13 stars')
+  assert.equal(asked, before + 1)
+
   await page.goto(origin + 'guide/index.html')
   const first = page.locator('#guide figure').first()
   await first.scrollIntoViewIfNeeded()
@@ -482,7 +555,7 @@ try {
   await page.waitForURL(origin + 'index.html')
   assert.deepEqual([...new Set(errors)], [])
   console.log('✓', pages.size, 'static pages,', count, 'links and assets,', publishedLinks.length, 'canonical Pages links')
-  console.log('✓ Home arrival once per visit, reduced motion, mark keys, install copy, the memory scene and the sample sprint stepped and played, theme carried into the docs, docs search and guide zoom at 1366, 1024, 390 and 320 px')
+  console.log('✓ Home arrival once per visit, reduced motion, mark keys, install copy, the memory scene and the sample sprint stepped and played, theme carried into the docs, docs search, the star count and guide zoom at 1366, 1024, 390 and 320 px')
 } finally {
   await browser.close()
 }
