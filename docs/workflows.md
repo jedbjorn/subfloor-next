@@ -168,7 +168,7 @@ Checks U13 U14 O01 O06 P05 P06 D18
 
 Checks W23 V22 V16 W17 Q06
 
-![Pick a workload](preview/delivery-start.png)
+![Pick a card](preview/delivery-start.png)
 ![Personal settings](preview/delivery-defaults.png)
 ![Saved options on a phone](preview/delivery-defaults-phone.png)
 ![One choice to start](preview/delivery-start-phone.png)
