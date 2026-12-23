@@ -560,9 +560,8 @@ pub(super) async fn invoke(
         "Cannot start OpenCode for research: check Bubblewrap and the OpenCode executable.",
     )?;
     let sid = acp::connect(&mut cli, None, model, progress, false).await?;
-    // OpenCode reads the declared server's tools while it opens the session.
     if let Some(lease) = &research {
-        ensure!(lease.listed(), Posture);
+        ensure!(super::lead::connected(lease).await, Posture);
     }
     progress.stage("Researching");
     let host = acp::host(&account.upstream);

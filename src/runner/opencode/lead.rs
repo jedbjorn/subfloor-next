@@ -56,6 +56,17 @@ pub(super) const POSTURE: &str = "OpenCode did not confirm the requested tool pe
 const REFUSED_LEASE: &str =
     "The vault key proxy refused this run. Restart Subfloor to use OpenCode";
 
+/// OpenCode opens a session without waiting for its servers, so on a busy
+/// computer the tool list is read some moments later. Give it those.
+pub(super) async fn connected(lease: &proxy::Lease) -> bool {
+    const PATIENCE: Duration = Duration::from_secs(20);
+    let until = tokio::time::Instant::now() + PATIENCE;
+    while !lease.listed() && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    lease.listed()
+}
+
 /// OpenCode's name for the server's `tool`.
 pub(super) fn tool_name(tool: &str) -> String {
     format!("{SERVER}_{tool}")
@@ -232,8 +243,11 @@ impl Daemon {
 
     /// Before the prompt: OpenCode read the tool list through this run's
     /// lease, and called nothing yet.
-    pub(super) fn ready(&mut self) -> Result<()> {
-        let listed = self.lease.as_ref().is_some_and(proxy::Lease::listed);
+    pub(super) async fn ready(&mut self) -> Result<()> {
+        let listed = match &self.lease {
+            Some(lease) => connected(lease).await,
+            None => false,
+        };
         self.settle(listed)
     }
 
