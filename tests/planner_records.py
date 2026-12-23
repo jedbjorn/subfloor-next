@@ -68,7 +68,13 @@ def exercise(h, project):
     assert flag["number"] == resolved["number"] == 1
     assert sql(f"SELECT original_title FROM flag_numbers WHERE flag_id='{flag['id']}'") == flag["title"]
     assert sql(f"SELECT original_title FROM document_numbers WHERE document_id='{doc_id}'") == guide["title"]
-    public = json.dumps([shared, spec, guide])
+    # Who changed a record is shown to its members, in that one field.
+    def nameless(value):
+        if isinstance(value, dict):
+            return {k: nameless(v) for k, v in value.items() if k != "changed_by"}
+        return [nameless(v) for v in value] if isinstance(value, list) else value
+    assert guide["changed_by"].startswith(h.OWNER)
+    public = json.dumps(nameless([shared, spec, guide]))
     for private in (turn["id"], turn["conversation_id"], launch["prompt"], "Private steering", h.USER, h.OWNER,
                     delivery["conclusion"]["summary"], done["worktree"], done["verification"]):
         assert private and json.dumps(private)[1:-1] not in public
