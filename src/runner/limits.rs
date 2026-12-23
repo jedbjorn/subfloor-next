@@ -135,8 +135,8 @@ mod tests {
             unknown.to_string(),
             "Codex hit a usage limit. The reset time is unknown."
         );
-        // 2026-12-24 14:05:00 UTC, far from any test clock.
-        assert_eq!(clock(1_798_121_100), "24 Dec 14:05 UTC");
+        // 2096-12-24 14:05:00 UTC, far from any test clock.
+        assert_eq!(clock(4_007_196_300), "24 Dec 14:05 UTC");
         let typed = Limited::error("codex", None);
         assert!(matches!(
             interruption(&typed.context("No verified response")),
