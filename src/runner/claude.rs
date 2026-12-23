@@ -330,13 +330,13 @@ async fn user(session: &mut process::Interactive, id: Uuid, body: impl Into<Valu
         .await
 }
 
-/// The prompt, with its pictures when it has any.
-fn opening(job: &Job) -> Value {
-    if job.pictures.is_empty() {
-        return json!(job.prompt);
+/// A message, with its pictures when it has any.
+fn message(text: &str, pictures: &[String]) -> Value {
+    if pictures.is_empty() {
+        return json!(text);
     }
-    let mut parts = vec![json!({"type":"text","text":job.prompt})];
-    parts.extend(job.pictures.iter().map(|data| {
+    let mut parts = vec![json!({"type":"text","text":text})];
+    parts.extend(pictures.iter().map(|data| {
         json!({"type":"image","source":{"type":"base64","media_type":crate::relay::kind(data),"data":data}})
     }));
     json!(parts)
@@ -396,7 +396,7 @@ async fn stream(
                 "request":{"subtype":"get_usage","skip_behaviors":true}}))
             .await?;
     }
-    user(server, initial, opening(job)).await?;
+    user(server, initial, message(&job.prompt, &job.pictures)).await?;
     loop {
         let event = tokio::select! {
             frame=server.recv()=>frame?,
@@ -656,7 +656,8 @@ async fn stream(
                     // A research call of the interrupted message is over
                     // for the CLI; its run keeps going.
                     daemon.abandon();
-                    user(server, update.native_id, update.body.as_str()).await?;
+                    let content = message(&update.body, &update.pictures);
+                    user(server, update.native_id, content).await?;
                     fault = Value::Null;
                     requests.active_message = false;
                     current = update.native_id.to_string();

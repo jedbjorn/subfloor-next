@@ -487,12 +487,7 @@ async fn run(
     let session = session_id(&thread["thread"]["id"], job.session)?;
     sandbox(&thread, cwd, policy, profile.as_deref())?;
     let telemetry = Telemetry::codex_session(&thread);
-    let mut params = json!({"threadId":session,"input":[{"type":"text","text":job.prompt}]});
-    if let Some(input) = params["input"].as_array_mut() {
-        input.extend(job.pictures.iter().map(
-            |data| json!({"type":"image","url":format!("data:{};base64,{data}", crate::relay::kind(data))}),
-        ));
-    }
+    let mut params = json!({"threadId":session,"input":message(&job.prompt, &job.pictures)});
     if let Some(effort) = &job.effort {
         params["effort"] = json!(effort);
     }
@@ -533,6 +528,15 @@ fn daemon_tools(tools: &LeadTools) -> Vec<Value> {
                 "description":spec.description,"inputSchema":spec.schema})
         })
         .collect()
+}
+
+/// A message and its pictures.
+fn message(text: &str, pictures: &[String]) -> Value {
+    let mut parts = vec![json!({"type":"text","text":text})];
+    parts.extend(pictures.iter().map(
+        |data| json!({"type":"image","url":format!("data:{};base64,{data}", crate::relay::kind(data))}),
+    ));
+    json!(parts)
 }
 
 /// A lead tool's answer: its text, then its pictures.
@@ -607,7 +611,7 @@ async fn listen(
                         serial+=1;
                         server.send(&json!({"id":serial,"method":"turn/steer","params":{
                             "threadId":session,"expectedTurnId":turn,"clientUserMessageId":input.native_id,
-                            "input":[{"type":"text","text":input.body}]
+                            "input":message(&input.body, &input.pictures)
                         }})).await?;
                         in_flight=Some(input.id);
                     }

@@ -18,6 +18,9 @@ pub struct Update {
     stage: Option<String>,
     round: Option<i32>,
     unit: Option<i32>,
+    /// Added to this update (src/files.rs).
+    #[serde(default)]
+    files: Vec<Uuid>,
 }
 
 impl Update {
@@ -29,6 +32,7 @@ impl Update {
             stage,
             round: Some(round),
             unit,
+            files: Vec::new(),
         }
     }
 }
@@ -40,16 +44,22 @@ pub async fn send(
     headers: axum::http::HeaderMap,
     Json(update): Json<Update>,
 ) -> Api {
-    let body = text(&update.body, 16384)?;
+    let unspoken = update.body.trim().is_empty() && !update.files.is_empty();
+    let body = if unspoken {
+        crate::files::SILENT
+    } else {
+        text(&update.body, 16384)?
+    };
     if update.id.is_nil() {
         return Err(bad("A message ID is required."));
     }
     let mut tx = app.db.begin().await?;
-    let (open, stage, round, multi, unit, titles) = sqlx::query_as::<_, (bool, Option<String>, Option<i32>, bool, Option<i32>, Option<Value>)>(
+    let (open, stage, round, multi, unit, titles, project, conversation) = sqlx::query_as::<_, (bool, Option<String>, Option<i32>, bool, Option<i32>, Option<Value>, Uuid, Uuid)>(
         "SELECT r.input_open AND r.status='running' AND NOT r.cancel_requested,r.delivery->>'stage',
              jsonb_array_length(r.delivery->'rounds')+1, coalesce((r.delivery->>'repairs')::int>0 AND jsonb_array_length(r.delivery->'rounds')>=2,false), (r.delivery->>'active_unit')::int,
              CASE WHEN $3 THEN (SELECT jsonb_object_agg(item->>'id',item->'title')
-                FROM jsonb_array_elements(r.delivery->'units') AS units(item) WHERE item->>'id' IS NOT NULL) END
+                FROM jsonb_array_elements(r.delivery->'units') AS units(item) WHERE item->>'id' IS NOT NULL) END,
+             c.project_id,c.id
         FROM runs r JOIN conversations c ON r.conversation_id=c.id
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
         WHERE r.id=$1 AND c.owner_login=$2 FOR UPDATE OF r",
@@ -107,7 +117,7 @@ pub async fn send(
         ));
     }
     sqlx::query(
-        "INSERT INTO run_inputs(id,run_id,body,stage,round,unit) VALUES($1,$2,$3,$4,$5,$6)",
+        "INSERT INTO run_inputs(id,run_id,body,stage,round,unit,unspoken) VALUES($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(update.id)
     .bind(run)
@@ -115,8 +125,16 @@ pub async fn send(
     .bind(stage)
     .bind(round)
     .bind(unit)
+    .bind(unspoken)
     .execute(&mut *tx)
     .await?;
+    let to = crate::files::Message {
+        project,
+        conversation,
+        run,
+        input: Some(update.id),
+    };
+    crate::files::attach(&mut tx, &login, to, &update.files).await?;
     tx.commit().await?;
     app.input.notify_one();
     app.private_changed(&login);
@@ -144,6 +162,9 @@ pub struct Inbox {
     pub questions: Option<crate::questions::Grant>,
     /// The model answered something in this attempt.
     pub spoke: std::sync::atomic::AtomicBool,
+    /// The folder this turn finds the chat's files in, and whether it lies
+    /// beside the project instead of in a checkout.
+    pub place: std::sync::Mutex<Option<(std::path::PathBuf, bool)>>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -153,6 +174,9 @@ pub struct Input {
     // provider can deduplicate message UUIDs across the entire session.
     pub native_id: Uuid,
     pub body: String,
+    /// In base64, as in `runner::Job`.
+    #[sqlx(skip)]
+    pub pictures: Vec<String>,
 }
 
 impl Inbox {
@@ -223,9 +247,43 @@ impl Inbox {
             if let Some(guide) = crate::doc_context::requested(&update.body) {
                 update.body = format!("{}\nOperator correction\n{}", guide.text, update.body);
             }
+            self.bring(update).await;
             self.app.private_changed(&self.login);
         }
         Ok(input)
+    }
+    /// The files that came with an update. They reach the turn before it does.
+    async fn bring(&self, update: &mut Input) {
+        let place = self.place.lock().expect("a turn's folder").clone();
+        let Some((cwd, aside)) = place else { return };
+        let Ok(files) = crate::files::given(&self.app, self.run, Some(update.id), aside).await
+        else {
+            return;
+        };
+        if files.note.is_empty() {
+            return;
+        }
+        if let Err(e) = crate::files::put_in(&self.app, self.run, &cwd, true).await {
+            eprintln!("Could not give a turn the chat's files: {e}");
+        }
+        update.body += &files.note;
+        let lead = sqlx::query_as::<_, (Uuid, String, Option<String>)>(
+            "SELECT c.project_id,r.provider,r.model FROM runs r JOIN conversations c ON c.id=r.conversation_id
+             WHERE r.id=$1",
+        )
+        .bind(self.run)
+        .fetch_one(&self.app.db)
+        .await;
+        if let Ok((project, provider, model)) = lead {
+            let lead = crate::models::Lead {
+                provider,
+                model,
+                effort: None,
+            };
+            let (pictures, told) = files.seen_by(&self.app, &self.login, project, &lead).await;
+            update.pictures = pictures;
+            update.body += &told;
+        }
     }
     pub async fn settle(&self, id: Uuid, accepted: bool) -> Result<()> {
         let update = sqlx::query_scalar::<_, String>(

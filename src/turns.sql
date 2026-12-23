@@ -49,7 +49,7 @@ WITH selected AS MATERIALIZED (
                       THEN substr(r.feature_context,strpos(r.feature_context,E'\n')+1)
                       ELSE coalesce(r.feature_context,'') END || coalesce(r.delivery->>'decisions','')) END AS delivery,
         CASE WHEN $4 IS NOT NULL THEN left(r.prompt,800) ELSE r.prompt END AS prompt,
-        r.input_open,r.live_message,r.lead_policy,r.route_reason,r.limited,r.resume,run_ms(r.resume_at) AS resume_ms,r.commands,CASE WHEN $4 IS NOT NULL THEN left(r.answer,800) ELSE r.answer END AS answer,
+        r.unspoken,r.input_open,r.live_message,r.lead_policy,r.route_reason,r.limited,r.resume,run_ms(r.resume_at) AS resume_ms,r.commands,CASE WHEN $4 IS NOT NULL THEN left(r.answer,800) ELSE r.answer END AS answer,
         CASE WHEN $4 IS NOT NULL THEN '[]'::jsonb ELSE COALESCE((
             SELECT jsonb_agg(jsonb_build_object('id',i.id,'body',i.body,'status',i.status,
                 'stage',i.stage,'round',i.round,'unit',i.unit,'provider',CASE
@@ -57,7 +57,9 @@ WITH selected AS MATERIALIZED (
                     WHEN i.stage='repair' THEN
                     coalesce((r.delivery->'rounds'->(i.round-1))#>>'{developer,provider}',r.delivery#>>'{repairer,provider}')
                     ELSE r.provider END,
-                'created_at',i.created_at,'accepted_at',i.accepted_at) ORDER BY i.position)
+                'created_at',i.created_at,'accepted_at',i.accepted_at)
+                ||jsonb_strip_nulls(jsonb_build_object('unspoken',nullif(i.unspoken,false),'files',chat_file_items(r.id,i.id)))
+                ORDER BY i.position)
             FROM run_inputs i WHERE i.run_id=r.id),'[]'::jsonb) END AS inputs,
         CASE WHEN $4 IS NOT NULL THEN '[]'::jsonb ELSE coalesce((
             SELECT jsonb_agg(question_info(q) ORDER BY q.created_at)
@@ -111,6 +113,8 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
 ),'role_messages',CASE WHEN $4 IS NULL THEN role_message_items(page.id,$3) END
  -- What the role proposed to start in this turn (`launch`).
  ,'launch',CASE WHEN $4 IS NULL THEN launch_proposal_item(page.id) END
+ -- What the person added to it (`files`).
+ ,'files',CASE WHEN $4 IS NULL THEN chat_file_items(page.id,NULL) END
  -- The role it offered to take the work to (`handoff`).
  ,'handoff',CASE WHEN $4 IS NULL THEN handoff_offer_item(page.id) END
  -- What approved work meant for its Roadmap card (`delivery::card`).

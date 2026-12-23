@@ -27,7 +27,7 @@ use std::{
 };
 use tokio::time::Instant;
 
-mod files;
+pub(crate) mod files;
 mod text;
 
 pub(crate) const WEB_SEARCH: &str = "web_search";

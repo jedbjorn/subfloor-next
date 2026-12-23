@@ -60,7 +60,7 @@ pub(super) fn can_read_pdf() -> bool {
 }
 
 /// The text of a PDF, at most `limit` bytes of it, and whether that cut it.
-pub(super) async fn pdf(body: &[u8], limit: usize) -> Option<(String, bool)> {
+pub(crate) async fn pdf(body: &[u8], limit: usize) -> Option<(String, bool)> {
     let args = ["-q", "-layout", "-enc", "UTF-8", "-", "-"];
     let (text, cut) = read(PDFTOTEXT, &args, body, limit).await?;
     Some((String::from_utf8_lossy(&text).into_owned(), cut))

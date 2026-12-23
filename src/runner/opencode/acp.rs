@@ -944,11 +944,16 @@ pub(super) async fn prompt(
             (None, None) => job.prompt.clone(),
         };
         let mut parts = vec![json!({"type":"text","text":prompt})];
-        if id == 4 {
-            parts.extend(job.pictures.iter().map(
+        let pictures = match &current {
+            Some(input) => &input.pictures[..],
+            None if id == 4 => &job.pictures[..],
+            None => &[],
+        };
+        parts.extend(
+            pictures.iter().map(
                 |data| json!({"type":"image","data":data,"mimeType":crate::relay::kind(data)}),
-            ));
-        }
+            ),
+        );
         send(
             cli,
             id,

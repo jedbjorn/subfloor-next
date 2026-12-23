@@ -12,6 +12,7 @@
 //! Each login sees only its own runs.
 pub(crate) mod child;
 mod eyes;
+pub(crate) use eyes::describe;
 pub(crate) mod lead;
 mod report;
 mod run;

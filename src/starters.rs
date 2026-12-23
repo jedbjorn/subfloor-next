@@ -8,9 +8,10 @@
 //! session starts over. The records are read as the person reads them with
 //! `project_records` (src/records.rs), so a starter shows nothing more.
 //!
-//! The cards' names, icons and presets are in `web/src/starters.ts`. Cards
-//! that need no procedure of their own, a quick fix and a question, are only
-//! there.
+//! The cards' names, lines and icons are in `web/src/starters.ts`. What a card
+//! sends when the person writes nothing is here (`STARTS`), for each of them.
+//! The audits and the flag sweep run a built-in skill by its name; a UI fix
+//! needs no procedure.
 use crate::{App, records};
 use uuid::Uuid;
 
@@ -42,31 +43,20 @@ macro_rules! starter {
 pub(crate) const STARTERS: &[Starter] = &[
     starter!("mini-sprint", "PLN", false, &[("flag", Some("open"))]),
     starter!(
-        "explore-idea",
+        "start-spec",
         "PLN",
         false,
         &[
             ("feature", Some("brainstorm")),
-            ("feature", Some("long_term"))
+            ("feature", Some("long_term")),
+            ("report", None)
         ]
     ),
     starter!(
-        "follow-up-spec",
+        "start-sprint",
         "PLN",
         false,
-        &[("report", None), ("feature", Some("shipped"))]
-    ),
-    starter!(
-        "big-feature",
-        "PLN",
-        false,
-        &[("stream", None), ("feature", Some("in_progress"))]
-    ),
-    starter!(
-        "investigate-problem",
-        "REV",
-        false,
-        &[("flag", Some("open")), ("report", None)]
+        &[("feature", Some("next")), ("feature", Some("near_term"))]
     ),
     // ADM reads its machines, checks and requests on every turn already.
     starter!("add-machine", "ADM", true, &[]),
@@ -79,6 +69,126 @@ pub(crate) fn offered(key: &str, role: &str, admin: bool) -> Option<&'static Sta
     STARTERS
         .iter()
         .find(|s| s.key == key && s.role == role && (admin || !s.admin))
+}
+
+/// A quick start as a message: the turn it begins and what stands in for the
+/// person's words when there are none.
+pub(crate) struct Start {
+    pub key: &'static str,
+    role: &'static str,
+    pub kind: &'static str,
+    admin: bool,
+    /// Nothing written and nothing added.
+    pub opening: &'static str,
+    /// Only files.
+    pub shown: &'static str,
+    /// The chat's name then.
+    pub title: &'static str,
+}
+
+const fn talk(
+    key: &'static str,
+    role: &'static str,
+    title: &'static str,
+    opening: &'static str,
+    shown: &'static str,
+) -> Start {
+    Start {
+        key,
+        role,
+        kind: "ask",
+        admin: false,
+        opening,
+        shown,
+        title,
+    }
+}
+
+const fn admin(key: &'static str, title: &'static str, opening: &'static str) -> Start {
+    let start = talk(key, "ADM", title, opening, opening);
+    Start {
+        admin: true,
+        ..start
+    }
+}
+
+const STARTS: &[Start] = &[
+    talk(
+        "start-spec",
+        "PLN",
+        "New spec",
+        "Let’s write a spec. Ask me what it is about.",
+        "Let’s write a spec. The attached files show what I have so far.",
+    ),
+    talk(
+        "mini-sprint",
+        "PLN",
+        "Mini-sprint",
+        "Let’s do a mini-sprint. Ask me what the small thing is.",
+        "Let’s do a mini-sprint for what the attached files show.",
+    ),
+    talk(
+        "start-sprint",
+        "PLN",
+        "Sprint",
+        "Let’s start a sprint.",
+        "Let’s start a sprint. The attached files say more.",
+    ),
+    Start {
+        kind: "build",
+        ..talk(
+            "ui-fix",
+            "DEV",
+            "UI fix",
+            "I want something fixed. Ask me what is wrong.",
+            "Fix what the attached files show.",
+        )
+    },
+    talk(
+        "data-leak-audit",
+        "REV",
+        "Data Leak Audit",
+        "$data-leak-audit Start the audit now.",
+        "$data-leak-audit Start the audit now.",
+    ),
+    talk(
+        "ram-audit",
+        "REV",
+        "RAM Audit",
+        "$ram-audit Start the audit now.",
+        "$ram-audit Start the audit now.",
+    ),
+    talk(
+        "flag-sweep",
+        "ADM",
+        "Flag sweep",
+        "$flag-sweep Start it now.",
+        "$flag-sweep Start it now.",
+    ),
+    admin(
+        "add-machine",
+        "Add a machine",
+        "Let’s add a machine to this project.",
+    ),
+    admin(
+        "set-up-project",
+        "Set up this project",
+        "Set up dev for this project. Find and run the usual checks on the active target and save them if they pass.",
+    ),
+    admin(
+        "admin-work",
+        "Admin work",
+        "Look over this project’s setup and tell me what needs attention.",
+    ),
+];
+
+pub(crate) fn start(key: &str) -> Option<&'static Start> {
+    STARTS.iter().find(|s| s.key == key)
+}
+
+/// Whether this role has the quick start for this person.
+pub(crate) fn available(key: &str, role: &str, admin: bool) -> bool {
+    start(key).is_some_and(|s| s.role == role && (admin || !s.admin))
 }
 
 /// Who a starter's context is for.
@@ -109,7 +219,7 @@ impl Starter {
             out += &format!("The dev check: {shown}\n");
         }
         // A chat on a feature follows that feature, not the latest delivery.
-        if self.key == "follow-up-spec"
+        if self.key == "start-sprint"
             && let Some(feature) = feature
         {
             out += &records::on_feature(&grant, feature).await?;
@@ -142,6 +252,11 @@ mod tests {
         }
         assert!(offered("set-up-project", "ADM", false).is_none());
         assert!(offered("mini-sprint", "PLN", false).is_some());
-        assert!(offered("quick-fix", "DEV", true).is_none());
+        assert!(offered("ui-fix", "DEV", true).is_none());
+        // Each procedure has its card, and an audit names its skill.
+        assert!((STARTERS.iter()).all(|s| available(s.key, s.role, true)));
+        assert!(available("flag-sweep", "ADM", false) && !available("admin-work", "ADM", false));
+        assert!(!available("ram-audit", "ADM", true));
+        assert_eq!(start("ui-fix").map(|s| s.kind), Some("build"));
     }
 }

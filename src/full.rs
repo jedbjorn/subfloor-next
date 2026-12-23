@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 /// Where a turn finds them, below the folder it works in. Git leaves the
 /// first part out of every candidate.
-const PARENT: &str = ".subfloor-outputs";
+pub(crate) const PARENT: &str = ".subfloor-outputs";
 const FOLDER: &str = "full";
 /// Up to here an agent gets a text whole.
 pub(crate) const WHOLE: usize = 15 * 1024;
@@ -142,6 +142,9 @@ impl Files {
 
     /// Put the chat's kept texts into the folder a turn works in.
     pub(crate) async fn show(&self, cwd: &Path) {
+        if let Err(e) = crate::files::put_in(&self.app, self.run, cwd, false).await {
+            eprintln!("Could not give a turn the chat's files: {e}");
+        }
         let (chat, cwd) = (self.chat, cwd.to_owned());
         let shown = tokio::task::spawn_blocking(move || show(chat, &cwd)).await;
         if let Ok(Err(e)) = shown {
@@ -155,7 +158,7 @@ impl Files {
         let _ = tokio::task::spawn_blocking(move || {
             let from = folder(chat)?.join(name);
             match from.exists() {
-                true => copy(&from, &shelf(&cwd)?),
+                true => copy(&from, &shelf(&cwd, FOLDER)?),
                 false => Ok(()),
             }
         })
@@ -164,7 +167,10 @@ impl Files {
 
     pub(crate) async fn hide(&self, cwd: &Path) {
         let cwd = cwd.to_owned();
-        let _ = tokio::task::spawn_blocking(move || clear(&cwd)).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            [FOLDER, crate::files::FOLDER].map(|name| clear(&cwd, name))
+        })
+        .await;
     }
 
     /// What a log says, in a few lines by the model the research agent would
@@ -305,7 +311,7 @@ fn at(file: &File) -> PathBuf {
 /// An agent can write to `cwd`, so each step is opened without following a
 /// link it may have left there.
 fn show(chat: Uuid, cwd: &Path) -> io::Result<()> {
-    clear(cwd)?;
+    clear(cwd, FOLDER)?;
     let Some(from) = root().map(|r| r.join(chat.to_string())) else {
         return Ok(());
     };
@@ -316,7 +322,7 @@ fn show(chat: Uuid, cwd: &Path) -> io::Result<()> {
     if kept.is_empty() {
         return Ok(());
     }
-    let folder = shelf(cwd)?;
+    let folder = shelf(cwd, FOLDER)?;
     for file in kept {
         copy(&file.path(), &folder)?;
     }
@@ -324,7 +330,7 @@ fn show(chat: Uuid, cwd: &Path) -> io::Result<()> {
 }
 
 /// The folder for the copies, made step by step.
-fn shelf(cwd: &Path) -> io::Result<File> {
+pub(crate) fn shelf(cwd: &Path, folder: &str) -> io::Result<File> {
     let make = |parent: &File, name: &str| {
         match fs::DirBuilder::new()
             .mode(0o700)
@@ -335,17 +341,26 @@ fn shelf(cwd: &Path) -> io::Result<File> {
         }
         open(&at(parent).join(name))
     };
-    make(&make(&open(cwd)?, PARENT)?, FOLDER)
+    make(&make(&open(cwd)?, PARENT)?, folder)
 }
 
 fn copy(from: &Path, folder: &File) -> io::Result<()> {
     let name = from.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    copy_as(from, folder, name)
+}
+
+pub(crate) fn holds(folder: &File, name: &str) -> bool {
+    fs::symlink_metadata(at(folder).join(name)).is_ok()
+}
+
+pub(crate) fn copy_as(from: &Path, folder: &File, name: impl AsRef<Path>) -> io::Result<()> {
+    let mut from = File::open(from)?;
     let mut to = create(&at(folder).join(name))?;
-    io::copy(&mut File::open(from)?, &mut to)?;
+    io::copy(&mut from, &mut to)?;
     Ok(())
 }
 
-fn clear(cwd: &Path) -> io::Result<()> {
+pub(crate) fn clear(cwd: &Path, folder: &str) -> io::Result<()> {
     let gone = |e: io::Error| match e.kind() {
         io::ErrorKind::NotFound => Ok(()),
         _ => Err(e),
@@ -355,7 +370,7 @@ fn clear(cwd: &Path) -> io::Result<()> {
         Err(e) => return gone(e),
     };
     // Does not follow links, inside it or in its place.
-    let path = at(&parent).join(FOLDER);
+    let path = at(&parent).join(folder);
     match fs::symlink_metadata(&path) {
         Err(e) => gone(e),
         Ok(meta) if meta.is_dir() => fs::remove_dir_all(&path),
@@ -676,11 +691,11 @@ mod tests {
         fs::write(outside.join(FOLDER).join("mine"), "x").unwrap();
         fs::create_dir(&cwd).unwrap();
         std::os::unix::fs::symlink(&outside, cwd.join(PARENT)).unwrap();
-        assert!(clear(&cwd).is_err());
+        assert!(clear(&cwd, FOLDER).is_err());
         fs::remove_file(cwd.join(PARENT)).unwrap();
         fs::create_dir(cwd.join(PARENT)).unwrap();
         std::os::unix::fs::symlink(outside.join(FOLDER), cwd.join(PARENT).join(FOLDER)).unwrap();
-        clear(&cwd).unwrap();
+        clear(&cwd, FOLDER).unwrap();
         assert!(outside.join(FOLDER).join("mine").exists());
         assert!(!cwd.join(PARENT).join(FOLDER).exists());
     }

@@ -439,7 +439,14 @@ fn masks(profile: Option<&Path>) -> Masks {
         .chain(servers(home.as_deref(), state_home.as_deref()))
     {
         // The desktop folder is a trial client's own browser data.
-        stores.extend([crate::auth::local::FOLDER, "desktop", "pg"].map(|d| server.join(d)));
+        stores.extend([
+            crate::auth::local::FOLDER,
+            "desktop",
+            "pg",
+            // What people added to their chats: a turn has its own copies.
+            crate::files::FOLDER,
+        ]
+        .map(|d| server.join(d)));
     }
     let mut masks = Masks::default();
     if let (Some(home), Some(config), Some(data)) = (&home, &config, &data) {
@@ -499,6 +506,29 @@ fn masks(profile: Option<&Path>) -> Masks {
             .filter(|own| own.starts_with(&profiles) && own != &profiles);
     }
     masks
+}
+
+/// What no harness of this person sees on this computer, for the one other
+/// reader that takes a path from outside: a file named in a chat (`files`).
+/// Both harness sign-ins count as hidden here, and every provider profile.
+pub(crate) struct Hidden(Vec<PathBuf>);
+
+impl Hidden {
+    #[cfg(test)]
+    pub(crate) fn of(paths: Vec<PathBuf>) -> Self {
+        Self(paths)
+    }
+
+    /// `real` has no links left in it.
+    pub(crate) fn covers(&self, real: &Path) -> bool {
+        self.0.iter().any(|hidden| real.starts_with(hidden))
+    }
+}
+
+pub(crate) fn hidden(profile: Option<&Path>) -> Hidden {
+    let masks = masks(profile);
+    let signs = cli_sign_ins("", profile);
+    Hidden([masks.dirs, masks.empty, masks.files, signs].concat())
 }
 
 /// bwrap arguments up to and including `--`, for a harness started in `cwd`.

@@ -106,6 +106,9 @@ struct Assignment {
     /// The owner's browser, resolved at launch too.
     #[sqlx(skip)]
     browser: Option<crate::operator_browser::Grant>,
+    /// The files that came with the request.
+    #[sqlx(skip)]
+    attached: crate::files::Attached,
 }
 
 impl Assignment {
@@ -784,7 +787,10 @@ async fn context(
         }
         // Its own session still has the request.
         if !native {
-            instructions += &format!("\n{label}\n{}", a.prompt);
+            instructions += &format!("\n{label}\n{}{}", a.prompt, a.attached.note);
+            if history.session.is_none() {
+                instructions += &a.attached.earlier;
+            }
         }
         (instructions, seen)
     };
@@ -1102,6 +1108,9 @@ async fn execute(
     if a.delivery.is_some() {
         job.scope = crate::planning::scope::files(&app.db, id).await?;
     }
+    if split.is_none() && !bot_pr {
+        a.attached = crate::files::given(app, id, None, a.aside(app)).await?;
+    }
     // An Ask reads the checkout it investigates, other work its base
     // revision. A stream split has only its own bounded input.
     let guidance = if split.is_some() {
@@ -1109,11 +1118,12 @@ async fn execute(
     } else {
         crate::project_guidance::Files::load(a.path.as_ref(), &tree, &a.owner_login, !ask).await?
     };
+    let request = format!("{}{}", a.prompt, a.attached.note);
     let mut delivery = a.delivery.take().map(|plan| crate::delivery::Sprint {
         app,
         id,
         login: &a.owner_login,
-        request: &a.prompt,
+        request: &request,
         work_label: a.work_label.as_deref(),
         docs: docs.as_ref().map(|guide| guide.text.as_str()),
         scope: a.feature_context.as_deref(),
@@ -1239,6 +1249,32 @@ async fn execute(
     };
     job.prompt = ctx.prompt;
     job.session = ctx.session;
+    // Pictures go with the request itself, so not again to a session that has
+    // it, and in reviewed work to DEV's first turn. Every other step finds
+    // them in its folder.
+    let told = if next
+        .as_ref()
+        .is_none_or(|n| matches!(n, crate::delivery::Next::Develop))
+    {
+        let lead = crate::models::Lead {
+            provider: a.provider.clone(),
+            model: a.model.clone(),
+            effort: a.effort.clone(),
+        };
+        let (pictures, told) = (a.attached)
+            .seen_by(app, &a.owner_login, a.project_id, &lead)
+            .await;
+        job.pictures = pictures;
+        told
+    } else {
+        String::new()
+    };
+    let pictures = if cut.is_some() && job.session.is_some() {
+        std::mem::take(&mut job.pictures)
+    } else {
+        job.prompt += &told;
+        Vec::new()
+    };
     if let Some(done) = &receipt {
         job.prompt += &setup_so_far(done);
     }
@@ -1284,6 +1320,7 @@ async fn execute(
         questions: (a.interactive() && !force_full)
             .then(|| crate::questions::Grant::new(grant_id, a.conversation_id, a.role.clone())),
         spoke: Default::default(),
+        place: Default::default(),
     });
     // Matches the guidance context() added for this assignment.
     job.lead_research = (split.is_none()
@@ -1352,6 +1389,8 @@ async fn execute(
         };
         let ctx = context(app, &a, &given, Some(cut)).await?;
         job.prompt = ctx.prompt;
+        job.prompt += &told;
+        job.pictures = pictures;
         if let Some(done) = &receipt {
             job.prompt += &setup_so_far(done);
         }
@@ -1371,6 +1410,7 @@ async fn execute(
         .await;
     }
     let mut result = result?;
+    job.pictures.clear();
     if let Err(e) = crate::models::record(app, id, &result.telemetry, "lead", None).await {
         eprintln!("Failed to record usage for {id}: {e}");
     }

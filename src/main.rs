@@ -18,6 +18,7 @@ mod doc_context;
 pub mod docs;
 mod environments;
 mod exposure;
+mod files;
 mod full;
 mod github;
 mod handoff;
@@ -308,6 +309,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(diagnostics::routes())
         .merge(environments::routes())
         .merge(exposure::routes())
+        .merge(files::routes())
         .merge(decisions::routes())
         .merge(github::routes())
         .merge(harness_updates::routes())
@@ -612,6 +614,9 @@ async fn daemon() -> Result<()> {
             background::expire(&app).await?;
             if let Err(e) = full::expire(&app).await {
                 eprintln!("Could not clear old long texts: {e}");
+            }
+            if let Err(e) = files::expire(&app).await {
+                eprintln!("Could not clear old chat files: {e}");
             }
         }
         #[allow(unreachable_code)]
