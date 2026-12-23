@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
   <title>Subfloor Next · Your team has perfect memory now</title>
   <meta name="description" content="The project keeps every decision you record, with its reason, and every teammate’s agents work from it. A self-hosted, open source app for building with Claude Code, Codex and OpenCode.">
   <link rel="canonical" href="https://jedbjorn.github.io/subfloor-next/">
@@ -23,6 +23,7 @@
   <script defer src="mark3d.js"></script>
   <script defer src="motion.js"></script>
   <script defer src="index.js"></script>
+  <script defer src="stars.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -149,7 +150,7 @@
         </div>
       </div>
       <div class="under">
-        <p class="note"><b>Every turn starts with the decisions that matter to it.</b> <span>Every older one is still there when somebody asks how you got here.</span></p>
+        <p class="note" id="scene-cue"><b>Every turn starts with the decisions that matter to it.</b> <span>Every older one is still there when somebody asks how you got here.</span></p>
         <button class="pill pill--sm" id="scene-play" type="button" hidden>Play again</button>
       </div>
     </div>
