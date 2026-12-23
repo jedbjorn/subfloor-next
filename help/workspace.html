@@ -82,6 +82,7 @@
 <a class="h2" href="workspace.html#appearance-and-motion">Appearance and motion</a>
 <a class="h2" href="workspace.html#md-converter">MD Converter</a></section>
 <section hidden><h2>Models</h2><a class="h1" href="models.html#models-conversation-history-and-usage" hidden>Models, conversation history and usage</a>
+<a class="h2" href="models.html#the-default-models">The default models</a>
 <a class="h2" href="models.html#choose-a-lead">Choose a lead</a>
 <a class="h2" href="models.html#where-model-lists-come-from">Where model lists come from</a>
 <a class="h2" href="models.html#update-a-shared-cli">Update a shared CLI</a>
@@ -98,6 +99,7 @@
 <a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
+<a class="h2" href="delivery.html#who-does-what">Who does what</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
 <a class="h2" href="delivery.html#start-with-a-card">Start with a card</a>
 <a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
@@ -286,7 +288,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha11-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.11 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha13-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.13 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -405,7 +407,7 @@
 <h2 id="add-a-project" tabindex="-1">Add a project</h2>
 <p>The server owner can add a project. Choose <strong>Existing repo</strong> and enter its path on the server. For <strong>New project</strong>, give an unused absolute path under an existing folder on the server. Subfloor creates the folder and initializes Git with an empty commit. Each new working conversation starts from committed code. Commit any local edits you want DEV to see.</p>
 <p>Coming from original Subfloor? <a href="admin.html#transfer-v1-project-knowledge">Transfer your selected project knowledge</a> before starting a conversation.</p>
-<p><strong>Solo</strong> includes DEV, ADM, direct work and independent Build review. A team adds PLN and REV chats and full sprints, even for one person: <strong>Small team</strong> has 1 PLN, 2 DEV and 1 REV, <strong>Large team</strong> 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose <strong>Settings → General → Project mode</strong>, then <strong>Save changes</strong>. Grow or shrink by switching mode. A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the role list to open project settings.</p>
+<p><strong>Solo</strong> includes one PLN and one DEV chat seat, ADM, direct work, mini-sprints and independent review. A team adds REV chats, more seats and full sprints, even for one person: <strong>Small team</strong> has 1 PLN, 2 DEV and 1 REV, <strong>Large team</strong> 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose <strong>Settings → General → Project mode</strong>, then <strong>Save changes</strong>. Grow or shrink by switching mode. A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the role list to open project settings.</p>
 <p><strong>Settings → General → Commands</strong> chooses <strong>Approve for me</strong> or <strong>Full access</strong> for the project, or follows the server default. See <a href="models.html#command-access">command access</a>.</p>
 <p>Choose <strong>Local</strong> to check work on the server, or use an assigned dev machine. A known verification command is helpful. You can also ask <a href="admin.html#give-adm-a-setup-goal">ADM to find and test it</a> after adding the project.</p>
 <h2 id="share-a-project" tabindex="-1">Share a project</h2>

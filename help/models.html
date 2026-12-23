@@ -82,6 +82,7 @@
 <a class="h2" href="workspace.html#appearance-and-motion">Appearance and motion</a>
 <a class="h2" href="workspace.html#md-converter">MD Converter</a></section>
 <section data-current><h2>Models</h2><a class="h1" href="models.html#models-conversation-history-and-usage" hidden>Models, conversation history and usage</a>
+<a class="h2" href="models.html#the-default-models">The default models</a>
 <a class="h2" href="models.html#choose-a-lead">Choose a lead</a>
 <a class="h2" href="models.html#where-model-lists-come-from">Where model lists come from</a>
 <a class="h2" href="models.html#update-a-shared-cli">Update a shared CLI</a>
@@ -98,6 +99,7 @@
 <a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
+<a class="h2" href="delivery.html#who-does-what">Who does what</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
 <a class="h2" href="delivery.html#start-with-a-card">Start with a card</a>
 <a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
@@ -286,7 +288,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha11-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.11 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha13-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.13 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -302,12 +304,59 @@
       </nav>
     </details>
     <main id="main" tabindex="-1"><h1 id="models-conversation-history-and-usage" tabindex="-1">Models, conversation history and usage</h1>
+<h2 id="the-default-models" tabindex="-1">The default models</h2>
+<p>A role without a saved preset runs on the first model in its row that you can use now. The rest of the row stands behind it, before a turn starts and during work: at a usage limit, or when a model or its provider is not available, the next one goes on.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Models, in order</th>
+<th>Effort</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PLN</td>
+<td>Fable, Astra, Opus, Kimi K3 Pro</td>
+<td>high</td>
+</tr>
+<tr>
+<td>DEV</td>
+<td>Sol, Opus, DeepSeek Flash</td>
+<td>high</td>
+</tr>
+<tr>
+<td>REV</td>
+<td>Opus, Kimi K3 Pro, Astra</td>
+<td>medium</td>
+</tr>
+<tr>
+<td>DevOps</td>
+<td>Opus, Astra, Kimi K3 Pro</td>
+<td>medium</td>
+</tr>
+<tr>
+<td>ADM</td>
+<td>Sol, Sonnet, DeepSeek Flash</td>
+<td>high</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>Astra and Sol run on Codex, Fable, Opus and Sonnet on Claude Code, Kimi and DeepSeek on <a href="#configure-opencode">OpenCode with your key</a>.</li>
+<li>Each name is the newest version your own lists offer, from Kimi K3.1 Pro and DeepSeek 4.1 Flash up. For Kimi and DeepSeek that is what your vault keys list. Several keys with the same version: Ollama Cloud first, then the maker, then OpenRouter. A free variant is never chosen, because it may train on what it is sent.</li>
+<li>A model without the named effort takes its nearest one.</li>
+<li><strong>Settings → Model presets</strong> shows each role's model and what stands behind it. <strong>Edit</strong> saves your own choice, which always wins, with its own fallback alone. <strong>Back to default</strong> drops it. DevOps has the same under its model.</li>
+<li>With nothing connected, a role says what to connect.</li>
+<li>OpenCode is left out of the row for a checkout it <a href="#configure-opencode">cannot open</a> and for background job follow-ups.</li>
+</ul>
+<p>To have every role run on Codex with <code>SF_MODEL</code> and <code>SF_EFFORT</code> instead, start the server with <code>SF_DEFAULT_LEADS=host</code>.</p>
 <h2 id="choose-a-lead" tabindex="-1">Choose a lead</h2>
 <p>A new chat begins with <a href="delivery.html#start-with-a-card">what the role can do</a>. Each card picks the preset that fits its task. Change it with the workload and the model below the composer: that keeps the task and the mode you already selected. A Build uses the <a href="delivery.html#delivery-defaults">delivery default</a> for its workload.</p>
 <p>Select the model beside the composer. <strong>Search models</strong> can find a provider, model ID, model name, role, workload or source. It includes saved primary and fallback choices across this project, earlier leads from this chat, the models Codex and Claude Code <a href="#where-model-lists-come-from">list for your account</a> and compatible <a href="#configure-opencode">OpenCode choices</a>. Below the search, <strong>Model</strong> offers the same harness models by name, with the ID each one saves. <strong>Other…</strong> accepts any ID the installed CLI takes, such as a model released after the list was read. Your installed harness and account determine which choices work.</p>
-<p>Select the effort where supported. <strong>Apply to chat</strong> pins the explicit model for subsequent sends and disables automatic fallback for this choice. <strong>Follow preset</strong> restores the latest saved route. <strong>Apply to sprint</strong> changes that assignment. Choosing another model leaves saved defaults intact. A model change while an agent is working takes effect on a future turn.</p>
-<p>Open <strong>Settings → Model presets</strong>, pick a workload, then choose <strong>Edit</strong> beside DEV, ADM, REV or PLN. Select the lead and effort, and <strong>Save preset</strong>. Presets belong to your login on the selected project. Existing chats keep their lead and routing policy until you choose a new workload or follow the updated preset. In reviewed builds and sprints, DEV, REV and PLN each resolve their own role selection. The launch captures these selections and their authorized reserve policies. Every controlled model dispatch respects the recorded choice, including repairs and conclusion. A live update stays with the current DEV recipient. <strong>Use host defaults</strong> resets the selected role and workload to Codex host settings.</p>
-<p>The host resolves the selection when a run is queued. Explicit overrides inherit compatible fields from the preset, then the host defaults. <code>SF_MODEL</code> and <code>SF_EFFORT</code> apply to Codex. Claude Code uses its own defaults unless you choose a model or effort. The installed CLI checks support at turn startup.</p>
+<p>Select the effort where supported. <strong>Apply to chat</strong> pins the explicit model for subsequent sends and disables automatic fallback for this choice. <strong>Follow preset</strong>, or <strong>Use default</strong> without a saved one, restores that route. <strong>Apply to sprint</strong> changes that assignment. Choosing another model leaves saved defaults intact. A model change while an agent is working takes effect on a future turn.</p>
+<p>Open <strong>Settings → Model presets</strong>, pick a workload, then choose <strong>Edit</strong> beside DEV, ADM, REV or PLN. Select the lead and effort, and <strong>Save preset</strong>. Presets belong to your login on the selected project. Existing chats keep their lead and routing policy until you choose a new workload or follow the updated preset. In reviewed builds and sprints, DEV, REV and PLN each resolve their own role selection. The launch captures these selections and their authorized reserve policies. Every controlled model dispatch respects the recorded choice, including repairs and conclusion. A live update stays with the current DEV recipient. <strong>Back to default</strong> resets the selected role and workload to <a href="#the-default-models">its default models</a>.</p>
+<p>The host resolves the selection when a run is queued. Explicit overrides inherit compatible fields from the preset, then the host defaults. <code>SF_MODEL</code> and <code>SF_EFFORT</code> fill in a Codex choice that leaves them open. Claude Code uses its own defaults unless you choose a model or effort. The installed CLI checks support at turn startup.</p>
 <h2 id="where-model-lists-come-from" tabindex="-1">Where model lists come from</h2>
 <p>The <strong>Model</strong> field in presets, chat leads, DevOps and the maintenance lead lists what each installed harness reports for your login on this server. Reading a list starts no model turn and spends no tokens.</p>
 <ul>
@@ -356,15 +405,23 @@
 <tbody>
 <tr>
 <td>Ask</td>
-<td>DEV and ADM, with a shell and no file edits. Project admins can have ADM run a <a href="admin.html#give-adm-a-setup-goal">dev setup operation</a>. Native session continuation, steering and <a href="delivery.html#answer-a-live-question">live questions</a> are supported.</td>
+<td>PLN, DEV, REV and ADM, with a shell and no file edits. Project admins can have ADM run a <a href="admin.html#give-adm-a-setup-goal">dev setup operation</a>. Native session continuation, steering and <a href="delivery.html#answer-a-live-question">live questions</a> are supported.</td>
 </tr>
 <tr>
-<td>Build and single-unit Team sprint</td>
-<td>DEV can edit files in the conversation checkout. The host still runs the saved check. Independent review, planning and Live drive use their usual routes with Codex or Claude Code for REV and PLN.</td>
+<td>Build and sprint</td>
+<td>DEV edits files in the conversation checkout, in one or several work units. The host still runs the saved check.</td>
 </tr>
 <tr>
-<td>Other modes</td>
-<td>Choose Codex or Claude Code for independent inspection or several work units. Background job follow-ups require Codex.</td>
+<td>Review, planning, conclusion and read-only reports</td>
+<td>A fresh session on the host's read-only copy of the candidate, with file reading only: no shell, no web, no edits. The host counts a change too long for the prompt as read only when OpenCode opened it.</td>
+</tr>
+<tr>
+<td>DevOps</td>
+<td>No files, shell or web, as on the other harnesses. The host carries out the operation it picks.</td>
+</tr>
+<tr>
+<td>Not on OpenCode</td>
+<td>Background job follow-ups require Codex. Mixed helpers and the maintenance lead require Codex or Claude Code.</td>
 </tr>
 <tr>
 <td>Effort</td>
@@ -372,7 +429,7 @@
 </tr>
 <tr>
 <td>Usage</td>
-<td>There is no automatic fallback. The host records token counts where supplied. It has no provider quota reading for this route.</td>
+<td>A saved OpenCode preset has no fallback. In a role's default models it takes its place in the row. The host records token counts where supplied. It has no provider quota reading for this route.</td>
 </tr>
 </tbody>
 </table></div>

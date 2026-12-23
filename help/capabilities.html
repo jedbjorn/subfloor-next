@@ -82,6 +82,7 @@
 <a class="h2" href="workspace.html#appearance-and-motion">Appearance and motion</a>
 <a class="h2" href="workspace.html#md-converter">MD Converter</a></section>
 <section hidden><h2>Models</h2><a class="h1" href="models.html#models-conversation-history-and-usage" hidden>Models, conversation history and usage</a>
+<a class="h2" href="models.html#the-default-models">The default models</a>
 <a class="h2" href="models.html#choose-a-lead">Choose a lead</a>
 <a class="h2" href="models.html#where-model-lists-come-from">Where model lists come from</a>
 <a class="h2" href="models.html#update-a-shared-cli">Update a shared CLI</a>
@@ -98,6 +99,7 @@
 <a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
+<a class="h2" href="delivery.html#who-does-what">Who does what</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
 <a class="h2" href="delivery.html#start-with-a-card">Start with a card</a>
 <a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
@@ -286,7 +288,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section data-current><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha11-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.11 MVP capability map</a>
+<section data-current><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha13-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.13 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -301,7 +303,7 @@
         <p hidden role="status">No matching sections</p>
       </nav>
     </details>
-    <main id="main" tabindex="-1"><h1 id="subfloor-next-040-alpha11-mvp-capability-map" tabindex="-1">Subfloor Next 0.4.0-alpha.11 MVP capability map</h1>
+    <main id="main" tabindex="-1"><h1 id="subfloor-next-040-alpha13-mvp-capability-map" tabindex="-1">Subfloor Next 0.4.0-alpha.13 MVP capability map</h1>
 <p>The Linux host builds as one Rust package with two binaries. The Tauri client has its own Cargo workspace. Each server owns its state, projects and execution. This map identifies the implementation to extend.</p>
 <div class="table"><table>
 <thead>
@@ -366,6 +368,11 @@
 <td>Context</td>
 <td><code>src/history.rs</code>, <code>src/skills.rs</code>, <code>src/docs.rs</code>, <code>src/doc_context.rs</code></td>
 <td>Native continuation, bounded clean handoffs, role procedures, assigned project skills and focused offline lookups in the shipped manual. Help opens the matching public manual and feature guide</td>
+</tr>
+<tr>
+<td>Offer to another role</td>
+<td><code>src/handoff.rs</code>, <code>migrations/0106_planned_work.sql</code>, <code>web/src/HandoffCard.svelte</code></td>
+<td>DEV or REV offers once to take work to PLN, REV a bug to DEV, as a draft the person edits and sends</td>
 </tr>
 <tr>
 <td>New chat cards</td>
@@ -470,12 +477,12 @@
 </tbody>
 </table></div>
 <h2 id="can-next-replace-v1-for-a-project" tabindex="-1">Can Next replace v1 for a project?</h2>
-<p>Use Next 0.4.0-alpha.11 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a>, <a href="v1-transfer.html">v1 transfer mapping</a> and <a href="../guide/index.html#v1">original Subfloor parity inventory</a>.</p>
+<p>Use Next 0.4.0-alpha.13 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a>, <a href="v1-transfer.html">v1 transfer mapping</a> and <a href="../guide/index.html#v1">original Subfloor parity inventory</a>.</p>
 <div class="table"><table>
 <thead>
 <tr>
 <th>Workflow</th>
-<th>Available in 0.4.0-alpha.11</th>
+<th>Available in 0.4.0-alpha.13</th>
 <th>Longer-term capability</th>
 </tr>
 </thead>
@@ -487,8 +494,8 @@
 </tr>
 <tr>
 <td>Choose leads and roles</td>
-<td>Codex/Claude role presets, manual OpenCode DEV and ADM, per-turn reserve, opt-in idle updates, native Codex helpers, private Codex and Claude consultations, explicit independent roles, original calibrated role prompts</td>
-<td>Additional harnesses, wider installer support, parallel cross-provider editing</td>
+<td>Default models for each role with the rest of its row behind them (<code>src/models/defaults.rs</code>), saved Codex, Claude Code and OpenCode presets, per-turn reserve, opt-in idle updates, native Codex helpers, private Codex and Claude consultations, explicit independent roles, original calibrated role prompts</td>
+<td>Wider installer support, parallel cross-provider editing</td>
 </tr>
 <tr>
 <td>Continue a conversation</td>
@@ -497,7 +504,7 @@
 </tr>
 <tr>
 <td>Deliver</td>
-<td>Solo direct Build/mini-sprint, optional independent REV/Live drive, full Team sprint with PLN and bounded repairs, timeline and estimates</td>
+<td>Quick fix with DEV, mini-sprint planned and concluded by PLN in Solo and Team, optional independent REV/Live drive, full Team sprint with PLN and bounded repairs, timeline and estimates</td>
 <td>Multiple-worktree dependencies, full PR orchestration and branch integration</td>
 </tr>
 <tr>

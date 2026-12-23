@@ -82,6 +82,7 @@
 <a class="h2" href="workspace.html#appearance-and-motion">Appearance and motion</a>
 <a class="h2" href="workspace.html#md-converter">MD Converter</a></section>
 <section hidden><h2>Models</h2><a class="h1" href="models.html#models-conversation-history-and-usage" hidden>Models, conversation history and usage</a>
+<a class="h2" href="models.html#the-default-models">The default models</a>
 <a class="h2" href="models.html#choose-a-lead">Choose a lead</a>
 <a class="h2" href="models.html#where-model-lists-come-from">Where model lists come from</a>
 <a class="h2" href="models.html#update-a-shared-cli">Update a shared CLI</a>
@@ -98,6 +99,7 @@
 <a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
+<a class="h2" href="delivery.html#who-does-what">Who does what</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
 <a class="h2" href="delivery.html#start-with-a-card">Start with a card</a>
 <a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
@@ -286,7 +288,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha11-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.11 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha13-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.13 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -343,7 +345,7 @@ cp -a -- &quot;$state_dir&quot; &quot;$backup_dir/state&quot;
 <p>Open <strong>Subfloor Next</strong> from Applications or run <code>./scripts/subfloor start</code> for the browser. The first launch applies the database migrations. Reload old browser tabs and reconnect to the same server.</p>
 </li>
 <li>
-<p>Check your projects, conversations, decisions and pending work. Existing global model presets from 0.2.0 become per-project presets for your existing memberships. New projects start with host defaults. Legacy named remote dev targets keep their saved check and require connection setup in <strong>Admin → Server</strong>. Review the environment before verifying work.</p>
+<p>Check your projects, conversations, decisions and pending work. Existing global model presets from 0.2.0 become per-project presets for your existing memberships. New projects start with <a href="models.html#the-default-models">each role's default models</a>. Legacy named remote dev targets keep their saved check and require connection setup in <strong>Admin → Server</strong>. Review the environment before verifying work.</p>
 </li>
 </ol>
 <p>An older release requires its pre-upgrade state and database backup. This migration covers Subfloor Next data. Original Subfloor v1 users can transfer project knowledge into an empty Next project through <strong>Admin → Import from v1</strong>. See <a href="admin.html#transfer-v1-project-knowledge">the transfer procedure</a>. Preserve the original archive and explicitly manage its runtime ownership while transferring one project at a time.</p>
@@ -366,10 +368,10 @@ cp -a -- &quot;$state_dir&quot; &quot;$backup_dir/state&quot;
 <p>As a project admin, choose <strong>Set up this project</strong> in an ADM chat and tell ADM to find and prove the usual project checks. Inspect the receipt. You can also configure verification under <strong>Admin → Environments</strong>. Local checks run in <code>/workspace</code> with system tools, a private home and temporary storage, and isolated loopback networking. For a Python project, try <code>python3 -B -m unittest discover</code>. For remote verification, pair a dedicated dev runner. See <a href="admin.html">Admin</a>.</p>
 </li>
 <li>
-<p>Set <strong>Quality</strong> once in <a href="delivery.html#delivery-defaults">Delivery defaults</a> for the workloads you want reviewed. For a single request you can change <strong>Review &amp; Live drive</strong> in the composer. Live drive includes automatic repairs. If you need a saved scenario, choose <strong>Open Admin</strong>. Quick and medium implementations appear as mini-sprints on <strong>Sprints</strong>.</p>
+<p>Set <strong>Quality</strong> once in <a href="delivery.html#delivery-defaults">Delivery defaults</a> for the workloads you want reviewed. For a single request you can change <strong>Review &amp; Live drive</strong> in the composer. Live drive includes automatic repairs. If you need a saved scenario, choose <strong>Open Admin</strong>. Every implementation appears on <strong>Sprints</strong>.</p>
 </li>
 <li>
-<p>Switch to <strong>Small team</strong> or <strong>Large team</strong> in <strong>Settings → General</strong> to add PLN and REV chats and launch a full sprint. For a ready Roadmap feature, send <a href="delivery.html#start-a-sprint-from-chat">sprint. feature 42. go</a> with its number in chat. You can also enter scope and acceptance criteria in <strong>Start sprint</strong>, or describe the work to a role in chat: its reply <a href="delivery.html#let-a-role-open-the-launch-form">opens the same form filled in</a> and you press Start. With a saved check the default flow includes PLN planning, DEV, independent REV and PLN conclusion. REV can approve, request grouped repairs, stall or reject. A successful full sprint saves the frozen spec, project docs and private report. See <a href="delivery.html#how-each-role-works">delivery</a>.</p>
+<p>Switch to <strong>Small team</strong> or <strong>Large team</strong> in <strong>Settings → General</strong> to add REV chats and more seats and launch a full sprint. For a ready Roadmap feature, send <a href="delivery.html#start-a-sprint-from-chat">sprint. feature 42. go</a> with its number in chat. You can also enter scope and acceptance criteria in <strong>Start sprint</strong>, or describe the work to a role in chat: its reply <a href="delivery.html#let-a-role-open-the-launch-form">opens the same form filled in</a> and you press Start. With a saved check the default flow includes PLN planning, DEV, independent REV and PLN conclusion. REV can approve, request grouped repairs, stall or reject. A successful full sprint saves the frozen spec, project docs and private report. See <a href="delivery.html#how-each-role-works">delivery</a>.</p>
 <p>For larger changes, raise <strong>DEV work units</strong> from <strong>Single unit</strong> to a maximum of ten. PLN decides which investigations and edits belong together. Each unit waits for its prerequisites, works on the same candidate and records a result. REV judges the combined change. The sprint still has one review and repair loop. See <a href="delivery.html#split-a-larger-build-into-work-units">work units</a>.</p>
 </li>
 <li>
@@ -456,7 +458,11 @@ cp -a -- &quot;$state_dir&quot; &quot;$backup_dir/state&quot;
 </tr>
 <tr>
 <td><code>SF_MODEL</code>, <code>SF_EFFORT</code></td>
-<td>Codex lead defaults. Set an available model ID and effort such as <code>xhigh</code> to override.</td>
+<td>Fill in a Codex choice that leaves its model or effort open.</td>
+</tr>
+<tr>
+<td><code>SF_DEFAULT_LEADS</code></td>
+<td><code>roles</code>: a role without a preset runs on <a href="models.html#the-default-models">its default models</a>. <code>host</code>: on Codex with the two settings above.</td>
 </tr>
 <tr>
 <td><code>SF_TIMEOUT</code></td>
