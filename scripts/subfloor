@@ -21,6 +21,8 @@ if [[ ${1:-} == desktop ]]; then
         exec "$SF_CLIENT"
     fi
 fi
+# The launcher's own setting: not for the server's environment.
+export -n SF_START_LIMIT
 umask 077
 # Applications launched from the desktop may not inherit a login shell's PATH.
 export PATH="$PATH:$HOME/.local/bin"

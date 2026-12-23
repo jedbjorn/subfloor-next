@@ -79,13 +79,15 @@ try {
     await shot(card(), 'updating')
     // This restart is slow (the test's migration waits): the page says it still works.
     await card().getByText('Still restarting. A busy server takes longer. This page reconnects by itself.').waitFor({ timeout: 120_000 })
-    await shot(card(), 'slow')
     if (process.env.SF_SCREENSHOTS) {
-      await page.emulateMedia({ colorScheme: 'dark' })
-      await shot(card(), 'slow-dark')
-      await page.setViewportSize({ width: 390, height: 844 })
-      await shot(page, 'slow-phone')
-      await page.emulateMedia({ colorScheme: 'light' })
+      // No server answers now, so the look is set on the page itself.
+      for (const look of ['Light', 'Dark']) {
+        await page.evaluate(t => { document.documentElement.dataset.theme = t }, look)
+        await page.setViewportSize({ width: 1280, height: 900 })
+        await shot(card(), 'slow-' + look.toLowerCase())
+        await page.setViewportSize({ width: 390, height: 844 })
+        await shot(page, 'slow-phone-' + look.toLowerCase())
+      }
       await page.setViewportSize({ width: 1280, height: 900 })
     }
     // The server stops and the next one starts; the page reconnects, loads the new assets

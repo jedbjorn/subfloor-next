@@ -512,6 +512,7 @@ def undone(install, project, decision, code, lines):
     assert (install.tree / "VERSION").read_text() == VERSION + "\n" and migrations(install) == LAST
     assert install.update_state()["running"]["version"] == VERSION
     assert not list((install.state / "update").glob("database.*")) and not (install.state / "postgres.replaced").exists()
+    assert b"SF_START_LIMIT" not in Path(f"/proc/{install.pid()}/environ").read_bytes()
     install.intact(project, decision)
     outcome_once(install, UNDONE)
 
@@ -533,7 +534,8 @@ def failed_starts(install, project, decision):
     install.env["SF_START_LIMIT"] = "30"
     code, lines = install.run("update", "--yes", "--to", PRE2, timeout=400)
     del install.env["SF_START_LIMIT"]
-    assert time.monotonic() - began >= 30
+    took = time.monotonic() - began
+    assert 30 <= took < 300, took
     undone(install, project, decision, code, lines)
     assert STILL in lines, lines
     print("✓ Release: a start that hangs is undone at its limit", flush=True)

@@ -502,6 +502,7 @@ undo() {
             pg_ctl -D "$SF_STATE/postgres" -m immediate -w stop >/dev/null 2>&1 || true
     fi
     put_back || true
+    cd "$root"
     start_server
     if healthy ""; then
         finish undone 7 "The new version did not start, so the update was undone: $current is running again."
@@ -539,6 +540,7 @@ if [[ $kind == archive ]]; then
     rm -rf "$stage.outgoing"
     mv "$root" "$stage.outgoing"
     mv "$next" "$root"
+    cd "$root"
 fi
 start_server
 healthy "$want" || undo

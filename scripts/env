@@ -46,8 +46,6 @@ owner_link() {
 # the whole database: 15 minutes leaves that room on a very busy computer, and
 # is as long as a hung update should keep the server away. Tests shorten it.
 if [[ ! ${SF_START_LIMIT:-} =~ ^[1-9][0-9]{0,4}$ ]]; then SF_START_LIMIT=900; fi
-# The launcher's own: never part of the server's environment.
-export -n SF_START_LIMIT
 SF_VERSION=0.4.0-alpha.6
 export SF_WEB="${SF_WEB:-$PWD/web/dist/$SF_VERSION}"
 if [[ -x "$PWD/bin/subfloord" ]]; then
