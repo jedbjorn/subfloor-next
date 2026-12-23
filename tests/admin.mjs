@@ -51,6 +51,18 @@ export async function admin(page, shot) {
   }
   await button('Add PostgreSQL').click()
   await confirm('Add PostgreSQL')
+  // The page reloads itself in the background. Its buttons stay active meanwhile.
+  await button('Remove PostgreSQL').click({trial:true})
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  const reload = /\/environments$/
+  await page.route(reload, async route => { await held; await route.continue() })
+  const asked = page.waitForRequest(reload)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await asked
+  assert(await button('Remove PostgreSQL').isEnabled())
+  release()
+  await page.unroute(reload, {behavior:'wait'})
   await button('Remove PostgreSQL').click()
   await confirm('Remove PostgreSQL')
   await button('Add PostgreSQL').waitFor()

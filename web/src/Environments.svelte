@@ -117,16 +117,18 @@
     now = Date.now()
   }
 
-  async function refresh(mode: 'stale' | 'all' | 'reload' | 'one', id?: string) {
+  // A background reload leaves the buttons active, or a click at that moment is lost.
+  async function refresh(mode: 'stale' | 'all' | 'reload' | 'background' | 'one', id?: string) {
     if (busy) return
-    busy = true
+    const background = mode === 'background'
+    if (!background) busy = true
     error = ''
     try {
       const server = view === 'Server' && owner
       await read(server)
       const items = server ? machines : targets
       for (const machine of items) {
-        if (mode === 'reload' || (mode === 'one' && id !== machine.id)) continue
+        if (background || mode === 'reload' || (mode === 'one' && id !== machine.id)) continue
         if (mode === 'stale' && !expired(machine.checked_at, now)) continue
         checking = machine.id
         const url = server ? '/machines' : endpoint
@@ -136,9 +138,9 @@
         } catch (e) { error = machine.name + ' · ' + message(e) }
       }
       // Recompute readiness for every project sharing this observation.
-      if (checking) await read(server)
+      if (!background && checking) await read(server)
     } catch (e) { error = message(e) }
-    finally { checking = ''; busy = false }
+    finally { if (!background) { checking = ''; busy = false } }
   }
 
   async function testSetup(target: Environment, pack: string) {
@@ -194,7 +196,7 @@
   }
   onMount(() => {
     void refresh(view === 'Server' ? 'reload' : 'stale')
-    const reload = () => { if (!edit && !change && !busy) void refresh('reload') }
+    const reload = () => { if (!edit && !change && !busy) void refresh('background') }
     window.addEventListener('focus', reload)
     return () => window.removeEventListener('focus', reload)
   })
@@ -206,7 +208,7 @@
   let installing = $derived([...targets, ...machines].some(m => m.components?.some(line => line.label === 'Installing')))
   $effect(() => {
     if (!installing) return
-    const timer = setInterval(() => { if (!edit && !change && !busy) void refresh('reload') }, 3000)
+    const timer = setInterval(() => { if (!edit && !change && !busy) void refresh('background') }, 3000)
     return () => clearInterval(timer)
   })
   let context = $derived([view, ws.project!.environment_revision, ws.project!.dev_paused].join('/'))
@@ -215,7 +217,7 @@
     if (context !== revision && !edit && !change && !busy) {
       revision = context
       notice = ''
-      void refresh('reload')
+      void refresh('background')
     }
   })
 </script>
