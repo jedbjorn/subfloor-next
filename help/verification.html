@@ -274,7 +274,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha4-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.4 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha5-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.5 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -1057,7 +1057,7 @@
 </tbody>
 </table></div>
 <h2 id="reproduce-the-033-checks" tabindex="-1">Reproduce the 0.3.3 checks</h2>
-<p>Use a source checkout and the trusted local build from that checkout. The packaged app works without the test tools. The full Linux check uses the <a href="start.html#run-the-app">build prerequisites</a>, browser and native media tools including Chromium, Firefox, FFmpeg, Xvfb, xdotool, <code>gtk-launch</code>, a session D-Bus and the Python dbus and Xlib modules. Capturing the tray menus additionally requires PyGObject, GTK 3 and DbusmenuGtk3. The native harness checks also need the installed Codex, Claude Code and OpenCode CLIs. Those tests use isolated temporary profiles and loopback fixtures.</p>
+<p>Use a source checkout and the trusted local build from that checkout. The packaged app works without the test tools. The full Linux check uses the <a href="start.html#run-the-app">build prerequisites</a>, browser and native media tools including Chromium, Firefox, FFmpeg, Xvfb, xdotool, <code>gtk-launch</code>, a session D-Bus and the Python dbus and Xlib modules. The desktop checks find controls by their accessible names, which needs PyGObject and AT-SPI. Capturing the tray menus additionally requires GTK 3 and DbusmenuGtk3. The native harness checks also need the installed Codex, Claude Code and OpenCode CLIs. Those tests use isolated temporary profiles and loopback fixtures.</p>
 <p>Run the builds in sequence. The following assumes the pinned npm dependencies and Cargo crates are already available locally. Run <code>npm --prefix web ci</code> if you need to prepare the web dependencies. These commands exercise a disposable local environment and generate a local documentation reference site for verification.</p>
 <pre><code class="language-sh">source scripts/env
 cargo fmt --all -- --check
