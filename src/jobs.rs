@@ -58,6 +58,8 @@ struct Assignment {
     effort: Option<String>,
     feature_id: Option<Uuid>,
     feature_context: Option<String>,
+    /// The New chat card this chat began with, while it is still talk.
+    starter: Option<String>,
     work_label: Option<String>,
     job_receipts: Option<serde_json::Value>,
     sprint_go: bool,
@@ -99,6 +101,10 @@ struct Assignment {
 }
 
 impl Assignment {
+    fn starter(&self) -> Option<&'static crate::starters::Starter> {
+        crate::starters::offered(self.starter.as_deref()?, &self.role, self.admin)
+    }
+
     fn advice_grant(&self) -> Option<Uuid> {
         self.grant_id
             .filter(|_| self.role == "ADM" && self.kind == "ask")
@@ -416,7 +422,7 @@ async fn context(
             .fetch_all(&app.db)
             .await?
     };
-    let (mut skills, procedures, grants) = crate::skills::context(
+    let (mut skills, mut procedures, grants) = crate::skills::context(
         app,
         a.project_id,
         &a.owner_login,
@@ -436,6 +442,8 @@ async fn context(
         },
     )
     .await?;
+    let starter = a.starter();
+    skills.extend(starter.map(|s| s.key.to_owned()));
     let mut dynamic = work_reference(a.work_label.as_deref());
     let advice_grant = a.advice_grant();
     let mut instructions = if let Some(grant) = advice_grant {
@@ -629,6 +637,20 @@ async fn context(
         )
         .await?
     };
+    // A starter is read like the role's procedures: with a new session, and
+    // again after a compaction. Any other resumed turn has it already.
+    if let Some(starter) = starter.filter(|_| !history.skills_loaded) {
+        let body = crate::skills::body(starter.source);
+        procedures += &format!("\n{}\n{body}\n", starter.key);
+        let reader = crate::starters::Reader {
+            project: a.project_id,
+            login: &a.owner_login,
+            run: a.id,
+            feature: a.feature_id,
+            check: &a.verify,
+        };
+        procedures += &starter.context(app, reader).await?;
+    }
     let native = cut.is_some() && history.session.is_some();
     let docs = docs.filter(|_| !native);
     if a.proposing() && a.messaging(plan.is_some()) {
@@ -777,6 +799,7 @@ async fn execute(
     let id = step.map_or(id, |s| s.parent);
     let Some(mut a)=sqlx::query_as::<_,Assignment>("SELECT r.id,r.conversation_id,c.project_id,c.role,c.owner_login,r.feature_id,r.feature_context,r.provider,r.model,r.effort,r.kind,p.path,r.prompt,r.dev,r.verify,r.named_checks,r.machine_id,r.packs,r.pack_versions,r.revit_year,r.wake_on_jobs,r.job_parent,r.lead_policy,r.delivery,
         r.role_message IS NOT NULL AS woken,
+        CASE WHEN r.kind='ask' AND NOT EXISTS(SELECT FROM runs w WHERE w.conversation_id=c.id AND w.kind<>'ask') THEN c.starter END AS starter,
         initcap(r.kind)||' #'||w.number||' · '||w.title AS work_label,
         CASE WHEN r.job_parent IS NOT NULL THEN (
             SELECT jsonb_agg(jsonb_build_object('number',j.id,'title',j.label,'state',j.state) ORDER BY j.id)

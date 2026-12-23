@@ -4,7 +4,6 @@
   import Dialog from './Dialog.svelte'
   import LeadFields from './LeadFields.svelte'
   import { choiceIssue } from './leadChoices'
-  import { compact } from './viewport.svelte'
   import type { Role, Run } from './api'
   import { describeLead, models, providers, workloads, type Provider, type Selection, type Workload } from './models.svelte'
   import { Button } from './lib/ui'
@@ -48,12 +47,10 @@
 
 <div class={['picker', { inline }]}>
   <div class="row">
-    {#if previous || inline || compact.current || role === 'DEV'}
-      <select aria-label={inline ? role + ' workload' : 'Workload'} title="Choose a preset for this role"
-        value={selection.workload} onchange={e => change(e.currentTarget.value as Workload)}>
-        {#each Object.entries(workloads) as [key, name]}<option value={key}>{key === 'question' && action ? 'Question preset' : name}</option>{/each}
-      </select>
-    {/if}
+    <select aria-label={inline ? role + ' workload' : 'Workload'} title="Choose a preset for this role"
+      value={selection.workload} onchange={e => change(e.currentTarget.value as Workload)}>
+      {#each Object.entries(workloads) as [key, name]}<option value={key}>{key === 'question' && action ? 'Question preset' : name}</option>{/each}
+    </select>
     <button class={['lead',{override: override || pinned}]} type="button" aria-label={inline ? 'Choose ' + role + ' model' : 'Choose lead model'}
       aria-expanded={editing}
       title={current.label + (override ? ' · Override for this ' + scope : pinned ? ' · Keeping the previous lead' : ' · Following preset')} onclick={edit}>

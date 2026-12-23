@@ -8,7 +8,7 @@ In **Settings → Model presets → Delivery defaults**, choose how you want wor
 
 Start in **Solo** with an Ask, then use a **Direct** Quick fix on a small, well-understood change. Set up a reliable dev check with ADM and switch quick or medium work to **Quality** once it passes reliably. For larger features with saved acceptance criteria, try a Team sprint with one DEV unit. Add **Live drive** when your dev target has a working scenario for the behavior you want to observe.
 
-For example, choose **Use Quality for quick and medium** and save. In an empty DEV chat, choose **Build** for **Quick fix** or **Medium feature**, describe the change and send. The mini-sprint appears under **Sprints**. DEV implements it and the host runs the project checks. REV judges the result and requests a grouped fix if necessary.
+For example, choose **Use Quality for quick and medium** and save. In an empty DEV chat, choose **Quick fix**, or **Build** and a workload, describe the change and send. The mini-sprint appears under **Sprints**. DEV implements it and the host runs the project checks. REV judges the result and requests a grouped fix if necessary.
 
 | Choice | What happens |
 | --- | --- |
@@ -32,6 +32,21 @@ From the server terminal, use `./scripts/subfloor cli build PROJECT_ID 'Remember
 - **Full Sprint** uses PLN, DEV, REV and PLN again on success. A Small or Large team enables this path. Switching to Solo mid-sprint lets the sprint finish. Choose **Start sprint** from Sprints, a feature card, or the DEV composer, or ask a role in chat. To adopt a specific PLN answer as the launch scope, choose **Start sprint from plan** below it and edit that text. The rest of the planning chat stays private.
 
 One launch form starts all three kinds: **Quick fix** (DEV builds), **Mini-sprint** (DEV builds, REV reviews) and **Sprint**. Enter scope and acceptance criteria, glance at the preset for each role and start. With a saved check, a sprint plans with PLN and reviews with REV by default. Live drive is optional. **More options** holds the planner and review switches, automatic repair, job wake and the saved check; turning off planner or independent review permits the lighter Team workflow. The bottom line shows the model-turn estimate and time limit. Opting into independent review excludes a separate background-job wake.
+
+## Start with a card
+
+A new chat shows what its role can begin with. Pick a card, add a sentence or send it as it is, and the role starts on that task with the records it needs.
+
+| Role | Cards |
+| --- | --- |
+| DEV | **Mini-sprint**: DEV talks it through, drafts a short spec, reviews it with you and opens the launch form filled in. **Quick fix**: a Build of one small change. |
+| PLN | **Explore an idea**: options, what each costs and a recommendation. **Follow-up spec**: the next step after a delivered feature, from its spec, decisions and flags. **Big feature**: a large goal cut into parts, the first one specified. |
+| REV | **Investigate a problem**: the cause, the evidence and the smallest fix. REV changes nothing. |
+| ADM | **Add a machine**, **Set up this project** and **Admin work**, for project admins. Anything server-wide goes to DevOps. |
+
+Every role also has **Ask a question**. You can ignore the cards and just write.
+
+A card grants nothing and launches nothing. The role reads its procedure once, with the records you could look up yourself, and keeps both for the rest of the chat. A mini-sprint's procedure ends when its work starts. Read the procedures under **Settings → Skills**.
 
 ## Let a role open the launch form
 

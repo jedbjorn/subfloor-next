@@ -26,6 +26,7 @@ spaced. Role codes (`DEV`, `PLN1`) are mono, 12 px, spaced. Operator text stays 
 | `Button` | Any action. `variant="primary"` is the blue pill with dark text: one per view. Default is the outlined pill, `quiet` recedes, `danger` removes something for good. `size="sm"` in rows, `lg` on a first-run screen, `field` beside an input (38 px, the input's height). `round` is an icon alone and needs an `aria-label`. With `href` it is a link. |
 | `Stop` | Stopping a run, a job, a check or a research run. The quiet pill with the stop square: grey at rest, ink on hover, never red. `label` when "Cancel" is not the word, `stopping` once it has been asked, `confirming` for the second press where a stop is asked twice. |
 | `Segmented` | A switch between two or three views or modes (Chat / Review, Ask / Build). `fill` in a dialog or a form: full width, 32 px high. |
+| `ChoiceCards` | Two to four things to begin with, side by side: an icon, a name and one short line each. The chosen one is blue. |
 | `Tabs`, `NavItem` | The sections of a page, and the header navigation: spaced capitals, blue underline. |
 | `Card` | A raised panel that groups content. `pad` adds the standard padding. `as="details"` is a card that opens. |
 | `SectionLabel` | The spaced-capitals label above a section or a column. |

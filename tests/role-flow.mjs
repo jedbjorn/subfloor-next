@@ -162,7 +162,7 @@ export async function roleFlow(page, browser, shot) {
     await button('Cancel').click()
     await setDrive(interaction)
     await newChat()
-    await button('Build Quick fix · Direct').click()
+    await button('Quick fix').click()
     assert.equal(await button('Build').getAttribute('aria-pressed'), 'true')
     assert.equal(await options.getAttribute('aria-pressed'), 'false')
     await prompt.fill('Check addition directly and through the local calculator.')
