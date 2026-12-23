@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
 import json
 import os
+import random
 import subprocess
 import sys
 import tempfile
@@ -70,7 +71,9 @@ def display(port, *args):
         </busconfig>""")
         launch = home / "working directory"
         launch.mkdir()
-        subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1366x850x24 -extension GLX",
+        # With xvfb-run -a, two suites that start together can end up on one display.
+        number = str(random.randrange(100, 50000))
+        subprocess.run(["xvfb-run", "-n", number, "-s", "-screen 0 1366x850x24 -extension GLX",
                         "dbus-run-session", "--config-file="+str(bus), "--", sys.executable,
                         str(Path(__file__).absolute()), str(desktop), *args], check=True, env=env,
                        cwd=launch, timeout=150 if "--tray" in args else 90)

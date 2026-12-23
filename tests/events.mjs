@@ -25,10 +25,11 @@ const browser = await chromium.launch({
 const clients = []
 const issues = []
 async function open(name, href, phone = false) {
-  const page = await browser.newPage({ viewport: phone ? {width:390,height:844} : {width:1366,height:850} })
-  page.setDefaultTimeout(7500)
+  // Listed before the first wait: they open together, and later checks go by this order.
   const client = { name, sockets: 0, frames: [], reads: [] }
   clients.push(client)
+  const page = await browser.newPage({ viewport: phone ? {width:390,height:844} : {width:1366,height:850} })
+  page.setDefaultTimeout(7500)
   page.on('pageerror', e => issues.push(e.message))
   page.on('websocket', socket => {
     client.sockets++
