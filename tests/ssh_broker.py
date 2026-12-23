@@ -395,13 +395,14 @@ def check(h, project, fresh):
     turn, answers = go([run("Builder", "touch reached"), {"tool": "run_on_machine", "args": {}}], CODEX, remote=h.USER)
     assert answers == [[False, "No such machine here. This project's machines: Test box (linux test box)."],
                        [True, "This project's machines: Test box (linux test box)."]], answers
-    turn = start([{"await": "go"}, {"tool": "run_on_machine", "args": {}}], CODEX, remote=h.USER)
+    # The agent is at work with its tools: before that, they are not even offered.
+    turn = start([{"mark": "there"}, {"await": "go"}, {"tool": "run_on_machine", "args": {}}], CODEX, remote=h.USER)
     until = time.monotonic() + 30
-    while sql(f"SELECT status FROM runs WHERE id='{turn['id']}'") != "running" and time.monotonic() < until:
+    while not (out / "there").exists() and time.monotonic() < until:
         time.sleep(.05)
     sql(f"DELETE FROM members WHERE project_id='{pid}' AND login='{h.USER}'")
     (out / "go").touch()
-    assert seen(1) == [[False, "This turn has ended, or access to the project was removed."]]
+    assert seen(1) == [[False, "This turn has ended, or access to the project was removed."]], seen(1)
     until = time.monotonic() + 60
     while sql(f"SELECT status FROM runs WHERE id='{turn['id']}'") == "running" and time.monotonic() < until:
         time.sleep(.1)
