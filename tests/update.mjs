@@ -77,12 +77,29 @@ try {
     await card().getByRole('button', { name: 'Update', exact: true }).click()
     await card().getByText(/Preparing the update|Restarting the server/).waitFor()
     await shot(card(), 'updating')
+    // This restart is slow (the test's migration waits): the page says it still works.
+    await card().getByText('Still restarting. A busy server takes longer. This page reconnects by itself.').waitFor({ timeout: 120_000 })
+    if (process.env.SF_SCREENSHOTS) {
+      // No server answers now, so the look is set on the page itself.
+      for (const look of ['Light', 'Dark']) {
+        await page.evaluate(t => { document.documentElement.dataset.theme = t }, look)
+        await page.setViewportSize({ width: 1280, height: 900 })
+        await shot(card(), 'slow-' + look.toLowerCase())
+        await page.setViewportSize({ width: 390, height: 844 })
+        await shot(page, 'slow-phone-' + look.toLowerCase())
+      }
+      await page.setViewportSize({ width: 1280, height: 900 })
+    }
     // The server stops and the next one starts; the page reconnects, loads the new assets
     // and shows the outcome once.
     await card().getByText(`Updated to ${version}.`).waitFor({ timeout: 300_000 })
     await card().getByText(`Subfloor Next ${version}`).waitFor()
     await shot(card(), 'updated')
     assert.equal(await card().getByRole('button', { name: 'Update', exact: true }).count(), 0)
+    // The page marks the result as seen right after showing it. Closed before that
+    // lands, it would show once more; wait, so the next check reads it marked.
+    await page.waitForFunction(async () => (await (await fetch('/api/server-update')).json()).outcome === null,
+      undefined, { timeout: 60_000, polling: 500 })
     console.log('✓ Update from the page follows the restart and shows the result')
   }
   assert.deepEqual(issues, [])

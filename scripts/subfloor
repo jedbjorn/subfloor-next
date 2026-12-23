@@ -21,6 +21,8 @@ if [[ ${1:-} == desktop ]]; then
         exec "$SF_CLIENT"
     fi
 fi
+# The launcher's own setting: not for the server's environment.
+export -n SF_START_LIMIT
 umask 077
 # Applications launched from the desktop may not inherit a login shell's PATH.
 export PATH="$PATH:$HOME/.local/bin"
@@ -140,8 +142,10 @@ PG
         # pg_ctl invokes a shell for -o, so pass the path via the environment.
         export SF_PG_SOCKET="$socket"
         started_db=true
-        # Several turns at once use up to 40 server connections.
-        pg_ctl -D "$pgdata" -l "$SF_STATE/postgres.log" -o '-k "$SF_PG_SOCKET" -c max_connections=60' -w start 9<&- >/dev/null
+        # Several turns at once use up to 40 server connections. pg_ctl ends
+        # at once when the database does; the limit is for one that hangs.
+        pg_ctl -D "$pgdata" -l "$SF_STATE/postgres.log" -o '-k "$SF_PG_SOCKET" -c max_connections=60' \
+            -w -t "$SF_START_LIMIT" start 9<&- >/dev/null
     fi
     export PGHOST="$socket" PGPORT=5432 PGUSER="$(id -un)"
     export SF_DATABASE_URL="postgresql:///postgres"
@@ -149,7 +153,7 @@ PG
 stopped=()
 stop_db() {
     if "$local_db" && pg_ctl -D "$pgdata" status &>/dev/null; then
-        pg_ctl -D "$pgdata" -m fast -w stop >/dev/null
+        pg_ctl -D "$pgdata" -m fast -w -t 300 stop >/dev/null
         stopped+=(database)
     fi
 }
@@ -230,7 +234,7 @@ except OSError:
 sys.exit(1)
 PY
     fi
-    curl -q --noproxy '*' -sf --max-time "${1:-2}" -H @<(owner_header) "http://127.0.0.1:$SF_PORT/api/status"
+    curl -q --noproxy '*' -sf --max-time 5 -H @<(owner_header) "http://127.0.0.1:$SF_PORT/api/status"
 }
 # A person at a terminal gets a link to open. Elsewhere the output may be a
 # log, which agents can read, so it has the address alone: the page there
@@ -240,7 +244,9 @@ if [[ -t 1 ]]; then terminal=true; fi
 stop_daemon() {
     if check_daemon; then
         kill -TERM "$pid"
-        for _ in {1..180}; do if [[ ! -e /proc/$pid/exe ]]; then break; fi; sleep .1; done
+        # The server gives its running work 15 seconds; a busy computer more.
+        local until=$(( SECONDS + 120 ))
+        while [[ -e /proc/$pid/exe ]] && (( SECONDS < until )); do sleep .1; done
         if [[ -e /proc/$pid/exe ]]; then refuse "Still shutting down"; fi
         stopped+=(host)
     fi
@@ -281,16 +287,25 @@ PY
         echo "$SF_PORT" > "$SF_STATE/port"
         echo "Subfloor uses local port $SF_PORT on this server."
     fi
+    # An interrupted update ends this wait; the step under way finishes first,
+    # so the server's PID is always recorded.
+    local given_up=false until=$(( SECONDS + SF_START_LIMIT )) note=$(( SECONDS + 20 ))
+    trap 'given_up=true' TERM
     start_db
+    if "$given_up"; then exit 1; fi
     nohup "$SF_HOST" 9<&- </dev/null >>"$SF_STATE/daemon.log" 2>&1 &
     local pid=$!
     echo "$pid" > "$pidfile"
-    for _ in {1..100}; do
-        if ! kill -0 "$pid" 2>/dev/null; then break; fi
-        if [[ /proc/$pid/exe -ef "$SF_HOST" ]] && status 1 >/dev/null; then
+    # Slow is not failed: wait as long as the server lives.
+    while ! "$given_up" && (( SECONDS < until )) && kill -0 "$pid" 2>/dev/null; do
+        if [[ /proc/$pid/exe -ef "$SF_HOST" ]] && status >/dev/null; then
             if "$adopt"; then unlink "$marker"; fi
-            trap - EXIT
+            trap - EXIT TERM
             return
+        fi
+        if (( SECONDS >= note )); then
+            echo "Still starting. This takes longer on a busy computer." >&2
+            note=$(( SECONDS + 60 ))
         fi
         sleep .1
     done

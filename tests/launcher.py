@@ -51,7 +51,7 @@ def candidate_tree(dest):
     for binary in ("subfloord", "sf"):
         shutil.copy2(ROOT / "target/debug" / binary, dest / "bin")
     (dest / "scripts").mkdir()
-    for name in ("env", "subfloor", "install-launcher", "install-stop", "sc"):
+    for name in ("env", "subfloor", "install-launcher", "install-stop", "one-install", "sc"):
         shutil.copy2(ROOT / "scripts" / name, dest / "scripts")
     (dest / "web").symlink_to(ROOT / "web")
     return dest

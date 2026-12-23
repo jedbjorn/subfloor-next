@@ -466,12 +466,17 @@ async fn daemon() -> Result<()> {
         probe.close().await?;
         max.parse::<i64>().unwrap_or(16) - reserved.parse::<i64>().unwrap_or(3) - 4
     };
-    let db = PgPoolOptions::new()
+    let pool = PgPoolOptions::new()
         .max_connections(allowed.clamp(6, 40) as u32)
-        .acquire_timeout(Duration::from_secs(5))
-        .connect(&url)
-        .await
-        .context("PostgreSQL connection failed")?;
+        .acquire_timeout(Duration::from_secs(5));
+    // The database just answered: a slow second connection means a busy
+    // computer, not a failed start. A refusal still ends it.
+    let db = loop {
+        match pool.clone().connect(&url).await {
+            Err(sqlx::Error::PoolTimedOut) => eprintln!("PostgreSQL is slow to answer; waiting."),
+            connected => break connected.context("PostgreSQL connection failed")?,
+        }
+    };
     // Under the claim, the lock keeps a second server off the same data.
     let mut lock = db.acquire().await?.detach();
     ensure!(
