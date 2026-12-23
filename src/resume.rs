@@ -89,6 +89,16 @@ pub(crate) async fn network() {
     }
 }
 
+/// The same wait at the server's start, for the work it went down with only.
+/// With none left, a new message starts at once, also on a computer that is
+/// offline and uses a local model.
+pub(crate) async fn reconnect(app: &App, left: &'static str) {
+    let left = sqlx::query_scalar::<_, bool>(left);
+    if left.fetch_one(&app.db).await.unwrap_or(true) {
+        network().await;
+    }
+}
+
 /// Whether the computer slept since this was taken. A turn that then ends
 /// with an error lost its provider's connection to the sleep: it continues.
 #[derive(Clone, Copy)]

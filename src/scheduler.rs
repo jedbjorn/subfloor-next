@@ -755,7 +755,8 @@ pub async fn worker(app: App, shutdown: watch::Receiver<bool>) {
     let mut events = app.events.subscribe();
     let mut stop = shutdown.clone();
     let mut tasks = JoinSet::new();
-    crate::resume::network().await;
+    const LEFT: &str = "SELECT EXISTS(SELECT FROM runs WHERE status IN ('queued','running'))";
+    crate::resume::reconnect(&app, LEFT).await;
     while !*stop.borrow() {
         // Paused steps whose usage limit has reset go back in the queue. This
         // runs at least every 5 seconds, queue or not.
