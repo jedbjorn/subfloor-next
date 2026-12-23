@@ -98,7 +98,7 @@ On the server, open **Admin → Server → Output storage**. Choose **Check disk
 - **Outputs** shows what is kept, waiting for cleanup, expiring in the next day and due later. Choose **My kept outputs** to see your largest saved files in this project. [Check the original deadline](delivery.md#keep-a-finished-output) first. Download anything you still need.
 - **Worktrees** estimates disk blocks used by regular files in registered conversation worktrees. It skips linked directories and other mounted filesystems. Hidden paths and file contents stay out of the report. You can see names only for your own conversations in the project.
 
-A warning means that less than one maximum-size publication fits in the remaining allowance. That is 64 MiB for a turn or 32 MiB for one file under Keep. The server also warns below 64 MiB free on the state volume. Allow more space for PostgreSQL, tools and builds.
+A warning means that under 64 MiB is left for outputs, or under 32 MiB for kept files. The server also warns below 64 MiB free on the state volume. Allow more space for PostgreSQL, tools and builds.
 
 A partial reading covers only the work the server could finish within the scan limits. Concurrent writes can also change the totals. Check again when work is idle if a reading looks incomplete. The scan leaves every file and worktree in place.
 

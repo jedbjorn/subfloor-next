@@ -316,6 +316,11 @@ impl Launch {
             })
             .arg(cwd)
             .arg("/workspace");
+        if let Some(folder) = process::handout(job) {
+            let inside =
+                Path::new("/workspace").join(folder.strip_prefix(job.worktree.canonicalize()?)?);
+            cmd.arg("--bind").arg(&folder).arg(inside);
+        }
         // Otherwise hide both the repository administration tree and the
         // linked worktree's pointer file.
         if review {

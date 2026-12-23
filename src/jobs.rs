@@ -388,7 +388,7 @@ pub(crate) fn add_decisions(
 
 /// An Ask's reach. The operating system keeps the files read-only
 /// (`runner::confine`), so this only says what will work.
-const ASK: &str = " This is an Ask. Run the commands that find the answer: Git history, tests, tool versions, web requests. Project files are read-only here; send output to temporary folders. When the answer is a change, work it out and offer the Build.\n";
+const ASK: &str = " This is an Ask. Run the commands that find the answer: Git history, tests, tool versions, web requests. Project files are read-only here; send output to temporary folders, and a file for the person to this turn's output folder. When the answer is a change, work it out and offer the Build.\n";
 const MEMBER: &str = "This person is a member, not an admin, so you cannot change the project's dev setup for them. Investigate, answer, and say a project admin can do it from their own ADM chat.\n";
 const NO_SETUP: &str =
     "No setup operation can run in this turn. Answer, and say what you would run.";
@@ -563,11 +563,12 @@ async fn context(
                 serde_json::json!(labels)
             );
         }
-        dynamic += &format!(
-            "For shareable outputs, use directory .subfloor-outputs/{}/ under this checkout. Only standalone HTML decks, Markdown, PNG, GIF, JPEG, WebP, MP4 or WebM, no subdirectories. Link outputs as [label](filename). Do not publish sensitive content.\n",
-            a.id
-        );
     }
+    // For an Ask it is the one folder of the checkout it can write to.
+    dynamic += &format!(
+        "For shareable outputs, use directory .subfloor-outputs/{}/ under this checkout. Only standalone HTML decks, Markdown, PNG, GIF, JPEG, WebP, MP4 or WebM, no subdirectories. Link outputs as [label](filename). Do not publish sensitive content.\n",
+        a.id
+    );
     if let Some(snapshot) = &a.spec_review {
         // This is the first turn's private, bounded input. It must not be
         // excerpted by chat history or used to select manual skills.
@@ -1475,8 +1476,7 @@ async fn execute(
     } else {
         ("complete", "Candidate ready for review · unverified".into())
     };
-    if !ask
-        && result.question.is_none()
+    if result.question.is_none()
         && let Err(e) = outputs::publish(app, &tree, id).await
     {
         progress += &format!(" · Output warning: {e}");

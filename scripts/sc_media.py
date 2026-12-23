@@ -18,7 +18,19 @@ import stat
 import sys
 
 MIB = 1024 * 1024
-MAX = 32 * MIB
+
+
+def room():
+    """The largest file held whole in memory: an eighth of what is free."""
+    try:
+        text = Path("/proc/meminfo").read_text()
+        free = int(re.search(r"MemAvailable:\s*(\d+) kB", text).group(1)) * 1024
+    except (OSError, AttributeError):
+        free = 512 * MIB
+    return min(max(free // 8, 32 * MIB), 512 * MIB)
+
+
+MAX = room()
 IMAGES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
           "webp": "image/webp", "gif": "image/gif"}
 FONTS = {ext: "font/" + ext for ext in ("woff", "woff2", "ttf", "otf")}
@@ -73,13 +85,6 @@ def write(path, data):
     if not re.fullmatch(r"[\w-][\w.-]{0,178}", path.name):
         raise ValueError("use a short output name with letters, digits, dots, _ or -")
     with directory(path.parent) as parent:
-        if path.absolute().parent.parent.name == ".subfloor-outputs":
-            total = len(data)
-            with os.scandir(parent) as entries:
-                for count, item in enumerate(entries, start=1):
-                    total += item.stat(follow_symlinks=False).st_size
-                    if count >= 24 or total > 64 * MIB:
-                        raise ValueError("staging exceeds 24 files or 64 MiB total")
         fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
         try:
             with os.fdopen(fd, "wb") as file:
@@ -156,7 +161,7 @@ class Deck(HTMLParser):
     def emit(self, text):
         self.out.extend(text.encode("utf-8"))
         if len(self.out) > MAX:
-            raise ValueError("packed deck exceeds 32 MiB, trim or compress media")
+            raise ValueError(f"packed deck exceeds {MAX // MIB} MiB, trim or compress media")
 
     def text(self, path):
         text = read(self.root, path, MIB).decode("utf-8-sig")
@@ -174,7 +179,7 @@ class Deck(HTMLParser):
             self.fonts.add(Path(name).stem.split("-", 1)[0])
         self.left -= 4 * ((len(data) + 2) // 3)
         if self.left < 0:
-            raise ValueError("embedded media exceeds 32 MiB, trim or compress media")
+            raise ValueError(f"embedded media exceeds {MAX // MIB} MiB, trim or compress media")
         return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
 
     def font_notices(self):

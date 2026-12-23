@@ -190,11 +190,18 @@ pub(super) fn ask_view(
     }
     view.writable
         .extend(scratch.iter().map(|p| (*p).to_owned()));
+    view.writable.extend(handout(job));
     if job.kind == "review" {
         view.writable.push(cwd.to_owned());
         view.fixed.extend(supplied(cwd)?);
     }
     Ok(Some(view))
+}
+
+/// The folder an Ask leaves files for the person in, once its checkout exists.
+pub(super) fn handout(job: &super::Job) -> Option<PathBuf> {
+    let inbox = job.inbox.as_ref().filter(|_| job.kind == "ask")?;
+    crate::outputs::prepare(&job.worktree, inbox.run)
 }
 
 /// What the host put in a review's folder to judge: all but its work copy.

@@ -11,7 +11,7 @@
     }
   }
 
-  // Compare remaining room to one full turn of outputs and one maximum-size file.
+  // Warn while there is still room for a few more files.
   const mib = 1024 * 1024
   function warnings(disk: Disk) {
     return [

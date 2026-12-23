@@ -747,6 +747,16 @@ if readonly:
     elif "repeat context" in request:
         # A full 256 KiB handoff is too long for one reply: fold the filler.
         answer = re.sub("é{2,}", "é…", prompt)
+    elif "Hand me the totals as files" in request:
+        try:
+            Path("calculator.py").write_text("changed")
+            raise AssertionError("an Ask changed a project file")
+        except OSError:
+            pass
+        dest = Path(re.search(r"\.subfloor-outputs/[0-9a-f-]+", prompt).group())
+        for n in range(30):
+            (dest / f"total-{n}.md").write_text(f"# Total {n}\n")
+        answer = "Here they are: [Total 0](total-0.md)."
     elif "Plan a calculator correction" in request:
         answer = "Correct addition in calculator.py. Cover positive inputs with a regression test."
 elif request.startswith("Show the calculator fix in a deck and a short demo"):
