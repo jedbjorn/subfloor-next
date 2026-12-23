@@ -174,12 +174,16 @@ def interact(executable):
         shot("accepted", workspace)
         # Escape clears the navigation's search box, then closes the drawer from the empty one.
         press("Switch project, current project Calculator")
+        # A busy machine opens the drawer later than the next key.
+        reader.find("Search projects", "entry")
         x11("type", "Inv")
         reader.find("Clear search")
         x11("key", "Escape")
         reader.find("Calculator Personal .*")
         x11("key", "Escape")
         press("Switch project, current project Calculator")
+        # A busy machine opens the drawer later than the next key.
+        reader.find("Search projects", "entry")
         x11("type", "Inventory")
         time.sleep(.3)
         shot("project-search", workspace)
