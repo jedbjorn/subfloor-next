@@ -1,5 +1,6 @@
-import type { Role } from './api'
+import type { Role, Run } from './api'
 import { initialSelection } from './models.svelte'
+import { excerpt, quoteHeading, sourceLine } from './roleHandoff'
 import { setupPrompt } from './starters'
 import { draftScope, workspace as ws } from './workspace.svelte'
 
@@ -35,6 +36,29 @@ export function setupDraft(prompt = setupPrompt) {
       starter: prompt === setupPrompt ? 'set-up-project' : undefined }
   }
   ws.newChat('ADM')
+}
+
+// Take work to the role it belongs to. The draft holds what the earlier role
+// worked out, quoted, and a link back. Nothing leaves that chat until the
+// person sends it. A draft they already have there is kept.
+export function handoffDraft(run: Run, offer: NonNullable<Run['handoff']>) {
+  const feature = run.feature_id ?? undefined
+  const key = draftKey(offer.to, undefined, feature)
+  const source = sourceLine(run)
+  const current = ws.drafts[key]
+  if (!ws.pending[key] && !current?.busy && !current?.prompt?.includes(source)) {
+    const text = [
+      offer.what,
+      ...(offer.notes ? [quoteHeading + ws.role + '. Check it before you rely on it.', excerpt('Notes', offer.notes, 8000).text] : []),
+      source,
+    ].join('\n\n')
+    if (current?.prompt?.trim()) ws.drafts[key] = { ...current, prompt: current.prompt.trim() + '\n\n' + text, literal: true, snapshot: undefined }
+    else {
+      const [starter, workload, kind] = offer.to === 'PLN' ? ['mini-sprint', 'medium', 'ask'] as const : ['quick-fix', 'quick', 'build'] as const
+      ws.drafts[key] = { ...createAskDraft(offer.to, text, { workload }), kind, starter, choseLead: true }
+    }
+  }
+  ws.newChat(offer.to, feature)
 }
 
 // Rewriting a spec starts from a cancelled sprint. Carry the reviewer's

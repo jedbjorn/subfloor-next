@@ -21,7 +21,7 @@ export async function team(page, url, { project, first, second }) {
     assert.deepEqual(overflow, [])
   }
   const settings = url + '/?tab=settings&project=' + project
-  const notice = 'DEV 2 finishes its work, then closes. Closes PLN 1. Chats stay.'
+  const notice = 'DEV 2 finishes its work, then closes. Chats stay.'
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(settings)
   await theme('Light')
@@ -31,7 +31,7 @@ export async function team(page, url, { project, first, second }) {
   assert.deepEqual(await control.getByRole('button').allTextContents(), ['Solo', 'Small team', 'Large team'])
   assert.equal(await button('Small team', control).getAttribute('aria-pressed'), 'true')
   assert.deepEqual(await field.locator('.seats small').allTextContents(),
-    ['DEV · REV for Builds', '1 PLN · 2 DEV · 1 REV', '2 PLN · 4 DEV · 3 REV'])
+    ['PLN · DEV · REV reviews', '1 PLN · 2 DEV · 1 REV', '2 PLN · 4 DEV · 3 REV'])
   await button('Large team', control).click()
   assert.equal(await field.getByRole('status').count(), 0)
   // A smaller team says what drains and lets running work finish.
@@ -57,7 +57,7 @@ export async function team(page, url, { project, first, second }) {
   const items = page.locator('.threads .item')
   await items.filter({ hasText: 'Long running import check' }).locator('.code', { hasText: 'DEV 2' }).waitFor()
   await items.filter({ hasText: 'Long running export check' }).locator('.code', { hasText: 'DEV 1' }).waitFor()
-  assert.equal(await button('PLN', rail).count(), 0)
+  assert.equal(await button('PLN', rail).count(), 1)
   await fits()
   await capture(page.locator('aside.sidebar'), 'roster-dark')
   await theme('Light')

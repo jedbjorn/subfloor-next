@@ -936,7 +936,7 @@ pub(crate) async fn enqueue(
         .await?
     } else {
         let role = t.role.as_deref().unwrap_or("DEV");
-        if !matches!(role, "ADM" | "DEV") && !(team(&mode) && matches!(role, "REV" | "PLN")) {
+        if !matches!(role, "ADM" | "DEV" | "PLN") && !(team(&mode) && role == "REV") {
             return Err(bad("Role unavailable for this mode."));
         }
         if let Some(key) = &t.starter
@@ -965,10 +965,7 @@ pub(crate) async fn enqueue(
     if (t.setup || t.role.as_deref() == Some("ADM")) && role != "ADM" {
         return Err(bad("Choose an ADM conversation for this request."));
     }
-    if launch.is_some()
-        && (t.role.as_ref() != Some(&role)
-            || (!team(&mode) && matches!(role.as_str(), "PLN" | "REV")))
-    {
+    if launch.is_some() && (t.role.as_ref() != Some(&role) || (!team(&mode) && role == "REV")) {
         return Err(conflict(
             "The chat role changed. Check the current conversation and project mode.",
         ));
@@ -1014,7 +1011,7 @@ pub(crate) async fn enqueue(
     }
     let max_units = t.max_units.unwrap_or(1);
     if !(1..=crate::delivery::MAX_UNITS).contains(&max_units)
-        || (max_units > 1 && t.planner.is_none())
+        || (max_units > 1 && (t.planner.is_none() || t.kind != "sprint"))
     {
         return Err(bad(
             "Choose one to ten work units. Multiple units require a planned Team sprint.",
@@ -1047,9 +1044,6 @@ pub(crate) async fn enqueue(
         }
         if verify.trim().is_empty() {
             return Err(bad("Save a dev check before launching independent review."));
-        }
-        if t.planner.is_some() && t.kind != "sprint" {
-            return Err(bad("The planner handoff requires a Team sprint."));
         }
         let options = crate::delivery::Options {
             reviewer,

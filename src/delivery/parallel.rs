@@ -95,10 +95,7 @@ impl Plan {
             task: None,
             results,
         });
-        plan.feature_label = None;
-        plan.planner = None;
-        plan.planner_workload = None;
-        plan.planner_fallback = None;
+        plan.without_planner();
         plan.max_units = 1;
         plan.units = Vec::new();
         plan.active_unit = None;
@@ -113,6 +110,15 @@ impl Plan {
         Ok(plan)
     }
 
+    /// A unit's sprint has the planner and speaks for the card.
+    fn without_planner(&mut self) {
+        self.feature_label = None;
+        self.planner = None;
+        self.planner_workload = None;
+        self.planner_fallback = None;
+        self.agreed = false;
+    }
+
     /// A person goes on with a unit in its chat: the new work is still that
     /// unit, to the same spec.
     pub(crate) fn go_on_with(&mut self, before: Plan, task: String) {
@@ -121,6 +127,7 @@ impl Plan {
             ..part
         });
         self.plan = before.plan;
+        self.without_planner();
     }
 
     /// Every unit is on the default branch, at this commit.

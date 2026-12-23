@@ -71,7 +71,8 @@ impl Policy {
 
     fn matches(&self, turn: &Turn) -> bool {
         self.review == turn.reviewer.is_some()
-            && (turn.kind == "sprint") == turn.planner.is_some()
+            // A sprint names PLN. A reviewed Build may, as a mini-sprint.
+            && (turn.planner.is_some() || turn.kind != "sprint")
             && self.review.then_some(self.repairs) == turn.repairs
             && self.live_drive == turn.live_drive
             && self.max_units == turn.max_units.unwrap_or(1)

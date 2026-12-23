@@ -12,6 +12,10 @@ export async function launchForm(page, url, data, shot) {
   const any = page.locator('dialog[open]')
   const work = async () => (await (await page.request.get(url + '/api/state?project=' + data.project)).json())
   const launched = async () => { const s = await work(); return s.sprints.length + s.mini_sprints.length }
+  const kinds = async dialog => {
+    const group = dialog.getByRole('group', { name: 'Kind of work' })
+    return await group.count() ? group.getByRole('button').allInnerTexts() : ['Quick fix']
+  }
   const focused = () => page.evaluate(() => document.activeElement?.textContent?.trim().replace(/\s+/g, ' '))
 
   async function theme(value) {
@@ -70,7 +74,8 @@ export async function launchForm(page, url, data, shot) {
   assert.equal(await quick.locator('.summary').innerText(), 'DEV builds it, in this chat.')
   assert.match(await quick.locator('.from').innerText(), /Filled in by\s*DEV/)
   assert.equal(await quick.getByLabel('Acceptance criteria').count(), 0)
-  assert.equal(await quick.getByRole('group', { name: 'Kind of work' }).getByRole('button', { pressed: true }).innerText(), 'Quick fix')
+  // DEV's chat starts a fix; new work is PLN's to plan.
+  assert.deepEqual(await kinds(quick), ['Quick fix'])
   assert.equal(await focused(), 'Start quick fix')
   assert.match(await quick.locator('.limits').innerText(), /^1 model turn · /)
   // The block is gone from the reply; the chat reads as prose.
@@ -113,18 +118,19 @@ export async function launchForm(page, url, data, shot) {
   await mini.waitFor()
   assert.equal(await mini.getByLabel('Scope').inputValue(), 'Round invoice totals to cents.')
   assert.equal(await mini.getByLabel('Acceptance criteria').inputValue(), '2.005 + 1 shows 3.01.')
-  assert.equal(await mini.locator('.summary').innerText(), 'DEV builds and REV reviews, in this chat.')
+  assert.equal(await mini.locator('.summary').innerText(), 'DEV builds, REV reviews and PLN concludes, in a new DEV chat.')
   assert.deepEqual(await mini.locator('.notes li').allInnerTexts(), [
     'REV preset is quick, medium or big. Kept your default.', 'Live drive is not set up on this dev target. Left off.'])
   const drive = mini.getByRole('checkbox', { name: /Live drive/ })
   assert(!await drive.isChecked() && await drive.isDisabled())
-  assert.equal(await mini.locator('.seat').count(), 2)
+  assert.equal(await mini.locator('.seat').count(), 3)
+  assert.deepEqual(await kinds(mini), ['Mini-sprint', 'Sprint'])
   await looks('role-mini-sprint', mini)
   await mini.getByRole('button', { name: 'Start mini-sprint' }).click()
   await mini.waitFor({ state: 'hidden' })
   await started.waitFor()
   const reviewed = (await work()).mini_sprints.find(run => run.prompt.startsWith('Round invoice totals to cents.'))
-  assert(reviewed?.delivery && reviewed.conversation_id === chats.mini, JSON.stringify(reviewed))
+  assert(reviewed?.delivery && reviewed.conversation_id !== chats.mini, JSON.stringify(reviewed))
   console.log('✓ A mini-sprint opens with its correction noted and starts reviewed work')
 
   // ---- Sprint from PLN: a new DEV chat, the feature attached, and merging on in the person's words.
@@ -177,7 +183,7 @@ export async function launchForm(page, url, data, shot) {
   assert(!await sprint.getByRole('checkbox', { name: 'YOLO' }).isChecked())
   assert.equal(await sprint.locator('.granted').count(), 0)
   assert.equal(await sprint.locator('.summary').innerText(),
-    'PLN plans, DEV builds up to 3 units, REV reviews and PLN reports, in this chat.')
+    'PLN plans, DEV builds up to 3 units, REV reviews and PLN reports, in a new DEV chat.')
   await page.waitForTimeout(550)
   await sprint.getByRole('button', { name: 'Start sprint' }).click()
   await sprint.waitFor({ state: 'hidden' })
@@ -185,7 +191,7 @@ export async function launchForm(page, url, data, shot) {
   await page.locator('.board article').getByText('Sprint #3 · Add a tax line to each invoice.', { exact: true }).waitFor()
   console.log('✓ Merging stays off when only the role wrote it')
 
-  // ---- The button opens the same form, empty.
+  // ---- The person's own button on Sprints opens the same form, empty, for any kind.
   await page.getByRole('button', { name: 'Start sprint' }).click()
   await sprint.waitFor()
   assert.equal(await sprint.locator('.from').count(), 0)
@@ -197,15 +203,17 @@ export async function launchForm(page, url, data, shot) {
   await sprint.getByLabel('Scope').fill('Print the invoice as a PDF.')
   await sprint.getByLabel('Acceptance criteria').fill('The PDF lists every line and the total.')
   await looks('button', sprint)
-  const kinds = sprint.getByRole('group', { name: 'Kind of work' })
-  await kinds.getByRole('button', { name: 'Quick fix' }).click()
+  assert.deepEqual(await kinds(sprint), ['Quick fix', 'Mini-sprint', 'Sprint'])
+  await sprint.getByRole('group', { name: 'Kind of work' }).getByRole('button', { name: 'Quick fix' }).click()
   await quick.waitFor()
   assert.equal(await quick.locator('.summary').innerText(), 'DEV builds it, in a new DEV chat.')
   assert.equal(await quick.getByLabel('Scope').inputValue(), 'Print the invoice as a PDF.')
   assert.equal(await quick.getByRole('checkbox', { name: /Merge approved units/ }).count(), 0)
   await quick.getByRole('group', { name: 'Kind of work' }).getByRole('button', { name: 'Mini-sprint' }).click()
   await mini.waitFor()
-  assert.equal(await mini.locator('.seat').count(), 2)
+  assert.equal(await mini.locator('.summary').innerText(), 'DEV builds, REV reviews and PLN concludes, in a new DEV chat.')
+  assert.equal(await mini.getByLabel('Scope').inputValue(), 'Print the invoice as a PDF.')
+  assert.equal(await mini.locator('.seat').count(), 3)
   await mini.getByRole('button', { name: 'Cancel', exact: true }).click()
   assert.equal(await launched(), 3)
   console.log('✓ Start sprint opens the same form; its kinds switch in place and nothing starts on Cancel')

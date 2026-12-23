@@ -196,8 +196,17 @@ class ModelSettings {
     }
   }
 
-  preset(role: Role, workload: Workload) {
+  saved(role: Role, workload: Workload) {
     return ws.data?.presets.find(p => p.role === role && p.workload === workload)
+  }
+
+  /** The preset a role uses. PLN without its own takes DEV's, then REV's, as `select` in src/models.rs does. */
+  preset(role: Role, workload: Workload) {
+    const other = (from: Role) => {
+      const preset = this.saved(from, workload)
+      return preset?.provider === 'opencode' ? undefined : preset
+    }
+    return this.saved(role, workload) ?? (role === 'PLN' ? other('DEV') ?? other('REV') : undefined)
   }
 
   get opencode() { return ws.data?.opencode }

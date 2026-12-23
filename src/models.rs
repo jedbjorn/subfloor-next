@@ -294,9 +294,14 @@ pub async fn select(
         }
         (lead, last.model_override, fallback)
     } else {
+        // PLN without a preset of its own takes DEV's, then REV's, so it
+        // works before anyone sets it up. `preset()` in web/src/models.svelte.ts
+        // shows the same.
         let preset = sqlx::query_as::<_, Stored>(
             "SELECT provider,model,effort,fallback FROM model_presets
-             WHERE project_id=$1 AND login=$2 AND role=$3 AND workload=$4",
+             WHERE project_id=$1 AND login=$2 AND workload=$4 AND (role=$3
+                 OR ($3='PLN' AND role IN ('DEV','REV') AND provider<>'opencode'))
+             ORDER BY role=$3 DESC,role='DEV' DESC LIMIT 1",
         )
         .bind(project)
         .bind(login)

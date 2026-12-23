@@ -10,6 +10,8 @@ For someone who has chosen **Quality** for quick features, “Keep the last filt
 
 The routine path should require zero repeated setup fields, zero mandatory visits to Settings, zero duplicate confirmations and zero paid turns to interpret a direct shortcut. There is no need to write a feature card or a formal spec for a small fix.
 
+Something new gets a spec with PLN before anyone builds it. The system nudges toward that: one line and one button, once, with what was worked out carried over as a draft. It never blocks. A person who says to just do it gets it done.
+
 ## Keep four decisions separate
 
 | Question | Where the answer lives | What the operator can change now |

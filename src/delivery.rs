@@ -103,6 +103,11 @@ pub(crate) struct Plan {
     planner: Option<Lead>,
     planner_workload: Option<String>,
     planner_fallback: Option<Fallback>,
+    /// A mini-sprint: its spec was agreed before launch and is the
+    /// assignment itself. No planning turn and no documents, only PLN's
+    /// conclusion.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    agreed: bool,
     plan: Option<Specification>,
     conclusion: Option<Conclusion>,
     reviewer: Lead,
@@ -278,7 +283,7 @@ pub(crate) async fn plan(
         bot_pr: None,
         bot_receipt: None,
         feature_label,
-        stage: if planner.is_some() {
+        stage: if planner.is_some() && !quick {
             "planning"
         } else {
             "development"
@@ -287,6 +292,7 @@ pub(crate) async fn plan(
         planner: pln,
         planner_fallback,
         planner_workload: planner.map(|p| p.workload.clone()),
+        agreed: quick && planner.is_some(),
         plan: None,
         conclusion: None,
         live_drive,

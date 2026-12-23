@@ -54,6 +54,7 @@
           <span>Ask a project admin about this dev target.</span>
         {/if}
       {:else}
+        {#if !feature.criteria.trim()}<button class="link" onclick={() => ws.newChat('PLN', feature!.id)}>Plan it with PLN</button>{/if}
         <button class="link" onclick={() => openFeature(feature!.id)}>Check feature</button>
       {/if}
     </div>

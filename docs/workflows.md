@@ -256,23 +256,35 @@ Checks V11 V23 P09 P10
 
 ## Start a role on a task
 
-1. Open **Chats → DEV → New chat** and choose **Mini-sprint**. Say what you want in a sentence, or just send.
-2. DEV asks what would change the result, drafts a short spec and goes through it with you.
+1. Open **Chats → PLN → New chat** and choose **Mini-sprint**. Say what you want in a sentence, or just send.
+2. PLN asks what would change the result, drafts a short spec and goes through it with you.
 3. Once you agree, the launch form opens with that spec. Check it and start. Nothing runs before that.
-4. Try the other roles: PLN explores an idea, plans a follow-up or a big feature. REV investigates a problem and changes nothing. ADM adds a machine, sets up the project or looks after it.
+4. DEV builds it in a new chat, REV reviews it and PLN sums up the result.
+5. Try the other cards: PLN explores an idea, plans a follow-up or a big feature. REV investigates a problem and changes nothing. ADM adds a machine, sets up the project or looks after it.
 
 Choose a card again to take it back, or ignore the cards and write.
 
 Checks W25 W24 W17
 
+## Take new work to PLN
+
+1. Tell DEV about something new, for example **add discount codes to invoices**. DEV says in a line that it needs a spec, and its reply gets **Take it to PLN**.
+2. Choose it. A new PLN chat opens with a draft of what you and DEV worked out. Edit it and send. Nothing left the DEV chat before that.
+3. To stay with DEV, write **just do it here**. DEV does it and does not offer again.
+4. Ask REV why something is broken. When the fix is clear, its reply offers **Take it to DEV** as a quick fix.
+
+Checks W26 W24
+
+![Take it to PLN](preview/take-to-planner.png)
+
 ## Let a role open the launch form
 
 1. In a chat, say what you want done. For example, tell DEV **the invoice total comes out one short, fix it**. Settle the details in a message or two.
-2. The role's reply opens the launch form over the chat, filled in: **Quick fix**, **Mini-sprint** or **Sprint**, the scope, who runs it and the options you discussed. One line says what will happen. Anything the server changed is listed under it.
+2. The role's reply opens the launch form over the chat, filled in: **Quick fix** from DEV, **Mini-sprint** or **Sprint** from PLN, the scope, who runs it and the options you discussed. One line says what will happen. Anything the server changed is listed under it.
 3. Check it and press **Enter**, or choose the Start button. Nothing runs before that. **Merge approved units** and **YOLO** are on only if you asked for them in your own message; the form quotes your words.
 4. **Escape** keeps the proposal on the reply as a card with **Open**. A later proposal replaces it. A form does not open over a message you are typing; use **Open** on the card.
 
-DEV and ADM open any of the three in a Team project and the first two in Solo. PLN opens a sprint. REV opens nothing.
+DEV and ADM open a quick fix. PLN opens a mini-sprint, and a sprint in a Team project. REV opens nothing.
 
 Checks W24 W05 W17 Q05
 
@@ -295,7 +307,7 @@ Checks W21 W22 W06 W07 Q05
 
 ## Plan a Team sprint
 
-1. An admin can choose **Settings → General → Project mode → Small team** or **Large team**, then **Save changes**. A team adds PLN and REV chats and full sprints. It keeps existing conversations and memberships. Switching to a smaller team lets running work finish on the seats it drops.
+1. An admin can choose **Settings → General → Project mode → Small team** or **Large team**, then **Save changes**. A team adds REV chats, more seats and full sprints. It keeps existing conversations and memberships. Switching to a smaller team lets running work finish on the seats it drops.
 2. Choose **Roadmap → Add feature**. Record acceptance criteria and link decisions and blockers. On the card, use **New document → Spec** or **Link document**, then **Plan with PLN**. Use **Start sprint from plan** under one reply to adopt its editable text. The rest of the planning chat stays private.
 3. You can also use **Sprints → Start sprint**, or [ask a role](#let-a-role-open-the-launch-form) and get the same form filled in. Confirm scope, acceptance criteria, **Linked scope** when present and the model for each role. Any number of linked specs and decisions can go to review; what does not fit the prompt reaches the agents as files.
 4. With a saved check, a sprint plans with PLN and reviews with REV. For one DEV assignment keep **Single unit**. For several, choose a ceiling under **DEV work units**. **More options** holds **Plan and conclude with PLN**, **Independent review with REV**, automatic repair and the dev check. The bottom line shows the typical turn count. Nothing limits the whole sprint; a step that makes no progress for 2 hours stops. The examples use shorter limits for testing.

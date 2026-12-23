@@ -60,7 +60,7 @@
   }
 
   function edit(role: Role) {
-    const preset = models.preset(role, workload)
+    const preset = models.saved(role, workload)
     provider = preset?.provider ?? 'codex'
     alternateFor = provider
     useFallback = !!preset?.fallback
@@ -129,7 +129,7 @@
         {const preset = $derived(models.preset(role, workload))}
         <div class="role">
           <div class="row"><b class="mono accent">{role}</b><h3>{names[role]}</h3>
-            {#if !roles(ws.project!.mode).includes(role)}<small class="dim">{role === 'REV' ? 'Build reviews in Solo' : 'Team only'}</small>{/if}
+            {#if !roles(ws.project!.mode).includes(role)}<small class="dim">{'Reviews in Solo'}</small>{/if}
           </div>
           <div class="lead">
             <strong>{lead.expected.model ?? providers[lead.provider] + ' default'}</strong>
@@ -146,8 +146,8 @@
           <div class="row buttons">
             {#if saved === role}
               <small class="row" role="status"><Status state="done" label="Saved" size="dense" written/></small>
-            {:else if !preset}
-              <small class="dim source">Host defaults</small>
+            {:else if !models.saved(role, workload)}
+              <small class="dim source">{preset ? 'Same as ' + preset.role : 'Host defaults'}</small>
             {/if}
             <Button aria-label={'Edit ' + role + ' preset'} onclick={() => edit(role)}><Pencil size={14}/> Edit</Button>
           </div>

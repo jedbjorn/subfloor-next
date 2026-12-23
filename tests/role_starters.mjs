@@ -3,8 +3,8 @@ import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
 
 const expected = {
-  DEV: ['Mini-sprint', 'Quick fix', 'Ask a question'],
-  PLN: ['Explore an idea', 'Follow-up spec', 'Big feature', 'Ask a question'],
+  DEV: ['Quick fix', 'Ask a question'],
+  PLN: ['Mini-sprint', 'Explore an idea', 'Follow-up spec', 'Big feature', 'Ask a question'],
   REV: ['Investigate a problem', 'Ask a question'],
   ADM: ['Add a machine', 'Set up this project', 'Admin work', 'Ask a question'],
 }
@@ -57,9 +57,11 @@ export async function roleStarters(page, browser, url, data, shot) {
     assert(await send.isDisabled(), 'an empty chat without a card sends nothing')
     await looks('cards-' + role.toLowerCase())
   }
-  await page.goto(url + '/?project=' + data.solo + '&draft=DEV')
-  await group().waitFor()
-  assert.deepEqual(await names(), expected.DEV)
+  for (const role of ['DEV', 'PLN']) {
+    await page.goto(url + '/?project=' + data.solo + '&draft=' + role)
+    await group().waitFor()
+    assert.deepEqual(await names(), expected[role])
+  }
   const guest = await collaborator(browser, data.path, data.user)
   try {
     await guest.goto('https://subfloor.example.ts.net/?project=' + data.project + '&draft=ADM')
@@ -77,21 +79,10 @@ export async function roleStarters(page, browser, url, data, shot) {
   assert.equal(await workload.inputValue(), 'quick')
   assert.equal(await mode('Build').getAttribute('aria-pressed'), 'true')
   assert(await send.isDisabled(), 'a quick fix needs to know what to fix')
-  await card('Mini-sprint').click()
-  assert.match((await pressed()).join(), /^Mini-sprint/)
-  assert.equal((await pressed()).length, 1)
-  assert.equal(await workload.inputValue(), 'medium')
-  assert.equal(await mode('Ask').getAttribute('aria-pressed'), 'true')
-  assert(await send.isEnabled())
   await workload.selectOption('big')
-  assert.match((await pressed()).join(), /^Mini-sprint/, 'another model is the same task')
-  await mode('Build').click()
-  assert.deepEqual(await pressed(), [], 'the mode switch is the person\'s own')
+  assert.match((await pressed()).join(), /^Quick fix/, 'another model is the same task')
   await mode('Ask').click()
-  await card('Mini-sprint').click()
-  await card('Mini-sprint').click()
-  assert.deepEqual(await pressed(), [], 'choosing a card again takes it back')
-  assert(await send.isDisabled())
+  assert.deepEqual(await pressed(), [], 'the mode switch is the person\'s own')
   // Words typed first stay with the card chosen after them.
   await composer.fill('Round the totals.')
   await card('Quick fix').click()
@@ -99,7 +90,15 @@ export async function roleStarters(page, browser, url, data, shot) {
   assert.equal(await mode('Build').getAttribute('aria-pressed'), 'true')
   assert(await send.isEnabled())
   await composer.fill('')
-  await mode('Ask').click()
+  await page.goto(url + '/?project=' + data.project + '&draft=PLN')
+  await card('Mini-sprint').click()
+  assert.match((await pressed()).join(), /^Mini-sprint/)
+  assert.equal((await pressed()).length, 1)
+  assert.equal(await workload.inputValue(), 'medium')
+  assert(await send.isEnabled())
+  await card('Mini-sprint').click()
+  assert.deepEqual(await pressed(), [], 'choosing a card again takes it back')
+  assert(await send.isDisabled())
   assert.deepEqual(posts, [], 'no card sends anything')
   console.log('✓ A card sets mode and preset, stays changeable, can be taken back and sends nothing by itself')
 
@@ -141,9 +140,10 @@ export async function roleStarters(page, browser, url, data, shot) {
   await form.waitFor({ state: 'hidden' })
   await page.getByRole('group', { name: 'Started from this reply' }).waitFor()
   assert.equal(await launched(), 1)
-  await page.getByRole('button', { name: 'Review changes' }).waitFor({ timeout: 90000 })
-  await send.waitFor()
-  if (await mode('Build').getAttribute('aria-pressed') === 'true') await mode('Ask').click()
+  const built = async () => (await state()).mini_sprints[0]
+  assert.notEqual((await built()).conversation_id, new URL(page.url()).searchParams.get('conversation'), 'DEV builds in its own chat')
+  for (let i = 0; (await built()).status !== 'verified' && i < 300; i++) await page.waitForTimeout(300)
+  assert.equal((await built()).delivery.stage, 'concluded')
   await composer.fill(say.after)
   await composer.press('Enter')
   await log.getByText('It rounds to cents').waitFor({ timeout: 20000 })

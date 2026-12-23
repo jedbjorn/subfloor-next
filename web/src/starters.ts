@@ -26,12 +26,12 @@ export const setupPrompt = 'Set up dev for this project. Find and run the usual 
 const question: StarterCard = { key: 'question', label: 'Ask a question', line: 'An answer. No files change.', workload: 'question' }
 const cards: Record<Role, StarterCard[]> = {
   DEV: [
-    { key: 'mini-sprint', label: 'Mini-sprint', line: 'Talk it through, then build it.', workload: 'medium',
-      opening: 'Let’s do a mini-sprint.' },
-    { key: 'quick-fix', label: 'Quick fix', line: 'One small change, built now.', workload: 'quick', build: true },
+    { key: 'quick-fix', label: 'Quick fix', line: 'A bug or a tweak, built now.', workload: 'quick', build: true },
     question,
   ],
   PLN: [
+    { key: 'mini-sprint', label: 'Mini-sprint', line: 'Agree on a small spec, then build it.', workload: 'medium',
+      opening: 'Let’s do a mini-sprint.' },
     { key: 'explore-idea', label: 'Explore an idea', line: 'Research it, weigh the options.', workload: 'medium',
       opening: 'Let’s explore an idea.' },
     { key: 'follow-up-spec', label: 'Follow-up spec', line: 'What comes after a delivery.', workload: 'medium',

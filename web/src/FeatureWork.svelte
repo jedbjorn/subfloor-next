@@ -4,15 +4,20 @@
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right'
   import { workspace as ws } from './workspace.svelte'
   import { timestamp } from './api'
-  import { featureScope, type Feature } from './planning'
+  import { activeDocument, featureScope, type Feature } from './planning'
   import { featureLabel } from './references'
   import { workLabel } from './delivery'
   import RunStatus from './RunStatus.svelte'
   import LaunchForm from './LaunchForm.svelte'
+  import { launchKinds, type LaunchKind } from './launchOptions'
   import { Button } from './lib/ui'
   let { feature }: {feature:Feature} = $props()
-  let sprint = $state(false)
+  let start = $state(false)
   let team = $derived(ws.project!.mode !== 'solo')
+  let kind = $derived<LaunchKind>(team ? 'sprint' : 'mini-sprint')
+  // Without either there is something to decide first. A nudge: both stay.
+  let agreed = $derived(!!feature.criteria.trim() ||
+    ws.plan.docs.some(d => d.feature_id === feature.id && d.kind === 'spec' && activeDocument(d)))
   let turns = $derived(ws.plan.runs.filter(r => r.feature_id === feature.id))
 </script>
 
@@ -20,13 +25,13 @@
   <div class="row wrap">
     <h3 class="grow">Work on this feature</h3>
     <Button type="button" onclick={() => ws.newChat('DEV', feature.id)}><MessagesSquare size={14}/> Chat with DEV</Button>
-    {#if team}
-      <Button type="button" onclick={() => ws.newChat('PLN', feature.id)}>Plan with PLN</Button>
-      <Button type="button" variant="primary" onclick={() => sprint = true}><Play size={14}/> Start sprint</Button>
-    {/if}
+    <Button type="button" variant={agreed ? undefined : 'primary'} onclick={() => ws.newChat('PLN', feature.id)}>Plan with PLN</Button>
+    <Button type="button" variant={agreed ? 'primary' : undefined} onclick={() => start = true}><Play size={14}/> {launchKinds[kind].start}</Button>
   </div>
   <p class="dim small">
-    {#if team}
+    {#if !agreed}
+      No spec yet. Plan it first, or start it as it is.
+    {:else if team}
       Chat shortcut · <code>sprint. feature {feature.number}. go</code>
     {:else}
       Chats use the saved scope, criteria and active specs.
@@ -45,9 +50,9 @@
     </button>
   {/each}
 </section>
-{#if sprint}
-  <LaunchForm featureId={feature.id} initialScope={featureScope(feature)}
-    initialCriteria={feature.criteria} close={() => sprint = false}/>
+{#if start}
+  <LaunchForm {kind} featureId={feature.id} initialScope={featureScope(feature)}
+    initialCriteria={feature.criteria} close={() => start = false}/>
 {/if}
 
 <style>

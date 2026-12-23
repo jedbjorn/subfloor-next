@@ -159,7 +159,7 @@ impl Plan {
                 Next::Settle
             });
         }
-        if self.planner.is_some() && self.plan.is_none() {
+        if self.planner.is_some() && !self.agreed && self.plan.is_none() {
             return Some(Next::Plan);
         }
         if self.plan.as_ref().is_some_and(|s| !s.feasible()) {
@@ -328,7 +328,7 @@ impl Sprint<'_> {
             "This assignment has no saved decisions. Check the current plan and launch again."
         );
         current(self.app, self.id).await?;
-        let checks = self.plan.planner.is_some()
+        let checks = (self.plan.planner.is_some() && !self.plan.agreed)
             || self.plan.live_drive.is_some()
             || self.plan.maintenance_base.is_some();
         if checks && (self.opening || *next == Next::Plan) {
@@ -809,7 +809,7 @@ impl Sprint<'_> {
                     candidate,
                     "concluded",
                     "verified",
-                    "REV approved the repair. The sprint's conclusion stands.",
+                    "REV approved the repair. PLN's conclusion stands.",
                     None,
                 )
                 .await
@@ -1043,6 +1043,13 @@ mod tests {
         // A planned sprint plans first.
         let planner = json!({"provider":"claude","model":null,"effort":null});
         assert_eq!(plan(json!({"planner":planner})).next(), Some(Next::Plan));
+        // A mini-sprint's spec was agreed before launch: it builds at once,
+        // and PLN has the last word.
+        let mini = plan(json!({"planner":planner,"agreed":true}));
+        assert_eq!(mini.next(), Some(Next::Develop));
+        let mini = plan(json!({"planner":planner,"agreed":true,
+            "rounds":[round("passed", Some("approved"))]}));
+        assert_eq!(mini.next(), Some(Next::Conclude));
         // The operator's go after a check-in repairs the round REV judged.
         let resumed = plan(json!({"stage":"resuming",
             "rounds":[round("passed", Some("changes_requested"))],

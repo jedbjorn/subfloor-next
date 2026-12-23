@@ -21,11 +21,11 @@
   <p>{request.kind} · {request.role} · {@render lead(request.selection)}
     {#if request.spec_review} · Spec review{/if}
     {#if request.stream_split} · Stream split{/if}
-    {#if request.planner} · PLN planning and conclusion · {@render lead(request.planner)}{/if}
+    {#if request.planner} · {request.kind === 'sprint' ? 'PLN planning and conclusion' : 'PLN conclusion'} · {@render lead(request.planner)}{/if}
     {#if request.reviewer} · Independent review with REV · {@render lead(request.reviewer)}
       {#if request.live_drive} · Live drive{/if}
       {#if request.max_units} · Up to {request.max_units} DEV units{/if}
-      · {repairText(request.repairs ?? 1)} · {turnText(request.repairs ?? 1, !!request.planner, request.max_units)}
+      · {repairText(request.repairs ?? 1)} · {turnText(request.repairs ?? 1, !!request.planner && (request.kind === 'sprint' || 'concludes'), request.max_units)}
     {:else if request.kind === 'sprint'} · DEV only{/if}
     {#if request.wake_on_jobs} · Wake DEV when jobs finish{/if}
   </p>

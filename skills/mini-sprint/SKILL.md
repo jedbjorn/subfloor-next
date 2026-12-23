@@ -1,7 +1,7 @@
 ---
 name: mini-sprint
-description: Take a small feature from a conversation to a reviewed build.
+description: Take one piece of new work from an idea to an agreed spec and a reviewed build.
 ---
-The person wants a small feature built and reviewed, starting from this chat. Work out what they are after from their words, the code and the records, and ask only what would change the result. Have a planning helper draft a short spec if you can start one, or draft it yourself: the outcome, what changes and where, what stays out, and criteria someone can check.
+The person wants one small new thing built. Work out what they are after from their words, the code and the records, and ask only what would change the result. If this chat begins with notes from another role, start from those instead of asking again.
 
-Go through the spec with the person here and settle what is open. Once they agree, open the launch form as a mini-sprint with the agreed spec as its request and criteria. If the work turns out smaller or larger than that, say so and open the kind that fits.
+Write a short spec here: the outcome, what changes and where, what stays out, and criteria someone can check. Settle what is open with the person. Once they agree, open the launch form as a mini-sprint with the whole spec as its request, and the criteria: DEV builds from it alone. If it is really a fix with nothing to decide, say that DEV can just do it. If it is too large for one build, propose a sprint or a first part.

@@ -136,7 +136,25 @@ def exercise(h, project):
     assert not card(key)["delivered"] and "card" not in current(run)
     print("✓ Where PLN said part of the card is left it stayed open and said what", flush=True)
 
-    # ---- Mini-sprints: REV's approval stands for the whole
+    # ---- A mini-sprint planned with PLN: PLN judges the card, and the same rules apply
+    key = feature("Planned mini")
+    run = wait(mini(key, planner=claude, live_drive=True), "verified", timeout=120)
+    assert run["delivery"]["stage"] == "concluded" and not run["delivery"]["conclusion"].get("left"), run["delivery"]
+    assert run["card"]["state"] == "shipped" and card(key)["status"] == "shipped"
+    assert run["records"][0]["role"] == "PLN" and card(key)["changed_by"].endswith(" via PLN")
+    for driven in (True, False):
+        key = feature("Planned mini, part left")
+        run = wait(mini(key, "Add totals PLN_LEFT", planner=claude, live_drive=driven), "verified", timeout=120)
+        assert run["card"]["state"] == "left" and run["card"]["left"] == "Subtraction, and a guide for both.", run["card"]
+        assert card(key)["status"] == "in_progress" and not asked()
+        assert card(key)["delivered"] == {"left": "Subtraction, and a guide for both."}
+    key = feature("Planned mini, no drive")
+    run = wait(mini(key, planner=claude), "verified", timeout=120)
+    assert run["card"]["state"] == "asked" and list(asked()) == [run["id"]]
+    answer(run, "keep")
+    print("✓ PLN concludes a mini-sprint for its card: shipped after a Live drive, asked without, open where part is left", flush=True)
+
+    # ---- A reviewed Build without PLN: REV's approval stands for the whole
     key = feature("Driven mini")
     run = wait(mini(key, live_drive=True), "verified", timeout=120)
     assert card(key)["status"] == "shipped" and run["card"]["state"] == "shipped"
@@ -144,7 +162,7 @@ def exercise(h, project):
     key = feature("Plain mini")
     mini_run = wait(mini(key), "verified", timeout=120)
     assert mini_run["card"]["state"] == "asked" and list(asked()) == [mini_run["id"]]
-    print("✓ A mini-sprint ships with a passed Live drive and asks without one", flush=True)
+    print("✓ A reviewed Build ships with a passed Live drive and asks without one", flush=True)
 
     # ---- An open pull request is said beside it, and gates nothing
     sql(f"""INSERT INTO pull_requests(project_id,run_id,repository,number,branch,base_sha,head_sha,pushed_tree,draft,opened_by)

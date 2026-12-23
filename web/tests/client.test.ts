@@ -130,7 +130,7 @@ test('diff preview counts hunk lines only and preserves deleted and binary files
 })
 
 test('roles and cancellable statuses match the project mode and runner', () => {
-  assert.deepEqual(roles('solo'), ['DEV', 'ADM'])
+  assert.deepEqual(roles('solo'), ['DEV', 'PLN', 'ADM'])
   assert.deepEqual(roles('team'), ['DEV', 'PLN', 'REV', 'ADM'])
   assert.equal(active('queued'), true)
   assert.equal(active('running'), true)

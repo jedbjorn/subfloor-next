@@ -136,17 +136,13 @@ impl Sprint<'_> {
         let seen = self.plan.counted(attempt);
         let objections = self.plan.open_points(attempt);
         // Rewriting a spec means cancelling this work and planning again on
-        // its feature. Offer it only where a planner can take the feature.
+        // its feature.
         let rewrite = seen >= SPEC_ROUNDS
             && self.plan.maintenance_base.is_none()
-            && sqlx::query_scalar::<_, bool>(
-                "SELECT r.feature_id IS NOT NULL AND p.mode<>'solo' FROM runs r
-                 JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id
-                 WHERE r.id=$1",
-            )
-            .bind(self.id)
-            .fetch_one(&self.app.db)
-            .await?;
+            && sqlx::query_scalar::<_, bool>("SELECT feature_id IS NOT NULL FROM runs WHERE id=$1")
+                .bind(self.id)
+                .fetch_one(&self.app.db)
+                .await?;
         // YOLO is the person's go given in advance, up to the point where
         // the spec is the likely problem: cancelling and rewriting it is
         // theirs to decide, so from there the work still stops and asks.

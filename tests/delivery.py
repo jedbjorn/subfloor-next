@@ -47,7 +47,7 @@ def exercise(h, project):
     request(url, {**team, "verify":""})
     request(runs,body,status=400)
     request(url,team)
-    for extra in ({"kind":"build","planner":codex},{"kind":"ask"},{"wake_on_jobs":True},
+    for extra in ({"kind":"build","planner":codex,"reviewer":None},{"kind":"build","planner":codex,"max_units":2},{"kind":"ask"},{"wake_on_jobs":True},
                   {"live_drive":True},{"repairs":3},{"planner":codex,"reviewer":None},
                   {"reviewer":None,"repairs":2},{"reviewer":None,"live_drive":True},
                   {"reviewer":{**codex,"continue_from":str(uuid.uuid4())}}):

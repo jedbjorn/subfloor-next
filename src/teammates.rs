@@ -121,7 +121,7 @@ fn lines(rows: Vec<Value>, feature: Option<Uuid>) -> String {
 }
 
 /// What teammates have in progress, one line each.
-pub(crate) async fn work_now(app: &App, project: Uuid, login: &str) -> sqlx::Result<String> {
+async fn work_now(app: &App, project: Uuid, login: &str) -> sqlx::Result<String> {
     Ok(lines(work(app, project, login).await?, None))
 }
 

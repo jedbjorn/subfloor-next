@@ -16,7 +16,7 @@ mod rule;
 use crate::{
     Api, App, api,
     auth::{LOCAL, Operator},
-    conflict, denied, launch, missing,
+    conflict, denied, handoff, launch, missing,
 };
 use axum::{
     Json, Router,
@@ -154,12 +154,13 @@ async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message>> {
     .bind(run)
     .fetch_all(db)
     .await?;
+    let offered = handoff::lines(db, run).await?;
     let mut all = Vec::new();
     for (source, id, body, before, answers) in rows {
         let Some(answers) = answers else {
             all.push(Message {
                 source: format!("{source}:{id}"),
-                text: launch::own_text(&body),
+                text: launch::own_text(&body, &offered),
                 before: before.unwrap_or_default(),
             });
             continue;

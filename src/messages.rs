@@ -29,7 +29,9 @@
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
-    bad, missing,
+    bad, blocks,
+    blocks::Block,
+    missing,
 };
 use anyhow::Result;
 use axum::{
@@ -144,61 +146,16 @@ pub(crate) struct Directive {
     pub project: Option<String>,
 }
 
-/// The reply without its message blocks, and each block (None when it is
-/// not one whole, valid message). A block inside another fence is text.
+/// The reply without its message blocks, and each block.
 pub(crate) fn extract(answer: &str) -> (String, Vec<Option<Directive>>) {
-    let mut text = Vec::new();
-    let mut blocks = Vec::new();
-    let mut outer: Option<(char, usize)> = None;
-    let mut block: Option<Vec<&str>> = None;
-    for line in answer.lines() {
-        let trimmed = line.trim();
-        if let Some(lines) = block.as_mut() {
-            if trimmed == "```" {
-                let json = lines[1..].join("\n");
-                match serde_json::from_str::<Directive>(&json) {
-                    // A reply that quotes the instructions' example is
-                    // prose about the format, not a message: keep it as text.
-                    Ok(d) if d.body == EXAMPLE => {
-                        text.extend(lines.iter().copied());
-                        text.push(line);
-                    }
-                    parsed => blocks.push(parsed.ok()),
-                }
-                block = None;
-            } else {
-                lines.push(line);
-            }
-            continue;
+    blocks::take(answer, FENCE, |json| {
+        match serde_json::from_str::<Directive>(json) {
+            // A reply that quotes the instructions' example is prose about
+            // the format, not a message.
+            Ok(d) if d.body == EXAMPLE => Block::Example,
+            parsed => Block::Read(parsed.ok()),
         }
-        if let Some((marker, width)) = outer {
-            if trimmed.len() >= width
-                && !trimmed.is_empty()
-                && trimmed.trim_matches(marker).is_empty()
-            {
-                outer = None;
-            }
-            text.push(line);
-            continue;
-        }
-        if trimmed == format!("```{FENCE}") {
-            block = Some(vec![line]);
-            continue;
-        }
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            let marker = trimmed.as_bytes()[0] as char;
-            outer = Some((
-                marker,
-                trimmed.len() - trimmed.trim_start_matches(marker).len(),
-            ));
-        }
-        text.push(line);
-    }
-    // An unfinished block is not a message.
-    if block.is_some() {
-        blocks.push(None);
-    }
-    (text.join("\n").trim().to_owned(), blocks)
+    })
 }
 
 /// When a message is worth its cost. Every role that can send reads this.

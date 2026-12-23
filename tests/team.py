@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 
-SOLO = [("DEV", 1, "open"), ("REV", 1, "open")]
+SOLO = [("PLN", 1, "open"), ("DEV", 1, "open"), ("REV", 1, "open")]
 SMALL = [("PLN", 1, "open"), ("DEV", 1, "open"), ("DEV", 2, "open"), ("REV", 1, "open")]
 LARGE = [("PLN", 1, "open"), ("PLN", 2, "open")] + [("DEV", n, "open") for n in range(1, 5)] + \
     [("REV", n, "open") for n in range(1, 4)]
@@ -19,6 +19,12 @@ def seat_work(migrations):
     a seat (0067), and a step holds a seat of its own role (0070)."""
     text = (migrations / "0070_conductor.sql").read_text()
     return text[text.index("-- seat_work begin"):text.index("-- seat_work end")]
+
+
+def seats(migrations):
+    """The latest team_size (0106), which gives a Solo project its PLN seat."""
+    text = (migrations / "0106_planned_work.sql").read_text()
+    return text[text.index("CREATE OR REPLACE FUNCTION team_size"):text.index("-- A mini-sprint names a planner")]
 
 
 def exercise(h, project):
@@ -50,11 +56,11 @@ def exercise(h, project):
     def finish(turn, **extra):
         request(f"runs/{turn['id']}/steer", {**h.update("finish now"), **extra})
 
-    # Solo is what Solo was: one DEV seat and the REV seat for reviewed Builds.
+    # Solo: one PLN seat to plan, one DEV seat to build and the REV seat for reviews.
     assert roster("solo") == SOLO
     _, body = request(runs, {"kind": "sprint", "prompt": "Add the two invoice amounts"}, status=400, raw=True)
     assert b"Sprints require Team mode." in body, body
-    request(runs, {"kind": "ask", "role": "PLN", "prompt": "Plan the totals"}, status=400)
+    request(runs, {"kind": "ask", "role": "REV", "prompt": "Review the totals"}, status=400)
     request(path, {**project, "mode": "team"}, status=400)
     request(team, {"mode": "medium"}, status=400)
     # Only a project admin changes the team.
@@ -80,16 +86,16 @@ def exercise(h, project):
     second = request(runs, {"kind": "ask", "prompt": "Long running second look", "selection": codex})
     assert (lane(first), lane(second)) == ("1", "2")
     assert sorted(busy()) == [("DEV", 1), ("DEV", 2)]
-    # Solo drains DEV 2 and lets its queued turn finish. PLN 1 has nothing on it and closes.
+    # Solo drains DEV 2 and lets its queued turn finish.
     assert request(team, {"mode": "solo"})["mode"] == "solo"
-    assert roster("solo") == [("DEV", 1, "open"), ("DEV", 2, "draining"), ("REV", 1, "open")]
+    assert roster("solo") == [("PLN", 1, "open"), ("DEV", 1, "open"), ("DEV", 2, "draining"), ("REV", 1, "open")]
     # A draining seat takes no new turns: a third chat queues on DEV 1.
     third = request(runs, {"kind": "ask", "prompt": "Which file adds the numbers?", "selection": codex})
     assert lane(third) == "1"
     finish(first)
     assert wait(first, "complete")["status"] == "complete"
     running(second)
-    assert roster() == [("DEV", 1, "open"), ("DEV", 2, "draining"), ("REV", 1, "open")]
+    assert roster() == [("PLN", 1, "open"), ("DEV", 1, "open"), ("DEV", 2, "draining"), ("REV", 1, "open")]
     finish(second)
     wait(second, "complete")
     wait(third, "complete")
@@ -98,7 +104,7 @@ def exercise(h, project):
     assert threads[second["conversation_id"]]["lane"] == 2 and threads[first["conversation_id"]]["lane"] == 1
     print("✓ Solo drained DEV 2: its queued turn ran and finished, then the seat closed; chats kept", flush=True)
 
-    # Sprints run in Small and Large. A switch to Solo mid-sprint closes the idle PLN 1 and the sprint concludes.
+    # Sprints run in Small and Large. One that began there concludes after a switch to Solo.
     request(team, {"mode": "small"})
     sprint = request(runs, {"kind": "sprint", "prompt": "Add the two invoice amounts\nREV_HOLD_DEV",
                             "selection": codex, "planner": claude, "reviewer": claude})
@@ -116,7 +122,7 @@ def exercise(h, project):
     request(team, {"mode": "large"})
     big = request(runs, {"kind": "sprint", "prompt": "Add the two invoice amounts", "selection": codex})
     assert wait(big, "verified", timeout=60)["kind"] == "sprint"
-    print("✓ Sprints run in Small and Large; Solo mid-sprint closed the idle PLN 1 and the sprint concluded", flush=True)
+    print("✓ Sprints run in Small and Large; a sprint under way concluded in Solo", flush=True)
 
     # The browser: the three choices with their counts, a switch down with work running,
     # the roster with a draining seat and chats labelled DEV 1 and DEV 2.
@@ -127,7 +133,7 @@ def exercise(h, project):
     assert (lane(busy_turn), lane(queued)) == ("1", "2")
     fixture = {"project": pid, "first": busy_turn["conversation_id"], "second": queued["conversation_id"]}
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--team", json.dumps(fixture)], check=True)
-    assert roster("solo") == [("DEV", 1, "open"), ("DEV", 2, "draining"), ("REV", 1, "open")]
+    assert roster("solo") == [("PLN", 1, "open"), ("DEV", 1, "open"), ("DEV", 2, "draining"), ("REV", 1, "open")]
     finish(busy_turn)
     wait(busy_turn, "complete")
     running(queued)
@@ -160,9 +166,12 @@ def exercise(h, project):
         ALTER TABLE projects DROP CONSTRAINT projects_mode_check;
         UPDATE projects SET mode=CASE WHEN mode='solo' THEN 'solo' ELSE 'team' END;
         ALTER TABLE projects ADD CONSTRAINT projects_mode_check CHECK (mode IN ('solo','team'));
-    """ + (migrations / "0065_team.sql").read_text() + seat_work(migrations) + "COMMIT;")
+    """ + (migrations / "0065_team.sql").read_text() + seat_work(migrations) + seats(migrations) + "COMMIT;")
     h.launch()
     assert roster("small") == SMALL
     assert sql(f"SELECT count(*) FROM conversations WHERE project_id='{pid}'") == chats
     assert sql("SELECT count(*) FROM project_seats WHERE state<>'open'") == "0"
+    # Every other project of that day is Solo and has its PLN seat now.
+    assert sql("SELECT count(*) FROM projects p WHERE mode='solo' AND NOT EXISTS("
+               "SELECT FROM project_seats s WHERE s.project_id=p.id AND s.role='PLN' AND s.state='open')") == "0"
     print("✓ An earlier Team project upgraded to a Small team with PLN 1, DEV 2 and REV 1", flush=True)

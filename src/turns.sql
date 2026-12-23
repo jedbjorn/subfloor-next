@@ -111,6 +111,8 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
 ),'role_messages',CASE WHEN $4 IS NULL THEN role_message_items(page.id,$3) END
  -- What the role proposed to start in this turn (`launch`).
  ,'launch',CASE WHEN $4 IS NULL THEN launch_proposal_item(page.id) END
+ -- The role it offered to take the work to (`handoff`).
+ ,'handoff',CASE WHEN $4 IS NULL THEN handoff_offer_item(page.id) END
  -- What approved work meant for its Roadmap card (`delivery::card`).
  ,'card',CASE WHEN page.delivery IS NOT NULL THEN delivery_card_item(page.id) END
  -- Units that run side by side, each with the run that builds it.

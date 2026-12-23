@@ -32,15 +32,22 @@ export function changedDev(run: Run, project: Project) {
 /** Review rounds in a typical reviewed run: at least 3, most often 4. */
 export const typicalRounds = 4
 
+/** Whether PLN plans and concludes, or only concludes what was agreed before. */
+type Planner = boolean | 'concludes'
+
+export function plannerOf(delivery: Pick<Delivery, 'planner' | 'agreed'>): Planner {
+  return delivery.agreed ? 'concludes' : !!delivery.planner
+}
+
 /** Model turns with no repair, or in a typical run with automatic repair. */
-export function turnCount(repairs: RepairLimit, planner: boolean, maxUnits: UnitLimit = 1) {
+export function turnCount(repairs: RepairLimit, planner: Planner, maxUnits: UnitLimit = 1) {
   // Only a planned sprint can split DEV. One REV judges the combined candidate.
-  const once = planner ? maxUnits + 3 : 2
+  const once = planner === 'concludes' ? 3 : planner ? maxUnits + 3 : 2
   return repairs ? once + (typicalRounds - 1) * 2 : once
 }
 
 /** Repairs have no fixed count, so never print a maximum for them. */
-export function turnText(repairs: RepairLimit, planner: boolean, maxUnits: UnitLimit = 1) {
+export function turnText(repairs: RepairLimit, planner: Planner, maxUnits: UnitLimit = 1) {
   const n = turnCount(repairs, planner, maxUnits)
   return repairs ? `About ${n} model turns for a typical ${typicalRounds} review rounds` : `Up to ${n} model turns`
 }
@@ -101,8 +108,9 @@ function approved(delivery: Delivery) {
 
 // Concluded reports remain available as historical evidence after target changes.
 export function concluded({ status, kind, delivery }: Result) {
-  return !!(kind === 'sprint' && status === 'verified' && delivery?.stage === 'concluded' &&
-    delivery.plan?.feasible && delivery.conclusion?.spec_id && delivery.conclusion.doc_id && approved(delivery))
+  if (status !== 'verified' || delivery?.stage !== 'concluded' || !delivery.conclusion || !approved(delivery)) return false
+  if (delivery.agreed) return kind === 'build'
+  return !!(kind === 'sprint' && delivery.plan?.feasible && delivery.conclusion.spec_id && delivery.conclusion.doc_id)
 }
 
 // Terminal run state takes precedence over a previously recorded review stage.
@@ -144,7 +152,7 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
       return { status, label: latest?.check === 'failed' ? 'Check failed' : 'Failed' }
     case 'verified':
     case 'complete':
-      if (concluded(run)) return { status, label: 'Sprint concluded' }
+      if (concluded(run)) return { status, label: kind === 'build' ? 'Mini-sprint concluded' : 'Sprint concluded' }
       if (status === 'verified' && !delivery.planner && delivery.stage === 'approved' && approved(delivery)) {
         const repair = delivery.bot_pr && latest?.tree !== delivery.bot_pr.tree
         return { status, label: repair ? 'Local repair approved' : 'Review approved' }

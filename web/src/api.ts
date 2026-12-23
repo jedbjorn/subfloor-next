@@ -389,12 +389,14 @@ export interface Delivery {
   legacy?: boolean
   planner?: Lead | null
   planner_fallback?: Fallback | null
+  /** A mini-sprint: agreed before launch, so PLN only concludes it. */
+  agreed?: boolean
   plan?: {
     planner: Lead; route_reason?: string | null; tree: string; feasible: boolean
     spec?: string; reason: string; estimate_minutes?: [number, number]
   } | null
   conclusion?: {
-    planner: Lead; route_reason?: string | null; summary?: string; spec_id: string; doc_id: string
+    planner: Lead; route_reason?: string | null; summary?: string; spec_id?: string; doc_id?: string
   } | null
   reviewer: Lead
   fallback: Fallback | null
@@ -441,6 +443,8 @@ export interface Run extends WorkRefs {
   role_messages?: RoleMessage[]
   /** What the role proposed to start in this turn: the launch form opens with it. */
   launch?: LaunchProposal
+  /** The role it offered to take the work to (src/handoff.rs). */
+  handoff?: { to: 'PLN' | 'DEV'; what: string; notes: string; replaced: boolean }
   spec_review?: {
     document_id: string; revision: number; number?: number; title?: string
     feature_id?: string; feature_ref?: ItemRef
@@ -609,7 +613,7 @@ export const allRoles: Role[] = ['DEV', 'PLN', 'REV', 'ADM']
 
 /** Chat roles a mode offers. Solo's REV seat only reviews Builds. */
 export function roles(mode?: Mode): Role[] {
-  return mode && mode !== 'solo' ? allRoles : ['DEV', 'ADM']
+  return mode && mode !== 'solo' ? allRoles : ['DEV', 'PLN', 'ADM']
 }
 
 export function message(e: unknown): string {

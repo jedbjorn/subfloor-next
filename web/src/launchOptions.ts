@@ -13,6 +13,17 @@ export const launchKinds: Record<LaunchKind, { label: string; start: string; run
   sprint: { label: 'Sprint', start: 'Start sprint', run: 'sprint', preset: 'big' },
 }
 
+/** What a role's chat can start: new work is planned first. `kinds` in src/launch.rs has the same. */
+export function kindsFor(role: 'DEV' | 'PLN' | 'REV' | 'ADM', team: boolean): LaunchKind[] {
+  if (role === 'PLN') return team ? ['mini-sprint', 'sprint'] : ['mini-sprint']
+  return role === 'REV' ? [] : ['quick-fix']
+}
+
+/** What a person can start from a page of their own. */
+export function allKinds(team: boolean): LaunchKind[] {
+  return team ? ['quick-fix', 'mini-sprint', 'sprint'] : ['quick-fix', 'mini-sprint']
+}
+
 /** What the host saved for a role's proposal, plus what became of it. */
 export interface LaunchProposal {
   kind: LaunchKind
@@ -124,7 +135,8 @@ export function summary({ kind, review, plan, units, drive, here }: Summary) {
   const where = here ? 'in this chat' : 'in a new DEV chat'
   const build = kind === 'sprint' && plan && units > 1 ? `DEV builds up to ${units} units` : kind === 'quick-fix' ? 'DEV builds it' : 'DEV builds'
   const steps = [kind === 'sprint' && plan && 'PLN plans', build,
-    review && (drive ? 'REV reviews with Live drive' : 'REV reviews'), kind === 'sprint' && plan && 'PLN reports']
+    review && (drive ? 'REV reviews with Live drive' : 'REV reviews'),
+    kind === 'sprint' ? plan && 'PLN reports' : kind === 'mini-sprint' && 'PLN concludes']
     .filter(Boolean) as string[]
   const line = steps.length > 1 ? steps.slice(0, -1).join(', ') + ' and ' + steps.at(-1) : steps[0]
   return line + ', ' + where + '.'

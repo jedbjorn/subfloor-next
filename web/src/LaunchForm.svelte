@@ -6,7 +6,7 @@
   import { untrack } from 'svelte'
   import Play from '@lucide/svelte/icons/play'
   import Dialog from './Dialog.svelte'
-  import { active, message } from './api'
+  import { active, message, type Role } from './api'
   import { workspace as ws, type Assignment } from './workspace.svelte'
   import ModelPicker from './ModelPicker.svelte'
   import DevSetup from './DevSetup.svelte'
@@ -21,16 +21,18 @@
   import { models, type Selection } from './models.svelte'
   import { mergeSettings } from './mergeSettings.svelte'
   import { Button, Checkbox, Field, RoleCode, Segmented } from './lib/ui'
-  import { carried, launchKinds, otherSwitches, proposed, summary, switchFields, type LaunchKind, type LaunchProposal, type LaunchSwitch } from './launchOptions'
+  import { allKinds, carried, kindsFor, launchKinds, otherSwitches, proposed, summary, switchFields, type LaunchKind, type LaunchProposal, type LaunchSwitch } from './launchOptions'
 
   let { close, kind: asked = 'sprint', conversation, initialScope = '', initialCriteria, featureId, initialLead, submitted, fromPlan = false,
-    initialDrive, initialReviewer, initialPlanner, resume, proposal, arrived = false }: {
+    initialDrive, initialReviewer, initialPlanner, resume, proposal, opener, arrived = false }: {
     close: () => void; kind?: LaunchKind; conversation?: string; submitted?: () => void
     initialScope?: string; initialCriteria?: string; featureId?: string | null; fromPlan?: boolean
     initialLead?: Selection; initialReviewer?: Selection; initialPlanner?: Selection; initialDrive?: boolean
     resume?: LaunchDraft
     /** The turn that proposed and what the host kept of it. */
     proposal?: { run: string; value: LaunchProposal }
+    /** The role whose chat it opens from: it starts what that role can. */
+    opener?: Role
     /** Opened by the reply landing, not by the person. */
     arrived?: boolean
   } = $props()
@@ -39,6 +41,7 @@
   const from = untrack(() => resume?.proposal ?? proposal)
   const offer = from?.value
   const role = untrack(() => ws.role)
+  const chat = untrack(() => resume ? resume.opener : proposal ? ws.role : opener)
   // A proposal runs as the next turn of the open DEV chat. Another role's,
   // or one for a feature this chat is not about, gets a DEV chat of its own.
   const target = untrack(() => {
@@ -59,6 +62,8 @@
   const defaults = untrack(() => ws.data!.delivery_defaults!)
   const rounds = defaults.review_rounds ?? 5
 
+  // A mini-sprint's PLN only sums up what was agreed and built.
+  const closing = { 'quick-fix': 'quick', 'mini-sprint': 'quick', sprint: 'big' } as const
   function initial(): LaunchValues {
     const kind = offer?.kind ?? asked
     const policy = kind === 'sprint' ? defaults.sprint : defaults[launchKinds[kind].preset]
@@ -69,8 +74,8 @@
       kind, scope: offer ? offer.request || (feature ? featureScope(feature) : '') : originalScope,
       criteria: offer?.criteria ?? initialCriteria ?? feature?.criteria ?? '',
       selection, reviewer: preset('REV') ?? initialReviewer ?? { workload: kind === 'sprint' ? 'big' : selection.workload },
-      planner: preset('PLN') ?? initialPlanner ?? { workload: 'big' },
-      chosen: { DEV: !!(preset('DEV') ?? initialLead), REV: !!(preset('REV') ?? initialReviewer), PLN: true },
+      planner: preset('PLN') ?? initialPlanner ?? { workload: closing[kind] },
+      chosen: { DEV: !!(preset('DEV') ?? initialLead), REV: !!(preset('REV') ?? initialReviewer), PLN: !!(preset('PLN') ?? initialPlanner) },
       review: full, plan: full,
       drive: proposed(offer, 'live_drive') ?? initialDrive ?? (kind === 'sprint' || policy?.review ? policy?.live_drive ?? false : false),
       repairs: proposed(offer, 'repair') === undefined ? (kind === 'sprint' || policy?.review ? policy?.repairs ?? 1 : 1) : proposed(offer, 'repair') ? 1 : 0,
@@ -90,10 +95,12 @@
   $effect(() => { mergeSettings.load(project.id) })
 
   let team = $derived(ws.project!.mode !== 'solo')
-  let choices = $derived((team ? ['quick-fix', 'mini-sprint', 'sprint'] : ['quick-fix', 'mini-sprint']) as LaunchKind[])
+  // A proposal from before keeps the kind it has.
+  let choices = $derived(allKinds(team).filter(kind => !chat || kindsFor(chat, team).includes(kind) || kind === (offer?.kind ?? asked)))
   let sprint = $derived(v.kind === 'sprint')
   let review = $derived(v.kind === 'mini-sprint' || (sprint && v.review))
   let planning = $derived(sprint && v.review && v.plan)
+  let pln = $derived(planning || v.kind === 'mini-sprint')
   let others = $derived(otherSwitches(v.kind, offer, review))
   let lead = $derived(models.resolve('DEV', v.selection))
   let canWake = $derived(v.kind !== 'mini-sprint' && lead.provider === 'codex')
@@ -107,6 +114,7 @@
     v.kind = kind
     if (!v.chosen.DEV) v.selection = { workload: launchKinds[kind].preset }
     if (!v.chosen.REV) v.reviewer = { workload: kind === 'sprint' ? 'big' : v.selection.workload }
+    if (!v.chosen.PLN) v.planner = { workload: closing[kind] }
     editing = { DEV: false, REV: false, PLN: false }
   }
   function choose(seat: 'DEV' | 'REV' | 'PLN', selection: Selection) {
@@ -147,7 +155,7 @@
   let changed = $derived(!pending && snapshot !== settings())
   function pause() {
     return { launch: { values: $state.snapshot(v) as LaunchValues, conversation: target.conversation, featureId: linked,
-      fromPlan, snapshot, submitted, proposal: from } }
+      fromPlan, snapshot, submitted, proposal: from, opener: chat } }
   }
   let prompt = $derived(v.criteria.trim() ? v.scope.trim() + '\n\nAcceptance criteria\n' + v.criteria.trim() : v.scope.trim())
   let busy = $state(false)
@@ -166,9 +174,9 @@
       return 'This chat has a newer turn. Review it before starting.'
     if (changed) return 'Settings changed. Check the current choices.'
     if (setup) return hasCheck ? 'Live drive needs a saved scenario.' : 'Review needs a saved dev check.'
-    if (editing.DEV || (review && editing.REV) || (planning && editing.PLN)) return 'Apply or cancel the model edit before starting.'
+    if (editing.DEV || (review && editing.REV) || (pln && editing.PLN)) return 'Apply or cancel the model edit before starting.'
     const route = lead.issue ?? (review ? models.resolve('REV', v.reviewer).issue : undefined) ??
-      (planning ? models.resolve('PLN', v.planner).issue : undefined)
+      (pln ? models.resolve('PLN', v.planner).issue : undefined)
     if (route) return route
     if (singleUnit && units > 1) return 'OpenCode requires a single unit. Choose Single unit or another DEV lead.'
     if (new TextEncoder().encode(prompt).length > 32768) return 'Shorten the scope and acceptance criteria to 32 KiB combined.'
@@ -176,7 +184,7 @@
   let disabled = $derived(!v.scope.trim() || (sprint && !v.criteria.trim()) || busy || !!issue)
   let line = $derived(summary({ kind: v.kind, review, plan: planning, units, drive: review && v.drive, here: !!target.conversation }))
   let granted = $derived(carried(offer, { ...Object.fromEntries(others.map(s => [s.key, !!v.more[s.key]])), merge }))
-  let turns = $derived(review ? turnText(repairs, planning, units) : wake ? 'Up to 2 model turns' : '1 model turn')
+  let turns = $derived(review ? turnText(repairs, planning || (pln && 'concludes'), units) : wake ? 'Up to 2 model turns' : '1 model turn')
   let limit = $derived(review ? stepLimit(ws.data!.timeout_seconds) : timeLimit(ws.data!.timeout_seconds) + ' limit' + (wake ? ' per run' : ''))
   // Focus goes to Start when a role filled the form in and nothing is missing: read, glance, Enter.
   const ready = untrack(() => !!from && !resume && !disabled)
@@ -207,7 +215,7 @@
       prompt, kind: run, role: 'DEV', conversation_id: target.conversation ?? null,
       selection: models.request('DEV', v.selection), feature_id: linked, wake_on_jobs: wake,
       reviewer: review ? models.request('REV', v.reviewer) : undefined,
-      planner: planning ? models.request('PLN', v.planner) : undefined,
+      planner: pln ? models.request('PLN', v.planner) : undefined,
       max_units: units > 1 ? units : undefined,
       live_drive: review && v.drive,
       repairs: review ? repairs : undefined,
@@ -298,6 +306,7 @@
       {#if planning}{@render seat('PLN', v.planner)}{/if}
       {@render seat('DEV', v.selection)}
       {#if review}{@render seat('REV', v.reviewer)}{/if}
+      {#if pln && !planning}{@render seat('PLN', v.planner)}{/if}
     </section>
 
     {#if v.kind !== 'quick-fix' || others.some(s => !s.more)}

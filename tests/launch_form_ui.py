@@ -67,20 +67,21 @@ def exercise(h, project, fresh):
         return h.wait_for(api(path + "/runs", dict(kind="ask", prompt=say["hello"], role=role,
                               request_id=str(uuid.uuid4()))), "complete")["conversation_id"]
 
-    chats = dict(quick=chat("DEV"), mini=chat("DEV"), forged=chat("DEV"), pln=chat("PLN"))
+    chats = dict(quick=chat("DEV"), mini=chat("PLN"), forged=chat("PLN"), pln=chat("PLN"))
     before = int(sql("SELECT count(*) FROM runs"))
     data = dict(project=pid, say=say, chats=chats, release=str(h.fixture_home / "ops-release"))
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--launch-form-ui", json.dumps(data)], check=True)
 
     # Six replies proposed; the person started three of them and nothing else ran.
     started = json.loads(sql("""SELECT coalesce(jsonb_agg(jsonb_build_object('kind',kind,'prompt',prompt,
-        'review',delivery IS NOT NULL,'units',delivery->'max_units','feature',feature_id) ORDER BY created_at),'[]')
+        'review',delivery IS NOT NULL,'agreed',delivery->'agreed','units',delivery->'max_units','feature',feature_id) ORDER BY created_at),'[]')
         FROM runs WHERE kind<>'ask' AND parent_run IS NULL"""))
     assert [(r["kind"], r["prompt"], r["review"]) for r in started] == [
         ("build", "Make add return the sum.", False),
         ("build", "Round invoice totals to cents.\n\nAcceptance criteria\n2.005 + 1 shows 3.01.", True),
         ("sprint", "Add a tax line to each invoice.\n\nAcceptance criteria\nEach invoice lists tax under the subtotal.", True),
     ], started
+    assert [r["agreed"] for r in started] == [None, True, None], started
     assert started[2]["units"] == 3 and started[2]["feature"] is None, started[2]
     assert sql("SELECT count(*) FROM launch_proposals") == "6"
     assert sql("SELECT count(*) FROM launch_proposals WHERE launched_run IS NOT NULL") == "3"

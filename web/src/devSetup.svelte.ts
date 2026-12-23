@@ -5,7 +5,7 @@ import type { DeliveryDefaults } from './deliveryDefaults'
 import type { Selection } from './models.svelte'
 import type { Mode } from './maintenance'
 import type { LaunchKind, LaunchProposal } from './launchOptions'
-import type { RepairLimit, UnitLimit } from './api'
+import type { RepairLimit, Role, UnitLimit } from './api'
 
 /** Everything the launch form holds, so a setup detour can bring it back. */
 export type LaunchValues = {
@@ -23,6 +23,7 @@ export type LaunchDraft = {
   conversation?: string; featureId?: string | null; fromPlan: boolean; snapshot: string
   submitted?: () => void
   proposal?: { run: string; value: LaunchProposal }
+  opener?: Role
 }
 
 type Paused = {

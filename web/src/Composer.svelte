@@ -6,7 +6,7 @@
   import Play from '@lucide/svelte/icons/play'
   import Shield from '@lucide/svelte/icons/shield'
   import Radio from '@lucide/svelte/icons/radio'
-  import { active, api, ApiError, message, type Run } from './api'
+  import { active, api, ApiError, message, type Role, type Run } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { draftKey, hasDraft, setupDraft } from './drafts'
   import { activeUnit, canSteer, liveRound, outcome, turnCount, unitLabel } from './delivery'
@@ -18,6 +18,7 @@
   import Stack from './Stack.svelte'
   import Transcript from './Transcript.svelte'
   import LaunchForm from './LaunchForm.svelte'
+  import { launchKinds, type LaunchKind } from './launchOptions'
   import SprintPreview from './SprintPreview.svelte'
   import { sprintCommand } from './sprintGo'
   import { mergeCommand } from './merge'
@@ -34,7 +35,7 @@
   import ChatStatus from './ChatStatus.svelte'
   import { Button, Segmented } from './lib/ui'
 
-  let sprint = $state<{ feature?: Feature; drive?: boolean; pin?: Partial<Record<'DEV'|'REV'|'PLN', Selection>> }>()
+  let sprint = $state<{ kind?: LaunchKind; opener?: Role; feature?: Feature; drive?: boolean; pin?: Partial<Record<'DEV'|'REV'|'PLN', Selection>> }>()
   let reviewOptions = $state(!!devSetup.paused?.review)
   let helperOptions = $state(false)
   let picker = $state<ModelPicker>()
@@ -99,10 +100,10 @@
     REV: 'Review the latest commit for correctness and point out any missing tests.',
   }
   const descriptions = {
-    DEV: 'Ask about the code or build a change.',
+    DEV: 'Fix a bug, make a small change, or ask.',
     ADM: 'Ask how to verify the project.',
     REV: 'Check code for risks.',
-    PLN: 'Plan an implementation and define acceptance criteria.',
+    PLN: 'Anything new starts here: agree on it, then start it.',
   }
 
   function capture() {
@@ -521,9 +522,10 @@
           {/if}
         </Segmented>
         <small class="mode dim grow">{canManage ? 'Can change dev settings' : draft.kind === 'ask' ? 'No file edits' : 'Separate worktree'}</small>
-        {#if canBuild && team}
-          <Button size="sm" class="sprint" disabled={busy || retarget || ws.stale || !!pending} onclick={() => sprint = {}}>
-            <Play size={12}/><span>Start sprint</span>
+        {#if ws.role === 'PLN'}
+          {const kind = $derived<LaunchKind>(team ? 'sprint' : 'mini-sprint')}
+          <Button size="sm" class="sprint" disabled={busy || retarget || ws.stale || !!pending} onclick={() => sprint = { kind, opener: 'PLN' }}>
+            <Play size={12}/><span>{launchKinds[kind].start}</span>
           </Button>
         {/if}
         <Button variant="primary" round class="send" aria-label="Send message" title="Send message (Enter)"
@@ -588,9 +590,10 @@
 {/if}
 
 {#if sprint}
-  <LaunchForm conversation={sprint.feature ? undefined : ws.thread?.id} featureId={sprint.feature?.id ?? (ws.thread ? latest?.feature_id : ws.route.context)}
+  <LaunchForm kind={sprint.kind} opener={sprint.opener}
+    conversation={sprint.feature || ws.role !== 'DEV' ? undefined : ws.thread?.id} featureId={sprint.feature?.id ?? (ws.thread ? latest?.feature_id : ws.route.context)}
     initialScope={sprint.feature ? featureScope(sprint.feature) : draft.prompt} initialLead={sprint.feature ? sprint.pin?.DEV
-      : ws.thread || draft.choseLead || !ws.data!.delivery_defaults?.sprint ? draft.selection : undefined}
+      : ws.role === 'DEV' && (ws.thread || draft.choseLead || !ws.data!.delivery_defaults?.sprint) ? draft.selection : undefined}
     initialReviewer={sprint.pin?.REV} initialPlanner={sprint.pin?.PLN}
     initialDrive={sprint.drive} close={() => sprint = undefined}
     submitted={() => { draft.review = undefined; draft.helpers = undefined; draft.wake = false; edit('') }}/>

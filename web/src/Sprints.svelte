@@ -13,6 +13,7 @@
   import { sprintStatus, wakeLabel } from './jobs'
   import { phase } from './timing'
   import LaunchForm from './LaunchForm.svelte'
+  import { launchKinds, type LaunchKind } from './launchOptions'
   import RunStatus from './RunStatus.svelte'
   import { Button, Card, Segmented, Status, correction } from './lib/ui'
   import { columnStates, unitRunState } from './statusMap'
@@ -37,6 +38,7 @@
   let timing = $state<{ refresh: () => void }>()
   let query = $state('')
   let filter = $state('')
+  let kind = $derived<LaunchKind>(ws.project!.mode === 'solo' ? 'mini-sprint' : 'sprint')
   const filters = [['', 'All'], ['build', 'Mini-sprints'], ['sprint', 'Sprints']]
 
   function result(item: Run) {
@@ -80,12 +82,9 @@
 
 <WorkspacePage title="Sprints" search="Search sprints" bind:query>
   {#snippet actions()}
-    <Button onclick={() => report = true}><ChartNoAxesColumn size={15}/> Timing</Button>
-    {#if ws.project!.mode !== 'solo'}
-      <Button variant="primary" onclick={() => start = true}><Play size={14}/> Start sprint</Button>
-    {:else}
-      <Button variant="primary" onclick={() => ws.newChat('DEV')}><MessagesSquare size={15}/> New chat</Button>
-    {/if}
+    <Button round aria-label="Timing" title="Timing" onclick={() => report = true}><ChartNoAxesColumn size={15}/></Button>
+    <Button aria-label={launchKinds[kind].start} title={launchKinds[kind].start} onclick={() => start = true}><Play size={14}/> <span class="label">{launchKinds[kind].start}</span></Button>
+    <Button variant="primary" onclick={() => ws.newChat('PLN')}><MessagesSquare size={15}/> Plan with PLN</Button>
   {/snippet}
   {#if ws.syncMessage}
     <div class="sync-notice row small warn" role="status">
@@ -106,7 +105,7 @@
         No matching sprints.
       {:else}
         <h3>{filter === 'sprint' ? 'No sprints yet' : 'No builds yet'}</h3>
-        Choose Build in DEV chat for a mini-sprint.
+        Plan something new with PLN. DEV builds it and REV reviews it.
         {#if ws.project!.mode === 'solo'}
           Team mode adds full sprints.
           {#if ws.project!.role === 'admin'}<button class="link" onclick={() => ws.navigate({ tab: 'Settings' })}>Project settings</button>{/if}
@@ -242,7 +241,7 @@
 </WorkspacePage>
 
 {#if start}
-  <LaunchForm close={() => start = false} submitted={() => { query = ''; filter = '' }}/>
+  <LaunchForm {kind} close={() => start = false} submitted={() => { query = ''; filter = '' }}/>
 {/if}
 {#if report}
   <Dialog title="Timing" close={() => report = false} large>
@@ -295,4 +294,6 @@
     .running { order: -1 }
     footer .link { min-height: 36px }
   }
+  /* The button keeps its name for a screen reader. */
+  @media (max-width: 460px) { .label { display: none } }
 </style>

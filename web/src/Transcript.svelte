@@ -28,7 +28,8 @@
   import OverReserve from './OverReserve.svelte'
   import LaunchForm from './LaunchForm.svelte'
   import LaunchCard from './LaunchCard.svelte'
-  import { openProposal } from './launchOptions'
+  import HandoffCard from './HandoffCard.svelte'
+  import { launchKinds, openProposal } from './launchOptions'
   import SpecReport from './SpecReport.svelte'
   import SplitReply from './SplitReply.svelte'
   import TurnContext from './TurnContext.svelte'
@@ -60,6 +61,7 @@
     return byRun
   })
   let plan = $state.raw<Run>()
+  let planned = $derived(ws.project!.mode === 'solo' ? 'mini-sprint' as const : 'sprint' as const)
   let review = $state.raw<Run>()
   let handoff = $state.raw<Run>()
   let launching = $state.raw<Run>()
@@ -354,6 +356,7 @@
           {#if run.records?.length}<RecordReceipts writes={run.records} revise={canRestore ? restore : undefined}/>{/if}
           {#if run.card && !pending}<CardOutcome run={run.id} card={run.card} name={featureLabel(run.feature_ref ?? run.card.feature)}/>{/if}
           {#if run.launch && !pending}<LaunchCard proposal={run.launch} disabled={ws.stale} open={() => { arrived = false; launching = run }}/>{/if}
+          {#if run.handoff && !run.handoff.replaced && !pending}<HandoffCard {run} offer={run.handoff}/>{/if}
           {#if run.reserve_held && !pending && run.id === ws.runs.at(-1)?.id}<OverReserve run={run.id}/>{/if}
           {#if run.status === 'blocked' && run.route_reason === run.progress && !run.job_parent && !run.spec_review && !run.stream_split}
             <button class="link small" disabled={!canRestore} onclick={() => restore(run.prompt)}><CornerDownLeft size={13}/> Use as draft</button>
@@ -371,9 +374,9 @@
                 <SplitReply {run} source={run.stream_split}/>
               {/if}
               {#if run.answer}
-                {#if !run.stream_split && ws.role === 'PLN' && ws.project!.mode !== 'solo' && run.status === 'complete' && run.answer.trim()}
+                {#if !run.stream_split && ws.role === 'PLN' && run.status === 'complete' && run.answer.trim()}
                   <Button size="sm" disabled={ws.stale} onclick={() => plan = run}>
-                    <Play size={14}/> Start sprint from plan
+                    <Play size={14}/> {launchKinds[planned].start} from plan
                   </Button>
                 {/if}
                 {#if (run.status === 'complete' || run.status === 'verified') && run.answer.trim()}
@@ -412,7 +415,7 @@
 {#if handoff}<RoleHandoff run={handoff} close={() => handoff = undefined}/>{/if}
 {#if review}<SpecReport {review} fromChat close={() => review = undefined}/>{/if}
 {#if plan}
-  <LaunchForm fromPlan initialScope={plan.answer} featureId={plan.feature_id} close={() => plan = undefined}/>
+  <LaunchForm fromPlan kind={planned} opener="PLN" initialScope={plan.answer} featureId={plan.feature_id} close={() => plan = undefined}/>
 {/if}
 {#if launching?.launch}
   {#key launching.id}

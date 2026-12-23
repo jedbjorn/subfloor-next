@@ -7,6 +7,7 @@ LAUNCH_FORM come here. Each marker is one line of the request:
 - ``LAUNCH_FORM say TEXT``: put TEXT in the reply as plain text;
 - ``LAUNCH_FORM raw TEXT``: end the reply with a launch block holding TEXT as is;
 - ``LAUNCH_FORM echo``: quote the instructions' own format, example block included;
+- ``LAUNCH_FORM hand {json}``: end the reply with a handoff block (src/handoff.rs);
 - ``LAUNCH_FORM ask TEXT``: end the reply with the question convention.
 Every prompt is logged to launch-prompts.jsonl beside the fixture's home."""
 import base64
@@ -20,8 +21,8 @@ def role(prompt):
     return found.group(1) if found else ""
 
 
-def block(text):
-    return "```subfloor-launch\n" + text + "\n```"
+def block(text, fence="subfloor-launch"):
+    return "```" + fence + "\n" + text + "\n```"
 
 
 def final(prompt, request, home, resumed):
@@ -33,6 +34,8 @@ def final(prompt, request, home, resumed):
             parts.append(line.split("LAUNCH_FORM say ", 1)[1])
         elif "LAUNCH_FORM open " in line:
             parts.append(block(json.dumps(json.loads(line.split("LAUNCH_FORM open ", 1)[1]))))
+        elif "LAUNCH_FORM hand " in line:
+            parts.append(block(json.dumps(json.loads(line.split("LAUNCH_FORM hand ", 1)[1])), "subfloor-handoff"))
         elif "LAUNCH_FORM say64 " in line:
             parts.append(base64.b64decode(line.split("LAUNCH_FORM say64 ", 1)[1]).decode())
         elif "LAUNCH_FORM open64 " in line:
@@ -40,8 +43,8 @@ def final(prompt, request, home, resumed):
         elif "LAUNCH_FORM raw " in line:
             parts.append(block(line.split("LAUNCH_FORM raw ", 1)[1]))
         elif "LAUNCH_FORM echo" in line:
-            start = prompt.index("Launch form. When the person describes work to start")
-            end = prompt.index("Kinds: quick-fix", start)
+            start = prompt.index("Launch form. ")
+            end = prompt.index("DEV builds it. Optional", start)
             parts.append("Here is how the form opens:\n" + prompt[start:end].strip())
         elif "LAUNCH_FORM ask " in line:
             question = "Question for you: " + line.split("LAUNCH_FORM ask ", 1)[1]

@@ -11,7 +11,7 @@
 //! The cards' names, icons and presets are in `web/src/starters.ts`. Cards
 //! that need no procedure of their own, a quick fix and a question, are only
 //! there.
-use crate::{App, records, teammates};
+use crate::{App, records};
 use uuid::Uuid;
 
 /// Lines of one record list in a starter's context.
@@ -40,7 +40,7 @@ macro_rules! starter {
 }
 
 pub(crate) const STARTERS: &[Starter] = &[
-    starter!("mini-sprint", "DEV", false, &[("flag", Some("open"))]),
+    starter!("mini-sprint", "PLN", false, &[("flag", Some("open"))]),
     starter!(
         "explore-idea",
         "PLN",
@@ -103,16 +103,10 @@ impl Starter {
         } = reader;
         let grant = records::Grant::new(app, login, project, run, self.role, feature);
         let mut out = String::new();
-        if self.key == "mini-sprint" {
-            if !check.trim().is_empty() {
-                let shown = crate::labels::single_line(check);
-                let shown: String = shown.chars().take(400).collect();
-                out += &format!("The dev check: {shown}\n");
-            }
-            let work = teammates::work_now(app, project, login).await?;
-            if !work.is_empty() {
-                out += &format!("In progress by teammates:\n{work}");
-            }
+        if self.key == "mini-sprint" && !check.trim().is_empty() {
+            let shown = crate::labels::single_line(check);
+            let shown: String = shown.chars().take(400).collect();
+            out += &format!("The dev check: {shown}\n");
         }
         // A chat on a feature follows that feature, not the latest delivery.
         if self.key == "follow-up-spec"
@@ -147,7 +141,7 @@ mod tests {
             }
         }
         assert!(offered("set-up-project", "ADM", false).is_none());
-        assert!(offered("mini-sprint", "DEV", false).is_some());
+        assert!(offered("mini-sprint", "PLN", false).is_some());
         assert!(offered("quick-fix", "DEV", true).is_none());
     }
 }

@@ -46,8 +46,11 @@ pub(super) struct Conclusion {
     /// What of the Roadmap card this did not deliver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) left: Option<String>,
-    spec_id: Uuid,
-    doc_id: Uuid,
+    /// The published records. A mini-sprint has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spec_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    doc_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -55,6 +58,7 @@ pub(super) struct Conclusion {
 struct Narrative {
     tree: String,
     summary: String,
+    #[serde(default)]
     docs: String,
     #[serde(default)]
     left: Option<String>,
@@ -72,13 +76,12 @@ impl Publication {
         id: Uuid,
         plan: &Plan,
     ) -> Result<Conclusion> {
-        let spec = &plan
-            .plan
-            .as_ref()
-            .context("Missing approved spec")?
-            .decision
-            .spec;
-        let ids = planner_records::conclude(tx, id, spec, &self.narrative.docs).await?;
+        let ids = if plan.agreed {
+            Value::Null
+        } else {
+            let spec = plan.spec().context("Missing approved spec")?;
+            planner_records::conclude(tx, id, spec, &self.narrative.docs).await?
+        };
         Ok(Conclusion {
             planner: self.planner,
             route_reason: self.route_reason,
@@ -295,7 +298,11 @@ While automatic repair is on, each REV request for changes repeats the round. Th
             &result.answer,
             planner,
             route_reason,
-            "REV approved. PLN concluded the sprint and saved the spec and documentation.",
+            if self.plan.agreed {
+                "REV approved. PLN concluded the mini-sprint."
+            } else {
+                "REV approved. PLN concluded the sprint and saved the spec and documentation."
+            },
         )
         .await
     }
@@ -316,6 +323,24 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         } else {
             ("", "")
         };
+        if self.plan.agreed {
+            return Ok(format!(
+                r#"Subfloor. Role PLN. Conclusion of a mini-sprint.
+{yolo}{communication}
+{bounds}
+{source}
+This is no second review. In summary, tell the operator in a few plain sentences what works now, what the check showed and what they still have to accept.
+Agreed requirements: {scope}
+{evidence}
+{card}Return one JSON object for the exact tree.
+{{"tree":"{tree}","summary":"…"{left}}}"#,
+                yolo = self.plan.yolo_guidance(),
+                communication = self.communication(&job.provider),
+                bounds = READ_ONLY,
+                tree = candidate.tree,
+                scope = self.scope().await?,
+            ));
+        }
         Ok(format!(
             r#"Subfloor. Role PLN. Conclusion.
 {guidance}
@@ -347,7 +372,7 @@ Write the operator narrative as plain text in summary, and the standalone Markdo
         message: &str,
     ) -> Result<()> {
         let narrative=decode::<Narrative>(answer,32768)
-            .filter(|n|n.tree==candidate.tree && valid(&n.summary) && valid(&n.docs))
+            .filter(|n|n.tree==candidate.tree && valid(&n.summary) && (self.plan.agreed || valid(&n.docs)))
             .context("PLN did not supply a valid conclusion and documentation for the approved candidate. Nothing published.")?;
         self.finish(
             job,

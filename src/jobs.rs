@@ -611,7 +611,9 @@ async fn context(
         // The launch form: how to open it is read once, like the message
         // format. What this turn can open follows below, once the session
         // it resumes is known.
+        instructions += &crate::handoff::guidance(&a.role);
         instructions += &crate::launch::guidance(&a.role);
+        dynamic += &crate::handoff::now(app, a.id).await?;
     }
     for text in [&mut instructions, &mut fingerprint] {
         text.push_str(project);
@@ -1389,7 +1391,7 @@ async fn execute(
     // Message blocks leave the reply and go to their receivers; a woken
     // turn answers its thread.
     if !operation && a.messaging(false) && split.is_none() {
-        // The launch block leaves the reply first, so it never travels in a
+        // These blocks leave the reply first, so they never travel in a
         // message. A turn that stops on a question opens no form.
         result.answer = crate::launch::after_turn(
             app,
@@ -1400,6 +1402,7 @@ async fn execute(
             crate::api::Turn::has_switch,
         )
         .await;
+        result.answer = crate::handoff::after_turn(app, id, &result.answer, a.interactive()).await;
         result.answer =
             crate::messages::after_turn(app, id, &result.answer, result.question.is_some()).await;
         if result.question.is_none() {

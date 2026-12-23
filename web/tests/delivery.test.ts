@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkLabel, concluded, liveRound, matchesWork, outcome, prerequisites, roundName, stepLimit, turnCount, turnText, workLabel } from '../src/delivery.ts'
+import { checkLabel, concluded, liveRound, matchesWork, outcome, plannerOf, prerequisites, roundName, stepLimit, turnCount, turnText, workLabel } from '../src/delivery.ts'
 import type { Delivery, Status, WorkUnit } from '../src/api.ts'
 
 test('work search uses the stored assignment number, even with ambiguous scope and prompt text', () => {
@@ -41,8 +41,8 @@ const approved: Delivery = {
   rounds: [{ tree: 'new', base: 'same', reviewer, check: 'passed', verdict: 'approved', evidence: 'Observed the result' }],
 }
 
-function result(status: Status, delivery: Delivery | null, outdated = false) {
-  return outcome({ status, kind: 'sprint', delivery }, outdated)
+function result(status: Status, delivery: Delivery | null, outdated = false, kind: 'sprint' | 'build' = 'sprint') {
+  return outcome({ status, kind, delivery }, outdated)
 }
 
 test('a saved check and an independently approved sprint have different outcomes', () => {
@@ -83,6 +83,17 @@ test('PLN conclusion needs the saved spec, docs, review and requested drive on t
     { ...full, plan: null },
     { ...full, rounds: [{ ...full.rounds[0], drive: { passed: false, omitted: false, proofs: [] } }] },
   ]) assert.equal(result('verified', delivery).status, 'blocked')
+})
+
+test('a mini-sprint ends with PLN\'s summary, and one from before with REV\'s approval', () => {
+  const mini: Delivery = { ...approved, planner: reviewer, agreed: true, stage: 'concluded',
+    conclusion: { planner: reviewer, summary: 'Totals round to cents.' } }
+  assert(concluded({ kind: 'build', status: 'verified', delivery: mini }))
+  assert.equal(result('verified', mini, false, 'build').label, 'Mini-sprint concluded')
+  assert.equal(result('verified', { ...mini, conclusion: null }, false, 'build').label, 'Conclusion incomplete')
+  assert.equal(result('verified', approved, false, 'build').label, 'Review approved')
+  assert.equal(turnCount(1, plannerOf(mini)), 9)
+  assert.equal(turnText(0, 'concludes'), 'Up to 3 model turns')
 })
 
 test('turn counts are exact without repair and typical with it, and each live DEV session is scoped to its exact candidate', () => {

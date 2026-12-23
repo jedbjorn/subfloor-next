@@ -15,8 +15,7 @@ import launch_form_ui
 CODEX = {"provider": "codex", "workload": "medium"}
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
 STARTERS = {
-    "DEV": ["mini-sprint"],
-    "PLN": ["explore-idea", "follow-up-spec", "big-feature"],
+    "PLN": ["mini-sprint", "explore-idea", "follow-up-spec", "big-feature"],
     "REV": ["investigate-problem"],
     "ADM": ["add-machine", "set-up-project", "admin-work"],
 }
@@ -145,12 +144,12 @@ def exercise(h, project, fresh):
     # ---- Who may start what. A refused starter leaves nothing behind.
     runs = sql("SELECT count(*) FROM runs")
     chats = sql("SELECT count(*) FROM conversations")
-    for role, key in (("PLN", "mini-sprint"), ("DEV", "investigate-problem"), ("DEV", "quick-fix"), ("DEV", "nope")):
+    for role, key in (("DEV", "mini-sprint"), ("DEV", "investigate-problem"), ("DEV", "quick-fix"), ("DEV", "nope")):
         api(path + "/runs", {"kind": "ask", "role": role, "prompt": "x", "selection": CODEX, "starter": key}, status=400)
-    api(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "x", "selection": CODEX, "starter": "mini-sprint"}, status=400)
+    api(path + "/runs", {"kind": "build", "role": "PLN", "prompt": "x", "selection": CODEX, "starter": "mini-sprint"}, status=400)
     api(path + "/runs", {"kind": "ask", "prompt": "x", "selection": CODEX, "starter": "mini-sprint",
                          "conversation_id": plain["conversation_id"]}, status=400)
-    api(f"projects/{solo}/runs", {"kind": "ask", "role": "PLN", "prompt": "x", "selection": CODEX,
+    api(f"projects/{solo}/runs", {"kind": "sprint", "role": "PLN", "prompt": "x", "selection": CODEX,
                                   "starter": "big-feature"}, status=400)
     api(path + "/members", {"login": h.USER, "role": "user"})
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
@@ -180,11 +179,11 @@ def exercise(h, project, fresh):
     quiet()
     print("✓ Roles, modes and members get their own starters; a member reads shared records, never the owner's summary", flush=True)
 
-    # ---- A Solo project's DEV has its mini-sprint too.
+    # ---- A Solo project's PLN has its mini-sprint too.
     marker = Path(fresh["path"]) / ".test-repository"
     if not marker.exists():
         marker.write_text("Subfloor integration test")
-    wait(begin("DEV", "mini-sprint", target="projects/" + solo), "complete", solo)
+    wait(begin("PLN", "mini-sprint", target="projects/" + solo), "complete", solo)
     row, = seen()
     assert procedure(h, "mini-sprint") in row["prompt"] and "Totals drift" not in row["prompt"]
     assert sql("SELECT count(*) FROM runs WHERE kind<>'ask'") == "1"
@@ -211,7 +210,7 @@ def exercise(h, project, fresh):
         'review',r.delivery IS NOT NULL,'starter',c.starter) ORDER BY r.created_at),'[]')
         FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.kind='build' AND r.parent_run IS NULL"""))
     assert started == [{"kind": "build", "prompt": spec + "\n\nAcceptance criteria\n2.005 + 1 shows 3.01.",
-                        "review": True, "starter": "mini-sprint"}], started
+                        "review": True, "starter": None}], started
 
     # Once the work started, the chat is an ordinary one again.
     text = procedure(h, "mini-sprint")

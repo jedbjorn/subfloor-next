@@ -1619,6 +1619,10 @@ def exercise(root):
         import launch_form_ui
         launch_form_ui.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--plan-first" in sys.argv:
+        import plan_first
+        plan_first.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--role-starters" in sys.argv:
         import role_starters
         role_starters.exercise(sys.modules[__name__], project, fresh)
@@ -2234,7 +2238,7 @@ if __name__=="__main__":
     messages_test = "--messages" in sys.argv
     if messages_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role message fixture separately.")
-    launch_form_test = bool(set(sys.argv) & {"--launch-form", "--launch-form-ui", "--role-starters"})
+    launch_form_test = bool(set(sys.argv) & {"--launch-form", "--launch-form-ui", "--role-starters", "--plan-first"})
     if launch_form_test and len(sys.argv) != 2:
         sys.exit("Run the disposable launch form fixture separately.")
     role_handoff_test = "--role-handoff-ui" in sys.argv
@@ -2483,6 +2487,9 @@ if __name__=="__main__":
         if "--launch-form-ui" in sys.argv:
             import launch_form_ui
             launch_form_ui.install(sys.modules[__name__])
+        if "--plan-first" in sys.argv:
+            import plan_first
+            plan_first.install(sys.modules[__name__])
         if "--role-starters" in sys.argv:
             import role_starters
             role_starters.install(sys.modules[__name__])
