@@ -107,10 +107,8 @@ struct Config {
     /// src/models/defaults.rs, or `host`, Codex with SF_MODEL and SF_EFFORT.
     #[arg(long, env = "SF_DEFAULT_LEADS", value_parser = ["roles", "host"], default_value = "roles")]
     default_leads: String,
-    /// The per-step limit in seconds. A reviewed step (each model turn,
-    /// check and Live drive) stops after this long without progress; an
-    /// Ask or unreviewed Build stops after this long in total. No limit
-    /// applies to a whole sprint.
+    /// Seconds without a sign of progress after which a chat says so. The
+    /// work goes on: no clock ends it.
     #[arg(long, env = "SF_TIMEOUT", default_value_t = 7200)]
     timeout: u64,
     /// Optional Tailscale Serve HTTPS host. Only the Serve proxy port accepts proxy identity.
@@ -440,7 +438,7 @@ async fn daemon() -> Result<()> {
     // Before anything can replace the executable on disk.
     server_update::install::detect();
     runner::opencode::settle(&mut cfg);
-    runner::configure_step_limit(cfg.timeout);
+    runner::configure_quiet(cfg.timeout);
     ensure!(
         cfg.owner.trim() == cfg.owner && !cfg.owner.is_empty(),
         "set a valid operator"

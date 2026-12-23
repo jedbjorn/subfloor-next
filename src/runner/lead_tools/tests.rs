@@ -59,7 +59,7 @@ pub(crate) fn job(kind: &str, provider: &str, research: bool) -> Job {
         opencode: None,
         model: None,
         effort: None,
-        timeout: Duration::from_secs(1),
+        timeout: Some(Duration::from_secs(1)),
         research: None,
         lead_research: grant,
         records: None,

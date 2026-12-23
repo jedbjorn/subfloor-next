@@ -279,7 +279,6 @@ echo checked-on-guest"""
     # A private guest fixture sends a valid first result again for the
     # second command. A run and tree match alone cannot authorize a pass.
     h.stop()
-    h.env["SF_TIMEOUT"] = "6"
     fake = h.state / "guest"
     fake.write_text('''#!/usr/bin/python3
 import sys, json

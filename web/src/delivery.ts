@@ -83,16 +83,6 @@ export function unitState(unit: WorkUnit, running: boolean) {
   return { done: 'Done', active: 'Active', pending: 'Pending', stopped: 'Stopped' }[unit.state]
 }
 
-export function timeLimit(seconds: number) {
-  if (seconds >= 7200 && seconds % 3600 === 0) return seconds / 3600 + ' h'
-  return seconds % 60 === 0 ? seconds / 60 + ' min' : seconds + ' sec'
-}
-
-/** What bounds a reviewed run's time: each step, never the whole run. */
-export function stepLimit(seconds: number) {
-  return 'A step stops after ' + timeLimit(seconds) + ' without progress'
-}
-
 export function liveRound(delivery: Delivery) {
   return delivery.stage === 'repair' ? delivery.rounds.length + 1 : 1
 }

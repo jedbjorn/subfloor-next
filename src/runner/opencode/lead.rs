@@ -41,8 +41,6 @@ pub(super) const TOKEN_ENV: &str = "SF_TOOLS_TOKEN";
 /// Per-call limit: longer than the longest answer, `research_result`
 /// waiting its full 240 seconds.
 const TIMEOUT_MS: u64 = 300_000;
-/// Lease lifetime beyond the turn timeout.
-const MARGIN: Duration = Duration::from_secs(60);
 /// Only a broken harness gets here.
 const MAX_MESSAGES: usize = 10_000;
 /// A Subfloor tool call this run was not offered.
@@ -153,7 +151,7 @@ impl Daemon {
 
     /// Mint this run's lead lease. Nothing when the job is
     /// entitled to no tool.
-    pub(super) fn open(&mut self, login: &str, timeout: Duration) -> Result<()> {
+    pub(super) fn open(&mut self, login: &str, limit: Option<Duration>) -> Result<()> {
         if !self.offered() {
             return Ok(());
         }
@@ -161,7 +159,8 @@ impl Daemon {
         let (calls, received) = mpsc::channel(8);
         let server = Arc::new(Server { tools, calls });
         let weak = Arc::downgrade(&server);
-        let lease = proxy::lead_lease(login, weak, timeout + MARGIN).context(REFUSED_LEASE)?;
+        let lease = proxy::lead_lease(login, weak, crate::runner::lease_time(limit))
+            .context(REFUSED_LEASE)?;
         self.server = Some(server);
         self.lease = Some(lease);
         self.calls = Some(received);

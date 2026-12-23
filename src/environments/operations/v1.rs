@@ -589,22 +589,13 @@ impl Session<'_> {
         }
         let run = process::execute(&mut cmd, &[], |out| process::capture(out, 65536));
         tokio::pin!(run);
-        // Ten minutes at most, and never past the request's own end.
-        let limit = self.deadline.map_or(EXPORT_TIMEOUT, |end| {
-            end.saturating_duration_since(tokio::time::Instant::now())
-                .min(EXPORT_TIMEOUT)
-        });
-        let deadline = tokio::time::sleep(limit);
+        let deadline = tokio::time::sleep(EXPORT_TIMEOUT);
         tokio::pin!(deadline);
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         let (status, _, err) = loop {
             tokio::select! {
                 result = &mut run => break result.map_err(|_| conflict("The v1 exporter couldn't start."))?,
-                _ = &mut deadline => return Err(conflict(if limit < EXPORT_TIMEOUT {
-                    "The v1 export reached this request's time limit and was stopped. Ask DevOps to export it again."
-                } else {
-                    "The v1 export took longer than 10 minutes and was stopped."
-                })),
+                _ = &mut deadline => return Err(conflict("The v1 export took longer than 10 minutes and was stopped.")),
                 _ = tick.tick() => {
                     if *self.stop.borrow() || cancelled(self.app, self.run).await {
                         return Err(conflict("Stopped the v1 export."));

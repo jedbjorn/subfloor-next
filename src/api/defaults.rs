@@ -241,7 +241,6 @@ pub(super) struct Preview {
     project: Uuid,
     user: String,
     grant: Uuid,
-    timeout_seconds: u64,
     #[serde(deserialize_with = "Option::deserialize")]
     expected: Option<Policy>,
     #[serde(default, rename = "override")]
@@ -298,10 +297,9 @@ impl Launch {
                 if project != view.project
                     || defaults.grant != view.grant
                     || account(app, login) != view.user
-                    || view.timeout_seconds != app.cfg.timeout
                 {
                     return Err(conflict(
-                        "Your project, account or step limit changed. Review the current choices.",
+                        "Your project or account changed. Review the current choices.",
                     ));
                 }
                 if turn.conversation_id.is_some() != view.from_run.is_some()

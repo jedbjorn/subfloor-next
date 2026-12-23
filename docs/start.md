@@ -125,7 +125,7 @@ Set variables before starting the host. Restart when idle to change them.
 | `SF_NTFY_CONFIG` | Optional absolute path to the owner’s private [ntfy profile](https://jedbjorn.github.io/subfloor-next/help/delivery.html#get-a-private-ntfy-alert). Enable delivery per project. |
 | `SF_MODEL`, `SF_EFFORT` | Fill in a Codex choice that leaves its model or effort open. |
 | `SF_DEFAULT_LEADS` | `roles`: a role without a preset runs on [its default models](https://jedbjorn.github.io/subfloor-next/help/models.html#the-default-models). `host`: on Codex with the two settings above. |
-| `SF_TIMEOUT` | 7200 seconds. For reviewed work, the limit for each step without progress; for Ask and unreviewed Builds, the whole run. |
+| `SF_TIMEOUT` | 7200 seconds. After this long without a sign of progress a chat says so. The work goes on; no clock ends it. |
 | `SF_DATABASE_URL` | Optional dedicated local PostgreSQL database. The daemon applies migrations at startup. |
 | `SF_TAILNET_HOST`, `SF_OWNER` | Optional managed Serve hostname and human Tailscale owner login. See [Tailscale](https://jedbjorn.github.io/subfloor-next/help/tailscale.html). |
 | `SUBFLOOR_URL` | Optional loopback HTTP or trusted HTTPS origin for launching the desktop client. |

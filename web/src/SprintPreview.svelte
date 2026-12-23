@@ -2,7 +2,7 @@
   import { workspace as ws } from './workspace.svelte'
   import type { sprintPreview } from './sprintPreview'
   import { describeLead, workloads, type LeadRequest } from './models.svelte'
-  import { repairText, stepLimit, turnText, workLabel } from './delivery'
+  import { repairText, turnText, workLabel } from './delivery'
   import { featureLabel, specLabel } from './references'
   import DevSetup from './DevSetup.svelte'
   import { openFeature } from './planView'
@@ -66,7 +66,7 @@
     {/if}
     <p>
       {project.dev} · {request.live_drive ? 'Checks + Live drive' : 'Checks'} · {request.max_units === 1 ? '1 DEV unit' : 'Up to ' + request.max_units + ' DEV units'} · {repairText(request.repairs, ws.data!.delivery_defaults?.review_rounds)} ·
-      <strong>{turnText(request.repairs!, true, request.max_units)}</strong> · {stepLimit(ws.data!.timeout_seconds)}
+      <strong>{turnText(request.repairs!, true, request.max_units)}</strong>
     </p>
     <div class="row wrap routes">
       <span>{workloads[request.selection.workload]}</span>

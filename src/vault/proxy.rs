@@ -73,7 +73,6 @@ const IN_FLIGHT: usize = 16;
 const FIRST_BYTE: Duration = Duration::from_secs(600);
 const CHUNK_GAP: Duration = Duration::from_secs(300);
 const CONNECT: Duration = Duration::from_secs(10);
-const MAX_TTL: Duration = Duration::from_secs(48 * 3600);
 const TOUCH_EVERY: Duration = Duration::from_secs(60);
 pub(super) const AGENT: &str = concat!("Subfloor/", env!("CARGO_PKG_VERSION"), " (vault proxy)");
 
@@ -473,7 +472,7 @@ impl<K: Keys> Proxy<K> {
             login: login.to_owned(),
             project,
             scope,
-            expires: Instant::now() + ttl.min(MAX_TTL),
+            expires: Instant::now() + ttl,
             live: watch::channel(()).0,
         };
         let now = Instant::now();
@@ -992,7 +991,7 @@ pub(crate) fn withdraw(login: &str, project: Option<Uuid>) {
 
 /// Mint a run token for `login`'s run on `kind` (and `alias` for
 /// openai-compatible) in `project`. Keep the Lease for the run's lifetime;
-/// dropping it revokes the token. `ttl` is capped at 48 hours.
+/// dropping it revokes the token.
 pub(crate) fn lease(
     login: &str,
     project: Option<Uuid>,

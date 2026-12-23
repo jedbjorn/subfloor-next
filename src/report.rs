@@ -872,7 +872,7 @@ Tree <code>{}</code></div>"#,
         *html += &format!(
             r#"<div class="execution"><h3>Execution</h3><div class="note">
 PLN plan · {} &nbsp; PLN conclusion · {}<br>
-{} · Environment {} · {} accepted updates · {} s per-step limit<br>
+{} · Environment {} · {} accepted updates<br>
 Starting tree <code>{}</code></div>{}</div></section>"#,
             ran(&d["plan"]["planner"], &d["plan"]["route_reason"]),
             ran(
@@ -882,7 +882,6 @@ Starting tree <code>{}</code></div>{}</div></section>"#,
             escape(&r["target"]),
             r["environment"].as_u64().unwrap_or_default(),
             r["updates"].as_u64().unwrap_or_default(),
-            d["timeout_seconds"].as_u64().unwrap_or_default(),
             escape(&d["plan"]["tree"]),
             timing(&r["timing"])
         );

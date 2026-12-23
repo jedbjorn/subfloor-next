@@ -54,7 +54,7 @@ def exercise(h, project, fresh):
     def preview(slot, remote=None, **extra):
         data = state(remote)
         prefs = data["delivery_defaults"]
-        return dict(project=pid, user=data["user"], grant=prefs["grant"], timeout_seconds=data["timeout_seconds"],
+        return dict(project=pid, user=data["user"], grant=prefs["grant"],
                     expected=prefs[slot] if slot else None, **extra)
 
     def revisions():
@@ -113,7 +113,7 @@ def exercise(h, project, fresh):
         return {**body, **extra}
 
     draft = build()
-    for change in (dict(user=h.USER), dict(project=fresh["id"]), dict(timeout_seconds=6),
+    for change in (dict(user=h.USER), dict(project=fresh["id"]),
                    dict(grant=other["grant"]), dict(expected=DIRECT)):
         api(runs, {**draft, "launch": {**draft["launch"], **change}}, status=409)
     api(runs, {**draft, "kind": "ask"}, status=409)
@@ -247,7 +247,7 @@ def exercise(h, project, fresh):
     custom = {**exception, **exception["expected"]}
     source = wait(api(runs, dict(kind="ask", role="PLN", selection=custom, prompt="Plan the feature.")), "complete")
     shortcut = dict(kind="sprint", role="DEV", request_id=key(), launch=preview("sprint"),
-                    sprint_go=dict(number=1, user=h.OWNER, timeout_seconds=state()["timeout_seconds"],
+                    sprint_go=dict(number=1, user=h.OWNER,
                                    from_run=source["id"]),
                     feature_id=feature, prompt="", selection=big, reviewer=big, planner=custom,
                     max_units=3, repairs=1, live_drive=True, **revisions())

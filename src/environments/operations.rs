@@ -46,8 +46,6 @@ pub(crate) struct Receipt {
 #[derive(Default)]
 pub(crate) struct Ledger {
     pub taken: bool,
-    /// When the whole request must end. Long host operations stop by then.
-    pub deadline: Option<tokio::time::Instant>,
     receipts: String,
     answer: String,
     blocked: bool,
@@ -115,7 +113,6 @@ struct Session<'a> {
     request: Option<Request>,
     stop: watch::Receiver<bool>,
     taken: bool,
-    deadline: Option<tokio::time::Instant>,
     /// The owner sent this request from the server itself.
     loopback: bool,
     /// Receipts from earlier steps of this request.
@@ -163,7 +160,6 @@ pub(crate) async fn step(
         request: None,
         stop: shutdown,
         taken: ledger.taken,
-        deadline: ledger.deadline,
         loopback,
         earlier: ledger.receipts.clone(),
         answer: String::new(),

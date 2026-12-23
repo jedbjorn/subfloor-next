@@ -118,7 +118,7 @@ def exercise(h, project, fresh):
     def command(number=1, **values):
         state = api("state?project=" + pid)
         current = next(p for p in state["projects"] if p["id"] == pid)
-        go = {"number": number, "user": state["user"], "timeout_seconds": state["timeout_seconds"]}
+        go = {"number": number, "user": state["user"]}
         default = {"workload": "big", "expected": {"provider": "codex", "model": None, "effort": None}}
         return dict({"request_id": key(), "role": "DEV", "kind": "sprint", "prompt": "",
                      "sprint_go": go, "feature_id": ids[number], "selection": default, "reviewer": default,
@@ -158,7 +158,7 @@ def exercise(h, project, fresh):
                    {"expected_plan_revision": None}, {"expected_environment_revision": None},
                    {"wake_on_jobs": True}, {"mixed_helpers": []}, {"stream_split": {"stream_id": key()}}):
         api(runs, {**ready, **change}, status=400)
-    for change in ({"user": h.USER}, {"timeout_seconds": 200}, {"number": 0}, {"number": 2}):
+    for change in ({"user": h.USER}, {"number": 0}, {"number": 2}):
         api(runs, {**ready, "sprint_go": {**go, **change}}, status=409)
     api(runs, {**ready, "feature_id": api("projects/" + fresh["id"] + "/plan")["features"][0]["id"]}, status=409)
     api(runs, ready, remote=h.USER, status=409)

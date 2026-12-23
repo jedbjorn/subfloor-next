@@ -5,7 +5,7 @@
 use super::{Interactive, process, rpc};
 use crate::{
     outputs,
-    runner::{Progress, drive, reading},
+    runner::{Progress, reading},
     vault::detect::Direction,
 };
 use anyhow::{Context, Result, ensure};
@@ -260,7 +260,7 @@ async fn proof_image(cwd: &Path, name: &str) -> Option<String> {
         .await
         .ok()?;
     let meta = file.metadata().await.ok()?;
-    let limit = drive::MAX_MEDIA as u64;
+    let limit = crate::scheduler::memory::room() as u64;
     if !meta.is_file() || meta.nlink() != 1 || meta.len() > limit {
         return None;
     }
@@ -368,7 +368,7 @@ mod tests {
         fs::write(proofs.join("clip.webm"), b"\x1a\x45\xdf\xa3").unwrap();
         fs::File::create(proofs.join("large.png"))
             .unwrap()
-            .set_len(drive::MAX_MEDIA as u64 + 1)
+            .set_len(4 << 30)
             .unwrap();
         for name in [
             "../outside.png",

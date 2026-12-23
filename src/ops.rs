@@ -20,7 +20,6 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::types::Json as DbJson;
-use std::time::Duration;
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -535,21 +534,12 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     app.private_changed(LOCAL);
     // DevOps carries the request to its end: after each operation the host
     // hands its receipt back for the next step, until the model answers, a
-    // step fails, the owner cancels or the step ceiling is reached.
-    // One step gets the usual time limit, the whole request four times that,
-    // as reviewed work does.
-    let limit = Duration::from_secs(app.cfg.timeout);
-    let deadline = tokio::time::Instant::now() + crate::runner::ceiling(limit);
+    // step fails, the owner cancels or the step ceiling is reached. No clock
+    // ends it.
     let mut ledger = operations::Ledger::from_saved(cut.as_ref().and_then(|c| c.receipt.clone()));
     let note = cut.map(|c| c.note()).unwrap_or_default();
-    ledger.deadline = Some(deadline);
     for step in 1..=MAX_STEPS {
         if step > 1 && !still_running(app, id).await? {
-            break;
-        }
-        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if step > 1 && left.is_zero() {
-            ledger.stop("Stopped at the time limit for one request. Ask DevOps to carry on.");
             break;
         }
         let context = match operations::snapshot(app, id, ledger.taken).await {
@@ -599,8 +589,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         });
         let opencode = if a.lead.provider == "opencode" {
             let model = a.lead.model.as_deref();
-            let total = crate::runner::ceiling(limit);
-            Some(opencode::Launch::new(app, LOCAL, None, model, total).await?)
+            Some(opencode::Launch::new(app, LOCAL, None, model, None).await?)
         } else {
             None
         };
@@ -614,7 +603,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             effort: a.lead.effort.clone(),
             codex: app.cfg.codex.clone(),
             claude: app.cfg.claude.clone(),
-            timeout: left.min(limit),
+            timeout: None,
             repo: Default::default(),
             worktree: Default::default(),
             session: None,

@@ -232,8 +232,7 @@ async fn launch(app: &App, a: &Assignment) -> Result<runner::opencode::Launch> {
         &a.owner_login,
         Some(a.project_id),
         a.model.as_deref(),
-        // A reviewed step may run up to the per-step ceiling.
-        runner::ceiling(Duration::from_secs(app.cfg.timeout)),
+        None,
     )
     .await
 }
@@ -1007,7 +1006,7 @@ async fn execute(
         browser: None,
         commands: Default::default(),
         scope: Vec::new(),
-        timeout: Duration::from_secs(app.cfg.timeout),
+        timeout: None,
     };
     // The one place a turn or a conducted step gets its command access.
     // YOLO work (the envelope's `yolo` flag; `id` is the envelope here) runs

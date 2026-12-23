@@ -44,7 +44,7 @@ type Project = {
 type Seat = { role:'PLN'|'DEV'|'REV', lane:number, state:'open'|'draining', busy:boolean }
 type Thread = { id:string, title:string, updated_at:string, role:Role, lane:number|null, status:Status, kind:Kind, preview:string, question?:string, live_question_id?:string }
 type State = {
-  server_ms:number, timeout_seconds:number, is_owner:boolean, user:string, model:string, effort:string,
+  server_ms:number, is_owner:boolean, user:string, model:string, effort:string,
   projects:Project[], project_id:string|null, invitations:object[], presets:object[], questions:number,
   conversations:Thread[], conversation_id:string|null, runs:Run[], linked_run:Run|null,
   sprints:Run[], mini_sprints:Run[], decisions:object[], team_work:TeamWork[], preferences:Preferences
@@ -128,10 +128,10 @@ type RunRequest = {
   request_id?:string, conversation_id?:string|null, prompt:string, kind:Kind, role?:Role,
   feature_id?:string, selection?:Selection, reviewer?:Selection, planner?:Selection,
   setup?:boolean, starter?:string, spec_review?:{ document_id:string, revision:number },
-  launch?:{project:string, user:string, grant:string, timeout_seconds:number,
+  launch?:{project:string, user:string, grant:string,
            expected:DeliveryPolicy|null, override?:boolean, from_run?:string} |
           {use_current:true, drive?:boolean},
-  sprint_go?:{number:number, user:string, timeout_seconds:number, from_run?:string} |
+  sprint_go?:{number:number, user:string, from_run?:string} |
              {number:number, use_current:true},
   mixed_helpers?:{workload:'quick'|'medium'|'big',expected:Lead,expected_fallback:Fallback|null}[],
   live_drive?:boolean, repairs?:0|1, max_units?:1..10, wake_on_jobs?:boolean, yolo?:boolean,
@@ -275,7 +275,7 @@ type Delivery = {
   yolo?:boolean, liberties?:{checked:boolean, skipped?:string, checker?:Lead,
     items:{what:string, where?:string, why?:string, by:string, note?:string,
            mark:'confirmed'|'not_found'|'undeclared'|'unchecked'|'host'}[]}|null,
-  repairs?:0|1|2, review_rounds?:number, continued_after?:number, escalations?:Escalation[], timeout_seconds?:number, legacy?:boolean, scope?:string, live_drive?:string|null,
+  repairs?:0|1|2, review_rounds?:number, continued_after?:number, escalations?:Escalation[], legacy?:boolean, scope?:string, live_drive?:string|null,
   max_units?:number, active_unit?:number|null, units?:WorkUnit[],
   parallel?:boolean, merged?:string, part?:{sprint:string, unit:number, of:number},
   reviewer:Lead, fallback:Fallback|null, repairer:Lead|null, repair_route_reason:string|null,

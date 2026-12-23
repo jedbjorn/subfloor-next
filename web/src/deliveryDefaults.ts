@@ -11,7 +11,7 @@ export type DeliveryDefaults = Record<Slot, Policy> & { grant: string; sprint: P
 /** DEV work units a planned sprint may offer. */
 export const unitChoices = [2, 3, 4, 5, 6, 7, 8, 9, 10] as const
 export type Launch = {
-  user: string; project: string; grant: string; timeout_seconds: number
+  user: string; project: string; grant: string
   expected: Policy | null; override?: boolean; from_run?: string
 }
 export const direct: Policy = { review: false, repairs: 0, live_drive: false, max_units: 1, helpers: [] }

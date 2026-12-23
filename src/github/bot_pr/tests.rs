@@ -331,7 +331,7 @@ fn job(root: &Path) -> Job {
         opencode: None,
         model: None,
         effort: None,
-        timeout: Duration::from_secs(10),
+        timeout: Some(Duration::from_secs(10)),
     }
 }
 

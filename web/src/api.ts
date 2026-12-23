@@ -239,7 +239,6 @@ export interface Job extends JobSummary, WorkRefs {
   conversation_id: string | null
   source_run: string | null
   tree: string
-  timeout_seconds: number
   created_at: string
   started_at: string | null
   finished_at: string | null
@@ -384,7 +383,6 @@ export interface Delivery {
   /** The unit of a sprint this run builds. */
   part?: { sprint: string; unit: number; of: number }
   active_unit?: number | null
-  timeout_seconds?: number
   live_drive?: string | null
   legacy?: boolean
   planner?: Lead | null

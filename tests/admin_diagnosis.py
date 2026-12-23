@@ -161,14 +161,25 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
     assert facts()["assigned"][0]["packs"]["linux"]["state"] == "failed"
     assert not facts()["assigned"][0]["setup_ready"]
 
-    # A short host deadline is sufficient to stop a long disposable script.
-    h.stop()
-    h.env["SF_TIMEOUT"] = "4"
-    h.launch()
-    failure("Try the long test", ["Verification blocked · setup timed out", "Clean checkout skipped",
-            "Live drive skipped"], verify="sleep 30")
+    # A long check has no deadline. Cancelling the turn stops it.
+    kept = assignment(local)["verify"]
+    turn = api(runs, submit(reply("Try the long test", {**setup, "verify": "sleep 60"})))
+    locked = f"SELECT 1 FROM machine_maintenance WHERE setup_project='{pid}'"
+    for _ in range(200):
+        if sql(locked):
+            break
+        time.sleep(.05)
+    assert sql(locked)
+    time.sleep(1)
+    api(f"runs/{turn['id']}/cancel", {})
+    h.wait_for(turn, "cancelled")
+    for _ in range(100):
+        if not sql(locked):
+            break
+        time.sleep(.1)
+    assert assignment(local)["verify"] == kept
     assert not sql(f"SELECT 1 FROM machine_maintenance WHERE setup_project='{pid}'")
-    print("✓ Paired Linux pack failure, safe skipped steps and bounded timeout left the target intact", flush=True)
+    print("✓ Paired Linux pack failure, safe skipped steps and a cancelled long check left the target intact", flush=True)
 
 
 def paired_faults(h, failure):

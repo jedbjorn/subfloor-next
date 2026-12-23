@@ -50,6 +50,13 @@ pub(crate) fn available_mb() -> Option<u64> {
     meminfo("MemAvailable").map(|kb| kb / 1024)
 }
 
+/// How many bytes one value that has to be whole in memory may take now: an
+/// eighth of what is free. PostgreSQL ends a field at 1 GiB.
+pub(crate) fn room() -> usize {
+    let free = available_mb().unwrap_or(512) / 8;
+    usize::try_from(free.clamp(16, 512)).unwrap_or(16) << 20
+}
+
 /// Memory pressure: the share of the last ten seconds some task stalled
 /// on memory. None when the kernel has no PSI or a test sets memory.
 pub(crate) fn pressure() -> Option<f64> {

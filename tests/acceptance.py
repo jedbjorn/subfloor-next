@@ -236,34 +236,23 @@ def check_queue(h, project, run):
     assert h.wait_for(build, "running")["timing"]["ahead"] is None
     ask(f"runs/{build['id']}/cancel", {})
     h.wait_for(build, "cancelled")
-    # A check the server went down with runs again by itself.
-    h.stop()
-    h.env["SF_TIMEOUT"] = "2"
-    h.launch()
-    assert "timed out" in wait(h, run, "blocked")["detail"]
-    h.stop()
-    h.env["SF_TIMEOUT"] = "40"
-    h.launch()
-    hold()
-    h.daemon.kill()
-    h.daemon.wait(timeout=10)
-    h.env["SF_TIMEOUT"] = "2"
-    h.launch()
-    assert "timed out" in wait(h, run, "blocked")["detail"]
-    start(h, run)
-    assert "timed out" in wait(h, run, "blocked")["detail"]
-    # Individually inside the two-second budget, collectively outside it.
-    settings(h, project, "sleep 1.2", named=[{"label": "Lint", "script": "sleep 1.2"}])
-    start(h, run)
-    timed_out = wait(h, run, "blocked")
-    assert "timed out" in timed_out["detail"] and not timed_out["current"]
-    assert timed_out["passed"] is None and not timed_out["checks"]
+    # A check the server went down with runs again by itself, however it ended.
+    # No clock ends it: a person does.
+    for down in (h.stop, lambda: (h.daemon.kill(), h.daemon.wait(timeout=10))):
+        down()
+        h.launch()
+        check = command(h, run)
+        time.sleep(2)
+        assert ask(endpoint(run))["checks"][0]["status"] == "running"
+        ask(url + "/cancel", {"id": ask(url)["checks"][0]["id"]})
+        wait(h, run, "cancelled")
+        hold()
+    ask(url + "/cancel", {"id": ask(url)["checks"][0]["id"]})
+    wait(h, run, "cancelled")
+    until(h, "status", lambda v: v["running"] == 0)
     assert not list((h.state / "runner-scratch").iterdir())
-    h.stop()
-    h.env["SF_TIMEOUT"] = "40"
-    h.launch()
     settings(h, project, named=[])
-    print("✓ Replay, machine use, pauses, drift, cancellation, graceful shutdown, crash cleanup and timeout", flush=True)
+    print("✓ Replay, machine use, pauses, drift, cancellation, graceful shutdown and crash cleanup", flush=True)
 
 
 DRIVE = """python3 -B -c 'from calculator import add; print(add(2, 3))'

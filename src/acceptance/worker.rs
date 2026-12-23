@@ -106,13 +106,12 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx
             let _ = shutdown.changed().await;
         }
     };
-    let budget = Duration::from_secs(app.cfg.timeout);
     let result = tokio::select! {
         biased;
         // The row stays as it is: `recover` queues it again.
         _=interrupted=>return Ok(true),
         result=watch_check(&app.db,&check)=>result,
-        result=tokio::time::timeout(budget,check.perform(app))=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("The dev check timed out. Check the target and try again."))),
+        result=check.perform(app)=>result,
     };
     if let Err(e) = result {
         // Only our own operator-facing messages cross this boundary.

@@ -4,7 +4,7 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import { active, type Delivery, type DeliveryRound, type Run } from './api'
   import { describeLead } from './models.svelte'
-  import { plannerOf, canSteer, changedDev, checkLabel, concluded, liveRound, outcome, prerequisites, repairText, roundName, stepLimit, turnText, unitLabel, unitState } from './delivery'
+  import { plannerOf, canSteer, changedDev, checkLabel, concluded, liveRound, outcome, prerequisites, repairText, roundName, turnText, unitLabel, unitState } from './delivery'
   import { reference, specLabel } from './references'
   import { workspace as ws } from './workspace.svelte'
   import { openDoc } from './planView'
@@ -213,8 +213,7 @@
     {#if run.lead_policy?.fallback}<p>DEV fallback · {describeLead(run.lead_policy.fallback)}</p>{/if}
     <p>REV · {describeLead(delivery.reviewer)}</p>
     {#if delivery.fallback}<p>REV fallback · {describeLead(delivery.fallback)}</p>{/if}
-    <p>{repairText(delivery.repairs ?? 1, delivery.review_rounds)} · {turnText(delivery.repairs ?? 1, plannerOf(delivery), delivery.max_units)}
-      {delivery.timeout_seconds ? ' · ' + stepLimit(delivery.timeout_seconds) : ''}</p>
+    <p>{repairText(delivery.repairs ?? 1, delivery.review_rounds)} · {turnText(delivery.repairs ?? 1, plannerOf(delivery), delivery.max_units)}</p>
   </details>
 </Card>
 

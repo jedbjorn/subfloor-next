@@ -561,8 +561,21 @@ impl Interactive {
             .await?;
         Ok(())
     }
+    /// The next event. No clock: a long command shows nothing for hours.
+    /// What ends the wait is the end of the process, even when something it
+    /// started still holds its output open.
     pub async fn recv(&mut self) -> Result<serde_json::Value> {
-        if let Some(frame) = self.frames.recv().await {
+        let frame = tokio::select! {
+            biased;
+            frame = self.frames.recv() => frame,
+            // What it wrote last may still be on its way.
+            _ = self.child.wait() => {
+                tokio::time::timeout(Duration::from_secs(5), self.frames.recv())
+                    .await
+                    .unwrap_or(None)
+            }
+        };
+        if let Some(frame) = frame {
             return frame;
         }
         // Its output is closed. The exit says why, for the server's log.

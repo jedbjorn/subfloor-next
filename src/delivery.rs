@@ -95,8 +95,6 @@ pub(crate) struct Plan {
     /// A step's usage readings could not be saved: no automatic routing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     readings_lost: bool,
-    #[serde(default)]
-    timeout_seconds: u64,
     #[serde(default = "legacy")]
     legacy: bool,
     live_drive: Option<String>,
@@ -296,7 +294,6 @@ pub(crate) async fn plan(
         plan: None,
         conclusion: None,
         live_drive,
-        timeout_seconds: app.cfg.timeout,
         legacy: !quick && planner.is_none() && !drive && repairs.is_none(),
         repairs: limit,
         review_rounds: rounds,
@@ -812,17 +809,10 @@ impl Sprint<'_> {
                 }
             }
         };
-        // The runner stops the scenario at the step limit. This guard also
-        // covers a target that never answers.
-        let limit = job.timeout + std::time::Duration::from_secs(120);
         let receipt = tokio::select! {
             biased;
             error = revoked => return Err(error),
             result = runner::drive::run(self.app, self.id, job, candidate, script, attempt + 1) => result?,
-            _ = tokio::time::sleep(limit) => anyhow::bail!(
-                "Live drive stalled: no result after {}. It was stopped. Earlier results are kept.",
-                runner::span(job.timeout)
-            ),
         };
         current(self.app, self.id).await?;
         self.plan.rounds[attempt].drive = Some(receipt);
@@ -1066,7 +1056,7 @@ async fn select(sprint: &Sprint<'_>, job: &mut Job, kind: &str, lead: Lead) -> R
                     login,
                     Some(project),
                     lead.model.as_deref(),
-                    crate::runner::ceiling(job.timeout),
+                    job.timeout,
                 )
                 .await?,
             );

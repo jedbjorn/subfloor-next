@@ -289,9 +289,7 @@ impl Launch {
         let egress = (job.investigates() || shell == Some(crate::commands::Mode::Full))
             .then(|| {
                 let socket = crate::research::egress::socket()?;
-                let lease = crate::research::egress::lease(
-                    job.timeout + std::time::Duration::from_secs(300),
-                )?;
+                let lease = crate::research::egress::lease(crate::runner::lease_time(job.timeout))?;
                 Some((socket, lease))
             })
             .flatten();

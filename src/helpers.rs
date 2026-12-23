@@ -466,7 +466,7 @@ impl Grant {
             browser: None,
             commands: Default::default(),
             scope: Vec::new(),
-            timeout: Duration::from_secs(45),
+            timeout: Some(Duration::from_secs(45)),
         };
         let (progress, _) = mpsc::channel(1);
         let (_cancel, stop) = watch::channel(false);

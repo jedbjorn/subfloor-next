@@ -183,7 +183,7 @@ async fn runs_without_tools_keep_their_config_byte_for_byte() {
         }
         // No lease, no token, nothing to wait for.
         let mut none = none;
-        none.open("local", Duration::from_secs(1)).unwrap();
+        none.open("local", Some(Duration::from_secs(1))).unwrap();
         assert!(none.token().is_none() && none.lease.is_none());
         none.ready().await.unwrap();
     }

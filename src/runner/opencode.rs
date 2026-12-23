@@ -118,7 +118,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     };
     // The lead tools for this run only; the lease dies with `daemon`.
     let mut daemon = lead::Daemon::new(job);
-    daemon.open(&launch.login, super::ceiling(job.timeout))?;
+    daemon.open(&launch.login, job.timeout)?;
     // `_egress` (Full access only) keeps the run's web lease until it ends.
     let (mut command, _egress) =
         launch.command(cwd, scratch.path(), &data, job, &account, &daemon)?;

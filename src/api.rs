@@ -311,7 +311,7 @@ pub async fn state(
     .await?;
     let opencode = crate::connections::opencode(&app, &login).await;
     Ok(Json(
-        json!({"timeout_seconds":app.cfg.timeout,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,
+        json!({"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,
         "decisions":decisions,"team_work":team_work,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
         "commands_default":crate::commands::server_default(db).await?,

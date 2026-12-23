@@ -492,7 +492,11 @@ pub(super) async fn invoke(
         None
     } else {
         Some(
-            proxy::research_lease(&launch.login, Arc::downgrade(child), job.timeout)
+            proxy::research_lease(
+                &launch.login,
+                Arc::downgrade(child),
+                crate::runner::lease_time(job.timeout),
+            )
                 .ok_or(Posture)?,
         )
     };

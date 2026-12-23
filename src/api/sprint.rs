@@ -11,7 +11,6 @@ pub(super) enum Command {
     Preview {
         number: i32,
         user: String,
-        timeout_seconds: u64,
         from_run: Option<Uuid>,
     },
     // The local CLI requests the current saved settings atomically. There
@@ -49,7 +48,6 @@ impl Command {
             Self::Preview {
                 number,
                 user,
-                timeout_seconds,
                 from_run,
             } => {
                 let personalized = matches!(turn.launch, Some(Launch::Preview(_)));
@@ -70,9 +68,9 @@ impl Command {
                 } else {
                     login.into()
                 };
-                if user != actor || timeout_seconds != app.cfg.timeout {
+                if user != actor {
                     return Err(conflict(
-                        "Your account or step limit changed. Review the current settings.",
+                        "Your account changed. Review the current settings.",
                     ));
                 }
                 if let Some(run) = from_run {
