@@ -239,6 +239,7 @@ pub(crate) async fn reopen(app: &App, id: Uuid) -> Result<()> {
     .bind(Json(&plan))
     .execute(&mut *tx)
     .await?;
+    card::take_back(&mut tx, id, &plan).await?;
     tx.commit().await?;
     app.changed();
     app.private_changed(&owner);

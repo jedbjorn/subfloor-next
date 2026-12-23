@@ -116,7 +116,7 @@ export type CheckItem = CheckTurn & (
 export type CheckGroup = 'questions' | 'active' | 'recent'
 export type CheckIn = Record<CheckGroup, CheckItem[]> & {
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
-  exposures?: Exposure[]; refusals?: Refusal[]; decisions?: WaitingDecision[]
+  exposures?: Exposure[]; refusals?: Refusal[]; decisions?: WaitingDecision[]; cards?: WaitingCard[]
 }
 /** How a secret reached the agent's context. */
 export type ExposureDirection = 'file' | 'command' | 'person' | 'model' | 'host'
@@ -437,6 +437,7 @@ export interface Run extends WorkRefs {
   mixed_helpers?: HelperReceipt | null
   research?: ResearchReceipt[]
   records?: RecordWrite[]
+  card?: DeliveryCard
   role_messages?: RoleMessage[]
   /** What the role proposed to start in this turn: the launch form opens with it. */
   launch?: LaunchProposal
@@ -529,6 +530,26 @@ export interface Decision extends ItemRef, DecisionFiling {
   stream_id?: string | null
   /** Set when a shell submitted it. */
   submission?: DecisionSubmission
+}
+
+/** What approved work meant for its Roadmap card. */
+export interface DeliveryCard {
+  state: 'shipped' | 'asked' | 'kept' | 'left'
+  feature: ItemRef
+  /** What the card still lacks, in PLN's words. */
+  left?: string
+  /** Its pull request, while that is open. */
+  pull_request?: { number: number; url: string }
+}
+
+/** Approved work in Check in: ship its card, or keep it open. */
+export interface WaitingCard {
+  run_id: string
+  project_id: string
+  project_name: string
+  conversation_id: string
+  created_at: string
+  card: DeliveryCard
 }
 
 /** A decision in Check in that waits for a tap. */

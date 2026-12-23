@@ -524,6 +524,21 @@ fn document(label: &str, title: &Value, body: &Value) -> String {
     format!("<h3>{label}</h3><p>{body}</p>")
 }
 
+/// What the delivery meant for its Roadmap card when it ended. The report does
+/// not change with the card; the chat and Review show how it stands now.
+fn card(html: &mut String, card: &Value) {
+    let line = if card["shipped"] == true {
+        "Card shipped".to_owned()
+    } else if card["left"].is_string() {
+        format!("Card left open · Left: {}", escape(&card["left"]))
+    } else if card.is_object() {
+        "Card left open · No Live drive".to_owned()
+    } else {
+        return;
+    };
+    *html += &format!("<p class='byline'>{line}</p>");
+}
+
 struct Report<'a> {
     id: Uuid,
     run: &'a Value,
@@ -585,6 +600,7 @@ impl Report<'_> {
                 "each unit in its own pull request".to_owned()
             }
         );
+        card(&mut html, &r["card"]);
         if r["outdated"] == true {
             html += "<p class='notice'>The dev target has changed. Results apply only to the recorded environment.</p>";
         }

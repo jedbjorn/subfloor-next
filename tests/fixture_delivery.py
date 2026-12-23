@@ -98,7 +98,11 @@ def planner(prompt, tree, scope):
         time.sleep(120)
     if "PLN_BAD_DOCS" in request:
         return json.dumps({"tree":tree,"docs":"","summary":"Partial"})
-    return json.dumps({"tree":tree,"summary":"The calculator now adds both inputs. REV checked the result against the saved arithmetic test. No release was performed.","docs":DOCS})
+    # PLN is asked about the card only where there is one (delivery_card.py).
+    has_card = '"left":""' in prompt.splitlines()[-1]
+    assert has_card == (scope["linked_scope"] is not None and "Feature #" in scope["linked_scope"]), prompt.splitlines()[-1]
+    card = {"left": "Subtraction, and a\nguide for both." if "PLN_LEFT" in request else ""} if has_card else {}
+    return json.dumps({**card,"tree":tree,"summary":"The calculator now adds both inputs. REV checked the result against the saved arithmetic test. No release was performed.","docs":DOCS})
 
 
 def bot_pr(prompt, tree):

@@ -2010,6 +2010,10 @@ def exercise(root):
         import delivery
         delivery.exercise(sys.modules[__name__],project)
         return
+    if '--delivery-card' in sys.argv:
+        import delivery_card
+        delivery_card.exercise(sys.modules[__name__],project)
+        return
     if '--yolo' in sys.argv:
         import yolo
         yolo.exercise(sys.modules[__name__],project)

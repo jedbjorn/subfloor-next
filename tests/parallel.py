@@ -227,6 +227,12 @@ def exercise(h, project, fresh):
 
     # ---- Merges allowed at launch: by itself. A red unit holds up no other
     green = {"rounds": {str(n): [job("Tests")] for n in range(20)}}
+    # Every unit's Live drive passes, so the sprint ships its card. No unit does.
+    target = next(e for e in request(path + "/environments")["environments"] if e["id"] == project["machine_id"])
+    request(path + "/environments", {"action": "configure", "id": target["id"], "revision": target["settings_revision"],
+                                     "activate": True, "packs": [], "verify": target["verify"], "live_drive": "echo The result shows"})
+    feature = request(path + "/features", {"title": "Notes", "status": "in_progress"})["id"]
+    card = lambda: next(f for f in request(path + "/plan")["features"] if f["id"] == feature)["status"]
     # Unit 1 is red; its repair stays in CI until the test says so.
     write_ci({**green, "files": [["ci_ok.txt", "-", [job("Tests", None)]], ["red.txt", "-", [job("Tests", "failure")]]]})
     run = sprint(
@@ -234,7 +240,7 @@ def exercise(h, project, fresh):
         unit("Green note", "HOLD:b2", write={"green.txt": "g\n"}),
         unit("After red", requires=[1], needs=["red.txt", "ci_ok.txt"], write={"after-red.txt": "x\n"}),
         unit("After green", requires=[2], needs=["green.txt"], write={"after-green.txt": "x\n"}),
-        merge_approved=True)
+        merge_approved=True, feature_id=feature, live_drive=True)
     red = unit_run(run, 1)
     until(lambda: len(current(red)["delivery"]["rounds"]) == 2, what="the red unit's repair")
     let("b2")
@@ -242,8 +248,11 @@ def exercise(h, project, fresh):
     until(lambda: units(run)[4]["state"] == "done", timeout=60, what="the other branch of the plan done")
     assert units(run)[1]["state"] == "active" and units(run)[3]["state"] == "pending", units(run)
     assert units(run)[3]["waits"] == "Starts after unit 1"
+    assert card() == "in_progress"
     write_ci(green)
     done = finished(run, 60)
+    assert card() == "shipped" and done["card"]["state"] == "shipped"
+    assert sql("SELECT run_id FROM delivery_cards") == run["id"]
     assert "Repaired the check." in current(red)["answer"] and len(own_rounds(red)) == 2
     assert {"after-red.txt", "after-green.txt", "ci_ok.txt"} <= set(notes()) and len(merged()) == 7
     print("✓ With merges allowed at launch each unit merges when approved and green. A red unit is repaired"

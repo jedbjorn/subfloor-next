@@ -22,6 +22,8 @@ export interface Feature extends Entry {
   status: FeatureStatus
   stream_id: string | null
   changed_at: string | null
+  /** Delivered and still open: not verified yet, or `left` says what is missing. */
+  delivered?: { left?: string } | null
   blockers: string[]
   decisions: string[]
   decision_refs: (ItemRef & { later?: true })[]

@@ -16,6 +16,7 @@
   import { featureLabel, reference } from './references'
   import DecisionActions from './DecisionActions.svelte'
   import DecisionText from './DecisionText.svelte'
+  import CardOutcome from './CardOutcome.svelte'
   import Telescope from '@lucide/svelte/icons/telescope'
   import { counts, researchTitle, researchLabel, type ResearchRun } from './research'
   import ExposureCard from './ExposureCard.svelte'
@@ -145,7 +146,7 @@
     <section aria-label={group.title}>
       <h3 class="row">
         {#if group.key === 'questions'}<Status state="you" size="heading" decorative written label=""/>{/if}
-        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) + (items.decisions?.length ?? 0) : 0)}</span>
+        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) + (items.decisions?.length ?? 0) + (items.cards?.length ?? 0) : 0)}</span>
         {#if group.key === 'recent'}<small class="dim">Last 24 hours</small>{/if}
       </h3>
       {#if rows.length < total}
@@ -180,6 +181,22 @@
             <RefusalDetail {refusal} aside/>
             <div class="row actions">
               <button class="link" onclick={() => ws.openThread(refusal.conversation_id, refusal.run_id, refusal.project_id)}>Review <ArrowRight size={14}/></button>
+            </div>
+          </Card>
+        {/each}
+      {/if}
+      {#if group.key === 'questions'}
+        {#each items.cards ?? [] as wait (wait.run_id)}
+          <Card as="article" class="item question decision">
+            <div class="row wrap meta small dim">
+              <span class="row source"><FolderGit2 size={14}/><strong>{wait.project_name}</strong></span>
+              <span class="row"><span>Roadmap</span>
+                <time datetime={wait.created_at} title={timestamp(wait.created_at, true)}>{timestamp(wait.created_at)}</time></span>
+            </div>
+            <h4 class="row"><Status state="you" label="Your call" size="dense" decorative/> {featureLabel(wait.card.feature)}</h4>
+            <CardOutcome run={wait.run_id} card={wait.card} named={false}/>
+            <div class="row actions">
+              <button class="link" onclick={() => ws.openThread(wait.conversation_id, wait.run_id, wait.project_id)}>Review <ArrowRight size={14}/></button>
             </div>
           </Card>
         {/each}
@@ -281,7 +298,7 @@
           </div>
         </Card>
       {:else}
-        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length || items.decisions?.length)}<p class="dim small">{group.empty}</p>{/if}
+        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length || items.decisions?.length || items.cards?.length)}<p class="dim small">{group.empty}</p>{/if}
       {/each}
     </section>
   {/each}

@@ -21,7 +21,7 @@ async fn scope(tx: &mut Tx<'_>, run: Uuid, role: &str) -> Result<(Uuid, Option<U
     Ok((project, feature))
 }
 
-async fn changed(tx: &mut Tx<'_>, project: Uuid) -> Result<()> {
+pub(crate) async fn changed(tx: &mut Tx<'_>, project: Uuid) -> Result<()> {
     sqlx::query("UPDATE projects SET plan_revision=plan_revision+1 WHERE id=$1")
         .bind(project)
         .execute(&mut **tx)
@@ -85,6 +85,33 @@ pub(crate) async fn flags(
         changed(tx, project).await?;
     }
     Ok(ids)
+}
+
+/// Move the delivery's card, credited and receipted like a move an agent
+/// makes with its records tool. Returns where the card stood.
+pub(crate) async fn move_card(
+    tx: &mut Tx<'_>,
+    run: Uuid,
+    role: &str,
+    feature: Uuid,
+    to: &str,
+) -> Result<Option<String>> {
+    let (project, _) = scope(tx, run, role).await?;
+    let from = crate::planning::move_feature(tx, project, feature, to).await?;
+    if let Some(from) = &from {
+        sqlx::query(
+            "INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,number,title,detail)
+             SELECT $1,f.project_id,$3,'feature',f.id,'moved',n.number,f.title,$4
+             FROM features f LEFT JOIN feature_numbers n ON n.feature_id=f.id WHERE f.id=$2",
+        )
+        .bind(run)
+        .bind(feature)
+        .bind(role)
+        .bind(format!("from {from} to {to}"))
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(from)
 }
 
 fn title<'a>(body: &'a str, fallback: &'a str) -> &'a str {

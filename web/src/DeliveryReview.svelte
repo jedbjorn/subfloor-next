@@ -17,6 +17,7 @@
   import { botLabel } from './github'
   import GitHubResults from './GitHubResults.svelte'
   import Liberties from './Liberties.svelte'
+  import CardOutcome from './CardOutcome.svelte'
   import UnitRuns from './UnitRuns.svelte'
 
   let { run, delivery, inspect }: { run: Run; delivery: Delivery; inspect: (id: number) => void } = $props()
@@ -108,6 +109,7 @@
       <p class="small dim">No automatic retry. Check the evidence before continuing.</p>
     {/if}
   {/if}
+  {#if run.card}<CardOutcome run={run.id} card={run.card}/>{/if}
   {#if delivery.liberties}<Liberties report={delivery.liberties}/>{/if}
   {#if flags.size}
     <div class="row wrap">

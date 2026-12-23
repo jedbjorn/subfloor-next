@@ -74,6 +74,17 @@
     } catch (e) { error = message(e) }
     finally { busy = false }
   }
+  // Verified by the person: an ordinary move of the card.
+  async function ship() {
+    if (!feature || busy) return
+    busy = true
+    error = ''
+    try {
+      const { id, revision, title, summary, criteria, blockers, decisions, stream_id } = feature
+      await ws.savePlan('features', { id, revision, title, summary, criteria, blockers, decisions, stream_id, status: 'shipped' })
+    } catch (e) { error = message(e) }
+    finally { busy = false }
+  }
   async function attach() {
     if (!linked || !feature || busy) return
     busy = true
@@ -158,6 +169,16 @@
           <h2>{featureLabel(feature)}</h2>
           {#if feature.changed_by && feature.changed_at}
             <p class="small dim">Changed by {feature.changed_by} · {timestamp(feature.changed_at)}</p>
+          {/if}
+          {#if feature.delivered}
+            <div class="row wrap delivered">
+              {#if feature.delivered.left}
+                <p>Delivered in part. Left: {feature.delivered.left}</p>
+              {:else}
+                <Status state="waiting" label="Awaiting verification" size="dense" written/>
+                <Button size="sm" disabled={busy || ws.stale} onclick={ship}>Ship it</Button>
+              {/if}
+            </div>
           {/if}
           {#if feature.summary}<Markdown text={feature.summary}/>{/if}
         </div>
@@ -261,6 +282,7 @@
   .attach, .history { margin-top: 12px }
   .fields-row { align-items: flex-start }
   .accent { flex: none }
+  .delivered { gap: 10px; margin: 8px 0; font-size: 13px }
   @media (max-width: 550px) {
     .fields-row, .attach { flex-direction: column; align-items: stretch }
   }

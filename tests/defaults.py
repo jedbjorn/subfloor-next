@@ -233,6 +233,14 @@ def exercise(h, project, fresh):
     api(path, {**project, "mode": "small"})
     configure(drive="echo Verified behavior")
     feature = api(path + "/features", dict(title="UNITS_CHAIN", criteria="Verify the total.", status="next"))["id"]
+
+    def reopen():
+        # Its Live drive shipped the card. More work on it needs it open again.
+        item = next(f for f in api(path + "/plan")["features"] if f["id"] == feature)
+        assert item["status"] == "shipped"
+        api(path + "/features", {k: item[k] for k in ("id", "revision", "title", "summary", "criteria", "stream_id",
+                                                     "blockers", "decisions")} | {"status": "next"})
+
     big = route("big")
     pln = model("PLN", route("big", "planner"))
     exception = route("big", "alternate-planner", "claude")
@@ -255,11 +263,13 @@ def exercise(h, project, fresh):
     assert delivery["rounds"][0]["drive"]["passed"] and steps(sprint) == "plan,unit2,unit3,unit1,review,conclusion"
     assert sprint["conversation_id"] != source["conversation_id"]
     assert len(api("state?conversation=" + source["conversation_id"])["runs"]) == 1
+    reopen()
     args = ["sprint", pid, "1", "--request-id", key()]
     launch = cli(*args)
     automatic = wait(launch, "verified")["delivery"]
     assert automatic["planner"] == pln["expected"] and automatic["rounds"][0]["drive"]["passed"]
     assert automatic["max_units"] == 3 and automatic["repairs"] == 1 and automatic["stage"] == "concluded"
+    reopen()
     opt_out = wait(cli("sprint", pid, "1", "--no-live-drive"), "verified")["delivery"]
     assert opt_out["max_units"] == 3 and not opt_out["live_drive"]
     assert preferences()["sprint"] == SPRINT
@@ -269,6 +279,7 @@ def exercise(h, project, fresh):
     assert preferences()["sprint"]["repairs"] == 0
     reject_cli("sprint", pid, "/sprint #1 without live drive", "--live-drive")
     api(save, edit(preferences(), sprint=None))
+    reopen()
     api(runs, {**shortcut, **revisions(), "request_id": key()}, status=409)
     assert cli(*args) == launch
     assert api(runs, shortcut)["id"] == sprint["id"]

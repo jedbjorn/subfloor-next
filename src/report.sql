@@ -3,7 +3,8 @@
 SELECT jsonb_build_object(
     'project',p.name,'pid',p.id,'title',spec.title,'spec',spec.body,'spec_revision',spec.revision,
     'work_number',w.number,'feature_id',r.feature_id,'feature_label',r.delivery->>'feature_label',
-    'spec_id',spec.id,'spec_number',sn.number,
+    'card',(SELECT jsonb_build_object('shipped',k.moved_from IS NOT NULL,'left',k.remaining)
+        FROM delivery_cards k WHERE k.run_id=r.id),'spec_id',spec.id,'spec_number',sn.number,
     'doc_id',guide.id,'doc_number',gn.number,'doc_title',gn.original_title,
     'guide',CASE WHEN guide.revision=1 THEN guide.body END,
     'closed',to_char(r.finished_at AT TIME ZONE 'UTC','DD Mon YYYY · HH24:MI "UTC"'),

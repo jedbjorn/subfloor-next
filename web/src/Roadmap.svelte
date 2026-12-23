@@ -112,6 +112,8 @@
                   ondragend={clear} onclick={() => openFeature(feature.id)} aria-label={featureLabel(feature)} aria-describedby={label}>
                   <strong>{reference(feature)}</strong>
                   {#if feature.summary}<p>{feature.summary}</p>{/if}
+                  {#if feature.delivered?.left}<p class="left">Left: {feature.delivered.left}</p>
+                  {:else if feature.delivered}<p class="left"><Status state="waiting" label="Awaiting verification" size="dense" live={false} embedded written/></p>{/if}
                   {#each working as work, i (i)}
                     {const at = $derived(teamStages[work.stage])}
                     <span class="row team" title={work.by + ' · ' + at.label}>
@@ -177,6 +179,7 @@
   .card.dragging { opacity: .5 }
   .card strong { font-weight: 550; font-size: 13.5px }
   .card p { color: var(--dim); font-size: 12px; display: -webkit-box; line-clamp: 3; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+  .card .left { color: var(--soft) }
   .card small { gap: 14px; color: var(--dim); border-top: 1px solid var(--line); padding-top: 9px; font-size: 11.5px }
   .card small span { gap: 4px }
   .team { min-width: 0; gap: 6px; color: var(--dim); font-size: 12px }

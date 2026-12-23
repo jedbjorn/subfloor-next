@@ -63,7 +63,8 @@ def exercise(h, project):
     shared = plan()
     assert len(shared["docs"]) == 3 and not shared["runs"]
     assert all("body" not in d and d["frozen"] == (d["id"] == spec_id) for d in shared["docs"])
-    assert shared["features"][0]["status"] == "next"
+    # Approved without a Live drive: the card waits for the person.
+    assert shared["features"][0]["status"] == "next" and shared["features"][0]["delivered"] == {}
     resolved, = shared["flags"]
     assert resolved["id"] == flag["id"] and resolved["resolved"] and resolved["title"] == "Human resolution"
     assert flag["number"] == resolved["number"] == 1
@@ -79,8 +80,9 @@ def exercise(h, project):
     for private in (turn["id"], turn["conversation_id"], launch["prompt"], "Private steering", h.USER, h.OWNER,
                     delivery["conclusion"]["summary"], done["worktree"], done["verification"]):
         assert private and json.dumps(private)[1:-1] not in public
-    assert revision() == edited + 1
-    assert request(runs, launch) == turn and revision() == edited + 1 and plan() == shared
+    # The documents and the card.
+    assert revision() == edited + 2
+    assert request(runs, launch) == turn and revision() == edited + 2 and plan() == shared
     print("✓ Concurrent draft and flag edits survive re-review, one private receipt and one public pair", flush=True)
 
     for change in ({"body":"replace"}, {"title":"rename"}, {"kind":"doc"}, {"feature_id":None},
@@ -90,7 +92,7 @@ def exercise(h, project):
     request(f"projects/{other}/docs/{spec_id}", status=404)
     request(f"projects/{other}/docs/{spec_id}", remote=h.USER, status=404)
     request("state?review=" + turn["id"], remote=h.USER, status=404)
-    assert document(spec_id) == spec and revision() == edited + 1
+    assert document(spec_id) == spec and revision() == edited + 2
 
     # Fill all eight active slots and all 32 KiB. Historical specs must never
     # consume either limit, or appear among the linked inputs on future runs.

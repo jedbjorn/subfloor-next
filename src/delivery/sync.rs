@@ -306,6 +306,7 @@ pub(crate) async fn follow(
     .bind(Json(&plan))
     .execute(&mut *tx)
     .await?;
+    card::take_back(&mut tx, id, &plan).await?;
     tx.commit().await?;
     app.changed();
     app.private_changed(&owner);

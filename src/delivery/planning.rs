@@ -43,6 +43,9 @@ pub(super) struct Conclusion {
     planner: Lead,
     route_reason: Option<String>,
     summary: String,
+    /// What of the Roadmap card this did not deliver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) left: Option<String>,
     spec_id: Uuid,
     doc_id: Uuid,
 }
@@ -53,6 +56,8 @@ struct Narrative {
     tree: String,
     summary: String,
     docs: String,
+    #[serde(default)]
+    left: Option<String>,
 }
 pub(super) struct Publication {
     planner: Lead,
@@ -78,6 +83,7 @@ impl Publication {
             planner: self.planner,
             route_reason: self.route_reason,
             summary: self.narrative.summary,
+            left: self.narrative.left.as_deref().and_then(card::left),
             spec_id: serde_json::from_value(ids["spec_id"].clone())?,
             doc_id: serde_json::from_value(ids["doc_id"].clone())?,
         })
@@ -302,6 +308,14 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         unit_guidance: &str,
         evidence: &str,
     ) -> Result<String> {
+        let (card, left) = if self.plan.feature_label.is_some() {
+            (
+                "If this leaves part of the Roadmap card undelivered, say what in left, one line for the shared card; otherwise leave it empty.\n",
+                r#","left":"""#,
+            )
+        } else {
+            ("", "")
+        };
         Ok(format!(
             r#"Subfloor. Role PLN. Conclusion.
 {guidance}
@@ -311,8 +325,8 @@ While automatic repair is on, each REV request for changes repeats the round. Th
 Write the operator narrative as plain text in summary, and the standalone Markdown guide in docs, beginning with a concise descriptive heading and covering behavior changed by accepted steering. The host freezes the governing spec alongside it.
 {unit_guidance}Agreed requirements: {scope}
 {evidence}
-Return one JSON object within 32 KiB for the exact tree.
-{{"tree":"{tree}","summary":"…","docs":"…"}}"#,
+{card}Return one JSON object within 32 KiB for the exact tree.
+{{"tree":"{tree}","summary":"…","docs":"…"{left}}}"#,
             guidance = include_str!("conclusion.md"),
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(&job.provider),

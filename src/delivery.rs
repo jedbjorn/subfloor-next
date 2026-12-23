@@ -3,6 +3,7 @@
 //! (`steps`, driven by `crate::conductor`): a step cut off by a restart runs
 //! again from the worktree, and a step whose results are recorded never does.
 mod bot_pr;
+pub(crate) mod card;
 pub(crate) mod ci;
 pub(crate) mod escalation;
 pub(crate) mod limits;
@@ -556,6 +557,7 @@ impl Sprint<'_> {
                 self.plan.planner.is_none() || self.plan.conclusion.is_some(),
                 "The planner conclusion is missing."
             );
+            card::settle(&mut tx, self.id, &self.plan).await?;
         }
         // Preserve the DEV session only when it represents the complete
         // approved conversation. A fresh repair sees a bounded assignment, so

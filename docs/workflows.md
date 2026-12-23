@@ -367,7 +367,7 @@ Checks W19 W20
 
 ## Read the sprint report
 
-1. **Check passed** means the saved command succeeded. **Review approved** adds REV’s judgment. **Sprint concluded** requires approval and successful PLN closeout. Only a concluded full sprint has the private report.
+1. **Check passed** means the saved command succeeded. **Review approved** adds REV’s judgment. **Sprint concluded** requires approval and successful PLN closeout. Only a concluded full sprint has the private report. With a Roadmap card, a passed Live drive ships it; otherwise choose **Ship it** or **Keep open** in the chat or **Check in**.
 2. In **Review run**, choose **Open report**. Compare the candidate IDs, check logs and proof for each round. In this replay of Subfloor v1 Sprint #38, two projects share a session ID. The first dashboard drops a session. The repair restores all 4 sessions and 48,000 tokens. The role replies and data are simulated. The saved checks and Firefox captures are real.
 3. Choose **Save offline** while proof is available. Media expires after 72 hours unless you keep it. The server keeps the findings and receipts. Keep your downloaded copy private. **Project docs** and **Frozen spec** open the records PLN published to members.
 4. Use **Download patch** and run `git apply --check change.patch` at its base with the downloaded filename. Request fresh checks if the target or tree has changed. You decide what to apply, merge and release.

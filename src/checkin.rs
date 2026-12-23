@@ -121,6 +121,11 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     if !decisions.is_empty() {
         result["decisions"] = json!(decisions);
     }
+    // Approved work without a Live drive: ship its card, or keep it open.
+    let cards = crate::delivery::card::waiting_on(&app.db, &login).await?;
+    if !cards.is_empty() {
+        result["cards"] = json!(cards);
+    }
     // Threads where roles went back and forth until waking stopped.
     let messages = crate::messages::waiting_on(&app.db, &login).await?;
     if messages.as_array().is_some_and(|m| !m.is_empty()) {

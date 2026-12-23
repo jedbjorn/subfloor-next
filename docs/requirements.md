@@ -110,6 +110,7 @@ These are the delivery paths to compare with the original Subfloor. Preserve the
 | V22 | Available | Treat repairs as part of Live drive and make missing setup easy to fix. | Build, Start sprint and delivery defaults | Missing a scenario? Open Admin keeps the draft intact. A failed behavior goes back to DEV for repair, fresh checks, a second drive and independent review. There is no separate repair switch. |
 | V23 | Available | Ask REV to spot overlapping services as work evolves. | REV chat, spec review and delivery review | Look for a named existing service and a concrete benefit from reuse, consolidation or optimization. Optional cleanup stays low. A repair needs evidence of a material problem in scope. |
 | V24 | Available | Let a sprint or mini-sprint deliver without stopping to ask, then show the liberties it took. | Start sprint and Build options → YOLO; Review run → Liberties taken | Steps decide open points and declare each choice. A cheap REV check on the Quick fix preset marks each as confirmed or not found in code and adds undeclared ones. Credentials still go to Check in; round 8 still asks. |
+| V25 | Available | Close a Roadmap card when its work is done, without waiting on a person. | Chat, Check in, Roadmap | A passed Live drive ships the card. Without one, answer one question: ship it or keep it open for verification. A card with part left stays open and says what. Unapproved work changes nothing. |
 
 ## Models, context and skills
 

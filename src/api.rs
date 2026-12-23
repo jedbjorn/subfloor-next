@@ -303,6 +303,7 @@ pub async fn state(
     let (now, questions) = sqlx::query_as::<_, (i64, i64)>(
         "SELECT run_ms(clock_timestamp()),count(*)+(SELECT count(*) FROM pending_questions WHERE owner_login=$1)
              +(SELECT count(*) FROM waiting_decisions WHERE login=$1)
+             +(SELECT count(*) FROM waiting_cards WHERE login=$1)
          FROM check_in WHERE owner_login=$1 AND question IS NOT NULL",
     )
     .bind(&login)

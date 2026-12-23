@@ -319,8 +319,15 @@ def exercise(h, project, fresh):
 
     # ---- A planned sprint: a late red repairs without concluding again
     ci({"1": [job("Tests", None)], "2": [job("Tests")]})
+    # A Live drive ships its card, which goes back while the work goes on.
+    target = next(e for e in request(path + "/environments")["environments"] if e["id"] == project["machine_id"])
+    request(path + "/environments", {"action": "configure", "id": target["id"], "revision": target["settings_revision"],
+                                     "activate": True, "packs": [], "verify": target["verify"], "live_drive": "echo The result shows"})
+    feature = request(path + "/features", {"title": "Late red", "status": "in_progress"})["id"]
+    card = lambda: next(f for f in request(path + "/plan")["features"] if f["id"] == feature)["status"]
     # PLN runs on Codex, so only REV holds.
-    run = work(hold("sprint"), kind="sprint", planner={"provider": "codex", "workload": "medium"})
+    run = work(hold("sprint"), kind="sprint", planner={"provider": "codex", "workload": "medium"},
+               feature_id=feature, live_drive=True)
     until(lambda: (w := watch(run)) and w["checks"]["total"], timeout=60, what="the sprint's draft")
     browser("board", r"PR #\d+ · Not reviewed · CI 0/1$")
     release("sprint")
@@ -328,15 +335,20 @@ def exercise(h, project, fresh):
     pull = reviewed(run)
     documents = sql("SELECT count(*) FROM documents")
     concluded = current(run)["delivery"]["conclusion"]
-    assert current(run)["delivery"]["stage"] == "concluded"
+    assert current(run)["delivery"]["stage"] == "concluded" and card() == "shipped"
+    assert current(run)["card"]["pull_request"]["number"] == pull["number"]
     report(head_of(pull), [job("Tests", "timed_out")])
+    until(lambda: card() == "in_progress", what="the card back in progress")
     until(lambda: len(rounds(run)) == 2, what="the sprint's repair round")
     run = h.wait_for(run, "verified", timeout=60)
+    assert card() == "shipped"
+    assert [w["detail"] for w in run["records"]] == ["from in_progress to shipped", "from shipped to in_progress",
+                                                    "from in_progress to shipped"], run["records"]
     after = current(run)["delivery"]
     assert after["stage"] == "concluded" and after["conclusion"] == concluded
     assert sql("SELECT count(*) FROM documents") == documents
     assert len(commits(reviewed(run))) == 2 and current(run)["git_handoff"]
-    print("✓ A concluded sprint repairs a late red check and keeps its conclusion.", flush=True)
+    print("✓ A concluded sprint repairs a late red check and keeps its conclusion. Its card goes back until it is approved again.", flush=True)
 
     # ---- The secret check refuses the push: the review goes on
     ci({"1": [job("Tests")]})

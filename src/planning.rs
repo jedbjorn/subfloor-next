@@ -358,6 +358,7 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
     }
     validate(&f.criteria, 16384)?;
     validate(&f.summary, 16384)?;
+    let closed = matches!(f.status.as_str(), "shipped" | "retired");
     let id=current(sqlx::query_scalar(if f.id.is_some(){
         "UPDATE features SET stream_id=$1,title=$2,summary=$3,criteria=$4,status=$5,revision=revision+1,updated_at=now()
          WHERE project_id=$6 AND id=$7 AND revision=$8 RETURNING id"
@@ -366,6 +367,9 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
          SELECT $1,$2,$3,$4,$5,$6 WHERE $7::uuid IS NULL AND $8::int IS NULL RETURNING id"
     }).bind(f.stream_id).bind(text(&f.title,240)?).bind(f.summary).bind(f.criteria).bind(f.status)
         .bind(pid).bind(f.id).bind(f.revision).fetch_optional(&mut **tx).await?)?;
+    if closed {
+        settle_card(tx, id).await?;
+    }
     sqlx::query("DELETE FROM feature_blockers WHERE feature_id=$1")
         .bind(id)
         .execute(&mut **tx)
@@ -403,6 +407,40 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
         }
     }
     Ok(id)
+}
+
+/// A closed card answers what its deliveries asked about it.
+async fn settle_card(tx: &mut Tx<'_>, id: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE delivery_cards SET state='settled' WHERE feature_id=$1 AND state IN ('asked','kept','left')",
+    )
+    .bind(id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Move a card and change nothing else on it. Returns where it stood, or
+/// None when it was there already.
+pub(crate) async fn move_feature(
+    tx: &mut Tx<'_>,
+    pid: Uuid,
+    id: Uuid,
+    status: &str,
+) -> sqlx::Result<Option<String>> {
+    if matches!(status, "shipped" | "retired") {
+        settle_card(tx, id).await?;
+    }
+    sqlx::query_scalar(
+        "UPDATE features f SET status=$3,revision=f.revision+1,updated_at=now()
+         FROM (SELECT id,status FROM features WHERE project_id=$1 AND id=$2 AND status<>$3 FOR UPDATE) b
+         WHERE f.id=b.id RETURNING b.status",
+    )
+    .bind(pid)
+    .bind(id)
+    .bind(status)
+    .fetch_optional(&mut **tx)
+    .await
 }
 
 #[derive(Deserialize)]

@@ -340,6 +340,7 @@ fn router(app: App, proxy: bool) -> Router {
             "/api/runs/{id}/escalation",
             post(delivery::escalation::answer),
         )
+        .route("/api/runs/{id}/card", post(delivery::card::answer))
         .route("/api/runs/{id}/route", post(delivery::limits::set_route))
         .route("/api/runs/{id}/limit", post(delivery::limits::answer))
         .route("/api/runs/{id}/hold", post(delivery::manage::set_hold))
