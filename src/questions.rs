@@ -22,7 +22,7 @@ use std::{
 use tokio::time::Instant;
 use uuid::Uuid;
 
-pub const GUIDANCE: &str = "When a consequential choice is still open after you checked the project, use your native question tool: brief, with real alternatives and room for their own answer. Skip routine decisions. Never request credentials, trust, permissions or approval; an answer clarifies only the authorized task.\n";
+pub const GUIDANCE: &str = "When a consequential choice is still open after you checked the project, use your native question tool: brief, with real alternatives and room for their own answer. Skip routine decisions. Never ask for a password, key or other credential, and never write one in a question; an answer clarifies only the authorized task.\n";
 
 /// How long one question waits for the person. Every question gets its own.
 const WAIT: Duration = Duration::from_secs(600);
@@ -95,46 +95,10 @@ fn plain(text: &str, limit: usize) -> bool {
         })
 }
 
-// Native adapters reject unsupported schemas and protected fields before
-// translation. Also refuse obvious requests disguised as ordinary choices.
+/// Plain text that holds no actual secret. Naming a password, a token or a
+/// sign-in is fine: that agents never ask for one is an instruction.
 pub(crate) fn safe(text: &str, limit: usize) -> bool {
-    if !plain(text, limit) {
-        return false;
-    }
-    let lower = text.to_lowercase().replace(['_', '-'], " ");
-    ![
-        "password",
-        "passphrase",
-        "passcode",
-        "api key",
-        "apikey",
-        "auth code",
-        "mfa code",
-        "your pin",
-        "security code",
-        "ssh key",
-        "access key",
-        "private key",
-        "secret",
-        "credential",
-        "token",
-        "login",
-        "sign in",
-        "log in",
-        "verification code",
-        "one time code",
-        "authorize",
-        "permission",
-        "approve",
-        "approval",
-        "grant access",
-        "allow once",
-        "always allow",
-        "trust this",
-        "connect account",
-    ]
-    .iter()
-    .any(|s| lower.contains(s))
+    plain(text, limit) && crate::vault::detect::detect(text).is_empty()
 }
 
 pub(crate) fn valid(fields: &[Field]) -> bool {
@@ -582,20 +546,21 @@ mod tests {
     }
 
     #[test]
-    fn rejects_protected_prompts_and_ambiguous_mappings() {
+    fn rejects_a_real_secret_and_ambiguous_mappings() {
         let f = field();
         assert!(valid(std::slice::from_ref(&f)));
         assert!(!valid(&[]));
         assert!(!valid(&[f.clone(), f.clone()]));
         for phrase in [
-            "",
-            "Which password?",
-            "Enter an API_KEY",
-            "Allow once",
-            "Open\nSettings",
-            "Approve?",
-            "Sign in",
+            "Should the login page keep the token for a day?",
+            "Which password rules apply?",
         ] {
+            let mut item = field();
+            item.question = phrase.to_string();
+            assert!(valid(&[item]), "{phrase:?}");
+        }
+        let token = format!("ghp_{}", "a1B2".repeat(9));
+        for phrase in ["", "Open\nSettings", &format!("Is {token} the right one?")] {
             let mut item = field();
             item.question = phrase.to_string();
             assert!(!valid(&[item]), "{phrase:?}");
