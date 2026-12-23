@@ -3,6 +3,7 @@
 //! reads a conversation, a prompt or an answer: the only run data is the
 //! owner's own delivery summary.
 use super::{Grant, UNAVAILABLE, number};
+use crate::teammates;
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -200,7 +201,7 @@ macro_rules! matching {
 }
 
 /// One line per item and the count of all matches. $1 project, $2 words,
-/// $3 status, $4 limit, $5 the owner's login.
+/// $3 status, $4 limit, $5 the reader's login, $6 the server owner's name.
 const LISTS: [(&str, &str, &str); 6] = [
     (
         "stream",
@@ -262,7 +263,8 @@ const LISTS: [(&str, &str, &str); 6] = [
                 WHEN 'active' THEN CASE WHEN d.later THEN 'for later, not to build now' ELSE 'active rule' END WHEN 'proposed' THEN 'proposed, not a rule yet'
                 WHEN 'superseded' THEN 'superseded, no longer a rule' ELSE coalesce((SELECT CASE s.ended
                     WHEN 'undone' THEN 'undone by the person, not a rule' WHEN 'refused' THEN 'turned down by the person, not a rule' END
-                    FROM decision_submissions s WHERE s.decision_id=d.id),'obsolete proposal, never a rule') END,
+                    FROM decision_submissions s WHERE s.decision_id=d.id),'obsolete proposal, never a rule') END
+                ||coalesce(' · '||decision_by(d,(SELECT sole_member($1)),$6),''),
                 count(*) OVER()
              FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
              WHERE d.project_id=$1 AND ($3::text IS NULL OR d.status=$3 OR ($3='later' AND d.later AND d.status='active'))
@@ -330,6 +332,7 @@ async fn lines(
         .bind(status)
         .bind(limit)
         .bind(&g.login)
+        .bind(teammates::owner(&g.app))
         .fetch_all(&g.app.db)
         .await?;
     let total = rows.first().map_or(0, |r| r.1);
@@ -409,31 +412,41 @@ async fn search(g: &Grant, words: &[String]) -> Found {
     Ok(Some(out))
 }
 
+/// An item's other records, one line each. $1 project, $2 the item, $3 the
+/// server owner's name.
 async fn related(g: &Grant, sql: &str, id: Uuid) -> sqlx::Result<String> {
     let rows = sqlx::query_scalar::<_, String>(sql)
         .bind(g.project)
         .bind(id)
+        .bind(teammates::owner(&g.app))
         .fetch_all(&g.app.db)
         .await?;
     Ok(rows.into_iter().map(|r| format!("- {r}\n")).collect())
 }
 
+/// Who changed the item last and when, at the end of its first line.
+fn changed(by: Option<String>) -> String {
+    by.map_or_else(String::new, |by| format!(" · changed by {by}"))
+}
+
 async fn stream(g: &Grant, n: i32, page: usize) -> Found {
-    let Some((id, name, purpose, parent)) =
-        sqlx::query_as::<_, (Uuid, String, String, Option<String>)>(
+    let Some((id, name, purpose, parent, by)) =
+        sqlx::query_as::<_, (Uuid, String, String, Option<String>, Option<String>)>(
             "SELECT s.id,s.name,s.purpose,(SELECT 'Stream #'||pn.number||' · '||p.name FROM streams p
-                JOIN stream_numbers pn ON pn.stream_id=p.id WHERE p.id=s.parent_id AND p.project_id=s.project_id)
+                JOIN stream_numbers pn ON pn.stream_id=p.id WHERE p.id=s.parent_id AND p.project_id=s.project_id),
+                credit(n.changed_by,n.changed_via,(SELECT sole_member($1)),$3)||' '||to_char(n.changed_at AT TIME ZONE 'UTC','YYYY-MM-DD')
              FROM streams s JOIN stream_numbers n ON n.stream_id=s.id
              WHERE s.project_id=$1 AND n.number=$2",
         )
         .bind(g.project)
         .bind(n)
+        .bind(teammates::owner(&g.app))
         .fetch_optional(&g.app.db)
         .await?
     else {
         return Ok(None);
     };
-    let mut out = format!("Stream #{n} · {name}\n");
+    let mut out = format!("Stream #{n} · {name}{}\n", changed(by));
     if let Some(parent) = parent {
         out.push_str(&format!("Part of {parent}.\n"));
     }
@@ -479,25 +492,38 @@ async fn stream(g: &Grant, n: i32, page: usize) -> Found {
 }
 
 async fn feature(g: &Grant, n: i32, page: usize) -> Found {
-    type Row = (Uuid, String, String, i32, String, String, Option<String>);
-    let Some((id, title, status, revision, summary, criteria, stream)) = sqlx::query_as::<_, Row>(
+    type Row = (
+        Uuid,
+        String,
+        String,
+        i32,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+    );
+    let Some((id, title, status, revision, summary, criteria, stream, by)) = sqlx::query_as::<_, Row>(
         "SELECT f.id,f.title,f.status,f.revision,f.summary,f.criteria,
             (SELECT 'Stream #'||sn.number||' · '||s.name FROM streams s JOIN stream_numbers sn ON sn.stream_id=s.id
-             WHERE s.id=f.stream_id AND s.project_id=f.project_id)
+             WHERE s.id=f.stream_id AND s.project_id=f.project_id),
+            credit(n.changed_by,n.changed_via,(SELECT sole_member($1)),$3)||' '||to_char(n.changed_at AT TIME ZONE 'UTC','YYYY-MM-DD')
          FROM features f JOIN feature_numbers n ON n.feature_id=f.id
          WHERE f.project_id=$1 AND n.number=$2",
     )
     .bind(g.project)
     .bind(n)
+    .bind(teammates::owner(&g.app))
     .fetch_optional(&g.app.db)
     .await?
     else {
         return Ok(None);
     };
     let mut out = format!(
-        "Feature #{n} · {title}\nStatus {status} · revision {revision} · {} · link ?tab=roadmap&feature={id}\n",
-        stream.as_deref().unwrap_or("no stream")
+        "Feature #{n} · {title}\nStatus {status} · revision {revision} · {} · link ?tab=roadmap&feature={id}{}\n",
+        stream.as_deref().unwrap_or("no stream"),
+        changed(by)
     );
+    out.push_str(&teammates::on_feature(&g.app, g.project, &g.login, id).await?);
     let links = related(
         g,
         "SELECT * FROM (
@@ -539,17 +565,20 @@ async fn document(g: &Grant, n: i32, page: usize) -> Found {
         bool,
         String,
         Option<String>,
+        Option<String>,
     );
-    let Some((id, kind, title, revision, frozen, retired, body, feature)) =
+    let Some((id, kind, title, revision, frozen, retired, body, feature, by)) =
         sqlx::query_as::<_, Row>(
             "SELECT d.id,d.kind,d.title,d.revision,d.frozen,d.retired,d.body,
                 (SELECT 'Feature #'||fn.number||' · '||f.title FROM features f
-                 JOIN feature_numbers fn ON fn.feature_id=f.id WHERE f.id=d.feature_id AND f.project_id=d.project_id)
+                 JOIN feature_numbers fn ON fn.feature_id=f.id WHERE f.id=d.feature_id AND f.project_id=d.project_id),
+                credit(n.changed_by,n.changed_via,(SELECT sole_member($1)),$3)||' '||to_char(n.changed_at AT TIME ZONE 'UTC','YYYY-MM-DD')
              FROM documents d JOIN document_numbers n ON n.document_id=d.id
              WHERE d.project_id=$1 AND n.number=$2",
         )
         .bind(g.project)
         .bind(n)
+        .bind(teammates::owner(&g.app))
         .fetch_optional(&g.app.db)
         .await?
     else {
@@ -564,8 +593,9 @@ async fn document(g: &Grant, n: i32, page: usize) -> Found {
         ""
     };
     let mut out = format!(
-        "{label} #{n} · {title} · revision {revision}{state} · {} · link ?tab=docs&doc={id}\n",
-        feature.as_deref().unwrap_or("no feature")
+        "{label} #{n} · {title} · revision {revision}{state} · {} · link ?tab=docs&doc={id}{}\n",
+        feature.as_deref().unwrap_or("no feature"),
+        changed(by)
     );
     out.push_str(&body);
     whole(&out, page)
@@ -585,15 +615,26 @@ fn ruling(status: &str, ended: Option<&str>, later: bool) -> &'static str {
 }
 
 async fn decision(g: &Grant, n: i32, page: usize) -> Found {
-    type Row = (Uuid, String, Option<String>, String, String, bool);
-    let Some((id, status, ended, title, body, later)) = sqlx::query_as::<_, Row>(
+    type Row = (
+        Uuid,
+        String,
+        Option<String>,
+        String,
+        String,
+        bool,
+        Option<String>,
+        Option<String>,
+    );
+    let Some((id, status, ended, title, body, later, by, accepted)) = sqlx::query_as::<_, Row>(
         "SELECT d.id,d.status,(SELECT s.ended FROM decision_submissions s WHERE s.decision_id=d.id),
-            decision_title(d.body),d.body,d.later
+            decision_title(d.body),d.body,d.later,decision_by(d,(SELECT sole_member($1)),$3),
+            credit(nullif(d.accepted_by,d.author),NULL,(SELECT sole_member($1)),$3)
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          WHERE d.project_id=$1 AND n.number=$2",
     )
     .bind(g.project)
     .bind(n)
+    .bind(teammates::owner(&g.app))
     .fetch_optional(&g.app.db)
     .await?
     else {
@@ -603,14 +644,22 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
         "Decision #{n} · {title} · {}\n",
         ruling(&status, ended.as_deref(), later)
     );
+    if let Some(by) = by {
+        out.push_str(&match accepted {
+            Some(accepted) => format!("By {by}, accepted by {accepted}.\n"),
+            None => format!("By {by}.\n"),
+        });
+    }
     out.push_str(
         &related(
             g,
             "SELECT * FROM (
                 SELECT 'Replaces Decision #'||n.number||' · '||decision_title(p.body)||' ('||p.status||')'
+                    ||coalesce(' · '||decision_by(p,(SELECT sole_member($1)),$3),'')
                 FROM decision_replaces r JOIN decisions p ON p.id=r.replaces AND p.project_id=$1
                 JOIN decision_numbers n ON n.decision_id=p.id WHERE r.decision_id=$2
                 UNION ALL SELECT 'Replaced by Decision #'||n.number||' · '||decision_title(q.body)||' ('||q.status||')'
+                    ||coalesce(' · '||decision_by(q,(SELECT sole_member($1)),$3),'')
                 FROM decision_replaces r JOIN decisions q ON q.id=r.decision_id AND q.project_id=$1
                 JOIN decision_numbers n ON n.decision_id=q.id WHERE r.replaces=$2
                 UNION ALL SELECT 'Linked to Feature #'||n.number||' · '||f.title FROM feature_decisions fd
@@ -626,24 +675,27 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
 }
 
 async fn flag(g: &Grant, n: i32, page: usize) -> Found {
-    type Row = (bool, String, i32, String, Option<String>);
-    let Some((resolved, title, revision, body, feature)) = sqlx::query_as::<_, Row>(
+    type Row = (bool, String, i32, String, Option<String>, Option<String>);
+    let Some((resolved, title, revision, body, feature, by)) = sqlx::query_as::<_, Row>(
         "SELECT t.resolved,t.title,t.revision,t.body,
             (SELECT 'Feature #'||fn.number||' · '||f.title FROM features f
-             JOIN feature_numbers fn ON fn.feature_id=f.id WHERE f.id=t.feature_id AND f.project_id=t.project_id)
+             JOIN feature_numbers fn ON fn.feature_id=f.id WHERE f.id=t.feature_id AND f.project_id=t.project_id),
+            credit(n.changed_by,n.changed_via,(SELECT sole_member($1)),$3)||' '||to_char(n.changed_at AT TIME ZONE 'UTC','YYYY-MM-DD')
          FROM flags t JOIN flag_numbers n ON n.flag_id=t.id WHERE t.project_id=$1 AND n.number=$2",
     )
     .bind(g.project)
     .bind(n)
+    .bind(teammates::owner(&g.app))
     .fetch_optional(&g.app.db)
     .await?
     else {
         return Ok(None);
     };
     let mut out = format!(
-        "Flag #{n} · {title} · {} · revision {revision} · {}\n",
+        "Flag #{n} · {title} · {} · revision {revision} · {}{}\n",
         if resolved { "resolved" } else { "open" },
-        feature.as_deref().unwrap_or("no feature")
+        feature.as_deref().unwrap_or("no feature"),
+        changed(by)
     );
     out.push_str(&body);
     whole(&out, page)

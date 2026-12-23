@@ -24,7 +24,7 @@
   let hasImported = $derived(ws.data!.decisions.some(d => d.imported))
   let items = $derived(ws.data!.decisions.filter(item =>
     (!status || (status === 'imported' ? item.imported : status === 'later' ? item.later : item.status === status)) && matchesItem(query, item,
-      reference(item, 'Decision'), item.body, item.author, item.status, item.later ? 'later' : '',
+      reference(item, 'Decision'), item.body, item.author ?? '', item.status, item.later ? 'later' : '',
       ...item.replaces.map(d => d.title), ...item.features.map(f => reference(f, 'Feature')))))
   // A decision sits with the stream it was filed under, else with those of the features that
   // link it: one stream, several, or none.
@@ -213,7 +213,11 @@
             {#if item.status === 'proposed'}<Status state="waiting" label="Proposed" size="dense" written/>
             {:else if !item.later}<Status state="done" label="Active" size="dense" written/>{/if}
             {#if item.later}<Status state="waiting" label="Later" size="dense" written/>{/if}
-            <span class="truncate">{item.author}</span>
+            {#if item.imported}<span>From v1</span>
+            {:else if item.author}
+              <span class="truncate">{item.author}</span>
+              {#if item.accepted_by}<span class="truncate">accepted by {item.accepted_by}</span>{/if}
+            {/if}
             <time title={timestamp(item.created_at, true)}>{timestamp(item.created_at)}</time>
             {#if item.submission?.can_undo}<span>Noted for you</span>{/if}
             <span class="grow"></span>

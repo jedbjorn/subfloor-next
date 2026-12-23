@@ -806,6 +806,7 @@ async fn administer(tx: &mut Tx<'_>, id: Uuid, login: &str) -> Api<Uuid> {
     if !admin {
         return Err(denied());
     }
+    crate::teammates::acting(tx, login, None).await?;
     Ok(project)
 }
 

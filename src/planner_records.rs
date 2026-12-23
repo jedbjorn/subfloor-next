@@ -9,14 +9,16 @@ use uuid::Uuid;
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
-async fn scope(tx: &mut Tx<'_>, run: Uuid) -> Result<(Uuid, Option<Uuid>)> {
-    Ok(sqlx::query_as(
-        "SELECT c.project_id,r.feature_id FROM runs r JOIN conversations c ON c.id=r.conversation_id
+async fn scope(tx: &mut Tx<'_>, run: Uuid, role: &str) -> Result<(Uuid, Option<Uuid>)> {
+    let (project, feature, login) = sqlx::query_as::<_, (_, _, String)>(
+        "SELECT c.project_id,r.feature_id,c.owner_login FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND r.delivery IS NOT NULL",
     )
     .bind(run)
     .fetch_one(&mut **tx)
-    .await?)
+    .await?;
+    crate::teammates::acting(tx, &login, Some(role)).await?;
+    Ok((project, feature))
 }
 
 async fn changed(tx: &mut Tx<'_>, project: Uuid) -> Result<()> {
@@ -35,7 +37,7 @@ pub(crate) async fn flags(
     if items.is_empty() {
         return Ok(Vec::new());
     }
-    let (project, feature) = scope(tx, run).await?;
+    let (project, feature) = scope(tx, run, "REV").await?;
     let mut known: HashMap<String, Uuid> = sqlx::query_as::<_, (String, Uuid)>(
         "SELECT title_key,flag_id FROM delivery_flags WHERE run_id=$1",
     )
@@ -117,7 +119,7 @@ pub(crate) async fn conclude(tx: &mut Tx<'_>, run: Uuid, spec: &str, docs: &str)
         !spec.trim().is_empty() && !docs.trim().is_empty(),
         "Missing sprint documents."
     );
-    let (project, feature) = scope(tx, run).await?;
+    let (project, feature) = scope(tx, run, "PLN").await?;
     // Freeze the exact governing PLN text, never an operator's draft. Insert
     // both records and the private links without touching roadmap status.
     let (spec_id, doc_id): (Uuid, Uuid) = sqlx::query_as(

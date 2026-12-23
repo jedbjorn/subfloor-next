@@ -85,12 +85,15 @@
           {#if flag.body}<Markdown text={flag.body}/>{/if}
           <div class="row wrap small dim">
             <time title={timestamp(flag.updated_at,true)}>{timestamp(flag.updated_at)}</time>
+            {#if flag.changed_by}<span class="truncate">{flag.changed_by}</span>{/if}
             {#if feature}<button class="link feature" onclick={() => openFeature(feature.id)}>{featureLabel(feature)}</button>{/if}
             <span class="grow"></span>
-            <button class="link" onclick={() => ws.navigate({ flag: flag.id })}>Edit</button>
-            <Button size="sm" disabled={busy} onclick={() => save(flag)}>
-              {#if flag.resolved}<RotateCcw size={14}/> Reopen{:else}<Check size={14}/> Resolve{/if}
-            </Button>
+            <span class="row">
+              <button class="link" onclick={() => ws.navigate({ flag: flag.id })}>Edit</button>
+              <Button size="sm" disabled={busy} onclick={() => save(flag)}>
+                {#if flag.resolved}<RotateCcw size={14}/> Reopen{:else}<Check size={14}/> Resolve{/if}
+              </Button>
+            </span>
           </div>
         </Card>
       {/each}

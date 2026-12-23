@@ -5,7 +5,7 @@ pub(crate) mod scope;
 pub(crate) mod specs;
 pub(crate) mod splits;
 
-use crate::{Api, App, api::text, auth::Operator, bad, conflict};
+use crate::{Api, App, api::text, auth::Operator, bad, conflict, teammates};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Extension, Path, State},
@@ -86,6 +86,7 @@ async fn index(
     let value = sqlx::query_scalar::<_, Value>(include_str!("plan.sql"))
         .bind(pid)
         .bind(login)
+        .bind(teammates::owner(&app))
         .fetch_one(&app.db)
         .await?;
     Ok(Json(value))
@@ -97,7 +98,8 @@ async fn document(
 ) -> Api {
     let doc = sqlx::query_scalar(
         "SELECT to_jsonb(d)||jsonb_build_object('number',n.number,
-             'feature_ref',feature_reference(d.project_id,d.feature_id))
+             'feature_ref',feature_reference(d.project_id,d.feature_id),
+             'changed_by',credit(n.changed_by,n.changed_via,(SELECT sole_member($1)),$4))
         FROM documents d JOIN members m USING(project_id)
         JOIN document_numbers n ON n.document_id=d.id
         WHERE d.project_id=$1 AND d.id=$2 AND m.login=$3",
@@ -105,6 +107,7 @@ async fn document(
     .bind(pid)
     .bind(id)
     .bind(login)
+    .bind(teammates::owner(&app))
     .fetch_one(&app.db)
     .await?;
     Ok(Json(doc))
@@ -118,7 +121,8 @@ async fn history(
     let rows = sqlx::query_scalar(
         "SELECT jsonb_build_object('revision',d.revision,'number',n.number,'history',ARRAY(
             SELECT to_jsonb(h) FROM (
-                SELECT document_id AS id,n.number,title,kind,feature_id,feature_ref,revision,updated_at,retired,false AS frozen
+                SELECT document_id AS id,n.number,title,kind,feature_id,feature_ref,revision,updated_at,retired,false AS frozen,
+                    credit(changed_by,changed_via,(SELECT sole_member($1)),$4) AS changed_by
                 FROM document_revisions WHERE document_id=d.id ORDER BY revision DESC
             ) h))
          FROM documents d JOIN members m USING(project_id)
@@ -128,6 +132,7 @@ async fn history(
     .bind(pid)
     .bind(id)
     .bind(login)
+    .bind(teammates::owner(&app))
     .fetch_one(&app.db)
     .await?;
     Ok(Json(rows))
@@ -139,7 +144,8 @@ async fn revision(
     Path((pid, id, revision)): Path<(Uuid, Uuid, i32)>,
 ) -> Api {
     let doc = sqlx::query_scalar(
-        "SELECT (to_jsonb(h)-'document_id') || jsonb_build_object('id',d.id,'number',n.number,'frozen',false)
+        "SELECT (to_jsonb(h)-'document_id'-'changed_via') || jsonb_build_object('id',d.id,'number',n.number,'frozen',false,
+             'changed_by',credit(h.changed_by,h.changed_via,(SELECT sole_member($1)),$5))
          FROM documents d JOIN members m USING(project_id)
          JOIN document_numbers n ON n.document_id=d.id
          JOIN document_revisions h ON h.document_id=d.id
@@ -149,6 +155,7 @@ async fn revision(
     .bind(id)
     .bind(login)
     .bind(revision)
+    .bind(teammates::owner(&app))
     .fetch_one(&app.db)
     .await?;
     Ok(Json(doc))
@@ -164,6 +171,7 @@ pub(crate) async fn editing(app: &App, pid: Uuid, login: &str) -> Api<Tx<'static
     .bind(login)
     .fetch_one(&mut *tx)
     .await?;
+    teammates::acting(&mut tx, login, None).await?;
     sqlx::query("UPDATE projects SET plan_revision=plan_revision+1 WHERE id=$1")
         .bind(pid)
         .execute(&mut *tx)

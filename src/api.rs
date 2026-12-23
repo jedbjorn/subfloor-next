@@ -198,6 +198,9 @@ pub async fn state(
             (pid, None, None)
         };
     let invitations = crate::sharing::inbox(&app, &login).await?;
+    let shared = rows
+        .iter()
+        .any(|r| Some(r.0) == pid && r.1["shared"] == true);
     let projects: Vec<_> = rows.into_iter().map(|r| r.1).collect();
     let delivery_defaults = match pid {
         Some(id) => Some(defaults::current(db, id, &login).await?),
@@ -256,6 +259,8 @@ pub async fn state(
     let threads: Vec<_> = rows.into_iter().map(|r| r.1).collect();
     let decisions = sqlx::query_scalar::<_, Value>(
         "SELECT to_jsonb(d)-'later_changed'||jsonb_build_object('number',n.number,'title',decision_title(d.body),
+             'author',credit(d.author,NULL,(SELECT sole_member($1)),$3),
+             'accepted_by',credit(nullif(d.accepted_by,d.author),NULL,(SELECT sole_member($1)),$3),
              'imported',EXISTS(SELECT FROM legacy_items l JOIN legacy_imports i ON i.id=l.import_id
                  WHERE l.kind='decision' AND l.id=d.id AND i.undone_at IS NULL),
              'replaces',coalesce(CASE WHEN d.supersedes IS NOT NULL THEN decision_replaces_refs(d.id) END,'[]'),
@@ -271,8 +276,13 @@ pub async fn state(
     )
     .bind(pid)
     .bind(&login)
+    .bind(crate::teammates::owner(&app))
     .fetch_all(db)
     .await?;
+    let team_work = match pid {
+        Some(id) if shared => crate::teammates::work(&app, id, &login).await?,
+        _ => Vec::new(),
+    };
     let runs = turns(db, cid, pid, &login, None, None, None).await?;
     // Keep an isolated historical turn out of the contiguous paging window.
     let linked_run = if let Some(id) = target
@@ -300,7 +310,7 @@ pub async fn state(
     let opencode = crate::connections::opencode(&app, &login).await;
     Ok(Json(
         json!({"timeout_seconds":app.cfg.timeout,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,
-        "decisions":decisions,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
+        "decisions":decisions,"team_work":team_work,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
         "commands_default":crate::commands::server_default(db).await?,
         "preferences":prefs,"presets":presets,"delivery_defaults":delivery_defaults,"opencode":opencode,
@@ -1220,6 +1230,8 @@ pub(crate) async fn publish(
     login: &str,
     ended: crate::decisions::Published,
 ) -> Api<()> {
+    // Its links change features in this person's name.
+    crate::teammates::acting(tx, login, None).await?;
     // Read while it is a proposal: the links it brings, and those of the
     // decisions it replaces.
     let links: Vec<Uuid> = sqlx::query_scalar("SELECT feature_id FROM decision_features($1)")
