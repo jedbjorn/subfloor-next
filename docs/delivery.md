@@ -15,7 +15,7 @@ For example, choose **Use Quality for quick and medium** and save. In an empty D
 | Direct | DEV implements. The host runs any saved check in a fresh copy of the candidate. This is the initial Build setting for each size. |
 | Quality | DEV implements, the server verifies and REV judges the evidence. A saved check is required. |
 | Live drive | Adds a real interaction to the checks and includes independent review and automatic repairs. |
-| Mixed helpers | Lets a compatible Codex lead [consult the chosen DEV presets](models.md#consult-other-models-during-a-build). The server resolves the allowed choices anew for each Build. |
+| Mixed helpers | Lets the lead [consult the chosen DEV presets](models.md#consult-other-models-during-a-build). The server resolves the allowed choices anew for each Build. |
 | Team sprint | Small or Large team. PLN scopes the work and checks feasibility. DEV builds, REV judges and PLN closes a passing sprint. Choose up to ten DEV units. |
 
 **Ask** never edits files. Workload and model choices alone leave a typed question in Ask. The labeled Build action starts an implementation draft. Review the current options next to Send if this request should be different. A one-off change leaves your saved defaults alone.
@@ -503,7 +503,7 @@ The server allows 10 GB of published data, with at most 5 GB held by Keep across
 
 ## Create a presentation or video
 
-In a standard local Codex **Build**, try “$make-presentation Give the team three slides showing the fee bug, the verified change and what still needs deploying. Include the approved clip.” For a short recording, ask “$make-video Use the supplied dev capture. Trim it to the failing interaction and the fix. Remove private data. Check playback and link the finished MP4.”
+In a local **Build**, try “$make-presentation Give the team three slides showing the fee bug, the verified change and what still needs deploying. Include the approved clip.” For a short recording, ask “$make-video Use the supplied dev capture. Trim it to the failing interaction and the fix. Remove private data. Check playback and link the finished MP4.”
 
 The two skills load on request. Supply the brief, authorized local inputs and an editable source location. A simple presentation can be authored as standalone HTML. More involved work can use an operator-provided [ai-plugins checkout](https://github.com/jedbjorn/ai-plugins), with the [presentation](https://github.com/jedbjorn/ai-plugins/tree/main/plugins/arch-linux/presentation-pipeline) or [video](https://github.com/jedbjorn/ai-plugins/tree/main/plugins/arch-linux/video-pipeline) tools and dependencies available to the assignment. Check the actual environment before promising a format. Subfloor ships the instructions and a local packing helper. Installation, branding and authorization for the material remain with you.
 
