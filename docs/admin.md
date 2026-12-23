@@ -280,7 +280,7 @@ curl -fs --retry 5 --retry-connrefused --retry-delay 1 "$url" > "$TMPDIR/page"
 grep -F 'Live result: 5' "$TMPDIR/page"
 ```
 
-With the [Browser](#browser-testing) add-on on a Linux target, append the following to open the real page in Chrome and save a screenshot. The project's own `playwright` package drives the host's prepared browser; nothing is downloaded.
+With the [Browser](#browser-testing) add-on, append the following to open the real page in Chrome and save a screenshot. The project's own `playwright` package drives the host's prepared browser; nothing is downloaded.
 
 ```sh
 URL="$url" node <<'SHOT'
@@ -313,17 +313,20 @@ Open **Admin → Add-ons**, choose an attached environment and select **Add** on
 | PostgreSQL (Linux/macOS) | The runner needs the PostgreSQL tools `initdb`, `pg_ctl`, `createdb` and `psql`. A disposable private database is created for the saved check, with `PGHOST`, `PGDATABASE` and `DATABASE_URL` set. |
 | PM2 (Linux/macOS) | Node.js and pm2. The check receives a temporary `PM2_HOME` and its processes are cleaned up afterward. |
 | Revit add-in (Windows) | Windows pack, .NET and Revit in its default Autodesk directory. Optionally select a specific installed year. The check receives `REVIT_EXE`. Include the actual add-in loading test in your saved check. |
-| Browser testing (Linux) | The host prepares Playwright's pinned Chrome for Testing. The operator installs Chrome's system libraries. The check receives `PLAYWRIGHT_BROWSERS_PATH`, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, `SF_CHROME` and `SF_PLAYWRIGHT_VERSION`. |
+| Browser testing | The host prepares Playwright's pinned Chrome for Testing on Linux, Windows and Macs with Apple silicon. On Linux the operator installs Chrome's system libraries. The check receives `PLAYWRIGHT_BROWSERS_PATH`, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, `SF_CHROME` and `SF_PLAYWRIGHT_VERSION`. |
 
 Revit also enables its required Windows pack. Removing an add-on changes the selected project's requirements. Tool detection and a Ready environment report prerequisites. Actual test coverage and any application's behavior depend on the saved verification command. Keep dev-only systems and credentials in the selected environments.
 
 ### Browser testing
 
-Each Subfloor release pins one Playwright version and its browser builds. The host downloads them once from `cdn.playwright.dev`, which redirects Chrome for Testing to Google's `chrome-for-testing-public` bucket and ffmpeg to `playwright.download.prss.microsoft.com`; no other host is followed. It checks every archive's SHA-256 against the pin and prepares them on Local, on Linux dev machines and on Linux test boxes where a project uses the add-on. The line reads, for example, `Chrome for Testing · Playwright 1.66.1 · Ready`.
+Each Subfloor release pins one Playwright version and its browser builds. The host downloads them once from `cdn.playwright.dev`, which redirects Chrome for Testing to Google's `chrome-for-testing-public` bucket and ffmpeg to `playwright.download.prss.microsoft.com`; no other host is followed. It checks every archive's SHA-256 against the pin and prepares them on Local, on dev machines and on Linux test boxes where a project uses the add-on. Each platform has its own builds, downloaded only when a machine of that platform needs them: about 360 MB for Linux, 480 MB for Windows and 310 MB for macOS. The line reads, for example, `Chrome for Testing · Playwright 1.66.1 · Ready`.
 
 - The project's lockfile must name the pinned Playwright. If it names another version, checks stop with one sentence; ask ADM to propose the update.
 - Playwright publishes no checksums for its browsers and there is no independent mirror to compare with. A release records the hashes of one download; a newer version the owner **Use**s is hashed on its first download and pinned from then on.
-- The setup test reads Chrome's libraries with `ldd`. Install what it names with the machine's package manager: nss, atk, cups, libdrm, mesa (gbm), libxkbcommon, pango and alsa-lib.
+- **Use** takes a newer version for that machine's platform. Do it for each platform the project tests on, so they match its lockfile.
+- On Windows and macOS the setup test opens one blank page in the headless Chrome. On Linux it reads Chrome's libraries with `ldd`. Install what it names with the machine's package manager: nss, atk, cups, libdrm, mesa (gbm), libxkbcommon, pango and alsa-lib.
+- A dev runner from 0.4.0-alpha.9 or earlier cannot prepare the browsers on Windows or macOS. Replace it with this server's `scripts/subfloor-dev-runner`, then check the machine.
+- On Windows an update waits while one of these browsers is running.
 - On a test box the browsers live in `/opt/subfloor/browser`. They are the host's: the cleanup check never counts them as the agent's leftovers.
 
 ### Desktop control on Windows

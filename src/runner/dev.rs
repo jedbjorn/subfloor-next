@@ -168,12 +168,12 @@ const PACKS: &[Pack] = &[
     Pack {
         id: "browser",
         version: 1,
-        test: "Check that Chrome for Testing finds every system library it needs. No browser is started.",
+        test: "Check that Chrome for Testing can run here: its system libraries on Linux, one blank page on Windows and macOS.",
         name: "Browser testing",
-        platforms: &["linux"],
+        platforms: &["linux", "windows", "macos"],
         requires: None,
         summary: "Playwright's pinned Chrome for Testing, prepared by the host. Checks get PLAYWRIGHT_BROWSERS_PATH and SF_CHROME.",
-        setup: "Check the machine: the host prepares the pinned browsers. Chrome's system libraries are the operator's to install.",
+        setup: "Check the machine: the host prepares the pinned browsers. On Linux, Chrome's system libraries are the operator's to install.",
     },
 ];
 

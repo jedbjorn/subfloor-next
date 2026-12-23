@@ -524,7 +524,7 @@ async fn pack_layer(app: &App, w: &Work) -> sqlx::Result<()> {
     .await?
     .into_iter()
     .filter_map(|(id, version, sha)| {
-        let pack = crate::components::catalog::find(&id)?.pack.clone();
+        let pack = crate::components::catalog::find(&id, "linux")?.pack.clone();
         Some((id, pack, version, sha))
     })
     .collect::<Vec<_>>();

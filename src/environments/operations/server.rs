@@ -35,6 +35,7 @@ pub(super) struct Work {
 #[derive(Clone)]
 pub(super) struct Addon {
     pub id: String,
+    pub platform: String,
     pub name: String,
     pub newer: Option<String>,
     pub revision: i64,
@@ -445,6 +446,7 @@ pub(super) async fn outside(
                 handle,
                 Addon {
                     id: pin["id"].as_str().unwrap_or_default().to_owned(),
+                    platform: pin["platform"].as_str().unwrap_or_default().to_owned(),
                     name: pin["name"].as_str().unwrap_or_default().to_owned(),
                     newer: pin["newer"].as_str().map(str::to_owned),
                     revision: pin["revision"].as_i64().unwrap_or_default(),

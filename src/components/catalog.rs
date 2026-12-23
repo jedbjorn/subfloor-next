@@ -161,7 +161,7 @@ impl Manifest {
         let mut names = std::collections::HashSet::new();
         Version::parse(&self.version).is_some()
             && (self.integrity == PLACEHOLDER || integrity(&self.integrity))
-            && relative(&self.chrome)
+            && program_path(&self.chrome)
             && (1..=8).contains(&self.archives.len())
             && self.archives.iter().all(|a| {
                 names.insert(a.name.as_str())
@@ -243,6 +243,14 @@ fn relative(s: &str) -> bool {
     s.len() <= 200
         && s.split('/')
             .all(|part| name(part, 80, b"-_.") && part != "." && part != "..")
+}
+
+/// Chrome's own path in its folder: as `relative`, and a Mac application's
+/// name holds single spaces.
+pub fn program_path(s: &str) -> bool {
+    s.len() <= 200 && !s.contains("  ") && s.split('/').all(|p| !p.ends_with(' ')) && {
+        relative(&s.replace(' ', "_"))
+    }
 }
 
 /// An absolute URL path of plain segments.
@@ -339,6 +347,17 @@ impl Component {
                         && self.manifest().is_some_and(|m| m.valid(self.max_size))
                 }
             }
+    }
+
+    /// Its cache folder. The browsers' archives have the same names on every
+    /// platform.
+    pub fn folder(&self) -> String {
+        match self.source {
+            Source::Playwright { .. } if self.platform != "linux" => {
+                format!("{}-{}", self.id, self.platform)
+            }
+            _ => self.id.clone(),
+        }
     }
 
     /// The program a machine line names.
@@ -438,8 +457,9 @@ pub fn all() -> &'static [Component] {
     &BUNDLED
 }
 
-pub fn find(id: &str) -> Option<&'static Component> {
-    all().iter().find(|c| c.id == id)
+/// One component on one platform. The browsers have a pin per platform.
+pub fn find(id: &str, platform: &str) -> Option<&'static Component> {
+    for_platform(platform).find(|c| c.id == id)
 }
 
 /// Components the host keeps current on a machine of this platform.
@@ -535,7 +555,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_bundled_pin_list_is_valid() {
-        let dos = find("dos-win-mcp").unwrap();
+        let dos = find("dos-win-mcp", "windows").unwrap();
         assert_eq!(dos.platform, "windows");
         assert_eq!(dos.pack, "windows");
         assert_eq!(dos.signer, "AnJ Arch-Tech LLC");
@@ -546,11 +566,27 @@ pub(crate) mod tests {
                 .find(|p| p.id == c.pack);
             assert!(pack.is_some_and(|p| p.platforms.contains(&c.platform.as_str())));
         }
-        let browsers = find("playwright-browsers").unwrap();
-        assert_eq!(
-            (browsers.platform.as_str(), browsers.pack.as_str()),
-            ("linux", "browser")
+        let browsers = find("playwright-browsers", "linux").unwrap();
+        // One Playwright version everywhere: a lockfile names only one.
+        for platform in ["linux", "windows", "macos"] {
+            let c = find("playwright-browsers", platform).unwrap();
+            assert_eq!((c.pack.as_str(), c.version), ("browser", browsers.version));
+            let m = c.manifest().unwrap();
+            assert!(m.valid(c.max_size) && !m.placeholder(), "{platform}");
+        }
+        assert_eq!(browsers.folder(), "playwright-browsers");
+        let mac = find("playwright-browsers", "macos").unwrap();
+        assert_eq!(mac.folder(), "playwright-browsers-macos");
+        assert_eq!(dos.folder(), "dos-win-mcp");
+        assert!(
+            mac.manifest()
+                .unwrap()
+                .chrome
+                .ends_with(".app/Contents/MacOS/Google Chrome for Testing")
         );
+        for bad in ["a/ b", "a /b", "a  b", "../a", "/a", "a/.b", ""] {
+            assert!(!program_path(bad), "{bad:?}");
+        }
         assert_eq!(
             for_platform("linux")
                 .map(|c| c.id.as_str())
@@ -561,7 +597,7 @@ pub(crate) mod tests {
             for_platform("windows")
                 .map(|c| c.id.as_str())
                 .collect::<Vec<_>>(),
-            ["dos-win-mcp"]
+            ["dos-win-mcp", "playwright-browsers"]
         );
         assert!(dos.auto_patch() && !browsers.auto_patch());
         assert!(dos.desktop() && !browsers.desktop());
@@ -643,7 +679,7 @@ pub(crate) mod tests {
     fn the_bundled_browsers_pin_is_complete_or_refused() {
         // Whatever this build ships: a valid manifest, either fully
         // recorded or refused as a placeholder, from the archive host.
-        let c = find("playwright-browsers").unwrap();
+        let c = find("playwright-browsers", "linux").unwrap();
         let m = c.manifest().unwrap();
         assert!(m.valid(c.max_size));
         assert_eq!(

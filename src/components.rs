@@ -163,6 +163,8 @@ fn line(
     let placeholder = state.is_some_and(|s| browser::unavailable(c, &s.sha256));
     let (label, level, message) = if placeholder {
         ("Not available", "warn", browser::NOT_IN_BUILD)
+    } else if !c.desktop() && observation["runner"] == true && !browser::supported(observation) {
+        ("Not available", "warn", browser::RUNNER)
     } else if installing {
         if c.desktop() {
             ("Installing", "accent", INSTALLING)
@@ -199,7 +201,8 @@ fn line(
         };
         (label, "warn", message)
     };
-    let mut line = json!({"id": c.id, "name": c.name, "program": c.program(), "pack": c.pack, "installed": installed,
+    let mut line = json!({"id": c.id, "name": c.name, "program": c.program(), "platform": c.platform,
+        "pack": c.pack, "installed": installed,
         "pinned": pinned, "label": label, "level": level, "message": message});
     if owner && let Some(s) = state {
         line["revision"] = json!(s.revision);
@@ -339,6 +342,8 @@ async fn list(State(app): State<App>, Extension(Operator(login)): Extension<Oper
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Adopt {
+    /// The browsers have a pin per platform.
+    platform: String,
     version: String,
     revision: i64,
 }
@@ -354,7 +359,14 @@ async fn adopt(
     if login != LOCAL {
         return Err(denied());
     }
-    let pinned = pin_listed(&app, &id, &body.version, body.revision, &login).await?;
+    let pinned = pin_listed(
+        &app,
+        (&id, &body.platform),
+        &body.version,
+        body.revision,
+        &login,
+    )
+    .await?;
     Ok(Json(json!({"pinned": pinned})))
 }
 
@@ -362,12 +374,12 @@ async fn adopt(
 /// DevOps both come here. Returns the pinned version.
 pub(crate) async fn pin_listed(
     app: &App,
-    id: &str,
+    (id, platform): (&str, &str),
     version: &str,
     revision: i64,
     by: &str,
 ) -> Api<String> {
-    let c = catalog::find(id).ok_or_else(|| bad("Unknown add-on component."))?;
+    let c = catalog::find(id, platform).ok_or_else(|| bad("Unknown add-on component."))?;
     let version = Version::parse(version).ok_or_else(|| bad("Choose a listed release."))?;
     match upkeep::adopt(app, c, version, revision, by).await {
         Ok(()) => {
@@ -439,7 +451,7 @@ mod tests {
 
     #[test]
     fn machine_lines_use_fixed_words() {
-        let c = catalog::find("dos-win-mcp").unwrap();
+        let c = catalog::find("dos-win-mcp", "windows").unwrap();
         let state = State_ {
             component: c.id.clone(),
             platform: "windows".into(),

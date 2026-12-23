@@ -58,6 +58,107 @@
           }
         ]
       }
+    },
+    {
+      "id": "playwright-browsers",
+      "name": "Chrome for Testing",
+      "program": "Playwright",
+      "pack": "browser",
+      "platform": "windows",
+      "version": "1.66.1",
+      "max_size": 1073741824,
+      "source": {
+        "kind": "playwright",
+        "package": "playwright-core",
+        "integrity": "sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==",
+        "chrome": "chrome-win64/chrome.exe",
+        "archives": [
+          {
+            "name": "chromium",
+            "revision": "1260",
+            "browser_version": "161.0.8219.4",
+            "host": "cdn.playwright.dev",
+            "path": "/builds/cft/{browser_version}/win64/chrome-win64.zip",
+            "dir": "chromium-{revision}",
+            "size": 332079351,
+            "sha256": "9d85b561e6bcf0e5997a7abc86ace7187acfa6aca82f7808e21434bd16044af9"
+          },
+          {
+            "name": "chromium-headless-shell",
+            "revision": "1260",
+            "browser_version": "161.0.8219.4",
+            "host": "cdn.playwright.dev",
+            "path": "/builds/cft/{browser_version}/win64/chrome-headless-shell-win64.zip",
+            "dir": "chromium_headless_shell-{revision}",
+            "size": 145688335,
+            "sha256": "2a8b03eba5c794105abffad9547d80c92264b30057a6191925bfe45e582234f3"
+          },
+          {
+            "name": "ffmpeg",
+            "revision": "1013",
+            "host": "cdn.playwright.dev",
+            "path": "/dbazure/download/playwright/builds/ffmpeg/{revision}/ffmpeg-win64.zip",
+            "dir": "ffmpeg-{revision}",
+            "size": 1663577,
+            "sha256": "0c4ee6c694e9bffea27128ab543ae573466c5245d7d16c054e40115d7d743874"
+          },
+          {
+            "name": "winldd",
+            "revision": "1007",
+            "host": "cdn.playwright.dev",
+            "path": "/dbazure/download/playwright/builds/winldd/{revision}/winldd-win64.zip",
+            "dir": "winldd-{revision}",
+            "size": 128684,
+            "sha256": "0069f0d11d4ad6df068a068c003d22fe7dbec192a47bba64b2e115e9c8ce41d8"
+          }
+        ]
+      }
+    },
+    {
+      "id": "playwright-browsers",
+      "name": "Chrome for Testing",
+      "program": "Playwright",
+      "pack": "browser",
+      "platform": "macos",
+      "version": "1.66.1",
+      "max_size": 1073741824,
+      "source": {
+        "kind": "playwright",
+        "package": "playwright-core",
+        "integrity": "sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==",
+        "chrome": "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+        "archives": [
+          {
+            "name": "chromium",
+            "revision": "1260",
+            "browser_version": "161.0.8219.4",
+            "host": "cdn.playwright.dev",
+            "path": "/builds/cft/{browser_version}/mac-arm64/chrome-mac-arm64.zip",
+            "dir": "chromium-{revision}",
+            "size": 203772932,
+            "sha256": "8a19ebf4f00a0c1a45565d5bdba8d256dcdca26c1abc467515b01e0ad95a85bf"
+          },
+          {
+            "name": "chromium-headless-shell",
+            "revision": "1260",
+            "browser_version": "161.0.8219.4",
+            "host": "cdn.playwright.dev",
+            "path": "/builds/cft/{browser_version}/mac-arm64/chrome-headless-shell-mac-arm64.zip",
+            "dir": "chromium_headless_shell-{revision}",
+            "size": 107967426,
+            "sha256": "e83e1a940a6cda44cdc72a07c85da0452997723018761cf560de28cb7d3535c7"
+          },
+          {
+            "name": "ffmpeg",
+            "revision": "1013",
+            "host": "cdn.playwright.dev",
+            "path": "/dbazure/download/playwright/builds/ffmpeg/{revision}/ffmpeg-mac-arm64.zip",
+            "dir": "ffmpeg-{revision}",
+            "size": 1430308,
+            "sha256": "63e48ce8d4a6d9d496383e5ac557b26466e719fa29126bbbd5f5f7016ac9229c"
+          }
+        ]
+      }
     }
   ]
 }

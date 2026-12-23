@@ -228,7 +228,8 @@ def exercise(h, project, fresh):
     assert not any(a.startswith("/PORT=") for a in setup[0]["args"]), "8765 was free"
     assert items() == [], items()
     observed = machine(win)["observation"]["components"]
-    assert observed == {"dos-win-mcp": {"version": "0.5.0", "desktop": "ready", "elevated": False}}
+    assert observed == {"dos-win-mcp": {"version": "0.5.0", "desktop": "ready", "elevated": False},
+                        "playwright-browsers": {"version": None}}
     assert machine(win)["components"][0]["installed"] == "0.5.0"
     assert sql(f"SELECT outcome FROM component_installs WHERE machine_id='{win}'") == "installed"
     cached = h.state / "components/dos-win-mcp/0.5.0" / SETUP
@@ -260,14 +261,14 @@ def exercise(h, project, fresh):
     call(f"projects/{pid}/members", {"login": h.USER, "role": "admin"})
     member = line(remote=h.USER)
     assert "newer" not in member and "revision" not in member and "download" not in member, member
-    call("components/dos-win-mcp/adopt", {"version": "0.6.0", "revision": current["revision"]},
+    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0", "revision": current["revision"]},
          remote=h.USER, status=403)
-    call("components/dos-win-mcp/adopt", {"version": "0.6.0", "revision": current["revision"] - 1}, status=409)
-    call("components/dos-win-mcp/adopt", {"version": "0.7.0", "revision": current["revision"]}, status=400)
-    call("components/dos-win-mcp/adopt", {"version": "0.6.0;x", "revision": current["revision"]}, status=400)
+    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0", "revision": current["revision"] - 1}, status=409)
+    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.7.0", "revision": current["revision"]}, status=400)
+    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0;x", "revision": current["revision"]}, status=400)
     print("✓ A new minor is held with one amber item; only the owner can Use it", flush=True)
 
-    call("components/dos-win-mcp/adopt", {"version": "0.6.0", "revision": current["revision"]})
+    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0", "revision": current["revision"]})
     assert pinned()["version"] == "0.6.0" and pinned()["pinned_by"] == "local"
     assert "newer" in line() and line()["newer"] is None and items() == []
     assert installed() == "0.5.1"

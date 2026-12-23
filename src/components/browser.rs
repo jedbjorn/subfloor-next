@@ -1,9 +1,9 @@
-//! The Browser add-on on Linux: Playwright's own browser builds (Chrome for
-//! Testing, its headless shell and ffmpeg), pinned per Subfloor release.
+//! The Browser add-on: Playwright's own browser builds (Chrome for Testing,
+//! its headless shell and ffmpeg), pinned per platform and Subfloor release.
 //! The server downloads every archive once, keeps it only when it matches
-//! the pin, and delivers it: unpacked on Local, over the runner on a Linux
-//! dev account, and as one verified tarball onto a test box. A check sees
-//! the same folder at the same path on every target. Machines need no
+//! the pin, and delivers it: unpacked on Local, over the runner on a
+//! dev account, and as one verified tarball onto a test box. A check on
+//! Linux sees the same folder at the same path on every target. Machines need no
 //! internet access and Playwright itself never downloads a browser.
 use super::{
     catalog::{self, Component, Manifest, Version},
@@ -35,6 +35,9 @@ const MAX_JSON: u64 = 1 << 20;
 
 pub const NOT_IN_BUILD: &str = "The Browser add-on is not available in this build yet.";
 pub const LIBRARIES: &str = "Chrome needs nss, atk, cups, libdrm, mesa (gbm), libxkbcommon, pango and alsa-lib on this machine; ask DevOps to install them.";
+pub const NO_START: &str =
+    "Chrome did not start on this machine. Install its pending system updates, then test again.";
+pub const RUNNER: &str = "This machine's dev runner cannot prepare the browsers. Replace it with this server's scripts/subfloor-dev-runner. A Mac needs Apple silicon.";
 pub const MISMATCH: &str = "The project's Playwright version has no prepared browsers.";
 pub const NOT_PREPARED: &str =
     "The browsers on this machine are still being prepared. Try again in a few minutes.";
@@ -52,8 +55,23 @@ pub fn init(state: &Path) {
     let _ = STATE.set(state.to_path_buf());
 }
 
+/// The Linux builds: Local and the test boxes.
 pub fn component() -> Option<&'static Component> {
-    catalog::find(ID)
+    catalog::find(ID, "linux")
+}
+
+/// What a failed setup test asks for.
+pub fn failed(platform: &str) -> &'static str {
+    if platform == "linux" {
+        LIBRARIES
+    } else {
+        NO_START
+    }
+}
+
+/// Whether the machine's runner says it can take this platform's builds.
+pub fn supported(observation: &Value) -> bool {
+    observation["pack_versions"][PACK].is_number()
 }
 
 /// Local's browsers: `$SF_STATE/components/browser/<version>`.

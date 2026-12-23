@@ -394,7 +394,8 @@ pub fn ensure(app: &App, machine: Machine, observation: &Value) {
         let mut wanted_here = Vec::new();
         for c in candidates {
             match wanted(&app, &machine, c).await {
-                Ok(true) => wanted_here.push(c),
+                Ok(true) if c.desktop() || browser::supported(&observation) => wanted_here.push(c),
+                Ok(true) => {}
                 Ok(false) => {}
                 Err(e) => eprintln!("Component {} upkeep stopped: {e}", c.id),
             }

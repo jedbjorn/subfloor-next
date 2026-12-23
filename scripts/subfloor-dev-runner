@@ -35,16 +35,19 @@ MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
 MAX_BROWSERS = 1024 * 1024 * 1024
 MAX_UNPACKED = 3 * 1024 * 1024 * 1024
-RUNNER_VERSION = "1.3.1"
+RUNNER_VERSION = "1.4.0"
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
-    "macos": {"macos": 1, "postgres": 1, "pm2": 1},
-    "windows": {"windows": 2, "revit": 1},
+    "macos": {"macos": 1, "postgres": 1, "pm2": 1, "browser": 1},
+    "windows": {"windows": 2, "revit": 1, "browser": 1},
 }
+# The Mac build is for Apple silicon only.
+if SYSTEM == "macos" and platform.machine() != "arm64":
+    del PACK_VERSIONS["macos"]["browser"]
 VERSION = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}")
 DESKTOP_PORT = 8765
 # Playwright's browser builds, as the host delivered them. One version is
-# kept; a check binds it read-only at the same path on every Linux target.
+# kept; Linux binds it read-only at the same path on every target.
 BROWSERS = PAIR.with_name("components") / "browser"
 BROWSER_MOUNT = "/opt/subfloor/browser"
 MARKER = ".subfloor-component.json"
@@ -75,7 +78,7 @@ def capabilities():
             tools.append("postgres")
         if all(map(shutil.which, ("pm2", "node"))):
             tools.append("pm2")
-    if SYSTEM == "linux" and browser_status(BROWSERS):
+    if "browser" in PACK_VERSIONS.get(SYSTEM, {}) and browser_status(BROWSERS):
         tools.append("browser")
     return tools, revit
 
@@ -431,6 +434,8 @@ def test_setup(pack, revit, root):
     """Accept only a small, well-formed version line. Never relay tool logs."""
     number = r"[0-9]+(?:\.[0-9]+)+"
     browser = browser_status(BROWSERS) if pack == "browser" else None
+    if browser and SYSTEM != "linux":
+        return f"Playwright {browser['version']} / Chrome {browser['chrome_version']}" if browser_opens(browser, root) else ""
     if SYSTEM == "linux":
         # A fresh PID namespace ensures detached daemons and descendants die
         # on every exit path, even if a cleanup command or SSH itself fails.
@@ -603,14 +608,36 @@ def install_component(request, root):
     return result
 
 
-# Playwright's browser builds on a Linux dev account. The server sends each
+# Playwright's browser builds on a dev account. The server sends each
 # verified archive; this runner checks every SHA-256 again, unpacks them into
 # a private folder and keeps one version. Archive contents are never read
 # back to the server: only versions and fixed words.
 def browser_env(mount, browser):
     """What a check receives. Playwright itself never downloads a browser."""
     return dict(PLAYWRIGHT_BROWSERS_PATH=mount, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="1",
-                SF_CHROME=f"{mount}/{browser['chrome']}", SF_PLAYWRIGHT_VERSION=browser["version"])
+                SF_CHROME=os.path.join(mount, *browser["chrome"].split("/")),
+                SF_PLAYWRIGHT_VERSION=browser["version"])
+
+
+def browser_opens(browser, root):
+    """Windows and macOS: the headless Chrome renders one blank page."""
+    if SYSTEM == "windows":
+        windows_drive_job()
+    folder = BROWSERS / browser["version"]
+    shells = [p for p in folder.glob("chromium_headless_shell-*/*/chrome-headless-shell*")
+              if p.name in ("chrome-headless-shell", "chrome-headless-shell.exe")]
+    if len(shells) != 1:
+        return False
+    code, output = execute([str(shells[0]), "--no-first-run", "--disable-gpu", f"--user-data-dir={root / 'profile'}",
+                            "--dump-dom", "data:text/html,<p>subfloor</p>"],
+                           root, check_environment(root), limit=16384, timeout=20)
+    return code == 0 and "<p>subfloor</p>" in output
+
+
+def program_path(path):
+    """Chrome's own path: a Mac application's name holds single spaces."""
+    return ("  " not in path and not any(part.endswith(" ") for part in path.split("/"))
+            and relative(path.replace(" ", "_")))
 
 
 def relative(path):
@@ -628,7 +655,7 @@ def browser_marker(folder, version=None):
             and marker["id"] == "playwright-browsers" and isinstance(marker["version"], str)
             and VERSION.fullmatch(marker["version"]) and marker["version"] == (version or folder.name)
             and isinstance(marker["sha256"], str) and SHA256.fullmatch(marker["sha256"])
-            and isinstance(marker["chrome"], str) and relative(marker["chrome"])
+            and isinstance(marker["chrome"], str) and program_path(marker["chrome"])
             and isinstance(marker["chrome_version"], str) and DOTTED.fullmatch(marker["chrome_version"])):
         return None
     chrome = folder / marker["chrome"]
@@ -699,6 +726,25 @@ def receive(size, sha256, path):
     return digest.hexdigest() == sha256
 
 
+def replace_folder(stage, final):
+    """Put stage in final's place. False while Windows holds a file open:
+    a running Chrome, or a virus scanner reading what was just unpacked."""
+    old = final.with_name(".old-" + uuid.uuid4().hex[:8])
+    for attempt in range(20):
+        try:
+            if final.is_dir() and not final.is_symlink():
+                final.rename(old)
+            stage.rename(final)
+            return True
+        except PermissionError:
+            if SYSTEM != "windows":
+                raise
+            time.sleep(0.5)
+    if old.is_dir() and not final.exists():
+        old.rename(final)
+    return False
+
+
 def install_browser(request, root, dest):
     """Receive, verify and unpack the browsers. Never relays archive text."""
     import zipfile
@@ -715,7 +761,8 @@ def install_browser(request, root, dest):
     if sys.stdin.buffer.read(1):
         return dict(result, outcome="failed", error="unexpected input")
     dest.mkdir(mode=0o700, parents=True, exist_ok=True)
-    stage = dest / (".partial-" + uuid.uuid4().hex)
+    # Short: Windows limits a whole path to 260 characters.
+    stage = dest / (".partial-" + uuid.uuid4().hex[:8])
     try:
         for item, path in received:
             unzip_into(path, stage / item["dir"])
@@ -731,14 +778,15 @@ def install_browser(request, root, dest):
         shutil.rmtree(stage, ignore_errors=True)
         return dict(result, outcome="failed", error="layout")
     final = dest / request["version"]
-    if final.is_dir() and not final.is_symlink():
-        shutil.rmtree(final)
-    stage.rename(final)
-    # One version is kept: the one just installed.
+    if not replace_folder(stage, final):
+        shutil.rmtree(stage, ignore_errors=True)
+        return dict(result, outcome="busy")
+    # One version is kept: the one just installed. A file still in use on
+    # Windows is removed with the next version.
     for entry in dest.iterdir():
         if entry.name != final.name:
             if entry.is_dir() and not entry.is_symlink():
-                shutil.rmtree(entry)
+                shutil.rmtree(entry, ignore_errors=SYSTEM == "windows")
             else:
                 entry.unlink()
     status = browser_status(dest)
@@ -746,14 +794,14 @@ def install_browser(request, root, dest):
 
 
 def browser_request(request):
-    require(SYSTEM == "linux" and set(request) == {
+    require("browser" in PACK_VERSIONS.get(SYSTEM, {}) and set(request) == {
         "protocol", "operation", "machine", "id", "version", "sha256", "size", "signer",
         "archives", "chrome", "chrome_version"})
     archives = request["archives"]
     require(request["id"] == "playwright-browsers" and request["signer"] == ""
             and type(request["version"]) is str and VERSION.fullmatch(request["version"])
             and type(request["sha256"]) is str and SHA256.fullmatch(request["sha256"])
-            and type(request["chrome"]) is str and relative(request["chrome"])
+            and type(request["chrome"]) is str and program_path(request["chrome"])
             and type(request["chrome_version"]) is str and DOTTED.fullmatch(request["chrome_version"])
             and type(archives) is list and 1 <= len(archives) <= 8)
     dirs = set()
@@ -905,7 +953,7 @@ def main():
     versions = PACK_VERSIONS.get(SYSTEM, {})
     # macOS verification still supports both services. Setup tests need a
     # private process and network namespace before starting either daemon.
-    tests = ["macos"] if SYSTEM == "macos" else list(versions)
+    tests = [p for p in versions if SYSTEM != "macos" or p in ("macos", "browser")]
     if SYSTEM == "linux" and not os.access("/usr/bin/bwrap", os.X_OK):
         tests = []
     year = request.get("revit_year", "")
@@ -934,9 +982,9 @@ def main():
             with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch, ignore_cleanup_errors=True) as tmp:
                 entry = desktop_status(Path(tmp))
             result["components"] = {"dos-win-mcp": entry or dict(version=None, desktop="missing", elevated=False)}
-        if SYSTEM == "linux" and request["operation"] == "status" and ready:
+        if "browser" in versions and request["operation"] == "status" and ready:
             browser = browser_status(BROWSERS)
-            result["components"] = {"playwright-browsers": dict(version=browser and browser["version"])}
+            result.setdefault("components", {})["playwright-browsers"] = dict(version=browser and browser["version"])
         if request["operation"] == "component" and ready:
             with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch, ignore_cleanup_errors=True) as tmp:
                 if request["id"] == "playwright-browsers":

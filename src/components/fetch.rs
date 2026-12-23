@@ -240,7 +240,7 @@ pub struct Upstream {
 pub fn cache_path(state: &Path, c: &Component, version: Version) -> PathBuf {
     state
         .join("components")
-        .join(&c.id)
+        .join(c.folder())
         .join(version.to_string())
         .join(&c.file)
 }
@@ -504,7 +504,7 @@ pub async fn cached(
 
 /// Keep only the cached versions still named by a pin.
 pub async fn prune(state: &Path, c: &Component, keep: &[String]) {
-    let root = state.join("components").join(&c.id);
+    let root = state.join("components").join(c.folder());
     let Ok(mut entries) = tokio::fs::read_dir(&root).await else {
         return;
     };

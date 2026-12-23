@@ -38,7 +38,7 @@ elif fault == "missing":
 elif fault == "version":
     result["pack_versions"]["postgres"] = 2
 elif fault == "changed":
-    result["runner_version"] = "1.4.0"
+    result["runner_version"] = "9.0.0"
 if op == "test":
     assert set(request) == {"protocol","operation","machine","run","pack","version","revit_year"}
     assert sys.stdin.buffer.read() == b""
@@ -198,7 +198,7 @@ def exercise(h, project, fresh):
         assert readiness(vm, "postgres", status) == result
         assert "private-" not in json.dumps(call(endpoint, remote=h.USER))
     fault.write_text("changed")
-    assert test(vm, "postgres")["runner_version"] == "1.4.0"
+    assert test(vm, "postgres")["runner_version"] == "9.0.0"
     fault.unlink()
     call(check, {})
     readiness(vm, "postgres", "stale")

@@ -25,6 +25,9 @@ from fleet import until
 NOT_IN_BUILD = "The Browser add-on is not available in this build yet."
 LIBRARIES = ("Chrome needs nss, atk, cups, libdrm, mesa (gbm), libxkbcommon, pango and alsa-lib on this machine; "
              "ask DevOps to install them.")
+NO_START = "Chrome did not start on this machine. Install its pending system updates, then test again."
+RUNNER = ("This machine's dev runner cannot prepare the browsers. Replace it with this server's "
+          "scripts/subfloor-dev-runner. A Mac needs Apple silicon.")
 MISMATCH = "The project's Playwright version has no prepared browsers."
 FIRST_USE = "Hashed on its first download: Playwright publishes no checksums for its browsers."
 CHECKSUM = "The download did not match its checksum. Nothing was installed."
@@ -73,7 +76,7 @@ class Npm:
             {"name": "chromium", "revision": revision, "browserVersion": chrome, "installByDefault": True},
             {"name": "chromium-headless-shell", "revision": revision, "browserVersion": chrome},
             {"name": "firefox", "revision": "1490", "browserVersion": "142.0"},
-            {"name": "ffmpeg", "revision": "1011"}]}
+            {"name": "ffmpeg", "revision": "1011"}, {"name": "winldd", "revision": "1007"}]}
         tgz = io.BytesIO()
         with tarfile.open(fileobj=tgz, mode="w:gz") as t:
             for name, body in (("package/package.json", json.dumps({"name": "playwright-core", "version": version})),
@@ -90,6 +93,11 @@ class Npm:
             f"/cft/{chrome}/linux64/chrome-headless-shell-linux64.zip": archive({
                 "chrome-headless-shell-linux64/chrome-headless-shell": TRUE}),
             "/ffmpeg/1011/ffmpeg-linux.zip": archive({"ffmpeg-linux": TRUE}),
+            f"/cft/{chrome}/win64/chrome-win64.zip": archive({"chrome-win64/chrome.exe": TRUE}),
+            f"/cft/{chrome}/win64/chrome-headless-shell-win64.zip": archive({
+                "chrome-headless-shell-win64/chrome-headless-shell.exe": TRUE}),
+            "/ffmpeg/1011/ffmpeg-win64.zip": archive({"ffmpeg-win64.exe": TRUE}),
+            "/winldd/1007/winldd-win64.zip": archive({"PrintDeps.exe": TRUE}),
         }
         self.items[version] = dict(tgz=tgz, chrome=chrome, revision=revision, files=files,
                                    integrity=integrity or "sha512-" + base64.b64encode(hashlib.sha512(tgz).digest()).decode())
@@ -127,7 +135,7 @@ class Npm:
                 # does: Chrome for Testing to Google's bucket, ffmpeg to its
                 # Microsoft host. Any other path is not found.
                 for pattern, target in ((r"/builds(/cft/.+)", "/chrome-for-testing-public"),
-                                        (r"/dbazure/download/playwright/builds(/ffmpeg/.+)", "/microsoft")):
+                                        (r"/dbazure/download/playwright/builds(/(?:ffmpeg|winldd)/.+)", "/microsoft")):
                     if (m := re.fullmatch(pattern, path)) and any(m[1] in i["files"] for i in npm.items.values()):
                         self.send_response(302)
                         self.send_header("Location", target + m[1] + "?sig=fixture")
@@ -184,13 +192,13 @@ def test_pins(path):
     hosts, paths and folders stay the shipped templates. The server reads it
     only while its downloads go to this loopback fake."""
     pins = json.loads((Path(__file__).parent.parent / "src/runner/components.json").read_text())
-    entry = next(c for c in pins["components"] if c["id"] == "playwright-browsers")
-    entry["version"] = "1.57.0"
-    entry["source"]["integrity"] = "placeholder"
-    for item in entry["source"]["archives"]:
-        item.update(revision="placeholder", size=0, sha256="placeholder")
-        if "browser_version" in item:
-            item["browser_version"] = "placeholder"
+    for entry in [c for c in pins["components"] if c["id"] == "playwright-browsers"]:
+        entry["version"] = "1.57.0"
+        entry["source"]["integrity"] = "placeholder"
+        for item in entry["source"]["archives"]:
+            item.update(revision="placeholder", size=0, sha256="placeholder")
+            if "browser_version" in item:
+                item["browser_version"] = "placeholder"
     path.write_text(json.dumps(pins))
     return path
 
@@ -235,16 +243,18 @@ def exercise(h, project, fresh):
         observed = call(f"{endpoint}/{machine}/check", {})["observation"]
         assert observed["available"] is True and observed["runner"] is True, observed
         # The background upkeep lists releases first; a placeholder line never shows Preparing.
+        platform = target(machine)["platform"]
         until(lambda: sql("SELECT count(*) FROM component_listings WHERE component='playwright-browsers' "
-                          "AND checked_at > now()-interval '10 minutes'"), lambda n: n == "1", timeout=30)
+                          f"AND platform='{platform}' AND checked_at > now()-interval '10 minutes'"), lambda n: n == "1", timeout=30)
         until(lambda: line(machine)["label"], lambda label: label != "Preparing", timeout=90)
         return observed
 
     def relist():
         sql("UPDATE component_listings SET checked_at=now()-interval '1 hour'")
 
-    def pinned():
-        return next(c for c in call("components")["components"] if c["id"] == "playwright-browsers")
+    def pinned(platform="linux"):
+        return next(c for c in call("components")["components"]
+                    if c["id"] == "playwright-browsers" and c["platform"] == platform)
 
     def configure(machine, packs, **extra):
         t = target(machine)
@@ -261,7 +271,7 @@ def exercise(h, project, fresh):
 
     # ---- The test pin list's browsers pin carries placeholders: refused with one sentence.
     packs = {p["id"]: p for p in call(endpoint)["packs"]}
-    assert packs["browser"]["platforms"] == ["linux"] and packs["browser"]["version"] == 1, packs["browser"]
+    assert packs["browser"]["platforms"] == ["linux", "windows", "macos"] and packs["browser"]["version"] == 1, packs["browser"]
     assert pinned()["pinned"]["version"] == "1.57.0" and pinned()["message"] == NOT_IN_BUILD, pinned()
     assert lines(local) == [], "no line until a project uses the add-on"
     upstream.publish("1.58.0", "1190")
@@ -276,9 +286,9 @@ def exercise(h, project, fresh):
 
     # ---- The owner's Use hashes 1.58.0 on its first download; Check prepares Local.
     call(f"projects/{pid}/members", {"login": h.USER, "role": "admin"})
-    call("components/playwright-browsers/adopt", {"version": "1.58.0", "revision": current["revision"]},
+    call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.58.0", "revision": current["revision"]},
          remote=h.USER, status=403)
-    call("components/playwright-browsers/adopt", {"version": "1.58.0", "revision": current["revision"]})
+    call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.58.0", "revision": current["revision"]})
     assert pinned()["pinned"]["version"] == "1.58.0" and pinned()["pinned"]["source"] == "adopted"
     assert pinned()["message"] == "" and pinned()["cached"] is True
     fetched = list(upstream.downloads)
@@ -411,15 +421,43 @@ def exercise(h, project, fresh):
     # ---- Test boxes: rolling keeps the host's files; snapshot gets them at every take.
     boxes(h, pid, fresh)
 
-    # ---- A Windows machine is never offered the Linux build.
+    # ---- A Windows machine gets the Windows builds, from a pin and a cache of their own.
     win = register("Windows dev", "windows", "win-dev", "windows-fixture", "windows-home")
-    observed = call(f"{endpoint}/{win}/check", {})["observation"]
-    assert "playwright-browsers" not in json.dumps(observed.get("components", {})), observed
-    assert lines(win) == [] and "browser" not in target(win)["observation"]["tools"]
-    assert not [c for c in calls(h) if c.get("id") == "playwright-browsers" and c.get("platform") != "linux"]
-    assert sql(f"SELECT count(*) FROM component_installs WHERE machine_id='{win}' "
-               "AND component='playwright-browsers'") == "0"
-    print("✓ A Windows machine is not offered the Linux build", flush=True)
+    call(f"{endpoint}/{win}/check", {})
+    assert lines(win) == [], "no line until a project uses the add-on"
+    before = len(upstream.downloads)
+    configure(win, ["windows", "browser"])
+    check(win)
+    current = line(win)
+    assert (current["label"], current["newer"]) == ("Not available", "1.58.0"), current
+    call("components/playwright-browsers/adopt", {"platform": "windows", "version": "1.58.0",
+                                                  "revision": current["revision"]})
+    assert pinned("windows")["pinned"]["version"] == "1.58.0" and pinned("macos")["pinned"]["version"] == "1.57.0"
+    check(win)
+    assert (line(win)["installed"], line(win)["label"]) == ("1.58.0", "Ready"), line(win)
+    fetched = upstream.downloads[before:]
+    assert len(fetched) == 5 and not [f for f in fetched if "linux" in f or "mac" in f], fetched
+    folder = h.state / "windows-home/.config/subfloor-next/components/browser/1.58.0"
+    assert (folder / "chromium-1190/chrome-win64/chrome.exe").read_bytes() == TRUE
+    assert (folder / "winldd-1007/PrintDeps.exe").exists() and (folder / "winldd-1007/INSTALLATION_COMPLETE").exists()
+    assert sorted(p.name for p in (h.state / "components").iterdir() if p.name.startswith("playwright")) == \
+        ["playwright-browsers", "playwright-browsers-windows"]
+    receipt = test(win)
+    assert receipt["status"] == "passed" and receipt["observed"] == "Playwright 1.58.0 / Chrome 140.0.7339.16", receipt
+    fault = h.state / "windows-home/fault"
+    fault.write_text("nochrome")
+    receipt = test(win)
+    assert (receipt["status"], receipt["detail"]) == ("failed", NO_START), receipt
+    fault.unlink()
+    assert test(win)["status"] == "passed"
+    # A runner from before this add-on: told to replace it, and nothing is sent.
+    sent = len(calls(h, operation="component"))
+    sql(f"UPDATE dev_machines SET observation=observation #- '{{pack_versions,browser}}' WHERE id='{win}'")
+    assert (line(win)["label"], line(win)["message"]) == ("Not available", RUNNER), line(win)
+    check(win)
+    assert line(win)["label"] == "Ready" and len(calls(h, operation="component")) == sent
+    print("✓ A Windows machine gets the Windows builds and its setup test opens a page; an old runner is named",
+          flush=True)
 
     # ---- A pinned hash that no longer matches is refused; nothing changes.
     upstream.publish("1.59.0", "1195", "141.0.7390.3")
@@ -427,7 +465,7 @@ def exercise(h, project, fresh):
     check()
     newer = line()["newer"]
     assert newer == "1.59.0", line()
-    call("components/playwright-browsers/adopt", {"version": "1.59.0", "revision": line()["revision"]})
+    call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.59.0", "revision": line()["revision"]})
     item = upstream.items["1.59.0"]
     path = "/cft/141.0.7390.3/linux64/chrome-linux64.zip"
     item["files"][path] = archive({"chrome-linux64/chrome": TRUE, "chrome-linux64/extra": b"changed"})
@@ -442,7 +480,7 @@ def exercise(h, project, fresh):
     upstream.publish("1.60.0", "1200", integrity="sha512-" + base64.b64encode(b"0" * 64).decode())
     relist()
     check()
-    refused = call("components/playwright-browsers/adopt", {"version": "1.60.0", "revision": line()["revision"]},
+    refused = call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.60.0", "revision": line()["revision"]},
                    status=502)
     assert refused["error"] == CHECKSUM, refused
     assert pinned()["pinned"]["version"] == "1.59.0"
@@ -454,7 +492,7 @@ def exercise(h, project, fresh):
     sql("UPDATE component_listings SET problem=NULL,problem_version=NULL,newer=NULL")
     upstream.publish("1.61.0", "1205", "142.0.7444.2")
     relist()
-    call("components/playwright-browsers/adopt", {"version": "1.61.0", "revision": line()["revision"]})
+    call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.61.0", "revision": line()["revision"]})
     check()
     assert line()["installed"] == "1.61.0" and sorted(p.name for p in local_root.iterdir()) == ["1.61.0"]
     assert target(local)["readiness"]["browser"]["state"] == "stale", "the receipt proved 1.58.0"

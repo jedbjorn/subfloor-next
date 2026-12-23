@@ -59,6 +59,13 @@ def execute(command, cwd, env, *, stdin=None, limit=32768, timeout=900):
     if command[:4] == ["pwsh", "-NoProfile", "-NonInteractive", "-Command"] and "$PSVersionTable" in command[4]:
         # The Windows add-on's own setup test, unchanged from v1.
         return 0, "7.4.0\r\ngit version 2.50.0.windows.1\r\n"
+    if Path(command[0]).name == "chrome-headless-shell.exe":
+        # The Browser add-on's setup test: one blank page, a profile of its own.
+        assert command[-1] == "data:text/html,<p>subfloor</p>" and command[-2] == "--dump-dom", command
+        assert f"--user-data-dir={Path(cwd) / 'profile'}" in command and env["HOME"].startswith(str(cwd)), command
+        if fault() == "nochrome":
+            return 0xC0000135, ""
+        return 0, "private warning\r\n<html><head></head><body><p>subfloor</p></body></html>\r\n"
     # Children start from the account's folders only.
     assert "SF_FIXTURE_DECOY" not in env and "HOME" not in env, env
     assert env["LOCALAPPDATA"] == str(local) and env["TEMP"] == str(cwd)

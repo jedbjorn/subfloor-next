@@ -10,8 +10,8 @@ independent mirror to compare against: its CDN serves Chrome for Testing
 straight from Google's bucket and ffmpeg from one Microsoft host. So this
 script records what the publisher serves today, and the server refuses any
 later download that differs. The package's own npm integrity (sha512) is
-checked before its browsers.json is read. It rewrites the playwright-browsers entry
-in src/runner/components.json in place and prints what it recorded. Review
+checked before its browsers.json is read. It rewrites the playwright-browsers entries
+(Linux, Windows, macOS) in src/runner/components.json in place and prints what it recorded. Review
 the diff, run `cargo test --locked --offline catalog` and commit it.
 
 Nothing is installed or run. Archives are kept in a temporary folder that is
@@ -57,9 +57,8 @@ def main():
         raise SystemExit("Usage: scripts/pin-playwright-browsers <major.minor.patch>")
     version = sys.argv[1]
     pins = json.loads(PINS.read_text())
-    entry = next(c for c in pins["components"] if c["id"] == "playwright-browsers")
-    source = entry["source"]
-    package = source["package"]
+    entries = [c for c in pins["components"] if c["id"] == "playwright-browsers"]
+    package = entries[0]["source"]["package"]
 
     record = json.loads(get(f"{REGISTRY}/{package}/{version}", 1 << 20))
     integrity = record["dist"]["integrity"]
@@ -71,7 +70,7 @@ def main():
 
     recorded = []
     with tempfile.TemporaryDirectory() as tmp:
-        for archive in source["archives"]:
+        for entry, archive in [(e, a) for e in entries for a in e["source"]["archives"]]:
             build = builds[archive["name"]]
             revision = build["revision"]
             browser_version = build.get("browserVersion", "")
@@ -82,21 +81,21 @@ def main():
             if "browser_version" in archive:
                 archive["browser_version"] = browser_version
             archive["size"], archive["sha256"] = size, sha256
-            recorded.append((archive["name"], revision, browser_version, size, sha256))
+            recorded.append((entry["platform"], archive["name"], revision, browser_version, size, sha256))
 
-    entry["version"] = version
-    source["integrity"] = integrity
-    total = sum(r[3] for r in recorded)
-    if total > entry["max_size"]:
-        raise SystemExit("The archives exceed max_size; raise it deliberately first.")
+    for entry in entries:
+        entry["version"] = version
+        entry["source"]["integrity"] = integrity
+        if sum(a["size"] for a in entry["source"]["archives"]) > entry["max_size"]:
+            raise SystemExit("The archives exceed max_size; raise it deliberately first.")
     text = json.dumps(pins, indent=2) + "\n"
     # Keep the one-line sources the rest of the list uses.
     text = re.sub(r'"source": \{\n\s+"kind": "github",\n\s+"repo": ("[^"]+"),\n\s+"sums": ("[^"]+")\n\s+\}',
                   r'"source": { "kind": "github", "repo": \1, "sums": \2 }', text)
     PINS.write_text(text)
     print(f"Playwright {version} ({integrity[:19]}…)")
-    for name, revision, browser_version, size, sha256 in recorded:
-        print(f"  {name} r{revision} {browser_version or '-'} {size} bytes sha256 {sha256}")
+    for platform, name, revision, browser_version, size, sha256 in recorded:
+        print(f"  {platform} {name} r{revision} {browser_version or '-'} {size} bytes sha256 {sha256}")
 
 
 if __name__ == "__main__":

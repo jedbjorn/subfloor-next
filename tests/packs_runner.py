@@ -150,7 +150,7 @@ def synthetic_targets(runner, home, status):
             patch.dict(os.environ, {"ProgramFiles": str(programs)}), \
             patch("shutil.which", side_effect=lambda name: name):
         info = invoke(status)
-        assert info["tools"] == info["test_packs"] == ["windows", "revit"]
+        assert info["tools"] == ["windows", "revit"] and info["test_packs"] == ["windows", "revit", "browser"]
         assert info["revit_years"] == ["2024", "2026"]
         with patch("shutil.which", return_value=None):
             missing = invoke(status)
@@ -172,7 +172,7 @@ def synthetic_targets(runner, home, status):
         assert not list(programs.rglob("*.addin"))
         main.__globals__.update(SYSTEM="macos", SHELL="/bin/sh")
         info = invoke(status)
-        assert info["test_packs"] == ["macos"] and "postgres" in info["tools"]
+        assert info["test_packs"] == ["macos", "browser"] and "postgres" in info["tools"]
         invoke(setup(status, "pm2"), refuse=True)
         invoke(setup(status, "postgres"), refuse=True)
         assert invoke(setup(status, "macos"))["observed"] == "Xcode tools / Apple clang 16.0.0"
@@ -203,7 +203,7 @@ def exercise():
             return json.loads(answer.stdout)
 
         info = invoke(status)
-        assert info["ready"] and info["runner_version"] == "1.3.1" and info["setup_test"]
+        assert info["ready"] and info["runner_version"] == "1.4.0" and info["setup_test"]
         assert info["pack_versions"] == {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1}
         assert set(info["test_packs"]) == set(info["pack_versions"])
         request = setup(status, "linux")

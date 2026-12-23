@@ -16,7 +16,7 @@
     using = line.id
     error = ''
     try {
-      await api('/components/' + line.id + '/adopt', { version: line.newer, revision: line.revision },
+      await api('/components/' + line.id + '/adopt', { platform: line.platform, version: line.newer, revision: line.revision },
         AbortSignal.timeout(1_200_000))
       checked()
     } catch (e) { error = message(e) }

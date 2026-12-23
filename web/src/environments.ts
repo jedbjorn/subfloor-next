@@ -25,7 +25,7 @@ export type Snapshot = {
 }
 /** A program the host installs and keeps current on this machine, as one fixed line. */
 export type ComponentLine = {
-  id: string; name: string; program: string; pack: string; installed: string | null; pinned: string | null
+  id: string; platform: string; name: string; program: string; pack: string; installed: string | null; pinned: string | null
   label: string; level: 'good' | 'warn' | 'accent'; message: string
   /** Owner only: a newer minor or major release waiting for Use, and the pin's revision. */
   newer?: string | null; revision?: number
