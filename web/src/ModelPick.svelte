@@ -6,7 +6,7 @@
 
   // A sprint seat's model, picked from the lists the harness reports. Never
   // typed: what is not listed cannot be chosen. OpenCode's list is the vault's,
-  // as the preset editor shows it; it takes DEV seats only and has no effort.
+  // as the preset editor shows it; it takes DEV seats only.
   type Pickable = 'claude' | 'codex' | 'opencode'
   let { provider = $bindable('claude'), model = $bindable(''), effort = $bindable(''), label = 'Model', opencode = false }:
     { provider: Pickable; model: string; effort: string; label?: string; opencode?: boolean } = $props()
@@ -17,7 +17,7 @@
   let listed = $derived(provider === 'opencode'
     ? (openReady ? profile!.models.map(m => ({ id: m, text: m })) : [])
     : (list?.models ?? []).map(m => ({ id: m.id, text: optionText(m) })))
-  let levels = $derived(model && provider !== 'opencode' ? efforts(provider, model) : [])
+  let levels = $derived(model ? efforts(provider, model) : [])
   let reading = $derived(provider !== 'opencode' && models.listing[provider])
   // A seat that cannot take OpenCode drops it.
   $effect(() => { if (provider === 'opencode' && !opencode) { provider = 'claude'; model = ''; effort = '' } })
@@ -38,7 +38,7 @@
     <option value="">{reading ? 'Reading the list…' : listed.length ? 'Choose a model' : 'No list yet'}</option>
     {#each listed as m (m.id)}<option value={m.id}>{m.text}</option>{/each}
   </select>
-  {#if provider !== 'opencode'}
+  {#if provider !== 'opencode' || levels.length}
     <select aria-label="Effort" bind:value={effort} disabled={!model}>
       <option value="">Default effort</option>
       {#each levels.filter(l => l !== 'default') as level (level)}<option value={level}>{level}</option>{/each}

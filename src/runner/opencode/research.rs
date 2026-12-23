@@ -561,7 +561,7 @@ pub(super) async fn invoke(
     let mut cli = process::Interactive::spawn(&mut cmd).context(
         "Cannot start OpenCode for research: check Bubblewrap and the OpenCode executable.",
     )?;
-    let sid = acp::connect(&mut cli, None, model, progress, false).await?;
+    let sid = acp::connect(&mut cli, None, (model, None), progress, false).await?;
     if let Some(lease) = &research {
         ensure!(super::lead::connected(lease).await, Posture);
     }

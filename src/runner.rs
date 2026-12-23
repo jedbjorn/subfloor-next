@@ -523,10 +523,8 @@ pub async fn run(
     if job.provider == "opencode" {
         // Research is OpenCode's one isolated kind, with its own posture.
         ensure!(
-            (!job.isolated() || job.research.is_some())
-                && job.background.is_none()
-                && job.effort.is_none(),
-            "OpenCode requires a manual development lead without helpers or effort settings"
+            (!job.isolated() || job.research.is_some()) && job.background.is_none(),
+            "OpenCode requires a manual development lead without helpers"
         );
     }
     let progress = Progress::new(progress, readings);

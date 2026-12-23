@@ -50,7 +50,7 @@ async function picker(pause, fresh = true) {
   await provider.selectOption('codex')
   assert((await models.locator('option').count()) > 1, 'listed models')
   assert.equal(await dialog.getByRole('combobox', { name: 'Effort' }).count(), 1)
-  // OpenCode's models are the vault's, as the preset editor lists them; it has no effort.
+  // OpenCode's models are the vault's, as the preset editor lists them, each with OpenCode's own levels.
   await provider.selectOption('opencode')
   assert.deepEqual(await models.locator('option').allInnerTexts(), ['Choose a model', 'demo/office-8107', 'demo/office-8108'])
   assert.equal(await dialog.getByRole('combobox', { name: 'Effort' }).count(), 0)

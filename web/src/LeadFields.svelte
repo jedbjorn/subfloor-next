@@ -23,7 +23,7 @@
   let typing = $state(false)
   let custom = $derived(typing || (!!trimmed && !listed.some(m => m.id === trimmed)))
   let shown = $derived(models.listed(provider, custom ? '' : trimmed || inherited?.model || ''))
-  let levels = $derived(efforts(provider, trimmed || inherited?.model || ''))
+  let levels = $derived(efforts(provider, provider === 'opencode' ? model : trimmed || inherited?.model || ''))
   let inherit = $derived(inherited && (inherited.effort === 'default' || levels.includes(inherited.effort)))
   let loading = $derived(provider !== 'opencode' && models.listing[provider])
   let input = $state<HTMLInputElement>()
@@ -86,13 +86,22 @@
   {#if provider === 'opencode'}
     {#if available}
       <Field dense={search} label="Model ID" class="model opencode">
-        <select required aria-label="Model ID" bind:value={model}>
+        <select required aria-label="Model ID" bind:value={model} onchange={() => { effort = '' }}>
           <option value="" disabled>Choose provider/model</option>
           {#each ids as value}<option value={value}>{value}</option>{/each}
           {#if model && !ids.includes(model)}<option value={model} disabled>{model} · Unavailable</option>{/if}
         </select>
         {#if model.length > 24}<small>{model}</small>{/if}
       </Field>
+      {#if levels.length || effort}
+        <Field dense={search} label="Reasoning effort">
+          <select bind:value={effort} aria-label="Reasoning effort">
+            <option value="">Default effort</option>
+            {#each levels as level}<option value={level}>{level}</option>{/each}
+            {#if effort && !levels.includes(effort)}<option value={effort}>{effort}</option>{/if}
+          </select>
+        </Field>
+      {/if}
     {/if}
     {#if issue && (model || !available)}
       <p class="small warn" role="status">{issue}</p>

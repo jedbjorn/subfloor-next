@@ -138,7 +138,7 @@ fn search() -> Option<PathBuf> {
 }
 
 /// The trusted OpenCode executable, or the fixed setup message.
-fn binary(cfg: &Config) -> Result<PathBuf> {
+pub(super) fn binary(cfg: &Config) -> Result<PathBuf> {
     match locate(cfg) {
         Executable::Found(path) => Ok(path),
         Executable::Off => anyhow::bail!(OFF),
@@ -236,7 +236,7 @@ fn node_launcher(path: &Path) -> bool {
 
 /// `login`'s own vault accounts for a run in `project`. There is no fallback
 /// to anyone else's.
-async fn accounts(login: &str, project: Option<Uuid>) -> Result<Vec<Account>> {
+pub(super) async fn accounts(login: &str, project: Option<Uuid>) -> Result<Vec<Account>> {
     accounts::list(login, project)
         .await
         .ok()

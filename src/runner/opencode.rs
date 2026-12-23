@@ -7,6 +7,7 @@ mod approve;
 mod forms;
 pub(crate) mod forward;
 mod lead;
+mod levels;
 mod profile;
 mod research;
 mod sandbox;
@@ -14,6 +15,7 @@ mod sandbox;
 use super::{Job, Progress, Reply, process};
 use crate::models::Telemetry;
 use anyhow::{Context, Result, ensure};
+pub(crate) use levels::levels;
 pub(crate) use profile::{
     Executable, Launch, MISSING, UNTRUSTED, check, endpoint, forwarder, locate, models, pin,
     settle, valid_model,
@@ -114,7 +116,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     let sid = acp::connect(
         &mut cli,
         saved.as_deref(),
-        model,
+        (model, job.effort.as_deref()),
         progress,
         crate::questions::enabled(job),
     )

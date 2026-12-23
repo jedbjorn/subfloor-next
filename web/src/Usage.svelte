@@ -182,7 +182,7 @@
                       ? ' ' + reference({ number: Number(run.step.slice(4)), title: run.unit_title }, 'unit') : ''} · {providers[run.provider]}</strong>
                     <time class="dim" title={timestamp(run.finished_at, true)}>{timestamp(run.finished_at)}</time>
                   </div>
-                  <p class="dim">{run.workload ? workloads[run.workload] : 'Legacy'} · Requested {run.requested_model ?? 'default model'}{run.provider === 'opencode' ? '' : ' · ' + (run.requested_effort ?? 'default') + ' effort'}</p>
+                  <p class="dim">{run.workload ? workloads[run.workload] : 'Legacy'} · Requested {run.requested_model ?? 'default model'}{run.provider === 'opencode' && !run.requested_effort ? '' : ' · ' + (run.requested_effort ?? 'default') + ' effort'}</p>
                   {#if run.route_reason}<p class="dim">{run.route_reason}</p>{/if}
                   <p class="dim">Reported · {run.usage?.model ?? 'Unknown'}{run.usage?.effort ? ' · ' + run.usage.effort : ''}</p>
                   <dl>

@@ -148,10 +148,10 @@ pub(crate) fn validate_lead(provider: &str, model: Option<&str>, effort: Option<
         "codex" => effort.is_none_or(effort_level),
         "claude" => effort.is_none_or(claude_effort),
         "opencode" => {
-            if !model.is_some_and(opencode::valid_model) || effort.is_some() {
-                return Err(bad("OpenCode requires a provider/model ID and no effort."));
+            if !model.is_some_and(opencode::valid_model) {
+                return Err(bad("OpenCode requires a provider/model ID."));
             }
-            true
+            effort.is_none_or(opencode_effort)
         }
         _ => return Err(bad("Choose a supported provider.")),
     };
@@ -168,6 +168,13 @@ async fn check_opencode(app: &App, login: &str, role: &str, model: Option<&str>)
     opencode::check(&app.cfg, login, None, model)
         .await
         .map_err(|e| bad(&e.to_string()))
+}
+
+/// OpenCode names its own levels, one set for each model.
+pub(crate) fn opencode_effort(s: &str) -> bool {
+    (1..=24).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
 }
 
 fn claude_effort(s: &str) -> bool {
@@ -232,6 +239,8 @@ fn resolve(host: Lead, preset: Option<Lead>, selection: Option<&Selection>) -> A
     // SF_MODEL and SF_EFFORT are strictly Codex settings.
     let preset = preset.as_ref().filter(|p| p.provider == provider);
     let host = (host.provider == provider).then_some(host);
+    // OpenCode's levels belong to one model: a manual choice brings its own.
+    let own = provider == "opencode" && selection.is_some_and(Selection::custom);
     Ok(Lead {
         provider: provider.into(),
         model: selection
@@ -240,7 +249,7 @@ fn resolve(host: Lead, preset: Option<Lead>, selection: Option<&Selection>) -> A
             .or_else(|| host.as_ref().and_then(|h| h.model.clone())),
         effort: selection
             .and_then(|s| s.effort.clone())
-            .or_else(|| preset.and_then(|p| p.effort.clone()))
+            .or_else(|| preset.filter(|_| !own).and_then(|p| p.effort.clone()))
             .or_else(|| host.and_then(|h| h.effort)),
     })
 }
@@ -720,14 +729,19 @@ mod tests {
         let preset = Lead {
             provider: "opencode".into(),
             model: Some("demo/model".into()),
-            effort: None,
+            effort: Some("high".into()),
         };
+        let other = selection(json!({"workload":"big","provider":"opencode","model":"demo/two"}));
+        let lead = resolve(host(), Some(preset.clone()), Some(&other))
+            .ok()
+            .unwrap();
+        assert_eq!(lead.effort, None, "a level belongs to its model");
         let missing = selection(json!({"workload":"big","provider":"opencode"}));
         assert!(resolve(host(), Some(preset.clone()), Some(&missing)).is_err());
         let saved = selection(json!({"workload":"big"}));
         let lead = resolve(host(), Some(preset), Some(&saved)).ok().unwrap();
         assert_eq!(lead.model.as_deref(), Some("demo/model"));
-        assert_eq!(lead.effort, None);
+        assert_eq!(lead.effort.as_deref(), Some("high"));
         let t = Telemetry::opencode(
             "demo/model",
             &json!({

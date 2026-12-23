@@ -25,6 +25,7 @@ AGAIN = "Use integer units for order 403."
 NEXT = "Which operation does the function use?"
 BUILD = "Fix addition in the order calculator."
 CALLS = []
+EFFORTS = []
 # Made-up keys. The upstream must see exactly these and never a run token.
 KEYS = {"demo": KEY}
 OPENAI_KEY, ANTHROPIC_KEY = "sk-test-native-openai-3f5a7c", "sk-test-native-anthropic-8d6b4e"
@@ -275,6 +276,7 @@ class Provider(BaseHTTPRequestHandler):
             return self.research(data)
         if self.path == "/v1/responses":
             assert headers.get("authorization") == "Bearer "+OPENAI_KEY
+            EFFORTS.append((data.get("reasoning") or {}).get("effort"))
             return self.openai_responses(data)
         if self.path == "/v1/messages?beta=true":
             assert headers.get("x-api-key") == ANTHROPIC_KEY and "authorization" not in headers
@@ -482,8 +484,8 @@ def vault_checks(h, repo):
     project = h.request("state")["projects"][0]
     # OpenCode turns keep their forwarder after the checkout is rebuilt.
     rebuilt(h)
-    def turn(model, prompt):
-        selection = {"provider": "opencode", "model": model, "workload": "question"}
+    def turn(model, prompt, effort=None):
+        selection = {"provider": "opencode", "model": model, "workload": "question", "effort": effort}
         return h.request("projects/"+project["id"]+"/runs", {"kind": "ask", "prompt": prompt, "selection": selection})
     def demo():
         return next(e for e in h.request("vault")["entries"] if e["alias"] == "demo")
@@ -492,6 +494,17 @@ def vault_checks(h, repo):
                                 "models": ["claude-haiku-5-5"]})
     assert h.wait_for(turn("openai/gpt-5.5", "Answer through responses."), "complete")["answer"] == "Responses OK"
     assert SEEN[-1]["path"] == "/v1/responses"
+    # Each model's levels come from the installed OpenCode, without reaching a
+    # provider; the chosen one is in the provider request itself.
+    before = len(SEEN)
+    levels = h.request("models/available")["opencode"]["efforts"]
+    assert len(SEEN) == before and set(levels) == {"demo/"+MODEL, "openai/gpt-5.5", "anthropic/claude-haiku-5-5"}, levels
+    assert {"low", "high"} <= set(levels["openai/gpt-5.5"]) and "high" in levels["demo/"+MODEL], levels
+    assert h.wait_for(turn("openai/gpt-5.5", "Answer through responses.", "high"), "complete")["answer"] == "Responses OK"
+    assert EFFORTS[-1] == "high" and EFFORTS[0] != "high", EFFORTS
+    refused = h.wait_for(turn("openai/gpt-5.5", "Declined", "enormous"), "failed")["progress"]
+    assert "openai/gpt-5.5 has no enormous effort in OpenCode. Choose " in refused, refused
+    print("✓ Installed OpenCode lists each model's efforts and sends the chosen one:", levels)
     done = h.wait_for(turn("anthropic/claude-haiku-5-5", "Answer through messages."), "complete")
     assert done["answer"] == "Messages OK" and SEEN[-1]["path"] == "/v1/messages?beta=true"
     assert {"anthropic-version"} <= set(SEEN[-1]["headers"]) and "x-opencode-session" not in SEEN[-1]["headers"]

@@ -137,12 +137,13 @@ pub(crate) async fn offer(
     if let Ok((_, models)) = crate::runner::opencode::models(&app.cfg, login, Some(project)).await
         && !models.is_empty()
     {
+        let levels = crate::runner::opencode::levels(&app.cfg, login).await;
         lists.insert(
             "opencode".into(),
             json!(
                 models
                     .iter()
-                    .map(|m| json!({"model":m,"efforts":[],"seats":["DEV"]}))
+                    .map(|m| json!({"model":m,"efforts":levels.get(m).cloned().unwrap_or_default(),"seats":["DEV"]}))
                     .collect::<Vec<_>>()
             ),
         );
@@ -158,7 +159,7 @@ pub(crate) async fn offer(
     let example = json!({"version":1,"turn":turn,"route":{"sprint":active[0]["sprint"],"role":"DEV",
         "unit":null,"provider":"codex","model":"<a listed model>","effort":null}});
     let guidance = format!(
-        "\nSprint seats. You manage these active sprints. Only when the operator's current message asks you to change which model runs a seat (PLN, DEV or REV, or one DEV unit), reply with exactly this one JSON object and nothing else:\n{example}\nIt applies from that seat's next step for the rest of the sprint. The operator's own picks come first. Use only a model and effort from the lists; an OpenCode model takes only a DEV seat, with effort null. {ACTS} Otherwise answer normally and never emit either object.{paused}\nActive sprints: {}\nListed models: {}\n",
+        "\nSprint seats. You manage these active sprints. Only when the operator's current message asks you to change which model runs a seat (PLN, DEV or REV, or one DEV unit), reply with exactly this one JSON object and nothing else:\n{example}\nIt applies from that seat's next step for the rest of the sprint. The operator's own picks come first. Use only a model and effort from the lists; an OpenCode model takes only a DEV seat. {ACTS} Otherwise answer normally and never emit either object.{paused}\nActive sprints: {}\nListed models: {}\n",
         json!(active),
         Value::Object(lists)
     );

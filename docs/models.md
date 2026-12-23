@@ -18,7 +18,7 @@ The **Model** field in presets, chat leads, DevOps and the maintenance lead list
 
 - Claude Code answers the stream-json `initialize` control request with its selectable models, display names, descriptions and effort levels. The host sends only that request to `claude -p`, with the cleared environment and restricted flags of a tool-less turn and no session persistence, then closes input before any message. The CLI's own default entry becomes **Claude Code default**.
 - Codex answers app-server `model/list`. The host keeps visible entries with their display names, descriptions and the effort levels a lead accepts, and notes which one is the CLI default. A separate `account/read` only tells whether a login exists. The list goes into your private Codex cache, the same one **Refresh Codex** updates.
-- OpenCode choices still come from your [OpenCode profile](#configure-opencode).
+- OpenCode models come from [your keys](#configure-opencode). The effort levels of each model are OpenCode's own: the host opens a session in its sandbox without a key, a network or a prompt and reads what each model offers. A model without levels shows no **Reasoning effort**.
 
 Lists are cached per login and provider. The host reads one again after six hours, after the CLI binary changes, or when you choose **Refresh** under the field. A failed or signed-out reading is tried again after a minute. Members read their own profile. The line under the field names the source and age, says **Sign in under Connections to list models** when the CLI has no login, or that built-in names are shown when the CLI gave no list. A failed refresh keeps the last good list and says so.
 
@@ -70,7 +70,8 @@ A project's own key of the same kind (**Settings → Tokens**) replaces the glob
 | Ask | DEV and ADM, with a shell and no file edits. Project admins can have ADM run a [dev setup operation](admin.md#give-adm-a-setup-goal). Native session continuation, steering and [live questions](delivery.md#answer-a-live-question) are supported. |
 | Build and single-unit Team sprint | DEV can edit files in the conversation checkout. The host still runs the saved check. Independent review, planning and Live drive use their usual routes with Codex or Claude Code for REV and PLN. |
 | Other modes | Choose Codex or Claude Code for independent inspection or several work units. Background job follow-ups require Codex. |
-| Usage | A manual ID has no effort selection or automatic fallback. The host records token counts where supplied. It has no provider quota reading for this route. |
+| Effort | Pick one of the levels OpenCode reports for the model, or leave **Default effort**. A level belongs to its model, so another model starts from its own default. |
+| Usage | There is no automatic fallback. The host records token counts where supplied. It has no provider quota reading for this route. |
 
 OpenCode can ask for one or more choices during eligible Ask, DEV and repair work. A skip or timeout with OpenCode 2.6.3 stops the attempt and leaves the decision in **Check in**. Continue with an explicit follow-up. A question Subfloor cannot show safely, such as one asking for a password, is never displayed. That attempt also stops, with a note asking you to follow up in chat.
 

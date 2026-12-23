@@ -905,7 +905,6 @@ async fn execute(
     let opencode = if a.provider == "opencode" {
         ensure!(
             (a.role == "DEV" || (ask && a.role == "ADM"))
-                && a.effort.is_none()
                 && a.lead_policy.is_none()
                 && !a.wake_on_jobs
                 && a.job_parent.is_none()

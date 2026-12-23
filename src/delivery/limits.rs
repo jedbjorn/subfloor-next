@@ -588,9 +588,6 @@ async fn opencode_listed(app: &App, login: &str, run: Uuid, seat: &str, lead: &L
     if seat != "DEV" {
         return Err(bad(OPENCODE_READ_ONLY));
     }
-    if lead.effort.is_some() {
-        return Err(bad("OpenCode has no effort setting. Pick it without one."));
-    }
     let Some(model) = lead.model.as_deref() else {
         return Err(bad("Pick a model from the list."));
     };
@@ -613,6 +610,12 @@ async fn opencode_listed(app: &App, login: &str, run: Uuid, seat: &str, lead: &L
         return Err(bad(
             "That model is not in the current list. Refresh the list and pick again.",
         ));
+    }
+    if let Some(effort) = &lead.effort {
+        let levels = crate::runner::opencode::levels(&app.cfg, login).await;
+        if !levels.get(model).is_some_and(|l| l.contains(effort)) {
+            return Err(bad("Pick an effort level this model lists."));
+        }
     }
     Ok(())
 }

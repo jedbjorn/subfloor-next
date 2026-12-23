@@ -1045,7 +1045,7 @@ async fn select(sprint: &Sprint<'_>, job: &mut Job, kind: &str, lead: Lead) -> R
         // steps alone. It has no authentication probe: recheck the profile
         // and model against the vault.
         ensure!(
-            matches!(kind, "build" | "sprint") && lead.effort.is_none(),
+            matches!(kind, "build" | "sprint"),
             limits::OPENCODE_READ_ONLY
         );
         if job.opencode.is_none() {

@@ -65,7 +65,7 @@
   {const host = $derived(models.host(value.provider))}
   {#if value.model}{providers[value.provider]} · {value.model}
   {:else if value.provider === 'codex' && host.model !== 'Codex default'}Codex host · {host.model}
-  {:else}{host.model}{/if}{value.provider === 'opencode' ? '' : ' · ' + (value.effort ?? host.effort)}
+  {:else}{host.model}{/if}{value.provider === 'opencode' && !value.effort ? '' : ' · ' + (value.effort ?? host.effort)}
 {/snippet}
 
 <Card as="section" class="suggested" aria-label="Suggested presets">

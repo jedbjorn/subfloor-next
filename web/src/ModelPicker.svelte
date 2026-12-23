@@ -33,7 +33,7 @@
   export function edit() {
     provider = current.provider
     model = provider === 'opencode' ? current.model : selection.model ?? (override || pinned ? selection.previous?.model : '') ?? ''
-    effort = selection.effort ?? (override || pinned ? selection.previous?.effort : '') ?? ''
+    effort = provider === 'opencode' ? current.expected.effort ?? '' : selection.effort ?? (override || pinned ? selection.previous?.effort : '') ?? ''
     editing = !editing
   }
   function apply(reset = false) {
