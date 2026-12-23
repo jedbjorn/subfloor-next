@@ -23,7 +23,7 @@ FIRST_RUN = docs_url("help/workspace.html#start-the-server-and-connect-an-accoun
 def install(h):
     communication.install(h)
     claude = Path(h.env["SF_CLAUDE"])
-    ops_admin.private_copy(claude, claude, 'advice = prompt.startswith("Subfloor. DEV helper.")', ops_server.CLAUDE)
+    ops_admin.private_copy(claude, claude, 'advice = prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:"))', ops_server.CLAUDE)
     opencode.configure(h)
     acp = Path(h.env["SF_OPENCODE"])
     ops_admin.private_copy(acp, acp, '        answer = "OpenCode checked the calculator."', f'''

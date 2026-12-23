@@ -120,7 +120,7 @@ def exercise(h, project, fresh):
     def listed(login=None, where=None):
         return {e["name"]: e for e in api("vault" + (f"?project={where}" if where else ""), remote=login)["entries"]}
 
-    def ask(prompt="probe the sandbox network", login=None, where=pid, status=200, **extra):
+    def ask(prompt="probe the network", login=None, where=pid, status=200, **extra):
         return api(f"projects/{where}/runs", {"kind": "ask", "selection": DEV,
                    "prompt": f"{prompt} {h.port} now", **extra}, remote=login, status=status)
 

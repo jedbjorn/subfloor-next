@@ -117,8 +117,7 @@ def respond(handler, body, home, command, api):
             return reply(handler, question)
         # A consultation and a question in the same model response have
         # different recipients, result formats and request IDs.
-        consult = tool("consult_helper", "consult", workload="quick", brief="Which interface should I keep?",
-                       snippet="def add(a, b): return a - b")
+        consult = tool("consult_helper", "consult", workload="quick", question="Which interface should I keep?")
         return reply(handler, consult, question)
     if "call_local" not in results:
         cmd = ("printf 'from calculator import add\\nassert add(-5, 2) == -3\\n' > test_add.py"
@@ -235,7 +234,7 @@ def exercise(h, root):
         # Isolated runs are offered no question tool, and a forced call is refused.
         assert "unsupported call" in outputs(call)["forbidden"], outputs(call)["forbidden"]
         assert "request_user_input" not in json.dumps(call["tools"])
-    print("✓ Installed Codex completed DEV and repair in one reviewed Build. The text-only helper and isolated reviews could not ask", flush=True)
+    print("✓ Installed Codex completed DEV and repair in one reviewed Build. The helper and isolated reviews could not ask", flush=True)
 
     h.stop()
     long = "SF_TEST_LONG_CALL" in os.environ

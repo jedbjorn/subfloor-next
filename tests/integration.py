@@ -460,9 +460,6 @@ def routing(url,pid):
     assert "Both providers" in held["progress"]
     manual=ask("force chosen model",provider="codex")
     assert manual["provider"]=="codex" and manual["model_override"] and not manual["lead_policy"]
-    held=wait_for(request(url+"/runs",{"kind":"build","prompt":"needs job support",
-        "selection":{"workload":"medium"},"wake_on_jobs":True}),"blocked")
-    assert "requires Codex" in held["progress"]
     sql("UPDATE rate_windows SET reset_at=1 WHERE minutes=10080")
     assert ask("window expired")["provider"]=="codex"
     request(endpoint,{"role":"DEV","workload":"medium","provider":"claude","fallback":primary})
@@ -470,7 +467,7 @@ def routing(url,pid):
     request(endpoint,{"role":"DEV","workload":"medium","provider":"codex"})
     assert not request("state?project="+pid)["presets"]
     meter.unlink()
-    print("✓ Per-user meters, 90% reserve, unknown fallback policy, native continuity, reset, explicit override and job compatibility",flush=True)
+    print("✓ Per-user meters, 90% reserve, unknown fallback policy, native continuity, reset and explicit override",flush=True)
 
 
 def environments(url, pid, other_pid):
@@ -1456,7 +1453,6 @@ def background(project):
     assert len(sc("list","--project",pid)["jobs"])>=5
     assert not sql("SELECT argv FROM background_jobs WHERE argv IS NOT NULL")
     print("✓ Detached command queue, exact argv, job ownership, bounded tail, timeout, wait and cancellation",flush=True)
-    request(url+"/runs",{**new,"kind":"ask","wake_on_jobs":True},status=400)
     started=request(url+"/runs",new)
     run=wait_for(started,"verified")
     assert len(run["jobs"])==1 and run["jobs"][0]["state"]=="running",run

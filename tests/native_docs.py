@@ -23,7 +23,7 @@ ADVICE = "Keep both operands."
 CODE_MODE = ("local-ops", "local-review", "local-build")
 # Never reachable where Subfloor turns delegation or questions off.
 DELEGATION = {"collaboration", "list_agent_models"}
-CLOSED = DELEGATION | {"request_user_input_async", "message_user__request_user_input"}
+CLOSED = {"request_user_input_async", "message_user__request_user_input"}
 
 
 def catalog(slugs=CODE_MODE):
@@ -100,8 +100,7 @@ def respond(handler, body, api):
         if not results:
             return call("build", "models#consult-other-models-during-a-build")
         if "consult" not in results:
-            return use("consult", "consult_helper", {"workload": "quick",
-                       "brief": "What should the subtraction preserve?", "snippet": "a - b"})
+            return use("consult", "consult_helper", {"workload": "quick", "question": "What should the subtraction preserve?"})
         answer = "Left the implementation unchanged."
     elif model == "local-review":
         if not results:
@@ -158,7 +157,7 @@ def exercise(h, root):
     assert not h.request("state")["projects"] and not list((h.state / "worktrees").iterdir())
     first, after = calls("local-ops")
     assert tools(first) == tools(after) and TOOL in tools(first)
-    assert not tools(first) & (CLOSED | {"shell", "exec_command", "shell_command", "write_stdin"})
+    assert not tools(first) & (CLOSED | DELEGATION | {"shell", "exec_command", "shell_command", "write_stdin"})
     check(after, "machine", VM)
     print("✓ Private DevOps read a shipped guide through code mode with no project, shell or delegation", flush=True)
 
@@ -203,11 +202,12 @@ def exercise(h, root):
         "reviewer": {"workload": "big", **lead("local-review")}, "repairs": 0,
     }), "blocked", timeout=50)
     build, manual, advised = calls("local-build")
-    # This Build accepts questions. Mixed helpers replace native delegation.
-    assert {TOOL, "consult_helper"} <= tools(build) and not tools(build) & DELEGATION
+    # Asking another model stands beside Codex's own sub-agents.
+    assert {TOOL, "consult_helper", "collaboration"} <= tools(build)
     check(manual, "build", "models#consult-other-models-during-a-build")
     child, = calls("local-helper")
-    assert not tools(child) and TOOL not in str(child) and MIXED not in str(child)
+    assert "exec_command" in tools(child) and not tools(child) & {"consult_helper", "research", "project_records"}, tools(child)
+    assert MIXED not in str(child)
     assert ADVICE in str(outputs(advised)["consult"])
     receipt, = run["mixed_helpers"]["calls"]
     assert receipt["status"] == "complete" and not run["jobs"] and not run["diff"]
@@ -216,4 +216,4 @@ def exercise(h, root):
     check(verdict, "review", "admin#live-drive")
     attempt, = run["delivery"]["rounds"]
     assert attempt["check"] == "passed" and "did not inspect" in attempt["gaps"]
-    print("✓ Code-mode lead used docs and one text-only helper. A guide read alone could not verify an unchanged candidate", flush=True)
+    print("✓ Code-mode lead used docs and one helper. A guide read alone could not verify an unchanged candidate", flush=True)

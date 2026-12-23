@@ -23,7 +23,6 @@ KEY_REJECTED = "Research is paused because the provider rejected the chosen clie
 KEY_MISSING = "Research is paused until you add your key for the chosen client in Settings → Vault."
 BUDGET = "The research went past its search budget."
 POSTURE = "The harness did not confirm the research settings, so nothing was sent."
-UNOFFERED = "Claude Code called a Subfloor tool this chat does not offer."
 OPENCODE_UNOFFERED = "OpenCode called a Subfloor tool this chat does not offer."
 OPENCODE_OFF = "OpenCode is not enabled on this server."
 INVENTED = "https://invented.example/rust"
@@ -366,6 +365,7 @@ def lead_tools(h, api, home, project):
     assert run["project_id"] == project["id"] and run["context"] == "Calculator project upgrade"
     key = h.sql(f"SELECT request_key FROM research_runs WHERE id='{run['id']}'")
     assert key == f"tool:{started['id']}:lead-71", key
+    assert json.loads(h.sql(f"SELECT size FROM research_runs WHERE id='{run['id']}'"))["minutes"] == 5
     [receipt] = row["research"]
     assert receipt["lead"]["id"] == "sol" and receipt["lead"]["model"] == "gpt-6.2-sol", receipt
     assert {k: v for k, v in receipt.items() if k != "lead"} == {
@@ -399,15 +399,16 @@ def lead_tools(h, api, home, project):
     assert row["answer"].endswith("Ten researched.")
     print("✓ At most ten research starts per lead turn; a replay is answered from the first result", flush=True)
 
-    # REV is never offered the tools, and a call is declined.
+    # REV researches too.
     path = f"projects/{project['id']}"
     api(path, {**project, "mode": "small"})
     try:
-        _, row = turn("RESEARCH_REFUSED", role="REV")
+        started, row = turn("RESEARCH_LEAD", role="REV")
     finally:
         api(path, {**project, "mode": "solo"})
-    assert row["answer"].endswith("No research tool.") and "research" not in row
-    print("✓ REV gets no research tools and a call from it is declined", flush=True)
+    [run] = mine(started["id"])
+    assert row["answer"].endswith(f"Research #{run['number']} read."), row["answer"]
+    print("✓ REV has the research tools", flush=True)
 
     # The lead's turn ends; its research keeps running.
     assert not release.exists()
@@ -487,15 +488,15 @@ def claude_lead_tools(h, api, home, project):
     print("✓ A Claude lead starts at most ten research runs per turn; a replayed tool use gets its first "
           "answer", flush=True)
 
-    # REV gets the manual only; a research call from it stops the run.
     path = f"projects/{project['id']}"
     api(path, {**project, "mode": "small"})
     try:
-        started, row = turn("RESEARCH_REFUSED", role="REV", status="failed")
+        started, row = turn("RESEARCH_LEAD", role="REV")
     finally:
         api(path, {**project, "mode": "solo"})
-    assert UNOFFERED in row["progress"] and not mine(started["id"]), row["progress"]
-    print("✓ A Claude REV has no research tool and a forged call stops its turn", flush=True)
+    [run] = mine(started["id"])
+    assert row["answer"].endswith(f"Research #{run['number']} read."), row["answer"]
+    print("✓ A Claude REV has the research tools", flush=True)
 
     assert not release.exists()
     started, row = turn("RESEARCH_DETACH")
@@ -605,13 +606,13 @@ def claude(h, api, fakes, project):
     picked = api("research/leads", {"choice": {"lead": "sonnet", "effort": "low"}}, method="PUT")
     assert picked["selected"] == "sonnet", picked
 
-    # An ordinary Claude run still gets no web tool, research server or proxy;
-    # only the daemon's lead tools (the fixture asserts its flags and environment).
+    # An ordinary Claude run gets no research server or proxy, only its own web
+    # tools and the daemon's (the fixture asserts its flags and environment).
     selection = {"provider": "claude", "workload": "question", "model": "sonnet", "effort": "low"}
     ask = api(f"projects/{project['id']}/runs", {"kind": "ask", "prompt": "Which operation does add use?",
                                                 "selection": selection})
     assert h.wait_for(ask, "complete")["status"] == "complete"
-    print("✓ Sonnet is a research lead once Claude Code lists it; ordinary Claude runs stay offline", flush=True)
+    print("✓ Sonnet is a research lead once Claude Code lists it; ordinary Claude runs stay out of its sandbox", flush=True)
 
     # ---- native, in the research sandbox ----
     (config / "research-probe.json").write_text(json.dumps({"daemon": h.port, "page": fakes.page_port}))
@@ -724,14 +725,13 @@ def opencode(h, api, fakes, project):
     member = {x["id"]: x for x in api("research/leads", remote=h.USER)["leads"]}
     assert member["flash"]["reason"] == "Add a DeepSeek or Ollama Cloud key in the Vault."
 
-    # An ordinary OpenCode run still has no web tool, research server, proxy
-    # or egress port, only the lead tools' server (the fake asserts its
-    # config, environment and port 4320).
+    # An ordinary OpenCode run has no research server or proxy, only its own
+    # web tools and the lead tools' server (the fake asserts its config).
     ask = api(f"projects/{project['id']}/runs", {"kind": "ask", "prompt": "Which operation does add use?",
                                                 "selection": fixture.DEV})
     assert h.wait_for(ask, "complete")["status"] == "complete"
     print("✓ DeepSeek Flash is the automatic research lead once OpenCode and a DeepSeek key exist; "
-          "ordinary OpenCode runs stay offline", flush=True)
+          "ordinary OpenCode runs stay out of its sandbox", flush=True)
     opencode_lead_tools(h, api, h.state.parent / "fixture-codex-home", project)
 
     # ---- native, in the research sandbox ----

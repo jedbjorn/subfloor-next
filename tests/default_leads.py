@@ -348,19 +348,18 @@ def exercise(h, project):
     assert row["status"] != "verified", row
     print("✓ Kimi plans, reviews and concludes and DeepSeek builds, on a read-only copy and with a read receipt", flush=True)
 
-    # A checkout OpenCode cannot open: its models are left out, and the rest of the row runs.
+    # A link out of the repository does not leave OpenCode out of the row.
     at.connect()
     repo = Path(project["path"])
     (repo / "outside").symlink_to("/etc/hostname")
     ops_admin.git(repo, "add", "outside")
     ops_admin.git(repo, "commit", "-qm", "A link out of the repository")
-    held = sprint("Fix addition. LIMIT_DEV_CODEX_MID LIMIT_DEV_CLAUDE_TOO", "blocked")
-    assert held["delivery"]["stage"] == "limited" and held["delivery"]["paused"]["provider"] in ("codex", "claude"), held
-    request(f"runs/{held['id']}/cancel", {})
+    done = sprint("Fix addition. LIMIT_DEV_CODEX_MID LIMIT_DEV_CLAUDE_TOO")
+    assert done["delivery"]["rounds"][-1]["developer"]["model"] == FLASH, done["delivery"]
     at.clear_limits()
     ops_admin.git(repo, "rm", "-q", "outside")
     ops_admin.git(repo, "commit", "-qm", "No link")
-    print("✓ A checkout OpenCode cannot open leaves its models out of the row", flush=True)
+    print("✓ OpenCode takes over in a checkout with a link out of it", flush=True)
 
     # 9. DevOps: the same behaviour, its own saved choice, and the way back.
     ops_admin.answer(h, {"Claude at its limit. Go on.": "Codex answered."})

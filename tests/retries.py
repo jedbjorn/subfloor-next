@@ -30,7 +30,7 @@ def exercise(h, project, other, browser_port):
         return results[0]
 
     first = {"request_id": key(), "kind": "ask", "prompt": "Long running receipt test"}
-    request(runs, {**first, "wake_on_jobs": True}, status=400)
+    request(runs, {**first, "live_drive": True}, status=400)
     original = concurrent(first)
     cid = original["conversation_id"]
     assert h.await_input(original)["request_id"] == first["request_id"]

@@ -18,6 +18,7 @@ import time
 
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
 CODEX = {"provider": "codex", "workload": "medium"}
+BESIDE = ["WebSearch", "WebFetch", "Agent"]
 OPENCODE = {"provider": "opencode", "workload": "quick", "model": "demo/office-8107"}
 
 
@@ -117,8 +118,8 @@ def check(h, project, fresh):
         assert row["commands"] == {"mode": "approve", "source": "server"}, row["commands"]
         assert row["answer"].endswith(" Pushed after approval." if allow else " Finished without the push."), row["answer"]
         logged = last(claude_log)
-        assert logged["mode"] == "auto" and logged["allow"] == [], logged
-        assert logged["tools"].split(",")[:6] == ["Read", "Glob", "Grep", "Edit", "Write", "Bash"], logged
+        assert logged["mode"] == "auto" and logged["allow"] == BESIDE, logged
+        assert logged["tools"].split(",")[:9] == ["Read", "Glob", "Grep", "Edit", "Write", "Bash", *BESIDE], logged
     # A permission prompt the CLI holds (restricted mode asks before writes
     # to Git and tool files) waits for the person's answer.
     for allow in (True, False):
@@ -169,14 +170,14 @@ def check(h, project, fresh):
 
     # ---- Approve for me on OpenCode: the shell with OpenCode's own asks.
     # A refusal ends the prompt; the host's next prompt says what was refused.
-    turn = launch("Correct addition PERM_POSTURE PERM_OUTSIDE", OPENCODE)
-    batch = question(turn, "OpenCode wants to run: external_directory /etc")
+    turn = launch("Correct addition PERM_POSTURE PERM_LOOP", OPENCODE)
+    batch = question(turn, "OpenCode wants to run: doom_loop shell")
     answer(turn, batch, False)
     row = wait(turn, "verified", timeout=60)
-    assert "Posture approve." in row["answer"] and "Finished without the outside read." in row["answer"], row["answer"]
-    turn = launch("Correct addition PERM_OUTSIDE", OPENCODE)
-    answer(turn, question(turn, "OpenCode wants to run: external_directory /etc"), True)
-    assert "Read outside after approval." in wait(turn, "verified", timeout=60)["answer"]
+    assert "Posture approve." in row["answer"] and "Finished another way." in row["answer"], row["answer"]
+    turn = launch("Correct addition PERM_LOOP", OPENCODE)
+    answer(turn, question(turn, "OpenCode wants to run: doom_loop shell"), True)
+    assert "Tried again after approval." in wait(turn, "verified", timeout=60)["answer"]
     print("✓ OpenCode Approve for me: shell on, its own asks put to the person, refusal followed up", flush=True)
 
     # ---- Full access on the project: no approvals, no harness sandbox, the
@@ -193,6 +194,11 @@ def check(h, project, fresh):
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.write_text(text)
     key = next(Path(h.state).rglob("vault.key"))
+    # OpenCode needs no sign-in of the other two; each of those sees its own.
+    own = [Path(h.env["CLAUDE_CONFIG_DIR"]) / ".credentials.json", Path(h.env["CODEX_HOME"]) / "auth.json"]
+    for path in own:
+        if not path.exists():
+            path.write_text("{}")
     masked = [ssh / "id_fixture", ssh / "id_ed25519", gh / "hosts.yml", home / ".netrc", home / ".pypirc",
               home / ".aws" / "credentials", home / "runtime" / "other", key, ssh / "config", ssh / "known_hosts"]
     # Deliberately visible: builds need them (a read-only registry token at most).
@@ -200,35 +206,43 @@ def check(h, project, fresh):
     marker = "PERM_MASK " + " ".join(map(str, masked + list(shown))) + " PERM_END"
     expected = " Mask " + " ".join([f"{p}=hidden" for p in masked] + [f"{p}=SEEN:{t}" for p, t in shown.items()]) + "."
 
-    seen = {}
+    closed = "PERM_MASK " + " ".join(map(str, own)) + " PERM_END"
+    # The same mask in Approve for me, and in an Ask. (A /tmp of its own there
+    # hides this home's visible files too.)
+    for kind, done in (("build", "verified"), ("ask", "complete")):
+        row = wait(launch("Correct addition " + marker, OPENCODE, kind=kind), done, timeout=60)
+        assert all(f"{path}=hidden" in row["answer"] for path in masked), row["answer"]
 
     choose("full")
     row = wait(launch("Correct addition " + marker, CLAUDE), "verified", timeout=60)
     assert row["commands"] == {"mode": "full", "source": "project"}, row["commands"]
     assert row["answer"].endswith(expected), row["answer"]
     logged = last(claude_log)
-    assert logged["mode"] == "manual" and logged["allow"] == ["Bash", "Edit", "Write"], logged
+    assert logged["mode"] == "manual" and logged["allow"] == ["Edit", "Write", "Bash", *BESIDE], logged
     assert "Bash" in logged["tools"].split(","), logged
     row = wait(launch("Correct addition " + marker, CODEX), "verified", timeout=60)
     assert row["answer"].endswith(expected), row["answer"]
     assert last(codex_log) == {"harness": "codex", "approval": "never", "sandbox": "danger-full-access",
                                "reviewer": None}
-    row = wait(launch(f"Correct addition PERM_POSTURE PERM_EGRESS {h.port}", OPENCODE), "verified", timeout=60)
-    assert " Posture full. Egress refuses loopback. No direct network." in row["answer"], row["answer"]
-    print("✓ Full access on all three harnesses: no approvals or harness sandbox, credential mask holds, "
-          "OpenCode on the web through the egress proxy only", flush=True)
+    row = wait(launch(f"Correct addition PERM_POSTURE PERM_NETWORK {h.port}", OPENCODE), "verified", timeout=60)
+    assert " Posture full. Network open." in row["answer"], row["answer"]
+    row = wait(launch("Correct addition " + marker, OPENCODE), "verified", timeout=60)
+    assert expected in row["answer"], row["answer"]
+    row = wait(launch("Correct addition " + closed, OPENCODE), "verified", timeout=60)
+    assert "SEEN" not in row["answer"] and row["answer"].count("=hidden") == 2, row["answer"]
+    print("✓ Full access on all three harnesses: no approvals or harness sandbox, the same credential mask holds", flush=True)
 
     # ---- Ask has the shell and no edits, on every harness (--posture proves
     # that the checkout stays unwritable in both modes).
     row = wait(launch("Ask about sums", CLAUDE, kind="ask"), "complete")
     assert row["commands"] == {"mode": "full", "source": "project"}
     logged = last(claude_log)
-    assert logged["mode"] in ("manual", "dontAsk") and logged["allow"] == ["Bash"], logged
+    assert logged["mode"] in ("manual", "dontAsk") and logged["allow"] == ["Bash", *BESIDE], logged
     assert "Bash" in logged["tools"].split(",") and not {"Edit", "Write"} & set(logged["tools"].split(",")), logged
     wait(launch("Ask about sums", CODEX, kind="ask"), "complete")
     assert last(codex_log)["sandbox"] == "danger-full-access" and last(codex_log)["approval"] == "never"
-    row = wait(launch(f"Ask about sums PERM_POSTURE PERM_EGRESS {h.port}", OPENCODE, kind="ask"), "complete")
-    assert " Posture ask-full. Egress refuses loopback. No direct network." in row["answer"], row["answer"]
+    row = wait(launch(f"Ask about sums PERM_POSTURE PERM_NETWORK {h.port}", OPENCODE, kind="ask"), "complete")
+    assert " Posture ask-full. Network open." in row["answer"], row["answer"]
     print("✓ Ask turns run commands without edit tools under Full access on all three harnesses", flush=True)
 
     # ---- The project follows the server default until it chooses.
@@ -245,10 +259,10 @@ def check(h, project, fresh):
     wait(launch("Ask about sums", CLAUDE, kind="ask"), "complete")
     assert last(claude_log)["mode"] == "auto" and "Edit" not in last(claude_log)["tools"].split(",")
     wait(launch("Ask about sums", CODEX, kind="ask"), "complete")
-    assert last(codex_log) == {"harness": "codex", "approval": "on-request", "sandbox": "read-only",
+    assert last(codex_log) == {"harness": "codex", "approval": "on-request", "sandbox": "asking",
                                "reviewer": "auto_review"}
-    row = wait(launch(f"Ask about sums PERM_POSTURE PERM_EGRESS {h.port}", OPENCODE, kind="ask"), "complete")
-    assert " Posture ask-approve. Egress refuses loopback. No direct network." in row["answer"], row["answer"]
+    row = wait(launch(f"Ask about sums PERM_POSTURE PERM_NETWORK {h.port}", OPENCODE, kind="ask"), "complete")
+    assert " Posture ask-approve. Network open." in row["answer"], row["answer"]
     server("approve")
     choose(None)
     print("✓ A project follows the server default, and its own choice overrides it", flush=True)
@@ -261,7 +275,7 @@ def check(h, project, fresh):
 
     for dev, reviewer in ((CLAUDE, CODEX), (CODEX, CLAUDE), (OPENCODE, CODEX)):
         marks = lines(claude_log), lines(codex_log)
-        prompt = "Correct addition " + (marker if dev is not OPENCODE else f"PERM_POSTURE PERM_EGRESS {h.port}")
+        prompt = "Correct addition " + (marker if dev is not OPENCODE else f"PERM_POSTURE PERM_NETWORK {h.port}")
         row = wait(api(url + "/runs", {"kind": "build", "prompt": prompt, "selection": dev, "reviewer": reviewer,
                                        "repairs": 1, "yolo": True}), "verified", timeout=120)
         assert row["delivery"]["yolo"] is True and row["commands"] == {"mode": "full", "source": "yolo"}, row
@@ -272,12 +286,12 @@ def check(h, project, fresh):
         assert not [r for r in codex_runs if r["approval"] == "on-request"], codex_runs
         if dev is CLAUDE:
             assert expected in row["answer"], row["answer"]
-            assert [r["allow"] for r in claude_runs if "Bash" in r["tools"].split(",")] == [["Bash", "Edit", "Write"]]
+            assert [r["allow"] for r in claude_runs if "Bash" in r["tools"].split(",")] == [["Edit", "Write", "Bash", *BESIDE]]
         elif dev is CODEX:
             assert expected in row["answer"], row["answer"]
             assert [r["sandbox"] for r in codex_runs if r["sandbox"] != "restricted"] == ["danger-full-access"], codex_runs
         else:
-            assert " Posture full. Egress refuses loopback. No direct network." in row["answer"], row["answer"]
+            assert " Posture full. Network open." in row["answer"], row["answer"]
         # Review: Claude Code without the shell, Codex in its restricted inspection profile.
         assert all("Bash" not in r["tools"].split(",") for r in claude_runs if r["allow"] == []), claude_runs
     row = wait(launch("Correct addition", CLAUDE), "verified", timeout=60)

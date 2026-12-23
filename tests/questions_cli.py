@@ -65,7 +65,7 @@ def check(h, project):
                   "1  Summary first", "Lead with the key findings.", "2  Last month",
                   "Date range", "Which period should it cover?", " ".join(command), "--skip", "no permissions"):
         assert label in human, (label, human)
-    assert "Grant access" not in human and "api_key" not in human
+    assert "ghp_" not in human
     assert not h.request("questions", remote=h.USER)
     for args in ((), ("1",), ("1", "3"), ("1", "0"), ("1", "1,2"), ("1", "1,1"),
                  ("1", "2", "--skip"), ("--permission",), ("--secret",), ("1", "typed-in-argv")):

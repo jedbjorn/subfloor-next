@@ -6,6 +6,7 @@ instruction files arrive once and from the base revision in review, and every
 role works from the one shared posture text."""
 import json
 from pathlib import Path
+import re
 import shutil
 import time
 import uuid
@@ -84,9 +85,17 @@ def exercise(h, project, fresh):
             turn = ask(f"Look around PERM_SH {probe} PERM_SH_END", selection)
             assert "Shell fixture; refused; refused; no commit; temp ok." in turn["answer"], (mode, selection, turn["answer"])
             assert not turn["worktree"] and not turn["diff"]
-    # OpenCode has no host network in any turn: its web goes through the egress proxy.
-    turn = ask(f"Look around PERM_EGRESS {h.port}", OPENCODE)
-    assert "Egress refuses loopback. No direct network." in turn["answer"], turn["answer"]
+    turn = ask(f"Look around PERM_NETWORK {h.port}", OPENCODE)
+    assert "Network open." in turn["answer"], turn["answer"]
+    # A background job runs on a copy, and the follow-up the person asked for reads it.
+    for selection in (CODEX, CLAUDE, OPENCODE):
+        turn = ask("Look around ASK_JOB", selection, wake_on_jobs=True)
+        number, = re.findall(r"Job (\d+) started\.", turn["answer"])
+        until = time.monotonic() + 60
+        while len(rows := api("state?conversation=" + turn["conversation_id"])["runs"]) < 2 or rows[-1]["status"] in ("queued", "running"):
+            assert time.monotonic() < until, rows
+            time.sleep(.1)
+        assert rows[-1]["job_parent"] == turn["id"] and "Job said changed." in rows[-1]["answer"], (number, rows[-1])
     api("server/commands", {"mode": "approve"})
     assert before == (ops_admin.git(root, "rev-parse", "HEAD"), (root / "calculator.py").read_text())
     assert ops_admin.git(root, "status", "--porcelain") == ""
@@ -191,13 +200,13 @@ def exercise(h, project, fresh):
     (root / "CLAUDE.md").symlink_to("AGENTS.md")
     ask("What is here?", CLAUDE)
     assert prompts()[0].count(AGENTS) == 1
-    # The Codex limit is Codex's own, and the text says where it was cut.
+    # A long file arrives whole on every harness.
     (root / "CLAUDE.md").unlink()
     (root / "AGENTS.md").write_text(AGENTS + "\n" + "Filler line.\n" * 3000 + "Last rule.\n")
     ask("What is here?", CODEX)
     ask("What is here?", CLAUDE)
-    cut, whole = prompts()
-    assert "[Cut here: " in cut and "Last rule." not in cut and "Last rule." in whole and "[Cut here: " not in whole
+    long = [*prompts(), ask("Please repeat context", OPENCODE)["answer"]]
+    assert len(long) == 3 and all("Last rule." in text and "[Cut here: " not in text for text in long)
     # v1's generated files would tell a shell that it is another one.
     for name in ("AGENTS.md", "CLAUDE.md"):
         (root / name).write_text(V1)
@@ -206,7 +215,7 @@ def exercise(h, project, fresh):
     assert not any("you are a v1 shell" in text or "— Boot" in text for text in prompts())
     ops_admin.git(root, "checkout", "-q", "--", ".")
     print("✓ AGENTS.md and CLAUDE.md arrive once on every harness, in Ask and Build; imports and links are not "
-          "repeated, Codex's limit is stated and v1 boot files are left out", flush=True)
+          "repeated, long files are whole and v1 boot files are left out", flush=True)
 
     # ---- Review and planning read the base revision, never the candidate
     for dev, reviewer in ((CODEX, CLAUDE), (CLAUDE, CODEX)):

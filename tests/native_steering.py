@@ -30,6 +30,7 @@ SECOND = "Keep the original rounding for invoice 735."
 NEXT = "Repeat my currency."
 RESUMED = "Include the currency symbol for invoice 735."
 JOB = "Exercise the offline command helper."
+ASKED = "Start a long command and leave the files alone."
 
 
 def setup(env, root, providers=("codex","claude")):
@@ -122,6 +123,12 @@ def exercise(root, request, wait_for, await_input, update, sql):
         time.sleep(.1)
     assert task["state"]=="succeeded" and task["log"]=="native command\n",task
     print("✓ Installed Codex fixed and verified the isolated candidate and used sc job inside the command sandbox",flush=True)
+    asked=wait_for(request(url+"/runs",{"kind":"ask","selection":{"provider":"codex","model":"local-test","workload":"question"},
+                                         "prompt":ASKED}),"complete")
+    calls=[json.loads(line) for line in (root.parent/"codex"/"calls").read_text().splitlines()]
+    response=str([i for i in calls[-1]["input"] if i.get("type")=="function_call_output"])
+    assert "WRITE_DENIED" in response and len(asked["jobs"])==1,(response,asked["jobs"])
+    print("✓ Installed Codex started a job from an Ask, which could not write the project",flush=True)
     delivery["exercise"](root,project,request,wait_for,await_input,update,sql)
     roles["exercise"](root,project,request,update,sql)
     if "--native-helpers" in sys.argv:
@@ -151,7 +158,7 @@ def code_mode_repair(handler, data, inputs):
     shapes = runpy.run_path(str(Path(__file__).with_name("native_docs.py")))
     tools = shapes["tools"](data)
     assert {"exec", "shell", "apply_patch"} <= tools, tools
-    assert not tools & (shapes["CLOSED"] | {"exec_command", "shell_command", "write_stdin"}), tools
+    assert not tools & (shapes["CLOSED"] | shapes["DELEGATION"] | {"exec_command", "shell_command", "write_stdin"}), tools
     done = shapes["outputs"](data).get("call_repair")
     if done is None:
         script = ("text(await tools.shell({command: ['sh', '-c', 'test ! -w . && test ! -s .git && cat app.txt']}));\n"
@@ -275,6 +282,10 @@ def wrapper(provider, executable, home, *args):
                 time.sleep(1.6)
             if JOB in str(inputs) and not any(i.get("type")=="function_call_output" for i in inputs):
                 cmd="sed -i 's/a - b/a + b/' calculator.py && sc job start --json --label 'Native job' -- echo 'native command'"
+                delivery["codex_reply"](self,command_response(data,cmd))
+                return
+            if ASKED in str(inputs) and not any(i.get("type")=="function_call_output" for i in inputs):
+                cmd="(echo x > unwanted) 2>/dev/null || echo WRITE_DENIED; sc job start --json --label 'Ask job' -- echo 'from an Ask'"
                 delivery["codex_reply"](self,command_response(data,cmd))
                 return
             try:

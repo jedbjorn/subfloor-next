@@ -76,8 +76,8 @@ def ask(request, start):
             {"threadId":str(uuid.uuid4())}, {"turnId":str(uuid.uuid4())},
             {"questions":[{**layout, "isSecret":True}]}, {"questions":[layout, layout]},
             {"questions":[{**layout, "approval":True}]}, {"isBlocking":"false"},
-            {"questions":[{**layout, "isOther":False}]}, {"questions":[{**layout, "id":"api_key"}]},
-            {"questions":[{**layout, "question":"Grant access to this connector?"}]},
+            {"questions":[{**layout, "isOther":False}]},
+            {"questions":[{**layout, "question":"Is ghp_" + "a1B2" * 9 + " the right one?"}]},
             {"questions":[{**layout, "options":None}]}, {"autoResolutionMs":-1},
         ], start=200):
             send(key, **updates)
@@ -156,7 +156,8 @@ isolated = "features.shell_tool=false" in sys.argv
 # a read-only host, in a fresh thread. Only a Dependabot PR's has none.
 judging = not isolated and Path("candidate").is_dir() and Path("changes.patch").is_file()
 fresh = isolated or judging
-mixed = not fresh and "features.multi_agent_v2=false" in sys.argv
+# A host-issued compaction is the one turn with a shell and no delegation.
+compacting = not fresh and "features.multi_agent_v2=false" in sys.argv
 pr_repair = isolated and Path(".git").is_file()
 snapshot = isolated and not pr_repair and not Path("candidate").exists()
 reviewing = judging or isolated and not pr_repair and not snapshot
@@ -167,11 +168,13 @@ elif not unit:
 assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
 # Approve for me asks on request; every other turn never asks.
 assert ('approval_policy="never"' in sys.argv) != ('approval_policy="on-request"' in sys.argv)
-for setting in ('agents.max_threads=5', 'agents.max_depth=1',
-                'features.hooks=false', 'features.apps=false', 'features.plugins=false',
-                'sandbox_workspace_write.network_access=false'):
-    assert setting in sys.argv
-if mixed or fresh:
+# The web is open to every turn with a shell. Full access has no sandbox to open.
+asks = 'approval_policy="on-request"' in sys.argv
+online = "sandbox_workspace_write.network_access=true" in sys.argv
+for setting in ('features.hooks=false', 'features.apps=false', 'features.plugins=false',
+                'web_search="disabled"' if isolated or compacting else 'web_search="live"'):
+    assert setting in sys.argv, setting
+if compacting or isolated:
     assert "--enable" not in sys.argv
     assert {"features.multi_agent=false", "features.multi_agent_v2=false"}.issubset(sys.argv)
 else:
@@ -184,7 +187,7 @@ if not previous:
     # Catalog models are code_mode_only: every tool call needs the host, and
     # only agents.enabled withholds collaboration tools from them.
     assert launched("features.code_mode_host", False) is True
-    assert launched("agents.enabled", True) is not (mixed or fresh)
+    assert launched("agents.enabled", True) is not (compacting or isolated)
     assert launched("tools.experimental_request_user_input.enabled", True) is launched(
         "features.default_mode_request_user_input", False)
 if isolated:
@@ -207,10 +210,13 @@ RECORDS_READ = "with project_records instead of guessing"
 MACHINES = ["run_on_machine", "machine_output", "test_box"]
 DESKTOP = "windows_desktop"
 BROWSER = "operator_browser"
+HELPER = "consult_helper"
 def without_machines(names):
     """The offered tools before the machine tools. Those come last and explain
     themselves, so nothing in the prompt says that they do."""
     if names[-1:] == [BROWSER]:
+        names = names[:-1]
+    if names[-1:] == [HELPER]:
         names = names[:-1]
     if names[-1:] == [DESKTOP] and "run_on_machine" in names:
         names = names[:-1]
@@ -235,16 +241,23 @@ assert params["config"]["mcp_servers"]["untrusted"] == {"enabled":False}
 assert Path(params["cwd"]) == Path.cwd()
 # The command mode (src/commands.rs): Approve for me is workspace-write with
 # approvals on request, routed to Codex's auto reviewer; Full access is no
-# sandbox and no approvals. An Ask is read-only with approvals on request, or
-# has no Codex sandbox at all with Full access: either way the host gives its
-# processes a read-only checkout. A review runs like editing work, in a folder
+# sandbox and no approvals. An Ask is the same: the host gives its processes a
+# read-only checkout. A review runs like editing work, in a folder
 # whose candidate/ the host keeps read-only. Restricted turns never ask.
 assert f'approval_policy="{params["approvalPolicy"]}"' in sys.argv
 if params["approvalPolicy"] == "on-request":
-    assert params["sandbox"] == ("workspace-write" if os.access(".", os.W_OK) else "read-only")
+    # An Ask writes nowhere but its temporary folder; workspace-write would
+    # first create .agents in the checkout, which an Ask's host refuses.
+    asking = os.access(".", os.R_OK) and not os.access(".", os.W_OK)
+    if asking:
+        policy = params["permissions"]
+        assert params["config"]["permissions"] == {policy: {
+            "filesystem": {":root": "read", ":tmpdir": "write"}, "network": {"enabled": True}}}
+    assert "sandbox" not in params if asking else params["sandbox"] == "workspace-write"
+    assert online is not asking
     assert params["approvalsReviewer"] == "auto_review"
 else:
-    assert params["approvalPolicy"] == "never" and "approvalsReviewer" not in params
+    assert not online and params["approvalPolicy"] == "never" and "approvalsReviewer" not in params
 resumed = frame["method"] == "thread/resume"
 sys.dont_write_bytecode = True
 try:
@@ -254,7 +267,8 @@ except ImportError:
     class fixture_compaction:
         codex_launched = codex_turn = staticmethod(lambda *args: None)
 fixture_compaction.codex_launched(params)
-if resumed and mixed:
+if compacting:
+    assert resumed
     # Only a host-issued compaction resumes without delegation settings.
     fixture_compaction.codex(frame, params, str(uuid.UUID(params["threadId"])))
     sys.exit(0)
@@ -264,14 +278,11 @@ if resumed:
     if uuid.UUID(session).int == 1:
         session = str(uuid.uuid4())
 else:
-    assert frame["method"] == "thread/start" and params["ephemeral"] is (fresh or mixed)
+    assert frame["method"] == "thread/start" and params["ephemeral"] is fresh
     session = str(uuid.uuid4())
+mixed = HELPER in [t["name"] for t in params.get("dynamicTools", [])]
 thread = {"id":session}
 expected = []
-if mixed:
-    assert not resumed and params["sandbox"] in ("workspace-write", "danger-full-access")
-    expected = ["consult_helper"]
-    thread["ephemeral"] = True
 isolation = {}
 if fresh:
     assert not resumed
@@ -303,14 +314,15 @@ elif judging:
     expected = ["inspect_proof"] if Path("proofs").is_dir() else []
     readonly = True
 else:
-    assert params["sandbox"] in ("read-only", "workspace-write", "danger-full-access")
+    assert params.get("sandbox", "asking") in ("asking", "workspace-write", "danger-full-access")
+    if "sandbox" not in params:
+        isolation = dict(activePermissionProfile={"id":params["permissions"],"extends":None})
     readonly = not os.access(".", os.W_OK)
-    assert params["sandbox"] == "danger-full-access" or readonly == (params["sandbox"] == "read-only")
-codex_posture = {"read-only": "readOnly", "workspace-write": "workspaceWrite",
-                 "danger-full-access": "dangerFullAccess"}.get(params.get("sandbox"), "readOnly")
+codex_posture = {"workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess"}.get(
+    params.get("sandbox"), "workspaceWrite" if pr_repair else "readOnly")
 if "approvalsReviewer" in params:
     isolation["approvalsReviewer"] = params["approvalsReviewer"]
-sandbox = {"type":"readOnly" if readonly and not judging else "workspaceWrite", "networkAccess":False,
+sandbox = {"type":codex_posture, "networkAccess":not isolated,
            "writableRoots":[], "excludeSlashTmp":True}
 if codex_posture == "dangerFullAccess":
     sandbox = {"type":"dangerFullAccess"}
@@ -320,7 +332,7 @@ home_dir = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 if home_dir.is_dir():
   with (home_dir / "permissions.log").open("a") as log:
     log.write(json.dumps({"harness": "codex", "approval": params["approvalPolicy"],
-                          "sandbox": params.get("sandbox", "restricted"),
+                          "sandbox": params.get("sandbox", "restricted" if isolated else "asking"),
                           "reviewer": params.get("approvalsReviewer")}) + "\n")
 frame = receive("turn/start")
 assert frame["params"]["threadId"] == session
@@ -335,13 +347,13 @@ if not resumed:
     if previous and "subfloor_docs" not in [t["name"] for t in tools]:
         guides = False
     # The research tools come exactly with their guidance.
-    research = ["research", "research_result"] if "Use research when the user asks" in prompt else []
+    research = ["research", "research_result"] if "Start research when the person asks for it" in prompt else []
     # The records tools come exactly with their guidance: both in Ask,
     # Build and Sprint work, reading only for the independent delivery roles.
     records = (["project_records", "update_project_record"] if RECORDS_WRITE in prompt
                else ["project_records"] if RECORDS_READ in prompt else [])
     machines = tools[len(without_machines([t["name"] for t in tools])):]
-    assert not machines or not readonly
+    assert not machines or not judging
     assert all(t["type"] == "function" and not t["deferLoading"] for t in machines)
     tools = tools[:len(tools) - len(machines)]
     assert [t["name"] for t in tools] == expected + (["subfloor_docs"] if guides else []) + research + records, \
@@ -352,7 +364,7 @@ if not resumed:
         tools = tools[:-len(records)]
     if research:
         assert all(t["type"] == "function" and not t["deferLoading"] for t in tools[-2:])
-        assert tools[-2]["inputSchema"]["required"] == ["question"]
+        assert tools[-2]["inputSchema"]["required"] == ["question", "size"]
         tools = tools[:-2]
     if guides:
         tool = tools[-1]
@@ -514,8 +526,9 @@ if "DECIDE_SUBMIT" in request:
     sys.dont_write_bytecode = True
     import fixture_decisions
     lead_research += fixture_decisions.lead(session, turn, prompt, resumed)
-if "MACHINES {" in request:
+if "MACHINES {" in request or "CONSULT " in request:
     sys.dont_write_bytecode = True
+    import fixture_helpers
     import fixture_machines
     machine_calls = iter(range(200, 1000))
     def machine_call(tool, args, call_id=None, turn_id=None):
@@ -528,19 +541,25 @@ if "MACHINES {" in request:
         if "error" in frame:
             return frame["error"]
         return frame["result"]["success"], fixture_machines.told(frame["result"]["contentItems"])
-    lead_research += fixture_machines.lead(request, machine_call,
-        lambda tool, args: machine_call(tool, args, turn_id=str(uuid.uuid4())))
+    if "CONSULT " in request:
+        lead_research += fixture_helpers.consult(request, machine_call)
+    else:
+        lead_research += fixture_machines.lead(request, machine_call,
+            lambda tool, args: machine_call(tool, args, turn_id=str(uuid.uuid4())))
+if readonly and ("ASK_JOB" in request or request.startswith("Check the background job results")):
+    sys.dont_write_bytecode = True
+    import fixture_jobs
+    lead_research += fixture_jobs.ask(request)
 if mixed or "MIXED-FORGE" in request:
     sys.dont_write_bytecode = True
-    import helpers
-    helpers.lead(params, session, turn, prompt, request, mixed)
-if snapshot and prompt.startswith("Subfloor. DEV helper."):
+    import fixture_helpers
+    fixture_helpers.lead(params, session, turn, prompt, request, mixed)
+if prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:")):
     sys.dont_write_bytecode = True
-    import helpers
-    answer = helpers.advice(prompt)
-    tokens = 500000 if "huge-usage" in prompt else 61
-    emit("thread/tokenUsage/updated", tokenUsage={"total":{"totalTokens":tokens+21},
-        "last":{"inputTokens":tokens,"outputTokens":21}})
+    import fixture_helpers
+    answer = fixture_helpers.advice(prompt, resumed)
+    emit("thread/tokenUsage/updated", tokenUsage={"total":{"totalTokens":82},
+        "last":{"inputTokens":61,"outputTokens":21}})
     emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed", turn={"id":turn,"status":"completed"})
     sys.exit(0)
