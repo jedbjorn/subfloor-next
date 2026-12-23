@@ -55,8 +55,9 @@
 
   /* ---- Two played pieces ----------------------------------------------------------------------
    * The page is written at rest: every part shown, as it stands at the end. With motion allowed a
-   * piece plays once when it scrolls into view, and can be paused or played again. With reduced
-   * motion nothing plays: the button steps through one state at a time.
+   * piece plays once when it scrolls into view, and can be paused or played again. One with a cue
+   * stands at its beginning until then, so nobody meets it already finished. With reduced motion
+   * nothing plays: the button steps through one state at a time.
    */
   var reduced = SubfloorMotion.reduced
   var id = function (name) { return document.getElementById(name) }
@@ -94,14 +95,22 @@
     })
     label()
     if (!reduced && 'IntersectionObserver' in window) {
-      // Once, the first time the piece is well on screen and nobody has touched it yet.
-      o.root.addEventListener('click', function () { touched = true })
-      var seen = new IntersectionObserver(function (entries) {
-        if (!entries[entries.length - 1].isIntersecting) return
+      // Once, the first time the piece is well on screen and nobody has touched it yet. With a cue:
+      // once all of the cue is on screen and stays there a moment, so scrolling past does not count.
+      var wait = 0
+      if (o.cue && o.auto()) show(0)
+      ;(o.cue ? o.button : o.root).addEventListener('click', function () { touched = true })
+      var play = function () {
         seen.disconnect()
         if (!touched && (!o.auto || o.auto())) start(0)
-      }, { threshold: 1, rootMargin: '0px 0px -35% 0px' })
-      seen.observe(o.watch)
+      }
+      var seen = new IntersectionObserver(function (entries) {
+        clearTimeout(wait)
+        if (!entries[entries.length - 1].isIntersecting) return
+        if (o.cue) wait = setTimeout(play, 300)
+        else play()
+      }, o.cue ? { threshold: 0.98 } : { threshold: 1, rootMargin: '0px 0px -35% 0px' })
+      seen.observe(o.cue || o.watch)
       document.addEventListener('visibilitychange', function () { if (document.hidden && playing) stop() })
     }
     return { show: jump, start: start, stop: stop, states: o.last + 1 }
@@ -115,7 +124,7 @@
   var sceneParts = list(scene.querySelectorAll('[data-at]'))
   var sceneLive = list(scene.querySelectorAll('[data-live]'))
   var memory = piece({
-    root: id('memory'), button: id('scene-play'), watch: id('scene-took'), last: 5,
+    root: id('memory'), button: id('scene-play'), cue: id('scene-cue'), last: 5,
     paint: function (i) {
       scene.classList.remove('is-tap')
       scene.setAttribute('data-state', i)

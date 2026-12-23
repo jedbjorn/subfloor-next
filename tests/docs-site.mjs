@@ -394,12 +394,32 @@ try {
     await page.setViewportSize({ width, height: 820 })
     await page.goto(origin)
     const scene = page.locator('#scene'), replay = page.locator('#scene-play')
-    assert.equal(await scene.getAttribute('data-state'), null)
+    assert.equal(await scene.getAttribute('data-state'), width > 1040 ? '0' : null)
     assert.equal(await page.locator('.will-land').count(), 2)
+    if (width > 1040) {
+      // The scene waits on its first state until the whole sentence under it is on screen, also
+      // on a low screen that shows most of the scene first, and when the sentence only flies past.
+      const cue = page.locator('#scene-cue')
+      const waits = async () => assert.deepEqual([await scene.getAttribute('data-state'), await replay.textContent()], ['0', 'Play'])
+      await page.setViewportSize({ width, height: 500 })
+      await cue.evaluate(e => scrollTo(0, scrollY + e.getBoundingClientRect().bottom - innerHeight - 8))
+      await page.waitForTimeout(800)
+      await waits()
+      await cue.evaluate(async e => {
+        const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+        scrollBy(0, 40)
+        await frame()
+        scrollTo(0, scrollY + e.getBoundingClientRect().bottom + 200)
+        await frame()
+      })
+      await page.waitForTimeout(800)
+      await waits()
+      await page.setViewportSize({ width, height: 820 })
+    }
     await scene.evaluate(e => scrollTo(0, scrollY + e.getBoundingClientRect().top - 120))
     if (width > 1040) {
-      await page.waitForFunction(() => document.querySelector('#scene').getAttribute('data-state') === '0')
-      assert.equal(await replay.textContent(), 'Pause')
+      await page.waitForFunction(() => document.querySelector('#scene-play').textContent === 'Pause')
+      assert.equal(await scene.getAttribute('data-state'), '0')
       assert(await page.locator('#scene-ask').getByText('Your call').isVisible())
       assert(!await page.locator('#scene-d12').isVisible())
       await page.waitForFunction(() => document.querySelector('#scene').getAttribute('data-state') === '1')
