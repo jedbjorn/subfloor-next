@@ -1,10 +1,13 @@
 import { api, ApiError, active, message, type Run } from './api'
-import { type Lead } from './models.svelte'
+import { type Fallback, type Lead } from './models.svelte'
 import { workspace as ws } from './workspace.svelte'
 
 export type Turn = Pick<Run, 'id' | 'conversation_id' | 'request_id' | 'prompt' | 'answer' | 'progress' |
   'status' | 'cancel_requested' | 'created_at' | 'finished_at' | 'question' | 'skills' | 'context_stats' |
-  'role_messages' | 'resume' | 'resume_ms' | 'limited'> & Lead
+  'role_messages' | 'resume' | 'resume_ms' | 'limited' | 'route_reason'> & Lead & {
+  /** What the chat goes on with, when a fallback stood in for this turn. */
+  lead?: Lead | null
+}
 /** One DevOps chat in the history list, with where its latest turn stands. */
 export interface Chat {
   id: string
@@ -18,7 +21,11 @@ interface Page {
   conversation_id: string | null
   conversations: Chat[]
   turns: Turn[]
-  choice: Lead
+  /** What a new chat runs on. Null while no model is connected. */
+  choice: Lead | null
+  /** `choice` is the role's default, not the owner's own. */
+  standard?: boolean
+  fallback?: Fallback | null
 }
 interface Submission {
   request_id: string
@@ -27,13 +34,16 @@ interface Submission {
   expected_choice: Lead
   choice?: Lead
   save_choice?: boolean
-  expected_default?: Lead
+  standard?: boolean
+  expected_default?: Lead | null
 }
 interface Draft {
   prompt: string
   expected?: Lead
   choice?: Lead
-  saving?: Lead
+  /** Go back to the role's default models. */
+  standard?: boolean
+  saving?: Lead | null
   retry?: Submission
 }
 
@@ -41,8 +51,8 @@ function lead({ provider, model, effort }: Lead): Lead {
   return { provider, model, effort }
 }
 
-function changed(expected: Lead | undefined, current: Lead) {
-  return !!expected && (expected.provider !== current.provider ||
+function changed(expected: Lead | null | undefined, current: Lead | null) {
+  return !!expected && !!current && (expected.provider !== current.provider ||
     expected.model !== current.model || expected.effort !== current.effort)
 }
 
@@ -68,8 +78,9 @@ class DevOps {
     ? [...this.older, ...this.page.turns] : [])
   last = $derived(this.turns.at(-1))
   running = $derived(this.turns.some(t => active(t.status)))
-  current = $derived(this.last ? lead(this.last) : this.page?.choice)
+  current = $derived(this.last ? lead(this.last.lead ?? this.last) : this.page?.choice ?? undefined)
   model = $derived.by(() => {
+    if (this.draft?.standard) return this.standard?.lead ?? undefined
     const choice = this.draft?.choice
     if (!choice) return this.draft?.expected ?? this.current
     if (choice.provider !== 'codex' || !ws.data) return choice
@@ -79,6 +90,10 @@ class DevOps {
       effort: choice.effort ?? (ws.data.effort === 'default' ? null : ws.data.effort),
     }
   })
+  /** The next turn has default models behind its first one. */
+  backed = $derived(!!this.draft?.standard || !this.draft?.choice && (this.last ? !!this.last.lead : !!this.page?.standard))
+  /** DevOps's default models, where the server has them. */
+  standard = $derived(ws.data?.role_defaults?.roles.OPS)
   drift = $derived(this.current && this.page && !this.draft?.retry &&
     (changed(this.draft?.expected, this.current) || changed(this.draft?.saving, this.page.choice)))
 
@@ -136,7 +151,7 @@ class DevOps {
       this.drafts[next] ??= { prompt: '' }
       if (this.prefill && !this.drafts[next].prompt.trim() && !this.drafts[next].retry) {
         this.drafts[next].prompt = this.prefill
-        this.drafts[next].expected ??= result.turns.length ? lead(result.turns.at(-1)!) : result.choice
+        this.drafts[next].expected ??= result.turns.length ? lead(result.turns.at(-1)!.lead ?? result.turns.at(-1)!) : result.choice ?? undefined
       }
       this.prefill = ''
       this.selected = next
@@ -169,7 +184,7 @@ class DevOps {
   edit(prompt: string) {
     this.draft.prompt = prompt
     if (prompt.trim()) this.draft.expected ??= this.current
-    else if (!this.draft.choice) this.draft.expected = undefined
+    else if (!this.draft.choice && !this.draft.standard) this.draft.expected = undefined
   }
 
   /**
@@ -183,21 +198,22 @@ class DevOps {
     return true
   }
 
-  choose(choice?: Lead, save = false) {
+  choose(choice?: Lead, save = false, standard = false) {
     this.draft.choice = choice
+    this.draft.standard = standard || undefined
     this.draft.expected = this.current
     this.draft.saving = save ? this.page!.choice : undefined
   }
 
   async send() {
     if (!this.visible || !ws.data?.is_owner || ws.stale || this.drift || this.busy || this.loading ||
-      !this.current || this.running || !this.draft.prompt.trim()) return
+      !this.model || this.running || !this.draft.prompt.trim()) return
     const origin = this.selected!
     const draft = this.draft
     const body = draft.retry ?? {
       prompt: draft.prompt.trim(), request_id: crypto.randomUUID(),
-      conversation_id: this.selected || null, choice: draft.choice,
-      expected_choice: draft.expected ?? this.current, save_choice: !!draft.saving, expected_default: draft.saving,
+      conversation_id: this.selected || null, choice: draft.choice, standard: draft.standard,
+      expected_choice: draft.expected ?? this.current ?? this.model, save_choice: draft.saving !== undefined, expected_default: draft.saving ?? undefined,
     }
     const post = () => api<{ conversation_id: string }>('/ops/runs', body, AbortSignal.timeout(20_000))
     this.busy = true

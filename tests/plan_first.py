@@ -159,7 +159,7 @@ def exercise(h, project, fresh):
     api(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "x", "selection": CODEX, "planner": CODEX}, status=400)
     print("✓ A mini-sprint is DEV, REV and PLN's short conclusion: its request is the plan", flush=True)
 
-    # ---- Solo, with nothing set up for PLN: it plans with what the person chose for DEV.
+    # ---- Solo, with nothing set up for PLN: it plans on its default, not on what the person chose for DEV.
     home = "projects/" + solo
     assert [(s["role"], s["state"]) for s in api(home + "/team")["seats"]] == [("PLN", "open"), ("DEV", "open"), ("REV", "open")]
     assert not count("model_presets", "role='PLN'")
@@ -168,10 +168,10 @@ def exercise(h, project, fresh):
     api(path + "/presets", {"role": "DEV", "provider": "claude", "model": "sonnet", "workload": "medium"})
     planned = wait(api(path + "/runs", {"kind": "ask", "role": "PLN", "prompt": "Plan totals.\n" + opening(
         kind="sprint", request="Add both inputs", criteria="2 and 3 give 5."), "selection": {"workload": "medium"}}), "complete")
-    assert (planned["provider"], planned["model"]) == ("claude", "sonnet"), planned
+    assert planned["provider"] == "codex", planned
     assert planned["launch"]["kind"] == "mini-sprint" and "Sprints need a Team project" in planned["launch"]["notes"][0]
     run = wait(mini(planner={"workload": "medium"}, proposal=planned["id"]), "verified", timeout=90)
-    assert run["delivery"]["conclusion"]["planner"]["provider"] == "claude", run["delivery"]["conclusion"]
+    assert run["delivery"]["conclusion"]["planner"]["provider"] == "codex", run["delivery"]["conclusion"]
     api(path + "/runs", {"kind": "sprint", "prompt": "x", "selection": CODEX, "reviewer": CODEX, "planner": CODEX}, status=400)
     api(path + "/team", {"mode": team})
     print("✓ A Solo project plans and runs a mini-sprint with no PLN preset saved; a sprint still needs a team", flush=True)
@@ -231,7 +231,7 @@ def exercise(h, project, fresh):
         COMMIT;""")
     assert not count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'")
     h.launch()
-    assert count("_sqlx_migrations", "version>=106") == 2
+    assert count("_sqlx_migrations", "version>=106") == 3
     assert count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'") == 1
     for run in (going, queued):
         run = wait(run, "verified", timeout=120)

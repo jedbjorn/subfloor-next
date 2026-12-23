@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    runner::{lead_tools::tests::job, opencode::sandbox::settings},
+    runner::{
+        lead_tools::tests::job,
+        opencode::sandbox::{Files, settings},
+    },
     vault::accounts::Account,
 };
 
@@ -11,12 +14,20 @@ fn account() -> Account {
         alias: Some("demo".into()),
         upstream: "https://upstream.example.test/v1".into(),
         models: vec!["m-1".into()],
+        refused: false,
     }
 }
 
 /// An ordinary run's config before the lead tools are added.
 fn base(ask: bool, interactive: bool) -> Value {
-    settings(&account(), "demo/m-1", ask, interactive, None).unwrap()
+    settings(
+        &account(),
+        "demo/m-1",
+        if ask { Files::Read } else { Files::Edit },
+        interactive,
+        None,
+    )
+    .unwrap()
 }
 
 /// The route's server and its run side, without a key proxy.

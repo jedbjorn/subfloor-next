@@ -6,7 +6,9 @@
 //! holds a run token, never a provider key.
 //!
 //! An Ask mounts the checkout read-only, with its Git history readable
-//! (`history`). Editing work sees no Git metadata.
+//! (`history`). Editing work sees no Git metadata. A review mounts only the
+//! host's copy of the candidate, read-only, with file tools and no shell or
+//! web. A turn that needs no files gets an empty folder and no file tools.
 //!
 //! An Ask and Full access add the web for the shell: a second forwarded port to the
 //! egress proxy (`research::egress`), with `HTTPS_PROXY` set to it and a
@@ -92,6 +94,15 @@ fn inspect(root: PathBuf) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Whether OpenCode can work in this checkout.
+pub(crate) async fn fits(checkout: &Path) -> bool {
+    let root = checkout.to_owned();
+    matches!(
+        tokio::task::spawn_blocking(move || inspect(root)).await,
+        Ok(Ok(()))
+    )
 }
 
 /// The Git directory of a registered checkout, following a worktree's own
@@ -222,11 +233,17 @@ pub(super) fn environment(cmd: &mut Command) {
 
 impl Launch {
     pub(crate) async fn preflight(&self, model: Option<&str>, cwd: &Path) -> Result<()> {
-        self.checked(model, cwd).await?;
+        self.checked(model, cwd, cwd).await?;
         Ok(())
     }
 
-    pub(super) async fn checked(&self, model: Option<&str>, cwd: &Path) -> Result<Account> {
+    /// `code` is the project's part of `cwd`: all of it, or a review's copy.
+    pub(super) async fn checked(
+        &self,
+        model: Option<&str>,
+        cwd: &Path,
+        code: &Path,
+    ) -> Result<Account> {
         ensure!(model.is_some(), "Choose an OpenCode provider/model");
         let account = self.account(model).await?;
         let root = cwd.canonicalize()?;
@@ -237,7 +254,8 @@ impl Launch {
                 && !self.forwarder.starts_with(&root),
             "Keep OpenCode profiles and executable separate from the checkout"
         );
-        tokio::task::spawn_blocking(move || inspect(root)).await??;
+        let code = code.canonicalize()?;
+        tokio::task::spawn_blocking(move || inspect(code)).await??;
         Ok(account)
     }
 
@@ -254,11 +272,11 @@ impl Launch {
             .model
             .as_deref()
             .context("Choose an OpenCode provider/model")?;
-        let ask = job.kind == "ask";
+        let files = Files::of(job);
         let token = self.token(account)?;
         let config = scratch.join("opencode.json");
         let shell = job.shell().then_some(job.commands);
-        let base = settings(account, model, ask, questions::enabled(job), shell)?;
+        let base = settings(account, model, files, questions::enabled(job), shell)?;
         let mut generated = base.clone();
         daemon.configure(&mut generated);
         fs::write(&config, serde_json::to_vec(&generated)?)?;
@@ -290,12 +308,18 @@ impl Launch {
             .arg("--bind")
             .arg(data)
             .arg("/data")
-            .arg(if ask { "--ro-bind" } else { "--bind" })
+            .arg(if files == Files::Edit {
+                "--bind"
+            } else {
+                "--ro-bind"
+            })
             .arg(cwd)
             .arg("/workspace");
         // Otherwise hide both the repository administration tree and the
         // linked worktree's pointer file.
-        if job.investigates() && history(&mut cmd, cwd, &job.repo, scratch)? {
+        if job.isolated() {
+            // The host made this folder: it holds no Git metadata to hide.
+        } else if job.investigates() && history(&mut cmd, cwd, &job.repo, scratch)? {
         } else if cwd.join(".git").is_dir() {
             cmd.args([
                 "--tmpfs",
@@ -351,12 +375,31 @@ impl Launch {
     }
 }
 
+/// What a turn may do with files.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Files {
+    Edit,
+    /// An Ask or a review: the folder is mounted read-only.
+    Read,
+    /// A turn whose whole input is its prompt.
+    None,
+}
+
+impl Files {
+    pub(super) fn of(job: &Job) -> Self {
+        match job.kind.as_str() {
+            _ if job.snapshot() => Self::None,
+            "ask" | "review" => Self::Read,
+            _ => Self::Edit,
+        }
+    }
+}
+
 /// The provider block points at the forwarder with the run token; the policy
 /// allows exactly this provider (hiding OpenCode's own hosted models). The
 /// chosen model is always declared by its bare name: OpenCode merges that
 /// over its bundled catalog entry and needs it for models missing there.
-/// `shell` turns the shell on in a command mode; `ask` leaves out edits
-/// (and the workspace is mounted read-only). OpenCode
+/// `shell` turns the shell on in a command mode. OpenCode
 /// has no reviewer of its own: Approve for me keeps its built-in asks (a
 /// path outside the checkout, a repeated failing call), which the host puts
 /// to the person; Full access asks nothing. Either way the shell runs inside
@@ -364,7 +407,7 @@ impl Launch {
 pub(super) fn settings(
     account: &Account,
     model: &str,
-    ask: bool,
+    files: Files,
     interactive: bool,
     shell: Option<crate::commands::Mode>,
 ) -> Result<Value> {
@@ -373,8 +416,10 @@ pub(super) fn settings(
         .context("Choose an OpenCode provider/model")?;
     ensure!(provider == account.id, "Choose an OpenCode provider/model");
     let mut permissions = vec![json!({"action":"*","resource":"*","effect":"deny"})];
-    for tool in ["read", "glob", "grep"] {
-        permissions.push(json!({"action":tool,"resource":"*","effect":"allow"}));
+    if files != Files::None {
+        for tool in ["read", "glob", "grep"] {
+            permissions.push(json!({"action":tool,"resource":"*","effect":"allow"}));
+        }
     }
     if interactive {
         permissions.push(json!({"action":"question","resource":"*","effect":"allow"}));
@@ -390,7 +435,7 @@ pub(super) fn settings(
             permissions.push(json!({"action":action,"resource":"*","effect":asks}));
         }
     }
-    if !ask {
+    if files == Files::Edit {
         permissions.push(json!({"action":"edit","resource":"*","effect":"allow"}));
         for file in [
             "opencode.json*",
@@ -439,6 +484,7 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
         alias: (kind == "openai-compatible").then(|| id.into()),
         upstream: "https://upstream.example.test/v1".into(),
         models: vec!["m-1".into()],
+        refused: false,
     };
     for (kind, id) in [
         ("openai", "openai"),
@@ -447,7 +493,13 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
         ("ollama-cloud", "ollama-cloud"),
         ("openai-compatible", "demo"),
     ] {
-        let cfg = settings(&account(kind, id), &format!("{id}/m-1"), false, true, None)?;
+        let cfg = settings(
+            &account(kind, id),
+            &format!("{id}/m-1"),
+            Files::Edit,
+            true,
+            None,
+        )?;
         let block = &cfg["providers"][id];
         assert_eq!(block["settings"]["apiKey"], "{env:SF_PROXY_TOKEN}");
         assert_eq!(
@@ -465,14 +517,23 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
         let text = cfg.to_string();
         assert!(!text.contains("upstream.example") && !text.contains("SF_OPENCODE_KEY"));
     }
-    assert!(settings(&account("openai", "openai"), "demo/m-1", true, false, None).is_err());
+    assert!(
+        settings(
+            &account("openai", "openai"),
+            "demo/m-1",
+            Files::Read,
+            false,
+            None
+        )
+        .is_err()
+    );
     // The shell per mode; an Ask has it without edits.
     use crate::commands::Mode;
-    let rules = |ask, shell| {
+    let rules = |files, shell| {
         let cfg = settings(
             &account("openai", "openai"),
             "openai/m-1",
-            ask,
+            files,
             false,
             shell,
         )
@@ -484,13 +545,21 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
             .map(|r| format!("{}:{}:{}", r["action"], r["resource"], r["effect"]).replace('"', ""))
             .collect::<Vec<_>>()
     };
-    assert!(rules(false, None).iter().all(|r| !r.starts_with("shell")));
+    assert!(
+        rules(Files::Edit, None)
+            .iter()
+            .all(|r| !r.starts_with("shell"))
+    );
+    // A review reads, a turn on its prompt alone has no tools of its own.
+    let read = ["*:*:deny", "read:*:allow", "glob:*:allow", "grep:*:allow"];
+    assert_eq!(rules(Files::Read, None), read);
+    assert_eq!(rules(Files::None, None), read[..1]);
     for mode in [Mode::Approve, Mode::Full] {
-        let ask = rules(true, Some(mode));
+        let ask = rules(Files::Read, Some(mode));
         assert!(ask.contains(&"shell:*:allow".to_owned()));
         assert!(ask.iter().all(|r| !r.starts_with("edit")));
     }
-    let approve = rules(false, Some(Mode::Approve));
+    let approve = rules(Files::Edit, Some(Mode::Approve));
     for rule in [
         "shell:*:allow",
         "external_directory:*:ask",
@@ -498,7 +567,7 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
     ] {
         assert!(approve.contains(&rule.to_owned()), "{rule}");
     }
-    let full = rules(false, Some(Mode::Full));
+    let full = rules(Files::Edit, Some(Mode::Full));
     for rule in [
         "shell:*:allow",
         "external_directory:*:allow",

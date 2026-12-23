@@ -441,7 +441,7 @@
     {/if}
     {#if helpersChanged}
       <div class="row wrap notice small" role="status">
-        <span class="grow">Models changed. {canChoose && !lead.alternate ? 'Check Mixed helpers before sending.' : 'Mixed helpers need a Codex lead without fallback.'}</span>
+        <span class="grow">Models changed. {canChoose && !(lead.alternate && !lead.alternate.standard) ? 'Check Mixed helpers before sending.' : 'Mixed helpers need a Codex lead without fallback.'}</span>
         <button class="link" onclick={() => change(() => draft.helpers = null)}>Remove helpers</button>
       </div>
     {/if}
@@ -577,7 +577,7 @@
 {#if helperOptions && canChoose}
   <Deferred label="Mixed helpers" load={() => import('./MixedHelpers.svelte')} close={() => helperOptions = false}>
     {#snippet children(MixedHelpers)}
-      <MixedHelpers onChooseLead={() => { helperOptions = false; picker?.edit() }} lead={lead.expected} switching={!!lead.alternate} current={mixed}
+      <MixedHelpers onChooseLead={() => { helperOptions = false; picker?.edit() }} lead={lead.expected} switching={!!lead.alternate && !lead.alternate.standard} current={mixed}
         close={() => helperOptions = false} apply={grant => { change(() => draft.helpers = grant ?? null); helperOptions = false }}/>
     {/snippet}
   </Deferred>

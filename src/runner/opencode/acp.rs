@@ -7,6 +7,10 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    path::{Component, Path, PathBuf},
+};
 
 fn session_id(id: &str) -> bool {
     id.strip_prefix("ses_").is_some_and(|s| {
@@ -661,14 +665,205 @@ impl Answer {
     }
 }
 
+/// Whether a review opened what it judges: OpenCode's own `read` of
+/// changes.patch that ended with text, or with no change to read, of a file
+/// under candidate/. A requested path or the model's word is no receipt.
+pub(super) struct Receipt {
+    root: PathBuf,
+    /// Top-level `read` calls still running, and the path each names.
+    calls: HashMap<String, String>,
+    pub(super) read: bool,
+}
+
+impl Receipt {
+    pub(super) fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_owned(),
+            calls: HashMap::new(),
+            read: false,
+        }
+    }
+
+    fn update(&mut self, frame: &Value, sid: &str) {
+        let params = &frame["params"];
+        let update = &params["update"];
+        if self.read
+            || frame["method"] != "session/update"
+            || params["sessionId"] != sid
+            || !params["parentToolCallId"].is_null()
+            || !update["parentToolCallId"].is_null()
+        {
+            return;
+        }
+        let Some(id) = update["toolCallId"].as_str() else {
+            return;
+        };
+        if update["sessionUpdate"] == "tool_call" && update["name"] == "read" {
+            if self.calls.len() < 4096 {
+                self.calls.insert(id.into(), String::new());
+            }
+        } else if update["sessionUpdate"] != "tool_call_update" {
+            return;
+        }
+        let Some(path) = self.calls.get_mut(id) else {
+            return;
+        };
+        let input = &update["rawInput"];
+        if let Some(named) = input["filePath"].as_str().or(input["path"].as_str()) {
+            *path = named.to_owned();
+        }
+        match update["status"].as_str() {
+            Some("completed") => {
+                let path = self.calls.remove(id).unwrap_or_default();
+                self.read = self.judged(&path) && said(&update["content"], &update["rawOutput"]);
+            }
+            Some("failed") => {
+                self.calls.remove(id);
+            }
+            _ => {}
+        }
+    }
+
+    fn judged(&self, path: &str) -> bool {
+        let path = Path::new(path.strip_prefix("/workspace/").unwrap_or(path));
+        let plain = path
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+        if !plain {
+            return false;
+        }
+        let path = self.root.join(path);
+        let patch = self.root.join("changes.patch");
+        if !patch.metadata().is_ok_and(|m| m.len() == 0) {
+            return path == patch;
+        }
+        path.canonicalize()
+            .is_ok_and(|file| file.starts_with(self.root.join("candidate")) && file.is_file())
+    }
+}
+
+/// Whether a finished tool call returned any text.
+fn said(content: &Value, output: &Value) -> bool {
+    let text = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+    content
+        .as_array()
+        .is_some_and(|parts| parts.iter().any(|p| text(&p["content"]["text"])))
+        || text(&output["output"])
+}
+
+#[test]
+fn a_review_receipt_needs_a_finished_read_of_the_patch() {
+    let scratch = crate::runner::process::scratch().unwrap();
+    let root = scratch.path();
+    std::fs::create_dir(root.join("candidate")).unwrap();
+    std::fs::write(root.join("candidate/calculator.py"), "a+b").unwrap();
+    std::fs::write(root.join("changes.patch"), "+line").unwrap();
+    let frame = |session: &str, update: Value| json!({"method":"session/update","params":{"sessionId":session,"update":update}});
+    let read = |session: &str, name: &str, path: &str, status: &str, text: &str| {
+        let mut receipt = Receipt::new(root);
+        receipt.update(
+            &frame(session, json!({"sessionUpdate":"tool_call","toolCallId":"c","name":name,"status":"pending","rawInput":{}})),
+            "ses_1",
+        );
+        receipt.update(
+            &frame(session, json!({"sessionUpdate":"tool_call_update","toolCallId":"c","status":"in_progress","rawInput":{"filePath":path}})),
+            "ses_1",
+        );
+        assert!(!receipt.read, "a request alone is no receipt");
+        receipt.update(
+            &frame(
+                session,
+                json!({"sessionUpdate":"tool_call_update","toolCallId":"c","status":status,
+                "content":[{"type":"content","content":{"type":"text","text":text}}]}),
+            ),
+            "ses_1",
+        );
+        receipt.read
+    };
+    assert!(read(
+        "ses_1",
+        "read",
+        "/workspace/changes.patch",
+        "completed",
+        "+line"
+    ));
+    assert!(read("ses_1", "read", "changes.patch", "completed", "+line"));
+    for (session, name, path, status, text) in [
+        (
+            "ses_1",
+            "read",
+            "/workspace/changes.patch",
+            "failed",
+            "+line",
+        ),
+        (
+            "ses_1",
+            "read",
+            "/workspace/changes.patch",
+            "completed",
+            " ",
+        ),
+        (
+            "ses_1",
+            "grep",
+            "/workspace/changes.patch",
+            "completed",
+            "+line",
+        ),
+        (
+            "ses_2",
+            "read",
+            "/workspace/changes.patch",
+            "completed",
+            "+line",
+        ),
+        (
+            "ses_1",
+            "read",
+            "/workspace/candidate/calculator.py",
+            "completed",
+            "a+b",
+        ),
+        (
+            "ses_1",
+            "read",
+            "/workspace/candidate/../changes.patch",
+            "completed",
+            "+line",
+        ),
+        ("ses_1", "read", "/etc/changes.patch", "completed", "+line"),
+    ] {
+        assert!(
+            !read(session, name, path, status, text),
+            "{name} {path} {status}"
+        );
+    }
+    // With nothing changed, a file of the implementation is the evidence.
+    std::fs::write(root.join("changes.patch"), "").unwrap();
+    assert!(read(
+        "ses_1",
+        "read",
+        "/workspace/candidate/calculator.py",
+        "completed",
+        "a+b"
+    ));
+    for path in [
+        "/workspace/changes.patch",
+        "/workspace/candidate",
+        "/workspace/candidate/absent.py",
+    ] {
+        assert!(!read("ses_1", "read", path, "completed", "a+b"), "{path}");
+    }
+}
+
 pub(super) async fn prompt(
     cli: &mut Interactive,
     (sid, handle): (&str, uuid::Uuid),
-    model: &str,
-    host: &str,
+    (model, host): (&str, &str),
     job: &Job,
     progress: &Progress,
     daemon: &mut Daemon,
+    mut receipt: Option<&mut Receipt>,
 ) -> Result<(String, Value)> {
     let inbox = job.inbox.as_ref();
     let mut id = 4;
@@ -775,6 +970,9 @@ pub(super) async fn prompt(
             daemon.screen(&frame)?;
             forms.update(job, &frame, sid).await?;
             taps.opencode(&frame, progress);
+            if let Some(receipt) = receipt.as_deref_mut() {
+                receipt.update(&frame, sid);
+            }
             answer.update(&frame, sid, model, progress)?;
         };
         // OpenCode waits for no tool answer once its prompt has ended.

@@ -406,6 +406,7 @@ async fn create(
         .map_err(failure)?;
     // Their model lists follow their keys on every open screen.
     app.private_changed(&login);
+    crate::models::defaults::refresh(&app, &login);
     Ok(Json(made))
 }
 
@@ -475,6 +476,7 @@ async fn edit(
         .await
         .map_err(failure)?;
     app.private_changed(&login);
+    crate::models::defaults::refresh(&app, &login);
     Ok(Json(done))
 }
 
@@ -524,6 +526,7 @@ async fn delete(
     scoped(&app, v, id, &login).await?;
     v.delete(id, req.version, !local).await.map_err(failure)?;
     app.private_changed(&login);
+    crate::models::defaults::refresh(&app, &login);
     Ok(Json(json!({})))
 }
 
@@ -551,6 +554,7 @@ async fn test(
     let v = vault()?;
     scoped(&app, v, id, &login).await?;
     let (status, checked_at) = super::probe::test(v, id, !local).await.map_err(failure)?;
+    crate::models::defaults::refresh(&app, &login);
     Ok(Json(
         json!({"check_status": status, "checked_at": checked_at}),
     ))

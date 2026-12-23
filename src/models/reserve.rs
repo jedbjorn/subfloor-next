@@ -291,6 +291,9 @@ pub async fn choose(
     needs_jobs: bool,
     run: Uuid,
 ) -> sqlx::Result<(Option<Lead>, String)> {
+    if policy.fallback.standard {
+        return row(app, login, home, policy, needs_jobs, run).await;
+    }
     let primary = policy.primary;
     let fallback = policy.fallback;
     let at = percent(app).await?;
@@ -313,6 +316,55 @@ pub async fn choose(
         return Ok((Some(own), over(at)));
     }
     Ok((lead, reason))
+}
+
+/// The first of a role's default models that can run now and is below the
+/// reserve. A model that is signed out, unlisted or at the reserve gives way
+/// to the next.
+async fn row(
+    app: &App,
+    login: &str,
+    home: Option<&Path>,
+    policy: Policy,
+    needs_jobs: bool,
+    run: Uuid,
+) -> sqlx::Result<(Option<Lead>, String)> {
+    use super::defaults::{CONNECT, name, usable};
+    let at = percent(app).await?;
+    let mut passed = None;
+    let mut full = None;
+    let leads = std::iter::once(&policy.primary).chain(policy.fallback.leads());
+    for lead in leads {
+        if needs_jobs && lead.provider != "codex" {
+            continue;
+        }
+        let why = if !usable(app, login, home, lead).await {
+            format!("{} is not available.", name(lead))
+        } else if check(app, login, home, lead).await? == Capacity::Reserved {
+            full.get_or_insert_with(|| lead.clone());
+            format!("{} is at {at}% usage or more.", name(lead))
+        } else {
+            let reason = passed.map_or_else(String::new, |why| {
+                format!("{why} Using {}, the next default.", name(lead))
+            });
+            return Ok((Some(lead.clone()), reason));
+        };
+        passed.get_or_insert(why);
+    }
+    let Some(full) = full else {
+        return Ok((None, CONNECT.into()));
+    };
+    if held(app, run).await? {
+        return Ok((Some(full), over(at)));
+    }
+    let what = if needs_jobs {
+        format!("Codex usage is at {at}% or more. The job follow-up requires Codex.")
+    } else {
+        format!(
+            "Every default model for this role is at {at}% usage or more, or not available. Go over, choose another model or wait for a reset."
+        )
+    };
+    Ok((None, what))
 }
 
 fn over(at: i32) -> String {

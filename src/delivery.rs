@@ -1049,13 +1049,8 @@ Major findings: {findings}
 async fn select(sprint: &Sprint<'_>, job: &mut Job, kind: &str, lead: Lead) -> Result<()> {
     let (app, run, login) = (sprint.app, sprint.id, sprint.login);
     if lead.provider == "opencode" {
-        // OpenCode runs read-only here only for Ask, so it takes editing
-        // steps alone. It has no authentication probe: recheck the profile
-        // and model against the vault.
-        ensure!(
-            matches!(kind, "build" | "sprint"),
-            limits::OPENCODE_READ_ONLY
-        );
+        // It has no authentication probe: recheck the profile and model
+        // against the vault.
         if job.opencode.is_none() {
             // A switch to OpenCode mid-run: open its launch now, as a run
             // that started on it would have, on this person's own keys.
@@ -1078,7 +1073,7 @@ async fn select(sprint: &Sprint<'_>, job: &mut Job, kind: &str, lead: Lead) -> R
         }
         job.opencode
             .as_ref()
-            .context(limits::OPENCODE_READ_ONLY)?
+            .context("Enable OpenCode on this server")?
             .check_model(lead.model.as_deref())
             .await?;
         // Codex's background job tools never go to another lead.

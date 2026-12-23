@@ -20,7 +20,7 @@ pub(crate) use profile::{
     Executable, Launch, MISSING, UNTRUSTED, check, endpoint, forwarder, locate, models, pin,
     settle, valid_model,
 };
-pub(crate) use sandbox::offline;
+pub(crate) use sandbox::{fits, offline};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -77,7 +77,12 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         .model
         .as_deref()
         .context("Choose an OpenCode provider/model")?;
-    let account = launch.checked(Some(model), cwd).await?;
+    // A review reads the project's code in the host's copy of it.
+    let review = job.kind == "review";
+    let copy = cwd.join("candidate");
+    let account = launch
+        .checked(Some(model), cwd, if review { &copy } else { cwd })
+        .await?;
     // Operator messages name the real provider, never the sandbox address.
     let host = acp::host(&account.upstream);
     let handle = job.session.unwrap_or_else(Uuid::new_v4);
@@ -90,7 +95,13 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         "model":model, "endpoint":account.upstream, "checkout":cwd,
         "conversation":job.worktree, "readOnly":ask
     });
-    let (data, saved) = if job.session.is_some() {
+    let (data, saved) = if job.isolated() {
+        // Read-only roles start fresh and nothing of their session is kept.
+        ensure!(job.session.is_none(), "Read-only roles need fresh sessions");
+        let data = scratch.path().join("data");
+        fs::DirBuilder::new().mode(0o700).create(&data)?;
+        (data, None)
+    } else if job.session.is_some() {
         (durable.join("data"), Some(resume(&durable, &scope)?))
     } else {
         let data = durable.join("data");
@@ -122,7 +133,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     )
     .await?;
     daemon.ready().await?;
-    progress.note(if ask {
+    progress.note(if ask || job.isolated() {
         "OpenCode is looking into it"
     } else {
         "OpenCode is working"
@@ -133,14 +144,15 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             serde_json::to_vec(&json!({"scope":scope,"session":sid}))?,
         )?;
     }
+    let mut receipt = review.then(|| acp::Receipt::new(cwd));
     let reply = acp::prompt(
         &mut cli,
         (&sid, handle),
-        model,
-        &host,
+        (model, &host),
         job,
         progress,
         &mut daemon,
+        receipt.as_mut(),
     )
     .await;
     if let (Some(fresh), Err(error)) = (&mut fresh, &reply) {
@@ -156,7 +168,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     }
     Ok(Reply {
         answer,
-        review_read: false,
+        review_read: receipt.is_some_and(|r| r.read),
         compacted: false,
         session: handle,
         telemetry: Telemetry::opencode(model, &usage),

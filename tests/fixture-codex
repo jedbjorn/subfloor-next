@@ -17,7 +17,8 @@ if sys.argv[1:] == ["login", "status"]:
     if home.parent.name == "profiles":
         assert os.environ["CODEX_HOME"] == str(home / ".codex")
         sys.exit(0 if (home/"connected").is_file() else 1)
-    sys.exit(0)
+    # Tests steer the owner's login state with a file, as for Claude Code.
+    sys.exit(1 if (Path(os.environ.get("CODEX_HOME", "/nonexistent"))/"fixture-logged-out").exists() else 0)
 
 if sys.argv[1:] == ["features", "list"]:
     print("multi_agent_v2 stable true")

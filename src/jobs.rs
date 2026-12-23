@@ -224,6 +224,20 @@ pub(crate) async fn turn(
     app.changed();
 }
 
+/// OpenCode on this person's own keys. The first run token is minted here, and
+/// the launch (with its lease) lives exactly as long as this run.
+async fn launch(app: &App, a: &Assignment) -> Result<runner::opencode::Launch> {
+    runner::opencode::Launch::new(
+        app,
+        &a.owner_login,
+        Some(a.project_id),
+        a.model.as_deref(),
+        // A reviewed step may run up to the per-step ceiling.
+        runner::ceiling(Duration::from_secs(app.cfg.timeout)),
+    )
+    .await
+}
+
 /// Whether a single turn that stopped with this error goes on later. A
 /// cancelled one never does.
 async fn goes_on(app: &App, id: Uuid, error: &anyhow::Error, awake: resume::Awake) -> Result<bool> {
@@ -233,7 +247,10 @@ async fn goes_on(app: &App, id: Uuid, error: &anyhow::Error, awake: resume::Awak
     if let Some(limit) = error.downcast_ref::<runner::limits::Limited>() {
         return resume::limited(app, id, limit).await;
     }
-    Ok(awake.slept() && resume::after_sleep(app, id).await?)
+    if awake.slept() {
+        return Ok(resume::after_sleep(app, id).await?);
+    }
+    resume::next_default(app, id).await
 }
 
 async fn was_cancelled(app: &App, id: Uuid) -> sqlx::Result<bool> {
@@ -929,35 +946,29 @@ async fn execute(
     let profile = crate::connections::profile(app, &a.owner_login).await?;
     let opencode = if a.provider == "opencode" {
         ensure!(
-            (a.role == "DEV" || (ask && a.role == "ADM"))
-                && a.lead_policy.is_none()
-                && !a.wake_on_jobs
-                && a.job_parent.is_none()
-                && !a.delivery.as_ref().is_some_and(|d| d.multi()),
-            "Choose OpenCode for manual development or ADM"
+            !a.wake_on_jobs && a.job_parent.is_none(),
+            "Job follow-ups require the Codex command tools."
         );
-        // On this person's own keys; the first run token is minted here and the
-        // launch (with its lease) lives exactly as long as this run.
-        let launch = runner::opencode::Launch::new(
-            app,
-            &a.owner_login,
-            Some(a.project_id),
-            a.model.as_deref(),
-            // A reviewed step may run up to the per-step ceiling.
-            runner::ceiling(Duration::from_secs(app.cfg.timeout)),
-        )
-        .await?;
-        // Check before an independent planner can spend a turn. Ordinary
-        // assignments check their actual checkout once, at invocation.
-        if a.delivery.is_some() {
-            let cwd = if tree.exists() {
-                tree.as_path()
-            } else {
-                a.path.as_ref()
-            };
-            launch.preflight(a.model.as_deref(), cwd).await?;
+        let open = async {
+            let launch = launch(app, &a).await?;
+            // Check before an independent planner can spend a turn. Ordinary
+            // assignments check their actual checkout once, at invocation.
+            if a.delivery.is_some() {
+                let cwd = if tree.exists() {
+                    tree.as_path()
+                } else {
+                    a.path.as_ref()
+                };
+                launch.preflight(a.model.as_deref(), cwd).await?;
+            }
+            anyhow::Ok(launch)
+        };
+        match open.await {
+            Ok(launch) => Some(launch),
+            // Routing below can still take the next model behind it.
+            Err(_) if a.lead_policy.is_some() => None,
+            Err(error) => return Err(error),
         }
-        Some(launch)
     } else {
         None
     };
@@ -1152,7 +1163,14 @@ async fn execute(
             id,
             &a.owner_login,
             profile.as_deref(),
-            policy.0,
+            policy
+                .0
+                .fitting(if tree.exists() {
+                    &tree
+                } else {
+                    a.path.as_ref()
+                })
+                .await,
             a.wake_on_jobs || a.job_parent.is_some(),
         )
         .await?
@@ -1165,6 +1183,9 @@ async fn execute(
         if let Some(sprint) = delivery.as_mut() {
             sprint.written_for = a.provider.clone();
         }
+    }
+    if a.provider == "opencode" && !resuming && job.opencode.is_none() {
+        job.opencode = Some(launch(app, &a).await?);
     }
     if let Some(home) = &profile
         && a.provider != "opencode"

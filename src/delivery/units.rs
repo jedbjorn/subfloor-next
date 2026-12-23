@@ -565,13 +565,6 @@ impl Sprint<'_> {
         let (lead, reason) = self
             .route(job, "DEV", Some(id), &preset, self.dev_policy.clone())
             .await?;
-        // A read-only report needs inspection tools OpenCode lacks: an
-        // OpenCode pick for this seat builds, and the preset reports.
-        let (lead, reason) = if report && lead.provider == "opencode" {
-            self.choose(job, &preset, self.dev_policy.clone()).await?
-        } else {
-            (lead, reason)
-        };
         // Initial DEV routing, including the latest PLN meter, was
         // applied to the run before preparing its conversation.
         let reason = if order == 1 && lead == primary && self.carry.is_none() {

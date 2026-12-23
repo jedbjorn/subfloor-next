@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import type { Role } from './api'
-  import { models, providers, supportsOpenCode, type Provider, type Workload } from './models.svelte'
+  import { models, providers, type Provider, type Workload } from './models.svelte'
   import { optionText, updatedAgo } from './modelList'
   import { efforts } from './leadChoices'
   import LeadSearch from './LeadSearch.svelte'
@@ -13,10 +13,10 @@
   const id = $props.id()
   // Never a valid model ID, so it cannot collide with a listed one.
   const OTHER = ' other'
-  let profile = $derived(!reviewed && role !== 'OPS' && supportsOpenCode(role) ? models.opencode : null)
+  let profile = $derived(!reviewed ? models.opencode : null)
   let available = $derived(profile?.status === 'configured')
   let ids = $derived(profile?.models ?? [])
-  let issue = $derived(role === 'OPS' ? undefined : models.issue(role, provider, model))
+  let issue = $derived(models.issue(provider, model))
   let list = $derived(models.list(provider))
   let listed = $derived(list?.models ?? [])
   let trimmed = $derived(model.trim())

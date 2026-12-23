@@ -85,7 +85,7 @@
           </details>
           {#if policy.helpers.some(key => !options.some(o => o.workload === key))}
             <p class="warn">A helper preset is unavailable. Restore it or turn off mixed helpers.</p>
-          {:else if policy.helpers.length && (lead.provider !== 'codex' || lead.alternate)}
+          {:else if policy.helpers.length && (lead.provider !== 'codex' || lead.alternate && !lead.alternate.standard)}
             <p class="warn">Choose Codex without fallback in chat to use mixed helpers.</p>
           {/if}
         {/if}

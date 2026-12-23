@@ -3,28 +3,36 @@
   import Dialog from './Dialog.svelte'
   import LeadFields from './LeadFields.svelte'
   import { choiceIssue } from './leadChoices'
-  import { models, describeLead, type Lead, type Provider } from './models.svelte'
+  import { behind, models, describeLead, type Fallback, type Lead, type Provider } from './models.svelte'
   import { Button, Checkbox } from './lib/ui'
 
-  let { current, saved, saving, apply, close }: {
-    current: Lead; saved: Lead; saving: boolean; apply: (choice: Lead, save: boolean) => void; close: () => void
+  // `standard` is the role's default, where the server has one.
+  let { current, saved, own, standard, saving, apply, close }: {
+    current?: Lead; saved: Lead | null; own: boolean; standard?: { lead: Lead | null; fallback: Fallback | null }; saving: boolean
+    apply: (choice: Lead | undefined, save: boolean) => void; close: () => void
   } = $props()
-  let provider = $state<Provider>(untrack(() => current.provider))
-  let model = $state(untrack(() => current.model ?? ''))
-  let effort = $state(untrack(() => current.effort ?? ''))
+  let provider = $state<Provider>(untrack(() => current?.provider ?? 'claude'))
+  let model = $state(untrack(() => current?.model ?? ''))
+  let effort = $state(untrack(() => current?.effort ?? ''))
   let save = $state(untrack(() => saving))
-  let issue = $derived(choiceIssue(provider, model, effort, models.host(provider)))
+  let issue = $derived(choiceIssue(provider, model, effort, models.host(provider)) ?? models.issue(provider, model))
 </script>
 
 <Dialog title="DevOps model" {close}>
   <div class="fields">
-    <div class="small dim">New chats · {describeLead(saved)}</div>
+    <div class="small dim">
+      {#if saved && (own || !standard)}<div>New chats · {describeLead(saved)}</div>{/if}
+      {#if standard?.lead}
+        <div>Default · {describeLead(standard.lead)}</div>
+        {#if standard.fallback}<div>Then {behind(standard.fallback).join(', ')}</div>{/if}
+      {/if}
+    </div>
     <LeadFields role="OPS" search bind:provider bind:model bind:effort inherited={models.host(provider)} source="the server"/>
     {#if issue}<p class="small warn" role="status">{issue}</p>{/if}
     <p class="small dim">Your next send shares recent chat history.</p>
     <Checkbox bind:checked={save}>Also use for new DevOps chats</Checkbox>
     <div class="actions">
-      <Button onclick={() => apply(saved, false)}>Use default</Button>
+      <Button disabled={standard ? !standard.lead : !saved} onclick={() => standard ? apply(undefined, save) : apply(saved!, false)}>Use default</Button>
       <Button variant="primary" disabled={!!issue} onclick={() => apply({ provider, model: model.trim() || null, effort: effort || null }, save)}>Apply to chat</Button>
     </div>
   </div>

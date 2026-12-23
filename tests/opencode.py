@@ -63,7 +63,9 @@ def configure(h):
     is stored through the API after each start."""
     h.state.mkdir(mode=0o700, exist_ok=True)
     fake = h.state / "fixture-opencode"
-    fake.write_bytes(Path(__file__).with_name("opencode_acp.py").read_bytes())
+    shared = {p.stem: p.read_text() for p in Path(__file__).parent.glob("fixture_*.py")}
+    script = Path(__file__).with_name("opencode_acp.py").read_text()
+    fake.write_text(script.replace("FIXTURES = {}", "FIXTURES = " + repr(shared), 1))
     fake.chmod(0o700)
     h.env["SF_OPENCODE"] = str(fake)
     h.ready.append(lambda: store(h))
@@ -171,17 +173,13 @@ def check(h, project, fresh):
         selection = {**DEV, "model": model}
         reject(selection=selection)
         request(presets, {"role": "DEV", **selection}, status=400)
-    for role in ("PLN", "REV"):
-        reject(role=role)
-        request(presets, {**preset, "role": role}, status=400)
     reject(selection={**DEV, "effort": "Low; rm"})
     # The levels are OpenCode's own, for each model.
     assert request("models/available")["opencode"]["efforts"] == {MODEL: ["low", "medium", "high"], SECOND: []}
     assert request("models/available", remote=h.USER)["opencode"].get("efforts", {}) == {}
     reject(kind="build", wake_on_jobs=True)
-    reject(kind="build", reviewer=DEV)
-    reject(kind="sprint", reviewer=CODEX, planner=DEV)
-    reject(kind="sprint", reviewer=CODEX, planner=CODEX, max_units=2)
+    reject(kind="build", reviewer={**DEV, "model": "demo/unknown"})
+    reject(kind="sprint", reviewer=CODEX, planner={**DEV, "model": "demo/unknown"})
     request(presets, {**preset, "fallback": CODEX}, status=400)
     request(presets, {**preset, "provider": "codex", "fallback": {**DEV, "allow_unknown": True}}, status=400)
     invalid = subprocess.run(["scripts/subfloor", "cli", "run", pid, "ask", "Declined",
@@ -373,18 +371,17 @@ def check(h, project, fresh):
                         ({"provider": "opencode", "model": "demo/unknown"},
                          "That model is not in the current list. Refresh the list and pick again.")):
         assert request(f"runs/{held['id']}/limit", {"choice": "continue", "pick": pick}, status=400)["error"] == error
-    error = request(f"runs/{held['id']}/route", {"role": "REV", "provider": "opencode", "model": MODEL}, status=400)
-    assert error["error"].startswith("OpenCode can take DEV steps only: planning, review"), error
+    request(f"runs/{held['id']}/route", {"role": "REV", "provider": "opencode", "model": MODEL})
     assert h.cli("limit", held["id"], "continue", "--provider", "opencode", "--model", MODEL,
                  "--effort", "medium") == {"ok": True}
     moved = wait(held, "verified", timeout=120)
     r = moved["delivery"]["rounds"][0]
     assert (r["developer"]["provider"], r["developer"]["model"]) == ("opencode", MODEL), r
     assert r["developer"]["effort"] == "medium", r
-    assert r["dev_route_reason"] == "switched by you" and r["reviewer"]["provider"] == "codex", r
+    assert r["dev_route_reason"] == "switched by you" and r["reviewer"]["provider"] == "opencode", r
     assert "partial.txt" in moved["diff"] and "continued on opencode" in moved["diff"]
     sql("UPDATE rate_windows SET reset_at=1 WHERE login='local'")
-    print("✓ Claude Code's DEV paused at its limit continues on OpenCode from the vault's list; REV and an unlisted effort refused",
+    print("✓ Claude Code's DEV paused at its limit continues on OpenCode from the vault's list, with REV on it too; an unlisted effort is refused",
           flush=True)
     import drive
     target = next(e for e in request(url + "/environments")["environments"] if e["id"] == project["machine_id"])

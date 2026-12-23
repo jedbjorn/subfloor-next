@@ -214,7 +214,7 @@ def launch_trial(env, script, bus, daemon, screen, window, wait_until, hide, mai
     home.mkdir(mode=0o700)
     trial_env = dict(env, SF_TRIAL_PORT=port, XDG_STATE_HOME=str(state),
                      SF_CODEX=str(Path(__file__).with_name("fixture-codex").resolve()),
-                     CODEX_HOME=str(home), SF_TIMEOUT="90", SF_CLAUDE="/bin/false")
+                     CODEX_HOME=str(home), SF_TIMEOUT="90", SF_DEFAULT_LEADS="host", SF_CLAUDE="/bin/false")
     command = [script, "trial"]
     trial = subprocess.Popen([*command, "desktop"], env=trial_env)
     title = "^Subfloor Next Trial$"

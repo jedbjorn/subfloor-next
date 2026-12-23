@@ -35,7 +35,7 @@ def trial_environment(home):
     provider = home / "fixture-codex-home"
     provider.mkdir(mode=0o700)
     env = dict(os.environ, SF_TRIAL_PORT=number, SF_CODEX=str(tools / "fixture-codex"),
-               SF_CLAUDE=str(tools / "fixture-claude"), CODEX_HOME=str(provider), SF_TIMEOUT="45")
+               SF_CLAUDE=str(tools / "fixture-claude"), CODEX_HOME=str(provider), SF_TIMEOUT="45", SF_DEFAULT_LEADS="host")
     # Earlier pilot builds have no trial cli command. The upgrade rehearsal
     # uses the original explicit port for both halves of those comparisons.
     host.env = dict(env, SF_PORT=number)

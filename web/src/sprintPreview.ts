@@ -16,8 +16,8 @@ export function sprintPreview(command: SprintCommand, choice: Selection) {
   const planner = models.request('PLN', pin.PLN ?? { workload: 'big' })
   const selection = models.request('DEV', pin.DEV ?? { workload: 'big' })
   const reviewer = models.request('REV', pin.REV ?? { workload: 'big' })
-  const presetIssue = models.issue('DEV', selection.expected.provider, selection.expected.model) ??
-    (selection.expected.provider === 'opencode' && policy.max_units > 1 ? 'OpenCode requires one DEV unit.' : undefined)
+  const presetIssue = models.resolve('DEV', pin.DEV ?? { workload: 'big' }).issue ??
+    models.resolve('PLN', pin.PLN ?? { workload: 'big' }).issue ?? models.resolve('REV', pin.REV ?? { workload: 'big' }).issue
   const issue = scope.issue ?? presetIssue
   const request: Assignment | undefined = feature && !issue ? {
     kind: 'sprint', role: 'DEV', conversation_id: null, prompt: '', feature_id: feature.id,

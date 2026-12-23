@@ -84,9 +84,8 @@ try {
     await change.getByRole('combobox', { name: 'Provider' }).selectOption('claude')
     await change.getByRole('combobox', { name: 'Model' }).selectOption('haiku')
     assert.deepEqual(await change.getByRole('combobox', { name: 'Effort' }).locator('option').allInnerTexts(), ['Default effort', 'low'])
-    // OpenCode edits only: a planner or reviewer seat does not offer it.
     await change.getByRole('combobox', { name: 'Seat' }).selectOption('REV')
-    assert.deepEqual(await change.getByRole('combobox', { name: 'Provider' }).locator('option').allInnerTexts(), ['Claude Code', 'Codex'])
+    assert.deepEqual(await change.getByRole('combobox', { name: 'Provider' }).locator('option').allInnerTexts(), ['Claude Code', 'Codex', 'OpenCode'])
     await shot('limit-switch-' + lower)
     await change.getByRole('button', { name: 'Cancel' }).click()
     await change.waitFor({ state: 'detached' })

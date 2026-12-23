@@ -363,7 +363,8 @@ impl Sprint<'_> {
         self.save("liberties", "Liberties checked", None).await
     }
 
-    /// The checker: the project's Quick fix REV preset, else the reviewer.
+    /// The checker: the project's Quick fix REV preset, else the reviewer or
+    /// the first default model behind it that can work now.
     async fn checker(&self, job: &Job) -> Result<Lead> {
         let project = sqlx::query_scalar::<_, Uuid>(
             "SELECT c.project_id FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=$1",
@@ -373,7 +374,7 @@ impl Sprint<'_> {
         .await?;
         let saved = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT FROM model_presets WHERE project_id=$1 AND login=$2
-               AND role='REV' AND workload='quick' AND provider<>'opencode')",
+               AND role='REV' AND workload='quick')",
         )
         .bind(project)
         .bind(self.login)
@@ -395,11 +396,20 @@ impl Sprint<'_> {
             tx.rollback().await?;
             if let Ok((lead, _, _)) = chosen
                 && self.plan.limited(&lead.provider).is_none()
-                && connections::provider_status(self.app, &lead.provider, job.profile.as_deref())
+                && models::defaults::reachable(self.app, self.login, job.profile.as_deref(), &lead)
                     .await
-                    == "connected"
             {
                 return Ok(lead);
+            }
+        }
+        // A reviewer from the role's default models has the rest of them behind it.
+        let behind = self.plan.fallback.iter().filter(|f| f.standard);
+        for lead in std::iter::once(&self.plan.reviewer).chain(behind.flat_map(|f| f.leads())) {
+            if self.plan.limited(&lead.provider).is_none()
+                && models::defaults::reachable(self.app, self.login, job.profile.as_deref(), lead)
+                    .await
+            {
+                return Ok(lead.clone());
             }
         }
         Ok(self.plan.reviewer.clone())

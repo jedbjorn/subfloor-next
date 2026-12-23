@@ -2,6 +2,8 @@
 """Fake ACP child. Never contacts a provider. Run only on integration.py's calculator."""
 import base64
 import http.client
+import importlib.abc
+import importlib.machinery
 import itertools
 import json
 import os
@@ -12,6 +14,20 @@ import threading
 import time
 import urllib.request
 import uuid
+
+
+FIXTURES = {}  # The tests' shared fixtures by name (tests/opencode.py): the sandbox has only this file.
+
+
+class Shared(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def find_spec(self, name, path, target=None):
+        return importlib.machinery.ModuleSpec(name, self) if name in FIXTURES else None
+
+    def exec_module(self, module):
+        exec(FIXTURES[module.__name__], module.__dict__)
+
+
+sys.meta_path.append(Shared())
 
 
 def receive(*methods):
@@ -653,7 +669,14 @@ if os.environ["SF_PROXY_TOKEN"] == "none":
 if "websearch" in json.loads(CONFIG.read_text()):
     research(CONFIG.read_text())
 assert Path.cwd() == Path("/workspace")
-assert Path(".test-repository").read_text() == "Subfloor integration test"
+# The read-only roles: a review gets the host's copy of the candidate, DevOps
+# and a split plan nothing but their prompt.
+reviewing = Path("candidate/.test-repository").is_file() and Path("changes.patch").is_file()
+snapshot = not list(Path.cwd().iterdir())
+isolated = reviewing or snapshot
+if not snapshot:
+    assert Path("candidate/.test-repository" if reviewing else ".test-repository").read_text() == \
+        "Subfloor integration test"
 assert Path.home() == Path("/home/agent") 
 # An Ask reads Git history through a cleaned config; other turns see no .git.
 assert not Path(".git/config").exists() or "fixture" not in Path(".git/config").read_text()
@@ -759,7 +782,10 @@ elif posture in (FILES | {"shell"}, FILES | {"shell"} | OUTSIDE):
     assert not os.access("/workspace", os.W_OK)
 else:
     commands = "readonly"
-    assert posture in (FILES, FILES | {"edit"}) and not asked, (posture, asked)
+    assert posture in (FILES, FILES | {"edit"}, set()) and not asked, (posture, asked)
+if isolated:
+    # No shell, no web, no edits; without files, no file tools either.
+    assert posture == (FILES if reviewing else set()) and "question" not in allowed, posture
 assert "execute" not in allowed
 # Full access and every Ask have the egress port and a proxy: the web for the shell.
 proxies = {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.environ)
@@ -775,7 +801,7 @@ else:
         pass
 if "edit" not in allowed:
     try:
-        Path("calculator.py").open("a").close()
+        Path("candidate/calculator.py" if reviewing else "probe" if snapshot else "calculator.py").open("a").close()
     except PermissionError:
         pass
     except OSError as err:
@@ -960,7 +986,50 @@ while True:
         # The steps of tests/fixture_machines.py; this sandbox writes no result file.
         script = json.loads(request.split("MACHINES ", 1)[1].split(" END", 1)[0])
         lead_extra += " Machines " + json.dumps([lead_call(s["tool"], s["args"]) for s in script["steps"]])
-    if "edit" in allowed:
+    limit_seat = "REV" if reviewing else "DEV" if "edit" in allowed else "PLN"
+    if f"LIMIT_{limit_seat}_OPENCODE" in prompt:
+        send(id=frame["id"], error={"code": -32603, "message": "Internal error: rate limited " + key,
+                                    "data": {"service": "session", "errorName": "provider.rate-limit",
+                                             "status": 429, "retryAfterMs": 3600000}})
+        sys.exit(0)
+    if reviewing:
+        import fixture_delivery
+        if "REV_BLIND" not in prompt:
+            at = "/workspace/changes.patch" if Path("changes.patch").stat().st_size else "/workspace/candidate/calculator.py"
+            read = {"toolCallId": "call_read", "kind": "read", "title": "read", "locations": []}
+            for event in ({"sessionUpdate": "tool_call", "name": "read", "status": "pending", "rawInput": {}},
+                          {"sessionUpdate": "tool_call_update", "status": "in_progress", "rawInput": {"filePath": at}},
+                          {"sessionUpdate": "tool_call_update", "status": "completed", "content": [
+                              {"type": "content", "content": {"type": "text", "text": Path(at).read_text()}}]}):
+                send(method="session/update", params={"sessionId": session, "update": {**read, **event}})
+        assigned = None
+        if "\nAssigned unit: " in prompt:
+            import fixture_units
+            assigned = fixture_units.assignment(prompt)
+        answer = fixture_units.deliver(prompt, assigned, True, False) if assigned else fixture_delivery.review(prompt)
+    elif snapshot:
+        if prompt.startswith("Subfloor. Role OPS."):
+            import re
+            if "limit DevOps" in prompt.rsplit("Current operator request:\n", 1)[-1]:
+                send(id=frame["id"], error={"code": -32603, "message": key, "data": {
+                    "service": "session", "errorName": "provider.rate-limit", "status": 429, "retryAfterMs": 3600000}})
+                sys.exit(0)
+            handle, = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)
+            answer = json.dumps(dict(version=1, turn=handle, operation={"action": "check", "target": "local"}))
+            if "Done so far for this request (host receipts" in prompt:
+                answer = "OpenCode checked Local."
+        else:
+            answer = "OpenCode answered from its prompt."
+    elif "edit" in allowed and "\nAssigned unit: " in prompt:
+        import fixture_units
+        title = fixture_units.assignment(prompt)["title"]
+        if title == "Cover fractional inputs":
+            Path("test_total.py").write_text("from calculator import add\nassert add(1.25, 0.75) == 2\n")
+            answer = "Added a fractional-input regression check in test_total.py."
+        else:
+            Path("calculator.py").write_text("def add(a, b):\n    return a + b\n")
+            answer = fixture_units.BUILD
+    elif "edit" in allowed:
         if prompt.startswith("Subfloor. Role DEV. One authorized repair."):
             assert "missing addition regression test" in prompt
             Path("test_add.py").write_text("# missing addition regression test\n"
@@ -972,6 +1041,8 @@ while True:
                 assert Path("partial.txt").read_text() == "before the limit\n"
                 Path("continued.txt").write_text("continued on opencode\n")
             Path("calculator.py").write_text("def add(a, b):\n    return a + b\n")
+            if "REV_BLIND" in request or "REV_LARGE_READ" in request:
+                Path("notes.txt").write_text("long fixture file\n" * 6000)
             answer = "Changed calculator.py."
     elif "probe the sandbox network" in request:
         answer = probe(request)

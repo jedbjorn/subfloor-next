@@ -22,8 +22,6 @@
   let done = $state('')
   let units = $derived(delivery.units?.filter(u => u.state !== 'done') ?? [])
   let seats = $derived((delivery.planner ? ['PLN', 'DEV', 'REV'] : ['DEV', 'REV']) as ('PLN' | 'DEV' | 'REV')[])
-  // OpenCode edits; a read-only report unit needs inspection tools it lacks.
-  let opencode = $derived(role === 'DEV' && !(unit && units.find(u => String(u.id) === unit)?.kind === 'report'))
 
   async function save() {
     if (busy || !model) return
@@ -63,7 +61,7 @@
           </select>
         {/if}
       </div>
-      <ModelPick bind:provider bind:model bind:effort label={'Model for ' + role} {opencode}/>
+      <ModelPick bind:provider bind:model bind:effort label={'Model for ' + role}/>
       <Checkbox bind:checked={now}>Stop its running step and continue on this model</Checkbox>
       <p class="small dim">Applies from the seat's next step for the rest of the sprint.</p>
     </div>

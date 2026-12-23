@@ -60,7 +60,7 @@ Keep the original host account, state, port, database settings and repository pa
 
    If you configure a separate `SF_DATABASE_URL`, back up that dedicated database too. With its usual connection settings, use `pg_dump --format=custom --file="$backup_dir/database.dump" "$SF_DATABASE_URL"`. Check that your backups succeeded before starting the new version.
 3. Open **Subfloor Next** from Applications or run `./scripts/subfloor start` for the browser. The first launch applies the database migrations. Reload old browser tabs and reconnect to the same server.
-4. Check your projects, conversations, decisions and pending work. Existing global model presets from 0.2.0 become per-project presets for your existing memberships. New projects start with host defaults. Legacy named remote dev targets keep their saved check and require connection setup in **Admin → Server**. Review the environment before verifying work.
+4. Check your projects, conversations, decisions and pending work. Existing global model presets from 0.2.0 become per-project presets for your existing memberships. New projects start with [each role's default models](models.md#the-default-models). Legacy named remote dev targets keep their saved check and require connection setup in **Admin → Server**. Review the environment before verifying work.
 
 An older release requires its pre-upgrade state and database backup. This migration covers Subfloor Next data. Original Subfloor v1 users can transfer project knowledge into an empty Next project through **Admin → Import from v1**. See [the transfer procedure](https://jedbjorn.github.io/subfloor-next/help/admin.html#transfer-v1-project-knowledge). Preserve the original archive and explicitly manage its runtime ownership while transferring one project at a time.
 
@@ -123,7 +123,8 @@ Set variables before starting the host. Restart when idle to change them.
 | `SF_GH` | `/usr/bin/gh` for optional GitHub reads. Use a trusted GitHub CLI belonging to the server owner. |
 | `SF_GITHUB_EVENTS_CONFIG` | Optional absolute path to the owner’s private [GitHub App webhook profile](https://jedbjorn.github.io/subfloor-next/help/delivery.html#respond-to-events-from-github). Enable individual projects separately. |
 | `SF_NTFY_CONFIG` | Optional absolute path to the owner’s private [ntfy profile](https://jedbjorn.github.io/subfloor-next/help/delivery.html#get-a-private-ntfy-alert). Enable delivery per project. |
-| `SF_MODEL`, `SF_EFFORT` | Codex lead defaults. Set an available model ID and effort such as `xhigh` to override. |
+| `SF_MODEL`, `SF_EFFORT` | Fill in a Codex choice that leaves its model or effort open. |
+| `SF_DEFAULT_LEADS` | `roles`: a role without a preset runs on [its default models](https://jedbjorn.github.io/subfloor-next/help/models.html#the-default-models). `host`: on Codex with the two settings above. |
 | `SF_TIMEOUT` | 7200 seconds. For reviewed work, the limit for each step without progress; for Ask and unreviewed Builds, the whole run. |
 | `SF_DATABASE_URL` | Optional dedicated local PostgreSQL database. The daemon applies migrations at startup. |
 | `SF_TAILNET_HOST`, `SF_OWNER` | Optional managed Serve hostname and human Tailscale owner login. See [Tailscale](https://jedbjorn.github.io/subfloor-next/help/tailscale.html). |

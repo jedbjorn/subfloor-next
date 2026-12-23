@@ -13,10 +13,8 @@ use axum::extract::{Extension, Path, State};
 pub(crate) const BY_YOU: &str = "switched by you";
 pub(crate) const BY_PLANNER: &str = "switched by planner";
 pub(crate) const AFTER_LIMIT: &str = "fallback after limit";
-/// Why OpenCode takes only editing DEV steps. Its read-only mode serves Ask;
-/// planning, review and a read-only report unit inspect a candidate copy
-/// with tools only Claude Code and Codex have.
-pub(crate) const OPENCODE_READ_ONLY: &str = "OpenCode can take DEV steps only: planning, review and read-only reports need inspection tools only Claude Code and Codex have.";
+/// A pause's choice when the step's model was gone rather than at a limit.
+const UNAVAILABLE: &str = "unavailable";
 
 /// One model step of reviewed work: who runs it and where it resumes.
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -44,7 +42,7 @@ pub(crate) struct Pause {
     /// Unix seconds, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reset_at: Option<i64>,
-    /// wait, continue, reset, fallback or switch
+    /// wait, continue, reset, fallback, switch or unavailable
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) choice: Option<String>,
 }
@@ -192,9 +190,7 @@ impl Sprint<'_> {
     }
 
     async fn connected(&self, job: &Job, lead: &Lead) -> bool {
-        lead.provider != "opencode"
-            && connections::provider_status(self.app, &lead.provider, job.profile.as_deref()).await
-                == "connected"
+        models::defaults::reachable(self.app, self.login, job.profile.as_deref(), lead).await
     }
 
     /// The model for this seat's next step: the operator's pick, the
@@ -208,6 +204,14 @@ impl Sprint<'_> {
         primary: &Lead,
         policy: Option<Policy>,
     ) -> Result<(Lead, Option<String>)> {
+        let policy = match policy {
+            Some(policy) => {
+                let tree = job.worktree.exists().then_some(&job.worktree);
+                Some(policy.fitting(tree.unwrap_or(&job.repo)).await)
+            }
+            None => None,
+        };
+        let primary = policy.as_ref().map_or(primary, |p| &p.primary);
         if self.plan.maintenance_base.is_none() {
             for (lead, by) in self.pinned(seat, unit).await? {
                 if self.plan.limited(&lead.provider).is_none() {
@@ -222,12 +226,13 @@ impl Sprint<'_> {
                 return Ok((lead, reason));
             }
         }
-        if let Some(fallback) = policy.map(|p| p.fallback.lead)
-            && self.plan.limited(&fallback.provider).is_none()
-            && self.connected(job, &fallback).await
-        {
-            self.choose(job, &fallback, None).await?;
-            return Ok((fallback, Some(AFTER_LIMIT.into())));
+        for fallback in policy.iter().flat_map(|p| p.fallback.leads()) {
+            if self.plan.limited(&fallback.provider).is_none()
+                && self.connected(job, fallback).await
+            {
+                self.choose(job, fallback, None).await?;
+                return Ok((fallback.clone(), Some(AFTER_LIMIT.into())));
+            }
         }
         let reset = self
             .plan
@@ -273,12 +278,15 @@ impl Sprint<'_> {
         let Err(error) = result else {
             return Ok(());
         };
-        let (Some(kind), Some(at)) = (interruption(&error), self.at.clone()) else {
+        let Some(at) = self.at.clone() else {
             return Err(error);
         };
         if self.plan.maintenance_base.is_some() || self.plan.bot_pr.is_some() {
             return Err(error);
         }
+        let Some(kind) = interruption(&error) else {
+            return self.next_default(job, at, error).await;
+        };
         let mut pause = Pause {
             at: at.clone(),
             provider: None,
@@ -369,6 +377,60 @@ impl Sprint<'_> {
         Ok(())
     }
 
+    /// A step on a role's default model failed, and that model is gone: it is
+    /// signed out or no longer listed. The step goes on with the next one in
+    /// the row. Any other failure is returned as is.
+    async fn next_default(&mut self, job: &Job, at: Step, error: anyhow::Error) -> Result<()> {
+        let (primary, policy) = self.seat_policy(&at);
+        let Some(policy) = policy.filter(|p| p.fallback.standard) else {
+            return Err(error);
+        };
+        let home = job.profile.as_deref();
+        if resume::stopping()
+            || !(at.lead == primary || policy.fallback.leads().any(|l| *l == at.lead))
+            || models::defaults::usable(self.app, self.login, home, &at.lead).await
+        {
+            return Err(error);
+        }
+        let Ok((lead, _)) = self
+            .route(job, &at.seat, at.unit, &primary, Some(policy))
+            .await
+        else {
+            return Err(error);
+        };
+        if lead == at.lead {
+            return Err(error);
+        }
+        let progress = format!(
+            "{} moves to {}: {} is not available",
+            seat_name(&at),
+            models::defaults::name(&lead),
+            models::defaults::name(&at.lead)
+        );
+        let mut tx = self.app.db.begin().await?;
+        lock_current(self.app, &mut *tx, self.id).await?;
+        self.plan.paused = Some(Pause {
+            at,
+            provider: None,
+            reset_at: None,
+            choice: Some(UNAVAILABLE.into()),
+        });
+        self.plan.stage = "continuing".into();
+        sqlx::query(
+            "UPDATE runs SET delivery=$2,status='queued',finished_at=NULL,question=NULL,
+                switch_requested=NULL,progress=$3
+             WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id",
+        )
+        .bind(self.id)
+        .bind(Json(&self.plan))
+        .bind(progress)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.app.private_changed(self.login);
+        Ok(())
+    }
+
     /// The first of a paused seat's providers to come back, and when.
     async fn first_back(
         &self,
@@ -387,7 +449,12 @@ impl Sprint<'_> {
         .fetch_one(&self.app.db)
         .await?;
         let mut providers = vec![met.to_owned(), primary.provider.clone()];
-        providers.extend(policy.map(|p| p.fallback.lead.provider.clone()));
+        providers.extend(
+            policy
+                .iter()
+                .flat_map(|p| p.fallback.leads())
+                .map(|lead| lead.provider.clone()),
+        );
         providers.extend(
             self.pinned(&at.seat, at.unit)
                 .await?
@@ -424,7 +491,9 @@ impl Sprint<'_> {
                 lead.model.as_deref().unwrap_or("default")
             );
         }
-        note += if pause.provider.is_some() {
+        note += if pause.choice.as_deref() == Some(UNAVAILABLE) {
+            "The previous turn on this step stopped when its model was no longer available. Its edits are in this checkout: inspect them and continue the same task.\n"
+        } else if pause.provider.is_some() {
             "The previous turn on this step stopped at a usage limit. Its edits are in this checkout: inspect them and continue the same task.\n"
         } else {
             "The operator stopped the previous turn on this step to switch models. Its edits are in this checkout: inspect them and continue the same task.\n"
@@ -541,11 +610,11 @@ impl Pick {
 /// Only a model from the list the harness reports for this login. OpenCode
 /// models come from the vault accounts of the run's project, the list the
 /// preset editor shows.
-pub(crate) async fn listed(app: &App, login: &str, run: Uuid, seat: &str, lead: &Lead) -> Api<()> {
+pub(crate) async fn listed(app: &App, login: &str, run: Uuid, lead: &Lead) -> Api<()> {
     let provider: &'static str = match lead.provider.as_str() {
         "claude" => "claude",
         "codex" => "codex",
-        "opencode" => return opencode_listed(app, login, run, seat, lead).await,
+        "opencode" => return opencode_listed(app, login, run, lead).await,
         _ => {
             return Err(bad(
                 "Pick Claude Code, Codex or OpenCode for a sprint seat.",
@@ -584,10 +653,7 @@ pub(crate) async fn listed(app: &App, login: &str, run: Uuid, seat: &str, lead: 
     Ok(())
 }
 
-async fn opencode_listed(app: &App, login: &str, run: Uuid, seat: &str, lead: &Lead) -> Api<()> {
-    if seat != "DEV" {
-        return Err(bad(OPENCODE_READ_ONLY));
-    }
+async fn opencode_listed(app: &App, login: &str, run: Uuid, lead: &Lead) -> Api<()> {
     let Some(model) = lead.model.as_deref() else {
         return Err(bad("Pick a model from the list."));
     };
@@ -659,7 +725,7 @@ pub(crate) async fn set_route(
         return Err(bad("Pick PLN, DEV or REV, and a unit only for DEV."));
     }
     let lead = request.pick.lead();
-    listed(&app, &login, id, &request.role, &lead).await?;
+    listed(&app, &login, id, &lead).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query_as::<_, (Json<Plan>, String, Option<String>)>(
         "SELECT r.delivery,r.status,r.switch_requested FROM runs r
@@ -759,18 +825,7 @@ pub(crate) async fn answer(
     }
     let lead = match lead {
         Some(lead) => {
-            let seat = sqlx::query_scalar::<_, Option<String>>(
-                "SELECT r.delivery->'paused'->>'seat' FROM runs r
-                 JOIN conversations c ON c.id=r.conversation_id
-                 WHERE r.id=$1 AND c.owner_login=$2",
-            )
-            .bind(id)
-            .bind(&login)
-            .fetch_optional(&app.db)
-            .await?
-            .flatten()
-            .ok_or_else(|| crate::conflict("This step is no longer paused."))?;
-            listed(&app, &login, id, &seat, &lead).await?;
+            listed(&app, &login, id, &lead).await?;
             Some(lead)
         }
         None => None,
@@ -795,14 +850,6 @@ pub(crate) async fn answer(
             "This step is no longer paused. Check the latest turn.",
         ));
     };
-    let report = plan
-        .paused
-        .as_ref()
-        .and_then(|p| p.at.unit)
-        .is_some_and(|u| plan.report_unit(u));
-    if report && lead.as_ref().is_some_and(|l| l.provider == "opencode") {
-        return Err(bad(OPENCODE_READ_ONLY));
-    }
     let Some(pause) = plan.paused.as_mut() else {
         return Err(crate::conflict("This step is no longer paused."));
     };

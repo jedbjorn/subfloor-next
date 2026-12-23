@@ -316,6 +316,7 @@ pub async fn state(
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
         "commands_default":crate::commands::server_default(db).await?,
         "preferences":prefs,"presets":presets,"delivery_defaults":delivery_defaults,"opencode":opencode,
+        "role_defaults":crate::models::defaults::shown(&app, &login),
         "runs":runs,"linked_run":linked_run,"sprints":sprints,
         "mini_sprints":minis,"server_ms":now,"questions":questions}),
     ))
@@ -690,6 +691,8 @@ pub async fn submit(
     {
         return Err(denied());
     }
+    // Read any model list now: it can start a CLI.
+    crate::models::defaults::warm(&app, &login).await;
     let mut tx = app.db.begin().await?;
     let sent = t.prompt.clone();
     let mut receipt = enqueue(&app, &mut tx, id, &login, t, Uuid::new_v4()).await?;
@@ -1110,7 +1113,7 @@ pub(crate) async fn enqueue(
         }
         crate::github::merge::launch_grant(tx, id, rid, login).await?;
     }
-    let (lead, has_fallback) =
+    let (lead, fallback) =
         crate::models::assign(app, tx, id, login, &role, rid, t.selection.as_ref()).await?;
     if let Some(choices) = &t.mixed_helpers {
         if t.request_id.is_none_or(|key| key.is_nil())
@@ -1119,17 +1122,20 @@ pub(crate) async fn enqueue(
             || t.maintenance_base.is_some()
             || t.wake_on_jobs
             || lead.provider != "codex"
-            || has_fallback
+            || fallback.is_some_and(|standard| !standard)
             || (!cli && !t.selection.as_ref().is_some_and(|s| s.has_preview()))
         {
             return Err(bad(
                 "Mixed helpers require a DEV Build with a confirmed Codex lead, no lead fallback and no job follow-up.",
             ));
         }
+        // Helpers belong to this Codex lead, so the default models behind it
+        // do not take over.
+        sqlx::query("UPDATE runs SET lead_policy=NULL WHERE id=$1")
+            .bind(rid)
+            .execute(&mut **tx)
+            .await?;
         crate::helpers::authorize(app, tx, id, login, rid, choices).await?;
-    }
-    if max_units > 1 && lead.provider == "opencode" {
-        return Err(bad("OpenCode requires a single work unit."));
     }
     if t.wake_on_jobs {
         if t.kind == "ask" {

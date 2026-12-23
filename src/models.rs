@@ -3,6 +3,7 @@
 //! can query the operator’s own Codex CLI without starting a model turn.
 //! The catalog lists each harness's models for the lead pickers.
 mod catalog;
+pub(crate) mod defaults;
 mod presets;
 mod probe;
 pub(crate) mod reserve;
@@ -64,7 +65,7 @@ fn model_id(id: &str) -> bool {
         && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && id
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.:/".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:/~".contains(&b))
 }
 
 fn effort_level(s: &str) -> bool {
@@ -161,10 +162,7 @@ pub(crate) fn validate_lead(provider: &str, model: Option<&str>, effort: Option<
     Ok(())
 }
 
-async fn check_opencode(app: &App, login: &str, role: &str, model: Option<&str>) -> Api<()> {
-    if !matches!(role, "DEV" | "ADM") {
-        return Err(bad("OpenCode is available for DEV and ADM only."));
-    }
+pub(crate) async fn check_opencode(app: &App, login: &str, model: Option<&str>) -> Api<()> {
     opencode::check(&app.cfg, login, None, model)
         .await
         .map_err(|e| bad(&e.to_string()))
@@ -181,25 +179,64 @@ fn claude_effort(s: &str) -> bool {
     matches!(s, "low" | "medium" | "high" | "xhigh" | "max")
 }
 
-#[derive(sqlx::FromRow, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(sqlx::FromRow, Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub(crate) struct Lead {
     pub provider: String,
     pub model: Option<String>,
     pub effort: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub(crate) struct Fallback {
     #[serde(flatten)]
     pub(crate) lead: Lead,
     #[serde(default)]
-    allow_unknown: bool,
+    pub(crate) allow_unknown: bool,
+    /// The leads after this one, in order. A saved preset has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) more: Vec<Lead>,
+    /// From the role's default row (`defaults`), not from a saved preset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) standard: bool,
+}
+
+impl Fallback {
+    /// Every lead behind the first choice, in order.
+    pub(crate) fn leads(&self) -> impl Iterator<Item = &Lead> {
+        std::iter::once(&self.lead).chain(&self.more)
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Policy {
     pub primary: Lead,
     pub fallback: Fallback,
+}
+
+impl Policy {
+    /// The same row without its OpenCode models when OpenCode cannot open
+    /// this checkout (a link out of it, another repository in it).
+    pub(crate) async fn fitting(mut self, checkout: &std::path::Path) -> Self {
+        let own = |lead: &Lead| lead.provider == "opencode";
+        if !self.fallback.standard
+            || !std::iter::once(&self.primary)
+                .chain(self.fallback.leads())
+                .any(own)
+            || opencode::fits(checkout).await
+        {
+            return self;
+        }
+        let mut leads = vec![self.primary.clone()];
+        leads.extend(self.fallback.leads().cloned());
+        let mut rest = leads.into_iter().filter(|lead| !own(lead));
+        if let Some(primary) = rest.next() {
+            // The last one left stands behind itself: the row still routes.
+            self.fallback.lead = rest.next().unwrap_or_else(|| primary.clone());
+            self.fallback.more = rest.collect();
+            self.primary = primary;
+        }
+        self
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -254,6 +291,13 @@ fn resolve(host: Lead, preset: Option<Lead>, selection: Option<&Selection>) -> A
     })
 }
 
+/// A default row's later models may change between the preview and the
+/// launch, as when a list was read again. The person confirmed the first.
+fn same_fallback(shown: Option<&Fallback>, now: Option<&Fallback>) -> bool {
+    let standard = |f: Option<&Fallback>| f.is_none_or(|f| f.standard);
+    shown == now || (standard(shown) && standard(now))
+}
+
 pub async fn select(
     app: &App,
     tx: &mut Transaction<'_, Postgres>,
@@ -294,14 +338,9 @@ pub async fn select(
         }
         (lead, last.model_override, fallback)
     } else {
-        // PLN without a preset of its own takes DEV's, then REV's, so it
-        // works before anyone sets it up. `preset()` in web/src/models.svelte.ts
-        // shows the same.
-        let preset = sqlx::query_as::<_, Stored>(
+        let mut preset = sqlx::query_as::<_, Stored>(
             "SELECT provider,model,effort,fallback FROM model_presets
-             WHERE project_id=$1 AND login=$2 AND workload=$4 AND (role=$3
-                 OR ($3='PLN' AND role IN ('DEV','REV') AND provider<>'opencode'))
-             ORDER BY role=$3 DESC,role='DEV' DESC LIMIT 1",
+             WHERE project_id=$1 AND login=$2 AND role=$3 AND workload=$4",
         )
         .bind(project)
         .bind(login)
@@ -315,6 +354,19 @@ pub async fn select(
             effort: app.cfg.effort.clone(),
         };
         let custom = selection.is_some_and(Selection::custom);
+        // Without a preset of its own, a role uses its default row.
+        // `preset()` in web/src/models.svelte.ts shows the same.
+        let row = preset.is_none() && app.cfg.role_defaults();
+        if row {
+            let choice = defaults::choice(app, login, role).await;
+            if choice.is_none() && !selection.is_some_and(|s| s.provider.is_some()) {
+                return Err(bad(defaults::CONNECT));
+            }
+            preset = choice.map(|(lead, fallback)| Stored {
+                lead,
+                fallback: fallback.map(DbJson),
+            });
+        }
         let fallback = if custom {
             None
         } else {
@@ -323,12 +375,18 @@ pub async fn select(
                 .and_then(|p| p.fallback.as_deref())
                 .cloned()
                 .map(|mut choice| {
-                    if choice.lead.provider == "codex" {
+                    if choice.lead.provider == "codex" && !choice.standard {
                         choice.lead.model = choice.lead.model.or_else(|| host.model.clone());
                         choice.lead.effort = choice.lead.effort.or_else(|| host.effort.clone());
                     }
                     choice
                 })
+        };
+        // A default model without effort levels runs without one: the host's
+        // Codex settings belong to presets that leave them open.
+        let host = match &preset {
+            Some(p) if row && !custom => p.lead.clone(),
+            _ => host,
         };
         (
             resolve(host, preset.map(|p| p.lead), selection)?,
@@ -338,18 +396,20 @@ pub async fn select(
     };
     if let Some(s) = selection
         && let Some(shown) = &s.expected
-        && (shown != &lead || s.expected_fallback != fallback)
+        && (shown != &lead || !same_fallback(s.expected_fallback.as_ref(), fallback.as_ref()))
     {
         return Err(conflict(
             "The preset changed. Check the lead before sending again.",
         ));
     }
     if lead.provider == "opencode" {
-        check_opencode(app, login, role, lead.model.as_deref()).await?;
+        check_opencode(app, login, lead.model.as_deref()).await?;
     }
     Ok((lead, custom, fallback))
 }
 
+/// Also returns whether models stand behind the lead: `Some(true)` when they
+/// are the role's defaults, `Some(false)` when a saved fallback.
 pub async fn assign(
     app: &App,
     tx: &mut Transaction<'_, Postgres>,
@@ -358,11 +418,11 @@ pub async fn assign(
     role: &str,
     run_id: Uuid,
     selection: Option<&Selection>,
-) -> Api<(Lead, bool)> {
+) -> Api<(Lead, Option<bool>)> {
     let workload = selection.map(|s| s.workload.as_str());
     let (lead, custom, fallback) =
         select(app, tx, project, login, role, Some(run_id), selection).await?;
-    let has_fallback = fallback.is_some();
+    let standard = fallback.as_ref().map(|f| f.standard);
     let policy = fallback.map(|fallback| {
         DbJson(Policy {
             primary: lead.clone(),
@@ -381,7 +441,7 @@ pub async fn assign(
     .bind(policy)
     .execute(&mut **tx)
     .await?;
-    Ok((lead, has_fallback))
+    Ok((lead, standard))
 }
 
 async fn read(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {

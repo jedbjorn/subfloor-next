@@ -572,6 +572,13 @@ export type OpenCodeProfile = {
   status: 'configured' | 'unavailable'; models: string[]; providers?: string[]; legacy?: boolean; message?: string
 }
 
+/** What each role runs on without a saved preset. Null where the server uses the host default. */
+export interface RoleDefaults {
+  ready: boolean
+  roles: Partial<Record<Role | 'OPS', { lead: Lead | null; fallback: Fallback | null }>>
+  /** What to connect while a role has no usable model. */
+  connect?: string
+}
 export interface State {
   server_ms: number
   questions: number
@@ -585,6 +592,7 @@ export interface State {
   delivery_defaults: DeliveryDefaults | null
   commands_default: CommandMode
   opencode?: OpenCodeProfile | null
+  role_defaults?: RoleDefaults | null
   conversation_id: string | null
   runs: Run[]
   linked_run: Run | null

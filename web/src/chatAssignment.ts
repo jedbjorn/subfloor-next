@@ -26,7 +26,8 @@ export function chatAssignment(draft: Draft) {
   const choices = saved.flatMap(slot => eligible.filter(option => option.workload === slot))
   const mixed = !build ? undefined : draft.helpers === undefined
     ? saved.length ? { lead: selection.expected, choices } : undefined : draft.helpers ?? undefined
-  const incompatible = !!mixed && (selection.expected.provider !== 'codex' || !!selection.expected_fallback)
+  const incompatible = !!mixed && (selection.expected.provider !== 'codex' ||
+    !!selection.expected_fallback && !selection.expected_fallback.standard)
   const helpersChanged = !!mixed && (incompatible || choices.length !== saved.length ||
     !!draft.helpers && !matchesGrant(draft.helpers, selection.expected))
   const custom = build && (draft.review !== undefined || draft.helpers !== undefined || draft.wake)

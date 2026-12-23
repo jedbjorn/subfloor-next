@@ -86,7 +86,7 @@ async fn session(
     ids: &[String],
 ) -> Result<Levels> {
     let scratch = process::scratch()?;
-    let mut config = sandbox::settings(account, &ids[0], true, false, None)?;
+    let mut config = sandbox::settings(account, &ids[0], sandbox::Files::Read, false, None)?;
     for id in ids {
         let (_, name) = id.split_once('/').context("model id")?;
         config["providers"][&account.id]["models"][name] = json!({"name":name});

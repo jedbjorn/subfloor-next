@@ -103,6 +103,10 @@ struct Config {
     model: Option<String>,
     #[arg(long, env = "SF_EFFORT")]
     effort: Option<String>,
+    /// What a role without a saved preset runs on: `roles`, its row in
+    /// src/models/defaults.rs, or `host`, Codex with SF_MODEL and SF_EFFORT.
+    #[arg(long, env = "SF_DEFAULT_LEADS", value_parser = ["roles", "host"], default_value = "roles")]
+    default_leads: String,
     /// The per-step limit in seconds. A reviewed step (each model turn,
     /// check and Live drive) stops after this long without progress; an
     /// Ask or unreviewed Build stops after this long in total. No limit
@@ -128,6 +132,12 @@ enum Change {
     Access,
     Private(Arc<str>),
     Activity(Arc<str>),
+}
+
+impl Config {
+    fn role_defaults(&self) -> bool {
+        self.default_leads == "roles"
+    }
 }
 
 #[derive(Clone)]
@@ -577,6 +587,8 @@ async fn daemon() -> Result<()> {
             eprintln!("Tailscale Serve proxy port ready at 127.0.0.1:{port}");
         }
     }
+    // The first page and turn then know which models can run.
+    models::defaults::refresh(&app, auth::LOCAL);
     let worker = tokio::spawn(scheduler::worker(app.clone(), stop.clone()));
     let checks = tokio::spawn(background::worker(app.clone(), stop.clone()));
     tokio::spawn(research::worker(app.clone(), stop.clone()));

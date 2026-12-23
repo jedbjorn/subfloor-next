@@ -1,16 +1,37 @@
 # Models, conversation history and usage
 
+## The default models
+
+A role without a saved preset runs on the first model in its row that you can use now. The rest of the row stands behind it, before a turn starts and during work: at a usage limit, or when a model or its provider is not available, the next one goes on.
+
+| Role | Models, in order | Effort |
+| --- | --- | --- |
+| PLN | Fable, Astra, Opus, Kimi K3 Pro | high |
+| DEV | Sol, Opus, DeepSeek Flash | high |
+| REV | Opus, Kimi K3 Pro, Astra | medium |
+| DevOps | Opus, Astra, Kimi K3 Pro | medium |
+| ADM | Sol, Sonnet, DeepSeek Flash | high |
+
+- Astra and Sol run on Codex, Fable, Opus and Sonnet on Claude Code, Kimi and DeepSeek on [OpenCode with your key](#configure-opencode).
+- Each name is the newest version your own lists offer, from Kimi K3.1 Pro and DeepSeek 4.1 Flash up. For Kimi and DeepSeek that is what your vault keys list. Several keys with the same version: Ollama Cloud first, then the maker, then OpenRouter. A free variant is never chosen, because it may train on what it is sent.
+- A model without the named effort takes its nearest one.
+- **Settings → Model presets** shows each role's model and what stands behind it. **Edit** saves your own choice, which always wins, with its own fallback alone. **Back to default** drops it. DevOps has the same under its model.
+- With nothing connected, a role says what to connect.
+- OpenCode is left out of the row for a checkout it [cannot open](#configure-opencode) and for background job follow-ups.
+
+To have every role run on Codex with `SF_MODEL` and `SF_EFFORT` instead, start the server with `SF_DEFAULT_LEADS=host`.
+
 ## Choose a lead
 
 A new chat begins with [what the role can do](delivery.md#start-with-a-card). Each card picks the preset that fits its task. Change it with the workload and the model below the composer: that keeps the task and the mode you already selected. A Build uses the [delivery default](delivery.md#delivery-defaults) for its workload.
 
 Select the model beside the composer. **Search models** can find a provider, model ID, model name, role, workload or source. It includes saved primary and fallback choices across this project, earlier leads from this chat, the models Codex and Claude Code [list for your account](#where-model-lists-come-from) and compatible [OpenCode choices](#configure-opencode). Below the search, **Model** offers the same harness models by name, with the ID each one saves. **Other…** accepts any ID the installed CLI takes, such as a model released after the list was read. Your installed harness and account determine which choices work.
 
-Select the effort where supported. **Apply to chat** pins the explicit model for subsequent sends and disables automatic fallback for this choice. **Follow preset** restores the latest saved route. **Apply to sprint** changes that assignment. Choosing another model leaves saved defaults intact. A model change while an agent is working takes effect on a future turn.
+Select the effort where supported. **Apply to chat** pins the explicit model for subsequent sends and disables automatic fallback for this choice. **Follow preset**, or **Use default** without a saved one, restores that route. **Apply to sprint** changes that assignment. Choosing another model leaves saved defaults intact. A model change while an agent is working takes effect on a future turn.
 
-Open **Settings → Model presets**, pick a workload, then choose **Edit** beside DEV, ADM, REV or PLN. Select the lead and effort, and **Save preset**. Presets belong to your login on the selected project. Existing chats keep their lead and routing policy until you choose a new workload or follow the updated preset. In reviewed builds and sprints, DEV, REV and PLN each resolve their own role selection. The launch captures these selections and their authorized reserve policies. Every controlled model dispatch respects the recorded choice, including repairs and conclusion. A live update stays with the current DEV recipient. **Use host defaults** resets the selected role and workload to Codex host settings.
+Open **Settings → Model presets**, pick a workload, then choose **Edit** beside DEV, ADM, REV or PLN. Select the lead and effort, and **Save preset**. Presets belong to your login on the selected project. Existing chats keep their lead and routing policy until you choose a new workload or follow the updated preset. In reviewed builds and sprints, DEV, REV and PLN each resolve their own role selection. The launch captures these selections and their authorized reserve policies. Every controlled model dispatch respects the recorded choice, including repairs and conclusion. A live update stays with the current DEV recipient. **Back to default** resets the selected role and workload to [its default models](#the-default-models).
 
-The host resolves the selection when a run is queued. Explicit overrides inherit compatible fields from the preset, then the host defaults. `SF_MODEL` and `SF_EFFORT` apply to Codex. Claude Code uses its own defaults unless you choose a model or effort. The installed CLI checks support at turn startup.
+The host resolves the selection when a run is queued. Explicit overrides inherit compatible fields from the preset, then the host defaults. `SF_MODEL` and `SF_EFFORT` fill in a Codex choice that leaves them open. Claude Code uses its own defaults unless you choose a model or effort. The installed CLI checks support at turn startup.
 
 ## Where model lists come from
 
@@ -67,11 +88,13 @@ A project's own key of the same kind (**Settings → Tokens**) replaces the glob
 
 | Use | Scope |
 | --- | --- |
-| Ask | DEV and ADM, with a shell and no file edits. Project admins can have ADM run a [dev setup operation](admin.md#give-adm-a-setup-goal). Native session continuation, steering and [live questions](delivery.md#answer-a-live-question) are supported. |
-| Build and single-unit Team sprint | DEV can edit files in the conversation checkout. The host still runs the saved check. Independent review, planning and Live drive use their usual routes with Codex or Claude Code for REV and PLN. |
-| Other modes | Choose Codex or Claude Code for independent inspection or several work units. Background job follow-ups require Codex. |
+| Ask | PLN, DEV, REV and ADM, with a shell and no file edits. Project admins can have ADM run a [dev setup operation](admin.md#give-adm-a-setup-goal). Native session continuation, steering and [live questions](delivery.md#answer-a-live-question) are supported. |
+| Build and sprint | DEV edits files in the conversation checkout, in one or several work units. The host still runs the saved check. |
+| Review, planning, conclusion and read-only reports | A fresh session on the host's read-only copy of the candidate, with file reading only: no shell, no web, no edits. The host counts a change too long for the prompt as read only when OpenCode opened it. |
+| DevOps | No files, shell or web, as on the other harnesses. The host carries out the operation it picks. |
+| Not on OpenCode | Background job follow-ups require Codex. Mixed helpers and the maintenance lead require Codex or Claude Code. |
 | Effort | Pick one of the levels OpenCode reports for the model, or leave **Default effort**. A level belongs to its model, so another model starts from its own default. |
-| Usage | There is no automatic fallback. The host records token counts where supplied. It has no provider quota reading for this route. |
+| Usage | A saved OpenCode preset has no fallback. In a role's default models it takes its place in the row. The host records token counts where supplied. It has no provider quota reading for this route. |
 
 OpenCode can ask for one or more choices during eligible Ask, DEV and repair work. A skip or timeout with OpenCode 2.6.3 stops the attempt and leaves the decision in **Check in**. Continue with an explicit follow-up. A question Subfloor cannot show safely, such as one asking for a password, is never displayed. That attempt also stops, with a note asking you to follow up in chat.
 

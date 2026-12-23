@@ -88,6 +88,11 @@ impl Listing {
     pub(crate) fn models(&self) -> &[Model] {
         &self.models
     }
+
+    /// The CLI named no models: these are names every release accepts.
+    pub(super) fn built_in(&self) -> bool {
+        self.status == "fallback"
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -577,6 +582,7 @@ pub(super) async fn refresh(
     if provider == "codex" && listing.status == "live" {
         app.private_changed(&login);
     }
+    super::defaults::refresh(&app, &login);
     Ok(Json(json!({"now":now(),provider:listing})))
 }
 

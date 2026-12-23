@@ -1,5 +1,5 @@
 import type { Role } from './api'
-import { models, supportsOpenCode, workloads, type Lead, type Preset, type Provider, type Workload } from './models.svelte'
+import { models, workloads, type Lead, type Preset, type Provider, type Workload } from './models.svelte'
 import { workspace as ws } from './workspace.svelte'
 import { effortChoices } from './modelList'
 
@@ -25,7 +25,7 @@ export function efforts(provider: Provider, id: string) {
 
 export function choiceIssue(provider: Provider, model: string, effort: string, inherited: { model: string; effort: string }) {
   if (provider === 'opencode') return
-  if (model.trim() && !/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$/.test(model.trim())) return 'Enter a valid model ID.'
+  if (model.trim() && !/^[a-zA-Z0-9][a-zA-Z0-9_.:/~-]{0,127}$/.test(model.trim())) return 'Enter a valid model ID.'
   const level = effort || inherited.effort
   if (level !== 'default' && !efforts(provider, model.trim() || inherited.model).includes(level)) {
     return 'Choose an effort this model supports.'
@@ -38,8 +38,8 @@ type Choice = { provider: Provider; model: string; effort: string; sources: stri
 // Usage.recent can include other projects, even projects with identical names.
 export function leadChoices(role: Role | 'OPS', workload?: Workload, chat = false) {
   const options = new Map<string, Choice>()
-  const profile = role === 'OPS' ? null : models.opencode
-  const manual = role !== 'OPS' && supportsOpenCode(role) && profile?.status === 'configured' ? profile.models : []
+  const profile = models.opencode
+  const manual = profile?.status === 'configured' ? profile.models : []
   function add(lead: Lead, source: string) {
     const { provider, model } = lead
     if (!model || (provider === 'opencode' && !manual.includes(model))) return

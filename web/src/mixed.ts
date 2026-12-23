@@ -22,7 +22,7 @@ export type HelperReceipt = {
 export function helperChoices(): HelperChoice[] {
   const choices: HelperChoice[] = []
   for (const workload of ['quick', 'medium', 'big'] as const) {
-    if (!models.preset('DEV', workload)) continue
+    if (!models.saved('DEV', workload)) continue
     const { expected, expected_fallback } = models.request('DEV', { workload })
     if (expected.provider !== 'opencode' && expected_fallback?.provider !== 'opencode') {
       choices.push({ workload, expected, expected_fallback })

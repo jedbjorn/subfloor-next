@@ -37,12 +37,17 @@ pub(crate) fn valid_model(id: &str) -> bool {
         && provider
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        // OpenRouter names a maker's moving release `~<maker>/<model>-latest`.
         && model.split('/').all(|segment| {
             segment
+                .strip_prefix('~')
+                .unwrap_or(segment)
                 .as_bytes()
                 .first()
                 .is_some_and(u8::is_ascii_alphanumeric)
                 && segment
+                    .strip_prefix('~')
+                    .unwrap_or(segment)
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
         })
@@ -425,7 +430,11 @@ fn explicit_executables_keep_every_trust_check() -> Result<()> {
 
 #[test]
 fn routes_use_exact_manual_ids_and_private_transport() {
-    for s in ["demo/office-8107", "my-team/api/name:v1.2"] {
+    for s in [
+        "demo/office-8107",
+        "my-team/api/name:v1.2",
+        "openrouter/~deepseek/deepseek-flash-latest",
+    ] {
         assert!(valid_model(s));
     }
     for s in [
@@ -435,6 +444,8 @@ fn routes_use_exact_manual_ids_and_private_transport() {
         "demo/@",
         "demo//x",
         "demo/../m",
+        "demo/~",
+        "demo/a~b",
         "demo/x y",
         "-flag/a",
     ] {

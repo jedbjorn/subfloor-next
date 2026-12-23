@@ -5,8 +5,10 @@ use crate::{
     auth::{LOCAL, LocalConnection, Operator},
     bad, checkin, conflict, connections, denied,
     environments::operations,
-    history, jobs, missing, models, research,
-    runner::Job,
+    history, jobs, missing,
+    models::{self, Fallback, Lead, Policy},
+    research,
+    runner::{Job, opencode},
     skills,
 };
 use anyhow::Result;
@@ -51,15 +53,73 @@ impl Choice {
     }
 
     fn validate(&self) -> Api<()> {
-        if !matches!(self.provider.as_str(), "codex" | "claude") {
-            return Err(bad("Choose Codex or Claude for DevOps."));
-        }
         models::validate_lead(
             &self.provider,
             self.model.as_deref(),
             self.effort.as_deref(),
         )
     }
+
+    fn lead(&self) -> Lead {
+        Lead {
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+        }
+    }
+}
+
+impl From<Lead> for Choice {
+    fn from(lead: Lead) -> Self {
+        Self {
+            provider: lead.provider,
+            model: lead.model,
+            effort: lead.effort,
+        }
+    }
+}
+
+/// What a new DevOps chat runs on: the owner's saved choice, or the role's
+/// default models. `None` when none of those is connected.
+fn usual(
+    app: &App,
+    saved: Option<Choice>,
+    row: Option<(Lead, Option<Fallback>)>,
+) -> Option<(Choice, Option<Fallback>)> {
+    if saved.is_some() || !app.cfg.role_defaults() {
+        return Some((Choice::resolve(app, saved), None));
+    }
+    row.map(|(lead, fallback)| (lead.into(), fallback))
+}
+
+/// The lead a chat goes on with, as its last turn started: a fallback that
+/// stood in for one turn does not stay.
+#[derive(sqlx::FromRow)]
+struct Previous {
+    #[sqlx(flatten)]
+    lead: Choice,
+    policy: Option<DbJson<Policy>>,
+}
+
+const PREVIOUS: &str = "SELECT provider,model,effort,lead_policy AS policy FROM runs
+     WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1";
+
+impl Previous {
+    fn split(self) -> (Choice, Option<Fallback>) {
+        match self.policy {
+            Some(DbJson(policy)) => (policy.primary.into(), Some(policy.fallback)),
+            None => (self.lead, None),
+        }
+    }
+}
+
+fn policy(choice: &Choice, fallback: Option<Fallback>) -> Option<DbJson<Policy>> {
+    fallback.map(|fallback| {
+        DbJson(Policy {
+            primary: choice.lead(),
+            fallback,
+        })
+    })
 }
 
 #[derive(Deserialize)]
@@ -82,7 +142,14 @@ async fn read(
     .bind(LOCAL)
     .fetch_one(&app.db)
     .await?;
-    let choice = Choice::resolve(&app, saved.map(|s| s.0));
+    let saved = saved.map(|s| s.0);
+    let standard = saved.is_none() && app.cfg.role_defaults();
+    let row = if standard {
+        models::defaults::seen(&app, LOCAL, "OPS").await
+    } else {
+        None
+    };
+    let (choice, fallback) = usual(&app, saved, row).unzip();
     // Each chat carries where its latest turn stands, for the chat list:
     // its status, and whether it waits on the owner (the check_in rule).
     let chats = sqlx::query_as::<_, (Uuid, Value)>(
@@ -112,7 +179,8 @@ async fn read(
     let turns = sqlx::query_scalar::<_, Value>(
         "SELECT to_jsonb(turn) FROM (
             SELECT r.id,r.conversation_id,q.request_id,r.status,r.progress,r.cancel_requested,
-                   r.created_at,r.finished_at,r.prompt,r.answer,r.kind,r.provider,r.model,r.effort,r.skills,r.context_stats,
+                   r.created_at,r.finished_at,r.prompt,r.answer,r.kind,r.provider,r.model,r.effort,
+                   r.lead_policy->'primary' AS lead,r.route_reason,r.skills,r.context_stats,
                    r.resume,run_ms(r.resume_at) AS resume_ms,r.limited,
                    CASE WHEN r.question IS NOT NULL THEN
                        (SELECT question FROM check_in WHERE id=r.id AND owner_login=$2) END AS question,
@@ -130,9 +198,14 @@ async fn read(
     .bind(page.before)
     .fetch_all(&app.db)
     .await?;
-    Ok(Json(
-        json!({"choice":choice,"conversations":conversations,"conversation_id":cid,"turns":turns}),
-    ))
+    let mut page =
+        json!({"choice":choice,"conversations":conversations,"conversation_id":cid,"turns":turns});
+    if standard {
+        // `choice` is the role's default, null while nothing is connected.
+        page["standard"] = true.into();
+        page["fallback"] = json!(fallback.flatten());
+    }
+    Ok(Json(page))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -146,6 +219,10 @@ struct Turn {
     expected_default: Option<Choice>,
     #[serde(default)]
     save_choice: bool,
+    /// Go back to the role's default models, for new chats too with
+    /// `save_choice`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    standard: bool,
 }
 
 async fn submit(
@@ -157,13 +234,22 @@ async fn submit(
     if login != LOCAL {
         return Err(denied());
     }
-    if turn.request_id.is_nil() || (turn.save_choice && turn.choice.is_none()) {
+    if turn.request_id.is_nil()
+        || (turn.save_choice && turn.choice.is_none() && !turn.standard)
+        || (turn.standard && turn.choice.is_some())
+    {
         return Err(bad(
             "Supply a request ID and choose a lead before saving a default.",
         ));
     }
     let prompt = api::text(&turn.prompt, 32768)?;
     let payload = serde_json::to_vec(&turn).expect("serializable DevOps assignment");
+    // Read before the owner row is locked: reading a model list writes there.
+    let row = if app.cfg.role_defaults() {
+        models::defaults::choice(&app, LOCAL, "OPS").await
+    } else {
+        None
+    };
     let mut tx = app.db.begin().await?;
     // One owner row serializes this private request namespace and its default.
     // Recover retries before consulting mutable model or conversation state.
@@ -191,10 +277,10 @@ async fn submit(
         }
         return Ok(Json(json!({"id":id,"conversation_id":cid})));
     }
-    let default = Choice::resolve(&app, saved.map(|s| s.0));
+    let default = usual(&app, saved.map(|s| s.0), row.clone());
     if turn
         .expected_default
-        .is_some_and(|expected| expected != default)
+        .is_some_and(|expected| default.as_ref().is_none_or(|(now, _)| expected != *now))
     {
         return Err(conflict(
             "The DevOps default changed. Check the lead before sending again.",
@@ -209,14 +295,11 @@ async fn submit(
         .bind(LOCAL)
         .fetch_one(&mut *tx)
         .await?;
-        let previous = sqlx::query_as::<_, Choice>(
-            "SELECT provider,model,effort FROM runs WHERE conversation_id=$1
-             ORDER BY created_at DESC,id DESC LIMIT 1",
-        )
-        .bind(cid)
-        .fetch_one(&mut *tx)
-        .await?;
-        (cid, previous)
+        let previous = sqlx::query_as::<_, Previous>(PREVIOUS)
+            .bind(cid)
+            .fetch_one(&mut *tx)
+            .await?;
+        (cid, Some(previous.split()))
     } else {
         let title: String = prompt.lines().next().unwrap().chars().take(78).collect();
         let cid = sqlx::query_scalar::<_, Uuid>(
@@ -230,14 +313,23 @@ async fn submit(
     };
     if turn
         .expected_choice
-        .is_some_and(|expected| expected != current)
+        .is_some_and(|expected| current.as_ref().is_some_and(|(now, _)| expected != *now))
     {
         return Err(conflict(
             "The DevOps lead changed. Check the chat before sending again.",
         ));
     }
     let custom = turn.choice.is_some();
-    let choice = if let Some(choice) = turn.choice {
+    let connect = || bad(models::defaults::CONNECT);
+    let (choice, fallback) = if turn.standard {
+        if turn.save_choice {
+            sqlx::query("UPDATE operators SET ops_choice=NULL WHERE login=$1")
+                .bind(LOCAL)
+                .execute(&mut *tx)
+                .await?;
+        }
+        usual(&app, None, row).ok_or_else(connect)?
+    } else if let Some(choice) = turn.choice {
         if turn.save_choice {
             sqlx::query("UPDATE operators SET ops_choice=$2 WHERE login=$1")
                 .bind(LOCAL)
@@ -245,16 +337,20 @@ async fn submit(
                 .execute(&mut *tx)
                 .await?;
         }
-        Choice::resolve(&app, Some(choice))
+        (Choice::resolve(&app, Some(choice)), None)
     } else {
-        current
+        current.ok_or_else(connect)?
     };
     choice.validate()?;
+    if custom && choice.provider == "opencode" {
+        models::check_opencode(&app, LOCAL, choice.model.as_deref()).await?;
+    }
+    let policy = policy(&choice, fallback);
     let id = sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,skills,workload,provider,model,effort,model_override)
-         VALUES($1,'ask',$2,'','',ARRAY['manage-fleet'],'question',$3,$4,$5,$6) RETURNING id",
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,skills,workload,provider,model,effort,model_override,lead_policy)
+         VALUES($1,'ask',$2,'','',ARRAY['manage-fleet'],'question',$3,$4,$5,$6,$7) RETURNING id",
     )
-    .bind(cid).bind(prompt).bind(choice.provider).bind(choice.model).bind(choice.effort).bind(custom)
+    .bind(cid).bind(prompt).bind(choice.provider).bind(choice.model).bind(choice.effort).bind(custom).bind(policy)
     .fetch_one(&mut *tx).await?;
     sqlx::query(
         "INSERT INTO ops_requests(request_id,payload_hash,run_id,loopback) VALUES($1,sha256($2),$3,$4)",
@@ -291,29 +387,33 @@ pub(crate) async fn wake(
     prompt: &str,
     message: Uuid,
 ) -> Result<Uuid> {
+    // Read before the owner row is locked: reading a model list writes there.
+    let row = if app.cfg.role_defaults() {
+        models::defaults::choice(app, LOCAL, "OPS").await
+    } else {
+        None
+    };
     let saved = sqlx::query_scalar::<_, Option<DbJson<Choice>>>(
         "SELECT ops_choice FROM operators WHERE login=$1 FOR UPDATE",
     )
     .bind(LOCAL)
     .fetch_one(&mut **tx)
     .await?;
-    let (cid, choice) = match conversation {
+    // With nothing connected the turn itself says what to connect.
+    let usual = || {
+        usual(app, saved.map(|s| s.0), row).unwrap_or_else(|| (Choice::resolve(app, None), None))
+    };
+    let (cid, (choice, fallback)) = match conversation {
         Some(cid) => {
             sqlx::query("UPDATE conversations SET updated_at=now() WHERE id=$1")
                 .bind(cid)
                 .execute(&mut **tx)
                 .await?;
-            let previous = sqlx::query_as::<_, Choice>(
-                "SELECT provider,model,effort FROM runs WHERE conversation_id=$1
-                 ORDER BY created_at DESC,id DESC LIMIT 1",
-            )
-            .bind(cid)
-            .fetch_optional(&mut **tx)
-            .await?;
-            (
-                cid,
-                previous.unwrap_or_else(|| Choice::resolve(app, saved.map(|s| s.0))),
-            )
+            let previous = sqlx::query_as::<_, Previous>(PREVIOUS)
+                .bind(cid)
+                .fetch_optional(&mut **tx)
+                .await?;
+            (cid, previous.map_or_else(usual, Previous::split))
         }
         None => {
             let cid = sqlx::query_scalar::<_, Uuid>(
@@ -323,12 +423,12 @@ pub(crate) async fn wake(
             .bind(title)
             .fetch_one(&mut **tx)
             .await?;
-            (cid, Choice::resolve(app, saved.map(|s| s.0)))
+            (cid, usual())
         }
     };
     let id = sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,skills,workload,provider,model,effort,role_message)
-         VALUES($1,'ask',$2,'','',ARRAY['manage-fleet'],'question',$3,$4,$5,$6) RETURNING id",
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,skills,workload,provider,model,effort,role_message,lead_policy)
+         VALUES($1,'ask',$2,'','',ARRAY['manage-fleet'],'question',$3,$4,$5,$6,$7) RETURNING id",
     )
     .bind(cid)
     .bind(prompt)
@@ -336,6 +436,7 @@ pub(crate) async fn wake(
     .bind(&choice.model)
     .bind(&choice.effort)
     .bind(message)
+    .bind(policy(&choice, fallback))
     .fetch_one(&mut **tx)
     .await?;
     sqlx::query(
@@ -357,19 +458,23 @@ struct Assignment {
     woken: bool,
     #[sqlx(flatten)]
     lead: Choice,
+    policy: Option<DbJson<Policy>>,
+    /// Its model was settled when it went on after a limit or a switch.
+    settled: bool,
 }
 
 /// One request may take this many operations before the host stops it.
 const MAX_STEPS: usize = 200;
 
 pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result<()> {
-    let a = sqlx::query_as::<_, Assignment>(
+    let mut a = sqlx::query_as::<_, Assignment>(
         "SELECT c.id AS conversation_id,r.prompt,r.provider,r.model,r.effort,$3 AS budget,
+            r.lead_policy AS policy,coalesce(r.resume IN ('limit','switch'),false) AS settled,
             r.role_message IS NOT NULL AS woken
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN ops_requests q ON q.run_id=r.id JOIN operators o ON o.login=c.owner_login
          WHERE r.id=$1 AND c.role='OPS' AND c.project_id IS NULL AND c.owner_login=$2
-           AND r.kind='ask' AND r.provider IN ('codex','claude') AND r.setup_grant IS NULL",
+           AND r.kind='ask' AND r.setup_grant IS NULL",
     )
     .bind(id)
     .bind(LOCAL)
@@ -377,8 +482,20 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     .fetch_one(&app.db)
     .await?;
     let profile = connections::profile(app, LOCAL).await?;
-    if connections::provider_status(app, &a.lead.provider, profile.as_deref()).await != "connected"
+    // After a cut the saved receipts say what is done, and the note says what
+    // may be half done.
+    let cut = crate::resume::load(app, id).await?;
+    if let Some(DbJson(policy)) = a.policy.take()
+        && !a.settled
+        && cut.is_none()
     {
+        let home = profile.as_deref();
+        let Some(lead) = models::reserve::route(app, id, LOCAL, home, policy, false).await? else {
+            return Ok(());
+        };
+        a.lead = lead.into();
+    }
+    if !models::defaults::reachable(app, LOCAL, profile.as_deref(), &a.lead.lead()).await {
         // Keep the original goal available when the owner returns after login.
         let mut ledger = operations::Ledger::default();
         ledger.stop(&format!(
@@ -423,9 +540,6 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     // as reviewed work does.
     let limit = Duration::from_secs(app.cfg.timeout);
     let deadline = tokio::time::Instant::now() + crate::runner::ceiling(limit);
-    // After a cut the saved receipts say what is done, and the note says what
-    // may be half done.
-    let cut = crate::resume::load(app, id).await?;
     let mut ledger = operations::Ledger::from_saved(cut.as_ref().and_then(|c| c.receipt.clone()));
     let note = cut.map(|c| c.note()).unwrap_or_default();
     ledger.deadline = Some(deadline);
@@ -483,6 +597,13 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         let lead_research = research::tool::eligible("OPS", "ops", &a.lead.provider).then(|| {
             research::tool::Grant::new(app, LOCAL, id, a.conversation_id, None, &a.lead.provider)
         });
+        let opencode = if a.lead.provider == "opencode" {
+            let model = a.lead.model.as_deref();
+            let total = crate::runner::ceiling(limit);
+            Some(opencode::Launch::new(app, LOCAL, None, model, total).await?)
+        } else {
+            None
+        };
         let job = Job {
             bot_pr: false,
             kind: "ops".into(),
@@ -500,7 +621,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             mixed: None,
             inbox: None,
             background: None,
-            opencode: None,
+            opencode,
             remote: None,
             verify: None,
             named_checks: None,

@@ -53,6 +53,9 @@ impl Preset {
         )?;
         if let Some(choice) = &self.fallback {
             let alt = &choice.lead;
+            if choice.standard || !choice.more.is_empty() {
+                return Err(bad("A preset takes one fallback."));
+            }
             if self.provider == "opencode" || alt.provider == "opencode" {
                 return Err(bad("OpenCode cannot participate in automatic fallback."));
             }
@@ -64,7 +67,8 @@ impl Preset {
         Ok(())
     }
 
-    fn reset(&self) -> bool {
+    /// Codex with nothing chosen: the host default.
+    fn open(&self) -> bool {
         self.provider == "codex"
             && self.model.is_none()
             && self.effort.is_none()
@@ -144,6 +148,9 @@ pub(super) struct Edit {
     #[serde(flatten)]
     preset: Preset,
     follow_latest: Option<bool>,
+    /// Drop the saved preset: the role goes back to its default models.
+    #[serde(default)]
+    reset: bool,
     // Older clients can still save a single preset without a snapshot.
     preview: Option<Preview>,
 }
@@ -155,13 +162,14 @@ pub(super) async fn save(
     Json(Edit {
         preset,
         follow_latest,
+        reset,
         preview,
     }): Json<Edit>,
 ) -> Api {
     let mut tx = begin(&app, project, &login, preview.as_ref()).await?;
     preset.validate()?;
     if preset.provider == "opencode" {
-        super::check_opencode(&app, &login, &preset.role, preset.model.as_deref()).await?;
+        super::check_opencode(&app, &login, preset.model.as_deref()).await?;
     }
     let rows = current(&mut tx, project, &login).await?;
     let slot = |p: &&Saved| p.preset.role == preset.role && p.preset.workload == preset.workload;
@@ -187,7 +195,9 @@ pub(super) async fn save(
             "This preset changed. Reopen the editor to review it.",
         ));
     }
-    if stored.is_some_and(|p| p.preset == preset) {
+    // Where the host default is every role's default, choosing it is a reset.
+    let reset = reset || (preset.open() && !app.cfg.role_defaults());
+    if !reset && stored.is_some_and(|p| p.preset == preset) {
         sqlx::query(
             "UPDATE model_presets SET follow_revision=$5
             WHERE project_id=$1 AND login=$2 AND role=$3 AND workload=$4",
@@ -209,7 +219,7 @@ pub(super) async fn save(
         .bind(&preset.workload)
         .execute(&mut *tx)
         .await?;
-        if !preset.reset() {
+        if !reset {
             preset.insert(&mut tx, project, &login, follow).await?;
         }
     }
@@ -244,7 +254,7 @@ pub(super) async fn fill(
     if additions.iter().any(|entry| {
         let p = &entry.preset;
         entry.follow_latest
-            || p.reset()
+            || p.open()
             || p.provider == "opencode"
             || p.fallback.as_ref().is_some_and(|f| f.allow_unknown)
     }) {

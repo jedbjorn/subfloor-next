@@ -47,7 +47,8 @@
   let exhausted = $state(false)
   let accounts = $state<{ local: boolean; codex: string; claude: string }>()
   let provider = $derived<'claude' | 'codex'>(ops.model?.provider === 'claude' ? 'claude' : 'codex')
-  let status = $derived(accounts?.[provider])
+  // A default model that is signed out gives way to the next one, and OpenCode has no sign-in.
+  let status = $derived(ops.backed || !ops.model || ops.model.provider === 'opencode' ? undefined : accounts?.[provider])
   let login = $derived(status === 'missing' || status === 'disconnected')
   // The chat list sits beside the chat, the reference beside that when there
   // is room for all three. Narrower, each opens from a control as a drawer.
@@ -59,7 +60,7 @@
   let current = $derived(target ?? ops.chat)
   let chosen = $derived(ops.chats.find(chat => chat.id === current))
   let disabled = $derived(ops.busy || ops.loading || ops.running || ws.stale || ops.drift || !ops.draft?.prompt.trim() ||
-    (!ops.draft?.retry && login))
+    !ops.draft?.retry && !ops.model || (!ops.draft?.retry && login))
   let retry = $derived(ops.draft?.retry)
   const example = 'Which dev machines are available and what do I need to do next?'
   // Name the guide so the host supplies it to either provider.
@@ -182,7 +183,7 @@
     </aside>
   {/if}
   <section class="chat" aria-label="DevOps chat">
-  {#if ops.page && ops.model && ops.draft}
+  {#if ops.page && ops.draft}
     {#if compact.current}
       <div class="history row inner">
         <PickerButton class="grow" label="DevOps chats" data-chat={current} selected={chosen?.title ?? 'New chat'}
@@ -212,7 +213,7 @@
               <div class="meta row wrap">
                 <strong class="accent">DevOps</strong>{#if !active(turn.status)}<RunStatus status={turn.status} paused={!!turn.resume_ms}/>{/if}
                 <ExposureMark run={turn.id}/>
-                <span>{describeLead(turn)}</span>
+                <span title={turn.route_reason || undefined}>{describeLead(turn)}</span>
                 {#if turn.skills?.includes('subfloor-docs')}<TurnDocs section={turn.context_stats?.docs?.section}/>{/if}
               </div>
               <!-- A turn at work is the thinking line: the mark, what it is doing, the stop. No card until there is an answer. -->
@@ -273,6 +274,8 @@
           The model choice changed elsewhere.
           <button class="link" onclick={() => { ops.choose(); ops.error = '' }}>Use {describeLead(ops.current!)}</button>
         </div>
+      {:else if !ops.model && ws.data?.role_defaults?.connect}
+        <div class="note" role="status">{ws.data.role_defaults.connect}</div>
       {:else if login || status === 'unavailable'}
         <div class="note row wrap" role="status">
           <span class="grow">{status === 'missing' ? 'Install ' + providers[provider] + ' on the server.'
@@ -302,14 +305,14 @@
         </div>
       </div>
       <button class="model" aria-label="Choose DevOps model" disabled={ops.busy || ops.loading || !!retry}
-        title={describeLead(ops.model)} onclick={() => picker = true}>
-        <span class="truncate">{describeLead(ops.model)}</span><ChevronDown size={14}/>
-        {#if ops.draft.saving}<strong class="accent">Save on send</strong>{/if}
+        title={ops.model && describeLead(ops.model)} onclick={() => picker = true}>
+        <span class="truncate">{ops.model ? describeLead(ops.model) : 'No model connected'}</span><ChevronDown size={14}/>
+        {#if ops.draft.saving !== undefined}<strong class="accent">Save on send</strong>{/if}
       </button>
     </div>
     {#if picker}
-      <DevOpsPicker current={ops.model} saved={ops.page.choice} saving={!!ops.draft.saving}
-        close={() => picker = false} apply={(choice, save) => { ops.choose(choice, save); picker = false; ops.error = '' }}/>
+      <DevOpsPicker current={ops.model} saved={ops.page.choice} own={!ops.page.standard} standard={ops.standard} saving={ops.draft.saving !== undefined}
+        close={() => picker = false} apply={(choice, save) => { ops.choose(choice, save, !choice); picker = false; ops.error = '' }}/>
     {/if}
   {:else if ops.loading}
     <p class="empty" role="status">Loading DevOps…</p>

@@ -5,7 +5,7 @@
   import LeadFields from './LeadFields.svelte'
   import { choiceIssue } from './leadChoices'
   import type { Role, Run } from './api'
-  import { describeLead, models, providers, workloads, type Provider, type Selection, type Workload } from './models.svelte'
+  import { behind, describeLead, models, providers, workloads, type Provider, type Selection, type Workload } from './models.svelte'
   import { Button } from './lib/ui'
 
   let { role, action = false, selection = $bindable(), sprint = false, build = false, inlineChat = false, previous, editing = $bindable(false) }:
@@ -37,7 +37,7 @@
     editing = !editing
   }
   function apply(reset = false) {
-    if (reset ? preset.issue : issue || models.issue(role, provider, model)) return
+    if (reset ? preset.issue : issue || models.issue(provider, model)) return
     selection = reset ? { workload: selection.workload } : {
       workload: selection.workload, provider, model: model.trim() || undefined, effort: effort || undefined,
     }
@@ -55,7 +55,8 @@
       aria-expanded={editing}
       title={current.label + (override ? ' · Override for this ' + scope : pinned ? ' · Keeping the previous lead' : ' · Following preset')} onclick={edit}>
       <span>{current.label}</span>
-      {#if current.alternate}<b title={'Fallback · ' + providers[current.alternate.provider]}>{ws.data?.reserve ?? 90}% → {providers[current.alternate.provider]}</b>{/if}
+      {#if current.alternate?.standard}<b title={'Then ' + behind(current.alternate).join(', ')}>+{behind(current.alternate).length}</b>
+      {:else if current.alternate}<b title={'Fallback · ' + providers[current.alternate.provider]}>{ws.data?.reserve ?? 90}% → {providers[current.alternate.provider]}</b>{/if}
       {#if override}<b>Override</b>{:else if pinned}<b>Pinned</b>{/if}
       <ChevronDown size={13}/>
     </button>
@@ -83,20 +84,21 @@
       <div class="row">
         <strong class="grow">{role} · {selection.workload === 'question' && action ? 'Question preset' : workloads[selection.workload]}</strong>
       </div>
-      <div class="dim">Preset · {preset.label}</div>
-      {#if preset.alternate}<div class="dim">{ws.data?.reserve ?? 90}% → {describeLead(preset.alternate)}</div>{/if}
-      {#if pinned && current.alternate}<div class="dim">Pinned fallback · {describeLead(current.alternate)}</div>{/if}
+      <div class="dim">{models.saved(role, selection.workload) || !ws.data?.role_defaults ? 'Preset' : 'Default'} · {preset.label}</div>
+      {#if preset.alternate?.standard}<div class="dim">Then {behind(preset.alternate).join(', ')}</div>
+      {:else if preset.alternate}<div class="dim">{ws.data?.reserve ?? 90}% → {describeLead(preset.alternate)}</div>{/if}
+      {#if pinned && current.alternate && !current.alternate.standard}<div class="dim">Pinned fallback · {describeLead(current.alternate)}</div>{/if}
     </div>
     <LeadFields {role} search workload={selection.workload} chat={!!previous} bind:provider bind:model bind:effort {inherited}
-      source={preset.provider === provider && models.preset(role, selection.workload)?.model ? 'the preset' : 'the host'}/>
+      source={preset.provider === provider && models.preset(role, selection.workload)?.model ? models.saved(role, selection.workload) ? 'the preset' : 'the default' : 'the host'}/>
     {#if issue}<p class="small warn" role="status">{issue}</p>{/if}
     <p class="small dim">
       Pin this lead{provider !== 'opencode' && (preset.alternate || current.alternate) ? ' without fallback' : ''}.{previous ? ' Switching shares recent chat history.' : ''}
     </p>
     <div class="actions">
       {#if inline}<Button type="button" onclick={() => editing = false}>Cancel edit</Button>{/if}
-      <Button type="button" disabled={!!preset.issue} onclick={() => apply(true)}>Follow preset</Button>
-      <Button variant="primary" type="button" disabled={!!issue || !!models.issue(role, provider, model)} onclick={() => apply()}>Apply to {scope}</Button>
+      <Button type="button" disabled={!!preset.issue} onclick={() => apply(true)}>{models.saved(role, selection.workload) || !ws.data?.role_defaults ? 'Follow preset' : 'Use default'}</Button>
+      <Button variant="primary" type="button" disabled={!!issue || !!models.issue(provider, model)} onclick={() => apply()}>Apply to {scope}</Button>
     </div>
   </div>
 {/snippet}

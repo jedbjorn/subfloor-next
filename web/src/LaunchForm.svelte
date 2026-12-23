@@ -105,7 +105,6 @@
   let lead = $derived(models.resolve('DEV', v.selection))
   let canWake = $derived(v.kind !== 'mini-sprint' && lead.provider === 'codex')
   let wake = $derived(!review && canWake && v.wake)
-  let singleUnit = $derived(lead.provider === 'opencode')
   let repairs = $derived(repairLimit(v.repairs, v.drive))
   let merge = $derived(sprint && review && mergeSettings.github && v.merge)
   let units = $derived(planning ? v.maxUnits : 1)
@@ -178,7 +177,6 @@
     const route = lead.issue ?? (review ? models.resolve('REV', v.reviewer).issue : undefined) ??
       (pln ? models.resolve('PLN', v.planner).issue : undefined)
     if (route) return route
-    if (singleUnit && units > 1) return 'OpenCode requires a single unit. Choose Single unit or another DEV lead.'
     if (new TextEncoder().encode(prompt).length > 32768) return 'Shorten the scope and acceptance criteria to 32 KiB combined.'
   })
   let disabled = $derived(!v.scope.trim() || (sprint && !v.criteria.trim()) || busy || !!issue)
@@ -315,7 +313,7 @@
         <label class="row units">DEV work units
           <select aria-label="DEV work units" bind:value={v.maxUnits}>
             <option value={1}>Single unit</option>
-            {#each unitChoices as count}<option value={count} disabled={singleUnit}>Up to {count} units</option>{/each}
+            {#each unitChoices as count}<option value={count}>Up to {count} units</option>{/each}
           </select>
         </label>
       {/if}
@@ -372,7 +370,6 @@
         retry={submit} discard={() => { delete ws.pending[key]; error = '' }}/>
     {:else if error}<p class="alert" role="alert">{error}</p>{/if}
     {#if issue}<p class="warn small" role="status">{issue}</p>{/if}
-    {#if singleUnit && planning && !issue}<p class="dim small">OpenCode supports one DEV work unit per sprint.</p>{/if}
     {#if changed && project.environment_revision === ws.project!.environment_revision && (!linked || project.plan_revision === ws.project!.plan_revision)}
       <button type="button" class="link" onclick={() => snapshot = settings()}>Use current settings</button>
     {/if}

@@ -250,7 +250,7 @@ impl Resume {
         let mut note = String::from(match self.why.as_str() {
             "sleep" => "The computer slept during this turn and it was cut off.",
             "limit" => "This turn paused at a usage limit.",
-            "switch" => "The operator moved this turn to you after it paused at a usage limit.",
+            "switch" => "Another model started this turn. It could not go on, and it is yours now.",
             _ => "The server restarted during this turn.",
         });
         note += " Look at what is already done, then go on. Commands you had running have ended. If your last action reached outside this checkout (a machine command, setup, GitHub), check whether it already happened before you do it again.\n";
@@ -358,20 +358,21 @@ struct Turn {
     progressed: bool,
 }
 
+/// A running single turn, for a change of its lead.
+const TURN: &str = "SELECT c.owner_login AS login,r.provider,r.model,r.effort,r.lead_policy AS policy,
+            (r.wake_on_jobs OR r.job_parent IS NOT NULL OR r.mixed_helpers IS NOT NULL) AS fixed,
+            r.limited->'until' AS until,r.limit_tries AS tries,now()-r.started_at>interval '10 minutes' AS progressed
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         WHERE r.id=$1 AND r.status='running' AND r.delivery IS NULL AND NOT r.cancel_requested";
+
 /// A single turn met a usage limit. It goes on at once on the preset's
 /// fallback when that is usable, and otherwise waits, holding no seat, for
 /// the first of its leads to come back. False when it already ended.
 pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool> {
-    let Some(turn) = sqlx::query_as::<_, Turn>(
-        "SELECT c.owner_login AS login,r.provider,r.model,r.effort,r.lead_policy AS policy,
-            (r.wake_on_jobs OR r.job_parent IS NOT NULL OR r.mixed_helpers IS NOT NULL) AS fixed,
-            r.limited->'until' AS until,r.limit_tries AS tries,now()-r.started_at>interval '10 minutes' AS progressed
-         FROM runs r JOIN conversations c ON c.id=r.conversation_id
-         WHERE r.id=$1 AND r.status='running' AND r.delivery IS NULL AND NOT r.cancel_requested",
-    )
-    .bind(id)
-    .fetch_optional(&app.db)
-    .await?
+    let Some(turn) = sqlx::query_as::<_, Turn>(TURN)
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
     else {
         return Ok(false);
     };
@@ -383,15 +384,15 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
     until.insert(limit.provider.clone(), known.unwrap_or(again));
     let mut leads = vec![turn.lead.clone()];
     if let Some(Json(policy)) = turn.policy.filter(|_| !turn.fixed) {
-        leads.extend([policy.primary, policy.fallback.lead]);
+        leads.push(policy.primary);
+        leads.extend(policy.fallback.leads().cloned());
     }
     let profile = connections::profile(app, &turn.login).await?;
     let mut best: Option<(i64, Lead)> = None;
     for lead in leads {
         if lead.provider != turn.lead.provider
-            && (lead.provider == "opencode"
-                || connections::provider_status(app, &lead.provider, profile.as_deref()).await
-                    != "connected")
+            && !crate::models::defaults::reachable(app, &turn.login, profile.as_deref(), &lead)
+                .await
         {
             continue;
         }
@@ -443,6 +444,52 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
     Ok(done.rows_affected() == 1)
 }
 
+/// A single turn on a role's default model failed, and that model is gone: it
+/// is signed out or no longer listed. It goes on with the next one in the
+/// row. False when the failure stands.
+pub(crate) async fn next_default(app: &App, id: Uuid) -> Result<bool> {
+    use crate::models::defaults::{name, usable};
+    let Some(turn) = sqlx::query_as::<_, Turn>(TURN)
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+    else {
+        return Ok(false);
+    };
+    let Some(Json(policy)) = turn.policy.filter(|p| !turn.fixed && p.fallback.standard) else {
+        return Ok(false);
+    };
+    let profile = connections::profile(app, &turn.login).await?;
+    let home = profile.as_deref();
+    if usable(app, &turn.login, home, &turn.lead).await {
+        return Ok(false);
+    }
+    for lead in std::iter::once(&policy.primary).chain(policy.fallback.leads()) {
+        if *lead == turn.lead || !usable(app, &turn.login, home, lead).await {
+            continue;
+        }
+        let reason = format!(
+            "{} is not available. Using {}, the next default.",
+            name(&turn.lead),
+            name(lead)
+        );
+        let done = sqlx::query(
+            "UPDATE runs SET status='queued',resume='switch',lane=NULL,held=NULL,live_session=NULL,
+                provider=$2,model=$3,effort=$4,route_reason=$5,progress=$5
+             WHERE id=$1 AND status='running' AND NOT cancel_requested",
+        )
+        .bind(id)
+        .bind(&lead.provider)
+        .bind(&lead.model)
+        .bind(&lead.effort)
+        .bind(reason)
+        .execute(&app.db)
+        .await?;
+        return Ok(done.rows_affected() == 1);
+    }
+    Ok(false)
+}
+
 /// The person answers a single turn paused at a limit: go on now with a
 /// model, or keep waiting. None when `id` is no such turn.
 pub(crate) async fn answer(
@@ -453,14 +500,12 @@ pub(crate) async fn answer(
 ) -> crate::Api<Option<Value>> {
     #[derive(sqlx::FromRow)]
     struct Paused {
-        role: String,
-        kind: String,
         fixed: bool,
         waiting: bool,
         #[sqlx(flatten)]
         lead: Lead,
     }
-    const PAUSED: &str = "SELECT c.role,r.kind,r.provider,r.model,r.effort,
+    const PAUSED: &str = "SELECT r.provider,r.model,r.effort,
             (r.wake_on_jobs OR r.job_parent IS NOT NULL OR r.mixed_helpers IS NOT NULL) AS fixed,
             (r.resume_at IS NOT NULL AND r.status='blocked') AS waiting
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
@@ -484,13 +529,7 @@ pub(crate) async fn answer(
                 "This turn uses tools only Codex has. Pick a Codex model.",
             ));
         }
-        // OpenCode takes development work and ADM questions, as when a turn starts.
-        let seat = if turn.role == "ADM" && turn.kind == "ask" {
-            "DEV"
-        } else {
-            &turn.role
-        };
-        crate::delivery::limits::listed(app, login, id, seat, lead).await?;
+        crate::delivery::limits::listed(app, login, id, lead).await?;
         let moved = lead.provider != turn.lead.provider || lead.model != turn.lead.model;
         sqlx::query(
             "UPDATE runs r SET status=CASE WHEN free THEN 'queued' ELSE r.status END,

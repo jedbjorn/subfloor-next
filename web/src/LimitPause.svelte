@@ -55,7 +55,7 @@
   <Dialog title={'Continue ' + (pause.seat === 'OPS' ? 'DevOps' : pause.seat) + ' on another model'} close={() => { if (!busy) open = false }}>
     <div class="body">
       <p class="small dim">It picks up where it stopped. The work on disk is kept.</p>
-      <ModelPick bind:provider bind:model bind:effort label="Continue with" opencode={pause.seat === 'DEV' || pause.seat === 'ADM'}/>
+      <ModelPick bind:provider bind:model bind:effort label="Continue with"/>
     </div>
     {#snippet footer()}
       {#if error}<p class="alert small" role="alert">{error}</p>{/if}

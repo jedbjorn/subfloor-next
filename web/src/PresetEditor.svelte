@@ -6,7 +6,7 @@
   import Pencil from '@lucide/svelte/icons/pencil'
   import { api, ApiError, message, allRoles, roles, type Role } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { models, initialSelection, workloads, providers, type Provider, type Workload } from './models.svelte'
+  import { behind, models, initialSelection, workloads, providers, type Provider, type Workload } from './models.svelte'
   import { codexEfforts, codexFamily } from './leadChoices'
   import DeliveryDefaults from './DeliveryDefaults.svelte'
   import { devSetup } from './devSetup.svelte'
@@ -23,7 +23,7 @@
   let editing = $state.raw<{ role: Role; workload: Workload; preview: ReturnType<typeof snapshot> }>()
   let provider = $state<Provider>('codex')
   let model = $state('')
-  let issue = $derived(editing && models.issue(editing.role, provider, model))
+  let issue = $derived(editing && models.issue(provider, model))
   let effort = $state('')
   let useFallback = $state(false)
   let alternate = $derived<Provider>(provider === 'codex' ? 'claude' : 'codex')
@@ -60,7 +60,12 @@
   }
 
   function edit(role: Role) {
-    const preset = models.saved(role, workload)
+    // Without a saved preset the editor starts from the role's default.
+    const kept = models.saved(role, workload)
+    const row = models.preset(role, workload)
+    const own = row?.fallback && [row.fallback, ...row.fallback.more ?? []].find(l => l.provider !== 'opencode' && l.provider !== row.provider)
+    const preset = kept ?? (row && { ...row, follow_latest: false,
+      fallback: row.provider !== 'opencode' && own ? { ...own, allow_unknown: true } : null })
     provider = preset?.provider ?? 'codex'
     alternateFor = provider
     useFallback = !!preset?.fallback
@@ -85,7 +90,7 @@
     try {
       await api('/projects/' + project + '/presets', { preview, role, workload, provider: reset ? 'codex' : provider,
         model: reset ? null : model.trim() || null, effort: reset ? null : effort || null,
-        follow_latest: !reset && canFollow && following,
+        reset, follow_latest: !reset && canFollow && following,
         fallback: reset || !useFallback || provider === 'opencode' ? null : {
           provider: alternate, model: secondModel.trim() || null, effort: secondEffort || null, allow_unknown: unknown,
         } })
@@ -122,6 +127,9 @@
     </div>
     {#if result}<p class="good small row" role="status"><Check size={15}/>{result}</p>{/if}
     <p class="page-note">Choose your leads for <strong>{ws.project!.name}</strong>. Existing chats keep their lead.</p>
+    {#if allRoles.some(role => models.missing(role, workload)) && ws.data?.role_defaults?.ready}
+      <p class="small warn" role="status">{ws.data.role_defaults.connect}</p>
+    {/if}
     <PresetChoices selected={workload} {choose}/>
     <Card class="roles">
       {#each allRoles as role}
@@ -132,12 +140,18 @@
             {#if !roles(ws.project!.mode).includes(role)}<small class="dim">{'Reviews in Solo'}</small>{/if}
           </div>
           <div class="lead">
-            <strong>{lead.expected.model ?? providers[lead.provider] + ' default'}</strong>
-            <small class="dim">{providers[lead.provider]}{lead.provider === 'opencode' ? ' · Manual' : ''}{lead.provider === 'opencode' && !lead.expected.effort ? '' : ' · ' + lead.effort + ' effort'}
-              {#if preset?.follow_latest && lead.provider === 'codex'} · Following latest{/if}
-            </small>
-            {#if lead.issue}<small class="warn">{lead.issue}</small>{/if}
-            {#if lead.alternate}
+            {#if models.missing(role, workload)}
+              <strong>{lead.label}</strong>
+            {:else}
+              <strong>{lead.expected.model ?? providers[lead.provider] + ' default'}</strong>
+              <small class="dim">{providers[lead.provider]}{lead.provider === 'opencode' && !lead.expected.effort ? '' : ' · ' + lead.effort + ' effort'}
+                {#if preset?.follow_latest && lead.provider === 'codex'} · Following latest{/if}
+              </small>
+            {/if}
+            {#if lead.issue && !models.missing(role, workload)}<small class="warn">{lead.issue}</small>{/if}
+            {#if lead.alternate?.standard}
+              <small class="accent" title={'At ' + (ws.data?.reserve ?? 90) + '% usage, or when it is not available'}>Then {behind(lead.alternate).join(' → ')}</small>
+            {:else if lead.alternate}
               <small class="accent">At {ws.data?.reserve ?? 90}% → {providers[lead.alternate.provider]} · {lead.alternate.model ?? 'default'} · {lead.alternate.effort ?? 'default'} effort
                 {#if preset?.follow_latest && lead.alternate.provider === 'codex'} · Following latest{/if}
               </small>
@@ -147,7 +161,7 @@
             {#if saved === role}
               <small class="row" role="status"><Status state="done" label="Saved" size="dense" written/></small>
             {:else if !models.saved(role, workload)}
-              <small class="dim source">{preset ? 'Same as ' + preset.role : 'Host defaults'}</small>
+              <small class="dim source">{ws.data?.role_defaults ? 'Default' : 'Host defaults'}</small>
             {/if}
             <Button aria-label={'Edit ' + role + ' preset'} onclick={() => edit(role)}><Pencil size={14}/> Edit</Button>
           </div>
@@ -191,7 +205,9 @@
       {/if}
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="actions">
-        <button type="button" class="link reset" disabled={busy} onclick={() => save(true)}>Use host defaults</button>
+        {#if models.saved(editing.role, editing.workload)}
+          <button type="button" class="link reset" disabled={busy} onclick={() => save(true)}>{ws.data?.role_defaults ? 'Back to default' : 'Use host defaults'}</button>
+        {/if}
         <Button type="button" disabled={busy} onclick={() => editing = undefined}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={busy || !!issue}>Save preset</Button>
       </div>
@@ -216,6 +232,5 @@
     .heading h2 { flex-basis: 100% }
     .lead { grid-area: 2 / 1 / 3 / 2 }
     .buttons { grid-area: 1 / 2 / 3 / 3; flex-direction: column; gap: 4px }
-    .source { display: none }
   }
 </style>

@@ -9,17 +9,20 @@ export type Provider = Run['provider']
 export const providers = { codex: 'Codex', claude: 'Claude Code', opencode: 'OpenCode' }
 export interface Lead { provider: Provider; model: string | null; effort: string | null }
 
-export function supportsOpenCode(role: Role) {
-  return role === 'DEV' || role === 'ADM'
-}
-
 export function describeLead(lead: Lead) {
   const provider = providers[lead.provider]
   if (lead.provider === 'opencode') return [provider, lead.model || 'Choose a model', lead.effort && lead.effort + ' effort'].filter(Boolean).join(' · ')
   return [lead.model ? provider : provider + ' default', lead.model, lead.effort && lead.effort + ' effort'].filter(Boolean).join(' · ')
 }
 
-export interface Fallback extends Lead { allow_unknown: boolean }
+/** `more` and `standard` only on a role's default models: the ones behind the first fallback. */
+export interface Fallback extends Lead { allow_unknown: boolean; more?: Lead[]; standard?: boolean }
+
+/** Every model behind the first one, in order, by its short name. */
+export function behind(fallback: Fallback) {
+  return [fallback, ...fallback.more ?? []].map(l => (l.model ?? providers[l.provider]).replace(/^.*\//, ''))
+}
+
 export interface Preset extends Lead { role: Role; workload: Workload; fallback: Fallback | null; follow_latest?: boolean }
 export interface FamilyRefresh {
   checked_at: string
@@ -200,20 +203,25 @@ class ModelSettings {
     return ws.data?.presets.find(p => p.role === role && p.workload === workload)
   }
 
-  /** The preset a role uses. PLN without its own takes DEV's, then REV's, as `select` in src/models.rs does. */
-  preset(role: Role, workload: Workload) {
-    const other = (from: Role) => {
-      const preset = this.saved(from, workload)
-      return preset?.provider === 'opencode' ? undefined : preset
-    }
-    return this.saved(role, workload) ?? (role === 'PLN' ? other('DEV') ?? other('REV') : undefined)
+  /** The preset a role uses: its own, or its default models, as `select` in src/models.rs does. */
+  preset(role: Role, workload: Workload): Preset | undefined {
+    const saved = this.saved(role, workload)
+    if (saved) return saved
+    const row = ws.data?.role_defaults?.roles[role]
+    return row?.lead ? { role, workload, ...row.lead, fallback: row.fallback } : undefined
+  }
+
+  /** Why a role without a saved preset has no model yet. */
+  missing(role: Role, workload: Workload) {
+    const defaults = ws.data?.role_defaults
+    if (!defaults || this.preset(role, workload)) return
+    return defaults.ready ? defaults.connect : 'Reading your models…'
   }
 
   get opencode() { return ws.data?.opencode }
 
-  issue(role: Role, provider: Provider, model: string | null) {
+  issue(provider: Provider, model: string | null) {
     if (provider !== 'opencode') return
-    if (!supportsOpenCode(role)) return 'Choose Codex or Claude Code for ' + role + '.'
     if (!this.opencode) return 'OpenCode is disabled on this server. Choose another lead.'
     if (this.opencode.message) return 'OpenCode is unavailable. Check Settings → Connections.'
     if (this.opencode.status !== 'configured') return 'Add a key with its models in Settings → Vault.'
@@ -229,6 +237,7 @@ class ModelSettings {
 
   private resolveFallback(value?: Fallback | null): Fallback | null {
     if (!value) return null
+    if (value.standard) return value
     const host = this.host(value.provider)
     return {
       ...value,
@@ -240,6 +249,13 @@ class ModelSettings {
   resolve(role: Role, selection: Selection) {
     const saved = this.preset(role, selection.workload)
     const previous = selection.previous
+    const missing = !previous && !selection.provider && this.missing(role, selection.workload)
+    if (missing) {
+      const expected: Lead = { provider: 'codex', model: null, effort: null }
+      return { provider: expected.provider, model: '', effort: 'default', expected, alternate: null, issue: missing,
+        label: ws.data!.role_defaults!.ready ? 'No model connected' : missing }
+    }
+    const manual = !!(selection.provider || selection.model || selection.effort)
     const provider = previous?.provider ?? selection.provider ?? saved?.provider ?? 'codex'
     const preset = saved?.provider === provider ? saved : undefined
     // A manual override must name a model. Only following a preset can inherit its ID.
@@ -249,9 +265,12 @@ class ModelSettings {
       const effort = previous ? previous.effort : selection.provider ? selection.effort : preset?.effort
       const expected: Lead = { provider, model: model || null, effort: effort || null }
       return { provider, model: model ?? '', effort: effort || 'default', label: describeLead(expected), expected,
-        alternate: null, issue: this.issue(role, provider, expected.model) }
+        alternate: previous ? previous.fallback : manual ? null : preset?.fallback ?? null,
+        issue: this.issue(provider, expected.model) }
     }
-    const host = this.host(provider)
+    // A default model without effort levels runs without one.
+    const own = !manual && !this.saved(role, selection.workload) && preset
+    const host = own ? { model: preset.model ?? '', effort: preset.effort ?? 'default' } : this.host(provider)
     const fallback = providers[provider] + ' default'
     // Keep a CLI default distinct from a requested model ID in dispatches.
     const expected: Lead = {
@@ -262,7 +281,7 @@ class ModelSettings {
     const model = expected.model ?? fallback
     const effort = expected.effort ?? 'default'
     const label = model === fallback ? model : providers[provider] + ' · ' + model
-    const alternate = previous ? previous.fallback : selection.provider || selection.model || selection.effort
+    const alternate = previous ? previous.fallback : manual
       ? null : this.resolveFallback(preset?.fallback)
     return { provider, model, effort, label: label + ' · ' + effort + ' effort', expected, alternate }
   }

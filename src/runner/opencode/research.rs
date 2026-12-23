@@ -24,7 +24,10 @@
 //!
 //! Any tool outside the posture, an unexpected permission request or a
 //! search-provider form stops the run as a posture failure.
-use super::{acp, forward, offline, sandbox::settings};
+use super::{
+    acp, forward, offline,
+    sandbox::{Files, settings},
+};
 use crate::{
     models::Telemetry,
     research::{
@@ -71,7 +74,7 @@ const STOPPED: &str = "OpenCode could not complete the research. Check the key a
 /// the key proxy exactly as ordinary runs declare them, then the research
 /// posture for `native` or client mode.
 fn config(account: &Account, model: &str, native: bool) -> Result<Value> {
-    let mut cfg = settings(account, model, true, false, None)?;
+    let mut cfg = settings(account, model, Files::Read, false, None)?;
     let rule = |action: &str, resource: &str, effect: &str| json!({"action":action,"resource":resource,"effect":effect});
     let mut permissions = vec![rule("*", "*", "deny")];
     let policies = cfg["policies"]
@@ -457,7 +460,7 @@ pub(super) async fn invoke(
         .model
         .as_deref()
         .context("Choose an OpenCode provider/model")?;
-    let account = launch.checked(Some(model), cwd).await?;
+    let account = launch.checked(Some(model), cwd, cwd).await?;
     let native = child.native_mode();
     let scratch = process::scratch()?;
     let generated = config(&account, model, native)?;

@@ -806,6 +806,9 @@ async fn status(
         claude_expires,
         github,
     } = accounts;
+    for (provider, state) in [("codex", codex), ("claude", claude)] {
+        crate::models::defaults::connected(&app, &login, provider, state == "connected");
+    }
     let opencode = opencode(&app, &login).await;
     Ok(Json(
         json!({"local":local,"codex":codex,"claude":claude,"claude_expires":claude_expires,"opencode":opencode,"github":github,"serve":serve}),

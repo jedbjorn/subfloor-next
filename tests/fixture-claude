@@ -712,6 +712,9 @@ def usage_limit():
     sys.exit(1)
 if not carried and f"LIMIT_{limit_seat}_CLAUDE_START" in prompt:
     usage_limit()
+if f"LIMIT_{limit_seat}_CLAUDE_TOO" in prompt:
+    # The model that took over is at its limit as well.
+    usage_limit()
 if not carried and "LIMIT_DEV_CLAUDE_MID" in prompt and limit_seat == "DEV":
     # Edits first, then the limit: they stay in the checkout.
     Path("partial.txt").write_text("before the limit\n")

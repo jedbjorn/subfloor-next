@@ -523,10 +523,11 @@ pub async fn run(
         "Invalid research permissions"
     );
     if job.provider == "opencode" {
-        // Research is OpenCode's one isolated kind, with its own posture.
+        // Research has its own posture. Helper consultations and background
+        // jobs belong to the other harnesses.
         ensure!(
-            (!job.isolated() || job.research.is_some()) && job.background.is_none(),
-            "OpenCode requires a manual development lead without helpers"
+            job.kind != "consultation" && job.background.is_none(),
+            "OpenCode takes no helper consultations or background jobs"
         );
     }
     let progress = Progress::new(progress, readings);

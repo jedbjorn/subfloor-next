@@ -79,6 +79,13 @@ pub(in crate::models) fn newest(rows: &[Value], family: &str, effort: &str) -> O
     latest(rows).get(&(family, effort)).map(|r| r.id.to_owned())
 }
 
+/// The version of `id` when it is a numbered release of `family`.
+pub(in crate::models) fn version(id: &str, family: &str) -> Option<[u16; 3]> {
+    release(id)
+        .filter(|r| r.family == family)
+        .map(|r| r.version)
+}
+
 /// The family of a numbered Codex release id.
 pub(in crate::models) fn family(id: &str) -> Option<&str> {
     release(id).map(|r| r.family)

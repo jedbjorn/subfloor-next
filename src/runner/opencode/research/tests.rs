@@ -8,6 +8,7 @@ fn account(kind: &'static str, id: &str) -> Account {
         alias: None,
         upstream: "https://api.deepseek.com".into(),
         models: vec!["deepseek-flash".into()],
+        refused: false,
     }
 }
 
@@ -54,7 +55,7 @@ fn native_config_allows_only_the_web_tools_through_the_host() {
         ])
     );
     // The provider is declared exactly as an ordinary run declares it.
-    let ordinary = settings(&a, "deepseek/deepseek-flash", true, false, None).unwrap();
+    let ordinary = settings(&a, "deepseek/deepseek-flash", Files::Read, false, None).unwrap();
     assert_eq!(cfg["providers"], ordinary["providers"]);
     assert_eq!(cfg["model"], "deepseek/deepseek-flash");
     assert_eq!(

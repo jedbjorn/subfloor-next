@@ -17,6 +17,8 @@ pub(crate) struct Account {
     pub upstream: String,
     /// Bare model names from the global entry.
     pub models: Vec<String>,
+    /// The provider refused this key when it was last tested.
+    pub refused: bool,
 }
 
 impl Account {
@@ -46,9 +48,11 @@ pub(crate) async fn list(login: &str, project: Option<Uuid>) -> Result<Vec<Accou
             Option<String>,
             Option<Uuid>,
             Vec<String>,
+            bool,
         ),
     >(
-        "SELECT kind, alias, base_url, project_id, models FROM vault_entries
+        "SELECT kind, alias, base_url, project_id, models,
+                coalesce(check_status='rejected',false) OR sealed IS NULL FROM vault_entries
          WHERE kind = ANY($1) AND (project_id IS NULL OR project_id=$2) AND owner_login=$3
            AND ($3='local' OR EXISTS(SELECT FROM members m
                 WHERE m.login=$3 AND ($2::uuid IS NULL OR m.project_id=$2)))
@@ -60,7 +64,7 @@ pub(crate) async fn list(login: &str, project: Option<Uuid>) -> Result<Vec<Accou
     .fetch_all(&vault.db)
     .await?;
     let mut out: Vec<Account> = Vec::new();
-    for (kind, alias, base_url, project_id, models) in rows {
+    for (kind, alias, base_url, project_id, models, refused) in rows {
         let Some(p) = providers::find(&kind) else {
             continue;
         };
@@ -77,6 +81,7 @@ pub(crate) async fn list(login: &str, project: Option<Uuid>) -> Result<Vec<Accou
                 alias,
                 upstream,
                 models: if project_id.is_none() { models } else { vec![] },
+                refused,
             }),
         }
     }
@@ -105,6 +110,7 @@ mod tests {
                 alias: None,
                 upstream: "https://api.openai.com/v1".into(),
                 models: vec!["gpt-5".into()],
+                refused: false,
             },
             Account {
                 kind: "openai-compatible",
@@ -112,6 +118,7 @@ mod tests {
                 alias: Some("demo".into()),
                 upstream: "http://127.0.0.1:9/v1".into(),
                 models: vec!["office-8107".into(), "a/b:c".into()],
+                refused: false,
             },
         ];
         assert_eq!(pick(&accounts, "openai/gpt-5").unwrap().kind, "openai");

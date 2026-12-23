@@ -44,8 +44,8 @@ async function shot(name, tab = page) {
     await tab.screenshot({path: process.env.SF_SCREENSHOTS + '/opencode-' + name + '.png', animations: 'disabled'})
   }
 }
-async function ordinaryOnly() {
-  assert.deepEqual(await provider.locator('option').allTextContents(), ['Codex', 'Claude Code'])
+async function offered(names = ['Codex', 'Claude Code', 'OpenCode']) {
+  assert.deepEqual(await provider.locator('option').allTextContents(), names)
   assert(await field('Reasoning effort').isVisible())
 }
 async function send(text) {
@@ -79,7 +79,7 @@ async function disabled() {
   assert.equal(await page.getByText('OpenCode').count(), 0)
   await page.goto(origin + '/?project=' + other + '&draft=DEV')
   await lead.click()
-  await ordinaryOnly()
+  await offered(['Codex', 'Claude Code'])
   await page.goto(url + '&draft=DEV')
   await field('Workload').selectOption('quick')
   assert.equal(await button('Ask').getAttribute('aria-pressed'), 'true')
@@ -155,7 +155,7 @@ async function presets() {
   await button('Quick fix').click()
   for (const role of ['REV', 'PLN']) {
     await button('Edit ' + role + ' preset').click()
-    await ordinaryOnly()
+    await offered()
     await page.keyboard.press('Escape')
   }
   await button('Edit DEV preset').click()
@@ -272,7 +272,7 @@ async function delivery() {
   await button('Review and Live drive').click()
   await dialog.getByLabel(/Independent review/).check()
   await button('Choose REV model').click()
-  await ordinaryOnly()
+  await offered()
   await button('Cancel edit').click()
   await button('Apply options').click()
   await send('Fix addition and add a test.\nREV_REPAIR')
@@ -288,19 +288,13 @@ async function delivery() {
   const start = button('Start sprint', dialog)
   await field('Scope').fill('Correct the calculator total')
   await field('Acceptance criteria').fill('Two plus three returns five.')
-  await field('DEV work units').selectOption('3')
   await field('DEV workload').selectOption('quick')
-  assert(await start.isDisabled())
-  await dialog.getByText(/OpenCode requires a single unit/).waitFor()
-  const units = field('DEV work units')
-  assert(await units.locator('option[value="3"]').isDisabled())
-  await units.selectOption('1')
   assert.equal(await field('Wake DEV when jobs finish').count(), 0)
   await button('Choose PLN model').click()
-  await ordinaryOnly()
+  await offered()
   await button('Cancel edit').click()
   await button('Choose REV model').click()
-  await ordinaryOnly()
+  await offered()
   await provider.selectOption('claude')
   await pickModel(page, 'sonnet')
   await button('Apply to sprint').click()
