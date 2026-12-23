@@ -56,6 +56,47 @@ exit 5
         time.sleep(0.01)
 
 
+def running(mark):
+    count = 0
+    for path in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            count += mark.encode() in path.read_bytes().split(b"\0")
+        except OSError:
+            pass
+    return count
+
+
+def nothing_outlives_a_check(invoke, status, home, scratch):
+    """What a check starts ends with it, or with the next request after a hard stop."""
+    repo = home / "leftovers"
+    git = ["git", "-C", str(repo)]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "file").write_text("text\n")
+    subprocess.run(git + ["add", "file"], check=True)
+    tree = subprocess.run(git + ["write-tree"], check=True, capture_output=True, text=True).stdout.strip()
+    objects = subprocess.run(git + ["ls-files", "-s"], check=True, capture_output=True, text=True).stdout.split()[1]
+    pack = subprocess.run(git + ["pack-objects", "--stdout", "-q"], input=f"{tree}\n{objects}\n".encode(),
+                          check=True, capture_output=True).stdout
+    mark, bystander = (f"300.{uuid.uuid4().int}" for _ in range(2))
+    script = (f"sleep {mark} & setsid sleep {mark} & (trap '' TERM; setsid sleep {mark} &)\n"
+              f"until [ $(grep -lsz '^{mark}$' /proc/[0-9]*/cmdline | wc -l) = 3 ]; do sleep 0.05; done")
+    other = subprocess.Popen(["sleep", bystander])
+    try:
+        result = invoke(dict(status, operation="verify", run=str(uuid.uuid4()), project=str(uuid.uuid4()), tree=tree,
+                             bytes=len(pack), script=script, packs=[]), extra=pack)
+        assert result["passed"], result
+        assert running(mark) == 0
+        abandoned = scratch / "candidate-abcdefgh"
+        abandoned.mkdir(mode=0o700)
+        left = subprocess.Popen(["setsid", "sleep", mark], env=dict(PATH="/usr/bin:/bin", HOME=str(abandoned / "home")))
+        invoke(status)
+        assert left.wait(timeout=5) and running(mark) == 0 and running(bystander) == 1
+    finally:
+        other.kill()
+        other.wait()
+    print("✓ Nothing a paired check started outlives it, also after a hard stop", flush=True)
+
+
 def synthetic_targets(runner, home, status):
     """Only Windows and Mac process launch and OS locking are simulated."""
     pair = home / ".config/subfloor-next/dev-machine"
@@ -162,7 +203,7 @@ def exercise():
             return json.loads(answer.stdout)
 
         info = invoke(status)
-        assert info["ready"] and info["runner_version"] == "1.3.0" and info["setup_test"]
+        assert info["ready"] and info["runner_version"] == "1.3.1" and info["setup_test"]
         assert info["pack_versions"] == {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1}
         assert set(info["test_packs"]) == set(info["pack_versions"])
         request = setup(status, "linux")
@@ -187,6 +228,7 @@ def exercise():
             print("✓ Private paired setup", result["observed"], flush=True)
             if pack == "pm2":
                 check_failure_cleanup(runner, home)
+        nothing_outlives_a_check(invoke, status, home, scratch)
         synthetic_targets(runner, home, status)
         print("✓ Paired test protocol and simulated PowerShell, Revit and Xcode tools", flush=True)
 
