@@ -14,7 +14,10 @@
 //! the usual browser profiles, whose cookies are the owner's sign-in, those
 //! folders and the database socket of every other Subfloor server of this
 //! account (a trial), and tailscaled's control socket, through which a run
-//! could have tailscaled connect to the Serve proxy port for it. Browsers
+//! could have tailscaled connect to the Serve proxy port for it. Of the
+//! sign-ins of Claude Code and Codex a harness sees its own and no other
+//! (`cli_sign_ins`); the host starts helpers and research on another one, so
+//! no harness needs a second. Browsers
 //! see an empty, writable profile folder, so a run can still start its own.
 //! `~/.npmrc` and `~/.docker` stay visible on purpose: builds
 //! need them and they usually hold a read-only registry token, which a
@@ -236,22 +239,47 @@ fn sign_ins(home: &Path, config: &Path, cache: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The server owner's sign-ins of Claude Code and Codex, for a harness that
-/// needs neither.
-pub(crate) fn cli_sign_ins() -> Vec<PathBuf> {
+/// The sign-ins of Claude Code and Codex that a harness has no use for: all
+/// but its own, which `own` names by the variable of its folder, and in a
+/// member's run (`profile`) all of the server owner's too.
+pub(crate) fn cli_sign_ins(own: &str, profile: Option<&Path>) -> Vec<PathBuf> {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         return vec![];
     };
     let folder = |key: &str, name: &str| {
         std::env::var_os(key).map_or_else(|| home.join(name), PathBuf::from)
     };
-    let claude = folder("CLAUDE_CONFIG_DIR", ".claude");
-    vec![
-        home.join(".claude.json"),
-        claude.join(".claude.json"),
-        claude.join(".credentials.json"),
-        folder("CODEX_HOME", ".codex").join("auth.json"),
+    let owner = sign_in_files(
+        &home,
+        &folder("CLAUDE_CONFIG_DIR", ".claude"),
+        &folder("CODEX_HOME", ".codex"),
+    );
+    others(own, owner, profile)
+}
+
+/// Each file with the variable of the harness it belongs to.
+fn sign_in_files(home: &Path, claude: &Path, codex: &Path) -> [(&'static str, PathBuf); 4] {
+    const CLAUDE: &str = "CLAUDE_CONFIG_DIR";
+    [
+        (CLAUDE, home.join(".claude.json")),
+        (CLAUDE, claude.join(".claude.json")),
+        (CLAUDE, claude.join(".credentials.json")),
+        ("CODEX_HOME", codex.join("auth.json")),
     ]
+}
+
+fn others(own: &str, owner: [(&str, PathBuf); 4], profile: Option<&Path>) -> Vec<PathBuf> {
+    let member = profile.map(|p| sign_in_files(p, &p.join(".claude"), &p.join(".codex")));
+    let used = member.as_ref().unwrap_or(&owner);
+    // A member's file can be a link to the owner's: what it needs stays.
+    let needed: Vec<PathBuf> = (used.iter())
+        .filter(|(key, _)| *key == own)
+        .map(|(_, file)| existing(file).unwrap_or_else(|| file.clone()))
+        .collect();
+    (owner.iter().chain(member.iter().flatten()))
+        .map(|(_, file)| existing(file).unwrap_or_else(|| file.clone()))
+        .filter(|file| !needed.contains(file))
+        .collect()
 }
 
 fn existing(path: &Path) -> Option<PathBuf> {
@@ -553,6 +581,53 @@ pub(crate) async fn check() -> Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_harness_keeps_its_own_sign_in_and_no_other() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let files = |home: &Path| sign_in_files(home, &home.join(".claude"), &home.join(".codex"));
+        let (owner, member) = (root.join("owner"), root.join("member"));
+        let hidden = |own: &str, profile: Option<&Path>| {
+            let mut found: Vec<String> = others(own, files(&owner), profile)
+                .iter()
+                .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
+                .collect();
+            found.sort();
+            found
+        };
+        let claude = |who: &str| {
+            [
+                ".claude.json",
+                ".claude/.claude.json",
+                ".claude/.credentials.json",
+            ]
+            .map(|f| format!("{who}/{f}"))
+        };
+        let codex = |who: &str| format!("{who}/.codex/auth.json");
+        let sorted = |mut list: Vec<String>| {
+            list.sort();
+            list
+        };
+        assert_eq!(hidden("CLAUDE_CONFIG_DIR", None), [codex("owner")]);
+        assert_eq!(hidden("CODEX_HOME", None), sorted(claude("owner").into()));
+        // OpenCode uses neither.
+        assert_eq!(hidden("HOME", None).len(), 4);
+        // A member's run sees nothing of the owner's.
+        let mut all = claude("owner").to_vec();
+        all.extend([codex("owner"), codex("member")]);
+        assert_eq!(hidden("CLAUDE_CONFIG_DIR", Some(&member)), sorted(all));
+        // Unless its own file is a link to it.
+        std::fs::create_dir_all(owner.join(".codex")).unwrap();
+        std::fs::create_dir_all(member.join(".codex")).unwrap();
+        std::fs::write(owner.join(".codex/auth.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(
+            owner.join(".codex/auth.json"),
+            member.join(".codex/auth.json"),
+        )
+        .unwrap();
+        assert!(!hidden("CODEX_HOME", Some(&member)).contains(&codex("owner")));
+    }
 
     #[test]
     fn hides_directories_and_files_and_returns_only_the_own_profile() {

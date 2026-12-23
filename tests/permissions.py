@@ -213,7 +213,7 @@ def check(h, project, fresh):
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.write_text(text)
     key = next(Path(h.state).rglob("vault.key"))
-    # OpenCode needs no sign-in of the other two; each of those sees its own.
+    # Each harness sees its own sign-in and never another's.
     own = [Path(h.env["CLAUDE_CONFIG_DIR"]) / ".credentials.json", Path(h.env["CODEX_HOME"]) / "auth.json"]
     for path in own:
         if not path.exists():
@@ -226,6 +226,18 @@ def check(h, project, fresh):
     expected = " Mask " + " ".join([f"{p}=hidden" for p in masked] + [f"{p}=SEEN:{t}" for p, t in shown.items()]) + "."
 
     closed = "PERM_MASK " + " ".join(map(str, own)) + " PERM_END"
+
+    def sign_ins(selection, sees, kind="build", done="verified"):
+        row = wait(launch("Correct addition " + closed, selection, kind=kind), done, timeout=60)
+        for path in own:
+            assert (f"{path}=hidden" in row["answer"]) is (path not in sees), (path.name, kind, selection)
+            assert (f"{path}=SEEN" in row["answer"]) is (path in sees), (path.name, kind, selection)
+
+    # In Approve for me, in a Build and an Ask.
+    for kind, done in (("build", "verified"), ("ask", "complete")):
+        sign_ins(CLAUDE, own[:1], kind, done)
+        sign_ins(CODEX, own[1:], kind, done)
+        sign_ins(OPENCODE, [], kind, done)
     # The same mask in Approve for me, and in an Ask. (A /tmp of its own there
     # hides this home's visible files too.)
     for kind, done in (("build", "verified"), ("ask", "complete")):
@@ -247,9 +259,12 @@ def check(h, project, fresh):
     assert " Posture full. Network open." in row["answer"], row["answer"]
     row = wait(launch("Correct addition " + marker, OPENCODE), "verified", timeout=60)
     assert expected in row["answer"], row["answer"]
-    row = wait(launch("Correct addition " + closed, OPENCODE), "verified", timeout=60)
-    assert "SEEN" not in row["answer"] and row["answer"].count("=hidden") == 2, row["answer"]
+    sign_ins(CLAUDE, own[:1])
+    sign_ins(CODEX, own[1:])
+    sign_ins(OPENCODE, [])
     print("✓ Full access on all three harnesses: no approvals or harness sandbox, the same credential mask holds", flush=True)
+    print("✓ Claude Code and Codex each see their own sign-in and not the other's, OpenCode neither: Build and "
+          "Ask, Approve for me and Full access", flush=True)
 
     # ---- Ask has the shell and no edits, on every harness (--posture proves
     # that the checkout stays unwritable in both modes).

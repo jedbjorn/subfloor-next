@@ -110,8 +110,13 @@ pub(crate) fn harness(
     ask: Option<&super::confine::ReadOnly>,
 ) -> Result<Command> {
     let mut cmd = provider(Path::new(super::confine::BWRAP), cwd, config_dir, profile)?;
-    cmd.args(super::confine::wrap(cwd, profile, ask, vec![]))
-        .arg(executable);
+    cmd.args(super::confine::wrap(
+        cwd,
+        profile,
+        ask,
+        super::confine::cli_sign_ins(config_dir, profile),
+    ))
+    .arg(executable);
     super::confine::no_ssh(&mut cmd);
     Ok(cmd)
 }

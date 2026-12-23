@@ -215,7 +215,7 @@ impl Launch {
             cwd,
             room.chat,
             view.as_ref(),
-            confine::cli_sign_ins(),
+            confine::cli_sign_ins("HOME", None),
         ))
         .arg(&self.forwarder)
         .arg(forward::ARG)
