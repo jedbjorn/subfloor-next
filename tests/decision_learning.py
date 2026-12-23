@@ -102,6 +102,8 @@ def exercise(h, project, fake, key):
     assert receipt["action"] == "asked" and receipt["decision"]["waiting"] and receipt["decision"]["words"] == "keep invoices in euros"
     assert waiting() == [first] and status(first) == "proposed"
     assert api("server/decisions", {"jev": True}) == {"jev": True, "key": "missing"}
+    # A role's offer that repeats the person's line leaves it theirs in this chat.
+    sql(f"INSERT INTO handoff_offers(run_id,role,what) VALUES('{row['id']}','PLN','Ship to EU countries only.')")
     _, text = one("Ship to EU countries only.", "Ship to the EU only")
     assert last("outcome,unjudged") == "asked|no_key" and not fake.seen
     second = number(text)

@@ -85,11 +85,12 @@ pub(crate) async fn made(db: &PgPool, run: Uuid) -> sqlx::Result<Option<(String,
 }
 
 /// The lines roles wrote as the start of a draft for this person. In the chat
-/// they were taken to they are not the person's own words.
+/// they were taken to they are not the person's own words. In the chat that
+/// offered, the same line is one the person typed first.
 pub(crate) async fn lines(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar(
         "SELECT o.what FROM runs t JOIN conversations here ON here.id=t.conversation_id
-         JOIN conversations c ON c.project_id=here.project_id AND c.owner_login=here.owner_login
+         JOIN conversations c ON c.project_id=here.project_id AND c.owner_login=here.owner_login AND c.id<>here.id
          JOIN runs r ON r.conversation_id=c.id JOIN handoff_offers o ON o.run_id=r.id WHERE t.id=$1",
     )
     .bind(run)

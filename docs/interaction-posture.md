@@ -6,7 +6,7 @@ Product decision agreed on 20 December 2026. This is the standard for building a
 
 Aim for 95% of everyday chats to start with a request and Send, or one choice of workload followed by the request. That is a design target. We have no measured adoption rate yet.
 
-For someone who has chosen **Quality** for quick features, “Keep the last filter when I reopen the board” is a complete assignment. DEV already knows the project, the current decisions, how to check the work, when to involve REV and how to finish. A mini-sprint appears on the board. The operator can steer it in chat, walk away or inspect the evidence later.
+For someone who has chosen **Quality** for quick features, “Keep the last filter when I reopen the board” is a complete assignment. DEV already knows the project, the current decisions, how to check the work, when to involve REV and how to finish. The work appears on the board. The operator can steer it in chat, walk away or inspect the evidence later.
 
 The routine path should require zero repeated setup fields, zero mandatory visits to Settings, zero duplicate confirmations and zero paid turns to interpret a direct shortcut. There is no need to write a feature card or a formal spec for a small fix.
 
