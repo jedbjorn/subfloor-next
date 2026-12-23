@@ -11,6 +11,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 use tauri::Manager;
 use webkit2gtk::{
@@ -238,42 +239,79 @@ fn save(
     let attachment = attachment(&server, &url, &name)?;
     let folder = folder?;
     let temp = folder.join(format!(".{}.partial", glib::uuid_string_random()));
-    let destination = temp.to_str()?.to_owned();
-    let download = view.download_uri(url.as_str())?;
+    let save = Save {
+        connections: connections.clone(),
+        folder: folder.to_owned(),
+        destination: temp.to_str()?.to_owned(),
+        server,
+        url,
+        attachment,
+        temp,
+    };
+    start(view, Rc::new(save), 20)
+}
+
+struct Save {
+    connections: Connections,
+    folder: PathBuf,
+    destination: String,
+    server: Url,
+    url: Url,
+    attachment: Attachment,
+    temp: PathBuf,
+}
+
+/// Follow one download to its end. The page hands a blob to WebKit's network
+/// process and its URL to us, and on a busy computer our request can get there
+/// first. It then fails without a response: ask again, `tries` times at most.
+fn start(view: &WebView, save: Rc<Save>, tries: u8) -> Option<()> {
+    let download = view.download_uri(save.url.as_str())?;
     download.set_allow_overwrite(false);
     let failed = Rc::new(Cell::new(false));
     download.connect_failed({
         let failed = failed.clone();
         move |_, _| failed.set(true)
     });
-    let selected = connections.clone();
-    let active = server.clone();
-    let folder = folder.to_owned();
+    let answered = Rc::new(Cell::new(false));
     // Hook this specific download before WebKit's download-started signal.
     // All unrecognized downloads are cancelled by the window's default policy.
-    download.connect_decide_destination(move |download, _| {
-        let valid = download.response().is_some_and(|response| {
-            let mime = response.mime_type();
-            response.uri().as_deref() == Some(url.as_str())
-                && response.status_code() == 200
-                && (mime.as_deref() == Some(attachment.mime)
-                    || (url.path().ends_with("/patch")
-                        && mime.as_deref() == Some("application/octet-stream")))
-        });
-        if valid && selected.active() == active && prepare(&folder).is_ok() {
-            download.set_destination(&destination);
-        } else {
-            download.cancel();
+    download.connect_decide_destination({
+        let (save, answered) = (save.clone(), answered.clone());
+        move |download, _| {
+            answered.set(true);
+            let valid = download.response().is_some_and(|response| {
+                let mime = response.mime_type();
+                response.uri().as_deref() == Some(save.url.as_str())
+                    && response.status_code() == 200
+                    && (mime.as_deref() == Some(save.attachment.mime)
+                        || (save.url.path().ends_with("/patch")
+                            && mime.as_deref() == Some("application/octet-stream")))
+            });
+            if valid && save.connections.active() == save.server && prepare(&save.folder).is_ok() {
+                download.set_destination(&save.destination);
+            } else {
+                download.cancel();
+            }
+            true
         }
-        true
     });
     let view = view.downgrade();
-    let selected = connections.clone();
     download.connect_finished(move |download| {
-        let current = selected.active() == server;
-        let saved = !failed.get() && current && publish(&temp, &attachment.name).is_ok();
+        let current = save.connections.active() == save.server;
+        if current && failed.get() && !answered.get() && tries > 0 && save.url.scheme() == "blob" {
+            let (view, save) = (view.clone(), save.clone());
+            glib::timeout_add_local_once(Duration::from_millis(100), move || {
+                if let Some(view) = view.upgrade() {
+                    if start(&view, save, tries - 1).is_none() {
+                        feedback(&view, false);
+                    }
+                }
+            });
+            return;
+        }
+        let saved = !failed.get() && current && publish(&save.temp, &save.attachment.name).is_ok();
         if !saved && download.destination().is_some() {
-            let _ = fs::remove_file(&temp);
+            let _ = fs::remove_file(&save.temp);
         }
         if let Some(view) = view.upgrade().filter(|_| current) {
             feedback(&view, saved);

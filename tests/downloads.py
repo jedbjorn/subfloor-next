@@ -3,12 +3,14 @@
 desktop.display supplies a disposable home, private session bus, fake
 system-browser opener and working directory.
 """
+import contextlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -40,6 +42,25 @@ INVALID = [
     '<a href="data:text/csv,private" download="subfloor-timing.csv">Data URI</a>',
     '<a id="bad" download="subfloor-timing.csv">HTML disguised as CSV</a>',
 ]
+
+
+@contextlib.contextmanager
+def busy_network():
+    """Hold this client's WebKit network process, as a computer short of time does."""
+    home, held = ("HOME=" + os.environ["HOME"]).encode(), []
+    for entry in Path("/proc").glob("[0-9]*"):
+        with contextlib.suppress(OSError):
+            if (entry / "comm").read_text().startswith("WebKitNetwork") and home in (entry / "environ").read_bytes().split(b"\0"):
+                held.append(int(entry.name))
+    assert held, "This client's network process was not found"
+    try:
+        for pid in held:
+            os.kill(pid, signal.SIGSTOP)
+        yield
+        time.sleep(.6)
+    finally:
+        for pid in held:
+            os.kill(pid, signal.SIGCONT)
 
 
 def workspace(target, reader, press, shot, wait_until, x11, run, files):
@@ -81,7 +102,10 @@ def workspace(target, reader, press, shot, wait_until, x11, run, files):
         x11("key", "Escape")
         time.sleep(.4)
     press("Docs", "button")
-    press("Download Markdown", "button")
+    # The client's request for the file can overtake the file itself.
+    save = reader.find("Download Markdown", "button")
+    with busy_network():
+        x11("windowfocus", "--sync", target, "mousemove", "--window", target, *save, "click", "1")
     wait_until((folder / "Field notes.md").is_file)
     assert (folder / "Field notes.md").read_text() == "# Field notes"
     press("Sprints", "button")
