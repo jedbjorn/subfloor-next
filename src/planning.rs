@@ -507,6 +507,8 @@ pub(crate) struct Flag {
     pub feature_id: Option<Uuid>,
     #[serde(default)]
     pub resolved: bool,
+    /// high, medium or low. Left out: as it is, medium for a new flag.
+    pub priority: Option<String>,
 }
 pub(crate) const FLAG_RECEIPT: &str =
     "SELECT jsonb_build_object('id',f.id,'number',n.number,'title',f.title)
@@ -525,14 +527,20 @@ async fn save_flag(
 pub(crate) async fn save_flag_in(tx: &mut Tx<'_>, pid: Uuid, f: Flag) -> Api<Uuid> {
     check_feature(tx, pid, f.feature_id).await?;
     validate(&f.body, 16384)?;
+    if !matches!(
+        f.priority.as_deref(),
+        None | Some("high" | "medium" | "low")
+    ) {
+        return Err(bad("A flag's priority is high, medium or low."));
+    }
     let id=current(sqlx::query_scalar(if f.id.is_some(){
-        "UPDATE flags SET feature_id=$1,title=$2,body=$3,resolved=$4,updated_at=now(),revision=revision+1
+        "UPDATE flags SET feature_id=$1,title=$2,body=$3,resolved=$4,priority=coalesce($8,priority),updated_at=now(),revision=revision+1
          WHERE project_id=$5 AND id=$6 AND revision=$7 RETURNING id"
     }else{
-        "INSERT INTO flags(feature_id,title,body,resolved,project_id)
-         SELECT $1,$2,$3,$4,$5 WHERE $6::uuid IS NULL AND $7::int IS NULL RETURNING id"
+        "INSERT INTO flags(feature_id,title,body,resolved,project_id,priority)
+         SELECT $1,$2,$3,$4,$5,coalesce($8,'medium') WHERE $6::uuid IS NULL AND $7::int IS NULL RETURNING id"
     }).bind(f.feature_id).bind(text(&f.title,240)?).bind(f.body).bind(f.resolved)
-        .bind(pid).bind(f.id).bind(f.revision).fetch_optional(&mut **tx).await?)?;
+        .bind(pid).bind(f.id).bind(f.revision).bind(f.priority).fetch_optional(&mut **tx).await?)?;
     Ok(id)
 }
 

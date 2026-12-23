@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 type Tx = Transaction<'static, Postgres>;
 
-const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature), add_to_flag (number, note), resolve_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes).";
+const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature, priority), add_to_flag (number, note, priority), resolve_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes).";
 const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
 
 #[derive(Deserialize)]
@@ -23,6 +23,7 @@ struct Args {
     action: String,
     number: Option<Value>,
     title: Option<String>,
+    priority: Option<String>,
     body: Option<String>,
     note: Option<String>,
     feature: Option<Value>,
@@ -268,6 +269,7 @@ async fn open_flag(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
             body: a.body.clone().unwrap_or_default(),
             feature_id,
             resolved: false,
+            priority: a.priority.clone(),
         },
     )
     .await?;
@@ -331,6 +333,7 @@ async fn update_flag(g: &Grant, tx: &mut Tx, a: &Args, resolve: bool) -> Step {
             body,
             feature_id,
             resolved: resolve || resolved,
+            priority: a.priority.clone(),
         },
     )
     .await?;

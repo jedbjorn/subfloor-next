@@ -941,6 +941,14 @@ elif readonly:
     elif "ROUTE_DIRECTIVE" in request:
         answer = route_directive(prompt, request)
     else:
+        if "TOOL_LEAK" in request:
+            # A helper reads a file with the made-up value the test wrote.
+            value = (_config / "vault-echo").read_text().strip()
+            emit("assistant", parent_tool_use_id="toolu_helper", message={"role": "assistant", "content": [
+                {"type": "tool_use", "id": "toolu_env", "name": "Read", "input": {"file_path": "/work/.env"}}]})
+            emit("user", parent_tool_use_id="toolu_helper", message={"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_env", "content": [
+                    {"type": "text", "text": "password = Example12345678\nKEY=" + value + "\n"}]}]})
         answer = prompt if "repeat context" in request else "Claude inspected the checkout read-only."
 elif "\nSprint unit: {" in prompt and "DO {" in request and not repairing:
     import fixture_parallel

@@ -295,6 +295,18 @@ pub(crate) fn boundary(needles: &Needles, text: &str, path: &str) -> Vec<(Kind, 
     found
 }
 
+/// `boundary` with the fingerprints of `detect`, for a notice.
+fn real(needles: &Needles, salt: &[u8], text: &str, path: &str) -> Vec<Hit> {
+    boundary(needles, text, path)
+        .into_iter()
+        .map(|(kind, range)| Hit {
+            kind,
+            fingerprint: fingerprint_with(salt, text[range.clone()].trim()),
+            range,
+        })
+        .collect()
+}
+
 /// The keyed digest of a value allowed on GitHub, for one repository. Keyed
 /// with this install's salt, which is kept outside the database.
 pub(crate) fn allow_digest(repository: &str, value: &str) -> String {
@@ -343,8 +355,7 @@ pub(crate) fn clean(text: &str, max: usize) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Direction {
-    /// Read from a file (the harness taps' file reads).
-    #[allow(dead_code)]
+    /// Read from a file (`runner::taps`).
     File,
     /// Output of a command or check.
     Command,
@@ -408,6 +419,8 @@ pub(crate) struct At {
     pub detail: String,
     pub direction: Direction,
     pub scope: Scope,
+    /// Only vault values and real keys by their issuer's exact format.
+    real: bool,
 }
 
 impl At {
@@ -417,11 +430,18 @@ impl At {
             detail: String::new(),
             direction,
             scope: current(),
+            real: false,
         }
     }
 
     pub(crate) fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = detail.into();
+        self
+    }
+
+    /// Text that is mostly code or logs: count real keys only.
+    pub(crate) fn real(mut self) -> Self {
+        self.real = true;
         self
     }
 
@@ -565,7 +585,12 @@ pub(crate) fn start(app: crate::App) {
 
 async fn scan(app: &crate::App, recent: &mut Recent, item: Item) {
     let Item { at, text } = item;
-    let hits = detect(&text);
+    let hits = if at.real {
+        let path = matches!(at.direction, Direction::File).then_some(at.detail.as_str());
+        real(&scrub::current(), salt(), &text, path.unwrap_or_default())
+    } else {
+        detect(&text)
+    };
     drop(text);
     if hits.is_empty() {
         return;

@@ -61,7 +61,7 @@ pub(crate) async fn flags(
         } else {
             let id = sqlx::query_scalar(
                 "WITH raised AS (
-                    INSERT INTO flags(project_id,feature_id,title,body) VALUES($1,$2,$3,$4)
+                    INSERT INTO flags(project_id,feature_id,title,body,priority) VALUES($1,$2,$3,$4,'low')
                     RETURNING id
                 ) INSERT INTO delivery_flags(run_id,title_key,flag_id)
                 SELECT $5,$6,id FROM raised RETURNING flag_id",

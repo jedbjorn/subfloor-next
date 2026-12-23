@@ -279,13 +279,14 @@ const LISTS: [(&str, &str, &str); 6] = [
         "Flags",
         concat!(
             "SELECT 'Flag #'||n.number||' · '||g.title||' · '||CASE WHEN g.resolved THEN 'resolved' ELSE 'open' END
+                ||CASE WHEN g.priority<>'medium' THEN ' · '||g.priority||' priority' ELSE '' END
                 ||coalesce(' · Feature #'||fn.number||' · '||f.title,''),count(*) OVER()
              FROM flags g JOIN flag_numbers n ON n.flag_id=g.id
              LEFT JOIN features f ON f.id=g.feature_id AND f.project_id=g.project_id
              LEFT JOIN feature_numbers fn ON fn.feature_id=f.id
              WHERE g.project_id=$1 AND ($3::text IS NULL OR ($3='resolved')=g.resolved) AND $5::text IS NOT NULL AND ",
             matching!("g.title||' '||g.body"),
-            " ORDER BY g.resolved,g.updated_at DESC,n.number LIMIT $4"
+            " ORDER BY g.resolved,array_position(ARRAY['high','medium','low'],g.priority),g.updated_at DESC,n.number LIMIT $4"
         ),
     ),
     // The shared records of a concluded delivery: its frozen spec, its guide
@@ -732,7 +733,7 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
 async fn flag(g: &Grant, n: i32, page: usize) -> Found {
     type Row = (bool, String, i32, String, Option<String>, Option<String>);
     let Some((resolved, title, revision, body, feature, by)) = sqlx::query_as::<_, Row>(
-        "SELECT t.resolved,t.title,t.revision,t.body,
+        "SELECT t.resolved,t.title||CASE WHEN t.priority<>'medium' THEN ' · '||t.priority||' priority' ELSE '' END,t.revision,t.body,
             (SELECT 'Feature #'||fn.number||' · '||f.title FROM features f
              JOIN feature_numbers fn ON fn.feature_id=f.id WHERE f.id=t.feature_id AND f.project_id=t.project_id),
             credit(n.changed_by,n.changed_via,(SELECT sole_member($1)),$3)||' '||to_char(n.changed_at AT TIME ZONE 'UTC','YYYY-MM-DD')

@@ -235,7 +235,10 @@ def exercise(h, project, fresh):
             assert doc["revision"] == item["revision"] == 1
     flag_row = record(api(plan)["flags"], flag)
     assert flag_row["title"] == flag["title"] and flag_row["number"] == flag["number"]
-    api(path + "/flags", {**flag_row, "title": "Renamed issue", "resolved": True})
+    api(path + "/flags", {**flag_row, "priority": "urgent"}, status=400)
+    kept = {k: v for k, v in flag_row.items() if k != "priority"}
+    api(path + "/flags", {**kept, "title": "Renamed issue", "resolved": True})
+    assert record(api(plan)["flags"], flag)["priority"] == flag_row["priority"] == "low"
     feature("A later scope", newest)
     reloaded = record(state(sprint)["runs"], sprint)
     assert reloaded["delivery_documents"] == docs and reloaded["delivery_flags"] == [flag]

@@ -2,7 +2,11 @@
 //! inspection command. Only PR repairs need a native environment, limited
 //! to patching the private checkout with no native shell or delegation.
 use super::{Interactive, process, rpc};
-use crate::{outputs, runner::drive};
+use crate::{
+    outputs,
+    runner::{Progress, drive},
+    vault::detect::Direction,
+};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
@@ -165,6 +169,7 @@ pub(super) async fn respond(
     frame: &Value,
     cwd: &Path,
     repair: bool,
+    progress: &Progress,
 ) -> Result<bool> {
     if frame["params"]["tool"] == "inspect_proof" {
         let name = frame["params"]["arguments"]["name"]
@@ -188,7 +193,10 @@ pub(super) async fn respond(
             let argv: Vec<&str> = args.command.iter().map(String::as_str).collect();
             inspect(cwd, &argv, repair)
                 .await
-                .context("Review inspection failed or timed out")?
+                .context("Review inspection failed or timed out")
+                .inspect(|i| {
+                    progress.tool_output(Direction::Command, &args.command.join(" "), &i.text);
+                })?
         }
         _ => Inspection {
             success: false,

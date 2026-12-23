@@ -352,6 +352,7 @@ async fn stream(
     // person one at a time. A held permission prompt waits for the answer;
     // a reviewer's denial is answered after the result, in this session.
     let mut stopped = Stopped::default();
+    let mut taps = super::taps::Taps::default();
     let mut held: Option<Held<'_>> = None;
     user(server, initial, &job.prompt).await?;
     loop {
@@ -442,6 +443,7 @@ async fn stream(
             }
             continue;
         }
+        taps.claude(&event, progress);
         // A resumed CLI can emit prior results. Only the current top-level
         // message can confirm an update, interrupt the lead or finish a run.
         if !event["parent_tool_use_id"].is_null() {

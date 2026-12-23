@@ -4,7 +4,6 @@ A secret that reaches an agent becomes a finding for the operator. Nothing is
 blocked or changed, and no value is ever stored, logged or sent back. Every
 secret-shaped sample is assembled at run time from pieces."""
 import json
-import os
 import secrets
 import subprocess
 import time
@@ -25,10 +24,11 @@ def check(h, project, fresh):
     url = f"projects/{pid}"
     echo = Path(h.env["CODEX_HOME"]) / "vault-echo"
     answer_key, role_key, check_key, chat_key = (made(t) for t in ("ans", "role", "chk", "chat"))
+    shown_key, read_key = made("shown"), made("read")
     rotated = made("new")
     shape = "ghp" + "_" + secrets.token_hex(18)
     member_shape = "ghp" + "_" + secrets.token_hex(18)
-    vault_values = [answer_key, role_key, check_key, rotated]
+    vault_values = [answer_key, role_key, check_key, rotated, shown_key, read_key]
     every = vault_values + [chat_key, shape, member_shape]
 
     def say(*values):
@@ -61,7 +61,8 @@ def check(h, project, fresh):
 
     entries = {name: api("vault/entries", {"name": name, "kind": "custom", "value": value})
                for name, value in (("Answer key", answer_key), ("Role key", role_key),
-                                   ("Check key", check_key), ("Chat key", chat_key))}
+                                   ("Check key", check_key), ("Chat key", chat_key),
+                                   ("Shown key", shown_key), ("Read key", read_key))}
 
     # A vault value in an answer: removed as before, and one finding.
     say(answer_key)
@@ -131,6 +132,23 @@ def check(h, project, fresh):
     assert f["rule"] == "GitHub token" and "entry_id" not in f
     print("✓ A token-shaped value outside the vault is an information finding and is not removed", flush=True)
 
+    # What an agent's own tools show it, a helper's too. The answer says nothing of it.
+    for provider, name, key, detail, direction in (
+            ("codex", "Shown key", shown_key, "cat .env", "command"), ("claude", "Read key", read_key, "/work/.env", "file")):
+        known = {x["id"] for x in findings()}
+        say(key)
+        (Path(h.env["CLAUDE_CONFIG_DIR"]) / "vault-echo").write_text(key)
+        ran = h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": "TOOL_LEAK", "selection": {
+            "workload": "medium", "provider": provider}}), "complete")
+        absent(rows(ran), vault_values, "run row")
+        f = finding(entry(name))
+        assert [(p["surface"], p["direction"], p["detail"], p["run"]) for p in f["places"]] == \
+            [(direction, direction, detail, ran["id"])], f["places"]
+        # `password = …` in a file is ordinary code, not a finding.
+        assert {x["id"] for x in findings()} - known == {f["id"]}
+    print("✓ A key in a command's output or a file an agent read is a finding; example passwords in code are not",
+          flush=True)
+
     # The badge and Check in carry every open finding.
     open_ids = {x["id"] for x in findings() if x["status"] == "open"}
     items = [i for i in api("attention")["items"] if i["area"] == "exposure"]
@@ -140,10 +158,8 @@ def check(h, project, fresh):
     assert {x["id"] for x in checkin["exposures"]} >= open_ids
 
     # The browser: badge, both kinds in Check in, Rotate to the entry, handled state.
-    shots = os.environ.get("SF_SCREENSHOTS")
-    if shots:
-        subprocess.run(["node", "tests/exposure.mjs", str(h.port), "open",
-                        json.dumps({"project": pid, "entry": "Answer key"})], check=True, timeout=180)
+    subprocess.run(["node", "tests/exposure.mjs", str(h.port), "open",
+                    json.dumps({"project": pid, "entry": "Answer key"})], check=True, timeout=180)
 
     # Rotating the entry closes its finding.
     answer = finding(entry("Answer key"))
@@ -175,9 +191,8 @@ def check(h, project, fresh):
     api(f"exposure/{answer['id']}/handle", {}, remote=h.USER, status=404)
     print("✓ A member sees only findings from their own chats and cannot handle another's", flush=True)
 
-    if shots:
-        subprocess.run(["node", "tests/exposure.mjs", str(h.port), "handled",
-                        json.dumps({"project": pid})], check=True, timeout=180)
+    subprocess.run(["node", "tests/exposure.mjs", str(h.port), "handled",
+                    json.dumps({"project": pid})], check=True, timeout=180)
 
     # No stored row, log line or response carries a value. The person's own
     # message is kept as sent (as before), so it and the shapes the agent wrote
