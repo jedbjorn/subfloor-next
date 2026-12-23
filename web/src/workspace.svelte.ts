@@ -561,7 +561,12 @@ class Workspace {
       void this.refresh()
       connect()
     }
-    const offline = () => { this.stale = true }
+    const offline = () => {
+      // A read that was already in flight would report the lost connection as live.
+      this.request?.abort()
+      this.request = undefined
+      this.stale = true
+    }
     const check = setInterval(() => {
       if (!document.hidden && !this.connected && !this.request) void this.refresh()
     }, 5000)
