@@ -604,6 +604,9 @@ pub struct Turn {
     expected_environment_revision: Option<i64>,
     expected_plan_revision: Option<i64>,
     feature_id: Option<Uuid>,
+    /// The New chat card this chat begins with (src/starters.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    starter: Option<String>,
     /// The turn whose launch proposal the person confirmed (src/launch.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     proposal: Option<Uuid>,
@@ -798,6 +801,7 @@ impl Turn {
             expected_environment_revision: None,
             expected_plan_revision: None,
             feature_id: None,
+            starter: None,
             proposal: None,
             spec_review: None,
             stream_split: None,
@@ -910,6 +914,9 @@ pub(crate) async fn enqueue(
             "The plan or dev target changed. Review the current scope and check before launching.",
         ));
     }
+    if t.starter.is_some() && (t.conversation_id.is_some() || t.kind != "ask" || source.is_some()) {
+        return Err(bad("A starter begins a new Ask."));
+    }
     let (cid, role) = if let Some(cid) = t.conversation_id {
         sqlx::query_as::<_, (Uuid, String)>(
             "UPDATE conversations SET updated_at=now() WHERE id=$1 AND project_id=$2
@@ -925,6 +932,11 @@ pub(crate) async fn enqueue(
         if !matches!(role, "ADM" | "DEV") && !(team(&mode) && matches!(role, "REV" | "PLN")) {
             return Err(bad("Role unavailable for this mode."));
         }
+        if let Some(key) = &t.starter
+            && crate::starters::offered(key, role, admin_grant.is_some()).is_none()
+        {
+            return Err(bad("That starter is not available here."));
+        }
         // Generated review and split titles are already bounded by their
         // source records. Preserve the full label, including the parent.
         let title = source.as_ref().map_or_else(
@@ -939,9 +951,9 @@ pub(crate) async fn enqueue(
             },
             |s| s.chat_title.clone(),
         );
-        sqlx::query_as::<_,(Uuid,String)>("INSERT INTO conversations (project_id,owner_login,title,role) VALUES ($1,$2,$3,$4) RETURNING id,role")
+        sqlx::query_as::<_,(Uuid,String)>("INSERT INTO conversations (project_id,owner_login,title,role,starter) VALUES ($1,$2,$3,$4,$5) RETURNING id,role")
             .bind(id).bind(login).bind(title)
-            .bind(role).fetch_one(&mut **tx).await?
+            .bind(role).bind(&t.starter).fetch_one(&mut **tx).await?
     };
     if (t.setup || t.role.as_deref() == Some("ADM")) && role != "ADM" {
         return Err(bad("Choose an ADM conversation for this request."));

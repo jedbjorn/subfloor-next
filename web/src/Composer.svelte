@@ -8,7 +8,7 @@
   import Radio from '@lucide/svelte/icons/radio'
   import { active, api, ApiError, message, type Run } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { draftKey, hasDraft, setupDraft, setupPrompt } from './drafts'
+  import { draftKey, hasDraft, setupDraft } from './drafts'
   import { activeUnit, canSteer, liveRound, outcome, turnCount, unitLabel } from './delivery'
   import BuildReview from './BuildReview.svelte'
   import Deferred from './Deferred.svelte'
@@ -26,9 +26,10 @@
   import { featureScope, type Feature } from './planning'
   import RetrySubmission from './RetrySubmission.svelte'
   import ModelPicker from './ModelPicker.svelte'
-  import PresetChoices from './PresetChoices.svelte'
+  import StarterCards from './StarterCards.svelte'
+  import { starterCard, type StarterKey } from './starters'
   import { compact, fitChat } from './viewport.svelte'
-  import { initialSelection, models, providers, type Selection, type Workload } from './models.svelte'
+  import { initialSelection, models, providers, type Selection } from './models.svelte'
   import JobWake from './JobWake.svelte'
   import ChatStatus from './ChatStatus.svelte'
   import { Button, Segmented } from './lib/ui'
@@ -77,6 +78,7 @@
   let assignment = $derived(chatAssignment(draft))
   let review = $derived(build ? assignment.review : undefined)
   let changedDraft = $derived(!running && !preview && !pending && !retarget && !!draft.snapshot && draft.snapshot !== assignment.snapshot)
+  let card = $derived(ws.thread || running || preview || pending ? undefined : starterCard(ws.role, ws.project!.role === 'admin', draft.starter))
   let blocked = $derived(build && !pending && assignment.blocked)
   let lead = $derived(models.resolve(ws.role, draft.selection))
   let canWake = $derived(draft.kind === 'build' && lead.provider === 'codex')
@@ -87,16 +89,14 @@
   let mixed = $derived(build && !pending ? assignment.mixed : undefined)
   let helpersChanged = $derived(mixed && (!canChoose || assignment.helpersChanged))
   let wakeBlocked = $derived(build && !pending && draft.wake && !assignment.fields.wake_on_jobs)
-  let disabled = $derived(busy || ws.stale || paused || retarget || !draft.prompt.trim() || !!blocked || changedDraft || wakeBlocked ||
+  let disabled = $derived(busy || ws.stale || paused || retarget || !(draft.prompt.trim() || card?.opening) || !!blocked || changedDraft || wakeBlocked ||
     !!helpersChanged || (pending ? running || draft.prompt.trim() !== original :
       preview ? !preview.request || changed : !running && !!lead.issue))
-  let implement = $derived(canBuild && draft.kind === 'ask' && !draft.prompt.trim() && !pending && !busy)
   let team = $derived(ws.project!.mode !== 'solo')
   const prompts = {
     DEV: 'How does this project work? Show me the main entry points and how to run it.',
     ADM: 'How should this project be built and verified? Suggest a local verification command.',
     REV: 'Review the latest commit for correctness and point out any missing tests.',
-    PLN: 'Help me plan the next change. Start by summarizing what the project does.',
   }
   const descriptions = {
     DEV: 'Ask about the code or build a change.',
@@ -274,6 +274,7 @@
   async function send() {
     if (disabled || ws.question || (running && !live)) return
     if (draft.sprint && !pending && !preview?.request) return
+    if (!draft.prompt.trim() && card?.opening) edit(card.opening)
     const prompt = draft.prompt.trim()
     if (new TextEncoder().encode(prompt).length > (live ? 16384 : 32768)) {
       draft.error = live ? 'Shorten this update to 16 KiB or less.' : 'Shorten this message to 32 KiB or less.'
@@ -328,19 +329,37 @@
 
   function authorizeBuild() {
     if (!canBuild || busy || pending || draft.kind === 'build') return
-    change(() => { draft.kind = 'build' })
+    change(() => {
+      draft.kind = 'build'
+      draft.starter = undefined
+    })
     input.focus()
   }
 
-  function example(prompt = prompts[ws.role]) {
+  // The mode switch is the person's own choice, not a card's.
+  function askMode() {
+    if (draft.kind === 'build') draft.starter = undefined
     ask()
+  }
+
+  function example(prompt: string) {
+    ask()
+    draft.starter = undefined
     restore(prompt)
   }
 
-  function choose(workload: Workload) {
-    const build = implement && workload !== 'question'
-    select({ workload })
-    if (build) authorizeBuild()
+  // A card sets what this chat begins with. Choosing it again takes it back.
+  function choose(key: StarterKey) {
+    if (busy || pending) return
+    const next = draft.starter === key ? undefined : starterCard(ws.role, ws.project!.role === 'admin', key)
+    ask()
+    draft.starter = next?.key
+    if (next) {
+      draft.kind = next.build ? 'build' : 'ask'
+      draft.selection = { workload: next.workload }
+      draft.choseLead = true
+    }
+    capture()
     input.focus()
   }
 </script>
@@ -357,10 +376,10 @@
       {:else}
       <h2>What are we working on?</h2>
       <p>{canManage ? 'Ask a question or have ADM set up dev.' : unset ? 'New project? ADM, your project admin chat, can walk you through setup.' : descriptions[ws.role]}</p>
-      {#if !compact.current || implement}
-        <PresetChoices selected={draft.selection.workload} role={ws.role} {choose} {implement} action={draft.kind === 'build'}/>
+      {#if !compact.current || !draft.prompt.trim()}
+        <StarterCards role={ws.role} admin={ws.project!.role === 'admin'} chosen={card?.key} {choose} disabled={busy || !!pending}/>
         <div class="preset-note row">
-          <span class="small dim">{implement ? 'Choose what to do' : 'Choose a model preset for ' + ws.role}</span>
+          <span class="small dim">Pick one, or just write.</span>
           <button class="link" onclick={() => ws.navigate({ tab: 'Settings', settings: 'presets', preset: draft.selection.workload })}>Edit presets</button>
         </div>
       {/if}
@@ -371,13 +390,10 @@
               <Shield size={15}/>{hasDraft('ADM') ? 'Open ADM draft' : 'Set up dev with ADM'}
             </Button>
           {/if}
-          <Button onclick={() => example()} disabled={!!draft.prompt.trim()}>
-            <MessageCircleQuestionMark size={15} class="accent"/>
-            {{ DEV: 'Explain this repo', ADM: 'Suggest checks', REV: 'Review latest commit', PLN: 'Plan a change' }[ws.role]}
-          </Button>
-          {#if canManage}
-            <Button onclick={() => example(setupPrompt)} disabled={busy || !!pending || !!draft.prompt.trim()}>
-              <Shield size={15} class="accent"/> Set up dev
+          {#if ws.role !== 'PLN'}
+            <Button onclick={() => example(prompts[ws.role as keyof typeof prompts])} disabled={!!draft.prompt.trim()}>
+              <MessageCircleQuestionMark size={15} class="accent"/>
+              {{ DEV: 'Explain this repo', ADM: 'Suggest checks', REV: 'Review latest commit' }[ws.role]}
             </Button>
           {/if}
         </div>
@@ -461,6 +477,7 @@
         aria-describedby={preview ? 'sprint-preview' : undefined}
         placeholder={running && stage && !live ? 'Draft a message for later…' : repairing ? 'Steer DEV during the repair…'
           : running ? 'Steer ' + ws.role + ' while it works…' : latest?.question ? 'Reply to ' + ws.role + '…'
+          : card?.opening ? 'Say more, or just send…'
           : canManage ? 'Ask ADM, or tell it what to set up or check…'
           : draft.kind === 'ask' ? 'Ask ' + ws.role + ' about this project…' + (team ? ' Or type /sprint #42' : '') : 'Describe the change for DEV…'}
         aria-label="Message" onkeydown={e => {
@@ -496,7 +513,7 @@
             {disabled} onclick={send}><Play size={14}/>{busy ? 'Starting…' : 'Start sprint'}</Button>
         {:else}
         <Segmented label="Chat mode">
-          <button aria-pressed={draft.kind === 'ask'} onclick={ask} disabled={!canBuild || busy || !!pending}
+          <button aria-pressed={draft.kind === 'ask'} onclick={askMode} disabled={!canBuild || busy || !!pending}
             title="Investigate without editing files"><MessageCircleQuestionMark size={14}/> Ask</button>
           {#if canBuild}
             <button aria-pressed={draft.kind === 'build'} onclick={authorizeBuild}
@@ -585,7 +602,7 @@
   .art { width: 180px; margin: 0 auto 6px }
   .intro h2 { font-weight: 580; font-size: clamp(22px, 2vw, 26px) }
   .intro p { color: var(--dim); margin: 10px 0 20px; font-size: 13.5px }
-  .preset-note { justify-content: space-between; margin: 8px 0 20px }
+  .preset-note { justify-content: center; gap: 14px; margin: 8px 0 20px }
   .examples { justify-content: center; gap: 10px }
   .composer { padding: 8px var(--gutter) 14px; overflow-y: auto }
   .notice .link, .live-status { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left }

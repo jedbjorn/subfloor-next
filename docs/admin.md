@@ -4,7 +4,7 @@ Open **Admin** as a project admin. It starts at **Environments**. A server owner
 
 ## Give ADM a setup goal
 
-Under **Chats → ADM** select **Set up dev** to start with a draft. You can also use **Admin → Environments → Manage with ADM**. Edit the goal and send when ready. An existing ADM draft stays intact.
+In a new **ADM** chat choose **Set up this project**, **Add a machine** or **Admin work** and send. You can also use **Admin → Environments → Manage with ADM**. Edit the goal and send when ready. An existing ADM draft stays intact.
 
 Open an **ADM** chat in Solo or Team and say what you want. ADM looks into it first: it reads the repository, runs commands and checks the saved status. When a project admin asks for a change to this project's dev setup, the host runs it from the same chat, with nothing to switch on. A question gets an answer and changes nothing. A project member's ADM investigates and says that a project admin can act. A project admin can manage existing assignments or request a new machine. The server owner can also connect an approved machine within that same request.
 

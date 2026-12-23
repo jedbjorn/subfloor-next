@@ -339,6 +339,61 @@ async fn lines(
     Ok((rows.into_iter().map(|r| r.0).collect(), total))
 }
 
+/// The first `limit` lines of a list, and how many there are. Nothing when
+/// it is empty.
+pub(super) async fn brief(
+    g: &Grant,
+    kind: &str,
+    status: Option<&str>,
+    limit: i64,
+) -> sqlx::Result<String> {
+    let (_, label, sql) = LISTS.iter().find(|(k, ..)| *k == kind).expect("a list");
+    let (rows, total) = lines(g, sql, &[], status, Some(limit)).await?;
+    if rows.is_empty() {
+        return Ok(String::new());
+    }
+    let mut out = match status {
+        Some(status) => format!("{label}, {}", status.replace('_', " ")),
+        None => (*label).to_owned(),
+    };
+    if total > rows.len() as i64 {
+        out.push_str(&format!(" ({} of {total})", rows.len()));
+    }
+    out.push_str(":\n");
+    for row in rows {
+        out.push_str(&format!("- {row}\n"));
+    }
+    Ok(out)
+}
+
+/// One feature with everything linked to it and what was delivered for it.
+pub(super) async fn on_feature(g: &Grant, id: Uuid) -> sqlx::Result<String> {
+    let number = sqlx::query_scalar::<_, i32>(
+        "SELECT number FROM feature_numbers WHERE project_id=$1 AND feature_id=$2",
+    )
+    .bind(g.project)
+    .bind(id)
+    .fetch_optional(&g.app.db)
+    .await?;
+    let Some(number) = number else {
+        return Ok(String::new());
+    };
+    let mut out = match feature(g, number, 1).await {
+        Ok(text) => text.unwrap_or_default(),
+        Err(Missing::Page(_)) => String::new(),
+        Err(Missing::Db(e)) => return Err(e),
+    };
+    let (_, _, sql) = LISTS.iter().find(|(k, ..)| *k == "report").expect("a list");
+    let (rows, _) = lines(g, sql, &[], None, None).await?;
+    let named = format!(" · Feature #{number} · ");
+    let mut heading = "Delivered:\n";
+    for row in rows.iter().filter(|row| row.contains(&named)) {
+        out.push_str(&format!("{heading}- {row}\n"));
+        heading = "";
+    }
+    Ok(out)
+}
+
 /// Rows in pages of at most [`PAGE`] items and [`BODY_PAGE`] bytes.
 fn pages(rows: &[String]) -> Vec<&[String]> {
     let (mut out, mut start, mut size) = (Vec::new(), 0, 0);

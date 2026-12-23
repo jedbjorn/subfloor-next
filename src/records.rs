@@ -138,6 +138,21 @@ pub(crate) fn guidance(kind: &str, provider: &str) -> &'static str {
     }
 }
 
+/// The start of one record list, as this person reads it (src/starters.rs).
+pub(crate) async fn brief(
+    g: &Grant,
+    kind: &str,
+    status: Option<&str>,
+    limit: i64,
+) -> sqlx::Result<String> {
+    read::brief(g, kind, status, limit).await
+}
+
+/// One feature, its linked records and its deliveries, as this person reads it.
+pub(crate) async fn on_feature(g: &Grant, feature: Uuid) -> sqlx::Result<String> {
+    read::on_feature(g, feature).await
+}
+
 /// One tool as every transport describes it. Free of run data, so a
 /// resumed native session keeps the same definitions.
 pub(crate) struct Spec {

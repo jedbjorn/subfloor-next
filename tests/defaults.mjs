@@ -56,10 +56,14 @@ export async function defaults(page, browser, url, { project, other, drive, repo
     await button('Review changes').nth(n - 1).waitFor({ timeout: 20000 })
     await button('Send message').waitFor()
   }
-  const quick = 'Build Quick fix · Quality'
-  const medium = 'Build Medium feature · Quality'
+  // A quick fix is a card. The other sizes are Build and a workload.
+  const quick = 'Quick fix'
+  async function build(workload, on = page) {
+    await button('Build', on).click()
+    await field('Workload', on).selectOption(workload)
+  }
   await page.goto(fresh())
-  await button('Build Quick fix · Direct').waitFor()
+  await button(quick).waitFor()
   await button('Edit presets').click()
   await button('Delivery defaults').click()
   await button('Use Quality for quick and medium').click()
@@ -102,7 +106,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
   try {
     await touch.goto(fresh())
-    await button(medium, touch).tap()
+    await build('medium', touch)
     await field('Message', touch).fill('Keep this feature draft')
     assert(await button('Send message', touch).isDisabled())
     await touch.getByRole('tooltip').filter({ hasText: driveHint }).waitFor()
@@ -120,19 +124,19 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   const member = await collaborator(browser, repo, guest)
   try {
     await member.goto('https://subfloor.example.ts.net/?project=' + project + '&draft=DEV')
-    await button('Build Medium feature · Direct', member).click()
+    await build('medium', member)
     await button('Review and Live drive', member).click()
     await member.getByText('Ask a project admin to set up Live drive.').waitFor()
     assert.equal(await button('Open Admin', member).count(), 0)
   } finally { await member.close() }
   await page.goto(fresh(other))
-  await button('Build Quick fix · Direct').click()
+  await button(quick).click()
   await review.click()
   assert(await field('Independent review with REV').isDisabled())
   await dialog.getByRole('tooltip').filter({ hasText: driveHint }).waitFor()
   await button('Cancel', dialog).click()
   await page.goto(fresh())
-  await button(medium).click()
+  await build('medium')
   await prompt.fill('Keep the last filter when I reopen the board.')
   assert(await send.isDisabled())
   await size(320, 568, 'delivery-drive-setup-320')
@@ -208,7 +212,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await size(320, 568, 'delivery-start-320')
   await brief('COPY-11', page.locator('.intro > p'))
   await size(390, 844, 'delivery-start-phone')
-  await button(medium).click()
+  await build('medium')
   await prompt.fill('Keep the last filter when I reopen the board.')
   await size(320, 568, 'delivery-quality-320')
   await size(390, 844, 'delivery-quality-phone')
@@ -219,7 +223,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
 
   await size(1366, 850)
   await page.goto(fresh())
-  await button(medium).click()
+  await build('medium')
   await review.click()
   const repair = dialog.getByRole('checkbox', { name: 'Automatic repair' })
   assert(await repair.isChecked() && await repair.isDisabled())
@@ -239,7 +243,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await size(1366, 850)
   await page.goto(fresh())
   await prompt.fill('Where is the sum calculated?')
-  await button('Quick fix').click()
+  await field('Workload').selectOption('quick')
   assert.equal(await button('Ask').getAttribute('aria-pressed'), 'true')
   await post(path + '/presets', { role:'DEV', provider:'codex', workload:'quick', model:'new-mini' })
   await button('Use current settings').waitFor()
@@ -271,7 +275,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   console.log('✓ Workload-only Ask, stale routes and protected one-off model after a remote delivery change')
 
   await page.goto(fresh())
-  await button('Build Something big · Direct').click()
+  await build('big')
   const mixed = button('Mixed helpers')
   assert.equal(await mixed.getAttribute('aria-pressed'), 'true')
   await prompt.fill('Check larger totals')
