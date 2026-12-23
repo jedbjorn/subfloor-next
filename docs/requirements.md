@@ -1,4 +1,4 @@
-# Subfloor Next 0.4.0-alpha.8 requirements checklist
+# Subfloor Next 0.4.0-alpha.9 requirements checklist
 
 The conversation defines the scope. Later decisions replace earlier proposals. Each row says where to look and what would demonstrate the result.
 
