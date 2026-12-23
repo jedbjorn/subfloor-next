@@ -170,6 +170,7 @@ pub(super) async fn import(
         project: None,
         note: "Imported from the plaintext OpenCode key file.".to_owned(),
         expires: None,
+        remind: 0,
         models,
         alias,
         base_url,

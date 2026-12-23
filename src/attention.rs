@@ -132,6 +132,10 @@ fn vault_items(locked: bool, entries: &[crate::vault::Notice], now: i64) -> Vec<
         {
             items.push(item("vault-expiry", level, Some(at)));
         }
+        // Your own reminder, so never red: the key still works.
+        if entry.rotate {
+            items.push(item("vault-rotate", Level::Amber, None));
+        }
     }
     items
 }
@@ -373,6 +377,7 @@ mod tests {
         let entry = |left: Option<i64>| Notice {
             project_id: None,
             expires_at: left.map(|l| NOW + l),
+            rotate: false,
             rejected: false,
             unreadable: false,
         };
@@ -387,6 +392,14 @@ mod tests {
             "past"
         );
         assert!(vault_items(false, &[entry(None)], NOW).is_empty());
+        let due = Notice {
+            rotate: true,
+            ..entry(None)
+        };
+        assert_eq!(
+            levels(&vault_items(false, &[due], NOW)),
+            vec![("vault", "vault-rotate", Level::Amber)]
+        );
         let rejected = Notice {
             rejected: true,
             ..entry(None)

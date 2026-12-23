@@ -181,6 +181,20 @@ def check(h, project, fresh):
     assert row["expires_at"].startswith(soon) and row["note"] == "" and row["version"] == 1
     assert row["revision"] == rev + 1
     edit(stash, {"expires_at": ""})
+    # A reminder to rotate counts from the last rotation and is never red.
+    remind = api("vault/entries", {"name": "Reminded", "kind": "custom", "value": "remind-me-value-1", "rotate_days": 30})
+    fresh = entry("Reminded")
+    assert fresh["rotate_days"] == 30 and not fresh["rotate_due"]
+    warned = lambda: [i["level"] for i in api("attention")["items"] if i["source"] == "vault-rotate"]
+    assert not warned()
+    h.sql("UPDATE vault_entries SET created_at=now()-interval '31 days' WHERE name='Reminded'")
+    assert entry("Reminded")["rotate_due"] and warned() == ["amber"]
+    api(f"vault/entries/{remind['id']}/rotate", {"value": "remind-me-value-2", "version": 1})
+    assert entry("Reminded")["rotate_days"] == 30 and not entry("Reminded")["rotate_due"] and not warned()
+    edit(remind, {"rotate_days": 0})
+    assert entry("Reminded")["rotate_days"] is None
+    error(f"vault/entries/{remind['id']}", {"revision": entry("Reminded")["revision"], "rotate_days": 4000}, 400)
+    api(f"vault/entries/{remind['id']}/delete", {"version": 2})
     assert entry("Deploy runbook")["expires_at"] is None
     error(f"vault/entries/{stash['id']}", {"revision": rev + 2, "expires_at": "2001-01-01"}, 400)
     error(f"vault/entries/{stash['id']}", {"revision": rev + 2, "base_url": "https://llm.example.test/v1"}, 400)
@@ -207,7 +221,7 @@ def check(h, project, fresh):
     edit(openai, {"models": ["gpt-5"]}, remote=h.OWNER)
     assert entry("OpenAI")["models"] == ["gpt-5"]
     assert sql("SELECT string_agg(remote::text, ',' ORDER BY id) FROM vault_events WHERE action='edit'") == \
-        "true,false,true,true,true,true,false,true"
+        "true,false,false,true,true,true,true,false,true"
     error(f"vault/entries/{compat['id']}/delete", {"version": 1}, 403, remote=h.OWNER)
     error(f"vault/entries/{compat['id']}/delete", {"version": 1}, 404, remote=h.USER)
     error(f"vault/entries/{compat['id']}/delete", {"version": 4}, 409)

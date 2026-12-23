@@ -97,6 +97,8 @@ pub(super) struct NewEntry {
     pub project: Option<Uuid>,
     pub note: String,
     pub expires: Option<String>,
+    /// Remind this many days after each rotation. 0 is off.
+    pub remind: i32,
     pub models: Vec<String>,
     pub alias: Option<String>,
     pub base_url: Option<String>,
@@ -108,6 +110,8 @@ pub(super) struct Edit {
     pub note: Option<String>,
     /// Some("") clears the expiry.
     pub expires: Option<String>,
+    /// Some(0) turns the rotation reminder off.
+    pub remind: Option<i32>,
     pub models: Option<Vec<String>>,
     pub base_url: Option<String>,
 }
@@ -228,7 +232,9 @@ impl Vault {
                 'note',note,'expires_at',expires_at,'created_at',created_at,
                 'rotated_at',rotated_at,'last_used_at',last_used_at,'revealed_at',revealed_at,
                 'check_status',check_status,'checked_at',checked_at,'version',version,
-                'revision',revision,'locked',sealed IS NULL,
+                'revision',revision,'locked',sealed IS NULL,'rotate_days',rotate_days,
+                'rotate_due',sealed IS NOT NULL AND coalesce(
+                    coalesce(rotated_at,created_at)+make_interval(days=>rotate_days)<=now(),false),
                 'previous_hint',CASE WHEN previous_until>now() THEN previous_hint END
              ) ORDER BY lower(name)),'[]'::jsonb)
              FROM vault_entries WHERE project_id IS NOT DISTINCT FROM $1 AND owner_login=$2",
@@ -269,8 +275,8 @@ impl Vault {
         let mut tx = self.db.begin().await?;
         sqlx::query(&format!(
             "INSERT INTO vault_entries(expires_at,id,project_id,kind,name,note,alias,base_url,
-                models,sealed,hint,fingerprint,owner_login)
-             VALUES ({EXPIRES},$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)"
+                models,sealed,hint,fingerprint,owner_login,rotate_days)
+             VALUES ({EXPIRES},$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,nullif($14,0))"
         ))
         .bind(&new.expires)
         .bind(id)
@@ -285,6 +291,7 @@ impl Vault {
         .bind(&hint)
         .bind(&fingerprint)
         .bind(&new.owner)
+        .bind(new.remind)
         .execute(&mut *tx)
         .await?;
         event(&mut tx, Some(id), "create", remote).await?;
@@ -319,6 +326,7 @@ impl Vault {
         id: Uuid,
         version: i32,
         value: &str,
+        remind: Option<i32>,
         find: impl Fn(&str) -> Option<&'static Provider>,
         remote: bool,
     ) -> Result<Value, Failure> {
@@ -343,7 +351,8 @@ impl Vault {
                     previous=sealed, previous_hint=CASE WHEN sealed IS NULL THEN NULL ELSE hint END,
                     previous_until=CASE WHEN sealed IS NULL THEN NULL ELSE now()+interval '{GRACE}' END,
                     sealed=$2, hint=$3, fingerprint=$4, version=$5, revision=revision+1,
-                    rotated_at=now(), check_status=NULL, checked_at=NULL
+                    rotated_at=now(), check_status=NULL, checked_at=NULL,
+                    rotate_days=CASE WHEN $6::int IS NULL THEN rotate_days ELSE nullif($6,0) END
                  WHERE id=$1
                  RETURNING to_jsonb(rotated_at), previous_hint, revision"
             ))
@@ -352,6 +361,7 @@ impl Vault {
             .bind(&hint)
             .bind(&fingerprint)
             .bind(next)
+            .bind(remind)
             .fetch_one(&mut *tx)
             .await?;
         event(&mut tx, Some(id), "rotate", remote).await?;
@@ -432,6 +442,7 @@ impl Vault {
                 previous_hint=CASE WHEN $8::bytea IS NULL THEN NULL ELSE previous_hint END,
                 check_status=CASE WHEN $9 THEN NULL ELSE check_status END,
                 checked_at=CASE WHEN $9 THEN NULL ELSE checked_at END,
+                rotate_days=CASE WHEN $10::int IS NULL THEN rotate_days ELSE nullif($10,0) END,
                 revision=revision+1
              WHERE id=$2
              RETURNING revision"
@@ -445,6 +456,7 @@ impl Vault {
         .bind(&sealed)
         .bind(&previous)
         .bind(moved.is_some())
+        .bind(edit.remind)
         .fetch_one(&mut *tx)
         .await?;
         event(&mut tx, Some(id), "edit", remote).await?;

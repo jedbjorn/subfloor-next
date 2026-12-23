@@ -481,20 +481,23 @@ impl Vault {
 pub(crate) struct Notice {
     pub project_id: Option<Uuid>,
     pub expires_at: Option<i64>,
+    /// Its reminder to rotate has come.
+    pub rotate: bool,
     pub rejected: bool,
     pub unreadable: bool,
 }
 
-/// Whether the vault is locked, plus every entry of `login` that has an expiry, a failed
-/// check or a lost value. `None` when there is no vault or the read fails.
+/// Whether the vault is locked, plus every entry of `login` that has an expiry, a rotation
+/// reminder, a failed check or a lost value. `None` when there is no vault or the read fails.
 pub(crate) async fn notices(login: &str) -> Option<(bool, Vec<Notice>)> {
     let vault = get()?;
     let locked = vault.state().await == State::Locked;
-    let rows = sqlx::query_as::<_, (Option<Uuid>, Option<i64>, bool, bool)>(
+    let rows = sqlx::query_as::<_, (Option<Uuid>, Option<i64>, bool, bool, bool)>(
         "SELECT project_id, extract(epoch FROM expires_at)::bigint,
-                coalesce(check_status = 'rejected', false), sealed IS NULL
+                coalesce(check_status = 'rejected', false), sealed IS NULL,
+                coalesce(coalesce(rotated_at,created_at)+make_interval(days=>rotate_days)<=now(), false)
          FROM vault_entries v
-         WHERE (expires_at IS NOT NULL OR check_status = 'rejected' OR sealed IS NULL)
+         WHERE (expires_at IS NOT NULL OR rotate_days IS NOT NULL OR check_status = 'rejected' OR sealed IS NULL)
            AND owner_login=$1
            AND ($1='local' OR project_id IS NULL
                 OR EXISTS(SELECT FROM members m WHERE m.login=$1 AND m.project_id=v.project_id))",
@@ -505,12 +508,15 @@ pub(crate) async fn notices(login: &str) -> Option<(bool, Vec<Notice>)> {
     .ok()?;
     let notices = rows
         .into_iter()
-        .map(|(project_id, expires_at, rejected, unreadable)| Notice {
-            project_id,
-            expires_at,
-            rejected,
-            unreadable,
-        })
+        .map(
+            |(project_id, expires_at, rejected, unreadable, rotate)| Notice {
+                project_id,
+                expires_at,
+                rotate: rotate && !unreadable,
+                rejected,
+                unreadable,
+            },
+        )
         .collect();
     Some((locked, notices))
 }

@@ -14,6 +14,8 @@
     id: string; name: string; kind: string; project_id: string | null; alias: string | null; base_url: string | null
     models: string[]; hint: string | null; note: string; expires_at: string | null; version: number
     locked: boolean; integrated: boolean; revealable: boolean; previous_hint: string | null
+    /** Days after each rotation to remind; `rotate_due` once that has passed. */
+    rotate_days: number | null; rotate_due: boolean
     check_status: 'ok' | 'rejected' | 'unreachable' | 'unsupported' | null; checked_at: string | null
   }
   type Listing = {
@@ -35,7 +37,7 @@
   let clock = $state(Date.now())
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   let dialog = $state<{ mode: 'add' } | { mode: 'rotate' | 'delete'; entry: Entry } | { mode: 'reset' }>()
-  let form = $state({ kind: '', name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '', confirm: '' })
+  let form = $state({ kind: '', name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '', confirm: '', remind: '0' })
   let formError = $state('')
   let notice = $state('')
   let legacy = $state(false)
@@ -88,13 +90,15 @@
       attention.refresh(true)
     } catch (e) { error = message(e) } finally { delete testing[entry.id] }
   }
+  const REMIND = { 0: 'Never', 30: 'Every 30 days', 90: 'Every 90 days', 180: 'Every 180 days', 365: 'Every year' }
   function label(kind: string) { return data?.kinds.find(k => k.kind === kind)?.label ?? kind }
   function days(entry: Entry) {
     return entry.expires_at === null ? null : Math.ceil((Date.parse(entry.expires_at) - Date.now()) / 86_400_000)
   }
   function open(next: NonNullable<typeof dialog>) {
     const first = kinds[0]?.kind ?? ''
-    form = { kind: first, name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '', confirm: '' }
+    form = { kind: first, name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '', confirm: '',
+      remind: String(next.mode === 'rotate' ? next.entry.rotate_days ?? 0 : 0) }
     formError = ''
     dialog = next
   }
@@ -118,13 +122,15 @@
       const models = form.models.split(',').map(m => m.trim()).filter(Boolean)
       await api('/vault/entries', {
         name: form.name.trim() || chosen?.label, kind: form.kind, project_id: project ?? null, value: form.value,
-        note: form.note, expires_at: form.expires || null, models,
+        note: form.note, expires_at: form.expires || null, rotate_days: Number(form.remind), models,
         ...(form.kind === 'openai-compatible' ? { alias: form.alias, base_url: form.base_url } : {}),
       })
     })
     if (current.mode === 'rotate') return run(async () => {
       const entry = current.entry
-      const result = await api<{ previous_hint: string | null }>('/vault/entries/' + entry.id + '/rotate', { value: form.value, version: entry.version })
+      const result = await api<{ previous_hint: string | null }>('/vault/entries/' + entry.id + '/rotate', {
+        value: form.value, version: entry.version, rotate_days: Number(form.remind),
+      })
       hide(entry.id)
       reminder = entry.integrated && result.previous_hint ? { id: entry.id, hint: result.previous_hint } : undefined
     })
@@ -185,6 +191,15 @@
   onDestroy(() => { clearInterval(tick); for (const id of timers.keys()) if (id !== 'clipboard') hide(id) })
 </script>
 
+{#snippet remind()}
+  <Field label="Remind me to rotate it">
+    <select bind:value={form.remind}>
+      {#each Object.entries(REMIND) as [days, text]}<option value={days}>{text}</option>{/each}
+      {#if !(form.remind in REMIND)}<option value={form.remind}>Every {form.remind} days</option>{/if}
+    </select>
+  </Field>
+{/snippet}
+
 <div class="row wrap heading">
   <h2 class="row grow"><KeyRound size={18} class="accent"/> {project ? 'Project tokens' : 'Token vault'}</h2>
   {#if data && data.state !== 'locked'}
@@ -236,7 +251,8 @@
               entry.locked && data.state === 'ready' && ['you', 'Needs a value'],
               checked && !entry.locked && [keyCheckStates[checked.status], checked.text, ago(entry.checked_at)],
               left !== null && left <= 0 ? ['blocked', 'Expired']
-                : left !== null && left < 14 && ['warning', 'Expires in ' + left + (left === 1 ? ' day' : ' days')]))}
+                : left !== null && left < 14 && ['warning', 'Expires in ' + left + (left === 1 ? ' day' : ' days')],
+              entry.rotate_due && ['warning', 'Time to rotate']))}
             {#if checked && !entry.locked}
               <span role="status" aria-label={'Check ' + entry.name} class="state">{#if status}<Status {...status}/>{/if}</span>
             {:else if status}
@@ -295,10 +311,12 @@
           <Field label="Note"><input bind:value={form.note} maxlength="2000"/></Field>
           <Field label="Expires"><input bind:value={form.expires} type="date"/></Field>
         </div>
+        {@render remind()}
       {:else if dialog.mode === 'rotate'}
         <Field label="New value">
           <input bind:value={form.value} type="password" required autocomplete="new-password" spellcheck="false" data-focus/>
         </Field>
+        {@render remind()}
       {:else if dialog.mode === 'delete'}
         <p>Delete <strong>{dialog.entry.name}</strong>? The stored value is gone for good.</p>
       {:else}
