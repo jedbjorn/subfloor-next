@@ -587,6 +587,23 @@ async fn listen(
             }
         };
         let params = &frame["params"];
+        // The person's own message is an item too. An ephemeral thread (mixed
+        // helpers) cannot be resumed.
+        if matches!(
+            frame["method"].as_str(),
+            Some(
+                "item/started"
+                    | "item/completed"
+                    | input::METHOD
+                    | COMMAND_APPROVAL
+                    | FILE_APPROVAL
+            )
+        ) && params["threadId"] == thread
+            && params["item"]["type"] != "userMessage"
+            && let Some(input) = inbox
+        {
+            input.began(job.mixed.is_none().then_some(session)).await?;
+        }
         let rpc_id = request_id(&frame);
         if frame.get("method").is_some()
             && let Some(id) = rpc_id

@@ -15,8 +15,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # Tests point this at a fake filesystem root (os-release, Bubblewrap).
 root=${SF_SETUP_ROOT:-}
-usage='Usage: scripts/subfloor setup [--yes] [--dry-run] [--host-only|--desktop] [--operators|--no-operators] [--owner LOGIN|--no-owner] [--port N] [--no-tailscale-operator] [--no-tailnet]'
-yes=false dry=false desktop=auto tailnet=true operator_user=true build_only=false
+usage='Usage: scripts/subfloor setup [--yes] [--dry-run] [--host-only|--desktop] [--operators|--no-operators] [--owner LOGIN|--no-owner] [--port N] [--no-tailscale-operator] [--no-tailnet] [--no-autostart]'
+yes=false dry=false desktop=auto tailnet=true operator_user=true build_only=false autostart=true
 pair=()
 while (( $# )); do
     case $1 in
@@ -25,6 +25,7 @@ while (( $# )); do
         --host-only) desktop=false ;;
         --desktop) desktop=true ;;
         --no-tailnet) tailnet=false ;;
+        --no-autostart) autostart=false ;;
         --no-tailscale-operator) operator_user=false ;;
         --build-only) build_only=true tailnet=false ;;
         --operators|--no-operators|--no-owner) pair+=("$1") ;;
@@ -457,6 +458,20 @@ elif ! running; then
 fi
 # A first start stores another port when 39170 was taken.
 sf_port
+# With this computer from now on, so work goes on after it went down.
+source scripts/at-boot
+if ! "$autostart"; then
+    if "$dry"; then :; elif boot_off; then say "Subfloor no longer starts with this computer."; changed=true; fi
+elif boot_able && boot_ours && ! boot_is_on; then
+    if "$dry"; then
+        say "Will start Subfloor with this computer from now on."
+    elif logged boot_on; then
+        say "Subfloor starts with this computer from now on."
+        changed=true
+    else
+        say "Subfloor could not be set to start with this computer (log: .local/setup.log)."
+    fi
+fi
 if ! "$dry"; then
     if [[ $SF_PORT != 39170 && ${SF_PORT_DEFAULT:-} == 1 ]]; then say "Subfloor uses local port $SF_PORT on this server."; fi
     if "$changed"; then

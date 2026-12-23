@@ -181,7 +181,7 @@ def exercise(h, project):
     assert later["status"] == "blocked" and later["question"] == limited["question"] and open_steps(limited) == "0"
     sql(f"""UPDATE runs SET delivery=jsonb_set(jsonb_set(delivery,'{{paused,reset_at}}',
             to_jsonb(extract(epoch FROM now())::bigint-1)),'{{limits,0,reset_at}}',
-            to_jsonb(extract(epoch FROM now())::bigint-1)) WHERE id='{limited['id']}'""")
+            to_jsonb(extract(epoch FROM now())::bigint-1)),resume_at=now() WHERE id='{limited['id']}'""")
     # The worker resumes it within a few seconds.
     until(lambda: current(limited)["status"] != "blocked", "still paused after the reset")
     done = wait(limited, "verified", timeout=120)

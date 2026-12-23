@@ -533,6 +533,9 @@ async fn stream(
                 review_read |= read_patch(&event, cwd);
             }
             Some("assistant") if event["error"].is_null() => {
+                if let Some(input) = inbox {
+                    input.began(seen).await?;
+                }
                 // The CLI recovered. A later, unrelated failure has its own cause.
                 fault = Value::Null;
                 let lead = interactive

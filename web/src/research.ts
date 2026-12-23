@@ -22,6 +22,10 @@ export type ResearchReceipt = {
   searches: number
   fetches: number
   lead?: ResearchLead | null
+  /** Times it started over after the server went down. */
+  restarts?: number
+  /** Queued until a usage limit resets, in seconds. */
+  wait_until?: number | null
   mode: 'native' | 'client'
 }
 
@@ -47,7 +51,7 @@ export const leadNames: Record<ResearchLead['id'], string> = { flash: 'DeepSeek 
 
 /** The server's fixed sentence for each failure code (src/research.rs). */
 export const failures: Record<string, string> = {
-  interrupted: 'The server restarted before this research finished.',
+  interrupted: 'The server went down three times in a row during this research.',
   no_lead: 'Research needs Codex, Claude Code or an OpenCode key. Ask DevOps.',
   lead_unavailable: 'Your chosen research lead is not available now.',
   member: 'Members can research only while the web setting is Native.',
@@ -63,6 +67,11 @@ export const failures: Record<string, string> = {
 
 export const statusLabels: Record<ResearchStatus, string> = {
   queued: 'Waiting', running: 'Researching', complete: 'Complete', failed: 'Failed', cancelled: 'Cancelled',
+}
+
+export function researchLabel(run: { status: ResearchStatus; restarts?: number; wait_until?: number | null }) {
+  if (run.status === 'queued' && run.wait_until) return 'Paused · usage limit'
+  return statusLabels[run.status] + (run.restarts && activeResearch(run.status) ? ' · Restarted' : '')
 }
 
 export function activeResearch(status: ResearchStatus) {

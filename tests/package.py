@@ -139,7 +139,7 @@ def contents(tree):
         assert data == source.read_bytes(), relative
         # Nothing from the machine that packaged it, binaries' panic paths included.
         assert home == b"//" or home not in data, f"{relative} contains the packaging home path"
-    assert (tree / "scripts/install-stop").is_file() and (tree / "scripts/one-install").is_file()
+    assert (tree / "scripts/install-stop").is_file() and (tree / "scripts/one-install").is_file() and (tree / "scripts/at-boot").is_file()
     assert (tree / "docs/site-url.txt").is_file()
     assert (tree / "docs/start.md").is_file()
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"):

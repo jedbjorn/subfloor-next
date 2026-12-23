@@ -16,6 +16,8 @@ export type RunView = {
   question?: boolean
   /** The run waits at a review check-in: the operator decides, nothing failed. */
   checkin?: boolean
+  /** The run waits on a usage limit and goes on by itself. */
+  held?: boolean
   /** The run waits for its background jobs. */
   jobs?: boolean
   /** An earlier turn in a log: history, with a later turn after it. */
@@ -32,6 +34,7 @@ export function runState(status: RunStatus, view: RunView = {}): StatusState {
   if (view.stale && live) return 'offline'
   if (live && view.stopping) return 'waiting'
   if (status === 'running' && view.question) return 'you'
+  if (status === 'blocked' && view.held) return 'waiting'
   if (status === 'blocked' && view.checkin && !view.past) return 'you'
   if (status === 'running' && view.jobs) return 'waiting'
   switch (status) {

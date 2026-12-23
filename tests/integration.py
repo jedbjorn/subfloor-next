@@ -156,7 +156,7 @@ def steering(url):
         assert not report["input_open"] and request(path,message)["status"]==status
     print("✓ Codex terminal event racing a receipt preserves explicit rejection and blocks stale success",flush=True)
 
-    for operation in ("cancel","restart","failure","wrong receipt","stale answer","stale stream"):
+    for operation in ("cancel","failure","wrong receipt","stale answer","stale stream"):
         turn=request(url+"/runs",{"kind":"ask","prompt":"Long running","selection":selection("codex")})
         await_input(turn)
         path="runs/"+turn["id"]
@@ -169,13 +169,8 @@ def steering(url):
         else:
             request(path+"/steer",update("pending second update"))
             await_input(turn,lambda row: [i["status"] for i in row["inputs"]]==["sending","pending"])
-            if operation=="cancel":
-                request(path+"/cancel",{})
-                expected="cancelled"
-            else:
-                stop()
-                launch()
-                expected="blocked"
+            request(path+"/cancel",{})
+            expected="cancelled"
         report=wait_for(turn,expected)
         if operation in ("stale answer","stale stream"):
             assert report["inputs"][0]["status"]=="accepted" and "Obsolete answer" not in json.dumps(report)
@@ -184,7 +179,7 @@ def steering(url):
         assert request(path+"/steer",item)["status"]=="unconfirmed"
         if operation not in problem:
             assert report["inputs"][1]["status"]=="missed"
-    print("✓ Ambiguous and pending updates are closed on crash, cancellation or restart and never silently replayed",flush=True)
+    print("✓ Ambiguous and pending updates are closed on failure or cancellation and never silently replayed",flush=True)
 
 
 def sql(stmt):
@@ -209,6 +204,15 @@ def launch():
         except ConnectionError:
             time.sleep(.1)
     raise AssertionError("Startup timed out")
+
+
+def crash(database=False):
+    """The power goes: SIGKILL the server, and its database when asked."""
+    if database:
+        import signal
+        os.kill(int((state/"postgres/postmaster.pid").read_text().split()[0]), signal.SIGKILL)
+    daemon.kill()
+    daemon.wait(timeout=20)
 
 
 def stop():
@@ -1490,11 +1494,14 @@ def background(project):
     sql(f"UPDATE background_jobs SET finished_at=now()-interval '25 hours' WHERE id={first['id']}")
     stop()
     launch()
-    assert check(lost,"lost")["exit_code"] is None
+    again=check(lost,"running")
+    assert again["restarts"]==1 and again["exit_code"] is None
+    request(f"jobs/{lost}/kill",{})
+    check(lost,"cancelled")
     expired=request(f"jobs/{first['id']}")
     assert expired["expired"] and expired["log"] is None and expired["exit_code"]==0
     assert "work_ref" not in expired and request("jobs/"+str(receipt["id"]))["work_ref"]==receipt["work_ref"]
-    print("✓ Agent job outlives harness, scoped snapshot, one requested wake, exact resume, newer turn wins, lost command and log expiry",flush=True)
+    print("✓ Agent job outlives harness, scoped snapshot, one requested wake, exact resume, newer turn wins, a job that runs again after a restart and log expiry",flush=True)
 
 
 def exercise(root):
@@ -1995,6 +2002,10 @@ def exercise(root):
         import escalation
         escalation.exercise(sys.modules[__name__],project)
         return
+    if '--resume' in sys.argv:
+        import resume
+        resume.exercise(sys.modules[__name__],project,fresh)
+        return
     if '--limits' in sys.argv:
         import limits
         limits.exercise(sys.modules[__name__],project)
@@ -2100,11 +2111,11 @@ def exercise(root):
     request("runs/"+long["id"]+"/cancel",{})
     wait_for(long,"cancelled")
     long=turn("ask","Long running")
-    wait_for(long,"running")
+    await_input(long,lambda row: row["live_message"])
     resumed=turn("ask","Fresh queued question")
     stop()
     launch()
-    wait_for(long,"blocked")
+    assert wait_for(long,"complete")["resume"]=="restart"
     wait_for(resumed,"complete")
     assert sql(f"SELECT count(*) FROM outputs WHERE run_id='{run['id']}' AND bytes IS NOT NULL")=="0"
     assert request("state")["preferences"]["profile"]=="Reading"
@@ -2330,6 +2341,9 @@ if __name__=="__main__":
             permissions.ssh_setup(env, Path(tmp))
         if "--limits-policy" in sys.argv:
             env["SF_MAX_JOBS"]="3"
+        if "--resume" in sys.argv:
+            # Seconds this computer slept, and the first gap after an unknown reset.
+            env.update(SF_TEST_ASLEEP=str(Path(tmp)/"asleep"), SF_LIMIT_RETRY="4")
         if "--scheduler" in sys.argv or messages_test:
             env["SF_MEMORY_AVAILABLE"]=str(Path(tmp)/"memory-available")
             (Path(tmp)/"memory-available").write_text("8192")

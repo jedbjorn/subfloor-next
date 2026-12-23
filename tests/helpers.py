@@ -328,10 +328,14 @@ def exercise(h, project, fresh):
     h.await_input(active, consulting)
     h.stop()
     h.launch()
+    # The turn goes on in a new session. The consultation that was cut off
+    # stays ended; asking again is a new one.
+    h.await_input(active, lambda row: len(row["mixed_helpers"]["calls"]) == 2 and consulting(row))
     row = api("state?conversation=" + active["conversation_id"])["runs"][-1]
-    assert row["status"] not in ("queued", "running")
-    assert row["mixed_helpers"]["calls"][0]["status"] == "cancelled"
-    print("✓ Live steering during a consultation, cancellation and restart without replay", flush=True)
+    assert row["mixed_helpers"]["calls"][0]["status"] == "cancelled" and row["resume"] == "restart"
+    api("runs/" + active["id"] + "/cancel", {})
+    calls(active, "cancelled")
+    print("✓ Live steering during a consultation, cancellation and a restart that goes on", flush=True)
 
 
 def terminal(h, project, change):

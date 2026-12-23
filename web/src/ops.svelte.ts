@@ -4,7 +4,7 @@ import { workspace as ws } from './workspace.svelte'
 
 export type Turn = Pick<Run, 'id' | 'conversation_id' | 'request_id' | 'prompt' | 'answer' | 'progress' |
   'status' | 'cancel_requested' | 'created_at' | 'finished_at' | 'question' | 'skills' | 'context_stats' |
-  'role_messages'> & Lead
+  'role_messages' | 'resume' | 'resume_ms' | 'limited'> & Lead
 /** One DevOps chat in the history list, with where its latest turn stands. */
 export interface Chat {
   id: string

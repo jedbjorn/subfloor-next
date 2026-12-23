@@ -361,7 +361,7 @@ def release_tree(dest, version, server, web):
     (dest / "bin").mkdir(parents=True)
     (dest / "scripts").mkdir()
     shutil.copy2(server, dest / "bin/subfloord")
-    for name in ("subfloor", "setup", "update", "env", "install-stop", "install-launcher", "one-install"):
+    for name in ("subfloor", "setup", "update", "env", "install-stop", "install-launcher", "one-install", "at-boot"):
         shutil.copy2(ROOT / "scripts" / name, dest / "scripts" / name)
     env = dest / "scripts/env"
     env.write_text(env.read_text().replace(f"SF_VERSION={VERSION}\n", f"SF_VERSION={version}\n"))

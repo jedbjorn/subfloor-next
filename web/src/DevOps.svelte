@@ -21,6 +21,8 @@
   import DevOpsPicker from './DevOpsPicker.svelte'
   import DevOpsReference from './DevOpsReference.svelte'
   import RunStatus from './RunStatus.svelte'
+  import LimitPause from './LimitPause.svelte'
+  import { resumeLine } from './resume'
   import ExposureMark from './ExposureMark.svelte'
   import ExposureCard from './ExposureCard.svelte'
   import { exposures } from './exposure.svelte'
@@ -208,13 +210,14 @@
                 <div class="woke"><RoleMessage message={note} ops/></div>
               {/each}
               <div class="meta row wrap">
-                <strong class="accent">DevOps</strong>{#if !active(turn.status)}<RunStatus status={turn.status}/>{/if}
+                <strong class="accent">DevOps</strong>{#if !active(turn.status)}<RunStatus status={turn.status} paused={!!turn.resume_ms}/>{/if}
                 <ExposureMark run={turn.id}/>
                 <span>{describeLead(turn)}</span>
                 {#if turn.skills?.includes('subfloor-docs')}<TurnDocs section={turn.context_stats?.docs?.section}/>{/if}
               </div>
               <!-- A turn at work is the thinking line: the mark, what it is doing, the stop. No card until there is an answer. -->
               <div class={['reply', { working: active(turn.status) && !turn.answer }]}>
+                {#if resumeLine(turn)}<p class="small dim">{resumeLine(turn)}</p>{/if}
                 {#if turn.answer}<OperationAnswer text={turn.answer} receipt={turn.context_stats?.receipt}/>{/if}
                 {#each turn.role_messages?.filter(m => m.place === 'sent') ?? [] as sent (sent.id)}
                   <RoleMessage message={sent} ops/>
@@ -231,6 +234,7 @@
                   </div>
                 {:else if !turn.answer || turn.status === 'failed' || turn.status === 'blocked'}
                   <p class={turn.status === 'failed' ? 'bad' : 'dim'}>{turn.progress}</p>
+                  {#if turn.resume_ms}<LimitPause run={turn.id} turn pause={{ seat: 'OPS', reset_at: turn.limited?.reset_at }}/>{/if}
                 {/if}
               </div>
             </article>

@@ -63,7 +63,7 @@ def exercise(h, root):
     replies = {
         "How do I onboard Builder?": "Mark the dedicated dev connection after verifying its host key.",
         "Enroll Builder": enroll, "Done, continue": enroll, "Hold enrollment": enroll,
-        "Hold pause": pause, "Pause Builder": pause, "Resume Builder": {"action": "resume", "target": "@Builder"},
+        "Hold pause": pause, "Check Builder now": {"action": "check", "target": "@Builder"}, "Pause Builder": pause, "Resume Builder": {"action": "resume", "target": "@Builder"},
         "Private admin request": {"action": "request", "kind": "vm", "platform": "linux",
                                   "packs": ["linux"], "note": "Private request note"},
         "Offer Builder": offer, "Hold offer": offer,
@@ -285,12 +285,34 @@ def exercise(h, root):
     assert not saved["question"] and saved["answer"] == stopped["answer"] and saved["status"] == "blocked"
     print("✓ Owner Check in before and after setup, private tray counts, queued reply and exact dismissal", flush=True)
     assert not is_paused()
+    # Cut before an operation: the request starts over and runs it once.
     interrupted = hold("Hold pause")
     h.stop()
     h.launch()
-    wait(interrupted, "blocked")
-    assert not is_paused() and api("ops")["choice"] == personal
-    print("✓ One queue with private status, project and server separation, owner cancellation and restart without replay", flush=True)
+    release.touch()
+    wait(interrupted)
+    assert is_paused() and api("ops")["choice"] == personal
+    sql("UPDATE machine_maintenance SET paused=false,pause_revision=pause_revision+1 WHERE machine_id<>'00000000-0000-0000-0000-000000000001'")
+    # Cut while a machine command runs: the model hears that its result is
+    # unknown and decides for itself. The receipts are the host's own.
+    gate = h.state / "hold-transport"
+    gate.touch()
+    flying = api(path, request("Check Builder now"))
+    for _ in range(250):
+        if gate.read_text():
+            break
+        time.sleep(.04)
+    assert '"action": "check"' in sql(f"SELECT in_flight FROM runs WHERE id='{flying['id']}'")
+    h.crash()
+    gate.unlink()
+    asked = len(logged())
+    h.launch()
+    done = wait(flying)
+    told = logged()[asked]["prompt"]
+    assert "The server restarted during this turn." in told and "This operation was under way, so its result is unknown." in told, told
+    assert '"action": "check"' in told.split("its result is unknown.")[1] and done["answer"], done
+    assert done["resume"] == "restart" and not sql(f"SELECT in_flight FROM runs WHERE id='{flying['id']}'")
+    print("✓ One queue with private status, project and server separation, owner cancellation, and a request that goes on after a restart with a machine command in flight", flush=True)
 
     # A guest ADM asks for a resource. The owner sees its public requirements
     # without access to the guest's private conversation or request note.

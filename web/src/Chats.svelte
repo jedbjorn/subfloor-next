@@ -153,7 +153,7 @@
                   {#if questionLabel(t) && !ws.stale}
                     <Status state="you" label={questionLabel(t)} embedded class={'status ' + t.status}/>
                   {:else}
-                    <RunStatus status={t.status} embedded/>
+                    <RunStatus status={t.status} paused={t.paused} embedded/>
                   {/if}
                 </span>
                 {#if t.work_ref && !t.work_ref.title.startsWith(t.title)}<span class="dim">Chat · {t.title}</span>{/if}

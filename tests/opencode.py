@@ -310,17 +310,17 @@ def check(h, project, fresh):
     assert all(r["developer"]["provider"] == "opencode" and r["reviewer"]["provider"] == "codex"
                for r in reviewed["delivery"]["rounds"])
     assert "test_add.py" in reviewed["diff"]
-    # A usage limit ends a single turn in one line and keeps its edit; in
-    # reviewed work it pauses the step for the operator instead.
+    # A usage limit pauses a single turn, which keeps its edit, and the step
+    # of reviewed work.
     limit = wait(launch("provider limit", kind="build"), "blocked")
-    assert limit["progress"] == ("OpenCode hit a usage limit. The reset time is unknown. This turn stopped there "
-                                 "and keeps what it did. Send it again after the reset, or pick another model."), limit
-    assert limit["limited"] == {"provider": "opencode", "reset_at": None}
+    assert limit["progress"].startswith("Paused: OpenCode hit its usage limit and did not say when it resets. "
+                                        "It tries again by itself at "), limit
+    assert limit["limited"]["provider"] == "opencode" and limit["limited"]["reset_at"] is None and limit["resume_ms"]
     assert (Path(limit["worktree"]) / "partial.txt").is_file()
     paused = wait(launch("provider limit", kind="build", reviewer=CODEX), "blocked")
     assert paused["delivery"]["stage"] == "limited", paused["delivery"]
     assert paused["question"].startswith("DEV paused: OpenCode hit its usage limit and did not say when it resets."), paused
-    print("✓ An OpenCode rate limit ends a Build in one line and pauses reviewed work", flush=True)
+    print("✓ An OpenCode rate limit pauses a Build in one line, and reviewed work", flush=True)
 
     # Claude Code's DEV paused at its limit continues on OpenCode, picked from
     # the vault's list, in the same checkout. OpenCode takes DEV only.

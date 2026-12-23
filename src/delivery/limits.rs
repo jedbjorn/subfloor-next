@@ -1,10 +1,12 @@
 //! A usage limit is not a failure. A reviewed step that hits one moves to a
 //! usable fallback in the same worktree, or pauses holding no model turn
-//! until the reset or the operator's pick. The model for each step is the
+//! until the reset or the operator's pick, also through the planner. With no
+//! known reset it tries again by itself, less and less often. The model for each step is the
 //! operator's pick, then the sprint planner's, then the preset with its
 //! automatic fallback, and the reason is recorded with the step.
 use super::*;
 use crate::auth::Operator;
+use crate::resume;
 use crate::runner::limits::{Interruption, Limited, clock, interruption, now, provider_name};
 use axum::extract::{Extension, Path, State};
 
@@ -81,7 +83,7 @@ fn seat_name(step: &Step) -> String {
 }
 
 /// The one line the operator sees while a step waits on a limit.
-pub(crate) fn pause_line(step: &Step, provider: &str, reset_at: Option<i64>) -> String {
+pub(crate) fn pause_line(step: &Step, provider: &str, reset_at: Option<i64>, again: i64) -> String {
     let seat = seat_name(step);
     let name = provider_name(provider);
     match reset_at {
@@ -90,23 +92,19 @@ pub(crate) fn pause_line(step: &Step, provider: &str, reset_at: Option<i64>) -> 
             clock(at)
         ),
         None => format!(
-            "{seat} paused: {name} hit its usage limit and did not say when it resets. Continue with another model, or with the same one later."
+            "{seat} paused: {name} hit its usage limit and did not say when it resets. It tries again by itself at {}, or continue with another model.",
+            clock(again)
         ),
     }
 }
 
-/// The latest reset of a window recorded at its limit for this login.
-async fn stored_reset(app: &App, login: &str, provider: &str) -> Option<i64> {
-    sqlx::query_scalar::<_, Option<i64>>(
-        "SELECT max(reset_at) FROM rate_windows WHERE login=$1 AND provider=$2 AND used>=100
-           AND reset_at > extract(epoch FROM now())::bigint",
-    )
-    .bind(login)
-    .bind(provider)
-    .fetch_one(&app.db)
-    .await
-    .ok()
-    .flatten()
+/// How long a paused step waits.
+struct Wait {
+    provider: String,
+    reset_at: Option<i64>,
+    /// When it goes on, or tries again.
+    at: i64,
+    tries: i32,
 }
 
 impl Sprint<'_> {
@@ -281,10 +279,7 @@ impl Sprint<'_> {
             choice: None,
         };
         if let Interruption::Limit(limit) = kind {
-            let reset = match limit.reset_at {
-                Some(at) => Some(at),
-                None => stored_reset(self.app, self.login, &limit.provider).await,
-            };
+            let reset = resume::reset(self.app, self.login, &limit).await;
             self.plan.limits.push(Mark {
                 provider: limit.provider.clone(),
                 reset_at: reset,
@@ -296,13 +291,23 @@ impl Sprint<'_> {
         }
         let (primary, policy) = self.seat_policy(&at);
         let next = self
-            .route(job, &at.seat, at.unit, &primary, policy)
+            .route(job, &at.seat, at.unit, &primary, policy.clone())
             .await
             .ok();
+        let mut wait = None;
+        if next.is_none() {
+            let provider = pause.provider.as_deref().unwrap_or(&at.lead.provider);
+            let first = self
+                .first_back(&at, provider, &primary, policy.as_ref())
+                .await?;
+            pause.provider = Some(first.provider.clone());
+            pause.reset_at = first.reset_at;
+            wait = Some(first);
+        }
         let mut tx = self.app.db.begin().await?;
         lock_current(self.app, &mut *tx, self.id).await?;
-        match (next, &pause.provider) {
-            (Some((lead, _)), provider) => {
+        match (next, wait, &pause.provider) {
+            (Some((lead, _)), _, provider) => {
                 if pause.choice.is_none() {
                     pause.choice = Some("fallback".into());
                 }
@@ -332,20 +337,22 @@ impl Sprint<'_> {
                 .fetch_one(&mut *tx)
                 .await?;
             }
-            (None, provider) => {
-                let provider = provider.clone().unwrap_or(at.lead.provider.clone());
-                let line = pause_line(&at, &provider, pause.reset_at);
-                pause.provider = Some(provider);
+            (None, None, _) => return Err(error),
+            (None, Some(wait), _) => {
+                let line = pause_line(&at, &wait.provider, wait.reset_at, wait.at);
                 self.plan.paused = Some(pause);
                 self.plan.stage = "limited".into();
                 sqlx::query(
                     "UPDATE runs SET delivery=$2,status='blocked',finished_at=clock_timestamp(),
-                        question=$3,question_set_aside=false,switch_requested=NULL,progress=$3
+                        question=$3,question_set_aside=false,switch_requested=NULL,progress=$3,
+                        resume_at=to_timestamp($4),limit_tries=$5
                      WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id",
                 )
                 .bind(self.id)
                 .bind(Json(&self.plan))
                 .bind(line)
+                .bind(wait.at as f64)
+                .bind(wait.tries)
                 .fetch_one(&mut *tx)
                 .await?;
             }
@@ -353,6 +360,45 @@ impl Sprint<'_> {
         tx.commit().await?;
         self.app.private_changed(self.login);
         Ok(())
+    }
+
+    /// The first of a paused seat's providers to come back, and when.
+    async fn first_back(
+        &self,
+        at: &Step,
+        met: &str,
+        primary: &Lead,
+        policy: Option<&Policy>,
+    ) -> Result<Wait> {
+        // A step that worked for a while before its limit starts the gaps over.
+        let tries: i32 = sqlx::query_scalar(
+            "SELECT CASE WHEN EXISTS(SELECT FROM runs s WHERE s.id=$2 AND now()-s.started_at>interval '10 minutes')
+                THEN 0 ELSE limit_tries END FROM runs WHERE id=$1",
+        )
+        .bind(self.id)
+        .bind(self.step)
+        .fetch_one(&self.app.db)
+        .await?;
+        let mut providers = vec![met.to_owned(), primary.provider.clone()];
+        providers.extend(policy.map(|p| p.fallback.lead.provider.clone()));
+        providers.extend(
+            self.pinned(&at.seat, at.unit)
+                .await?
+                .into_iter()
+                .map(|(lead, _)| lead.provider),
+        );
+        let again = now() + resume::gap(tries);
+        let first = providers
+            .into_iter()
+            .filter_map(|p| self.plan.limited(&p).map(|m| (m.reset_at, p)))
+            .min_by_key(|(reset, _)| reset.unwrap_or(again))
+            .unwrap_or((None, met.to_owned()));
+        Ok(Wait {
+            at: first.0.unwrap_or(again),
+            tries: if first.0.is_some() { 0 } else { tries + 1 },
+            reset_at: first.0,
+            provider: first.1,
+        })
     }
 
     /// The note a resumed editing step starts with.
@@ -380,23 +426,88 @@ impl Sprint<'_> {
     }
 }
 
-/// Resume paused steps whose limit has reset, unless the chat moved on.
-pub(crate) async fn wake(app: &App) -> sqlx::Result<bool> {
-    let woke = sqlx::query_scalar::<_, Uuid>(
-        "UPDATE runs r SET status='queued',finished_at=NULL,question=NULL,
-            progress='Queued to continue after the usage limit reset',
-            delivery=jsonb_set(jsonb_set(r.delivery,'{stage}','\"continuing\"'),'{paused,choice}','\"reset\"')
-         WHERE r.status='blocked' AND NOT r.cancel_requested AND r.delivery->>'stage'='limited'
-           AND (r.delivery#>>'{paused,reset_at}')::bigint <= extract(epoch FROM now())::bigint
-           AND NOT EXISTS (SELECT FROM runs newer WHERE newer.conversation_id=r.conversation_id
-               AND (newer.created_at,newer.id)>(r.created_at,r.id))
-           AND (r.feature_id IS NULL OR r.kind<>'sprint' OR NOT EXISTS (SELECT FROM runs o
-               WHERE o.feature_id=r.feature_id AND o.kind='sprint' AND o.status IN ('queued','running')))
-         RETURNING r.id",
+/// Whether a new model for this seat is what the paused step waits for.
+pub(crate) fn waiting_seat(plan: &Plan, seat: &str, unit: Option<usize>) -> bool {
+    plan.stage == "limited"
+        && plan
+            .paused
+            .as_ref()
+            .is_some_and(|p| p.at.seat == seat && (unit.is_none() || unit == p.at.unit))
+}
+
+/// A person, or the planner for them, gave the paused seat another model.
+/// It goes on as soon as its chat is free (`wake`), and the limit of the
+/// picked model's provider no longer holds it back.
+pub(crate) async fn go_on(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+    plan: &mut Plan,
+    lead: &Lead,
+) -> sqlx::Result<()> {
+    if let Some(pause) = plan.paused.as_mut() {
+        pause.choice = Some("continue".into());
+    }
+    plan.limits.retain(|m| m.provider != lead.provider);
+    sqlx::query(
+        "UPDATE runs SET delivery=$2,question=NULL,resume_at=now(),progress=$3
+         WHERE id=$1 AND status='blocked'",
     )
-    .fetch_all(&app.db)
+    .bind(id)
+    .bind(Json(&*plan))
+    .bind(format!(
+        "Queued to continue on {}",
+        provider_name(&lead.provider)
+    ))
+    .execute(&mut **tx)
     .await?;
-    Ok(!woke.is_empty())
+    Ok(())
+}
+
+/// Put work paused at a limit back in the queue when its time has come: one
+/// at a time, a little apart, the longest waiting first. A new message
+/// already ended a single turn's wait. Reviewed work goes on beside questions
+/// asked in its chat, only not past newer editing work. Without a known
+/// reset, a fresh reading below the limit is as good.
+pub(crate) async fn wake(app: &App) -> sqlx::Result<bool> {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let apart = LAST
+        .lock()
+        .expect("last limit reset")
+        .is_none_or(|at| at.elapsed() >= resume::APART);
+    let woke = sqlx::query_scalar::<_, bool>(
+        "WITH due AS (
+            SELECT r.id,coalesce(r.delivery#>>'{paused,choice}'='continue',false) AS picked
+            FROM runs r JOIN conversations c ON c.id=r.conversation_id
+            WHERE r.resume_at IS NOT NULL AND r.status='blocked' AND NOT r.cancel_requested
+              AND (r.resume_at<=now() OR (r.finished_at<now()-interval '5 minutes'
+                AND coalesce(r.limited->>'reset_at',r.delivery#>>'{paused,reset_at}') IS NULL
+                AND EXISTS (SELECT FROM rate_windows w WHERE w.login=c.owner_login
+                    AND w.provider=coalesce(r.limited->>'provider',r.delivery#>>'{paused,provider}')
+                    AND w.checked_at>r.finished_at+interval '5 minutes' HAVING bool_and(w.used<100))))
+              AND ($1 OR r.delivery#>>'{paused,choice}'='continue')
+              AND NOT EXISTS (SELECT FROM runs o WHERE o.conversation_id=r.conversation_id
+                  AND o.parent_run IS NULL AND (o.status IN ('queued','running')
+                    OR (r.delivery IS NOT NULL AND o.kind<>'ask' AND (o.created_at,o.id)>(r.created_at,r.id))))
+              AND (r.feature_id IS NULL OR r.kind<>'sprint' OR NOT EXISTS (SELECT FROM runs o
+                  WHERE o.feature_id=r.feature_id AND o.kind='sprint' AND o.status IN ('queued','running')))
+            ORDER BY picked DESC,r.resume_at,r.created_at,r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
+         )
+         UPDATE runs r SET status='queued',finished_at=NULL,question=NULL,
+            resume=CASE WHEN r.delivery IS NULL THEN 'limit' END,
+            progress=CASE WHEN due.picked THEN r.progress ELSE 'Queued to continue after the usage limit reset' END,
+            delivery=CASE WHEN r.delivery IS NOT NULL THEN r.delivery||jsonb_build_object('stage','continuing',
+                'paused',(r.delivery->'paused')||jsonb_build_object('choice',CASE WHEN due.picked THEN 'continue' ELSE 'reset' END),
+                'limits',coalesce((SELECT jsonb_agg(m) FROM jsonb_array_elements(r.delivery->'limits') m
+                    WHERE m->>'reset_at' IS NOT NULL),'[]')) END
+         FROM due WHERE r.id=due.id RETURNING due.picked",
+    )
+    .bind(apart)
+    .fetch_optional(&app.db)
+    .await?;
+    if woke == Some(false) {
+        *LAST.lock().expect("last limit reset") = Some(std::time::Instant::now());
+    }
+    Ok(woke.is_some())
 }
 
 #[derive(Deserialize)]
@@ -556,7 +667,7 @@ pub(crate) async fn set_route(
     .bind(&login)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((Json(plan), status, _)) = row else {
+    let Some((Json(mut plan), status, _)) = row else {
         return Err(crate::conflict(
             "This work is no longer running. Switch models on active or paused work.",
         ));
@@ -588,6 +699,9 @@ pub(crate) async fn set_route(
             .execute(&mut *tx)
             .await?;
     }
+    if waiting_seat(&plan, &request.role, request.unit) {
+        go_on(&mut tx, id, &mut plan, &lead).await?;
+    }
     tx.commit().await?;
     if stopping {
         crate::scheduler::interrupt(id);
@@ -613,9 +727,20 @@ pub(crate) async fn answer(
     Path(id): Path<Uuid>,
     axum::Json(answer): axum::Json<LimitAnswer>,
 ) -> Api {
-    let lead = match (answer.choice.as_str(), answer.pick) {
-        ("continue", Some(pick)) => {
-            let lead = pick.lead();
+    if !matches!(
+        (answer.choice.as_str(), &answer.pick),
+        ("continue", Some(_)) | ("wait", None)
+    ) {
+        return Err(bad(
+            "Continue with a model from the list, or wait for the reset.",
+        ));
+    }
+    let lead = answer.pick.map(Pick::lead);
+    if let Some(done) = resume::answer(&app, &login, id, lead.as_ref()).await? {
+        return Ok(axum::Json(done));
+    }
+    let lead = match lead {
+        Some(lead) => {
             let seat = sqlx::query_scalar::<_, Option<String>>(
                 "SELECT r.delivery->'paused'->>'seat' FROM runs r
                  JOIN conversations c ON c.id=r.conversation_id
@@ -630,12 +755,7 @@ pub(crate) async fn answer(
             listed(&app, &login, id, &seat, &lead).await?;
             Some(lead)
         }
-        ("wait", None) => None,
-        _ => {
-            return Err(bad(
-                "Continue with a model from the list, or wait for the reset.",
-            ));
-        }
+        None => None,
     };
     let mut tx = app.db.begin().await?;
     let row = sqlx::query_as::<_, (Json<Plan>, Option<Uuid>, String)>(
@@ -644,7 +764,7 @@ pub(crate) async fn answer(
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
          WHERE r.id=$1 AND c.owner_login=$2 AND r.status='blocked' AND NOT r.cancel_requested
            AND r.delivery->>'stage'='limited'
-           AND NOT EXISTS (SELECT FROM runs newer WHERE newer.conversation_id=c.id
+           AND NOT EXISTS (SELECT FROM runs newer WHERE newer.conversation_id=c.id AND newer.kind<>'ask'
                AND (newer.created_at,newer.id)>(r.created_at,r.id))
          FOR UPDATE OF r FOR SHARE OF c,m",
     )
@@ -669,11 +789,6 @@ pub(crate) async fn answer(
         return Err(crate::conflict("This step is no longer paused."));
     };
     let Some(lead) = lead else {
-        if pause.reset_at.is_none() {
-            return Err(bad(
-                "The reset time is unknown. Continue with a model when you are ready.",
-            ));
-        }
         pause.choice = Some("wait".into());
         sqlx::query("UPDATE runs SET delivery=$2 WHERE id=$1")
             .bind(id)
@@ -701,10 +816,6 @@ pub(crate) async fn answer(
     }
     let seat = pause.at.seat.clone();
     let unit = pause.at.unit;
-    pause.choice = Some("continue".into());
-    // The operator asked for this model: it is not held back by its limit.
-    plan.limits.retain(|m| m.provider != lead.provider);
-    plan.stage = "continuing".into();
     sqlx::query(
         "INSERT INTO route_overrides(run_id,role,unit,provider,model,effort,set_by)
          VALUES($1,$2,$3,$4,$5,$6,'operator')",
@@ -717,18 +828,7 @@ pub(crate) async fn answer(
     .bind(&lead.effort)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "UPDATE runs SET delivery=$2,question=NULL,status='queued',finished_at=NULL,progress=$3
-         WHERE id=$1",
-    )
-    .bind(id)
-    .bind(Json(&plan))
-    .bind(format!(
-        "Queued to continue on {}",
-        provider_name(&lead.provider)
-    ))
-    .execute(&mut *tx)
-    .await?;
+    go_on(&mut tx, id, &mut plan, &lead).await?;
     tx.commit().await?;
     app.changed();
     Ok(axum::Json(json!({"ok":true})))
@@ -754,11 +854,12 @@ mod tests {
 
     #[test]
     fn a_pause_names_the_seat_the_provider_and_the_reset() {
-        let line = pause_line(&step(Some(2)), "claude", Some(now() + 600));
+        let line = pause_line(&step(Some(2)), "claude", Some(now() + 600), 0);
         assert!(line.starts_with("DEV unit 2 paused: Claude Code usage limit until "));
         assert!(line.contains(" UTC. ") && !line.contains('\n'));
-        let unknown = pause_line(&step(None), "codex", None);
+        let unknown = pause_line(&step(None), "codex", None, now() + 900);
         assert!(unknown.starts_with("DEV paused: Codex hit its usage limit"));
+        assert!(unknown.contains("tries again by itself at "));
     }
 
     #[test]

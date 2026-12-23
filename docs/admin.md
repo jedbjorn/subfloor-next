@@ -65,7 +65,7 @@ Your DevOps chats are listed down the left, newest first. Each shows its title, 
 
 Pressing an example, a machine or a project puts words in your message. Nothing is sent until you send it. On a narrower window, **Reference** in the bar opens the panel.
 
-One request runs up to 200 operations, each within `SF_TIMEOUT` and all within four times that. Each receipt appears in the chat as it happens, and **Cancel** stops the request between or during steps. A stopped service never replays an interrupted change.
+One request runs up to 200 operations, each within `SF_TIMEOUT` and all within four times that. Each receipt appears in the chat as it happens, and **Cancel** stops the request between or during steps. After a restart the request goes on by itself. A change that was under way is not repeated: the agent is told its result is unknown and checks first.
 
 OPS shares the server's turns with project work. Close the client if needed. The owner can open [Check in](delivery.md#check-in-across-projects) on Welcome, from DevOps or in the Linux tray. Choose **Reply in chat** to open that specific conversation. Sending starts a new DevOps turn. **Set aside** clears a stopped question and preserves its history.
 

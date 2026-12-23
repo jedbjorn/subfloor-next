@@ -42,6 +42,7 @@ mod questions;
 mod records;
 mod report;
 mod research;
+mod resume;
 mod runner;
 mod scheduler;
 mod server_update;
@@ -542,6 +543,7 @@ async fn daemon() -> Result<()> {
     environments::broker::recover(&app).await?;
     diagnostics::expire(&app).await?;
     background::recover(&app).await?;
+    resume::alive(&app.db, false).await?;
     harness_updates::recover(&app).await?;
     maintenance::events::recover(&app).await?;
     maintenance::notify::recover(&app).await?;
@@ -577,7 +579,7 @@ async fn daemon() -> Result<()> {
     let maintenance = async {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;
-            sqlx::query("SELECT 1").execute(&mut lock).await?;
+            resume::alive(&mut lock, false).await?;
             outputs::expire(&app).await?;
             diagnostics::expire(&app).await?;
             app.markdown.maintain(&app.db).await?;
@@ -612,6 +614,8 @@ async fn daemon() -> Result<()> {
         _=tokio::signal::ctrl_c()=>{},
         Err(error)=maintenance=>eprintln!("Lost database connection: {error}"),
     }
+    // What runs now goes on after the next start (src/resume.rs).
+    resume::stop();
     let _ = shutdown.send(true);
     research::egress::shutdown();
     app.markdown.clear();
@@ -619,5 +623,7 @@ async fn daemon() -> Result<()> {
         tokio::join!(worker, checks)
     })
     .await;
+    // Not a crash. After a lost database this cannot be said, nor is it so.
+    let _ = resume::alive(&app.db, true).await;
     Ok(())
 }

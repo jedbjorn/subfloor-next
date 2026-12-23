@@ -63,6 +63,8 @@ export interface Thread extends WorkRefs {
   role: Role
   /** The seat that last took a turn here, such as 2 for DEV 2. */
   lane?: number | null
+  /** Its last turn waits on a usage limit and goes on by itself. */
+  paused?: true
   status: Status
   kind: Kind
   preview: string
@@ -223,6 +225,8 @@ export interface JobSummary {
   state: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'lost'
   exit_code: number | null
   cancel_requested: boolean
+  /** Times it started over after the server went down. */
+  restarts?: number
 }
 
 export interface Job extends JobSummary, WorkRefs {
@@ -411,8 +415,12 @@ export interface Run extends WorkRefs {
   route_reason: string | null
   /** Command access the run launched with. Absent on runs before 0076. */
   commands?: RunCommands | null
-  /** An Ask or unreviewed Build turn that stopped at a usage limit. */
-  limited?: { provider: string; reset_at: number | null } | null
+  /** A single turn that met a usage limit. */
+  limited?: { provider: string; reset_at: number | null; choice?: 'wait' } | null
+  /** Why the turn went on after a break (src/resume.rs). */
+  resume?: 'restart' | 'sleep' | 'limit' | 'switch' | null
+  /** Paused at a usage limit: it goes on by itself then. */
+  resume_ms?: number | null
   /** Stopped at the usage reserve; the person can let it go over. */
   reserve_held?: boolean
   input_open: boolean

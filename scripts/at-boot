@@ -1,0 +1,48 @@
+# Start Subfloor with this computer, also before anyone signs in: a systemd
+# user unit, and lingering for this account. Work the computer went down with
+# goes on then (src/resume.rs). Source after scripts/env from the install's root.
+boot_unit="$HOME/.config/systemd/user/subfloor-next.service"
+boot_link="$HOME/.config/systemd/user/default.target.wants/subfloor-next.service"
+boot_mark="# Written by Subfloor's setup. Remove it with: scripts/subfloor setup --no-autostart"
+
+# Only the account's own install with nothing special set: the unit would not
+# know a chosen state folder or port. Never a scratch server.
+boot_able() {
+    [[ ${SF_SCRATCH_SERVER:-} != 1 && ${SF_PORT_DEFAULT:-} == 1 && $SF_STATE == "$HOME/.local/state/subfloor-next" ]] &&
+        [[ -z ${XDG_STATE_HOME:-}${XDG_CONFIG_HOME:-}${SF_DATABASE_URL:-} && $PWD != *['"\$%']* && $PWD != *[[:cntrl:]]* ]] &&
+        command -v systemctl >/dev/null && command -v loginctl >/dev/null &&
+        systemctl --user show-environment >/dev/null 2>&1
+}
+# A unit someone wrote or changed by hand stays as it is.
+boot_ours() { [[ ! -e $boot_unit && ! -L $boot_unit ]] || { [[ ! -L $boot_unit ]] && [[ $(head -n1 "$boot_unit") == "$boot_mark" ]]; }; }
+boot_is_on() { [[ -L $boot_link ]] && boot_ours && grep -qxF "ExecStart=\"$PWD/scripts/subfloor\" start" "$boot_unit" 2>/dev/null; }
+boot_on() {
+    boot_ours || return 1
+    # The provider CLIs are found on the PATH of the person who ran setup.
+    local path=$PATH
+    if [[ $path == *['"\$%']* || $path == *[[:cntrl:]]* ]]; then path=/usr/local/bin:/usr/bin:/bin; fi
+    mkdir -p "${boot_unit%/*}" &&
+        cat > "$boot_unit" <<UNIT && systemctl --user daemon-reload && systemctl --user enable subfloor-next.service &&
+$boot_mark
+[Unit]
+Description=Subfloor Next
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment="PATH=$path"
+ExecStart="$PWD/scripts/subfloor" start
+ExecStop="$PWD/scripts/subfloor" stop
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target
+UNIT
+        loginctl enable-linger
+}
+# Lingering stays: other services of this account may rely on it.
+boot_off() {
+    [[ -e $boot_unit ]] && boot_ours || return 1
+    rm -f -- "$boot_link" "$boot_unit"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+}

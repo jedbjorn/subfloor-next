@@ -113,6 +113,7 @@ async fn read(
         "SELECT to_jsonb(turn) FROM (
             SELECT r.id,r.conversation_id,q.request_id,r.status,r.progress,r.cancel_requested,
                    r.created_at,r.finished_at,r.prompt,r.answer,r.kind,r.provider,r.model,r.effort,r.skills,r.context_stats,
+                   r.resume,run_ms(r.resume_at) AS resume_ms,r.limited,
                    CASE WHEN r.question IS NOT NULL THEN
                        (SELECT question FROM check_in WHERE id=r.id AND owner_login=$2) END AS question,
                    role_message_items(r.id,$2) AS role_messages
@@ -422,7 +423,11 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     // as reviewed work does.
     let limit = Duration::from_secs(app.cfg.timeout);
     let deadline = tokio::time::Instant::now() + crate::runner::ceiling(limit);
-    let mut ledger = operations::Ledger::default();
+    // After a cut the saved receipts say what is done, and the note says what
+    // may be half done.
+    let cut = crate::resume::load(app, id).await?;
+    let mut ledger = operations::Ledger::from_saved(cut.as_ref().and_then(|c| c.receipt.clone()));
+    let note = cut.map(|c| c.note()).unwrap_or_default();
     ledger.deadline = Some(deadline);
     for step in 1..=MAX_STEPS {
         if step > 1 && !still_running(app, id).await? {
@@ -451,13 +456,14 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             )
         };
         let prompt = format!(
-            "Subfloor. Role OPS. You are the server owner's DevOps agent. The host carries out the operations you choose.\n\nmanage-fleet\n{fleet}\n{guide}{advice}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{label}\n{request}",
+            "Subfloor. Role OPS. You are the server owner's DevOps agent. The host carries out the operations you choose.\n\nmanage-fleet\n{fleet}\n{guide}{advice}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{note}{label}\n{request}",
             fleet = skills::body(include_str!("../skills/manage-fleet/SKILL.md")),
             guide = jobs::communication(),
             advice = jobs::SETUP_ADVICE,
             research = research::tool::guidance("OPS", "ops", &a.lead.provider),
             question = checkin::GUIDANCE,
             inventory = context.prompt(),
+            note = if step == 1 { note.as_str() } else { "" },
             request = a.prompt
         );
         if step > 1 {
@@ -507,6 +513,10 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         };
         let result = match jobs::dispatch_operations(app, id, LOCAL, &job, &mut stop).await {
             Ok(result) => result,
+            // Goes on later (src/jobs.rs).
+            Err(e) if crate::resume::stopping() || e.is::<crate::runner::limits::Limited>() => {
+                return Err(e);
+            }
             // A later step's failure keeps the receipts already saved.
             Err(e) if ledger.taken => {
                 ledger.stop(&format!("The model stopped before the next step: {e}"));
@@ -517,7 +527,12 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         if let Err(e) = models::record_more(app, id, &result.telemetry).await {
             eprintln!("Failed to record usage for {id}: {e}");
         }
-        match operations::step(app, context, &result.answer, stop.clone(), &mut ledger).await? {
+        let next =
+            operations::step(app, context, &result.answer, stop.clone(), &mut ledger).await?;
+        if matches!(next, operations::Next::Stopped) && crate::resume::stopping() {
+            anyhow::bail!("The server stopped during an operation.");
+        }
+        match next {
             operations::Next::Applied if step == MAX_STEPS => ledger.stop(&format!(
                 "Stopped after {MAX_STEPS} operations, the most one request runs. Ask DevOps to carry on."
             )),

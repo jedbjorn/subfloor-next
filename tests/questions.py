@@ -157,11 +157,18 @@ def check(h, project, fresh, root):
             h.daemon.kill()
             h.daemon.wait(timeout=10)
             h.launch()
-        done = wait(turn, "cancelled" if cancel else "blocked")
-        assert done["questions"][0]["status"] == "interrupted" and not usage(turn)
+            # The turn goes on and asks again. The old call takes no answer.
+            again = current(turn)
+            assert again["id"] != batch["id"]
+            api(path(batch), response(choice(0)), status=409)
+            api(path(again), response(choice(1)))
+        done = wait(turn, "cancelled" if cancel else "complete")
+        assert [q["status"] for q in done["questions"]] == ["interrupted", *([] if cancel else ["sent"])]
         assert not api("questions") and "question" not in done
+        if cancel:
+            assert not usage(turn)
         api(path(batch), response(choice(0)), status=409)
-    print("✓ Cancellation and killed host discard pending calls without replay", flush=True)
+    print("✓ Cancellation discards a pending question; a killed host asks it again", flush=True)
 
     (Path(api("connections/profile", {"login": h.USER})["home"])/"connected").touch()
     for role in ("admin", "remove"):

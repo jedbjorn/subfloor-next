@@ -247,21 +247,16 @@ def exercise(h, calculator, fresh):
     done(pair[1])
     print("✓ Cancel stopped the right one of two running turns", flush=True)
 
-    # A restart recovers every running turn the way one is recovered.
-    def restart(turns):
-        h.stop()
-        h.launch()
-        return [(row(t)["status"], row(t)["progress"]) for t in turns]
-    alone = turn(alpha, "ask", "Restart alone HOLD:" + name("w1"))
-    running(alone, "w1")
-    [single] = restart([alone])
-    assert single[0] in ("blocked", "failed"), single
-    both = [turn(alpha, "ask", "Restart one HOLD:" + name("w2")), turn(bravo, "ask", "Restart two HOLD:" + name("w3"), "claude")]
-    for t, label in zip(both, ("w2", "w3")):
+    # After a restart every turn that ran goes on, one or several.
+    cut = [turn(alpha, "ask", "Restart one HOLD:" + name("w1")), turn(bravo, "ask", "Restart two HOLD:" + name("w2"), "claude")]
+    for t, label in zip(cut, ("w1", "w2")):
         running(t, label)
-    assert restart(both) == [single, single]
-    release("w1", "w2", "w3")
-    print(f"✓ A restart with two turns running ended both as one is ended: {single[0]}, \"{single[1]}\"", flush=True)
+    h.stop()
+    release("w1", "w2")
+    h.launch()
+    for t in cut:
+        assert done(t)["resume"] == "restart", row(t)
+    print("✓ After a restart both turns that ran go on and finish", flush=True)
 
     # Four reviewed Builds of one project at once: every delivery record arrives, no pool timeout.
     request("server/turns", {"turns": 6})

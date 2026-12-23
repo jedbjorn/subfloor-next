@@ -14,7 +14,7 @@ fn scratch() -> bool {
 }
 
 /// A test override, honoured only by a scratch server.
-pub(super) fn test_override(name: &str) -> Option<String> {
+pub(crate) fn test_override(name: &str) -> Option<String> {
     scratch()
         .then(|| std::env::var(name).ok())
         .flatten()

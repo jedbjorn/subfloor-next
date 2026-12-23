@@ -119,7 +119,21 @@
     if (!stale) capture()
   }
 
+  // The last turn waits on a usage limit: another model carries it on.
+  async function carryOn({ provider, model, effort }: Selection) {
+    draft.busy = true
+    draft.error = ''
+    try {
+      await api('/runs/' + latest!.id + '/limit', { choice: 'continue', pick: { provider, model, effort } }, AbortSignal.timeout(15000))
+      await ws.refresh()
+      draft.selection = initialSelection(ws.role, latest)
+    } catch (e) {
+      draft.error = message(e)
+    } finally { finish() }
+  }
+
   function select(selection: Selection) {
+    if (latest?.resume_ms && !latest.delivery && selection.model && !draft.prompt.trim() && !busy) return void carryOn(selection)
     change(() => {
       draft.selection = selection
       draft.choseLead = true

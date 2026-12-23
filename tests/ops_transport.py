@@ -171,6 +171,11 @@ elif args[0] == "status":
     print((state / "tailnet").read_text())
 else:
     (state / "contact").touch()
+    gate = state / "hold-transport"
+    if gate.exists():
+        gate.write_text("held")
+        while gate.exists():
+            time.sleep(.05)
     assert args[-3:-1] == ["--", "dev-builder"]
     assert args[:1] == ["-F"]
     assert {"-T", "-oStrictHostKeyChecking=yes", "-oForwardAgent=no", "-oBatchMode=yes",
