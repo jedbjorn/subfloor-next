@@ -67,7 +67,8 @@ try {
     const animations = plates.map(el => el.getAnimations()[0])
     const delays = animations.map(animation => animation.effect.getTiming().delay)
     return { delays, frames: [0, 540, 1000].map(ms => {
-      animations.forEach((animation, i) => animation.currentTime = delays[i] + ms)
+      // Whole turns later: the page's clock makes the delays negative, and a time before 0 shows nothing.
+      animations.forEach((animation, i) => animation.currentTime = delays[i] + 100 * animation.effect.getTiming().duration + ms)
       return {
         y: plates.map(el => el.getBoundingClientRect().y),
         opacity: plates.map(el => +getComputedStyle(el).opacity),
