@@ -119,8 +119,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         crate::questions::enabled(job),
     )
     .await?;
-    // OpenCode reads the declared server's tools while it opens the session.
-    daemon.ready()?;
+    daemon.ready().await?;
     progress.note(if ask {
         "OpenCode is investigating with read-only file tools"
     } else {

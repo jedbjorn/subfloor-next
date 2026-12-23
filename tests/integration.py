@@ -31,6 +31,8 @@ draft_pr_test = False
 teammates_test = False
 # Called after every daemon start, e.g. to store fixture vault entries once.
 ready = []
+# Installed CLIs against scripted answers on loopback, never a real provider.
+NATIVE = any(a.startswith("--native") for a in sys.argv[1:])
 CHECK = "python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"
 
 
@@ -2147,13 +2149,15 @@ def private_network():
     """Run again in a network of its own, so ports this computer really uses
     (Tailscale's included) never meet the suite's and suites can run side by
     side. A dummy interface keeps browsers online; with no route out, any
-    other connection fails at once instead of waiting. Checks that use a real
-    provider, SF_TEST_NET=host and hosts without user namespaces keep the
+    other connection fails at once instead of waiting. A real provider (--live),
+    SF_TEST_NET=host and hosts without user namespaces keep the
     ordinary network."""
-    if os.environ.get("SF_TEST_NET") or "--live" in sys.argv or any(a.startswith("--native") for a in sys.argv[1:]):
+    if os.environ.get("SF_TEST_NET") or "--live" in sys.argv:
         return
     ids = [f"--map-user={os.getuid()}", f"--map-group={os.getgid()}"]
-    enter = ["unshare", "--map-root-user", "--net", "sh", "-c",
+    # Installed CLIs keep their test folder in /var/tmp (below): in memory here.
+    memory = "mount -t tmpfs -o mode=1777 tmpfs /var/tmp && " if NATIVE else ""
+    enter = ["unshare", "--map-root-user", "--net", *(["--mount"] if NATIVE else []), "sh", "-c", memory +
              "ip link set lo up && ip link add d0 type dummy && ip addr add 192.0.2.2/24 dev d0 && "
              'ip link set d0 up && exec "$@"', "sh",
              "unshare", "--user", *ids]
@@ -2279,7 +2283,9 @@ if __name__=="__main__":
         import native_opencode
         native_opencode.check()
         sys.exit(0)
-    with scratch.folder("subfloor-") as tmp:
+    # An Ask turn has a /tmp of its own. The installed CLIs' profiles and the
+    # files they must not reach stay visible outside it, as in a real install.
+    with scratch.folder("subfloor-", dir="/var/tmp" if NATIVE else None) as tmp:
         fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv or "--ssh-broker" in sys.argv
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or pr_watch_test or merge_test or draft_pr_test or "--github" in sys.argv or "--github-ui" in sys.argv
@@ -2292,7 +2298,13 @@ if __name__=="__main__":
                 if key not in {"SF_TEST_WEB", "SF_TEST_MIGRATIONS", "SF_SCREENSHOTS", "CHROMIUM"}:
                     del os.environ[key]
             os.environ.update(HOME=tmp, PATH="/usr/bin:/bin", LANG="C.UTF-8")
-        if isolated or native_question or native_docs or "--git-handoff" in sys.argv or "--git-handoff-ui" in sys.argv:
+        if NATIVE:
+            # PATH finds the installed CLIs. Nothing else of this account goes along.
+            for key in list(os.environ):
+                if key not in {"PATH", "TMPDIR", "SF_CODEX", "SF_CLAUDE"} and not key.startswith("SF_TEST_"):
+                    del os.environ[key]
+            os.environ.update(HOME=tmp, LANG="C.UTF-8")
+        if isolated or NATIVE or "--git-handoff" in sys.argv or "--git-handoff-ui" in sys.argv:
             for key in list(os.environ):
                 if key.startswith("GIT_"):
                     del os.environ[key]
@@ -2407,12 +2419,14 @@ if __name__=="__main__":
         if fake_opencode:
             import opencode
             opencode.configure(sys.modules[__name__])
-        native=native_question or native_docs or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv
-        if native:
+        if NATIVE:
             import native_steering
-            native_steering.setup(env,Path(tmp),codex_only=native_docs or "--native-questions" in sys.argv)
-        live=not native and "--live" in sys.argv
-        if not live and not native:
+            only = {"--native-docs":"codex", "--native-questions":"codex", "--native-claude-questions":"claude"}
+            needs = tuple(v for k,v in only.items() if k in sys.argv) or ("codex","claude")
+            env["CODEX_HOME"]=str(Path(tmp)/"no-codex-home")  # Its setup replaces this.
+            native_steering.setup(env,Path(tmp),needs)
+        live=not NATIVE and "--live" in sys.argv
+        if not live and not NATIVE:
             fixture_home=Path(tmp)/"fixture-codex-home"
             fixture_home.mkdir(mode=0o700)
             env.update(CODEX_HOME=str(fixture_home))
@@ -2487,7 +2501,7 @@ if __name__=="__main__":
             elif "--native-streams" in sys.argv:
                 import streams
                 streams.native(sys.modules[__name__], repo)
-            elif native:
+            elif NATIVE:
                 native_steering.exercise(repo, request, wait_for, await_input, update, sql)
             elif setup_test:
                 # Setup's last step against a real server, the fake Tailscale and a fake sudo.

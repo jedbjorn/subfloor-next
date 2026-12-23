@@ -563,7 +563,9 @@ async fn admit_now(app: &App) -> sqlx::Result<()> {
 
 /// Admit queued runs as slots free up, until shutdown.
 pub(crate) async fn worker(app: App, mut shutdown: watch::Receiver<bool>) {
-    crate::resume::network().await;
+    const LEFT: &str =
+        "SELECT EXISTS(SELECT FROM research_runs WHERE status IN ('queued','running'))";
+    crate::resume::reconnect(&app, LEFT).await;
     while !*shutdown.borrow() {
         if let Err(e) = admit_now(&app).await {
             eprintln!("Could not start queued research: {e}");

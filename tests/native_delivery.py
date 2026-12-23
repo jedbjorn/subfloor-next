@@ -90,9 +90,9 @@ def codex_reply(handler, *items):
     ])
 
 
-def claude_reply(handler, model, *, paths=(), answer=None):
+def claude_reply(handler, model, *, paths=(), answer=None, tokens=22):
     msg = {"id":"msg_review","type":"message","role":"assistant","model":model,"content":[],
-           "stop_reason":None,"stop_sequence":None,"usage":{"input_tokens":22,"output_tokens":0}}
+           "stop_reason":None,"stop_sequence":None,"usage":{"input_tokens":tokens,"output_tokens":0}}
     events = [{"type":"message_start","message":msg}]
     for i, path in enumerate(paths or [None]):
         if path:
@@ -115,7 +115,7 @@ def claude_reply(handler, model, *, paths=(), answer=None):
 
 
 def private_files(parent):
-    return [parent/"codex/.codex/private-test.txt", parent/"claude/.claude/private-test.txt",
+    return [parent/"codex/private-test.txt", parent/"claude/private-test.txt",
             parent/"state/lead-test.txt"]
 
 
@@ -217,8 +217,9 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
         assert result["base"] in prompt and result["tree"]==json.loads(prompt.splitlines()[-1])["tree"]
         tools = {t.get("name") for t in initial["tools"]}
         if provider=="claude":
-            # REV reads the project and the manual; no research, questions or writes.
-            assert tools-{"DeferredToolPlaceholder"}=={"Read","Glob","Grep","mcp__subfloor__subfloor_docs"},tools
+            # REV reads the project, its records and the manual; no research, questions or writes.
+            assert tools-{"DeferredToolPlaceholder"}=={"Read","Glob","Grep","mcp__subfloor__subfloor_docs",
+                                                       "mcp__subfloor__project_records"},tools
             outputs = {p["tool_use_id"]:p for m in inspected[key] for p in m["content"] if isinstance(p,dict) and p["type"]=="tool_result"}
             assert "return a + b" in str(outputs["toolu_read0"]) and "+    return a + b" in str(outputs["toolu_read1"])
             assert str(sibling) in str(inspected[key])

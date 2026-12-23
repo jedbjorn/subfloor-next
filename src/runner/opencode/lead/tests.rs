@@ -174,7 +174,7 @@ async fn runs_without_tools_keep_their_config_byte_for_byte() {
         let mut none = none;
         none.open(Duration::from_secs(1)).unwrap();
         assert!(none.token().is_none() && none.lease.is_none());
-        none.ready().unwrap();
+        none.ready().await.unwrap();
     }
 }
 

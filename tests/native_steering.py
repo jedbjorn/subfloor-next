@@ -32,24 +32,26 @@ RESUMED = "Include the currency symbol for invoice 735."
 JOB = "Exercise the offline command helper."
 
 
-def setup(env, root, *, codex_only=False):
+def setup(env, root, providers=("codex","claude")):
     if not __debug__:
         sys.exit("Run the native checks with Python assertions enabled")
     delivery["test_user_text"]()
     env["HOME"] = str(root/"operator")
     (root/"operator").mkdir(mode=0o700)
-    for provider in (("codex",) if codex_only else ("codex","claude")):
+    for provider in providers:
         name = "SF_"+provider.upper()
         cli = shutil.which(os.environ.get(name,provider))
         if not cli:
-            sys.exit(f"Install {provider} or set {name}")
+            print(f"Skipped: {provider} is not installed. Install it or set {name}.",flush=True)
+            sys.exit(0)
         home = root/provider
         home.mkdir(mode=0o700)
-        (home/("."+provider)).mkdir(mode=0o700)
-        env["CODEX_HOME" if provider=="codex" else "CLAUDE_CONFIG_DIR"] = str(home/("."+provider))
+        # The CLI's own data folder is the one place an Ask turn can write, so the
+        # script keeps its markers and the recorded requests there too.
+        env["CODEX_HOME" if provider=="codex" else "CLAUDE_CONFIG_DIR"] = str(home)
         if provider == "codex":
             # Exercise the installed CLI's login status probe with a dummy key.
-            (home/".codex/auth.json").write_text(json.dumps({"OPENAI_API_KEY":"sk-disposable-test-only"}))
+            (home/"auth.json").write_text(json.dumps({"OPENAI_API_KEY":"sk-disposable-test-only"}))
         wrapper = root/("run-"+provider)
         args = ["unshare","--user","--map-root-user","--net","--",sys.executable,"-I",
                 str(Path(__file__).absolute()),provider,str(Path(cli).absolute()),str(home)]
@@ -173,13 +175,15 @@ def wrapper(provider, executable, home, *args):
     # unexpected home, even if an earlier test selected the wrong operator.
     member=home.parent/"native-member"
     profile=home.parent/"operator"
-    config=home
+    # The bot repair test in src/runner/tests.rs runs on an operator's profile.
+    config=home if home!=profile else home/("."+provider)
     if member.exists():
-        profile=config=Path(member.read_text())
+        profile=Path(member.read_text())
+        config=profile/("."+provider)
         if profile.parent!=home.parent/"state/profiles" or profile.resolve()!=profile:
             sys.exit("Unexpected native test member profile")
     key="CLAUDE_CONFIG_DIR" if claude else "CODEX_HOME"
-    if os.environ.get("HOME")!=str(profile) or os.environ.get(key)!=str(config/("."+provider)):
+    if os.environ.get("HOME")!=str(profile) or os.environ.get(key)!=str(config):
         sys.exit("Wrong native CLI profile")
     env.update(HOME=str(profile))
     env[key] = os.environ[key]

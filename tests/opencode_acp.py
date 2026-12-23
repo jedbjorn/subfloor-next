@@ -755,8 +755,7 @@ assert start["params"]["cwd"] == "/workspace" and not start["params"]["mcpServer
 memo = Path("/data/fixture-session")
 options = [{"id": "model", "currentValue": model, "options": [{"value": model, "name": model}]}]
 resumed = start["method"] == "session/resume"
-if lead_names:
-    # Real 2.6.3 connects the server for new and resumed sessions alike.
+if lead_names and not resumed:
     lead_connect(lead_names)
 if resumed:
     session = start["params"]["sessionId"]
@@ -772,6 +771,11 @@ else:
 select = receive("session/set_config_option")
 assert select["params"] == {"sessionId": session, "configId": "model", "value": model}
 reply(select, configOptions=options)
+if lead_names and resumed:
+    # Real 2.6.3 opens a session, new or resumed, without waiting for the
+    # server: on a busy computer it connects only now.
+    time.sleep(.5)
+    lead_connect(lead_names)
 
 updates = []
 prompt = None
