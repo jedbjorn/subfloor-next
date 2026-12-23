@@ -70,6 +70,10 @@ export async function starters(page, url, { project, custom, other, queued }, sh
   assert.equal(saved.presets.filter(p => p.fallback?.allow_unknown === false).length, 15)
   assert.deepEqual(posts, [endpoint + '/presets/fill', endpoint + '/presets/fill'])
   assert.equal(await setup.count(), 0)
+  // The heading keeps one line on a phone.
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert(await page.getByRole('heading', { name: 'Model presets' }).evaluate(el => el.getClientRects().length === 1 && el.offsetHeight < 40))
+  await shot('presets-phone')
   await button('Edit ADM preset').click()
   await button('Use host defaults').click()
   await setup.waitFor()

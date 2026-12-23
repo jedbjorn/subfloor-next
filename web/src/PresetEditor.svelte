@@ -213,6 +213,7 @@
   @media (max-width: 720px) {
     .role { grid-template-columns: minmax(0,1fr) auto; gap: 7px }
     .role > .row:first-child { flex-wrap: wrap }
+    .heading h2 { flex-basis: 100% }
     .lead { grid-area: 2 / 1 / 3 / 2 }
     .buttons { grid-area: 1 / 2 / 3 / 3; flex-direction: column; gap: 4px }
     .source { display: none }
