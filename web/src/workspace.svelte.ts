@@ -4,7 +4,7 @@ import { readActivity } from './activity'
 import { emptyPlan, type Plan, type PlanDoc } from './planning'
 import { featureLabel, specLabel, streamLabel } from './references'
 import type { LeadRequest, Selection } from './models.svelte'
-import type { HelperChoice, HelperGrant } from './mixed'
+import type { HelperChoice } from './mixed'
 import { adminViews, type AdminView } from './environments'
 import { compact } from './viewport.svelte'
 import type { Launch, Policy } from './deliveryDefaults'
@@ -48,7 +48,7 @@ export type Draft = {
   prompt: string; kind: Exclude<Kind, 'sprint'>; selection: Selection; last?: string
   target?: string; updateId?: string; wake: boolean; busy?: boolean; error?: string
   review?: BuildReview | null
-  helpers?: HelperGrant | null
+  helpers?: HelperChoice[] | null
   /** The New chat card chosen for this draft (starters.ts). */
   starter?: string
   snapshot?: string

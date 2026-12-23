@@ -6,7 +6,6 @@ export type HelperChoice = {
   expected_fallback: Fallback | null
 }
 
-export type HelperGrant = { lead: Lead; choices: HelperChoice[] }
 export type HelperReceipt = {
   choices: HelperChoice[]
   calls: (Lead & {
@@ -24,9 +23,7 @@ export function helperChoices(): HelperChoice[] {
   for (const workload of ['quick', 'medium', 'big'] as const) {
     if (!models.saved('DEV', workload)) continue
     const { expected, expected_fallback } = models.request('DEV', { workload })
-    if (expected.provider !== 'opencode' && expected_fallback?.provider !== 'opencode') {
-      choices.push({ workload, expected, expected_fallback })
-    }
+    choices.push({ workload, expected, expected_fallback })
   }
   return choices
 }
@@ -42,9 +39,9 @@ export function sameChoice(a: HelperChoice, b: HelperChoice) {
 }
 
 // Keep the exact models the caller saw. A live preset change requires another review.
-export function matchesGrant(grant: HelperGrant, lead: Lead) {
+export function stillSaved(choices: HelperChoice[]) {
   const saved = helperChoices()
-  return sameLead(grant.lead, lead) && grant.choices.every(choice => saved.some(s => sameChoice(choice, s)))
+  return choices.every(choice => saved.some(s => sameChoice(choice, s)))
 }
 
 export function helperLabel(lead: Lead) {

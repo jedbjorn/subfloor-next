@@ -30,7 +30,7 @@
     selection = { workload }
     editing = false
   }
-  export function edit() {
+  function edit() {
     provider = current.provider
     model = provider === 'opencode' ? current.model : selection.model ?? (override || pinned ? selection.previous?.model : '') ?? ''
     effort = provider === 'opencode' ? current.expected.effort ?? '' : selection.effort ?? (override || pinned ? selection.previous?.effort : '') ?? ''

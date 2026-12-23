@@ -103,8 +103,7 @@
   let pln = $derived(planning || v.kind === 'mini-sprint')
   let others = $derived(otherSwitches(v.kind, offer, review))
   let lead = $derived(models.resolve('DEV', v.selection))
-  let canWake = $derived(v.kind !== 'mini-sprint' && lead.provider === 'codex')
-  let wake = $derived(!review && canWake && v.wake)
+  let wake = $derived(!review && v.wake)
   let repairs = $derived(repairLimit(v.repairs, v.drive))
   let merge = $derived(sprint && review && mergeSettings.github && v.merge)
   let units = $derived(planning ? v.maxUnits : 1)
@@ -344,7 +343,7 @@
           <span class="dim small hint">{!repairs ? 'Stops at the first request for changes.'
             : `${v.drive ? 'Live drive always repairs.' : 'Repairs until REV approves.'} Asks you after ${rounds} rounds, then every 3.`}</span>
         {/if}
-        {#if canWake}
+        {#if v.kind !== 'mini-sprint'}
           <JobWake bind:checked={v.wake} disabled={review}/>
           {#if review}<p class="dim small hint">Job wake requires DEV only.</p>{/if}
         {/if}

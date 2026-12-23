@@ -5,7 +5,7 @@
   import { devSetup } from './devSetup.svelte'
   import { direct, quality, repairLimit, unitChoices, type Policy, type Slot } from './deliveryDefaults'
   import { helperChoices, helperLabel, fallbackLabel } from './mixed'
-  import { models, workloads } from './models.svelte'
+  import { workloads } from './models.svelte'
   import { api, ApiError, message } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { Button, Checkbox, Segmented } from './lib/ui'
@@ -58,7 +58,6 @@
     <button class="link both" onclick={() => { style('quick', true); style('medium', true) }}>Use Quality for quick and medium</button>
     {#each slots as slot}
       {const policy = $derived(values[slot])}
-      {const lead = $derived(models.resolve('DEV', {workload: slot}))}
       <section>
         <div class="row wrap">
           <h3 class="grow">{workloads[slot]}</h3>
@@ -71,7 +70,7 @@
         {#if options.length || policy.helpers.length}
           <details>
             <summary>Mixed helpers · {policy.helpers.length ? policy.helpers.length + ' allowed' : 'Off'}</summary>
-            <p class="dim">Paid calls, one at a time. DEV shares text with the latest presets and fallbacks.</p>
+            <p class="dim">DEV can ask these models for advice.</p>
             {#each options as option}
               <Checkbox value={option.workload} bind:group={values[slot].helpers}>
                 <span>{workloads[option.workload]} · {helperLabel(option.expected)}
@@ -85,8 +84,6 @@
           </details>
           {#if policy.helpers.some(key => !options.some(o => o.workload === key))}
             <p class="warn">A helper preset is unavailable. Restore it or turn off mixed helpers.</p>
-          {:else if policy.helpers.length && (lead.provider !== 'codex' || lead.alternate && !lead.alternate.standard)}
-            <p class="warn">Choose Codex without fallback in chat to use mixed helpers.</p>
           {/if}
         {/if}
       </section>
