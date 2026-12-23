@@ -93,8 +93,14 @@ fn only_server_names_can_be_created_or_deleted() {
         assert!(Owned::parse(adopted).is_none(), "{adopted}");
     }
     assert!(!Snapshot::parse("clean").unwrap().server_owned());
-    assert_eq!(Owned::fresh_generation("sf-fresh-7"), Some(7));
-    assert_eq!(Owned::fresh_generation("clean"), None);
+    assert_eq!(Owned::generation("sf-fresh-7", None), Some(7));
+    assert_eq!(Owned::generation("clean", None), None);
+    let project = Uuid::from_u128(0xabcdef12 << 96);
+    let ready = Owned::ready(project, 3);
+    assert_eq!(ready.as_str(), "sf-ready-abcdef12-3");
+    assert_eq!(Owned::generation(ready.as_str(), Some(project)), Some(3));
+    assert_eq!(Owned::generation(ready.as_str(), Some(Uuid::nil())), None);
+    assert_eq!(Owned::generation(ready.as_str(), None), None);
 }
 
 #[test]

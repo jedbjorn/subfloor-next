@@ -103,7 +103,7 @@ def install_libvirt(h, folder):
                                "with-creds": {"state": "shutoff", "created": made + 60},
                                "live-state": {"state": "running", "created": made + 120}}},
         "other-vm": {"state": "running"}}))
-    h.env["SF_VIRSH"] = str(virsh)
+    h.env.update(SF_VIRSH=str(virsh), SF_BOX_BOOT_SECONDS="15")
 
 
 class Box:

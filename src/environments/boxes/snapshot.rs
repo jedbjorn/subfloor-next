@@ -17,8 +17,14 @@ use uuid::Uuid;
 /// How long a guest gets to shut down by itself before the host powers it
 /// off. Only a box that is being reverted anyway is ever powered off.
 pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(60);
-/// How long a booted box has to answer over Tailscale SSH.
-pub const BOOT_WAIT: Duration = Duration::from_secs(150);
+/// How long a booted box has to answer over Tailscale SSH. The test suites
+/// shorten it.
+pub fn boot_wait() -> Duration {
+    let seconds = std::env::var("SF_BOX_BOOT_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok());
+    Duration::from_secs(seconds.unwrap_or(150))
+}
 /// The least free space a box needs to be adopted.
 const FREE_KIB: u64 = 2 * 1024 * 1024;
 
@@ -115,7 +121,7 @@ async fn mark(app: &App, machine: Uuid, op: Option<Value>) -> sqlx::Result<()> {
     Ok(())
 }
 
-async fn power(app: &App, machine: Uuid, power: Power) -> sqlx::Result<()> {
+pub(super) async fn power(app: &App, machine: Uuid, power: Power) -> sqlx::Result<()> {
     sqlx::query("UPDATE test_boxes SET power=$2 WHERE machine_id=$1")
         .bind(machine)
         .bind(power.as_str())
@@ -127,7 +133,7 @@ async fn power(app: &App, machine: Uuid, power: Power) -> sqlx::Result<()> {
 
 /// Run one hypervisor change with the in-flight marker around it. The
 /// marker stays only if this process dies before the call returns.
-async fn guarded<T>(
+pub(super) async fn guarded<T>(
     app: &App,
     vm: &Vm,
     op: &'static str,
@@ -230,7 +236,7 @@ pub async fn boot(
         Outcome::Unknown => return Ok(Err(Stop::Unknown("start"))),
     }
     power(app, vm.machine, Power::Running).await?;
-    if answer(target, BOOT_WAIT).await {
+    if answer(target, boot_wait()).await {
         Ok(Ok(()))
     } else {
         Ok(Err(Stop::NoAnswer))
@@ -291,6 +297,7 @@ pub async fn interrupted(app: &App, machine: Uuid, op: &str) -> sqlx::Result<()>
         "destroy" => "destroy",
         "start" => "start",
         "create" => "create",
+        "delete" => "delete",
         _ => "revert",
     };
     blocked(app, machine, &Stop::Unknown(op)).await?;
@@ -425,7 +432,7 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
     // The next free generation: never reuse a name already on the VM.
     let generation = names
         .iter()
-        .filter_map(|n| Owned::fresh_generation(n))
+        .filter_map(|n| Owned::generation(n, None))
         .max()
         .unwrap_or(0)
         + 1;
@@ -542,7 +549,7 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
 /// The adoption health check: the box answers as its account, has
 /// passwordless sudo and room to work, and holds no saved credentials.
 async fn health(target: &Target) -> Api<transport::Fingerprint> {
-    if !answer(target, BOOT_WAIT).await {
+    if !answer(target, boot_wait()).await {
         return Err(bad(NO_ANSWER));
     }
     let fingerprint = transport::fingerprint(target)

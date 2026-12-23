@@ -2,7 +2,7 @@
 //! holder, end leases whose run, heartbeat or time is gone, and release with
 //! the cleanup check. One driver per server; restart resumes host work.
 use super::{
-    exclusion,
+    exclusion, images,
     rules::{self, Ending, Phase, Settle},
     snapshot::{self, Stop, Vm},
 };
@@ -31,7 +31,7 @@ pub fn poke() {
 }
 
 /// Exclusive host work on one box in this process. Released on drop.
-pub struct Claim(Uuid);
+pub struct Claim(pub(super) Uuid);
 impl Claim {
     pub fn take(machine: Uuid) -> Option<Self> {
         let fresh = BUSY.lock().expect("box claims").insert(machine);
@@ -276,21 +276,25 @@ fn spawn_release(app: &App, machine: Uuid) {
 }
 
 /// The facts a lease's host work needs, read under its claim.
-struct Work {
-    lease: Uuid,
+pub(super) struct Work {
+    pub lease: Uuid,
     snapshots: bool,
-    run: Option<Uuid>,
-    project: Option<Uuid>,
+    pub run: Option<Uuid>,
+    pub project: Option<Uuid>,
     run_alive: bool,
-    target: Target,
+    pub target: Target,
     before: Option<Value>,
     round_done: bool,
     note: Option<String>,
     ending: Option<String>,
     uncertain: bool,
+    /// A Ready image was asked for.
+    ready: bool,
+    /// An image was being written.
+    saving: bool,
 }
 
-async fn work(app: &App, machine: Uuid, phase: &str) -> sqlx::Result<Option<Work>> {
+pub(super) async fn work(app: &App, machine: Uuid, phase: &str) -> sqlx::Result<Option<Work>> {
     type Row = (
         Uuid,
         Option<Uuid>,
@@ -304,10 +308,13 @@ async fn work(app: &App, machine: Uuid, phase: &str) -> sqlx::Result<Option<Work
         Option<String>,
         bool,
         bool,
+        bool,
+        bool,
     );
     let row = sqlx::query_as::<_, Row>(
         "SELECT l.id,l.run_id,l.project_id,coalesce(r.status='running' AND NOT r.cancel_requested,false),
-            b.account,m.address,l.before,l.residue IS NOT NULL,l.note,l.ending,l.uncertain,b.reset='snapshots'
+            b.account,m.address,l.before,l.residue IS NOT NULL,l.note,l.ending,l.uncertain,b.reset='snapshots',
+            coalesce(l.image='ready',false),l.saving IS NOT NULL
          FROM box_leases l JOIN test_boxes b USING (machine_id) JOIN dev_machines m ON m.id=l.machine_id
          LEFT JOIN runs r ON r.id=l.run_id WHERE l.machine_id=$1 AND l.phase=$2",
     )
@@ -329,6 +336,8 @@ async fn work(app: &App, machine: Uuid, phase: &str) -> sqlx::Result<Option<Work
             ending,
             uncertain,
             snapshots,
+            ready,
+            saving,
         )| Work {
             lease,
             snapshots,
@@ -341,6 +350,8 @@ async fn work(app: &App, machine: Uuid, phase: &str) -> sqlx::Result<Option<Work
             note,
             ending,
             uncertain,
+            ready,
+            saving,
         },
     ))
 }
@@ -352,6 +363,17 @@ async fn prepare(app: &App, claim: &Claim) -> anyhow::Result<()> {
     let Some(w) = work(app, machine, "preparing").await? else {
         return Ok(());
     };
+    // A restart in the middle of a save: its run is gone, the box is reset.
+    if w.saving {
+        sqlx::query(
+            "UPDATE box_leases SET phase='releasing',saving=NULL,ending='run_ended' WHERE id=$1",
+        )
+        .bind(w.lease)
+        .execute(&app.db)
+        .await?;
+        release(app, claim, false).await?;
+        return Ok(());
+    }
     if !w.run_alive {
         sqlx::query("DELETE FROM box_leases WHERE id=$1")
             .bind(w.lease)
@@ -403,16 +425,17 @@ async fn prepare(app: &App, claim: &Claim) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Snapshot mode: reset the VM to its Fresh image, boot it and wait for the
+/// Snapshot mode: reset the VM to the lease's image, boot it and wait for the
 /// box to answer. Any step that fails leaves the box for the owner; one
 /// whose outcome is unknown is never tried again by the host.
 async fn prepare_snapshot(app: &App, machine: Uuid, w: &Work) -> anyhow::Result<()> {
-    let (Some(vm), Some(image)) = (
+    let (Some(vm), Some(start)) = (
         Vm::load(app, machine).await?,
-        snapshot::image(app, machine, "fresh").await?,
+        images::start(app, machine, w.project, w.ready).await?,
     ) else {
         return Ok(refuse(app, machine, w, snapshot::NO_IMAGE).await?);
     };
+    let image = start.snapshot;
     let checked = match transport::status().await {
         Ok(status) => transport::tagged(&status, &w.target.address).map(|_| ()),
         Err(_) => Err("Check Tailscale on the server."),
@@ -448,14 +471,16 @@ async fn prepare_snapshot(app: &App, machine: Uuid, w: &Work) -> anyhow::Result<
         .await;
         return Ok(refuse(app, machine, w, NEEDS_LOOK).await?);
     }
-    // No Ready image yet: a Fresh box gets the pack layer at every take.
+    // The pack layer is checked at every take, whichever image it is.
     pack_layer(app, w).await?;
     sqlx::query(
-        "UPDATE box_leases SET phase='held',until=now()+(until-taken_at),taken_at=now(),
+        "UPDATE box_leases SET phase='held',until=now()+(until-taken_at),taken_at=now(),image=$3,base_gen=$4,
             heartbeat_until=now()+make_interval(secs=>$2) WHERE id=$1 AND phase='preparing'",
     )
     .bind(w.lease)
     .bind(rules::HEARTBEAT_SECONDS as f64)
+    .bind(start.kind)
+    .bind(start.base_gen)
     .execute(&app.db)
     .await?;
     event(
@@ -464,7 +489,7 @@ async fn prepare_snapshot(app: &App, machine: Uuid, w: &Work) -> anyhow::Result<
         "taken",
         Some(w.lease),
         w.run,
-        json!({"image":"fresh"}),
+        json!({"image":start.kind}),
     )
     .await;
     app.changed();
@@ -792,7 +817,7 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
     }
 }
 
-async fn finish(app: &App, machine: Uuid, w: &Work, result: &str) -> sqlx::Result<()> {
+pub(super) async fn finish(app: &App, machine: Uuid, w: &Work, result: &str) -> sqlx::Result<()> {
     event(
         app,
         machine,

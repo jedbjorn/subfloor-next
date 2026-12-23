@@ -108,6 +108,10 @@
         {:else if box.state === 'in_use'}
           <Button disabled={busy || working} onclick={() => act('/release')}>Release</Button>
         {:else}
+          {#if box.previous && box.state === 'idle'}
+            <button class="link dim" disabled={busy || working} title="Swap the current Fresh image with the one before it"
+              onclick={() => act('/previous', { revision: box.revision })}>Use the earlier Fresh image</button>
+          {/if}
           <button class="link dim" disabled={busy || working} onclick={() => act('', { revision: machine.revision, remove: true })}>Stop using as test box</button>
         {/if}
       </div>

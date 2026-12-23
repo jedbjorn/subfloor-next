@@ -3,6 +3,7 @@
 //! command and checks the cleanup. Agents use `sc box` and never see an
 //! address, account, key or the transport.
 pub(crate) mod exclusion;
+mod images;
 pub(crate) mod lease;
 pub(crate) mod manage;
 pub(super) mod rules;
@@ -36,15 +37,13 @@ pub fn routes() -> Router<App> {
         )
         .route("/api/machines/{machine}/test-box/accept", post(accept))
         .route("/api/machines/{machine}/test-box/reset", post(reset))
+        .route("/api/machines/{machine}/test-box/previous", post(previous))
         .route("/api/machines/{machine}/test-box/vms", get(vms))
         .route("/api/machines/{machine}/test-box/snapshots", get(snapshots))
 }
 
 /// Guidance for a DEV lead whose project has a test box attached.
 pub const GUIDANCE: &str = "A test box is attached to this project: a disposable Linux machine for install and system tests. sc box take [fresh] --why \"one line\" [--for 45m] waits in a fair queue until the box is yours. sc box put copies this checkout with its uncommitted changes to ~/work there. sc box run [--timeout SECONDS] -- COMMAND ARGS runs one command as the box account, with sudo available. If a result is reported as uncertain, check the box before you repeat anything. sc box extend 30m adds time; sc box list shows each box and its mode. A snapshot box is reset when you release it. On a rolling box undo everything you create, from packages to tailscale serve routes; the host gives leftovers back to you once. Never store credentials, keys or tokens on any box. Release it with sc box release before you finish.\n";
-
-/// The answer to `sc box take ready` until slice 3 builds Ready images.
-const READY: &str = "The Ready image is not built yet. Use sc box take fresh.";
 
 /// What a releasing agent reads when the host finds changes.
 const CLEANUP: &str = "These changes appeared on the box during your run. Remove the ones you made with sc box run, then run sc box release again. For any you believe predate you or are OS churn, say why in one line with sc box release --note. Whatever is still there after that goes to the owner for review.";
@@ -75,6 +74,9 @@ struct Row {
     fresh_gen: Option<i32>,
     fresh_since: Option<i64>,
     recovery: Option<String>,
+    previous: bool,
+    /// The current Ready images: {project, name, gen, since}.
+    ready: Value,
 }
 
 async fn rows(app: &App, project: Option<Uuid>) -> sqlx::Result<Vec<Row>> {
@@ -86,7 +88,12 @@ async fn rows(app: &App, project: Option<Uuid>) -> sqlx::Result<Vec<Row>> {
             coalesce(greatest(0,ceil(extract(epoch FROM l.until-now())/60)),0)::bigint AS minutes_left,
             l.run_id,(SELECT count(*) FROM box_queue q WHERE q.machine_id=b.machine_id) AS waiting,
             b.domain,b.power,f.gen AS fresh_gen,extract(epoch FROM f.os_checked_at)::bigint AS fresh_since,
-            (SELECT i.snapshot FROM box_images i WHERE i.machine_id=b.machine_id AND i.kind='recovery') AS recovery
+            (SELECT i.snapshot FROM box_images i WHERE i.machine_id=b.machine_id AND i.kind='recovery') AS recovery,
+            EXISTS(SELECT FROM box_images i WHERE i.machine_id=b.machine_id AND i.kind='fresh' AND i.state='previous') AS previous,
+            (SELECT coalesce(jsonb_agg(jsonb_build_object('project',i.project_id,'name',o.name,'gen',i.gen,
+                'since',extract(epoch FROM i.created_at)::bigint) ORDER BY lower(o.name),i.id),'[]')
+             FROM box_images i JOIN projects o ON o.id=i.project_id
+             WHERE i.machine_id=b.machine_id AND i.kind='ready' AND i.state='current') AS ready
          FROM test_boxes b
          LEFT JOIN box_images f ON f.machine_id=b.machine_id AND f.kind='fresh' AND f.state='current'
             AND f.project_id IS NULL JOIN dev_machines m ON m.id=b.machine_id
@@ -139,13 +146,25 @@ fn view(row: &Row, viewer: Viewer) -> Value {
         "cleanup":row.cleanup,"look":look,"revision":row.revision});
     if row.reset == "snapshots" {
         out["power"] = json!(row.power.as_deref().unwrap_or("unknown"));
-        out["images"] = json!([{"kind":"fresh","gen":row.fresh_gen,"since":row.fresh_since}]);
+        let mut images = vec![json!({"kind":"fresh","gen":row.fresh_gen,"since":row.fresh_since})];
+        for ready in row.ready.as_array().into_iter().flatten() {
+            let theirs = matches!(viewer, Viewer::Project(p) if ready["project"] == p.to_string());
+            if owner || theirs {
+                let mut image = json!({"kind":"ready","gen":ready["gen"],"since":ready["since"]});
+                if owner {
+                    image["project"] = ready["name"].clone();
+                }
+                images.push(image);
+            }
+        }
+        out["images"] = json!(images);
     }
     if owner {
         out["account"] = json!(row.account);
         if let Some(domain) = &row.domain {
             out["vm"] = json!(domain);
             out["recovery"] = json!(row.recovery);
+            out["previous"] = json!(row.previous);
         }
     }
     out
@@ -294,6 +313,20 @@ async fn reset(
     Ok(Json(json!({"ok":true})))
 }
 
+/// Go back to the Fresh image before the current one.
+async fn previous(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Json(edit): Json<Accept>,
+) -> Api {
+    if login != LOCAL {
+        return Err(denied());
+    }
+    manage::previous(&app, id, edit.revision).await?;
+    Ok(Json(json!({"ok":true})))
+}
+
 /// The VMs on this server, for the owner's registration form.
 async fn vms(
     State(app): State<App>,
@@ -356,7 +389,8 @@ pub enum Request {
     Take {
         #[serde(default)]
         name: Option<String>,
-        /// fresh or ready; snapshot boxes default to fresh.
+        /// fresh or ready; a snapshot box starts from the project's Ready
+        /// image when there is one.
         #[serde(default)]
         image: Option<String>,
         minutes: i64,
@@ -374,6 +408,12 @@ pub enum Request {
     },
     #[serde(rename = "box_extend")]
     Extend { minutes: i64 },
+    /// Keep the box as it is now as an image: fresh or ready.
+    #[serde(rename = "box_save")]
+    Save { image: String },
+    /// How that save stands.
+    #[serde(rename = "box_saved")]
+    Saved,
 }
 
 /// The run behind one mailbox. Resolved by the host, never sent by the agent.
@@ -434,6 +474,8 @@ impl Caller {
             Request::Put => self.put(&worktree).await,
             Request::Release { note } => self.release(note).await,
             Request::Extend { minutes } => self.extend(minutes).await,
+            Request::Save { image } => images::save(self, &image).await,
+            Request::Saved => images::saved(self).await,
         }
     }
 
@@ -461,8 +503,7 @@ impl Caller {
         key: Uuid,
     ) -> Api<Value> {
         match image.as_deref() {
-            None | Some("fresh") => {}
-            Some("ready") => return Err(conflict(READY)),
+            None | Some("fresh" | "ready") => {}
             Some(_) => return Err(bad("Ask for fresh or ready.")),
         }
         let why = line(&why, 80, "Use a single-line reason of up to 80 characters.")?;
@@ -525,11 +566,14 @@ impl Caller {
             }
             return self.waiting(machine, &box_name).await;
         }
-        let machine = self.choose(name.as_deref(), image.is_some()).await?;
+        let machine = self.choose(name.as_deref(), image.as_deref()).await?;
         sqlx::query(
             "INSERT INTO box_queue(machine_id,lane,holder_kind,run_id,project_id,login,role,why,minutes,request_key,seen_until,image)
              SELECT $1,$2,'run',r.id,c.project_id,c.owner_login,c.role,$4,$5,$6,now()+make_interval(secs=>$7),
-                CASE WHEN b.reset='snapshots' THEN 'fresh' END
+                CASE WHEN b.reset<>'snapshots' THEN NULL
+                    WHEN $8::text IS DISTINCT FROM 'fresh' AND EXISTS(SELECT FROM box_images i WHERE i.machine_id=$1
+                        AND i.kind='ready' AND i.state='current' AND i.project_id=c.project_id) THEN 'ready'
+                    ELSE 'fresh' END
              FROM runs r JOIN conversations c ON c.id=r.conversation_id JOIN test_boxes b ON b.machine_id=$1
              WHERE r.id=$3",
         )
@@ -540,6 +584,7 @@ impl Caller {
         .bind(minutes as i32)
         .bind(key)
         .bind(rules::HEARTBEAT_SECONDS as f64)
+        .bind(image.as_deref())
         .execute(&app.db)
         .await?;
         lease::event(
@@ -558,11 +603,14 @@ impl Caller {
 
     /// Pick a box attached to this project: the named one, else an idle one,
     /// else the one with the shortest queue. An image asks for a snapshot box.
-    async fn choose(&self, name: Option<&str>, image: bool) -> Api<(Uuid, String)> {
-        let candidates = sqlx::query_as::<_, (Uuid, String, String, String, bool, bool, i64)>(
+    async fn choose(&self, name: Option<&str>, image: Option<&str>) -> Api<(Uuid, String)> {
+        type Candidate = (Uuid, String, String, String, bool, bool, i64, bool);
+        let candidates = sqlx::query_as::<_, Candidate>(
             "SELECT b.machine_id,m.name,b.state,b.reset,s.paused,
                 EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id),
-                (SELECT count(*) FROM box_queue q WHERE q.machine_id=b.machine_id)
+                (SELECT count(*) FROM box_queue q WHERE q.machine_id=b.machine_id),
+                EXISTS(SELECT FROM box_images i WHERE i.machine_id=b.machine_id AND i.kind='ready'
+                    AND i.state='current' AND i.project_id=$1)
              FROM test_boxes b JOIN dev_machines m ON m.id=b.machine_id
              JOIN machine_maintenance s ON s.machine_id=b.machine_id
              JOIN project_environments e ON e.machine_id=b.machine_id AND e.project_id=$1
@@ -576,7 +624,7 @@ impl Caller {
         }
         let candidates: Vec<_> = candidates
             .into_iter()
-            .filter(|c| !image || c.3 == "snapshots")
+            .filter(|c| image.is_none() || c.3 == "snapshots")
             .collect();
         if candidates.is_empty() {
             return Err(conflict(
@@ -588,12 +636,20 @@ impl Caller {
                 .iter()
                 .find(|c| c.1.eq_ignore_ascii_case(name.trim()))
                 .ok_or_else(|| conflict("That test box is not attached to this project."))?,
-            None => candidates
-                .iter()
-                .filter(|c| c.2 == "idle" && !c.4)
-                .min_by_key(|c| (c.5 as i64) + c.6)
-                .unwrap_or(&candidates[0]),
+            None => {
+                let fits = |c: &&Candidate| image != Some("ready") || c.7;
+                candidates
+                    .iter()
+                    .filter(|c| c.2 == "idle" && !c.4)
+                    .filter(fits)
+                    .min_by_key(|c| (c.5 as i64) + c.6)
+                    .or_else(|| candidates.iter().find(fits))
+                    .unwrap_or(&candidates[0])
+            }
         };
+        if image == Some("ready") && !pick.7 {
+            return Err(conflict(images::NO_READY));
+        }
         if pick.2 == "needs_look" {
             return Err(conflict(lease::NEEDS_LOOK));
         }
@@ -632,11 +688,16 @@ impl Caller {
             String,
             Option<i64>,
             Option<Value>,
+            Option<String>,
+            bool,
+            Option<Value>,
         );
-        let (name, minutes_left, residue, mode, age, layer) = sqlx::query_as::<_, Held>(
+        let (name, minutes_left, residue, mode, age, layer, image, behind, saved) = sqlx::query_as::<_, Held>(
             "SELECT m.name,greatest(0,ceil(extract(epoch FROM l.until-now())/60))::bigint,l.residue,b.reset,
                 (SELECT extract(epoch FROM now()-i.os_checked_at)::bigint FROM box_images i
-                 WHERE i.machine_id=l.machine_id AND i.kind='fresh' AND i.state='current'),l.pack_layer
+                 WHERE i.machine_id=l.machine_id AND i.kind='fresh' AND i.gen=l.base_gen),l.pack_layer,l.image,
+                coalesce(l.base_gen<(SELECT i.gen FROM box_images i
+                    WHERE i.machine_id=l.machine_id AND i.kind='fresh' AND i.state='current'),false),l.saved
              FROM box_leases l JOIN dev_machines m ON m.id=l.machine_id JOIN test_boxes b ON b.machine_id=l.machine_id
              WHERE l.machine_id=$1 AND l.run_id=$2",
         )
@@ -645,9 +706,11 @@ impl Caller {
         .fetch_one(&self.app.db)
         .await?;
         let mut reply = if mode == "snapshots" {
+            let ready = image.as_deref() == Some("ready");
+            let hours = age.map(|s| s / 3600);
             json!({"state":"held","box":name,"minutes_left":minutes_left,"mode":"snapshots",
-                "image":"fresh","image_age_hours":age.map(|s| s / 3600),
-                "notes":["Snapshot box on its Fresh image: the OS, no project dependencies, no credentials. It is reset when you release it."]})
+                "image":if ready { "ready" } else { "fresh" },"image_age_hours":hours,
+                "notes":images::notes(ready, hours, ready && behind),"saved":saved})
         } else {
             json!({"state":"held","box":name,"minutes_left":minutes_left,"mode":"rolling",
                 "notes":["Rolling box: undo everything you create before you release it."]})

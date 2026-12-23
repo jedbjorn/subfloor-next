@@ -339,6 +339,26 @@ def check(h, project, fresh):
     print("✓ A Claude Code build takes a test box, works there, sends its checkout and gives it back clean; "
           "without the lease the box is refused", flush=True)
 
+    # A snapshot box: the same tool keeps its images.
+    vm = api(f"projects/{pid}/environments", {"action": "register", "machine": {
+        "name": "Snap box", "kind": "tailscale", "address": testbox.VMBOX, "platform": "linux"}})["id"]
+    api(f"machines/{vm}/test-box", {"revision": 1, "reset": "snapshots", "vm": testbox.DOMAIN, "snapshot": "clean"})
+    use = lambda action, **args: {"tool": "test_box", "args": {"action": action, **args}}
+    turn, answers = go([use("take", machine="Snap box", image="ready"), use("take", machine="Snap box"),
+                        run("Snap box", "echo tools > ~/deps"), use("save"), use("save", image="ready"),
+                        run("Snap box", "cat ~/deps"), use("release"),
+                        use("take", machine="Snap box"), run("Snap box", "cat ~/deps"), use("release")])
+    assert answers[0][1].startswith("This project has no Ready image yet."), answers[0]
+    assert json.loads(answers[1][1])["image"] == "fresh" and answers[3][0] is False, answers[:4]
+    kept = json.loads(answers[4][1])
+    assert kept["state"] == "held" and kept["saved"] == {"image": "ready", "gen": 1}, kept
+    assert answers[5][1].endswith("tools\n") and answers[8][1].endswith("tools\n"), answers
+    assert json.loads(answers[7][1])["image"] == "ready", answers[7]
+    api(f"projects/{pid}/environments", {"action": "detach", "id": vm, "revision": next(
+        e for e in api(url + "/environments")["environments"] if e["id"] == vm)["settings_revision"]})
+    print("✓ With the tool, a Claude Code build saves a snapshot box as Ready and the next take starts there",
+          flush=True)
+
     # ---- People: a member reaches the project's current machine and its
     # boxes, not every machine an admin attached. Without access, nothing.
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()

@@ -62,6 +62,8 @@ def exercise(h, project, fresh):
     exclusion(box)
     unknown_revert(box)
     restart_mid_revert(box)
+    images(box)
+    restart_mid_save(box)
     recovery_never_deleted(box)
     return box
 
@@ -152,7 +154,8 @@ def dead_holder(box):
 
 def ready_not_built(box):
     run = box.start("snapready")
-    assert box.record("snapready")["take"]["error"] == "The Ready image is not built yet. Use sc box take fresh."
+    assert box.record("snapready")["take"]["error"] == \
+        "This project has no Ready image yet. Take fresh, install the dependencies, then save it as ready."
     box.finished(run)
 
 
@@ -245,6 +248,89 @@ def restart_mid_revert(box):
     print("✓ A restart in the middle of a revert surfaces an unknown outcome and waits for the owner", flush=True)
 
 
+def images(box):
+    """Agents keep Fresh and Ready current while they work."""
+    api, h = box.h.request, box.h
+    prefix = "sf-ready-" + box.pid.replace("-", "")[:8] + "-"
+    run = box.start("snapsave")
+    result = box.record("snapsave", timeout=120)
+    box.finished(run)
+    refused = result["credentials"]
+    assert refused["message"] == "Not saved. Remove these saved credentials first." and \
+        refused["credentials"] == ["/home/sf-test/.config/gh/hosts.yml"], refused
+    assert result["fresh"]["saved"] == {"image": "fresh", "gen": 2}, result["fresh"]
+    assert result["fresh"]["state"] == "held" and result["fresh"]["image_age_hours"] == 0
+    assert result["ready"]["saved"] == {"image": "ready", "gen": 1} and result["ready"]["image"] == "ready"
+    # The box goes on as it was, without the checkout.
+    assert result["after"]["output"]["stdout"] == "updated\ndependencies\n", result["after"]
+    assert result["not fresh"]["error"].startswith("This box started from a Ready image."), result["not fresh"]
+    names = set(box.domain()["snapshots"])
+    assert {"sf-fresh-1", "sf-fresh-2", prefix + "1"} <= names, names
+    # Released: off, and back on the new Fresh image.
+    assert box.domain()["state"] == "shut off" and (box.home / "system").read_text() == "updated\n"
+    view = box.owner()["box"]
+    assert [(i["kind"], i["gen"], i.get("project")) for i in view["images"]] == [
+        ("fresh", 2, None), ("ready", 1, "Calculator")] and view["previous"], view
+    assert [i["kind"] for i in box.view()["images"]] == ["fresh", "ready"] and "previous" not in box.view()
+    print("✓ An agent saves the updated system as Fresh and its dependencies as Ready, keeps the box, and no saved "
+          "credential goes in", flush=True)
+
+    box.inject({"snapshot-create-as": "refuse"})
+    run = box.start("snapuse")
+    result = box.record("snapuse", timeout=180)
+    box.finished(run)
+    assert result["take"]["image"] == "ready" and result["on ready"]["output"]["stdout"] == "updated\ndependencies\n"
+    assert result["fresh"]["image"] == "fresh" and result["on fresh"]["output"]["stdout"] == "updated\n", result
+    assert result["refused"]["saved"] == {"image": "fresh", "message":
+        "Not saved: the VM refused the new image. It may be out of disk space."}, result["refused"]
+    assert result["still"]["output"]["stdout"] == "updated\n"
+    assert result["newer"]["saved"] == {"image": "fresh", "gen": 3}, result["newer"]
+    assert result["behind"]["image"] == "ready" and "newer than this Ready" in result["behind"]["notes"][-1], result
+    # One earlier image is kept, older ones go.
+    names = set(box.domain()["snapshots"])
+    assert "sf-fresh-1" not in names and {"sf-fresh-2", "sf-fresh-3"} <= names, names
+    print("✓ The next run starts from Ready, or from Fresh when it asks; a refused image leaves the old one and the "
+          "box in use; one earlier image is kept", flush=True)
+
+    # The owner goes back to the image before, and forth.
+    revision = box.owner()["box"]["revision"]
+    path = f"machines/{box.machine}/test-box/previous"
+    api(path, {"revision": revision}, remote=h.USER, status=403)
+    for generation in (2, 3):
+        api(path, {"revision": revision})
+        assert box.owner()["box"]["images"][0]["gen"] == generation
+
+    # A new image that does not start never replaces the old one.
+    run = box.start("snapbad")
+    result = box.record("snapbad", timeout=240)
+    box.finished(run)
+    assert "the new image did not start" in result["save"]["error"], result["save"]
+    assert result["clean"]["output"]["stdout"] == "old image\n", result["clean"]
+    assert box.owner()["box"]["images"][0]["gen"] == 3
+    names = set(box.domain()["snapshots"])
+    assert {"sf-fresh-2", "sf-fresh-3"} == {n for n in names if n.startswith("sf-fresh-")}, names
+    print("✓ The owner can go back to the earlier Fresh image; an image that does not start is dropped", flush=True)
+
+
+def restart_mid_save(box):
+    h = box.h
+    box.inject({"snapshot-create-as": "hang"})
+    run = box.start("snapsave")
+    box.until(lambda: h.sql(f"SELECT operation->>'op' FROM test_boxes WHERE machine_id='{box.machine}'") == "create",
+              "the image to be written", 60)
+    box.until(lambda: "snapshot-create-as" not in json.loads((box.libvirt / "inject.json").read_text() or "{}"),
+              "virsh to hang", 10)
+    h.stop()
+    h.launch()
+    box.until(lambda: box.owner()["box"]["state"] == "needs_look", "the interrupted save to surface", 30)
+    view = box.owner()["box"]
+    assert view["look"]["operation"] == "create" and view["images"][0]["gen"] == 3 and not box.lease(), view
+    revision = view["revision"]
+    h.request(f"machines/{box.machine}/test-box/reset", {"revision": revision})
+    assert box.calls("snapshot-revert")[-1][-1] == "sf-fresh-3"
+    print("✓ A restart in the middle of a save keeps the current image and waits for the owner", flush=True)
+
+
 def recovery_never_deleted(box):
     api, h = box.h.request, box.h
     url = f"machines/{box.machine}/test-box"
@@ -271,12 +357,13 @@ def recovery_never_deleted(box):
     # Stopping use removes only the records; the VM keeps every snapshot.
     api(url, {"revision": machine_revision, "remove": True})
     assert "box" not in box.owner()
-    assert {"clean", "sf-fresh-1"} <= set(box.domain()["snapshots"])
+    kept = {s for s in box.domain()["snapshots"] if s.startswith("sf-fresh-")}
+    newest = max(int(s.rsplit("-", 1)[1]) for s in kept)
     box.recovery_kept()
     # Adopting again makes a new generation and never reuses a name.
     api(url, {"revision": box.owner()["revision"], "reset": "snapshots", "vm": DOMAIN, "snapshot": "clean"})
-    assert box.owner()["box"]["images"][0]["gen"] == 2
-    assert {"clean", "sf-fresh-1", "sf-fresh-2"} <= set(box.domain()["snapshots"])
+    assert box.owner()["box"]["images"][0]["gen"] == newest + 1
+    assert kept | {"clean", f"sf-fresh-{newest + 1}"} <= set(box.domain()["snapshots"])
     box.recovery_kept()
-    assert not box.calls("snapshot-delete"), box.calls("snapshot-delete")
+    assert all(c[-1].startswith("sf-") for c in box.calls("snapshot-delete")), box.calls("snapshot-delete")
     print("✓ The adopted snapshot is never deleted or changed through any path", flush=True)

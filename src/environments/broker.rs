@@ -62,7 +62,7 @@ const BEAT: Duration = Duration::from_secs(15);
 
 const RUN_FIELDS: &str = "Send machine and command, and optionally wait_seconds up to 240.";
 const OUTPUT_FIELDS: &str = "Send id, and optionally from, wait_seconds up to 240 or stop.";
-const BOX_FIELDS: &str = "Send action, and optionally machine, minutes, why or note.";
+const BOX_FIELDS: &str = "Send action, and optionally machine, image, minutes, why or note.";
 const LONG: &str = "Send a command of at most 32 KiB.";
 const ENDED: &str = "This turn has ended, or access to the project was removed.";
 const UNKNOWN: &str = "No command of this turn has that id.";
@@ -292,10 +292,11 @@ fn specs(boxes: bool, windows: bool) -> Vec<Spec> {
     if boxes {
         specs.push(Spec {
             name: BOX,
-            description: "Use a test box: a disposable Linux machine for install and system tests. take waits in a fair queue; then run commands there with run_on_machine, where sudo works. send copies this checkout with its uncommitted changes to ~/work, extend adds minutes, release gives it back. A snapshot box is reset on release; on a rolling box, undo what you created first. Never store credentials there.",
+            description: "Use a test box: a disposable Linux machine for install and system tests. take waits in a fair queue; then run commands there with run_on_machine, where sudo works. send copies this checkout with its uncommitted changes to ~/work, extend adds minutes, release gives it back. A snapshot box is reset on release; save keeps it as an image for the next run, fresh for the updated system alone or ready for this project's dependencies too, and restarts it; on a rolling box, undo what you created first. Never store credentials there.",
             schema: json!({"type":"object","properties":{
-                "action":{"type":"string","enum":["list","take","send","extend","release"]},
+                "action":{"type":"string","enum":["list","take","send","save","extend","release"]},
                 "machine":{"type":"string","description":"For take: the box's name. Default: the first one free."},
+                "image":{"type":"string","enum":["fresh","ready"],"description":"For save, and for take on a snapshot box. Default for take: ready when there is one."},
                 "minutes":{"type":"integer","description":"For take and extend, 5 to 1440. Default 45."},
                 "why":{"type":"string","description":"For take: one line others in the queue see."},
                 "note":{"type":"string","description":"For release: one line on changes you did not make."}
@@ -402,6 +403,8 @@ struct BoxArgs {
     action: String,
     #[serde(default)]
     machine: Option<String>,
+    #[serde(default)]
+    image: Option<String>,
     #[serde(default)]
     minutes: Option<i64>,
     #[serde(default)]
@@ -780,14 +783,16 @@ async fn test_box(
         }
         "release" => {
             // Nothing of this run goes on there once the box is given back.
-            let running: Vec<_> = state.lock().unwrap().started.clone();
-            for started in running.iter().filter(|s| s.test_box) {
-                let _ = started.stop.send(true);
-                let mut ended = started.ended.clone();
-                let _ = ended.wait_for(Option::is_some).await;
-            }
+            quiet(state).await;
             caller.handle(Request::Release { note: args.note }).await
         }
+        "save" => match args.image {
+            Some(image) => {
+                quiet(state).await;
+                save(&caller, image).await
+            }
+            None => return no(BOX_FIELDS),
+        },
         _ => return no(BOX_FIELDS),
     };
     match result {
@@ -802,6 +807,33 @@ async fn test_box(
     }
 }
 
+/// End this turn's commands on its test box.
+async fn quiet(state: &Mutex<State>) {
+    let running: Vec<_> = state.lock().unwrap().started.clone();
+    for started in running.iter().filter(|s| s.test_box) {
+        let _ = started.stop.send(true);
+        let mut ended = started.ended.clone();
+        let _ = ended.wait_for(Option::is_some).await;
+    }
+}
+
+/// Save the box as an image and wait until it runs again.
+async fn save(caller: &Caller, image: String) -> crate::Api<Value> {
+    let until = tokio::time::Instant::now() + Duration::from_secs(MAX_WAIT);
+    let mut result = caller.handle(Request::Save { image }).await;
+    while result.as_ref().is_ok_and(|v| v["state"] == "saving") {
+        if tokio::time::Instant::now() >= until {
+            return result.map(|mut v| {
+                v["message"] = json!("Still saving. Take the box again to see when it is ready.");
+                v
+            });
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        result = caller.handle(Request::Saved).await;
+    }
+    result
+}
+
 /// Take a box, waiting in its queue as long as one call may.
 async fn take(caller: &Caller, state: &Mutex<State>, args: BoxArgs) -> crate::Api<Value> {
     let until = tokio::time::Instant::now() + Duration::from_secs(MAX_WAIT);
@@ -814,7 +846,7 @@ async fn take(caller: &Caller, state: &Mutex<State>, args: BoxArgs) -> crate::Ap
         let result = caller
             .handle(Request::Take {
                 name: args.machine.clone(),
-                image: None,
+                image: args.image.clone(),
                 minutes: args.minutes.unwrap_or(45),
                 why: args.why.clone().unwrap_or_else(|| "Testing".into()),
                 request_key: key,

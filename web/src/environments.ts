@@ -52,10 +52,12 @@ export type TestBox = {
   account?: string
   /** Snapshot boxes only: last seen power and the image a take starts from. */
   power?: keyof typeof powerWords
-  images?: { kind: 'fresh'; gen: number | null; since: number | null }[]
+  images?: { kind: 'fresh' | 'ready'; gen: number | null; since: number | null; project?: string }[]
   /** Owner only: the VM and the adopted snapshot kept for recovery. */
   vm?: string
   recovery?: string | null
+  /** Owner only: an earlier Fresh image is kept. */
+  previous?: boolean
 }
 
 export const boxModes = { rolling: 'Rolling', snapshots: 'Snapshots' } as const
@@ -89,10 +91,10 @@ export function boxCleanup(box: TestBox, now: number) {
   return box.cleanup ? cleanupWords[box.cleanup.result] + ' · ' + ago(box.cleanup.at, now) + ' ago' : ''
 }
 
-/** The images line of a snapshot box, e.g. "Fresh 3 h". */
+/** The images line of a snapshot box, e.g. "Fresh 3 h · Ready 2 d". The owner sees whose Ready it is. */
 export function boxImages(box: TestBox, now: number) {
   return (box.images ?? []).filter(i => i.since != null)
-    .map(i => ({ fresh: 'Fresh' }[i.kind] + ' ' + ago(i.since!, now))).join(' · ')
+    .map(i => [{ fresh: 'Fresh', ready: 'Ready' }[i.kind], i.project, ago(i.since!, now)].filter(Boolean).join(' ')).join(' · ')
 }
 
 /** Dev runner hints and actions apply to a test box only when it is also used for dev. */

@@ -273,6 +273,14 @@ pub(crate) async fn reset(app: &App, id: Uuid, revision: i64, states: &[&str]) -
     }
 }
 
+/// Go back to the Fresh image before the current one. The next take starts
+/// from it.
+pub(crate) async fn previous(app: &App, id: Uuid, revision: i64) -> Api<()> {
+    unheld(app, id, revision, &["idle"]).await?;
+    let _claim = lease::Claim::take(id).ok_or_else(|| conflict(BUSY))?;
+    super::images::previous(app, id).await
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Power {
     Start,

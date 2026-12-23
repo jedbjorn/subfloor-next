@@ -73,7 +73,6 @@ impl Owned {
     pub fn fresh(generation: u32) -> Self {
         Self(Snapshot(format!("sf-fresh-{}", generation.max(1))))
     }
-    #[allow(dead_code)] // Ready images arrive with image upkeep.
     pub fn ready(project: Uuid, generation: u32) -> Self {
         let id = project.simple().to_string();
         Self(Snapshot(format!(
@@ -95,10 +94,14 @@ impl Owned {
         };
         ok.then(|| Self(Snapshot(name.to_owned())))
     }
-    /// The generation of a `sf-fresh-<gen>` name.
-    pub fn fresh_generation(name: &str) -> Option<u32> {
+    /// The generation of a Fresh image's name, or of `ready`'s Ready image.
+    pub fn generation(name: &str, ready: Option<Uuid>) -> Option<u32> {
         Self::parse(name)?;
-        name.strip_prefix("sf-fresh-")?.parse().ok()
+        let prefix = match ready {
+            Some(project) => format!("sf-ready-{}-", &project.simple().to_string()[..8]),
+            None => "sf-fresh-".into(),
+        };
+        name.strip_prefix(&prefix)?.parse().ok()
     }
     pub fn snapshot(&self) -> &Snapshot {
         &self.0

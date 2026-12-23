@@ -108,6 +108,9 @@ def libvirt(args):
             if dom["state"] == "running":
                 fail("Requested operation is not valid: domain is already running")
             power("running")
+            # A disk that no longer boots: the VM runs, the guest never comes up.
+            if dom.get("root") and (Path(dom["root"]) / ".no-boot").exists():
+                Path(dom["offline"]).touch()
         elif verb == "shutdown":
             if dom["state"] != "running":
                 fail("Requested operation is not valid: domain is not running")

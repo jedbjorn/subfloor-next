@@ -15,6 +15,9 @@ const machine = (extra: Partial<Machine> & Record<string, unknown> = {}) => ({
 test('a snapshot box shows its image age and power in fixed words', () => {
   assert.equal(boxImages(box, now), 'Fresh 3 h')
   assert.equal(boxImages({ ...box, images: [{ kind: 'fresh', gen: 1, since: null }] }, now), '')
+  const ready = { kind: 'ready' as const, gen: 2, since: now / 1000 - 3 * 86400 }
+  assert.equal(boxImages({ ...box, images: [...box.images!, { ...ready, project: 'Shop' }] }, now), 'Fresh 3 h · Ready Shop 3 d')
+  assert.equal(boxImages({ ...box, images: [...box.images!, ready] }, now), 'Fresh 3 h · Ready 3 d')
   assert.equal(powerWords[box.power!], 'Off')
   assert.equal(powerWords.unknown, 'Power unknown')
   assert.equal(boxState(box), 'Idle')
