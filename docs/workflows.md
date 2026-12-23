@@ -227,7 +227,7 @@ Checks V07 D12 D14 V05 V19
 
 1. As a project admin, choose **Admin → Environments → Configure** on the dev target. Save a **Verification command** such as `python3 -B -m unittest discover` for a Python suite. Local checks run in an isolated copy of the project with the server's network. CI is optional.
 2. Add a **Live drive script** or adapt **Use HTTP example**. Start the candidate, exercise a behavior, log the result and exit nonzero on failure. For example, compare the token totals in a running dashboard with the session records from two projects.
-3. Write any proof images or videos directly into the directory named by `SF_PROOF_DIR`. The host collects up to eight files totaling 8 MiB per round. Choose **Save changes**, then **Check** the environment.
+3. Write any proof images or videos directly into the directory named by `SF_PROOF_DIR`. The host collects them all after each round. Choose **Save changes**, then **Check** the environment.
 4. **Live drive** includes REV and automatic repairs. A repairable failed interaction goes back to DEV. The host checks and drives the new candidate on the same dev target. REV needs a passing drive to approve it.
 
 Checks D12 D14 V07 V08 V14

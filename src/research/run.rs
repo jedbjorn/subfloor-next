@@ -484,6 +484,96 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     Ok(())
 }
 
+/// The model that wrote it, and its text.
+type Note<'a> = std::pin::Pin<Box<dyn Future<Output = Option<(String, String)>> + Send + 'a>>;
+
+/// One short text by the lead research would use now, without tools or web:
+/// its name and what it wrote. None when no lead can run or it fails.
+///
+/// Boxed: a check inside a turn asks for one, which is itself a small turn.
+pub(crate) fn note<'a>(
+    app: &'a App,
+    login: &'a str,
+    prompt: String,
+    patience: std::time::Duration,
+) -> Note<'a> {
+    Box::pin(written(app, login, prompt, patience))
+}
+
+async fn written(
+    app: &App,
+    login: &str,
+    prompt: String,
+    patience: std::time::Duration,
+) -> Option<(String, String)> {
+    let lead = lead::dispatch(app, login).await.ok()?.ok()?;
+    let opencode = match lead.provider.as_str() {
+        "opencode" => Some(
+            runner::opencode::Launch::new(app, login, None, lead.model.as_deref(), Some(patience))
+                .await
+                .ok()?,
+        ),
+        _ => None,
+    };
+    let job = Job {
+        bot_pr: false,
+        // A helper's question leaves no session behind; OpenCode never does.
+        kind: if lead.provider == "opencode" {
+            "snapshot"
+        } else {
+            "consultation"
+        }
+        .into(),
+        provider: lead.provider.clone(),
+        model: lead.model.clone(),
+        effort: lead.effort.clone(),
+        prompt,
+        profile: connections::profile(app, login).await.ok()?,
+        codex: app.cfg.codex.clone(),
+        claude: app.cfg.claude.clone(),
+        opencode,
+        repo: Default::default(),
+        worktree: Default::default(),
+        inbox: None,
+        background: None,
+        session: None,
+        mixed: None,
+        named_checks: None,
+        verify: None,
+        remote: None,
+        packs: Vec::new(),
+        timeout: Some(patience),
+        research: None,
+        lead_research: None,
+        records: None,
+        machines: None,
+        browser: None,
+        commands: Default::default(),
+        scope: Vec::new(),
+        full: None,
+    };
+    let (progress, _) = mpsc::channel(1);
+    let (_running, stop) = watch::channel(false);
+    let readings = reserve::Readings::default();
+    let result = runner::run(
+        &job,
+        runner::Phase::Direct,
+        progress,
+        readings.clone(),
+        stop,
+    )
+    .await;
+    let _ = readings.flush(app, login, &lead.provider).await;
+    let answer = result
+        .inspect_err(|e| {
+            let reason = crate::vault::scrub::scrub_owned(format!("{e:#}"));
+            eprintln!("No summary of a long log: {reason}");
+        })
+        .ok()?
+        .answer;
+    Some((lead.model.unwrap_or(lead.provider), answer))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,91 +651,4 @@ mod tests {
             Failure::Harness
         );
     }
-}
-
-/// One short text by the lead research would use now, without tools or web:
-/// its name and what it wrote. None when no lead can run or it fails.
-///
-/// Boxed: a check inside a turn asks for one, which is itself a small turn.
-pub(crate) fn note<'a>(
-    app: &'a App,
-    login: &'a str,
-    prompt: String,
-    patience: std::time::Duration,
-) -> std::pin::Pin<Box<dyn Future<Output = Option<(String, String)>> + Send + 'a>> {
-    Box::pin(written(app, login, prompt, patience))
-}
-
-async fn written(
-    app: &App,
-    login: &str,
-    prompt: String,
-    patience: std::time::Duration,
-) -> Option<(String, String)> {
-    let lead = lead::dispatch(app, login).await.ok()?.ok()?;
-    let opencode = match lead.provider.as_str() {
-        "opencode" => Some(
-            runner::opencode::Launch::new(app, login, None, lead.model.as_deref(), Some(patience))
-                .await
-                .ok()?,
-        ),
-        _ => None,
-    };
-    let job = Job {
-        bot_pr: false,
-        // A helper's question leaves no session behind; OpenCode never does.
-        kind: if lead.provider == "opencode" {
-            "snapshot"
-        } else {
-            "consultation"
-        }
-        .into(),
-        provider: lead.provider.clone(),
-        model: lead.model.clone(),
-        effort: lead.effort.clone(),
-        prompt,
-        profile: connections::profile(app, login).await.ok()?,
-        codex: app.cfg.codex.clone(),
-        claude: app.cfg.claude.clone(),
-        opencode,
-        repo: Default::default(),
-        worktree: Default::default(),
-        inbox: None,
-        background: None,
-        session: None,
-        mixed: None,
-        named_checks: None,
-        verify: None,
-        remote: None,
-        packs: Vec::new(),
-        timeout: Some(patience),
-        research: None,
-        lead_research: None,
-        records: None,
-        machines: None,
-        browser: None,
-        commands: Default::default(),
-        scope: Vec::new(),
-        full: None,
-    };
-    let (progress, _) = mpsc::channel(1);
-    let (_running, stop) = watch::channel(false);
-    let readings = reserve::Readings::default();
-    let result = runner::run(
-        &job,
-        runner::Phase::Direct,
-        progress,
-        readings.clone(),
-        stop,
-    )
-    .await;
-    let _ = readings.flush(app, login, &lead.provider).await;
-    let answer = result
-        .inspect_err(|e| {
-            let reason = crate::vault::scrub::scrub_owned(format!("{e:#}"));
-            eprintln!("No summary of a long log: {reason}");
-        })
-        .ok()?
-        .answer;
-    Some((lead.model.unwrap_or(lead.provider), answer))
 }
