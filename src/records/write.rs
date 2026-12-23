@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 type Tx = Transaction<'static, Postgres>;
 
-const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature, priority), add_to_flag (number, note, priority), resolve_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes).";
+const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature, priority), add_to_flag (number, note, priority), resolve_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes), propose_rule (body).";
 const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
 
 #[derive(Deserialize)]
@@ -98,6 +98,9 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     member(g).await?;
     if args.action == "record_decision" {
         return decide(g, &args).await;
+    }
+    if args.action == "propose_rule" {
+        return propose_rule(g, &args).await;
     }
     let mut tx = planning::editing(&g.app, g.project, &g.login)
         .await
@@ -201,6 +204,10 @@ async fn record(
         "document" => {
             "SELECT n.number,d.title,CASE d.kind WHEN 'spec' THEN 'Spec' ELSE 'Doc' END FROM documents d
              LEFT JOIN document_numbers n ON n.document_id=d.id WHERE d.id=$1 AND d.project_id=$2"
+        }
+        "rule" => {
+            "SELECT NULL::integer,decision_title(body),'Rule' FROM project_rules
+             WHERE id=$1 AND project_id=$2"
         }
         _ => {
             "SELECT n.number,decision_title(d.body),'Decision' FROM decisions d
@@ -650,4 +657,29 @@ async fn decide(g: &Grant, a: &Args) -> Result<String, String> {
         text.push_str(" It is for later: do not build it now.");
     }
     Ok(text)
+}
+
+/// A project rule in the person's words. Only an admin saves one, by hand.
+async fn propose_rule(g: &Grant, a: &Args) -> Result<String, String> {
+    let body = need(&a.body, "the rule as body")?;
+    let failed = |e: crate::ApiError| refusal(&e);
+    let mut tx = g.app.db.begin().await.map_err(|e| failed(e.into()))?;
+    let Some(item) = crate::rules::propose(&mut tx, g.project, &g.login, &g.role, body)
+        .await
+        .map_err(failed)?
+    else {
+        return Ok("This rule is already there. Nothing was added.".to_owned());
+    };
+    let receipt = Receipt {
+        kind: "rule",
+        item,
+        action: "proposed",
+        detail: String::new(),
+    };
+    let (_, title, _) = record(g, &mut tx, &receipt).await.map_err(failed)?;
+    tx.commit().await.map_err(|e| failed(e.into()))?;
+    g.app.changed();
+    Ok(format!(
+        "Proposed the project rule: {title}. It waits on Decisions. It is no rule until an admin saves it."
+    ))
 }

@@ -941,7 +941,7 @@ pub(super) async fn prompt(
         let prompt = match (&current, follow.take()) {
             (Some(input), _) => format!("Operator update:\n{}", input.body),
             (None, Some(text)) => text,
-            (None, None) => job.prompt.clone(),
+            (None, None) => job.opening(),
         };
         let mut parts = vec![json!({"type":"text","text":prompt})];
         if id == 4 {

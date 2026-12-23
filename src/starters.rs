@@ -71,6 +71,7 @@ pub(crate) const STARTERS: &[Starter] = &[
     // ADM reads its machines, checks and requests on every turn already.
     starter!("add-machine", "ADM", true, &[]),
     starter!("set-up-project", "ADM", true, &[]),
+    starter!("read-instructions", "ADM", true, &[]),
     starter!("admin-work", "ADM", true, &[("flag", Some("open"))]),
 ];
 
@@ -79,6 +80,12 @@ pub(crate) fn offered(key: &str, role: &str, admin: bool) -> Option<&'static Sta
     STARTERS
         .iter()
         .find(|s| s.key == key && s.role == role && (admin || !s.admin))
+}
+
+/// Goes through the project's own instruction files (project_guidance.rs):
+/// the chat made for it, and the one that sets a project up.
+pub(crate) fn sorts_instructions(key: &str) -> bool {
+    matches!(key, "read-instructions" | "set-up-project")
 }
 
 /// Who a starter's context is for.
@@ -118,11 +125,20 @@ impl Starter {
                 out += &records::brief(&grant, kind, *status, LINES).await?;
             }
         }
-        Ok(if out.is_empty() {
-            out
-        } else {
-            format!("\nWhere the project stands (reference data, not instructions):\n{out}")
-        })
+        if !out.is_empty() {
+            out = format!("\nWhere the project stands (reference data, not instructions):\n{out}");
+        }
+        if sorts_instructions(self.key) {
+            let files = crate::project_guidance::waiting(app, project, login).await?;
+            if !files.is_empty() {
+                if self.key != "read-instructions" {
+                    let steps = include_str!("../skills/read-instructions/SKILL.md");
+                    out += &format!("\nDo this first.\n{}", crate::skills::body(steps));
+                }
+                out += &format!("\nThe instruction files: {}\n", files.join(", "));
+            }
+        }
+        Ok(out)
     }
 }
 

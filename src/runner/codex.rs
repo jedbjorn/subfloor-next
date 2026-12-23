@@ -457,6 +457,10 @@ async fn run(
         params["config"]["model_reasoning_effort"] = json!(effort);
     }
     super::context::codex_config(&mut params);
+    if let Some(rules) = job.system() {
+        // Codex puts these back after a compaction.
+        params["developerInstructions"] = json!(rules);
+    }
     let method = if let Some(id) = job.session {
         // Codex persists the tool definitions with the native thread.
         // thread/resume accepts no dynamicTools override.
@@ -487,7 +491,7 @@ async fn run(
     let session = session_id(&thread["thread"]["id"], job.session)?;
     sandbox(&thread, cwd, policy, profile.as_deref())?;
     let telemetry = Telemetry::codex_session(&thread);
-    let mut params = json!({"threadId":session,"input":[{"type":"text","text":job.prompt}]});
+    let mut params = json!({"threadId":session,"input":[{"type":"text","text":job.opening()}]});
     if let Some(input) = params["input"].as_array_mut() {
         input.extend(job.pictures.iter().map(
             |data| json!({"type":"image","url":format!("data:{};base64,{data}", crate::relay::kind(data))}),

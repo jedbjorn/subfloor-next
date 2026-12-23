@@ -374,6 +374,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         scope: Vec::new(),
         full: None,
         pictures: Vec::new(),
+        rules: None,
     };
     let awake = resume::Awake::now();
     let (progress, _) = mpsc::channel(1);
@@ -578,6 +579,7 @@ pub(super) async fn small(
         scope: Vec::new(),
         full: None,
         pictures,
+        rules: None,
     };
     let (progress, _) = mpsc::channel(1);
     let (_running, stop) = watch::channel(false);

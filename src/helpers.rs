@@ -173,6 +173,7 @@ struct Base {
     worktree: PathBuf,
     commands: crate::commands::Mode,
     timeout: Option<Duration>,
+    rules: Option<crate::rules::Rules>,
 }
 
 /// A finished consultation, for asking on.
@@ -226,6 +227,7 @@ impl Turn {
                 worktree: job.worktree.clone(),
                 commands: job.commands,
                 timeout: job.timeout,
+                rules: job.rules.clone(),
             }),
             state: Arc::default(),
         }
@@ -521,6 +523,7 @@ impl Grant {
             scope: Vec::new(),
             full: None,
             pictures: Vec::new(),
+            rules: base.rules.as_ref().map(crate::rules::Rules::advice),
             timeout: base.timeout,
         };
         let (progress, _) = mpsc::channel(1);
