@@ -15,13 +15,15 @@
   import LaunchForm from './LaunchForm.svelte'
   import RunStatus from './RunStatus.svelte'
   import { Button, Card, Segmented, Status, correction } from './lib/ui'
-  import { columnStates } from './statusMap'
+  import { columnStates, unitRunState } from './statusMap'
   import Cancel from './Cancel.svelte'
   import LimitPause from './LimitPause.svelte'
   import RouteSwitch from './RouteSwitch.svelte'
   import Progress from './Progress.svelte'
   import PRChip from './PRChip.svelte'
   import MergeChip from './MergeChip.svelte'
+  import UnitRuns from './UnitRuns.svelte'
+  import { yourMerge } from './merge'
   import SprintMerges from './SprintMerges.svelte'
   import MergeAction from './MergeAction.svelte'
   import { mergeSettings } from './mergeSettings.svelte'
@@ -55,6 +57,12 @@
       s.delivery?.rounds.at(-1)?.gaps, s.delivery?.rounds.at(-1)?.evidence,
       s.job_followup?.progress, s.live_message, s.job_followup?.live_message, s.question,
       s.delivery?.units?.map(unit => unitLabel(unit.id, s.delivery?.units)).join(' '))))
+  /** Nothing moves until the person merges, answers or goes on with a unit. */
+  function waitsForYou(item: Run) {
+    const open = active(item.status) ? (item.unit_runs ?? []).filter(u => u.state === 'active' || u.state === 'stopped') : []
+    return !!open.length && open.every(u => ['you', 'blocked'].includes(
+      unitRunState(u, yourMerge(u.run ? pullRequests.byRun[u.run] : undefined)).state))
+  }
   const columns: { title: keyof typeof columnStates; statuses: RunState[] }[] = [
     { title: 'Queued', statuses: ['queued'] },
     { title: 'Running', statuses: ['running'] },
@@ -129,6 +137,8 @@
                   <strong class="grow">{workLabel(item)}</strong>
                   {#if item.question && !waiting && !ws.stale}
                     <Status state="you" label="Question for you" embedded class={'status ' + state.status}/>
+                  {:else if waitsForYou(item) && !ws.stale}
+                    <Status state="you" label="Waits for you" embedded class={'status ' + state.status}/>
                   {:else}
                     <RunStatus run={latest} {...state} label={unit && !latest.cancel_requested ? 'DEV working' : state.label} embedded/>
                   {/if}
@@ -143,7 +153,7 @@
                     {#if item.job_followup}<small>Job follow-up</small>{/if}
                   </div>
                 {/if}
-                {#if latest.timing}
+                {#if latest.timing && !item.unit_runs}
                   <Progress timing={latest.timing} units={delivery?.units} status={latest.status} followup={!!item.job_followup} {waiting}
                     stopping={latest.cancel_requested}/>
                 {/if}
@@ -164,7 +174,7 @@
                     {#if pln}
                       <small class="row"><b class="mono">PLN</b><span class="truncate" title={describeLead(pln)}>{describeLead(pln)}</span></small>
                     {/if}
-                    <small class="row"><b class="mono">DEV</b><span class="truncate" title={dev}>{dev}</span></small>
+                    {#if !item.unit_runs}<small class="row"><b class="mono">DEV</b><span class="truncate" title={dev}>{dev}</span></small>{/if}
                     <small class="row"><b class="mono">REV</b><span class="truncate" title={rev}>{rev}</span></small>
                   </div>
                   {#if round && delivery.stage !== 'repair'}
@@ -186,6 +196,7 @@
                   <time title={timestamp(item.created_at, true)}>{timestamp(item.created_at)}</time>
                 </small>
               </button>
+              {#if item.unit_runs?.length}<div class="unit-runs-at"><UnitRuns units={item.unit_runs}/></div>{/if}
               {#if delivery?.stage === 'limited' && delivery.paused && item.status === 'blocked'}
                 <div class="pause"><LimitPause run={item.id} pause={delivery.paused} compact/></div>
               {/if}
@@ -269,6 +280,7 @@
   footer .link { min-height: 28px; display: inline-flex; align-items: center }
   footer { margin: 0 14px; padding: 8px 0; border-top: 1px solid var(--line); gap: 4px 12px }
   .pause { margin: 0 14px 6px }
+  .unit-runs-at { margin: 0 14px 12px }
   .vacant { text-align: center; padding: 32px 0; border: 1px dashed var(--line); border-radius: 9px; color: var(--faint); font-size: 12px }
   @media (max-width: 1030px) { .board { grid-template-columns: repeat(2,minmax(0,1fr)) } }
   @media (max-width: 600px) {

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkLabel, concluded, liveRound, matchesWork, outcome, prerequisites, stepLimit, turnCount, turnText, workLabel } from '../src/delivery.ts'
+import { checkLabel, concluded, liveRound, matchesWork, outcome, prerequisites, roundName, stepLimit, turnCount, turnText, workLabel } from '../src/delivery.ts'
 import type { Delivery, Status, WorkUnit } from '../src/api.ts'
 
 test('work search uses the stored assignment number, even with ambiguous scope and prompt text', () => {
@@ -10,6 +10,20 @@ test('work search uses the stored assignment number, even with ambiguous scope a
   assert.equal(matchesWork('#1', run, 'see #1'), false)
   for (const q of ['#12', 'Recent filters', 'Feature #1 · Saved views']) assert(matchesWork(q, run))
   assert.equal(workLabel({ kind: 'sprint', work_ref: null }), 'Sprint Number unavailable · Name unavailable')
+})
+
+test('a unit with its own run is named by its sprint and unit', () => {
+  const run = { kind: 'build', work_ref: { id: 'run', number: 12, title: 'Import rates', unit: 2 }, feature_ref: null } as const
+  assert.equal(workLabel(run), 'Sprint #12 · Unit 2 · Import rates')
+  assert(matchesWork('#12', run))
+})
+
+test('rounds the default branch made are not repairs', () => {
+  const round = { tree: 't', base: 'b', check: 'passed' } as const
+  const rounds = [round, { ...round, sync: { carried: 1 } }, { ...round, sync: { conflicts: ['a'] } },
+    { ...round, sync: { conflicts: ['a'], resolved: true } }, round]
+  assert.deepEqual(rounds.map((_, i) => roundName(rounds, i)), ['Original', 'Synced with the default branch',
+    'Conflicts with the default branch', 'Conflicts resolved', 'Repair 1'])
 })
 
 test('active and prerequisite labels use immutable unit IDs, never execution order', () => {

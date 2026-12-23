@@ -21,6 +21,8 @@
   import ExposureCard from './ExposureCard.svelte'
   import RefusalDetail from './RefusalDetail.svelte'
   import { refusalLine } from './refusal'
+  import { mergeWords } from './merge'
+  import MergeAction from './MergeAction.svelte'
 
   let { visit, research, leave }: {
     visit: (item: CheckItem, review?: boolean) => void
@@ -151,7 +153,7 @@
       {/if}
       {#if group.key === 'questions'}
         {#each items.merges ?? [] as pr (pr.run_id)}
-          {const words = $derived(pr.wait === 'blocked' ? 'Blocked on GitHub' : 'Needs your approval on GitHub')}
+          {const words = $derived(mergeWords(pr))}
           <Card as="article" class="item question">
             <div class="row wrap meta small dim">
               <span class="row source"><FolderGit2 size={14}/><strong>{pr.project_name}</strong></span>
@@ -159,6 +161,7 @@
             </div>
             <h4 class="row"><Status state="you" label={words} size="dense" decorative/> PR #{pr.number} · {words}</h4>
             <div class="row actions">
+              {#if pr.wait === 'yours'}<MergeAction runId={pr.run_id} compact/>{/if}
               <a class="link open" href={pr.url} target="_blank" rel="noopener noreferrer">Open on GitHub <ArrowRight size={14}/></a>
               <button class="link" onclick={() => ws.openThread(pr.conversation_id, pr.run_id, pr.project_id)}>Review</button>
             </div>
@@ -327,11 +330,11 @@
   :global(.item.thread) h4 { color: var(--soft); font-size: 13px }
   :global(.item.question) p { font-weight: 500; margin: 5px 0 }
   .actions { justify-content: space-between; gap: 12px }
-  .link { min-height: 34px }
+  .link { display: inline-flex; align-items: center; min-height: 34px }
   .open::after { content: ''; position: absolute; inset: 0; border-radius: 12px }
   .link:not(.open) { position: relative }
-  /* Above the card-wide link, so the pointer reaches the sign. */
-  .actions :global(.sig), .actions :global(.st) { position: relative; z-index: 1 }
+  /* Above the card-wide link, so the pointer reaches them. */
+  .actions :global(.sig), .actions :global(.st), .actions :global(button.link) { position: relative; z-index: 1 }
   .aside { margin-left: auto; color: var(--dim) }
   @media (max-width: 600px) {
     .link { min-height: 40px }

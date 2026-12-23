@@ -2,6 +2,7 @@
 // and what happened after. Waiting on GitHub or CI is motion, never red; an
 // approval only a person can give on GitHub is the needs-you triangle.
 import type { StatusState } from './lib/ui/status/states.ts'
+import type { MergeWait } from './api'
 
 export type MergeView = {
   grant: { id: string; kind: 'pr' | 'sprint'; by: string; by_owner: boolean; via: 'button' | 'cli' | 'chat' | 'launch'; at: number } | null
@@ -22,6 +23,18 @@ export type MergeView = {
 export type Wait = 'checks_running' | 'checks_failed' | 'approval' | 'blocked' | 'rule' | 'behind' | 'conflicted'
   | 'head_moved' | 'github' | 'closed' | 'binding' | 'authority' | 'approval_changed' | 'refused' | 'review'
 export type Checkout = 'updated' | 'current' | 'dirty' | 'other_branch' | 'diverged' | 'filters' | 'off' | 'unavailable'
+
+/** An approved pull request that waits for the person's own word. */
+export function yourMerge(pr: { state: string; merge?: MergeView | null } | undefined) {
+  return pr?.state === 'open' && !!pr.merge && !pr.merge.grant && !pr.merge.merge
+}
+
+/** What a merge in Check in waits for. */
+export function mergeWords({ wait, starts }: Pick<MergeWait, 'wait' | 'starts'>) {
+  if (wait === 'blocked') return 'Blocked on GitHub'
+  if (wait === 'approval') return 'Needs your approval on GitHub'
+  return 'Ready to merge' + (starts?.length ? ' · starts ' + (starts.length > 1 ? 'units ' : 'unit ') + starts.join(', ') : '')
+}
 
 export type Line = { state?: StatusState; label: string }
 

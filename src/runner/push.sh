@@ -3,7 +3,8 @@
 # host supplies two full Git IDs, UTC seconds, a checked sf/ branch, the
 # remote URL, its protocol, the commit message, what to do, the parent of the
 # new commit (the base, an ancestor GitHub already has or this branch's last
-# commit), the commit the secret check read, and then this branch's earlier
+# commit), the commit the secret check read, the default branch's commit when
+# the new commit also brings that in (or nothing), and then this branch's earlier
 # commits whole, oldest first: they exist only here and on GitHub. The
 # project's own Git config, hooks and includes are never read: only its
 # objects, read-only.
@@ -21,7 +22,8 @@ message=$7
 mode=$8
 parent=$9
 expect=${10}
-shift 10
+second=${11}
+shift 11
 case ${#base} in
     40) format=sha1 ;;
     64) format=sha256 ;;
@@ -65,7 +67,7 @@ rebuild || exit 10
 for earlier in "$@"; do
     printf '%s\n' "$earlier" | git hash-object -t commit -w --stdin >/dev/null || exit 10
 done
-commit=$(printf '%s\n' "$message" | git commit-tree "$tree" -p "$parent" --no-gpg-sign -F -) || exit 10
+commit=$(printf '%s\n' "$message" | git commit-tree "$tree" -p "$parent" ${second:+-p "$second"} --no-gpg-sign -F -) || exit 10
 test "$mode" != push || test "$commit" = "$expect" || exit 10
 printf '%s\n' "$commit"
 

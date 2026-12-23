@@ -206,6 +206,170 @@ pub(super) async fn base_revision(repo: &Path, worktree: &Path) -> Result<String
     start(repo).await
 }
 
+/// Create a conversation's worktree at `commit`, a commit of the default
+/// branch the host fetched, whatever the operator's checkout is on.
+pub(super) async fn place(repo: &Path, path: &Path, commit: &str) -> Result<()> {
+    let repo = fs::canonicalize(repo).await?;
+    top_level(&repo).await?;
+    let parent = path.parent().context("Missing workspace parent")?;
+    fs::create_dir_all(parent).await?;
+    ensure!(
+        !fs::canonicalize(parent).await?.starts_with(&repo),
+        "Keep Subfloor data outside the project checkout"
+    );
+    let mut add = git(&repo);
+    add.args(["worktree", "add", "--detach", "--quiet", "--"])
+        .arg(path)
+        .arg(commit);
+    process::output(&mut add, 16384)
+        .await
+        .context("Cannot create a detached conversation worktree")?;
+    query(path, &["update-ref", BASE, commit])
+        .await
+        .context("Cannot record the worktree's base revision")?;
+    Ok(())
+}
+
+/// Take back a worktree that was placed and never used.
+pub(super) async fn unplace(repo: &Path, path: &Path) -> Result<()> {
+    let mut remove = git(repo);
+    remove
+        .args(["worktree", "remove", "--force", "--"])
+        .arg(path);
+    process::output(&mut remove, 16384).await?;
+    Ok(())
+}
+
+/// Move a conversation's worktree without edits of its own to `commit`. Its
+/// recorded base stays, so its changes are everything since then.
+pub(super) async fn move_to(path: &Path, commit: &str) -> Result<()> {
+    let path = fs::canonicalize(path).await?;
+    top_level(&path).await?;
+    let clean = query(&path, &["rev-parse", "--verify", "HEAD^{tree}"]).await?;
+    ensure!(
+        query(&path, &["rev-parse", "--symbolic-full-name", "HEAD"]).await? == "HEAD"
+            && task_tree(&path, true).await? == clean,
+        "The sprint's own worktree has edits"
+    );
+    query(&path, &["checkout", "--detach", "--quiet", commit]).await?;
+    Ok(())
+}
+
+/// A tree merged with a later commit of the default branch.
+pub(crate) struct Merged {
+    pub tree: String,
+    /// Files with conflict markers, or only one side's version.
+    pub conflicts: Vec<String>,
+    /// Files changed on both sides.
+    pub both: Vec<String>,
+}
+
+const NAMES: usize = 1024 * 1024;
+
+/// `tree`, which was made on `from`, merged with `tip`. Writes objects and
+/// touches no worktree. None when `tip` already holds all of it.
+pub(super) async fn merged_onto(
+    repo: &Path,
+    from: &str,
+    tree: &str,
+    tip: &str,
+) -> Result<Option<Merged>> {
+    // A commit of its own gives Git the history to merge from.
+    let own = query(
+        repo,
+        &[
+            "-c",
+            "user.name=Subfloor",
+            "-c",
+            "user.email=subfloor@localhost",
+            "commit-tree",
+            "--no-gpg-sign",
+            "-p",
+            from,
+            "-m",
+            "This work",
+            tree,
+        ],
+    )
+    .await?;
+    let mut merge = git(repo);
+    merge.args([
+        "merge-tree",
+        "--write-tree",
+        "--name-only",
+        "--no-messages",
+        "-z",
+        tip,
+        &own,
+    ]);
+    let (status, out, _) =
+        process::execute(&mut merge, &[], |p| process::capture(p, NAMES)).await?;
+    ensure!(
+        matches!(status.code(), Some(0 | 1)) && !out.truncated,
+        "Git could not merge the default branch"
+    );
+    let out = String::from_utf8(out.bytes).context("A file name is not UTF-8")?;
+    let mut parts = out.split('\0').filter(|p| !p.is_empty());
+    let merged = parts.next().context("Git returned no merge")?.to_owned();
+    let mut conflicts: Vec<_> = parts.map(str::to_owned).collect();
+    conflicts.dedup();
+    ensure!(
+        status.success() == conflicts.is_empty(),
+        "Git named no conflicts"
+    );
+    if merged == query(repo, &["rev-parse", "--verify", &format!("{tip}^{{tree}}")]).await? {
+        return Ok(None);
+    }
+    let changed = async |to: &str| -> Result<Vec<String>> {
+        let mut diff = git(repo);
+        diff.args(["diff", "--name-only", "-z", "--no-renames", from, to, "--"]);
+        let names = process::output(&mut diff, NAMES).await?;
+        Ok(names.split('\0').map(str::to_owned).collect())
+    };
+    let theirs: std::collections::HashSet<_> = changed(tip).await?.into_iter().collect();
+    let both = changed(tree)
+        .await?
+        .into_iter()
+        .filter(|name| !name.is_empty() && theirs.contains(name))
+        .collect();
+    Ok(Some(Merged {
+        tree: merged,
+        conflicts,
+        both,
+    }))
+}
+
+/// Move a conversation's worktree to `tree` on the default branch at `tip`,
+/// which becomes its recorded base. `before` is what the worktree must hold;
+/// None starts again after a restart cut this off.
+pub(super) async fn sync(path: &Path, before: Option<&str>, tip: &str, tree: &str) -> Result<()> {
+    let path = fs::canonicalize(path).await?;
+    top_level(&path).await?;
+    if let Some(before) = before {
+        ensure!(
+            query(&path, &["rev-parse", "--symbolic-full-name", "HEAD"]).await? == "HEAD"
+                && task_tree(&path, true).await? == before,
+            "The worktree has edits since the review"
+        );
+    }
+    let mut add = git(&path);
+    add.args(["add", "-A", "--", ".", ":(top,exclude).subfloor-outputs"]);
+    process::output(&mut add, 16384).await?;
+    // The index holds every file of the work, so this also takes away what
+    // the merge took away.
+    query(&path, &["read-tree", "--reset", "-u", tree]).await?;
+    query(&path, &["update-ref", BASE, tip]).await?;
+    query(&path, &["reset", "--quiet", "--mixed", tip]).await?;
+    Ok(())
+}
+
+/// The work until here is on the default branch: later work in this
+/// conversation is measured from where its worktree is now.
+pub(super) async fn settle_base(path: &Path) -> Result<()> {
+    query(path, &["update-ref", BASE, "HEAD"]).await?;
+    Ok(())
+}
+
 /// A text file of a revision, following links that stay inside the
 /// repository. None when it is absent or a link leaves it.
 pub(super) async fn file_at(
@@ -556,5 +720,67 @@ mod tests {
         assert_eq!(fs::read_to_string(repo.join(name))?, "candidate");
         assert_eq!(checkout.snapshot().await?, tree);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    async fn commit(repo: &Path, name: &str, text: &str) -> String {
+        fs::write(repo.join(name), text).await.unwrap();
+        query(repo, &["add", "-A"]).await.unwrap();
+        let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        let args = [&who[..], &["commit", "--quiet", "--no-gpg-sign", "-m", "x"]].concat();
+        query(repo, &args).await.unwrap();
+        query(repo, &["rev-parse", "HEAD"]).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_worktree_follows_the_default_branch_and_can_start_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).await.unwrap();
+        let (repo, work) = (root.join("repo"), root.join("trees/work"));
+        fs::create_dir(&repo).await.unwrap();
+        initialize(&repo).await.unwrap();
+        commit(&repo, "a", "1\n2\n3\n4\n5\n").await;
+        let base = commit(&repo, "gone", "x\n").await;
+        place(&repo, &work, &base).await.unwrap();
+        fs::write(work.join("a"), "1\n2\n3\n4\nfive\n")
+            .await
+            .unwrap();
+        fs::write(work.join("new"), "n\n").await.unwrap();
+        let tree = task_tree(&work, true).await.unwrap();
+
+        // Nothing new for this work, or nothing left of it.
+        let merge = async |tip: &str| merged_onto(&repo, &base, &tree, tip).await.unwrap();
+        fs::remove_file(repo.join("gone")).await.unwrap();
+        let tip = commit(&repo, "b", "b\n").await;
+        let clean = merge(&tip).await.unwrap();
+        assert!(clean.conflicts.is_empty() && clean.both.is_empty());
+
+        // Edits the review did not see are never moved.
+        assert!(sync(&work, Some(&base), &tip, &clean.tree).await.is_err());
+        // The second time stands for a restart in between.
+        for before in [Some(tree.as_str()), None] {
+            sync(&work, before, &tip, &clean.tree).await.unwrap();
+            assert_eq!(task_tree(&work, true).await.unwrap(), clean.tree);
+            assert_eq!(query(&work, &["rev-parse", "HEAD"]).await.unwrap(), tip);
+            assert_eq!(query(&work, &["rev-parse", BASE]).await.unwrap(), tip);
+            assert!(work.join("b").is_file() && !work.join("gone").exists());
+        }
+
+        let near = commit(&repo, "a", "one\n2\n3\n4\n5\n").await;
+        let both = merge(&near).await.unwrap();
+        assert!(both.conflicts.is_empty() && both.both == ["a"]);
+        let same = commit(&repo, "a", "one\n2\n3\n4\n5!\n").await;
+        let conflict = merge(&same).await.unwrap();
+        assert_eq!(conflict.conflicts, ["a"]);
+        let shown = format!("{}:a", conflict.tree);
+        let text = query(&repo, &["show", &shown]).await.unwrap();
+        assert!(text.contains("<<<<<<<"));
+        fs::write(repo.join("new"), "n\n").await.unwrap();
+        let all = commit(&repo, "a", "1\n2\n3\n4\nfive\n").await;
+        assert!(merge(&all).await.is_none());
     }
 }

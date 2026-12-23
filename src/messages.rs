@@ -760,7 +760,7 @@ async fn render(tx: &mut Transaction<'_, Postgres>, message: Uuid) -> sqlx::Resu
         sqlx::query_as::<_, (String, Option<i32>, Option<String>, String, Uuid, String, String,
             Option<String>, Option<String>, bool)>(
             "SELECT m.from_role,m.from_seat,p.name,m.kind,m.thread_id,m.body,left(c.title,120),
-                (SELECT initcap(r.kind)||' #'||w.number||' · '||w.title FROM work_labels w JOIN runs r ON r.id=w.run_id
+                (SELECT CASE WHEN w.unit IS NULL THEN initcap(r.kind)||' #'||w.number ELSE 'Sprint #'||w.number||' unit '||w.unit END||' · '||w.title FROM work_labels w JOIN runs r ON r.id=w.run_id
                  WHERE w.run_id=m.from_run AND w.number IS NOT NULL),
                 (SELECT 'Feature #'||n.number||' · '||f.title FROM runs r JOIN features f ON f.id=r.feature_id
                  JOIN feature_numbers n ON n.feature_id=f.id WHERE r.id=m.from_run),

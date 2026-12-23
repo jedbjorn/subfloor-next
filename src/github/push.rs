@@ -274,10 +274,18 @@ pub(super) fn child(pipe: &OwnedFd) -> tokio::process::Command {
 }
 
 /// A commit as Git stores it. Every commit the host makes is this function of
-/// its tree, parent, time and message, so it can be made again anywhere.
-pub(crate) fn raw_commit(tree: &str, parent: &str, when: i64, message: &str) -> String {
+/// its tree, parents, time and message, so it can be made again anywhere. The
+/// second parent is the default branch, where the work was synced with it.
+pub(crate) fn raw_commit(
+    tree: &str,
+    parent: &str,
+    second: Option<&str>,
+    when: i64,
+    message: &str,
+) -> String {
     let who = format!("Subfloor Next <noreply@subfloor.invalid> {when} +0000");
-    format!("tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n\n{message}")
+    let second = second.map_or(String::new(), |id| format!("parent {id}\n"));
+    format!("tree {tree}\nparent {parent}\n{second}author {who}\ncommitter {who}\n\n{message}")
 }
 
 /// One commit to send: the tree on `parent`, which is the base, an earlier
@@ -288,6 +296,8 @@ pub(crate) struct Send<'a> {
     pub branch: &'a str,
     pub message: &'a str,
     pub parent: &'a str,
+    /// The default branch this commit brings in.
+    pub second: Option<&'a str>,
     /// This branch's earlier commits (`raw_commit`), oldest first.
     pub earlier: &'a [String],
 }
@@ -319,7 +329,7 @@ impl Send<'_> {
             when,
             ..
         } = self.approved;
-        if !([base, tree, self.parent]
+        if !([base, tree, self.parent, self.second.unwrap_or(base)]
             .iter()
             .all(|id| full_id(id) && id.len() == base.len())
             && valid_branch(self.branch)
@@ -360,6 +370,7 @@ impl Send<'_> {
             mode,
             self.parent,
             expect,
+            self.second.unwrap_or_default(),
         ])
         .args(self.earlier);
         Ok(cmd)

@@ -5,6 +5,9 @@
 //! conclusion) is a child run with its parent, step, round and work item.
 //! The scheduler admits a step like any turn, on a seat of the step's role.
 //!
+//! The units of a sprint on GitHub can run side by side: each is then an
+//! envelope of its own under the sprint's (`parallel`).
+//!
 //! The conductor is mechanics only. When a step ends, or an envelope is
 //! launched or resumed, it reads the recorded state (`delivery::Next`),
 //! queues the one step that comes next, and stops when the work concluded,
@@ -16,6 +19,7 @@
 //! steps check whether their effect already happened. After a restart a step
 //! that was running goes back in the queue with a note (`recover`).
 pub(crate) mod items;
+pub(crate) mod parallel;
 pub(crate) mod recover;
 mod steps;
 
@@ -68,7 +72,10 @@ impl Step {
 /// transaction; one that cannot is reported and retried on the next pass.
 pub(crate) async fn advance(app: &App) -> Result<()> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
+        // A sprint whose units run side by side waits for them: `parallel`
+        // says when it goes on.
         "SELECT e.id FROM runs e WHERE e.conducted AND e.status IN ('queued','running')
+           AND (e.status='queued' OR e.cancel_requested OR e.delivery->>'parallel' IS NULL)
            AND NOT EXISTS (SELECT FROM runs s WHERE s.parent_run=e.id AND s.status IN ('queued','running'))
          ORDER BY e.created_at,e.id",
     )
@@ -134,13 +141,23 @@ pub(crate) async fn advance_after(app: &App, id: Uuid, ended: Option<Ended<'_>>)
         .execute(&mut *tx)
         .await?;
         if let Some(error) = ended.error {
-            crate::jobs::fail(&mut *tx, id, error, ended.stopping).await?;
+            let report = !cancel && plan.as_ref().is_some_and(|p| p.side_by_side());
+            if !(report && parallel::no_report(&mut tx, id, ended.step, error).await?) {
+                crate::jobs::fail(&mut *tx, id, error, ended.stopping).await?;
+            }
         }
     }
+    let unit = plan
+        .as_ref()
+        .is_some_and(|p| p.side_by_side() || p.part().is_some());
     let finish = |tx: sqlx::Transaction<'static, sqlx::Postgres>, changed: bool| async move {
         tx.commit().await?;
         if changed {
             app.private_changed(&login);
+        }
+        // Its sprint may have something to launch, merge or conclude.
+        if unit {
+            parallel::wake();
         }
         anyhow::Ok(changed)
     };
@@ -185,6 +202,9 @@ pub(crate) async fn advance_after(app: &App, id: Uuid, ended: Option<Ended<'_>>)
     // a person, holding no turn and no seat of its own.
     let opening = status == "queued";
     let next = plan.next();
+    if next.is_none() && plan.side_by_side() {
+        return finish(tx, ended.is_some()).await;
+    }
     // A step that ended without moving the record on would be queued again
     // forever. Between two steps of running work that is a defect: stop for
     // a person. (A limit or a switch repeats a step through a requeue.)
@@ -256,7 +276,8 @@ async fn enqueue(
             CASE WHEN o.provider IS NOT NULL THEN o.effort WHEN $8::text IS NOT NULL THEN $10 ELSE e.effort END
          FROM runs e LEFT JOIN LATERAL (
              SELECT provider,model,effort FROM route_overrides
-             WHERE run_id=e.id AND role=$6 AND (unit IS NULL OR unit=$11)
+             WHERE role=$6 AND ((run_id=e.id AND (unit IS NULL OR unit=$11)) OR (run_id=e.sprint_run
+                AND (unit IS NULL OR unit=(SELECT i.unit FROM work_items i WHERE i.id=e.sprint_item))))
              ORDER BY set_by='operator' DESC,unit IS NULL,created_at DESC,id DESC LIMIT 1
          ) o ON true
          WHERE e.id=$1",
@@ -275,15 +296,4 @@ async fn enqueue(
     .execute(&mut **tx)
     .await?;
     Ok(())
-}
-
-/// HOOK (pull requests, a later slice): a pull request opened for this work
-/// changed state (checks went red or green, it merged, its base moved). The
-/// watcher (`crate::github::watch`) can call this to have the conductor look
-/// again; `delivery::Next` is where a reaction such as a repair round for red
-/// checks would be decided from the recorded state. Today nothing calls it,
-/// and the record never asks for a step because of a pull request.
-#[allow(dead_code)]
-pub(crate) async fn pull_request_changed(app: &App, run: Uuid) -> Result<bool> {
-    advance_one(app, run).await
 }

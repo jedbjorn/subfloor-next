@@ -12,7 +12,7 @@ mod maintenance;
 pub(crate) mod merge;
 mod open;
 mod push;
-mod sync;
+pub(crate) mod sync;
 pub(crate) mod watch;
 pub(crate) use maintenance::{Boundary, bot_ready, observe};
 

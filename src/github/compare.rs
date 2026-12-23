@@ -108,7 +108,8 @@ pub(super) async fn head_commit(
 }
 
 /// The reviewed change sits on the base: one commit on it, or the commits the
-/// host itself made for the work's rounds, each on the one before.
+/// host itself made for the work's rounds, each on the one before, with the
+/// default branch merged in where the work was synced with it.
 async fn own_branch(
     repo: &Repository<'_>,
     base: &str,
@@ -116,14 +117,11 @@ async fn own_branch(
     head: &str,
     parents: &[String],
 ) -> Result<bool> {
-    let [parent] = parents else {
-        return Ok(false);
-    };
-    Ok(parent == base
-        || super::draft::recorded_parent(repo.db, repo.project, base, tree, head)
+    Ok(matches!(parents, [parent] if parent == base)
+        || super::draft::recorded_parents(repo.db, repo.project, base, tree, head)
             .await?
             .as_deref()
-            == Some(parent))
+            == Some(parents))
 }
 
 pub(super) async fn compare(

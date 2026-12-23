@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { grantedBy, mergeChip, mergeCommand, mergedLine, waitLine, type MergeView } from '../src/merge.ts'
+import { grantedBy, mergeChip, mergeCommand, mergedLine, waitLine, type MergeView, mergeWords, yourMerge } from '../src/merge.ts'
+import { unitRunState } from '../src/statusMap.ts'
+import type { UnitRun } from '../src/api.ts'
 
 const grant = { id: 'g', kind: 'pr' as const, by: 'local', by_owner: true, via: 'button' as const, at: 1 }
 const view = (patch: Partial<MergeView>): MergeView => ({ grant, wait: null, reason: null, merge: null, ...patch })
@@ -54,4 +56,29 @@ test('after the merge', () => {
   assert.deepEqual(mergeChip(merged({})), { state: 'done', label: 'Merged' })
   assert.deepEqual(mergeChip(view({ wait: 'approval' })), { state: 'you', label: 'Approve on GitHub' })
   assert.equal(mergeChip(view({ grant: null })), undefined)
+})
+
+test('a merge that waits for the person names what it starts', () => {
+  assert.equal(mergeWords({ wait: 'yours', starts: [3] }), 'Ready to merge · starts unit 3')
+  assert.equal(mergeWords({ wait: 'yours', starts: [3, 4] }), 'Ready to merge · starts units 3, 4')
+  assert.equal(mergeWords({ wait: 'yours', starts: [] }), 'Ready to merge')
+  assert.equal(mergeWords({ wait: 'approval' }), 'Needs your approval on GitHub')
+  assert(yourMerge({ state: 'open', merge: view({ grant: null }) }))
+  assert(!yourMerge({ state: 'open', merge: view({}) }) && !yourMerge({ state: 'merged', merge: view({ grant: null }) }))
+})
+
+test('units side by side read by what they do or wait for', () => {
+  const unit = (patch: Partial<UnitRun>): UnitRun => ({ unit: 1, order: 1, title: 'x', kind: 'build', state: 'active', status: 'running', ...patch })
+  const cases: [Partial<UnitRun>, boolean, string, string][] = [
+    [{ stage: 'development' }, false, 'working', 'Building'],
+    [{ stage: 'review', rounds: 2 }, false, 'review', 'Review · round 2'],
+    [{ status: 'verified' }, true, 'you', 'Ready to merge'],
+    [{ status: 'verified' }, false, 'waiting', 'Approved'],
+    [{ status: 'blocked', stage: 'limited' }, false, 'waiting', 'Paused'],
+    [{ status: 'blocked', question: 'Which?' }, false, 'you', 'Question for you'],
+    [{ state: 'pending', status: undefined }, false, 'waiting', 'Not started'],
+    [{ state: 'stopped', status: 'failed' }, false, 'blocked', 'Stopped'],
+    [{ state: 'done', status: 'verified' }, false, 'done', 'Done'],
+  ]
+  for (const [patch, yours, state, label] of cases) assert.deepEqual(unitRunState(unit(patch), yours), { state, label })
 })

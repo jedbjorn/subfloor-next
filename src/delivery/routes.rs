@@ -54,9 +54,14 @@ pub(crate) async fn offer(
     project: Uuid,
     turn: Uuid,
 ) -> anyhow::Result<Option<Offer>> {
-    let sprints = sqlx::query_as::<_, (i32, String, Value, Value)>(
+    let sprints = sqlx::query_as::<_, (i32, String, Value, Value, Value)>(
         "SELECT w.number,w.title,r.delivery,coalesce((SELECT jsonb_agg(jsonb_build_array(o.role,o.unit,o.provider,o.model,o.set_by)
-                ORDER BY o.created_at) FROM route_overrides o WHERE o.run_id=r.id),'[]')
+                ORDER BY o.created_at) FROM route_overrides o WHERE o.run_id=r.id),'[]'),
+            -- Units with runs of their own wait at a limit by themselves.
+            coalesce((SELECT jsonb_agg(jsonb_build_object('unit',i.unit,'seat',u.delivery#>'{paused,seat}',
+                    'provider',u.delivery#>'{paused,provider}','reset_at',u.delivery#>'{paused,reset_at}') ORDER BY i.unit)
+                FROM work_items i JOIN runs u ON u.id=i.unit_run
+                WHERE i.run_id=r.id AND u.status='blocked' AND u.delivery->>'stage'='limited'),'[]')
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN work_labels w ON w.run_id=r.id
          WHERE c.project_id=$1 AND c.owner_login=$2 AND r.kind='sprint' AND r.delivery IS NOT NULL
@@ -85,19 +90,23 @@ pub(crate) async fn offer(
     };
     let active: Vec<Value> = sprints
         .iter()
-        .map(|(number, title, plan, picks)| {
+        .map(|(number, title, plan, picks, waiting)| {
             let units: Vec<_> = plan["units"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|u| u["id"].clone())
                 .collect();
-            let paused = (plan["stage"] == "limited").then(|| {
-                let p = &plan["paused"];
+            let pause = |p: &Value| {
                 json!({"seat":p["seat"],"unit":p["unit"],"provider":p["provider"],
                     "until":p["reset_at"].as_i64().map(clock)})
-            });
-            json!({"sprint":number,"title":title,"stage":plan["stage"],"paused_at_limit":paused,
+            };
+            let paused: Vec<_> = (plan["stage"] == "limited")
+                .then(|| pause(&plan["paused"]))
+                .into_iter()
+                .chain(waiting.as_array().into_iter().flatten().map(pause))
+                .collect();
+            json!({"sprint":number,"title":title,"stage":plan["stage"],"paused_at_limit":(!paused.is_empty()).then_some(paused),
                 "preset":{"PLN":lead(&plan["planner"]),"DEV":lead(&plan["rounds"][0]["developer"]),
                     "REV":lead(&plan["reviewer"])},
                 "picks":picks,"units":units})
@@ -133,7 +142,10 @@ pub(crate) async fn offer(
             ),
         );
     }
-    let paused = if sprints.iter().any(|s| s.2["stage"] == "limited") {
+    let paused = if sprints
+        .iter()
+        .any(|s| s.2["stage"] == "limited" || s.4 != json!([]))
+    {
         " A sprint with paused_at_limit waits on a usage limit and goes on by itself after it. Say so and offer to move that seat to another listed model: then it goes on at once."
     } else {
         ""
@@ -245,6 +257,7 @@ impl Offer {
         .await
         .map_err(|_| UNAVAILABLE.to_owned())?;
         // The seat a usage limit paused goes on with it now.
+        let side_by_side = plan["parallel"] == true;
         let mut goes_on = false;
         if let Ok(mut plan) = serde_json::from_value::<Plan>(plan)
             && waiting_seat(&plan, &route.role, route.unit)
@@ -253,6 +266,12 @@ impl Offer {
                 .await
                 .map_err(|_| UNAVAILABLE.to_owned())?;
             goes_on = true;
+        }
+        if side_by_side && route.role != "PLN" {
+            goes_on |= super::parallel::forward(&mut tx, id, &route.role, route.unit, &lead, false)
+                .await
+                .map_err(|_| UNAVAILABLE.to_owned())?
+                .1;
         }
         tx.commit().await.map_err(|_| UNAVAILABLE.to_owned())?;
         app.changed();

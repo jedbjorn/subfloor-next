@@ -578,6 +578,7 @@ async fn daemon() -> Result<()> {
     tokio::spawn(github::watch::worker(app.clone(), stop.clone()));
     tokio::spawn(github::merge::worker(app.clone(), stop.clone()));
     tokio::spawn(github::draft::worker(app.clone(), stop.clone()));
+    tokio::spawn(conductor::parallel::worker(app.clone(), stop.clone()));
     tokio::spawn(messages::worker(app.clone(), stop.clone()));
     // After jobs::recover: leases of runs the restart ended are released
     // with the cleanup check, and interrupted host work resumes.

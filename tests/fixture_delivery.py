@@ -83,6 +83,9 @@ def planner(prompt, tree, scope):
     assert "\nAfter planning: " not in prompt
     assert prompt.startswith("Subfloor. Role PLN. Conclusion.") and scope["spec"] == SPEC
     assert "a + b" in Path("candidate/calculator.py").read_text()
+    if "\nUnits as reviewed: " in prompt:
+        import fixture_parallel
+        return fixture_parallel.conclude(prompt, tree)
     history = json.loads(prompt.split("\nReview history: ")[1].splitlines()[0])
     assert history[-1]["assessment"]["verdict"]=="approved" and history[-1]["tree"]==tree
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
@@ -188,6 +191,9 @@ def review(prompt):
     assert evidence["command"] and tree in evidence["verification"]
     changes = prompt.split("\nCandidate patches: ")[1].splitlines()[0]
     failing = github_checks(prompt)
+    if scope.get("sprint_unit"):
+        import fixture_parallel
+        return fixture_parallel.review(prompt, scope, tree, failing)
     if scope.get("units"):
         import fixture_units
         prompt=fixture_units.review(prompt,scope)
@@ -311,6 +317,9 @@ def repair(prompt):
         assert "Add the second fee" in prompt
         return "Changed the calculation to include both fees."
     failing = github_checks(prompt)
+    if '"sprint_unit":{' in prompt:
+        import fixture_parallel
+        return fixture_parallel.repair(prompt, failing)
     if failing:
         # Checks and REV's findings arrive in one round: say which were there.
         both = "missing addition regression test" in prompt

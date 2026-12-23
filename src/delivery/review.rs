@@ -12,7 +12,7 @@ pub(super) enum Verdict {
     Inconclusive,
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
 #[serde(rename_all = "snake_case")]
 enum Severity {
     Low,
@@ -20,7 +20,7 @@ enum Severity {
     High,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 struct Finding {
     severity: Severity,
@@ -28,7 +28,7 @@ struct Finding {
     body: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 pub(super) struct Assessment {
     pub(super) verdict: Verdict,
     evidence: String,
@@ -43,6 +43,20 @@ impl Assessment {
             evidence: String::new(),
             gaps: reason.into(),
             findings: Vec::new(),
+        }
+    }
+
+    /// One correction the host itself asks of DEV.
+    pub(super) fn requested(title: &str, body: &str) -> Self {
+        Self {
+            verdict: Verdict::ChangesRequested,
+            evidence: String::new(),
+            gaps: String::new(),
+            findings: vec![Finding {
+                severity: Severity::High,
+                title: title.into(),
+                body: body.into(),
+            }],
         }
     }
 
@@ -248,7 +262,7 @@ impl Sprint<'_> {
 Assess each agreed requirement against the changes from base {base}, the code in candidate/ (whole patch in changes.patch) and the dev evidence. Name what is missing or unverified. {proofs}
 {source}
 {instructions}
-{allowance} A failing check or required interaction precludes approval. Missing essential evidence is inconclusive, or stalled with the reason.
+{sync}{allowance} A failing check or required interaction precludes approval. Missing essential evidence is inconclusive, or stalled with the reason.
 {drive_guidance}{unit_guidance}Agreed requirements: {scope}
 Candidate patches: {changes}
 Host dev evidence: {evidence}
@@ -275,6 +289,7 @@ Host dev evidence: {evidence}
             base = candidate.base,
             proofs = round.proof_guide(job),
             tree = candidate.tree,
+            sync = self.sync_note(previous.len()),
             allowance = if self.plan.repairs == 0 {
                 String::from(
                     "The operator turned off automatic repair, so a request for changes ends this delivery.",
@@ -282,7 +297,7 @@ Host dev evidence: {evidence}
             } else {
                 format!(
                     "This is review round {}. While you request changes, DEV repairs and you review again. After {} rounds without approval, and every {} after that, the operator decides whether to go on.",
-                    previous.len() + 1,
+                    self.plan.counted(previous.len()).max(1),
                     self.plan.review_rounds,
                     super::escalation::AGAIN_AFTER
                 )

@@ -90,10 +90,13 @@ pub(crate) const TYPICAL_REVIEW_ROUNDS: u8 = 4;
 impl Plan {
     pub(crate) fn developer_guidance(&self, verify: &str) -> String {
         format!(
-            "Host verification command: {}\nLive drive scenario: {}\nPLN spec: {}\n",
+            "Host verification command: {}\nLive drive scenario: {}\nPLN spec: {}\n{}",
             json!(verify),
             json!(self.live_drive),
-            json!(self.spec())
+            json!(self.spec()),
+            self.part
+                .as_ref()
+                .map_or_else(String::new, parallel::Part::guidance)
         )
     }
     pub(super) fn spec(&self) -> Option<&str> {
@@ -113,7 +116,7 @@ impl Specification {
 }
 
 impl Sprint<'_> {
-    async fn planner(&self, job: &mut Job) -> Result<(Lead, Option<String>)> {
+    pub(super) async fn planner(&self, job: &mut Job) -> Result<(Lead, Option<String>)> {
         let primary = self
             .plan
             .planner
@@ -141,6 +144,7 @@ impl Sprint<'_> {
             .context("The dev target was not inspected.")?;
         current(self.app, self.id).await?;
         let initial = runner::planned_checkout(job).await?;
+        let split = self.can_split(&initial).await?;
         let (planner, route_reason) = self.planner(job).await?;
         self.save(
             "planning",
@@ -178,7 +182,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
             guidance = include_str!("planner.md"),
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(&job.provider),
-            units = self.plan.planning_units(),
+            units = self.plan.planning_units(split),
             bounds = READ_ONLY,
             base = initial.base,
             tree = initial.tree,
@@ -202,6 +206,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         if decision.feasible {
             self.plan.units = std::mem::take(&mut decision.units)
                 .schedule(&result.answer, self.plan.max_units)?;
+            self.plan.parallel = split && self.plan.units.iter().filter(|u| u.builds()).count() > 1;
         }
         self.plan.plan = Some(Specification {
             planner,
@@ -244,34 +249,27 @@ While automatic repair is on, each REV request for changes repeats the round. Th
                 })
             })
             .collect();
-        job.prompt = format!(
-            r#"Subfloor. Role PLN. Conclusion.
-{guidance}
-{yolo}{communication}
-{bounds}
-REV has approved this exact candidate. Inspect candidate/ and changes.patch for the result from base {base}. {proofs}
-Write the operator narrative as plain text in summary, and the standalone Markdown guide in docs, beginning with a concise descriptive heading and covering behavior changed by accepted steering. The host freezes the governing spec alongside it.
-{unit_guidance}Agreed requirements: {scope}
-Review history: {history}
-Host dev evidence: {evidence}
-Return one JSON object within 32 KiB for the exact tree.
-{{"tree":"{tree}","summary":"…","docs":"…"}}"#,
-            unit_guidance = if self.plan.multi() {
-                "Judge the integrated work against the whole assignment. An investigation report is a private observation: verify it in the checkout and never copy it into shared project material.\n"
-            } else {
-                ""
-            },
-            guidance = include_str!("conclusion.md"),
-            yolo = self.plan.yolo_guidance(),
-            communication = self.communication(&job.provider),
-            bounds = READ_ONLY,
-            base = candidate.base,
-            tree = candidate.tree,
-            proofs = round.proof_guide(job),
-            scope = self.scope().await?,
-            history = json!(history),
-            evidence = self.evidence(job, candidate, round)
-        );
+        job.prompt = self
+            .conclusion_prompt(
+                job,
+                candidate,
+                &format!(
+                    "REV has approved this exact candidate. Inspect candidate/ and changes.patch for the result from base {}. {}",
+                    candidate.base,
+                    round.proof_guide(job)
+                ),
+                if self.plan.multi() {
+                    "Judge the integrated work against the whole assignment. An investigation report is a private observation: verify it in the checkout and never copy it into shared project material.\n"
+                } else {
+                    ""
+                },
+                &format!(
+                    "Review history: {}\nHost dev evidence: {}",
+                    json!(history),
+                    self.evidence(job, candidate, round)
+                ),
+            )
+            .await?;
         let last = self.plan.rounds.len() - 1;
         self.begin(job, "PLN", None, "conclude", last, route_reason.as_deref())
             .await?;
@@ -281,7 +279,56 @@ Return one JSON object within 32 KiB for the exact tree.
         self.keep_liberties(&mut result.answer).await?;
         self.record(job, "conclusion", &result, route_reason.as_deref())
             .await?;
-        let narrative=decode::<Narrative>(&result.answer,32768)
+        self.publish_conclusion(
+            job,
+            candidate,
+            &result.answer,
+            planner,
+            route_reason,
+            "REV approved. PLN concluded the sprint and saved the spec and documentation.",
+        )
+        .await
+    }
+
+    pub(super) async fn conclusion_prompt(
+        &self,
+        job: &Job,
+        candidate: &Outcome,
+        source: &str,
+        unit_guidance: &str,
+        evidence: &str,
+    ) -> Result<String> {
+        Ok(format!(
+            r#"Subfloor. Role PLN. Conclusion.
+{guidance}
+{yolo}{communication}
+{bounds}
+{source}
+Write the operator narrative as plain text in summary, and the standalone Markdown guide in docs, beginning with a concise descriptive heading and covering behavior changed by accepted steering. The host freezes the governing spec alongside it.
+{unit_guidance}Agreed requirements: {scope}
+{evidence}
+Return one JSON object within 32 KiB for the exact tree.
+{{"tree":"{tree}","summary":"…","docs":"…"}}"#,
+            guidance = include_str!("conclusion.md"),
+            yolo = self.plan.yolo_guidance(),
+            communication = self.communication(&job.provider),
+            bounds = READ_ONLY,
+            tree = candidate.tree,
+            scope = self.scope().await?,
+        ))
+    }
+
+    /// Check what PLN returned for this tree and publish it with the ending.
+    pub(super) async fn publish_conclusion(
+        &mut self,
+        job: &Job,
+        candidate: &Outcome,
+        answer: &str,
+        planner: Lead,
+        route_reason: Option<String>,
+        message: &str,
+    ) -> Result<()> {
+        let narrative=decode::<Narrative>(answer,32768)
             .filter(|n|n.tree==candidate.tree && valid(&n.summary) && valid(&n.docs))
             .context("PLN did not supply a valid conclusion and documentation for the approved candidate. Nothing published.")?;
         self.finish(
@@ -289,7 +336,7 @@ Return one JSON object within 32 KiB for the exact tree.
             candidate,
             "concluded",
             "verified",
-            "REV approved. PLN concluded the sprint and saved the spec and documentation.",
+            message,
             Some(Publication {
                 planner,
                 route_reason,

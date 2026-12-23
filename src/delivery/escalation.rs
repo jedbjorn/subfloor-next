@@ -101,7 +101,8 @@ impl Plan {
         } else {
             self.continued_after + AGAIN_AFTER
         };
-        attempt + 1 >= next
+        // What the default branch made never ends a stretch.
+        self.rounds.get(attempt).is_none_or(|r| r.sync.is_none()) && self.counted(attempt) >= next
     }
 }
 
@@ -131,10 +132,12 @@ impl Sprint<'_> {
 
     pub(super) async fn escalate(&mut self, attempt: usize) -> Result<()> {
         let round = attempt + 1;
+        // What the person is told leaves out rounds the default branch made.
+        let seen = self.plan.counted(attempt);
         let objections = self.plan.open_points(attempt);
         // Rewriting a spec means cancelling this work and planning again on
         // its feature. Offer it only where a planner can take the feature.
-        let rewrite = round >= SPEC_ROUNDS
+        let rewrite = seen >= SPEC_ROUNDS
             && self.plan.maintenance_base.is_none()
             && sqlx::query_scalar::<_, bool>(
                 "SELECT r.feature_id IS NOT NULL AND p.mode<>'solo' FROM runs r
@@ -147,7 +150,7 @@ impl Sprint<'_> {
         // YOLO is the person's go given in advance, up to the point where
         // the spec is the likely problem: cancelling and rewriting it is
         // theirs to decide, so from there the work still stops and asks.
-        if self.plan.yolo && round < SPEC_ROUNDS {
+        if self.plan.yolo && seen < SPEC_ROUNDS {
             self.plan.escalations.push(Escalation {
                 round,
                 objections,
@@ -155,19 +158,19 @@ impl Sprint<'_> {
                 choice: Some("go".into()),
                 auto: true,
             });
-            self.plan.continued_after = round;
+            self.plan.continued_after = seen;
             return self
                 .save(
                     "resuming",
-                    &format!("YOLO · Kept going after round {round} of review"),
+                    &format!("YOLO · Kept going after round {seen} of review"),
                     None,
                 )
                 .await;
         }
         let text = if self.plan.red(attempt) {
-            checks_question(round, &objections)
+            checks_question(seen, &objections)
         } else {
-            question(round, &objections, rewrite)
+            question(seen, &objections, rewrite)
         };
         self.plan.escalations.push(Escalation {
             round,
@@ -186,7 +189,7 @@ impl Sprint<'_> {
         )
         .bind(self.id)
         .bind(Json(&self.plan))
-        .bind(format!("Waiting for you after round {round} of review."))
+        .bind(format!("Waiting for you after round {seen} of review."))
         .bind(text)
         .fetch_one(&mut *tx)
         .await?;
@@ -242,6 +245,7 @@ pub(crate) async fn answer(
     let round = open.round;
     let objections = open.objections.clone();
     let rewrite = open.rewrite;
+    let mut rewritten = None;
     let reply = match answer.choice.as_str() {
         "go" => {
             if kind == "sprint"
@@ -262,7 +266,7 @@ pub(crate) async fn answer(
             if let Some(open) = plan.escalations.last_mut() {
                 open.choice = Some("go".into());
             }
-            plan.continued_after = round;
+            plan.continued_after = plan.counted(round - 1);
             plan.stage = "resuming".into();
             sqlx::query(
                 "UPDATE runs SET delivery=$2,question=NULL,status='queued',finished_at=NULL,
@@ -325,6 +329,7 @@ pub(crate) async fn answer(
             if let Some(open) = plan.escalations.last_mut() {
                 open.choice = Some("rewrite".into());
             }
+            rewritten = plan.part().map(|p| p.sprint);
             sqlx::query(
                 "UPDATE runs SET delivery=$2,question=NULL,status='cancelled',cancel_requested=true,
                     progress='Cancelled to rewrite the spec' WHERE id=$1",
@@ -339,6 +344,14 @@ pub(crate) async fn answer(
         _ => return Err(crate::bad("Choose keep going or stop.")),
     };
     tx.commit().await?;
+    // The spec is the whole sprint's: rewriting it from one unit ends them all.
+    if let Some(sprint) = rewritten {
+        match crate::api::cancel_run(&app, &login, sprint).await {
+            // It ended by itself meanwhile.
+            Err(crate::ApiError(axum::http::StatusCode::CONFLICT, _)) => {}
+            ended => ended?,
+        }
+    }
     app.changed();
     Ok(axum::Json(reply))
 }

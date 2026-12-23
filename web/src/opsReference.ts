@@ -5,6 +5,7 @@ import type { CheckIn, CheckItem, MessageWait, Project, ProjectBadge } from './a
 import type { Pack, PendingRequest, Platform, ServerMachine } from './environments.ts'
 import { expired, forDev, platforms, requirements } from './environments.ts'
 import type { StatusState } from './lib/ui/status/states.ts'
+import { mergeWords } from './merge.ts'
 import { refusalLine } from './refusal.ts'
 import { roleName, stalledLine } from './roleMessages.ts'
 import { boxStates, combine, projectStates, runState } from './statusMap.ts'
@@ -137,8 +138,8 @@ export function waiting(checkin: CheckIn | undefined, requests: PendingRequest[]
   const devops: WaitRow[] = []
   for (const pr of checkin?.merges ?? []) {
     you.push({ key: 'pr:' + pr.run_id, title: pr.project_name + ' · PR #' + pr.number,
-      detail: pr.wait === 'blocked' ? 'Blocked on GitHub' : 'Needs your approval on GitHub',
-      state: 'you', label: pr.wait === 'blocked' ? 'Blocked on GitHub' : 'Needs your approval', action: { url: pr.url } })
+      detail: mergeWords(pr), state: 'you',
+      label: pr.wait === 'blocked' ? 'Blocked on GitHub' : pr.wait === 'yours' ? 'Ready to merge' : 'Needs your approval', action: { url: pr.url } })
   }
   for (const refusal of checkin?.refusals ?? []) {
     you.push({ key: 'refusal:' + refusal.run_id, title: refusal.project_name + ' · Pull request',

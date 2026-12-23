@@ -80,7 +80,7 @@ type Run = {
 | Method and path | Request and result |
 | --- | --- |
 | GET `/status` | `{running:number,action_needed:number}` for the operator's active/attention counts, including jobs. |
-| GET `/check-in` | Returns `{questions,active,recent,totals}` for the operator’s latest turns across current memberships. The server owner also receives their private DevOps turns before or after creating a project. Each list has up to 100 entries with run, project and conversation IDs, project name, title, role, kind, status, progress, optional question, update time and cancellation request. For `role=OPS`, `project_id` and `project_name` are absent. Use the `conversation_id` with `/ops`. The totals cover all matches. Recent issues cover the last 24 hours. |
+| GET `/check-in` | Returns `{questions,active,recent,totals}` for the operator’s latest turns across current memberships. The server owner also receives their private DevOps turns before or after creating a project. Each list has up to 100 entries with run, project and conversation IDs, project name, title, role, kind, status, progress, optional question, update time and cancellation request. For `role=OPS`, `project_id` and `project_name` are absent. Use the `conversation_id` with `/ops`. The totals cover all matches. Recent issues cover the last 24 hours. `merges` lists pull requests whose merge waits on the person: `wait` is `approval` or `blocked` (on GitHub) or `yours` (their word here), then with the sprint's `unit` and `starts`, the units that wait for it. |
 | POST `/runs/{id}/set-aside` | `{}` hides this operator’s stopped question on the named run, including an owner’s OPS turn. Idempotent. It keeps the original message and does not affect a newer question or dispatch work. |
 | GET `/questions` | Lists this operator’s pending live questions with project, conversation and server time. [Answering a live question](#live-questions) keeps the original assignment. |
 | POST `/runs/{id}/questions/{batch}` | Submit one answer group or skip the group, with an idempotency key. |
@@ -145,7 +145,7 @@ An optional `request_id` binds an assignment's full submitted options within the
 
 A reviewer requires a saved check. Reviewed assignments default to automatic repair (`repairs:1`); `0` stops at the first request for changes. Repairs repeat until REV approves, stalls or fails; after the delivery default `review_rounds` (5) without approval the run blocks with a question until `POST /runs/{id}/escalation`. `planner` requires Sprint and reviewer. Live drive includes automatic repairs. It requires a reviewer, a saved scenario and at least one repair. Omit `repairs` for the default. An explicit zero with `live_drive:true` is rejected before queueing. `wake_on_jobs` requires an unreviewed Codex Build/Sprint. `yolo` requires a reviewed Build or Sprint: steps decide instead of asking, the round-5 check-in continues automatically (recorded in `escalations` with `auto:true`), and before settling a `liberties` step checks the declared liberties into `delivery.liberties`. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
 
-`max_units` defaults to 1. A higher limit requires a full Team sprint with PLN and REV. The planner can choose one build or a dependency-ordered set of build and report units within the allowance. Each unit takes one DEV turn in the same isolated candidate. One review cycle covers the combined result. The sprint authorizes at most `max_units + 3 + 2 * repairs` role turns.
+`max_units` defaults to 1. A higher limit requires a full Team sprint with PLN and REV. The planner can choose one build or a dependency-ordered set of build and report units within the allowance. With GitHub and draft PRs on, build units run side by side, each as a `build` run of its own with its own PR and review cycle, listed in the sprint's `unit_runs`. Otherwise each unit takes one DEV turn in the same isolated candidate, one review cycle covers the combined result and the sprint authorizes at most `max_units + 3 + 2 * repairs` role turns.
 
 Choose a lead by requesting role-specific workload, compatible overrides and optionally the expected resolved lead/fallback. An existing chat can send `continue_from` with the latest run ID and same workload to keep its selection. A mismatch requires rereading the conversation. Runs without a selection use host defaults. The provider session identifier stays on the server. Handoff and compaction indicators are per turn. Prompts, accepted live updates and final answers from answered turns can be shared within the fixed 256 KiB history budget. `GET /conversations/{id}/context` and `POST /conversations/{id}/compact` cover [chat compaction](models.md#compact-a-long-chat). Native sessions resume when compatible.
 
@@ -244,7 +244,17 @@ type Round = {
   binary_omitted?:boolean, check:'pending'|'passed'|'failed'|'blocked', verification?:string,
   drive?:DriveReceipt|null, reviewer?:Lead|null, route_reason?:string|null,
   verdict?:'approved'|'changes_requested'|'inconclusive'|'stalled'|'failed',
-  findings?:Finding[], flags?:string[], evidence?:string, gaps?:string
+  findings?:Finding[], flags?:string[], evidence?:string, gaps?:string,
+  // The default branch moved and made this round. carried: REV's approval of that round (from 1) stands.
+  sync?:{conflicts?:string[], both?:string[], resolved?:boolean, carried?:number}
+}
+// Run.unit_runs, on a sprint whose units run side by side. Its delivery has parallel:true, and
+// merged: the default branch commit with every unit in it. A unit's run has delivery.part.
+type UnitRun = {
+  unit:number, order:number, title:string, kind:'build'|'report', state:'pending'|'active'|'done'|'stopped',
+  waits?:string, started_ms?:number, ended_ms?:number, run?:string, conversation_id?:string,
+  status?:Run['status'], stage?:Delivery['stage'], progress?:string, question?:string, rounds?:number,
+  check?:Round['check'], verdict?:Round['verdict'], seat?:string, lane?:number, lead?:Lead
 }
 type WorkUnit = {
   id:number, order:number, kind:'build'|'report', title:string, task?:string, requires:number[],
@@ -262,6 +272,7 @@ type Delivery = {
            mark:'confirmed'|'not_found'|'undeclared'|'unchecked'|'host'}[]}|null,
   repairs?:0|1|2, review_rounds?:number, continued_after?:number, escalations?:Escalation[], timeout_seconds?:number, legacy?:boolean, scope?:string, live_drive?:string|null,
   max_units?:number, active_unit?:number|null, units?:WorkUnit[],
+  parallel?:boolean, merged?:string, part?:{sprint:string, unit:number, of:number},
   reviewer:Lead, fallback:Fallback|null, repairer:Lead|null, repair_route_reason:string|null,
   planner?:Lead|null, planner_fallback?:Fallback|null, rounds:Round[],
   plan?:{planner:Lead, route_reason?:string|null, tree:string, feasible:boolean, spec?:string,

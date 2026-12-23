@@ -2,7 +2,7 @@
 // language (lib/ui/status). Screens ask here which state to draw; none of
 // them picks a glyph or a colour itself.
 import { mostSerious, type StatusState } from './lib/ui/status/states.ts'
-import type { JobSummary, ProjectBadge, Status as RunStatus } from './api'
+import type { JobSummary, ProjectBadge, Status as RunStatus, UnitRun } from './api'
 import type { Level } from './attention'
 
 /** What a run row knows beyond its status. */
@@ -101,6 +101,25 @@ export function chatState(chat: { status?: RunStatus | null; question?: boolean 
 /** A work unit inside a sprint. */
 export function unitStatus(label: string): StatusState {
   return ({ Done: 'done', Active: 'working', Pending: 'waiting', Stopped: 'stopped', Skipped: 'stopped' } as const)[label] ?? 'waiting'
+}
+
+/** A unit that runs side by side with others; `yours`: its merge waits for the person. */
+export function unitRunState(unit: UnitRun, yours = false): { state: StatusState; label: string } {
+  if (unit.question) return { state: 'you', label: 'Question for you' }
+  if (unit.state === 'done') return { state: 'done', label: 'Done' }
+  if (unit.state === 'pending') return { state: 'waiting', label: 'Not started' }
+  if (unit.state === 'stopped') return unit.status === 'cancelled'
+    ? { state: 'stopped', label: 'Cancelled' } : { state: 'blocked', label: 'Stopped' }
+  if (unit.kind === 'report') return { state: 'working', label: 'Read-only report' }
+  if (unit.status === 'queued') return { state: 'waiting', label: 'Queued' }
+  if (unit.status === 'verified') return yours
+    ? { state: 'you', label: 'Ready to merge' } : { state: 'waiting', label: 'Approved' }
+  if (unit.status === 'blocked') return unit.stage === 'limited'
+    ? { state: 'waiting', label: 'Paused' } : { state: 'you', label: 'Waiting for you' }
+  const round = ' · round ' + (unit.rounds ?? 1)
+  const labels: Record<string, string> = { checking: 'Checking' + round, driving: 'Live drive', review: 'Review' + round,
+    repair: 'Repair ' + (unit.rounds ?? 1), liberties: 'Checking liberties' }
+  return { state: runState('running', { stage: unit.stage }), label: labels[unit.stage ?? ''] ?? 'Building' }
 }
 
 /** A live update sent to a running agent. */

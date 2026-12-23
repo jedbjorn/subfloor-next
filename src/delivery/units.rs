@@ -223,6 +223,23 @@ impl Proposal {
     }
 }
 
+impl Unit {
+    pub(super) fn requires(&self) -> &[usize] {
+        &self.task.requires
+    }
+
+    pub(super) fn builds(&self) -> bool {
+        self.task.kind == Kind::Build
+    }
+
+    /// What this unit did or found, for a later one.
+    pub(super) fn result(&self, limit: usize) -> Value {
+        let text = self.summary.as_deref().unwrap_or_default();
+        json!({"id":self.id,"title":self.task.title,"kind":self.task.kind,
+            "summary":&text[..text.floor_char_boundary(limit)]})
+    }
+}
+
 impl Plan {
     pub(crate) fn multi(&self) -> bool {
         !self.units.is_empty()
@@ -239,9 +256,18 @@ impl Plan {
                 .all(|u| u.task.kind != Kind::Build || !u.fresh)
     }
 
-    pub(super) fn planning_units(&self) -> String {
+    pub(super) fn planning_units(&self, split: bool) -> String {
         if self.max_units == 1 {
             return String::new();
+        }
+        if split {
+            return format!(
+                r#"You may split the build into at most {} DEV work units. Each gets its own worktree, pull request and review, and all ready ones run at the same time. Cut them so that each leaves the default branch working when it merges alone, and so that units side by side touch different code where you can. How to split is your call. For one DEV turn, omit units. For more, add a top-level "units" array to the same JSON object, each entry in this shape:
+{{"title":"Short name","task":"Concrete outcome and how to verify it","kind":"build","requires":[]}}
+Use distinct outcomes and titles, a title up to 240 bytes and a task up to 4096. requires lists units by their 1-based position in this array, without cycles: the unit starts once those are merged, so name only what it really builds on. Kind "report" is a read-only investigation that informs later units; at least one unit is a build. The spec still holds every requirement.
+"#,
+                self.max_units
+            );
         }
         format!(
             r#"You may split the build into at most {} DEV work units, as few as make sense. For one DEV turn, omit units. For more, add a top-level "units" array to the same JSON object, each entry in this shape:
@@ -486,11 +512,13 @@ impl Sprint<'_> {
             .collect();
         earlier.sort_by_key(|&i| self.plan.units[i].order);
         let unit = &self.plan.units[idx];
+        let split = self.plan.parallel;
         ensure!(
             unit.state != State::Done
-                && earlier
-                    .iter()
-                    .all(|&i| self.plan.units[i].state == State::Done)
+                && (split
+                    || earlier
+                        .iter()
+                        .all(|&i| self.plan.units[i].state == State::Done))
                 && unit
                     .task
                     .requires
@@ -502,8 +530,9 @@ impl Sprint<'_> {
         let builds: Vec<usize> = earlier
             .iter()
             .copied()
-            .filter(|&i| self.plan.units[i].task.kind == Kind::Build)
+            .filter(|&i| !split && self.plan.units[i].task.kind == Kind::Build)
             .collect();
+        ensure!(!split || report, INVALID);
         // A different provider or role never receives a native thread from
         // another seat. Keep only the adjacent compatible editing session, and
         // whether it can stand in for the owning conversation after the sprint.
@@ -620,7 +649,8 @@ impl Sprint<'_> {
             candidate
         } else {
             let candidate = runner::planned_checkout(job).await?;
-            if let Some(spec) = &self.plan.plan {
+            // Beside running units the checkout follows what they merged.
+            if let Some(spec) = self.plan.plan.as_ref().filter(|_| !split) {
                 ensure!(
                     candidate.tree == spec.tree(),
                     "The checkout changed after planning. Inspect the worktree before launching again."
@@ -684,7 +714,9 @@ impl Sprint<'_> {
         self.step_session(session, reply.compacted).await?;
         let telemetry = std::mem::take(&mut reply.telemetry);
         if report {
-            reply.question = crate::checkin::question(&reply.answer);
+            // Beside running units an open question goes to the units that
+            // build on the report: they can ask while they work.
+            reply.question = crate::checkin::question(&reply.answer).filter(|_| !split);
         }
         let summary = bounded_answer(&reply.answer, reply.question.as_deref());
         let mut ended_session = None;
@@ -730,7 +762,7 @@ impl Sprint<'_> {
         // A completed provider turn still has a private usage receipt
         // when the checkout subsequently drifts from its captured tree.
         confirmation?;
-        if question || self.plan.units.iter().any(|u| u.state != State::Done) {
+        if split || question || self.plan.units.iter().any(|u| u.state != State::Done) {
             return Ok(None);
         }
         // A trailing investigation cannot become the developer of record.

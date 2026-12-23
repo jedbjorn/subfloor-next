@@ -38,7 +38,7 @@ const TICK: f64 = 30.0;
 
 static WAKE: Notify = Notify::const_new();
 /// A pull request's approval was recorded: look at its grants now.
-pub(super) fn wake() {
+pub(crate) fn wake() {
     WAKE.notify_one();
 }
 
@@ -317,6 +317,7 @@ async fn give(
 
 /// Tell every member's screens that merge state changed in this project.
 async fn changed(app: &App, project: Uuid) {
+    crate::conductor::parallel::wake();
     let logins: Vec<String> = sqlx::query_scalar("SELECT login FROM members WHERE project_id=$1")
         .bind(project)
         .fetch_all(&app.db)
@@ -512,7 +513,8 @@ pub(crate) async fn sprint_set(
         .execute(&mut *tx)
         .await?;
         sqlx::query(
-            "UPDATE pull_requests SET merge_next_at=now() WHERE run_id=$1 AND state='open'",
+            "UPDATE pull_requests SET merge_next_at=now() WHERE state='open' AND run_id IN (
+                SELECT $1 UNION ALL SELECT id FROM runs WHERE sprint_run=$1 AND sprint_launched)",
         )
         .bind(run)
         .execute(&mut *tx)
@@ -673,7 +675,7 @@ async fn grants(db: &PgPool, row: &Row) -> sqlx::Result<Vec<Grant>> {
          JOIN pull_requests p ON p.id=$1
          LEFT JOIN members m ON m.project_id=g.project_id AND m.login=g.granted_by
          WHERE g.revoked_at IS NULL AND g.project_id=p.project_id
-           AND (g.pr_id=p.id OR g.sprint_run_id=p.run_id)
+           AND (g.pr_id=p.id OR g.sprint_run_id=granting_sprint(p.run_id))
          ORDER BY g.kind='pr' DESC,g.granted_at",
     )
     .bind(row.id)
@@ -915,6 +917,12 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
         }
         Err(_) => return Ok(wait(app, &row, Some(Wait::Github), None).await?),
     }
+    // Another unit was merged since this one last saw the default branch:
+    // the sprint looks at that first, and asks for this merge again.
+    if crate::conductor::parallel::looks_first(&app.db, row.id).await? {
+        crate::conductor::parallel::wake();
+        return Ok(wait(app, &row, Some(Wait::Behind), None).await?);
+    }
     let checks =
         (row.ci_head.as_deref() == Some(pr.head.as_str())).then_some(row.ci_state.as_str());
     let ci = match ci_gate(&row.ci, checks) {
@@ -968,9 +976,12 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
     // started. A revocation either lands first or sees this row.
     let mut tx = app.db.begin().await?;
     let still: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM merge_grants WHERE id=$1 AND revoked_at IS NULL FOR SHARE",
+        "SELECT g.id FROM merge_grants g JOIN pull_requests p ON p.id=$2
+         WHERE g.id=$1 AND g.revoked_at IS NULL
+           AND (g.pr_id=p.id OR g.sprint_run_id=granting_sprint(p.run_id)) FOR SHARE OF g",
     )
     .bind(grant.id)
+    .bind(row.id)
     .fetch_optional(&mut *tx)
     .await?;
     if still.is_none() {
@@ -1263,7 +1274,7 @@ pub(crate) async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool
              WHERE EXISTS(SELECT FROM merges m WHERE m.pull_request=p.id AND m.state='merging')
                 OR (p.state='open' AND NOT EXISTS(SELECT FROM merges m WHERE m.pull_request=p.id)
                     AND EXISTS(SELECT FROM merge_grants g WHERE g.revoked_at IS NULL
-                        AND (g.pr_id=p.id OR g.sprint_run_id=p.run_id)))",
+                        AND (g.pr_id=p.id OR g.sprint_run_id=granting_sprint(p.run_id))))",
         )
         .execute(&app.db)
         .await?;
@@ -1294,7 +1305,7 @@ pub(crate) async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool
                     let _ = sqlx::query(
                         "UPDATE pull_requests SET merge_next_at=now() WHERE state='open'
                            AND EXISTS(SELECT FROM merge_grants g WHERE g.revoked_at IS NULL
-                               AND (g.pr_id=pull_requests.id OR g.sprint_run_id=pull_requests.run_id))",
+                               AND (g.pr_id=pull_requests.id OR g.sprint_run_id=granting_sprint(pull_requests.run_id)))",
                     )
                     .execute(&app.db)
                     .await;
@@ -1372,12 +1383,22 @@ pub(crate) async fn waiting_on(db: &PgPool, login: &str) -> sqlx::Result<Value> 
         "SELECT coalesce(jsonb_agg(jsonb_build_object('run_id',p.run_id,'project_id',p.project_id,
                 'project_name',pj.name,'number',p.number,'repository',p.repository,
                 'url','https://github.com/'||p.repository||'/pull/'||p.number,
-                'conversation_id',c.id,'wait',p.merge_wait,'since',run_ms(p.merge_checked_at))
-                ORDER BY p.merge_checked_at DESC),'[]')
+                'conversation_id',c.id,'since',run_ms(coalesce(p.merge_checked_at,r.finished_at)))
+                ||CASE WHEN p.merge_wait IN ('approval','blocked') THEN jsonb_build_object('wait',p.merge_wait)
+                  ELSE jsonb_build_object('wait','yours','unit',u.unit,'starts',(
+                    SELECT coalesce(jsonb_agg(n.unit ORDER BY n.position),'[]') FROM work_items n
+                    WHERE n.run_id=u.run_id AND n.state='pending' AND u.unit=ANY(n.requires))) END
+                ORDER BY coalesce(p.merge_checked_at,r.finished_at) DESC),'[]')
          FROM pull_requests p JOIN projects pj ON pj.id=p.project_id
          JOIN runs r ON r.id=p.run_id JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=p.project_id AND m.login=$1
-         WHERE p.merge_wait IN ('approval','blocked') AND p.state='open'
+         LEFT JOIN work_items u ON u.unit_run=r.id
+         -- An approved unit nobody allowed to merge yet: its sprint waits.
+         WHERE (p.merge_wait IN ('approval','blocked') OR (r.status='verified'
+                AND EXISTS(SELECT FROM runs s WHERE s.id=u.run_id AND s.status IN ('running','blocked') AND NOT s.cancel_requested)
+                AND NOT EXISTS(SELECT FROM merge_grants g WHERE g.revoked_at IS NULL AND g.project_id=p.project_id
+                    AND (g.pr_id=p.id OR g.sprint_run_id=granting_sprint(r.id)))))
+           AND p.state='open'
            AND (m.role='admin' OR c.owner_login=$1)
            AND NOT EXISTS(SELECT FROM merges x WHERE x.pull_request=p.id)",
     )

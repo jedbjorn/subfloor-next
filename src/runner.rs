@@ -184,6 +184,82 @@ pub(crate) async fn base_revision(repo: &Path, worktree: &Path) -> Result<String
     git::base_revision(repo, worktree).await
 }
 
+pub(crate) async fn place(repo: &Path, path: &Path, commit: &str) -> Result<()> {
+    timeout(Duration::from_secs(300), git::place(repo, path, commit))
+        .await
+        .context("Timed out creating the worktree")?
+}
+
+pub(crate) async fn unplace(repo: &Path, path: &Path) -> Result<()> {
+    git::unplace(repo, path).await
+}
+
+pub(crate) async fn move_to(path: &Path, commit: &str) -> Result<()> {
+    timeout(Duration::from_secs(300), git::move_to(path, commit))
+        .await
+        .context("Timed out moving the worktree")?
+}
+
+pub(crate) use git::Merged;
+
+/// `tree` merged with the default branch at `tip`: see `git::merged_onto`. A
+/// result this host could not deliver (its size, a secret) is an error.
+pub(crate) async fn merged_onto(
+    repo: &Path,
+    from: &str,
+    tree: &str,
+    tip: &str,
+) -> Result<Option<Merged>> {
+    let work = async {
+        let merged = git::merged_onto(repo, from, tree, tip).await?;
+        if let Some(merged) = &merged {
+            let at = git::Checkout {
+                path: repo.to_owned(),
+                base: tip.to_owned(),
+            };
+            clean(at.patch(&merged.tree).await?)?;
+        }
+        Ok(merged)
+    };
+    timeout(Duration::from_secs(120), work)
+        .await
+        .context("Timed out merging the default branch")?
+}
+
+/// What every candidate's evidence opens with: what was checked.
+fn evidence(base: &str, tree: &str) -> String {
+    format!("Base commit {base}\nCandidate tree {tree}\n")
+}
+
+/// Move this work's worktree to that merge: the new candidate.
+pub(crate) async fn sync(
+    job: &Job,
+    before: Option<&str>,
+    tip: &str,
+    tree: &str,
+) -> Result<Outcome> {
+    let work = async {
+        git::sync(&job.worktree, before, tip, tree).await?;
+        let checkout = git::Checkout::prepare(job).await?;
+        let tree = checkout.snapshot().await?;
+        let diff = clean(checkout.patch(&tree).await?)?;
+        Ok(Outcome {
+            verification: evidence(&checkout.base, &tree),
+            base: checkout.base,
+            tree,
+            diff,
+            ..Outcome::default()
+        })
+    };
+    timeout(Duration::from_secs(300), work)
+        .await
+        .context("Timed out moving the worktree")?
+}
+
+pub(crate) async fn settle_base(path: &Path) -> Result<()> {
+    git::settle_base(path).await
+}
+
 pub(crate) async fn file_at(
     repo: &Path,
     revision: &str,
@@ -543,6 +619,20 @@ pub(crate) async fn planned_checkout(job: &Job) -> Result<Outcome> {
     })
 }
 
+/// The sprint's checkout after its units were merged. A change too large to
+/// show, or one this host will not repeat, leaves the code itself to read.
+pub(crate) async fn merged_checkout(job: &Job) -> Result<Outcome> {
+    let checkout = git::Checkout::prepare(job).await?;
+    let tree = checkout.snapshot().await?;
+    let patch = checkout.patch_from(&checkout.base, &tree, false).await;
+    Ok(Outcome {
+        base: checkout.base,
+        tree,
+        diff: patch.and_then(clean).unwrap_or_default(),
+        ..Outcome::default()
+    })
+}
+
 pub async fn confirm_delivery(job: &Job, candidate: &Outcome) -> Result<()> {
     timeout(Duration::from_secs(30), async {
         ensure!(
@@ -698,7 +788,7 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     }
     // Even with a question pending, a candidate holding a vault value stops here.
     out.diff = clean(std::mem::take(&mut out.diff))?;
-    out.verification = format!("Base commit {}\nCandidate tree {}\n", out.base, out.tree);
+    out.verification = evidence(&out.base, &out.tree);
     if out.question.is_some() {
         out.verification
             .push_str("Stopped before verification for an operator decision.");
