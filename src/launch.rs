@@ -14,7 +14,7 @@
 //! this very turn. Nothing else counts: not an earlier message, a quoted
 //! line, a file or page the model read, or what another role wrote. The host
 //! proves the words were typed; the model judges that they mean go, and the
-//! chat shows them beside what started, with Stop.
+//! chat shows them beside what started, with Cancel.
 //!
 //! A switch that grants something only the person can grant (and any switch
 //! this file does not know) is never turned on by a model's word. It is

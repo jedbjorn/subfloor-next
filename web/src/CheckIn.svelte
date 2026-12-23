@@ -79,9 +79,15 @@
     visit({ role, conversation_id: conversation, project_id: wait.project_id, id: '' } as CheckItem)
   }
 
-  function openAsked(conversation: string, project: string, run?: string) {
+  function openAsked(conversation: string, project: string) {
     leave?.()
-    ws.openThread(conversation, run, project)
+    ws.openThread(conversation, undefined, project)
+  }
+
+  function openForm(wait: { conversation_id: string; project_id: string; run_id: string }) {
+    leave?.()
+    ws.navigate({ tab: 'Chats', project: wait.project_id, conversation: wait.conversation_id, turn: wait.run_id,
+      draft: undefined, context: undefined, stream: undefined })
   }
 
   async function setThreadAside(thread: string) {
@@ -213,7 +219,7 @@
             <h4 class="row"><Status state="you" label="Your call" size="dense" decorative/> {launchKinds[wait.proposal.kind].label} ready to start</h4>
             <p>{cardLine(wait.proposal)}</p>
             <div class="row actions">
-              <button class="link open" onclick={() => openAsked(wait.conversation_id, wait.project_id, wait.run_id)}>Look at it <ArrowRight size={14}/></button>
+              <button class="link open" onclick={() => openForm(wait)}>Look at it <ArrowRight size={14}/></button>
             </div>
           </Card>
         {/each}
