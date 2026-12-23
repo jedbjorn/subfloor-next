@@ -28,6 +28,13 @@
     preparing: 'Preparing the update. The server keeps running.',
     restarting: 'Restarting the server. This page reconnects by itself.',
   }
+  // Said instead once a step takes longer than it usually does.
+  const slow = {
+    waiting: steps.waiting,
+    preparing: 'Still preparing the update. This can take several minutes. The server keeps running.',
+    restarting: 'Still restarting. A busy server takes longer. This page reconnects by itself.',
+  }
+  const usual = 30_000
   let data = $state.raw<Snapshot>()
   let posting = $state<Action>()
   let error = $state('')
@@ -37,6 +44,8 @@
   let lost = $state(false)
   let loaded = ''
   let updating = $derived(following || !!data?.progress)
+  let step = $derived(lost ? 'restarting' : data?.progress ?? 'preparing')
+  let long = $state(false)
 
   function apply(next: Snapshot) {
     // A new build serves new web assets: load them, and the result shows there.
@@ -97,6 +106,14 @@
     return () => clearInterval(timer)
   })
 
+  $effect(() => {
+    void step
+    long = false
+    if (!updating) return
+    const timer = setTimeout(() => long = true, usual)
+    return () => clearTimeout(timer)
+  })
+
   let checked = $derived(data?.checked_at ? new Date(data.checked_at * 1000).toISOString() : '')
   let newer = $derived(data?.available?.version ? 'Version ' + data.available.version + ' is available.'
     : data?.available?.commits === 1 ? '1 new commit (' + data.available.revision + ') is available.'
@@ -130,9 +147,9 @@
   </div>
   {#if updating}
     <div class="row progress" role="status" aria-live="polite">
-      <span class="grow"><Status state={data?.progress === 'waiting' && !lost ? 'waiting' : 'working'}
-        label={steps[lost ? 'restarting' : data?.progress ?? 'preparing']} written/></span>
-      {#if data?.progress === 'waiting' && !lost}
+      <span class="grow"><Status state={step === 'waiting' ? 'waiting' : 'working'}
+        label={(long ? slow : steps)[step]} written/></span>
+      {#if step === 'waiting'}
         <Button disabled={!!posting} onclick={() => act('cancel')}>Cancel waiting</Button>
       {/if}
     </div>

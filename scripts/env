@@ -40,6 +40,14 @@ owner_link() {
         -d '{}' "http://127.0.0.1:$SF_PORT/api/local/link" |
         python3 -IS -c 'import json, sys; print(json.load(sys.stdin)["url"])' 2>/dev/null
 }
+# How long a start may take while its process still lives, in seconds. A start
+# that fails ends by itself and is seen at once; this only ends one that hangs.
+# An ordinary start takes seconds and the slowest honest part is a migration of
+# the whole database: 15 minutes leaves that room on a very busy computer, and
+# is as long as a hung update should keep the server away. Tests shorten it.
+if [[ ! ${SF_START_LIMIT:-} =~ ^[1-9][0-9]{0,4}$ ]]; then SF_START_LIMIT=900; fi
+# The launcher's own: never part of the server's environment.
+export -n SF_START_LIMIT
 SF_VERSION=0.4.0-alpha.6
 export SF_WEB="${SF_WEB:-$PWD/web/dist/$SF_VERSION}"
 if [[ -x "$PWD/bin/subfloord" ]]; then

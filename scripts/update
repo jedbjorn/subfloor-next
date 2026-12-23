@@ -6,7 +6,9 @@
 # beside the current install. Both keep the old server running while the
 # new build is prepared, back up the database before the new build starts
 # (it migrates on start), keep the previous build, and restore both when the
-# new server does not answer with its new version. One server per computer:
+# new server ends, answers as another version or hangs. A slow start is not a
+# failed one: it is waited for while its process lives, up to SF_START_LIMIT
+# (scripts/env). One server per computer:
 # the old one stops before the new one starts, the previous build is kept as
 # a stored copy in $SF_STATE/update (never a second install), and a second
 # install found on this computer stops the update. Run through
@@ -43,10 +45,26 @@ done
 umask 077
 say() { printf '%s\n' "$*"; }
 tracking=false
+ticker=
+# Says now and then that a long update still works, until finish ends it (or
+# this process is gone).
+still_working() {
+    local next=$(( SECONDS + 20 ))
+    (
+        while sleep 1 >/dev/null 2>&1 && kill -0 $$ 2>/dev/null; do
+            (( SECONDS >= next )) || continue
+            say "Still working. This takes longer on a busy computer."
+            next=$(( SECONDS + 60 ))
+        done
+    ) 8>&- </dev/null &
+    ticker=$!
+    disown "$ticker"
+}
 # finish CODE STATUS MESSAGE: the code the app shows, then the result line.
 finish() {
     local code=$1 status=$2
     shift 2
+    if [[ -n $ticker ]]; then kill "$ticker" 2>/dev/null || true; ticker=; fi
     if "$tracking"; then progress finished "$code"; fi
     if (( status )); then printf 'Issue: %s\n' "$*" >&2; else say "$*"; fi
     exit "$status"
@@ -84,6 +102,13 @@ arch=$(uname -m)
 # Every lifecycle step goes through the launcher, without the update lock.
 sub() { "$root/scripts/subfloor" "$@" 8>&-; }
 up() { sub status >/dev/null 2>&1; }
+pidfile=$SF_STATE/subfloord.pid
+running() {
+    local pid=
+    if [[ -s $pidfile ]]; then pid=$(<"$pidfile"); fi
+    [[ -n $pid && -e /proc/$pid/exe ]]
+}
+silent="The recorded server does not answer: check it with ./scripts/subfloor status, then update again."
 api() { curl -q --noproxy '*' -sf --max-time 5 -H @<(owner_header) "http://127.0.0.1:$SF_PORT/api/$1"; }
 field() { python3 -IS -c 'import json, sys
 value = json.load(sys.stdin)
@@ -197,9 +222,13 @@ fi
 # The running server's own environment starts the next one: same ports,
 # same pairing, same tools. Values setup or the launcher derive are left out.
 server_env=()
-pidfile=$SF_STATE/subfloord.pid
-if [[ -s $pidfile && -e /proc/$(<"$pidfile")/exe ]]; then
-    up || fail "The recorded server does not answer: check it with ./scripts/subfloor status, then update again."
+if running; then
+    # A busy computer can leave one request unanswered.
+    until=$(( SECONDS + 60 ))
+    until up; do
+        running && (( SECONDS < until )) || fail "$silent"
+        sleep 1
+    done
     pid=$(<"$pidfile")
     mapfile -d '' -t raw < "/proc/$pid/environ"
     for pair in "${raw[@]}"; do
@@ -217,58 +246,76 @@ elif [[ -n ${SF_DATABASE_URL:-} ]]; then
     fail "Updates back up only Subfloor's own database. Back up SF_DATABASE_URL yourself, then update with git pull and setup."
 fi
 # In a session of its own, so Ctrl-C here ends neither the start nor the server.
-starting=
+starting= started=0
 start_server() {
+    # Named before it exists, so an interruption right here still finds it.
+    starting=next started=$SECONDS
     if (( ${#server_env[@]} )); then
-        setsid env -i "${server_env[@]}" "$root/scripts/subfloor" start 8>&- >/dev/null 2>&1 &
+        setsid env -i "${server_env[@]}" SF_START_LIMIT="$SF_START_LIMIT" "$root/scripts/subfloor" start 8>&- >/dev/null 2>&1 &
     else
-        setsid "$root/scripts/subfloor" start 8>&- >/dev/null 2>&1 &
+        SF_START_LIMIT=$SF_START_LIMIT setsid "$root/scripts/subfloor" start 8>&- >/dev/null 2>&1 &
     fi
     starting=$!
-    start_ended
 }
-# A signal ends `wait` early; the start still has to finish.
-start_ended() {
+# Stop waiting for a start. The launcher finishes the step it is in, so the
+# server it started is recorded and can be stopped.
+end_start() {
+    if [[ $starting == next && $! != "$ticker" ]]; then starting=$!; fi
+    if [[ -n $starting ]]; then kill -TERM "$starting" 2>/dev/null || true; fi
+    # A signal ends `wait` early.
     while [[ -n $starting ]] && kill -0 "$starting" 2>/dev/null; do wait "$starting" || true; done
     starting=
 }
-# Up within the bound and answering with the expected version (any, when empty).
+# Wait for the started server to answer as the expected build (any, when
+# empty). What fails it is evidence: its process ended (a database that does
+# not start and a migration that fails end it too) or it answers as another
+# build. An unanswered request is neither. The limit is for a start that hangs.
 healthy() {
-    local want=$1 until=$(( SECONDS + 120 )) body pid
-    while (( SECONDS < until )); do
-        if up; then
+    local want=$1 body rc
+    while :; do
+        if [[ -n $starting ]] && kill -0 "$starting" 2>/dev/null; then
+            : # The launcher waits for the server and holds the lifecycle lock.
+        elif starting=; up; then
             [[ -n $want ]] || return 0
-            if body=$(api server-update); then
+            # Which build answers is told without a sign-in or the database.
+            rc=0
+            body=$(curl -q --noproxy '*' -sf --max-time 5 "http://127.0.0.1:$SF_PORT/api/server-update") || rc=$?
+            if (( rc == 0 )); then
                 if [[ $kind == clone ]]; then
-                    [[ $(field running revision <<< "$body") == "$want" ]] && return 0
+                    [[ $(field running revision <<< "$body") == "$want" ]]
                 else
-                    [[ $(field running version <<< "$body") == "$want" ]] && return 0
+                    [[ $(field running version <<< "$body") == "$want" ]]
                 fi
+                return
             fi
-            return 1
+            # An HTTP error is an answer.
+            (( rc != 22 )) || return 1
+        else
+            running || return 1
         fi
-        # A server that exited is not coming up.
-        pid=
-        if [[ -s $pidfile ]]; then pid=$(<"$pidfile"); fi
-        [[ -n $pid && -e /proc/$pid ]] || return 1
+        (( SECONDS - started < SF_START_LIMIT )) || return 1
         sleep 1
     done
-    return 1
 }
 
 # ---------- Wait for idle ----------
+# 0 idle, 1 working, 2 no answer.
 idle_now() {
-    local body
+    local body rc=0
     # Idle when no server runs. A server that is slow to answer is not idle.
     if ! up; then
-        [[ -s $pidfile && -e /proc/$(<"$pidfile")/exe ]] && return 1
+        if running; then return 2; fi
         return 0
     fi
-    if body=$(api server-update); then
-        [[ $(field idle <<< "$body") == true ]]
-    else
+    body=$(api server-update) || rc=$?
+    if (( rc == 22 )); then
         # An older server: its own count of running work.
-        body=$(api status) && [[ $(field running <<< "$body") == 0 ]]
+        body=$(api status) || return 2
+        [[ $(field running <<< "$body") == 0 ]]
+    elif (( rc )); then
+        return 2
+    else
+        [[ $(field idle <<< "$body") == true ]]
     fi
 }
 if ! "$yes"; then
@@ -276,7 +323,15 @@ if ! "$yes"; then
     read -r -p "Update to $newest? This restarts the server. [y/N] " reply
     [[ $reply == [yY]* ]] || finish cancelled 3 "Stopped. Nothing changed."
 fi
-if ! idle_now; then
+idle=0 until=$(( SECONDS + 60 ))
+idle_now || idle=$?
+while (( idle == 2 && SECONDS < until )) && ! "$when_idle"; do
+    sleep 1
+    idle=0
+    idle_now || idle=$?
+done
+if (( idle )); then
+    (( idle == 1 )) || "$when_idle" || fail "$silent"
     "$when_idle" || finish busy 3 "Work is running: run again with --when-idle, or wait until it finishes."
     progress waiting
     say "Waiting for running work to finish (cancel in the app, or stop this command)…"
@@ -296,6 +351,7 @@ if ! idle_now; then
         finish cancelled 0 "Update cancelled. Nothing changed."
     fi
 fi
+still_working
 trap 'finish failed 1 "The update was interrupted before the server was touched. Nothing changed."' INT TERM HUP
 
 # ---------- Prepare the new build while the old server runs ----------
@@ -393,6 +449,7 @@ else
         if "$replaced" && (( ${#server_env[@]} )); then
             sub stop >/dev/null 2>&1 || true
             start_server
+            healthy "" || true
         fi
         case $rc in
             4|5) finish build 6 "The new version needs packages installed: run ./scripts/subfloor setup in a terminal, then update again." ;;
@@ -435,8 +492,15 @@ put_back() (
 recover() { set +e; trap : INT TERM HUP; }
 undo() {
     recover
-    start_ended
-    sub stop >/dev/null 2>&1 || true
+    end_start
+    # Its database is about to be replaced: whatever will not stop is ended.
+    if ! sub stop >/dev/null 2>&1; then
+        if running && grep -zFxq "SF_STATE=$SF_STATE" "/proc/$(<"$pidfile")/environ"; then
+            kill -KILL "$(<"$pidfile")" 2>/dev/null
+        fi
+        sub stop >/dev/null 2>&1 ||
+            pg_ctl -D "$SF_STATE/postgres" -m immediate -w stop >/dev/null 2>&1 || true
+    fi
     put_back || true
     start_server
     if healthy ""; then
@@ -445,31 +509,29 @@ undo() {
     finish undone 7 "The update was undone, but the previous version did not start: check $SF_STATE/daemon.log, then run ./scripts/subfloor start."
 }
 # Before the new version ever ran, the database is as it was: leave it alone.
-cut_short() {
+# keep_old CODE REASON
+keep_old() {
     recover
+    # Also waits for a server that is still shutting down.
     sub stop >/dev/null 2>&1 || true
     (trap '' INT TERM HUP; rm -rf "$upd/database.part" "$upd/database.new")
     put_back || true
     start_server
     if healthy ""; then
-        finish failed 1 "The update was interrupted, so nothing changed: $current is running."
+        finish "$1" 1 "$2, so nothing changed: $current is running."
     fi
-    finish failed 1 "The update was interrupted and nothing changed, but the server did not start: check $SF_STATE/daemon.log, then run ./scripts/subfloor start."
+    finish "$1" 1 "$2 and nothing changed, but the server did not start: check $SF_STATE/daemon.log, then run ./scripts/subfloor start."
 }
-trap cut_short INT TERM HUP
+trap 'keep_old failed "The update was interrupted"' INT TERM HUP
 if ! stopping=$(sub stop 2>&1); then
-    put_back || true
-    finish failed 1 "Could not stop the server, so nothing changed: $stopping"
+    say "$stopping"
+    keep_old failed "Could not stop the server"
 fi
 # A backup has its name only once it is whole.
 rm -rf "$upd/database.part" "$upd/database.new"
 if [[ -d $SF_STATE/postgres ]]; then
-    if ! cp -a --reflink=auto "$SF_STATE/postgres" "$upd/database.part"; then
-        rm -rf "$upd/database.part"
-        put_back || true
-        start_server
-        finish database 1 "The database could not be backed up (disk space?), so nothing changed."
-    fi
+    cp -a --reflink=auto "$SF_STATE/postgres" "$upd/database.part" ||
+        keep_old database "The database could not be backed up (disk space?)"
     mv "$upd/database.part" "$upd/database.new"
 fi
 trap undo INT TERM HUP

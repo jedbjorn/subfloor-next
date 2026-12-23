@@ -63,6 +63,7 @@ CHECKSUM = "The download did not match its checksum. Nothing changed."
 UNDONE = "The new version did not start, so the update was undone. The previous version is running."
 CANCELLED = "The update was cancelled. Nothing changed."
 BUSY = "Work is running. Choose Update when idle, or update after it finishes."
+STILL = "Still working. This takes longer on a busy computer."
 NOTE = "Updating restarts the server. Running work must finish first, or choose Update when idle."
 
 
@@ -449,9 +450,10 @@ def pack(tree, top):
     return buffer.getvalue()
 
 
-def release(scratch, version, server, *, arch=ARCH):
+def release(scratch, folder, server, *, arch=ARCH, version=None):
+    version = version or folder
     top = f"subfloor-next-{version}-linux-{arch}"
-    return pack(release_tree(scratch / "releases" / top, version, server, ROOT / "web/dist" / VERSION), top)
+    return pack(release_tree(scratch / "releases" / folder / top, version, server, ROOT / "web/dist" / VERSION), top)
 
 
 def browser(install, phase, project, version=PRE):
@@ -493,6 +495,96 @@ sleep 5
     outcome_once(install, "The update stopped. The previous version is running.")
     shutil.rmtree(shims)
     print("✓ Release: interrupted while it copies the database, the update leaves it whole and the old version running", flush=True)
+
+
+def startup(install, match, action):
+    """The next server's start does this at the statement that contains `match`.
+    A real server and a real migration, slowed or failed by the database."""
+    exists = install.sql("SELECT count(*) FROM pg_event_trigger WHERE evtname='at_startup'") == "1"
+    install.sql(f"""CREATE OR REPLACE FUNCTION at_startup() RETURNS event_trigger LANGUAGE plpgsql AS $$
+        BEGIN IF current_query() LIKE '%{match}%' THEN {action}; END IF; END $$;"""
+        + ("" if exists else """CREATE EVENT TRIGGER at_startup ON ddl_command_start
+            WHEN TAG IN ('CREATE TABLE') EXECUTE FUNCTION at_startup()"""))
+
+
+def undone(install, project, decision, code, lines):
+    assert code == 7 and last(lines) == f"Issue: The new version did not start, so the update was undone: {VERSION} is running again.", lines
+    assert (install.tree / "VERSION").read_text() == VERSION + "\n" and migrations(install) == LAST
+    assert install.update_state()["running"]["version"] == VERSION
+    assert not list((install.state / "update").glob("database.*")) and not (install.state / "postgres.replaced").exists()
+    install.intact(project, decision)
+    outcome_once(install, UNDONE)
+
+
+def failed_starts(install, project, decision):
+    """PRE2 is a real build here; its own migration fails, or never ends."""
+    startup(install, "update_probe", "RAISE EXCEPTION 'migration refused'")
+    began = time.monotonic()
+    code, lines = install.run("update", "--yes", "--to", PRE2, timeout=300)
+    took = time.monotonic() - began
+    undone(install, project, decision, code, lines)
+    assert "migration refused" in (install.state / "daemon.log").read_text()
+    # Long before the limit for a start that hangs.
+    assert took < 120, took
+    print(f"✓ Release: a migration that fails is undone at once ({took:.0f} s)", flush=True)
+
+    startup(install, "update_probe", "PERFORM pg_sleep(3600)")
+    began = time.monotonic()
+    install.env["SF_START_LIMIT"] = "30"
+    code, lines = install.run("update", "--yes", "--to", PRE2, timeout=400)
+    del install.env["SF_START_LIMIT"]
+    assert time.monotonic() - began >= 30
+    undone(install, project, decision, code, lines)
+    assert STILL in lines, lines
+    print("✓ Release: a start that hangs is undone at its limit", flush=True)
+
+    # Ctrl-C while the new version migrates does not wait for that limit.
+    update = subprocess.Popen([str(install.tree / "scripts/subfloor"), "update", "--yes", "--to", PRE2],
+                              cwd=install.tree, env=install.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        def migrating():
+            try:
+                return install.sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event='PgSleep'") == "1"
+            except subprocess.CalledProcessError:
+                return False
+        wait(migrating, "the new version to migrate", timeout=120)
+        os.killpg(update.pid, signal.SIGINT)
+        output, _ = update.communicate(timeout=200)
+    finally:
+        if update.poll() is None:
+            update.kill()
+    undone(install, project, decision, update.returncode, output.splitlines())
+    print("✓ Release: interrupted while the new version migrates, the update is undone and the database is back", flush=True)
+
+
+def slow_answers(install, scratch, project, decision):
+    """A start slower than usual, whose first answers do not come in time either."""
+    shims = scratch / "shims"
+    shims.mkdir()
+    shim = shims / "curl"
+    shim.write_text(f"""#!/bin/bash
+for last; do :; done
+missed=({shims}/missed.*)
+if [[ $last == */api/server-update && $(<{install.state}/update/status.json) == *restarting* && ${{#missed[@]}} -lt 3 ]]; then
+    mktemp {shims}/missed.XXXXXX >/dev/null
+    exit 28
+fi
+exec {shutil.which('curl')} "$@"
+""")
+    shim.chmod(0o755)
+    startup(install, "_sqlx_migrations", "PERFORM pg_sleep(30)")
+    path = install.env["PATH"]
+    install.env["PATH"] = f"{shims}:{path}"
+    code, lines = install.run("update", "--yes", "--to", FINAL, timeout=600)
+    install.env["PATH"] = path
+    assert code == 0 and last(lines) == f"Updated to {FINAL}." and STILL in lines, lines
+    assert len(list(shims.glob("missed.*"))) == 3
+    install.sql("DROP EVENT TRIGGER at_startup")
+    assert install.update_state()["running"]["version"] == FINAL
+    install.intact(project, decision)
+    outcome_once(install, f"Updated to {FINAL}.")
+    print("✓ Release: a slow start and unanswered requests are waited for, and the command says so", flush=True)
 
 
 def archive_suite(scratch, port, upstream_port, new_server):
@@ -579,8 +671,11 @@ def archive_suite(scratch, port, upstream_port, new_server):
         assert [p.name for p in apps.iterdir()] == [root.name]
         install.intact(project, decision)
         outcome_once(install, UNDONE)
-        server = install.pid()
         print("✓ Release: a build that does not start is undone, its database changes too, and the old server answers", flush=True)
+
+        upstream.publish(PRE2, release(scratch, PRE2 + "-real", new_server, version=PRE2))
+        failed_starts(install, project, decision)
+        server = install.pid()
 
         # The real release, a later pre-release than the running one; the drawer says so once.
         for version in (PRE2, FINAL):
@@ -606,7 +701,8 @@ def archive_suite(scratch, port, upstream_port, new_server):
         assert install.pid() == server
         print("✓ Release: running work refuses Update; Update when idle waits and can be cancelled", flush=True)
 
-        # Update from the page: it follows the restart and shows the result once.
+        # Update from the page: it follows a slow restart and shows the result once.
+        startup(install, "update_probe", "PERFORM pg_sleep(60)")
         proxy = (install.state / "proxy-port").read_text()
         browser(install, "update", project)
         after = install.update_state()
@@ -623,6 +719,9 @@ def archive_suite(scratch, port, upstream_port, new_server):
         assert (install.state / "update/database/PG_VERSION").is_file()
         assert install.request("server-update", {"action": "check"})["available"] is None
         print("✓ Release: Update from the page, restart on the same ports and pairing, data kept, migration applied", flush=True)
+
+        upstream.publish(FINAL, release(scratch, FINAL + "-again", new_server, version=FINAL))
+        slow_answers(install, scratch, project, decision)
     finally:
         install.stop()
         upstream.stop()
