@@ -39,6 +39,7 @@ if plans.exists() and request in json.loads(plans.read_text()):
         return value
     if plan.get("hold") and done == 0:
         release = Path(__file__).with_name("fleet-release")
+        release.with_name("fleet-held").touch()
         while not release.exists():
             time.sleep(.025)
     if plan.get("kind") == "blocked":

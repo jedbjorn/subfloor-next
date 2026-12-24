@@ -263,12 +263,11 @@ async fn settle(app: &App, id: Uuid, from: &str, to: &str) -> Api<()> {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| conflict(GONE))?;
-    if to == "removed" {
-        approved::remove(&app.cfg.state, id).map_err(|e| {
-            eprintln!("Could not remove a machine's connection: {e:#}");
-            conflict("The server could not remove it. The server log has the reason.")
-        })?;
-    }
+    // Declined too: an approval the server did not finish can have left one.
+    approved::remove(&app.cfg.state, id).map_err(|e| {
+        eprintln!("Could not remove a machine's connection: {e:#}");
+        conflict("The server could not remove it. The server log has the reason.")
+    })?;
     tx.commit().await?;
     Ok(())
 }

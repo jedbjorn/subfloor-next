@@ -2,7 +2,7 @@
 //! the host finds in its own Tailscale inventory. A remote check also needs a
 //! server-registered SSH connection and a runner paired to the machine ID.
 mod enroll;
-pub(crate) use enroll::{Target, approved, trusted_targets};
+pub(crate) use enroll::{Target, approved, trusted_targets, withdrawn};
 
 use super::{check_dev, checks, client::Fault, drive, git::Checkout, process};
 use crate::{Api, bad};
@@ -528,8 +528,8 @@ impl Machine {
                 Some(t) => t.ssh(state, self, false)?,
                 None => self.manual_ssh(state).await?,
             };
-            let (status, out, err) =
-                process::execute(&mut cmd, &data, |p| process::capture(p, limit)).await?;
+            let run = process::execute(&mut cmd, &data, |p| process::capture(p, limit));
+            let (status, out, err) = enroll::while_granted(target, state, run).await?;
             unreached(status, &err);
             if !status.success()
                 && let Some(t) = target.filter(|t| t.install)
@@ -723,7 +723,8 @@ impl Machine {
             Some(t) => t.ssh(state, self, false)?,
             None => self.manual_ssh(state).await?,
         };
-        let (status, out, sent) = process::stream(&mut cmd, line, files, 64 * 1024).await?;
+        let send = process::stream(&mut cmd, line, files, 64 * 1024);
+        let (status, out, sent) = enroll::while_granted(target.as_ref(), state, send).await?;
         ensure!(
             status.success() && !out.truncated,
             "Runner did not return a bounded response"

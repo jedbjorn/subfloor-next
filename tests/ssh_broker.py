@@ -36,7 +36,8 @@ def install(h, home):
     status = json.loads((folder / "status.json").read_text())
     for name, (address, _) in MACHINES.items():
         tags = {"Live site": ["tag:sf-test", "tag:sf-prod"], "Untagged": []}.get(name, ["tag:sf-test"])
-        status["Peer"][name] = {"HostName": address.split(".")[0], "DNSName": address + ".", "OS": "linux",
+        status["Peer"][name] = {"HostName": address.split(".")[0], "DNSName": address + ".",
+                                "OS": "windows" if name == "Studio" else "linux",
                                 "Tags": tags, "Online": True}
     (folder / "status.json").write_text(json.dumps(status))
     hosts = h.state.parent / "machines"
@@ -241,6 +242,31 @@ def check(h, project, fresh):
     api(url + "/environments", {"action": "attach", "id": ids["Builder"]})
     print("✓ A machine detached mid-command stops the command there", flush=True)
 
+    # ---- So does the owner taking back its connection.
+    config = h.state / "dev_ssh_config"
+    manual = config.read_text()
+
+    def grant(name, platform):
+        address, alias = MACHINES[name]
+        config.write_text(f"# subfloor-dev {alias} tailscale {platform} {address} name={name}\nHost {alias}\n"
+                          f"    HostName {address}\n    User dev\n    IdentityFile ~/.ssh/dev\n    IdentitiesOnly yes\n")
+
+    grant("Builder", "linux")
+    (builder / "loud").unlink()
+    turn = start([run("Builder", beat.format("loud"))])
+    until = time.monotonic() + 30
+    while not (builder / "loud").exists() and time.monotonic() < until:
+        time.sleep(.05)
+    config.write_text(config.read_text() + "\n# An unrelated line\n")
+    time.sleep(3)
+    assert sql(f"SELECT state FROM machine_commands WHERE run_id='{turn['id']}'") == "running"
+    config.write_text(manual)
+    ok, text = seen(1)[0]
+    assert not ok and "was stopped: this run may no longer use Builder." in text, text
+    assert quiet(builder / "loud")
+    wait(turn, "verified", timeout=60)
+    print("✓ Taking back a machine's connection stops the command there", flush=True)
+
     # ---- A secret in the output, whole or cut by a page.
     value = "sk-test-" + secrets.token_hex(24)
     shape = "ghp" + "_" + secrets.token_hex(18)
@@ -314,6 +340,26 @@ def check(h, project, fresh):
     assert seen(1) == [[False, "Stopped: this run may no longer use Studio."]], seen(1)
     wait(turn, "verified", timeout=60)
     api(url + "/environments", {"action": "attach", "id": env["id"]})
+    # The same when the owner takes back its connection, in a call and between two.
+    for steps in ([desktop("wait", until="settled")], [desktop("observe"), {"await": "go"}, desktop("observe")]):
+        (studio / "waiting").unlink(missing_ok=True)
+        (studio / "attached").unlink(missing_ok=True)
+        grant("Studio", "windows")
+        turn = start(steps)
+        if len(steps) == 1:
+            until = time.monotonic() + 30
+            while not (studio / "waiting").exists() and time.monotonic() < until:
+                time.sleep(.05)
+            config.write_text(manual)
+            assert seen(1) == [[False, "Stopped: this run may no longer use Studio."]], seen(1)
+        else:
+            assert seen(1)[0][0], seen(1)
+            first = (studio / "attached").read_text()
+            config.write_text(manual)
+            (out / "go").touch()
+            seen(2)
+            assert (studio / "attached").read_text() != first, "the taken-back connection was used again"
+        wait(turn, "verified", timeout=60)
     (studio / ".signed-out").touch()
     turn, answers = go([desktop("observe")])
     assert answers == [[False, "Desktop control on Studio did not start. It said: Desktop startup failed on port "

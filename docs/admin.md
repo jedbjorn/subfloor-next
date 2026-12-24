@@ -77,7 +77,7 @@ An admin of a project who does not own the server has a DevOps of that project: 
 
 ### Roles write to each other
 
-PLN, DEV and REV escalate to their project's ADM, ADM escalates to DevOps, and DevOps writes to the ADM of any project, so one issue across two projects is resolved in one place. The ADM of an admin who does not own the server reaches that admin's own DevOps; a machine request goes to the server's. ADM writes to DEV only after you choose **Let ADM tell DEV** in the ADM chat or type `allow adm dev` there: one message in the next 30 minutes. The host refuses every other direction and says whom the sender may write to.
+PLN, DEV and REV escalate to their project's ADM, ADM escalates to DevOps, and DevOps writes to the ADM of any project, so one issue across two projects is resolved in one place. The ADM of an admin who does not own the server reaches that admin's own DevOps; a plain member's ADM and a machine request reach the server's. ADM writes to DEV only after you choose **Let ADM tell DEV** in the ADM chat or type `allow adm dev` there: one message in the next 30 minutes. The host refuses every other direction and says whom the sender may write to.
 
 An escalation or a request wakes the receiver's chat right away, behind your own turns. Info and done wait for its next turn. A woken turn edits no files, changes no setup and only answers on its thread. Each message shows as a small card in both chats, with the reply under it. Roles write only when the work needs it: they look up the current state in the project's records instead of asking, and say done only to someone waiting to start. A role can wake others 50 times an hour. Past that its message waits for the receiver's next turn and shows in Check in until then.
 

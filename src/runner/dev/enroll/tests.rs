@@ -324,6 +324,34 @@ async fn isolated_enrollment() {
     write(&config, "Host dev-builder", 0o600);
     assert_eq!(machine(&manual, id).inspect(state).await["runner"], true);
     assert_eq!(m.inspect(state).await["runner"], false);
+
+    // Taking the connection back ends what runs over it. Another entry
+    // written beside it does not.
+    write(&config, CONFIG, 0o600);
+    let t = trusted_targets(state).unwrap().remove(0);
+    let mut m = machine(&t, id);
+    t.bind(&mut m).unwrap();
+    let gate = state.join("hold-transport");
+    write(&gate, "", 0o600);
+    let call = m.call(state, Some(&t), json!({"operation":"check"}), Vec::new());
+    let owner = async {
+        while fs::read_to_string(&gate).unwrap() != "held" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        write(&config, format!("{CONFIG}\nHost another\n"), 0o600);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        fs::remove_file(&config).unwrap();
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    };
+    tokio::pin!(call);
+    tokio::select! {
+        biased;
+        ended = &mut call => {
+            assert!(!config.exists(), "{ended:?}");
+            assert_eq!(ended.unwrap_err().to_string(), CHANGED);
+        }
+        () = owner => panic!("the job outlived its connection"),
+    }
 }
 
 const HOST_KEY: &str =

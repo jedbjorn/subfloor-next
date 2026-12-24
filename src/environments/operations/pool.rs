@@ -35,7 +35,8 @@ impl Session<'_> {
     }
 
     /// Wait until no lease, check or queue uses the machine. The person can
-    /// cancel; nothing else ends it.
+    /// cancel; nothing else ends it. Work that has not started is not waited
+    /// for: it can need the turn this wait itself holds.
     pub(super) async fn wait(&mut self, choice: &Choice) -> Api<()> {
         let id = choice.registration()?.machine.id;
         let name = json!(choice.shown());
@@ -46,7 +47,7 @@ impl Session<'_> {
             let (paused, look, busy) = sqlx::query_as::<_, (bool, bool, bool)>(
                 "SELECT s.paused,EXISTS(SELECT FROM test_boxes WHERE machine_id=$1 AND state='needs_look'),
                     s.setup_until>statement_timestamp()
-                    OR EXISTS(SELECT FROM machine_work WHERE machine_id=$1)
+                    OR EXISTS(SELECT FROM machine_work WHERE machine_id=$1 AND status NOT IN ('queued','follow_up'))
                     OR EXISTS(SELECT FROM box_leases WHERE machine_id=$1)
                     OR EXISTS(SELECT FROM box_queue WHERE machine_id=$1)
                  FROM machine_maintenance s WHERE s.machine_id=$1",

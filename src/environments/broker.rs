@@ -22,7 +22,7 @@ use crate::{
     runner::{
         Job,
         client::Fault,
-        dev::Machine,
+        dev::{Machine, withdrawn},
         remote::{self, End, Log},
     },
     vault::{detect, scrub},
@@ -571,6 +571,11 @@ async fn run(
                 return;
             }
         };
+        // A test box has its own connection: Tailscale SSH.
+        let state = &grant.app.cfg.state;
+        let granted = (!target.test_box)
+            .then(|| target.machine.granted(state))
+            .flatten();
         let revoked = AtomicBool::new(false);
         let stop = async {
             tokio::select! {
@@ -584,6 +589,7 @@ async fn run(
                         }
                     }
                 } => revoked.store(true, Ordering::Relaxed),
+                () = withdrawn(granted.as_ref(), state) => revoked.store(true, Ordering::Relaxed),
             }
         };
         let how = remote::run(cmd, &target.machine.platform, &script, &started.log, stop)

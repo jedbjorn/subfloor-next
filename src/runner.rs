@@ -1190,7 +1190,14 @@ fn check_setup(packs: &[String]) -> String {
 pub(super) async fn lockfiles(repo: &Path, tree: &str) -> Result<Vec<(String, String)>> {
     let mut list = git::git(repo);
     list.args(["ls-tree", "-r", "-z", "--name-only", tree]);
-    let listed = process::output(&mut list, 256 << 20).await?;
+    let (status, listed, _) =
+        process::execute(&mut list, &[], |p| process::capture(p, 256 << 20)).await?;
+    ensure!(
+        status.success() && !listed.truncated,
+        "The project's files could not be listed"
+    );
+    // Other files can have names that are not UTF-8.
+    let listed = String::from_utf8_lossy(&listed.bytes);
     let mut paths: Vec<_> = listed
         .split_terminator('\0')
         .filter(|path| {

@@ -240,6 +240,13 @@ def trust(h, ops):
     assert "does not trust this machine" in untrusted["answer"]
     assert not ops.picture("Check bench once more")["targets"][-1]["trusted"]
     assert len((folder / "ssh.log").read_text().splitlines()) == calls, "no connection without the entry"
+    # Declined, nothing is left, not even what an approval that did not finish wrote.
+    ops.ask("Set up Bench, then leave it", propose, "Approve it.")
+    waiting = api("trust")["devices"][0]["id"]
+    for name in (waiting, waiting + ".known-host"):
+        (entries / name).touch(0o600)
+    api("trust/" + waiting, {"action": "decline"})
+    assert not list(entries.iterdir()) and not api("trust")["devices"]
     # Approved again, it is the machine it was. So is a device added without a connection.
     for again in ("Set up Bench once more", "Set up the added Bench"):
         if "added" in again:
@@ -309,6 +316,23 @@ def boxes(h, ops, project, fresh):
     (box.home / ".netrc").unlink()
     api(f"machines/{machine}/test-box/accept", {"revision": box.owner()["box"]["revision"]})
     print("✓ What DevOps cannot finish, and any saved sign-in, waits for the owner", flush=True)
+
+    # While DevOps works on it nobody else can put it back in use, also in
+    # the moment before its command starts.
+    words, gate = "~left changes on the test box \"Test box\"", box.folder / "hold-status"
+    ops.plan(words, {"action": "box_command", "target": "@Test box", "command": "rm -r \"$SF_BOX_ROOT/opt/left\""},
+             {"action": "test_box", "target": "@Test box", "do": "recheck"}, "Back in use.", hold=True)
+    ops.forget(words)
+    dirty(h, box)
+    box.until((h.fixture_home / "fleet-held").exists, "the held clean-up")
+    gate.touch()
+    (h.fixture_home / "fleet-release").touch()
+    box.until(gate.read_text, "the command to look at the box")
+    api(f"machines/{machine}/test-box/accept", {"revision": box.owner()["box"]["revision"]}, status=409)
+    gate.unlink()
+    assert ops.woken("box", 3)["status"] == "complete" and box.owner()["box"]["state"] == "idle"
+    (h.fixture_home / "fleet-release").unlink()
+    print("✓ A box is not handed out in the middle of its clean-up", flush=True)
     return box
 
 
@@ -372,6 +396,15 @@ def asked(h, ops, project, fresh, box):
     box.until(lambda: "Waiting for" in ops.page(run["conversation_id"])["turns"][-1]["progress"], "the wait to show")
     sql(f"UPDATE runs SET status='failed',finished_at=now() WHERE id='{holder}'")
     assert "is free now" in ops.wait(run)["answer"]
+    # A Build that waits for a turn is not waited for: this wait may hold the last one.
+    sql("UPDATE scheduler_settings SET max_turns=1")
+    queued = sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
+                       VALUES ('{pid}','local','Later check','DEV') RETURNING id)
+                     INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,machine_id,cancel_requested)
+                       SELECT id,'build','Later check','queued','Test box','','{box.machine}',true FROM c RETURNING id""").splitlines()[0]
+    assert "is free" in ops.ask("Wait for the box again", {"action": "wait", "target": "@Test box"}, "Free.")["answer"]
+    sql(f"UPDATE runs SET status='cancelled',finished_at=now() WHERE id='{queued}'")
+    sql("UPDATE scheduler_settings SET max_turns=NULL")
     print("✓ A role's request is carried out as far as it can be undone, a machine request is answered, a busy box waited for",
           flush=True)
 
@@ -484,6 +517,30 @@ def admins(h, ops, project, fresh, box):
     ops.page(cid, remote=h.USER, project=pid, status=403)
     ops.send("Still there?", remote=h.USER, status=403, **mine)
     assert cid not in json.dumps(api("check-in", remote=h.USER))
+    # Nor its questions. An answer already sent waits instead of being tried for ever.
+    assert "OPS" not in json.dumps(api("check-in", remote=h.USER).get("asked", []))
+    assert "OPS" not in json.dumps(api("questions", remote=h.USER)["questions"])
+    late = sql(f"""INSERT INTO question_answers(id,submission,owner_login,project_id,role,conversation_id,title,body,items,questions)
+                   VALUES (gen_random_uuid(),gen_random_uuid(),'{h.USER}','{pid}','OPS','{cid}','Which box?','Test box','[]','{{}}')
+                   RETURNING id||' '||retry_at""").splitlines()[0]
+    time.sleep(4)
+    assert sql(f"SELECT id||' '||retry_at FROM question_answers WHERE delivered_at IS NULL AND id='{late.split()[0]}'") == late
+    sql(f"DELETE FROM question_answers WHERE id='{late.split()[0]}'")
+    # Their ADM writes to the server's DevOps, like any plain member's.
+    ops.plan("~Our box is slow today", "I will look at it.")
+    send = "ROLE_MSG send " + json.dumps({"to": "DevOps", "kind": "request", "body": "Our box is slow today"})
+    api(f"projects/{pid}/runs", {"kind": "ask", "role": "ADM", "prompt": send}, remote=h.USER)
+    box.until(lambda: sql("SELECT c.owner_login||coalesce(c.project_id::text,'')||r.status FROM runs r JOIN conversations c "
+                          "ON c.id=r.conversation_id WHERE c.role='OPS' AND r.prompt LIKE '%Our box is slow today%'")
+              == "localcomplete", "the server's DevOps to read a plain member's message")
+    # An upgrade moves an admin's unread message to their own DevOps, and leaves this one there.
+    text = (h.ROOT / "migrations/0131_devops_limits.sql").read_text()
+    move = "UPDATE role_messages m" + text.split("UPDATE role_messages m", 1)[1].split(";", 1)[0] + ";"
+    whose = "SELECT 'to '||owner_login||coalesce(to_project::text,'') FROM role_messages WHERE body='Our box is slow today';"
+    moved = sql(f"""BEGIN; UPDATE role_messages SET woke_run=NULL,delivered_run=NULL WHERE body='Our box is slow today';
+                    {move} {whose} UPDATE members SET role='admin' WHERE project_id='{pid}' AND login='{h.USER}';
+                    {move} {whose} ROLLBACK""")
+    assert [r for r in moved.splitlines() if r.startswith("to ")] == ["to local", "to " + h.USER + pid], moved
     # Admin again is a new grant. A plain member and a stranger never get in.
     api(f"projects/{pid}/members", {"login": h.USER, "role": "admin"})
     ops.page(remote=h.USER, project=pid)

@@ -111,6 +111,15 @@ impl Target {
         Ok(())
     }
 
+    /// Whether the owner still grants this very connection. Another entry
+    /// written beside it changes nothing.
+    pub(crate) fn granted(&self, state: &Path) -> bool {
+        trusted_targets(state).is_ok_and(|all| {
+            all.into_iter()
+                .any(|t| Self { pin: self.pin, ..t } == *self)
+        })
+    }
+
     /// Another entry for the same machine, alias or display name.
     fn repeats(&self, other: &Self) -> bool {
         let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
@@ -317,7 +326,42 @@ impl Target {
     }
 }
 
+/// Ends once the owner took the connection back, so what runs over it stops
+/// too. Seen twice: a file being saved can be unreadable for a moment.
+pub(crate) async fn withdrawn(granted: Option<&Target>, state: &Path) {
+    let Some(target) = granted else {
+        return std::future::pending().await;
+    };
+    let mut missing = 0;
+    while missing < 2 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        missing = if target.granted(state) {
+            0
+        } else {
+            missing + 1
+        };
+    }
+}
+
+/// Work over an approved connection. It is dropped, and with it the SSH client
+/// and what it runs, when the connection is taken back.
+pub(super) async fn while_granted<T>(
+    granted: Option<&Target>,
+    state: &Path,
+    work: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::select! {
+        done = work => done,
+        () = withdrawn(granted, state) => bail!(CHANGED),
+    }
+}
+
 impl Machine {
+    /// The owner-approved connection this machine uses now, if it has one.
+    pub(crate) fn granted(&self, state: &Path) -> Option<Target> {
+        self.target(state).ok().flatten()
+    }
+
     pub fn bound(&self) -> bool {
         self.kind == "local" || self.target.as_ref().is_some_and(|t| t.matches(self))
     }

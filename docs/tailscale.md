@@ -133,7 +133,7 @@ Use this route once per dedicated machine if you want agents to handle setup. A 
 2. Tag it `tag:sf-test` ([policy](#1-set-up-access-in-tailscale)). The server must see the exact peer online with `tag:sf-test`, no production tag and the expected OS.
 3. Tell DevOps “Set up Builder for checks.” It proposes the connection, and a card asks you: **Let the server connect to Builder?** with the account, the address and the machine's host key. Compare the host key if you like (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the machine), then choose **Approve**. DevOps sets the machine up, checks it and goes on with what it was for. If the machine does not let the server in, the receipt has the one public key line to add there, or turn on Tailscale SSH.
 
-Only the server owner can approve. The server reads the host key itself over the tailnet, checks tag and key again when you approve, and pins that key from then on: a machine that later shows another one is refused. An agent can propose and nothing more. **Take back connection** on the machine's **Server** card ends it.
+Only the server owner can approve. The server reads the host key itself over the tailnet, checks tag and key again when you approve, and pins that key from then on: a machine that later shows another one is refused. An agent can propose and nothing more. **Take back connection** on the machine's **Server** card ends it, and stops what runs over it.
 
 ### Or write the entry yourself
 

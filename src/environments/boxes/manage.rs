@@ -236,11 +236,12 @@ pub(crate) async fn command(
     command: &str,
 ) -> Api<Command> {
     use crate::environments::broker;
+    // Ours before it is read: nobody accepts it or hands it out meanwhile.
+    let _claim = lease::Claim::take(id).ok_or_else(|| conflict(BUSY))?;
     let (target, _) = left(app, id, revision).await?;
     if !qualifies(app, id).await? {
         return Err(conflict("The test box is offline."));
     }
-    let _claim = lease::Claim::take(id).ok_or_else(|| conflict(BUSY))?;
     let kept = crate::vault::scrub::scrub(command);
     let record = broker::record(app, run, id, name, &kept).await?;
     // Dropped with the turn: what it started ends, its effect is unknown.

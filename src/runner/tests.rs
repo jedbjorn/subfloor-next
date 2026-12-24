@@ -33,6 +33,23 @@ fn git(path: &Path, args: &[&str]) {
     );
 }
 
+/// One file with a name that is not UTF-8 does not hide the lockfiles.
+#[tokio::test]
+async fn lockfiles_are_read_beside_any_file_name() {
+    use std::os::unix::ffi::OsStrExt;
+    let f = Fixture::new();
+    let repo = f.0.path().join("test repo");
+    fs::create_dir(repo.join("web")).unwrap();
+    fs::write(repo.join("web/package-lock.json"), "{}").unwrap();
+    fs::write(repo.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt")), "").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "names"]);
+    assert_eq!(
+        lockfiles(&repo, "HEAD^{tree}").await.unwrap(),
+        [("web/package-lock.json".to_owned(), "{}".to_owned())]
+    );
+}
+
 impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();

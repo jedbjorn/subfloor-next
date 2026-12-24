@@ -46,11 +46,13 @@ CREATE OR REPLACE FUNCTION role_message_visible(message uuid, reader text) RETUR
 $$;
 
 -- What another admin's ADM wrote and no turn has read yet goes to that
--- admin's own DevOps, not to the server owner's.
+-- admin's own DevOps, not to the server owner's. A plain member has none:
+-- theirs stays with the server's.
 UPDATE role_messages m SET to_project=m.from_project,to_conversation=NULL,owner_login=c.owner_login
 FROM conversations c
 WHERE c.id=m.from_conversation AND c.owner_login<>'local' AND m.to_role='OPS'
-  AND m.woke_run IS NULL AND m.delivered_run IS NULL;
+  AND m.woke_run IS NULL AND m.delivered_run IS NULL
+  AND EXISTS(SELECT FROM members a WHERE a.project_id=m.from_project AND a.login=c.owner_login AND a.role='admin');
 
 -- A machine's connection as DevOps proposed it. Only the owner's own tap
 -- approves it, for exactly what it showed. The host then writes the private
@@ -86,3 +88,13 @@ CREATE FUNCTION box_in_hand(look jsonb, paused boolean) RETURNS boolean LANGUAGE
         ELSE EXISTS(SELECT FROM runs r WHERE r.id=(look->>'devops')::uuid
             AND (r.status IN ('queued','running') OR (r.status='blocked' AND r.resume_at IS NOT NULL))) END
 $$;
+
+-- Who can still use a role's chats there: a member of the project, for its
+-- DevOps an admin, and the server owner for the server's.
+CREATE FUNCTION role_open(project uuid, chat_role text, login text) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN project IS NULL THEN chat_role='OPS' AND login='local'
+        ELSE EXISTS(SELECT FROM members m WHERE m.project_id=project AND m.login=role_open.login
+            AND (chat_role<>'OPS' OR m.role='admin')) END
+$$;
+CREATE OR REPLACE VIEW waiting_questions AS
+    SELECT q.* FROM questions q WHERE q.status='open' AND role_open(q.project_id,q.role,q.owner_login);

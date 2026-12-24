@@ -72,7 +72,8 @@ struct Due {
 }
 
 /// The turn that asked while its work is not over, also paused at a limit or
-/// after its review rounds; else the one its chat has running meanwhile.
+/// after its review rounds; else the one its chat has running meanwhile. An
+/// answer waits while its person cannot use that chat.
 const DUE_NOW: &str = "SELECT a.id,a.owner_login,a.project_id,a.role,a.conversation_id,a.title,t.id AS turn,
         coalesce(t.status='running' AND t.input_open,false) AS open
      FROM question_answers a LEFT JOIN LATERAL (
@@ -81,7 +82,8 @@ const DUE_NOW: &str = "SELECT a.id,a.owner_login,a.project_id,a.role,a.conversat
                   AND (r.resume_at IS NOT NULL OR r.delivery->>'stage' IN ('limited','escalated')))))
               OR (r.conversation_id=a.conversation_id AND r.status='running' AND r.delivery IS NULL))
         ORDER BY r.id=a.asked_run DESC LIMIT 1) t ON true
-     WHERE a.delivered_at IS NULL AND a.run_id IS NULL AND a.retry_at<=now() ORDER BY a.created_at LIMIT 100";
+     WHERE a.delivered_at IS NULL AND a.run_id IS NULL AND a.retry_at<=now()
+       AND role_open(a.project_id,a.role,a.owner_login) ORDER BY a.created_at LIMIT 100";
 
 async fn deliver(app: &App) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>(

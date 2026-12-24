@@ -50,8 +50,7 @@ async fn list(
             SELECT asked_item(q.*)||jsonb_strip_nulls(jsonb_build_object('project_name',(SELECT name FROM projects WHERE id=q.project_id))) AS item,q.created_at,q.position
             FROM questions q
             WHERE q.owner_login=$1 AND ($3 OR q.project_id IS NOT DISTINCT FROM $2)
-              AND (EXISTS(SELECT FROM members m WHERE m.project_id=q.project_id AND m.login=$1)
-                   OR (q.project_id IS NULL AND $1='local'))
+              AND role_open(q.project_id,q.role,$1)
               AND (q.status='open' OR (NOT $3 AND (q.closed_at>now()-interval '1 day'
                    OR EXISTS(SELECT FROM questions o WHERE o.conversation_id=q.conversation_id AND o.list=q.list AND o.status='open')
                    OR (q.status='deferred' AND (q.project_id IS NULL
@@ -135,8 +134,7 @@ const ASKED: &str = "SELECT q.id,q.version,q.number,q.project_id,q.role,q.conver
         q.topic,q.body,q.options,q.status,q.submission,q.flag_id,q.missed_at IS NOT NULL AS missed,
         to_char(q.created_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS asked_on
      FROM questions q WHERE q.id=ANY($1) AND q.owner_login=$2
-       AND (EXISTS(SELECT FROM members m WHERE m.project_id=q.project_id AND m.login=$2)
-            OR (q.project_id IS NULL AND $2='local'))
+       AND role_open(q.project_id,q.role,$2)
      ORDER BY q.created_at,q.position FOR UPDATE OF q";
 
 /// The person's comment as they typed it, with plain line breaks only.

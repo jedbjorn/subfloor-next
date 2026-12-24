@@ -10,6 +10,7 @@ use super::{Grant, State, UNAVAILABLE, Usable, WATCH, connect, finish, listing, 
 use crate::{
     relay::{self, Relay},
     research::tool::Reply,
+    runner::dev::{Target, withdrawn},
     vault::detect,
 };
 use serde::Deserialize;
@@ -56,6 +57,8 @@ impl Drop for Hold {
 /// An open connection to one desktop. Dropping it closes it.
 pub(super) struct Session {
     relay: Relay,
+    /// The owner's connection it runs over, unless set up by hand.
+    granted: Option<Target>,
     used: Instant,
     _hold: Hold,
 }
@@ -117,11 +120,16 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
             finish(&grant.app, id, state, None).await;
         }
     };
+    let home = &grant.app.cfg.state;
     // Out of the turn's state while in use: a dropped call closes it.
     let open = state.lock().unwrap().desktops.remove(&machine);
+    // One that may not go on closes here, before another is opened.
+    let open = open.filter(|session| {
+        !target.paused && !target.setup && session.granted.as_ref().is_none_or(|t| t.granted(home))
+    });
     let mut session = match open {
-        Some(session) if !target.paused && !target.setup => session,
-        _ => match start(grant, &target).await {
+        Some(session) => session,
+        None => match start(grant, &target).await {
             Ok(session) => session,
             Err(why) => {
                 close("refused").await;
@@ -129,6 +137,7 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
             }
         },
     };
+    let granted = session.granted.clone();
     let work = async {
         if tool.is_empty() {
             return session.relay.ask("tools/list", json!({})).await;
@@ -146,7 +155,12 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
     };
     let answer = tokio::select! {
         answer = tokio::time::timeout(CALL, work) => answer,
-        () = revoked => {
+        () = async {
+            tokio::select! {
+                () = revoked => {}
+                () = withdrawn(granted.as_ref(), home) => {}
+            }
+        } => {
             close("stopped").await;
             return no(format!("Stopped: this run may no longer use {name}."));
         }
@@ -187,11 +201,13 @@ async fn start(grant: &Grant, target: &Usable) -> Result<Session, String> {
             "Another run is using the desktop of {name}. Do something else first, then try again."
         ));
     };
+    let granted = target.machine.granted(&grant.app.cfg.state);
     let (mut cmd, _, _check) = connect(grant, target, String::new()).await?;
     cmd.arg(ATTACH);
     match tokio::time::timeout(START, Relay::open(&mut cmd)).await {
         Ok(Ok(relay)) => Ok(Session {
             relay,
+            granted,
             used: Instant::now(),
             _hold: hold,
         }),

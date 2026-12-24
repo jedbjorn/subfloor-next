@@ -334,12 +334,27 @@ pub(crate) async fn send(
                 && (w.from_role != "ADM" || s.role != "OPS" || m.to_project == w.from_project)
         })
     };
-    // The server owner's DevOps has no project. Another admin's is their own.
+    // Another admin has a DevOps of their project. Everyone else's ADM writes
+    // to the server's, which has no project.
     let server = s.owner == LOCAL;
+    let own = !server
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM members WHERE project_id=$1 AND login=$2 AND role='admin')",
+        )
+        .bind(s.project)
+        .bind(&s.owner)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(fail)?;
     let (to_role, to_project, to_conversation, owner) = match &reply {
-        // A thread from before this admin had a DevOps of their own.
-        Some(p) if p.from_role == "OPS" && p.from_project.is_none() && !server => {
-            (p.from_role.clone(), s.project, None, s.owner.clone())
+        // A thread from before this person became, or stopped being, an
+        // admin with a DevOps of their own.
+        Some(p) if p.from_role == "OPS" && !server && p.from_project.is_some() != own => {
+            if own {
+                (p.from_role.clone(), s.project, None, s.owner.clone())
+            } else {
+                (p.from_role.clone(), None, None, LOCAL.to_owned())
+            }
         }
         Some(p) => (
             p.from_role.clone(),
@@ -351,14 +366,16 @@ pub(crate) async fn send(
             let Some(role) = m.to_role.clone() else {
                 return Err("Not sent: name the role or the thread.".into());
             };
-            let project = if role == "OPS" && server {
-                None
-            } else if s.role == "OPS" && server {
-                m.to_project
+            if role == "OPS" && !own {
+                (role, None, None, LOCAL.to_owned())
             } else {
-                s.project
-            };
-            (role, project, None, s.owner.clone())
+                let project = if s.role == "OPS" && server {
+                    m.to_project
+                } else {
+                    s.project
+                };
+                (role, project, None, s.owner.clone())
+            }
         }
     };
     // The chain. A reply against it may still inform, never wake.
