@@ -2,10 +2,13 @@
 --private-details. The stand-in for GitHub and the DEV side are those of
 github_boundary.py. Every name, address and word here is made up."""
 import json
+import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import git_push
+import merge
 from github_boundary import MARK, github_key
 
 REPO = git_push.REPO
@@ -50,8 +53,8 @@ def exercise(h, project, fresh):
                                 check=True, capture_output=True).stdout.decode(errors="replace")
         return listed + git("for-each-ref") + json.dumps(pulls())
 
-    def work(first, told=None, **extra):
-        (home / "boundary.json").write_text(json.dumps({"first": first, "told": told or {}}))
+    def work(first, told=None, again=None, **extra):
+        (home / "boundary.json").write_text(json.dumps({"first": first, "told": told or {}, "again": again or told or {}}))
         (home / "boundary.log").unlink(missing_ok=True)
         reviewed.unlink(missing_ok=True)
         run = h.wait_for(h.request(path + "/runs", {
@@ -95,7 +98,7 @@ def exercise(h, project, fresh):
     code = "# settings\n\nDATA = '/home/wrenlark/.config/calc'\nMAIL = '%s'\n" % MAIL
     leaked = github_key()
     run, log = work({"write": {"private.md": text, "private.py": code}, "answer": f"Wrote to {MAIL} with {leaked}."})
-    state = opened(run)
+    state, state_run = opened(run), run
     assert len(log) == 1 and "replaced" not in state and state["pull_request"], state
     head = state["pull_request"]["head"]
     assert git("show", head + ":private.md") == text.strip() and git("show", head + ":private.py") == code.strip()
@@ -103,10 +106,40 @@ def exercise(h, project, fresh):
     assert MAIL in body and MARK in body and leaked not in on_github()
     print("✓ A private repository gets the files and the text as they are; a key is still taken out", flush=True)
 
-    # From here GitHub says the repository is public.
+    # ---- It turns public after the check before review and before the push
+    api(path + "/merge-settings", {"draft_prs": False})
+    run_early, log = work({"write": {"docs/early.md": text, "early.py": code}, "answer": f"For {MAIL}."})
+    assert len(log) == 1, log
     earlier |= objects() | {p["head"]["ref"] for p in pulls()}
     assert not held(on_github())
     (root / "github-public").touch()
+    before = git("for-each-ref")
+    error = api("runs/" + run_early["id"] + "/github/open", {}, status=409)["error"]
+    assert error == "This repository was private and is public now. Try again to check everything for private details.", error
+    assert git("for-each-ref") == before and not held(on_github())
+    refused = opened(run_early)["refused"]
+    assert {"docs/early.md", "early.py"} == {f["place"] for f in refused["findings"]}, refused
+    assert git("for-each-ref") == before and not held(on_github())
+    (home / "boundary.json").write_text(json.dumps({"told": {"write": {"early.py": code.replace("/home/wrenlark", "/home/you")
+                                                                      .replace(MAIL, "you@example.com")}, "answer": "Out."}}))
+    fixed = h.wait_for(api("runs/" + run_early["id"] + "/github/repair", {}), "verified", timeout=60)
+    head = opened(fixed)["pull_request"]["head"]
+    assert "Ask you@example.com" in git("show", head + ":docs/early.md") and not held(on_github())
+    assert git("rev-parse", head + "^{tree}") == fixed["delivery"]["rounds"][-1]["tree"]
+    api(path + "/merge-settings", {"draft_prs": True})
+    # The words of a pull request from before, sent again on what was last known.
+    old = {p["head"]["ref"]: p["number"] for p in json.loads((root / "pulls.json").read_text())}[state["pull_request"]["branch"]]
+    h.sql("UPDATE github_projects SET private=true,private_at=now()")
+    h.sql(f"UPDATE pull_requests SET described='' WHERE number={old}")
+    opened(state_run)
+    for _ in range(200):
+        body = next(p["body"] for p in json.loads((root / "pulls.json").read_text()) if p["number"] == old)
+        if MAIL not in body:
+            break
+        time.sleep(.1)
+    assert "Wrote to you@example.com" in body, body
+    print("✓ Public between the check and the push: nothing is sent, the next try finds all of it, and the repair is pushed", flush=True)
+
     h.sql("UPDATE github_projects SET private_at=NULL")  # As ten minutes later.
 
     # ---- Text and prose: replaced by the host, before REV
@@ -149,13 +182,26 @@ def exercise(h, project, fresh):
     assert {f["place"] for f in state["replaced"]["findings"]} == {"docs/two.md"}, state["replaced"]
     print("✓ Public: a detail in code goes back to DEV with place, kind and stand-in, and is repaired before review", flush=True)
 
-    # ---- What DEV leaves is refused, waits, and a person allows one value
+    # ---- What DEV leaves goes back to it once more
     code = f"MAIL = '{MAIL}'\n"
+    run, log = work({"write": {"src/later.py": code}, "answer": "Added it."}, {"answer": "Looks fine."},
+                    {"write": {"src/later.py": "MAIL = 'you@example.com'\n"}, "answer": "Out now."})
+    assert [(entry["told"], entry["resumed"]) for entry in log] == [(False, False), (True, True), (True, True)], log
+    assert "- src/later.py:1: email address, use you@example.com\n" in log[2]["prompt"] and not held(log[2]["prompt"])
+    assert "answer why, in a sentence or two" in log[2]["prompt"], log[2]["prompt"]
+    state = opened(run)
+    assert state["pull_request"] and len(run["delivery"]["rounds"]) == 1 and not held(on_github())
+    print("✓ Public: a detail DEV leaves goes back to it once more, in the same turn", flush=True)
+
+    # ---- What it leaves then is refused, waits with its reason, and a person allows one value
     before = git("for-each-ref")
-    run, log = work({"write": {"src/mail.py": code}, "answer": "Added it."}, {"answer": "It has to stay."})
+    run, log = work({"write": {"src/mail.py": code}, "answer": "Added it."}, {"answer": "Looks fine."},
+                    {"answer": f"People write to {MAIL}, so it has to stay."})
     state = opened(run)
     refused = state["refused"]
-    assert len(log) == 2 and state["pull_request"] is None and git("for-each-ref") == before
+    assert len(log) == 3 and state["pull_request"] is None and git("for-each-ref") == before
+    assert refused["reason"] == "People write to you@example.com, so it has to stay.", refused
+    assert api("check-in")["refusals"][0]["reason"] == refused["reason"]
     assert places(refused["findings"]) == [("src/mail.py", 1, "email address", "you@example.com")], refused
     notes = h.request(path + "/pull-requests")["notes"]
     assert notes[run["id"]] == "Draft PR held · private details found", notes
@@ -183,6 +229,74 @@ def exercise(h, project, fresh):
     assert [(f["place"], f["kind"], f["stand_in"]) for f in refused["findings"]] == [("docs/key.md", "GitHub token", None)], refused
     assert "GitHub token" in log[1]["prompt"] and key not in log[1]["prompt"] and key not in on_github()
     print("✓ Public: a key in a Markdown file is refused, never replaced", flush=True)
+
+    # ---- Units of a sprint side by side: each is cleaned in its own run, and the whole is pushed as reviewed
+    h.sql("DELETE FROM github_allowed")
+    source = h.repo / "calculator.py"
+    source.write_text(source.read_text().replace("a - b", "a + b"))
+    merge.git(h.repo, "commit", "-qam", "Correct addition")
+    git("fetch", "-q", str(h.repo), "HEAD:refs/heads/main")
+    earlier |= objects() | {p["head"]["ref"] for p in pulls()}
+    h.request(path, {**project, "mode": "small"})
+    shutil.rmtree(home / "holds", ignore_errors=True)
+    unit = {"kind": "build", "requires": []}
+    kept = f"HOME = '/home/wrenlark/.config'\nMAIL = '{MAIL}'\n"
+    plan = [{**unit, "title": "First guide", "task": "Write it. DO " + json.dumps({"write": {"docs/s1.md": f"Ask {MAIL}.\n"}})},
+            {**unit, "title": f"Second guide for {WORD}", "task": "Write it. DO " + json.dumps(
+                {"write": {"docs/s2.md": f"On {TAILNET}, for {MAIL}.\n", "src/s2.py": kept}})}]
+    (home / "boundary.json").write_text(json.dumps({
+        "told": {"write": {"src/s2.py": f"HOME = '/home/you/.config'\nMAIL = '{MAIL}'\n"}, "answer": "The folder is out."},
+        "again": {"answer": f"{MAIL} is where the program writes to."}}))
+    (home / "boundary.log").unlink(missing_ok=True)
+    codex = {"provider": "codex", "workload": "medium"}
+    run = h.request(path + "/runs", {"kind": "sprint", "selection": codex, "planner": codex, "max_units": 5, "merge_approved": None,
+                                     "reviewer": {"provider": "claude", "model": "sonnet", "workload": "medium"},
+                                     "prompt": "Write two guides.\nPARALLEL " + json.dumps(plan)})
+
+    def until(check, what):
+        for _ in range(900):
+            if found := check():
+                return found
+            time.sleep(.1)
+        print(h.sql("SELECT id,kind,step,status,progress,delivery->>'stage',question FROM runs ORDER BY created_at DESC LIMIT 12"))
+        print((root / "daemon.log").read_text(errors="replace")[-3000:])
+        raise AssertionError(what)
+
+    refused = until(lambda: next((r for r in h.request("check-in").get("refusals", []) if r["run_id"] == run["id"]), None), "the sprint is held")
+    assert places(refused["findings"]) == [("src/s2.py", 2, "email address", "you@example.com")], refused
+    assert refused["reason"] == "you@example.com is where the program writes to." and not held(json.dumps(refused)), refused
+    log = [json.loads(line)["prompt"] for line in (home / "boundary.log").read_text().splitlines()]
+    assert len(log) == 2 and "src/s2.py:1" in log[0] and "src/s2.py:1" not in log[1] and "src/s2.py:2" in log[1], log
+    assert h.sql(f"SELECT count(*) FROM runs WHERE sprint_run='{run['id']}'") == "2" and not held(on_github())
+    api("runs/" + run["id"] + "/github/allow", {"key": refused["findings"][0]["key"]})
+    pull = until(lambda: next(iter(pulls()), None), "the sprint's pull request")
+    head = git("rev-parse", "refs/heads/" + pull["head"]["ref"])
+    assert git("show", head + ":docs/s1.md") == "Ask you@example.com."
+    assert git("show", head + ":docs/s2.md") == "On example.ts.net, for you@example.com.", git("show", head + ":docs/s2.md")
+    assert MAIL in git("show", head + ":src/s2.py") and held(on_github()) == [MAIL], held(on_github())
+    tree = until(lambda: h.sql(f"SELECT delivery#>>'{{rounds,-1,tree}}' FROM runs WHERE id='{run['id']}' "
+                               "AND delivery#>>'{rounds,-1,verdict}'='approved'"), "REV approves the whole")
+    assert git("rev-parse", head + "^{tree}") == tree
+    print("✓ Public: units side by side lose their details each in its own run; what one leaves holds the sprint, with that"
+          " unit's reason, and the tree REV approved is the one pushed", flush=True)
+
+    # ---- Read as the push reads it: a moved file adds nothing, a binary one counts
+    earlier |= objects() | {p["head"]["ref"] for p in pulls()}
+    h.sql("DELETE FROM github_allowed")
+    old = "".join(f"line_{n} = {n}\n" for n in range(30)) + f"MAIL = '{MAIL}'\n"
+    source = h.repo / "calculator.py"
+    source.write_text(source.read_text().replace("a + b", "a - b"))
+    (h.repo / "legacy.py").write_text(old)
+    merge.git(h.repo, "add", "-A")
+    merge.git(h.repo, "commit", "-qm", "Before the check")
+    git("fetch", "-q", str(h.repo), "HEAD:refs/heads/main")
+    earlier |= objects()
+    run, log = work({"write": {"legacy.py": None, "src/moved.py": old + "more = 1\n", "built.bin": f"\0\1\n{MAIL}\0"}, "answer": "Moved."},
+                    {"write": {"built.bin": "\0\1\n"}, "answer": "Built without it."})
+    assert len(log) == 2 and "- built.bin:2: email address" in log[1]["prompt"] and "moved.py" not in log[1]["prompt"], log
+    state = opened(run)
+    assert state["pull_request"] and "R" in git("log", "-1", "-M", "--name-status", "--format=", state["pull_request"]["head"]), state
+    print("✓ Public: a moved file brings back nothing GitHub has already, and a detail in a binary file goes to DEV", flush=True)
 
     # ---- No value where only places belong
     dump = subprocess.run(["pg_dump", "--data-only", "-t", "github_refusals", "-t", "github_allowed", "-t", "github_replaced"],

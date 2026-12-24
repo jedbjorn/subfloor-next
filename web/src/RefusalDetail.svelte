@@ -51,6 +51,7 @@
     </li>
   {/each}
 </ul>
+{#if refusal.reason}<p class="small reason"><span class="dim">DEV:</span> {refusal.reason}</p>{/if}
 {#if !refusal.can_allow && allows.size}<p class="small dim">{details ? 'A project admin can allow this.' : 'A project admin can allow a key that isn’t real.'}</p>{/if}
 {#if error}<p class="alert small" role="alert">{error}</p>{/if}
 {#if refusal.can_repair || aside || children}
@@ -72,5 +73,6 @@
   li div { display: grid; gap: 1px; min-width: 0 }
   li :global(.btn) { flex: none }
   code { color: var(--ink); font-size: 12px; overflow-wrap: anywhere }
+  .reason { margin: 6px 0; white-space: pre-line; overflow-wrap: anywhere }
   .actions { gap: 8px; margin: 6px 0 }
 </style>

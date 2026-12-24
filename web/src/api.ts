@@ -177,6 +177,8 @@ export type Replaced = { run_id: string; repository: string; findings: RefusalFi
 export type Refusal = {
   id: string; run_id: string; project_id: string; project_name: string; conversation_id: string
   repository: string; since: number; findings: RefusalFinding[]; can_allow: boolean; can_repair: boolean
+  /** Why DEV left a private detail in, in its own words. */
+  reason?: string | null
 }
 /** A thread where two roles went back and forth until waking stopped. */
 export type MessageWait = {

@@ -293,11 +293,11 @@ What goes to a public repository, or one GitHub doesn't describe, loses its priv
 
 - **Titles, descriptions and commit messages**: replaced as they are sent.
 - **Markdown and text files**: replaced before review, so REV reads what is pushed.
-- **Code, tests and settings**: DEV gets the place and the example to use, and repairs it in the same turn. What is left is not sent and waits in **Check in**.
+- **Code, tests, settings and licences**: DEV gets the place and the example to use, and repairs it in the same turn. So it does for a listed word inside a command, a link or a name. What it leaves goes back to it once more. What is left then is not sent and waits in **Check in**, with DEV's reason.
 
 Git handoff shows **3 private details replaced**; open it for the places. A project admin can **Allow** one value there or in Check in, for this repository from then on. Project admins can list words under **Settings → GitHub → Never post**, each with what to write instead.
 
-Only what the work adds is checked. What GitHub already has, and what people wrote there, stays. A machine or account name counts only as part of an address or path, so list it if it must never appear by itself. Private repositories have the secret check only.
+Only what the work adds is checked. What GitHub already has, and what people wrote there, stays. A machine or account name counts only as part of an address or path, so list it if it must never appear by itself. The name of the repository and its owner is public. Private repositories have the secret check only.
 
 ### CI and review at the same time
 
