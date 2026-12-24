@@ -24,7 +24,13 @@ CREATE TABLE test_file_notes (
     PRIMARY KEY (project_id, path)
 );
 
--- What the lease's box was last given, so a later command sends only what
--- changed, and the projects whose copies a box holds.
+-- Machines that hold a copy of a project's test files: one of a project left
+-- without any is told to drop it.
+CREATE TABLE test_file_copies (
+    project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    machine_id uuid NOT NULL REFERENCES dev_machines(id) ON DELETE CASCADE,
+    PRIMARY KEY (project_id, machine_id)
+);
+
+-- What a lease's box was last given, so a later command sends only what changed.
 ALTER TABLE box_leases ADD COLUMN test_files text;
-ALTER TABLE test_boxes ADD COLUMN test_files uuid[] NOT NULL DEFAULT '{}';

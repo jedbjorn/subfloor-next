@@ -1022,20 +1022,23 @@ impl Remote {
         }
         // The machine gets the test files before the check starts, or the
         // check does not start and says which machine could not.
+        let name: String = sqlx::query_scalar("SELECT name FROM dev_machines WHERE id=$1")
+            .bind(m.id)
+            .fetch_one(&self.db)
+            .await?;
         let project =
             crate::test_files::Project::new(self.db.clone(), self.state.clone(), self.project);
-        let tests = project.checks(&checkout.path, tree).await?;
-        if let Some(tests) = &tests {
-            let name: String = sqlx::query_scalar("SELECT name FROM dev_machines WHERE id=$1")
-                .bind(m.id)
-                .fetch_one(&self.db)
-                .await?;
-            ensure!(
-                probe["test_files"] == true,
-                "{name} cannot get this project's test files: its dev runner is too old. Replace subfloor-dev-runner on the dev account with this server's scripts/subfloor-dev-runner, then check the machine."
-            );
-            crate::test_files::to_runner(&self.state, m, &name, &project, tests, "c").await?;
-        }
+        let tests = crate::test_files::to_runner(
+            &self.state,
+            m,
+            &name,
+            &project,
+            &checkout.path,
+            tree,
+            "c",
+            probe["test_files"] == true,
+        )
+        .await?;
         let pack = checkout.export(tree).await?;
         let target = m.preflight(&self.state).await?;
         // Reconfirm the grant just before any project bytes leave the server.

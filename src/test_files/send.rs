@@ -6,6 +6,7 @@ use std::{collections::HashSet, path::Path, time::Duration};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use super::{Project, Set};
 use crate::runner::{
@@ -29,23 +30,49 @@ fn list(set: &Set, send: &[String]) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&json!({"files":files,"send":send}))?)
 }
 
-/// Sync a paired dev machine and name the folder it reads them from. `view`
-/// keeps what checks see (`c`) apart from an agent's own commands (`a`).
+/// Give a paired dev machine the files a checkout of `tree` in `repo` needs
+/// and name the folder it reads them from. None: the project has none, and the
+/// machine keeps none. `view` keeps what checks see (`c`) apart from an
+/// agent's own commands (`a`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn to_runner(
     state: &Path,
     machine: &Machine,
     name: &str,
     project: &Project,
-    set: &Set,
+    repo: &Path,
+    tree: &str,
     view: &str,
-) -> Result<String> {
-    let unreached = || format!("{name} did not get this project's test files");
+    supported: bool,
+) -> Result<Option<String>> {
+    let failed = || {
+        format!(
+            "{name} did not get this project's test files. Check that its dev runner is current and the machine reachable."
+        )
+    };
+    let Some(set) = project.checks(repo, tree).await? else {
+        if holds_copy(project, machine.id).await? {
+            let none = serde_json::to_vec(&json!({"files":[],"send":[]}))?;
+            machine
+                .sync_files(state, project.id, view, none, &[])
+                .await
+                .with_context(failed)?;
+            forget_copy(project, machine.id).await?;
+        }
+        return Ok(None);
+    };
+    ensure!(
+        supported,
+        "{name} cannot get this project's test files: its dev runner is too old. Replace subfloor-dev-runner on the dev account with this server's scripts/subfloor-dev-runner, then check the machine."
+    );
+    // Recorded first: a copy cut off half way is still one to remove later.
+    record_copy(project, machine.id).await?;
     let reply = machine
-        .sync_files(state, project.id, view, list(set, &[])?, &[])
+        .sync_files(state, project.id, view, list(&set, &[])?, &[])
         .await
-        .with_context(unreached)?;
+        .with_context(failed)?;
     if let Some(path) = ready(&reply) {
-        return Ok(path);
+        return Ok(Some(path));
     }
     ensure!(
         reply["room"] == true,
@@ -65,15 +92,45 @@ pub(crate) async fn to_runner(
             .files
             .iter()
             .find(|f| f.sha256 == sha256)
-            .with_context(unreached)?;
+            .with_context(failed)?;
         send.push(sha256.to_owned());
         objects.push((project.object(sha256), u64::try_from(file.size)?));
     }
     let reply = machine
-        .sync_files(state, project.id, view, list(set, &send)?, &objects)
+        .sync_files(state, project.id, view, list(&set, &send)?, &objects)
         .await
-        .with_context(unreached)?;
-    ready(&reply).with_context(unreached)
+        .with_context(failed)?;
+    ready(&reply).map(Some).with_context(failed)
+}
+
+async fn holds_copy(project: &Project, machine: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM test_file_copies WHERE project_id=$1 AND machine_id=$2)",
+    )
+    .bind(project.id)
+    .bind(machine)
+    .fetch_one(&project.db)
+    .await
+}
+
+async fn record_copy(project: &Project, machine: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO test_file_copies(project_id,machine_id) VALUES ($1,$2) ON CONFLICT DO NOTHING",
+    )
+    .bind(project.id)
+    .bind(machine)
+    .execute(&project.db)
+    .await?;
+    Ok(())
+}
+
+async fn forget_copy(project: &Project, machine: Uuid) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM test_file_copies WHERE project_id=$1 AND machine_id=$2")
+        .bind(project.id)
+        .bind(machine)
+        .execute(&project.db)
+        .await?;
+    Ok(())
 }
 
 fn ready(reply: &Value) -> Option<String> {
@@ -93,7 +150,7 @@ fn size(bytes: u64) -> String {
 
 /// Where a test box keeps a project's test files: in the account's cache,
 /// which the box's cleanup check leaves alone.
-fn box_folder(project: uuid::Uuid) -> String {
+fn box_folder(project: Uuid) -> String {
     format!(
         "$HOME/.cache/subfloor/test-files/{}",
         &project.simple().to_string()[..12]
@@ -156,27 +213,20 @@ pub(crate) struct OnBox {
 /// Give the box of `machine` the files a checkout of `tree` in `repo` needs.
 /// None: the project has none, and the box keeps none.
 pub(crate) async fn to_box(
-    machine: uuid::Uuid,
+    machine: Uuid,
     target: &Target,
     project: &Project,
     repo: &Path,
     tree: &str,
     held: Option<&str>,
 ) -> Result<Option<OnBox>> {
-    let db = &project.db;
     let name: String = sqlx::query_scalar("SELECT name FROM dev_machines WHERE id=$1")
         .bind(machine)
-        .fetch_one(db)
+        .fetch_one(&project.db)
         .await?;
     let folder = box_folder(project.id);
     let Some(set) = project.checks(repo, tree).await? else {
-        let kept: bool =
-            sqlx::query_scalar("SELECT $2=ANY(test_files) FROM test_boxes WHERE machine_id=$1")
-                .bind(machine)
-                .bind(project.id)
-                .fetch_one(db)
-                .await?;
-        if kept {
+        if holds_copy(project, machine).await? {
             let script = format!(
                 "d=\"{folder}\"; [ ! -d \"$d\" ] || {{ chmod -R u+w \"$d\" && rm -rf -- \"$d\"; }}"
             );
@@ -185,13 +235,7 @@ pub(crate) async fn to_box(
                 ran.outcome == Outcome::Exited(0),
                 "{name} did not remove the project's test files."
             );
-            sqlx::query(
-                "UPDATE test_boxes SET test_files=array_remove(test_files,$2) WHERE machine_id=$1",
-            )
-            .bind(machine)
-            .bind(project.id)
-            .execute(db)
-            .await?;
+            forget_copy(project, machine).await?;
         }
         return Ok(None);
     };
@@ -217,13 +261,7 @@ pub(crate) async fn to_box(
     let check = format!("d=\"{folder}\"\n{CHECK}");
     let wait = Duration::from_secs(900);
     // Recorded first: a copy cut off half way is still one to remove later.
-    sqlx::query(
-        "UPDATE test_boxes SET test_files=array_append(array_remove(test_files,$2),$2) WHERE machine_id=$1",
-    )
-    .bind(machine)
-    .bind(project.id)
-    .execute(db)
-    .await?;
+    record_copy(project, machine).await?;
     let ran = transport::exec(target, &check, list.clone().into_bytes(), 4 << 20, wait).await?;
     ensure!(ran.outcome == Outcome::Exited(0), failed());
     if ran.stdout.lines().any(|line| line == "ready") {

@@ -702,6 +702,11 @@ def sync_files(request):
         sizes[sha256] = size
         if take:
             wanted[path] = sha256
+    if not sizes:
+        # The project has none any more: none stay here.
+        require(not body["send"] and not sys.stdin.buffer.read(1))
+        discard(folder)
+        return dict(ready=True, missing=[], path="")
     store = folder / "s"
     store.mkdir(mode=0o700, parents=True, exist_ok=True)
     for sha256 in body["send"]:
@@ -729,15 +734,12 @@ def sync_files(request):
 
 
 def check_files(request):
-    """The folder this check reads its test files from. A project without any
-    leaves none of them on this account."""
-    folder = test_files_folder(request["project"])
+    """The folder this check reads its test files from, synced just before."""
     if "test_files" not in request:
-        if folder.exists():
-            discard(folder)
         return None
-    require(request["test_files"] == "c" and (folder / "c").is_dir())
-    return folder / "c"
+    folder = test_files_folder(request["project"]) / "c"
+    require(request["test_files"] == "c" and folder.is_dir())
+    return folder
 
 
 def install_component(request, root):

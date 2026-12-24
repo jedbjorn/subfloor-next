@@ -164,6 +164,50 @@ impl Grant {
         }
     }
 
+    /// The paired machine gets the project's test files before the command
+    /// and reads them through `SF_TEST_FILES`. When it cannot, the command's
+    /// output says so first.
+    async fn test_files(&self, target: &Usable) -> String {
+        let windows = target.machine.platform == "windows";
+        let given = async {
+            let repo: String = sqlx::query_scalar(
+                "SELECT CASE WHEN r.worktree='' THEN p.path ELSE r.worktree END
+                 FROM runs r JOIN conversations c ON c.id=r.conversation_id
+                 JOIN projects p ON p.id=c.project_id WHERE r.id=$1",
+            )
+            .bind(self.run)
+            .fetch_one(&self.app.db)
+            .await?;
+            crate::test_files::to_runner(
+                &self.app.cfg.state,
+                &target.machine,
+                &target.name,
+                &crate::test_files::Project::of(&self.app, self.project),
+                std::path::Path::new(&repo),
+                "HEAD",
+                "a",
+                true,
+            )
+            .await
+        };
+        let quoted = |text: &str| {
+            if windows {
+                format!("'{}'", text.replace('\'', "''"))
+            } else {
+                crate::runner::boxes::quote(text)
+            }
+        };
+        match given.await {
+            Ok(None) => String::new(),
+            Ok(Some(path)) if windows => format!("$env:SF_TEST_FILES = {}\n", quoted(&path)),
+            Ok(Some(path)) => format!("export SF_TEST_FILES={}\n", quoted(&path)),
+            Err(e) => {
+                let said = format!("SF_TEST_FILES is not set. {e}");
+                format!("echo {}\n", quoted(&said))
+            }
+        }
+    }
+
     /// Every machine this run may use now. Empty once the run ended or the
     /// person lost the project.
     async fn machines(&self) -> sqlx::Result<Vec<Usable>> {
@@ -656,7 +700,8 @@ async fn connect(
         .connect(&grant.app.cfg.state)
         .await
         .map_err(|e| format!("The host cannot use {name} now. {e}"))?;
-    Ok((cmd, command, Some(held)))
+    let prefix = grant.test_files(target).await;
+    Ok((cmd, prefix + &command, Some(held)))
 }
 
 async fn output(grant: &Grant, state: &Mutex<State>, args: Value) -> Reply {
