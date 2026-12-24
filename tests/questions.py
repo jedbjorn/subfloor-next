@@ -186,9 +186,9 @@ def check(h, project, fresh, root):
 
     # The agent withdraws and replaces; it cannot ask junk or a secret.
     secret = "ghp_" + "a1B2" * 9
-    turn = me.ask("Plan the export.", {"questions": [question("CSV or XLSX?"), question("Daily or weekly?")]}, selection=codex)
+    turn = me.ask("Plan the export.", {"questions": [question("CSV or XLSX?"), question("Daily or weekly?"), question("One file?")]}, selection=codex)
     wait(turn, "complete")
-    csv, daily = me.open()
+    csv, daily, _ = me.open()
     done = wait(me.ask("Go on.", {}, {"withdraw": [{"id": f"Q{csv['number']}", "reason": "The spec says CSV."}],
                                       "questions": [question("Daily, weekly or monthly?", replaces=f"Q{daily['number']}")]},
                        {"questions": [question("Alone?", options=[{"label": "Yes"}])]},
@@ -204,7 +204,7 @@ def check(h, project, fresh, root):
         reply = api("questions/submit", submission(*given), status=409)
         assert "changed. Look at it again before you" in reply["error"], reply
     api("questions/submit", submission(defer=[daily]), status=409)
-    assert len(me.open()) == 1 + len(rest)
+    assert len(me.open()) == 1 + len(rest) == 2
     for q in rest:
         me.send(answer(q, comment="No"))
         me.after(turn, 2)

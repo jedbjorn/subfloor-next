@@ -260,7 +260,7 @@ def launch_trial(env, script, bus, daemon, screen, window, wait_until, hide, mai
         settle(row)
         # The answer wakes the chat a moment later.
         wait_until(lambda: api("status") == {"running": 0, "action_needed": 0}
-                   and pilot.host.sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0")
+                   and all(q.get("delivered") for q in api("questions?ops=true")["questions"]))
         assert "asked" not in api("check-in")
         hide(target)
         print("✓ Trial tray opened an open DevOps question on an empty server", flush=True)

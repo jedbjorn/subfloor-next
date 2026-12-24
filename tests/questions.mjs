@@ -167,6 +167,7 @@ export async function questions(page, browser, url, { project, ready }, shot) {
 
   // The agent turns the choices of a question around: the pick on it goes, the words stay.
   await page.goto(url + '/?conversation=' + second.conversation_id)
+  await panel.getByRole('button', { name: 'Questions 11 to 12, 2 open' }).click()
   await card('Question 12, Column 12').getByRole('button', { name: /^2 of 2: Full details/ }).click()
   await card('Question 12, Column 12').getByLabel('Comment on question 12').fill('As in the contract')
   await card('Question 11, Column 11').getByRole('button', { name: /^1 of 2/ }).click()
