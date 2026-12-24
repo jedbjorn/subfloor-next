@@ -198,7 +198,7 @@
                   <time title={timestamp(item.created_at, true)}>{timestamp(item.created_at)}</time>
                 </small>
               </button>
-              {#if item.unit_runs?.length}<div class="unit-runs-at"><UnitRuns units={item.unit_runs}/></div>{/if}
+              {#if item.unit_runs?.length}<div class="unit-runs-at"><UnitRuns run={item}/></div>{/if}
               {#if delivery?.stage === 'limited' && delivery.paused && item.status === 'blocked'}
                 <div class="pause"><LimitPause run={item.id} pause={delivery.paused} compact/></div>
               {/if}

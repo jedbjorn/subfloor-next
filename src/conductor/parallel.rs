@@ -1,19 +1,22 @@
 //! Units of a sprint at the same time. The sprint's own run waits here
 //! between its plan and its conclusion while each unit that builds runs as
 //! reviewed work of its own (`crate::delivery::parallel`): its own chat and
-//! seat, worktree, branch, draft pull request, checks, review rounds, repairs
-//! and pauses. What holds one unit up never holds up another that does not
-//! need it.
+//! seat, worktree, checks, review rounds, repairs and pauses. What holds one
+//! unit up never holds up another that does not need it.
 //!
 //! Mechanics only, read from the record each time: a unit is ready once the
-//! units it requires are merged; it starts from the default branch as GitHub
-//! has it then. The host fetches that; if it cannot, the start waits and is
+//! units it requires are on the sprint's branch, and starts from there
+//! (`landing`). The rest of this file is a sprint from before that branch,
+//! which ends as it began: a pull request per unit, and a unit is ready once
+//! the ones it requires are merged; it starts from the default branch as
+//! GitHub has it then. The host fetches that; if it cannot, the start waits and is
 //! tried again. Nothing here merges or allows a merge: `github::merge` does,
 //! on the person's word. The sprint only says which merge it waits for. When
 //! the default branch moves, approved units that are still open are brought
 //! up to date with it first (`crate::delivery::sync`).
 //!
 //! Locks: the sprint's row, then its units' rows.
+use super::landing;
 use crate::{
     App,
     delivery::Plan,
@@ -65,6 +68,9 @@ pub(crate) async fn worker(app: App, mut stop: watch::Receiver<bool>) {
                 }
             }
             Err(error) => eprintln!("Sprint units paused: {error}"),
+        }
+        if let Err(error) = super::merging::look(&app).await {
+            eprintln!("Merges of finished work paused: {error:#}");
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs_f64(pulls::secs(RETRY).max(0.1))) => {}
@@ -122,6 +128,11 @@ struct Line {
     apart: bool,
     on_hold: bool,
     stepping: bool,
+    /// It lands on the sprint's branch, and where it did.
+    local: bool,
+    landed: Option<String>,
+    /// The person went on without it.
+    skipped: bool,
 }
 
 const LINES: &str =
@@ -137,7 +148,8 @@ const LINES: &str =
         coalesce(r.status='verified' AND r.diff<>'' AND p.state='open' AND m.id IS NULL
             AND p.approved_tree=p.pushed_tree AND (base_moved(w) OR w.seen_at<now()-$2*interval '1 second'
                 OR (p.mergeable_state IN ('dirty','behind') AND w.seen_at<now()-$3*interval '1 second')),false) AS look,
-        coalesce(p.mergeable_state='behind' OR sibling_merged(w),false) AS apart,w.on_hold,
+        coalesce(p.mergeable_state='behind',false) AS apart,w.on_hold,w.landed,w.skipped,
+        coalesce(r.delivery#>>'{part,local}'='true',false) AS local,
         EXISTS(SELECT FROM runs s WHERE s.parent_run=r.id AND s.status='running') AS stepping
      FROM work_items w LEFT JOIN runs r ON r.id=w.unit_run LEFT JOIN pull_requests p ON p.run_id=r.id
      LEFT JOIN merges m ON m.pull_request=p.id LEFT JOIN draft_pulls d ON d.run_id=r.id
@@ -178,6 +190,9 @@ impl Line {
             yours: Some(yours),
         };
         let unit = self.unit;
+        if self.skipped {
+            return at("done", Some("Left out".into()));
+        }
         let Some(status) = self.status.as_deref() else {
             return match self.state.as_str() {
                 "active" => at("active", None),
@@ -202,7 +217,8 @@ impl Line {
                 "Waits for your answer".into(),
                 format!("Unit {unit} waits for your answer"),
             ),
-            "verified" if self.merged || self.empty => at("done", None),
+            "verified" if self.merged || self.empty || self.landed.is_some() => at("done", None),
+            "verified" if self.local => at("active", Some("Joining the sprint branch".into())),
             "verified" => match (self.number, self.pull.as_deref()) {
                 (None, _) => at(
                     "active",
@@ -280,7 +296,7 @@ impl Line {
 }
 
 /// What a pull request the person already allowed to merge waits on.
-fn merging(wait: Option<&str>) -> &'static str {
+pub(super) fn merging(wait: Option<&str>) -> &'static str {
     match wait {
         Some("checks_running") => "merges when its checks pass",
         Some("checks_failed") => "waits: checks failed",
@@ -295,9 +311,14 @@ fn merging(wait: Option<&str>) -> &'static str {
 }
 
 /// The sprint's own line while it waits: how far it is, then what it asks.
-fn summary(lines: &[Line], standings: &[Standing]) -> String {
-    let done = standings.iter().filter(|s| s.state == "done").count();
-    let mut text = format!("{done} of {} units done", lines.len());
+fn summary(lines: &[Line], standings: &[Standing], branch: bool) -> String {
+    let out = lines.iter().filter(|l| l.skipped).count();
+    let done = standings.iter().filter(|s| s.state == "done").count() - out;
+    let word = if branch { "landed" } else { "done" };
+    let mut text = format!("{done} of {} units {word}", lines.len());
+    if out > 0 {
+        text += &format!(" · {out} left out");
+    }
     // A merge that starts another unit first.
     let asks: Vec<_> = standings.iter().filter_map(|s| s.yours.as_ref()).collect();
     if let Some(ask) = asks
@@ -312,12 +333,12 @@ fn summary(lines: &[Line], standings: &[Standing]) -> String {
 
 /// What there is to do for a sprint after its rows are up to date.
 #[derive(Default)]
-struct Due {
+pub(super) struct Due {
     /// Units that can start now, in PLN's order.
-    start: Vec<i32>,
+    pub(super) start: Vec<i32>,
     /// A report is ready, and whether it builds on merged units.
-    report: Option<bool>,
-    conclude: bool,
+    pub(super) report: Option<bool>,
+    pub(super) conclude: bool,
     /// No unit was launched yet.
     first: bool,
     /// Merge commits the default branch must hold before anything starts.
@@ -325,6 +346,10 @@ struct Due {
     /// Approved units to compare with the default branch: the run, its row,
     /// and whether to sync it also when nothing overlaps.
     looks: Vec<(Uuid, i64, bool)>,
+    /// The sprint has a branch of its own: `landing` moves it on.
+    branch: bool,
+    /// Approved units to put on it.
+    pub(super) land: Vec<landing::Unit>,
 }
 
 /// Bring the units' rows up to date and say what is due. None when the
@@ -355,6 +380,7 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
         line.state = (*state).into();
     }
     let standings: Vec<_> = lines.iter().map(|l| l.standing(&lines)).collect();
+    let branch = plan.one_branch();
     let mut changed = false;
     for ((line, now), before) in lines.iter().zip(&standings).zip(&before) {
         let waits = now.waits.as_deref().map(|w| {
@@ -391,9 +417,9 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
             sqlx::query("UPDATE runs SET progress=$2 WHERE id=$1 AND progress IS DISTINCT FROM $2")
                 .bind(id)
                 .bind(if on_hold {
-                    format!("Paused · {}", summary(&lines, &standings))
+                    format!("Paused · {}", summary(&lines, &standings, branch))
                 } else {
-                    summary(&lines, &standings)
+                    summary(&lines, &standings, branch)
                 })
                 .execute(&mut *tx)
                 .await?
@@ -433,12 +459,24 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
             .filter(|l| l.look)
             .filter_map(|l| Some((l.run?, l.id, l.apart)))
             .collect(),
+        branch,
+        land: lines
+            .iter()
+            .filter(|l| branch && l.status.as_deref() == Some("verified") && l.state != "done")
+            .filter_map(|l| {
+                Some(landing::Unit {
+                    item: l.id,
+                    unit: l.unit,
+                    run: l.run?,
+                })
+            })
+            .collect(),
     }))
 }
 
 /// The sprint's row, held: its plan, owner, status and whether a step of its
 /// own is queued or running. None once it no longer waits for units.
-async fn open(
+pub(super) async fn open(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
 ) -> Result<Option<(Plan, String, String, bool)>> {
@@ -477,12 +515,25 @@ async fn lines(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<Vec<Line>
 }
 
 #[derive(sqlx::FromRow)]
-struct Project {
-    id: Uuid,
-    path: String,
+pub(super) struct Project {
+    pub(super) id: Uuid,
+    pub(super) path: String,
     repository: Option<String>,
     revision: Option<i64>,
-    worktree: String,
+    pub(super) worktree: String,
+}
+
+/// Where the sprint's project and its own checkout are.
+pub(super) async fn project(app: &App, id: Uuid) -> Result<Project> {
+    Ok(sqlx::query_as::<_, Project>(
+        "SELECT p.id,p.path,g.repository,g.revision,r.worktree FROM runs r
+         JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id
+         LEFT JOIN github_projects g ON g.project_id=p.id AND g.repository<>''
+         WHERE r.id=$1",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await?)
 }
 
 /// Look at one sprint: record where its units stand, start what is ready,
@@ -491,6 +542,9 @@ async fn tend(app: &App, id: Uuid) -> Result<()> {
     let Some(due) = follow(app, id).await? else {
         return Ok(());
     };
+    if due.branch {
+        return landing::tend(app, id, due).await;
+    }
     let still = due.start.is_empty() && due.report.is_none() && !due.conclude;
     if still && due.looks.is_empty() {
         return Ok(());
@@ -499,15 +553,7 @@ async fn tend(app: &App, id: Uuid) -> Result<()> {
         super::advance_one(app, id).await?;
         return Ok(());
     }
-    let project = sqlx::query_as::<_, Project>(
-        "SELECT p.id,p.path,g.repository,g.revision,r.worktree FROM runs r
-         JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id
-         LEFT JOIN github_projects g ON g.project_id=p.id AND g.repository<>''
-         WHERE r.id=$1",
-    )
-    .bind(id)
-    .fetch_one(&app.db)
-    .await?;
+    let project = project(app, id).await?;
     let (repo, own) = (
         PathBuf::from(&project.path),
         PathBuf::from(&project.worktree),
@@ -535,7 +581,7 @@ async fn tend(app: &App, id: Uuid) -> Result<()> {
         return one_by_one(app, id).await;
     }
     for unit in &due.start {
-        start(app, id, *unit, &project, &repo, &base, &seen).await?;
+        start(app, id, *unit, project.id, &repo, &base, &seen).await?;
     }
     for (run, item, apart) in &due.looks {
         look(app, *run, *item, *apart, &repo, &base, &seen).await?;
@@ -567,7 +613,7 @@ async fn tend(app: &App, id: Uuid) -> Result<()> {
 
 /// The default branch as GitHub has it now, fetched, with every merge the
 /// host knows of in it.
-async fn default_branch(
+pub(super) async fn default_branch(
     app: &App,
     project: &Project,
     have: &str,
@@ -602,7 +648,7 @@ async fn default_branch(
     Ok(base)
 }
 
-async fn say(app: &App, id: Uuid, line: &str) -> Result<()> {
+pub(super) async fn say(app: &App, id: Uuid, line: &str) -> Result<()> {
     let owner = sqlx::query_scalar::<_, String>(
         "UPDATE runs r SET progress=$2 FROM conversations c WHERE r.id=$1 AND c.id=r.conversation_id
            AND r.status='running' AND r.progress IS DISTINCT FROM $2
@@ -696,11 +742,11 @@ pub(crate) async fn looks_first(db: &sqlx::PgPool, pull: Uuid) -> sqlx::Result<b
 
 /// Launch one unit from `base`: its chat, worktree and run. The scheduler
 /// gives it a seat and a turn like any other work.
-async fn start(
+pub(super) async fn start(
     app: &App,
     id: Uuid,
     unit: i32,
-    project: &Project,
+    project: Uuid,
     repo: &std::path::Path,
     base: &str,
     seen: &str,
@@ -708,7 +754,7 @@ async fn start(
     let (chat, run) = (Uuid::new_v4(), Uuid::new_v4());
     let tree = app.cfg.state.join("worktrees").join(chat.to_string());
     runner::place(repo, &tree, base).await?;
-    let launched = launch(app, id, unit, project.id, chat, run, seen).await;
+    let launched = launch(app, id, unit, project, chat, run, seen).await;
     if !matches!(launched, Ok(true)) {
         // Cancelled meanwhile, or not saved: nothing refers to it.
         let _ = runner::unplace(repo, &tree).await;
@@ -915,6 +961,9 @@ mod tests {
             apart: false,
             on_hold: false,
             stepping: false,
+            local: false,
+            landed: None,
+            skipped: false,
         }
     }
 
@@ -950,7 +999,7 @@ mod tests {
         assert_eq!(waits(&lines, 2), ("active", String::new()));
         let all: Vec<_> = lines.iter().map(|l| l.standing(&lines)).collect();
         assert_eq!(
-            summary(&lines, &all),
+            summary(&lines, &all, false),
             "0 of 3 units done · Merge #12 to start unit 2"
         );
         // With their word it waits for GitHub, and asks for nothing.
@@ -978,6 +1027,31 @@ mod tests {
         lines[1].paused = true;
         assert_eq!(waits(&lines, 1).0, "active");
         assert!(lines[1].standing(&lines).yours.is_none());
+    }
+
+    #[test]
+    fn a_unit_on_the_sprint_branch_needs_no_merge_and_may_be_left_out() {
+        let mut lines = vec![
+            line(1, &[], Some("verified")),
+            line(2, &[1], None),
+            line(3, &[], Some("failed")),
+        ];
+        lines[0].local = true;
+        assert_eq!(
+            waits(&lines, 0),
+            ("active", "Joining the sprint branch".into())
+        );
+        assert_eq!(waits(&lines, 1).1, "Starts after unit 1");
+        lines[0].landed = Some("abc".into());
+        assert_eq!(waits(&lines, 0).0, "done");
+        assert_eq!(waits(&lines, 2).0, "stopped");
+        lines[2].skipped = true;
+        assert_eq!(waits(&lines, 2), ("done", "Left out".into()));
+        let all: Vec<_> = lines.iter().map(|l| l.standing(&lines)).collect();
+        assert_eq!(
+            summary(&lines, &all, true),
+            "1 of 3 units landed · 1 left out"
+        );
     }
 
     #[test]

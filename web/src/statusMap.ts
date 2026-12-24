@@ -105,6 +105,7 @@ export function unitStatus(label: string): StatusState {
 
 /** A unit that runs side by side with others; `yours`: its merge waits for the person. */
 export function unitRunState(unit: UnitRun, yours = false): { state: StatusState; label: string } {
+  if (unit.left_out) return { state: 'stopped', label: 'Left out' }
   if (unit.question) return { state: 'you', label: 'Question for you' }
   if (unit.state === 'done') return { state: 'done', label: 'Done' }
   if (unit.state === 'pending') return { state: 'waiting', label: 'Not started' }

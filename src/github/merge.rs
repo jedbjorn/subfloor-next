@@ -632,6 +632,7 @@ pub(crate) async fn configure(
 #[derive(sqlx::FromRow)]
 struct Row {
     id: Uuid,
+    run: Uuid,
     project_id: Uuid,
     repository: String,
     number: i32,
@@ -667,7 +668,7 @@ impl Row {
 
 async fn load(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Row>> {
     sqlx::query_as(
-        "SELECT p.id,p.project_id,p.repository,p.number,p.branch,p.head_sha,p.approved_tree,
+        "SELECT p.id,p.run_id AS run,p.project_id,p.repository,p.number,p.branch,p.head_sha,p.approved_tree,
             p.ci_state,p.ci_head,g.repository AS bound,g.revision,coalesce(g.ci,'off') AS ci,
             coalesce(r.delivery#>>'{rounds,-1,ci,judged}'='true',false) AS judged,
             c.owner_login AS owner,
@@ -968,7 +969,20 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
             Err(w) => return Ok(wait(app, &row, Some(w), None).await?),
         }
     }
-    if let Err(w) = mergeable_gate(pr.mergeable.as_deref()) {
+    let gate = mergeable_gate(pr.mergeable.as_deref());
+    if matches!(gate, Ok(()) | Err(Wait::Behind | Wait::Conflicted)) {
+        // Someone else's merge may have changed the same files since REV and
+        // the verification saw this.
+        match crate::conductor::merging::up_to_date(app, row.run, gate == Err(Wait::Behind)).await {
+            Ok(false) => {}
+            Ok(true) => return Ok(wait(app, &row, Some(Wait::Behind), None).await?),
+            Err(error) => {
+                eprintln!("Merge: {}#{} waits: {error:#}", row.repository, row.number);
+                return Ok(wait(app, &row, Some(Wait::Github), None).await?);
+            }
+        }
+    }
+    if let Err(w) = gate {
         return Ok(wait(app, &row, Some(w), None).await?);
     }
     if pr.draft {

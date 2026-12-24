@@ -143,7 +143,7 @@
     </details>
   {/if}
   {#if run.unit_runs?.length}
-    <UnitRuns units={run.unit_runs}/>
+    <UnitRuns {run}/>
   {:else if units.length}
     <div class="units">
       <h4>{units.length} work units <span class="dim">· Execution order · Limit {delivery.max_units}</span></h4>

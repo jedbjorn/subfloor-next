@@ -263,6 +263,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         self.save("concluding", "REV approved. Preparing PLN closeout.", None)
             .await?;
         let (planner, route_reason) = self.planner(job).await?;
+        let merged = self.merged_note().await?;
         let round = self.plan.rounds.last().context("Missing approved round")?;
         let history: Vec<_> = self
             .plan
@@ -279,7 +280,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
                 job,
                 candidate,
                 &format!(
-                    "REV has approved this exact candidate. Inspect candidate/ and changes.patch for the result from base {}. {}",
+                    "REV has approved this exact candidate. Inspect candidate/ and changes.patch for the result from base {}.{merged} {}",
                     candidate.base,
                     round.proof_guide(job)
                 ),

@@ -168,7 +168,7 @@ fn timed(query: &str) -> String {
         "WITH measured AS (
             SELECT t.* FROM timed_deliveries t
             -- Units side by side wait for merges, which measure people.
-            WHERE t.delivery->>'parallel' IS NULL AND NOT EXISTS (
+            WHERE t.delivery->>'parallel' IS NULL AND NOT t.delivery ? 'branch' AND NOT EXISTS (
               SELECT FROM jsonb_array_elements(t.delivery->'units') AS units(item)
               WHERE item->>'state' IS DISTINCT FROM 'done'
                  OR ((t.milestones->>'development1')::bigint >= run_ms(t.started_at)
@@ -558,7 +558,10 @@ fn unit_steps(
     waits: &Waits,
 ) {
     let units = ordered_units(&run["delivery"]);
-    if units.is_empty() || run["delivery"]["parallel"] == true {
+    if units.is_empty()
+        || run["delivery"]["parallel"] == true
+        || !run["delivery"]["branch"].is_null()
+    {
         return;
     }
     let Some(dev) = steps.iter().position(|s| s["stage"] == "development") else {
@@ -662,7 +665,7 @@ pub(crate) fn project(mut run: Value) -> Value {
         return run;
     }
     let delivery = &run["delivery"];
-    let history = if delivery["parallel"] == true {
+    let history = if delivery["parallel"] == true || !delivery["branch"].is_null() {
         &Value::Null
     } else {
         &clock["forecast"]

@@ -5,8 +5,9 @@
 //! conclusion) is a child run with its parent, step, round and work item.
 //! The scheduler admits a step like any turn, on a seat of the step's role.
 //!
-//! The units of a sprint on GitHub can run side by side: each is then an
-//! envelope of its own under the sprint's (`parallel`).
+//! The units of a sprint can run side by side: each is then an envelope of
+//! its own under the sprint's (`parallel`), and lands on the sprint's branch
+//! once it is approved (`landing`).
 //!
 //! The conductor is mechanics only. When a step ends, or an envelope is
 //! launched or resumed, it reads the recorded state (`delivery::Next`),
@@ -19,6 +20,8 @@
 //! steps check whether their effect already happened. After a restart a step
 //! that was running goes back in the queue with a note (`recover`).
 pub(crate) mod items;
+mod landing;
+pub(crate) mod merging;
 pub(crate) mod parallel;
 pub(crate) mod recover;
 mod steps;
@@ -73,9 +76,10 @@ impl Step {
 pub(crate) async fn advance(app: &App) -> Result<()> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
         // A sprint whose units run side by side waits for them: `parallel`
-        // says when it goes on.
+        // says when it goes on. So does `merging` for approved work.
         "SELECT e.id FROM runs e WHERE e.conducted AND e.status IN ('queued','running')
-           AND (e.status='queued' OR e.cancel_requested OR e.delivery->>'parallel' IS NULL)
+           AND (e.status='queued' OR e.cancel_requested
+                OR (e.delivery->>'parallel' IS NULL AND e.delivery->>'stage'<>'merging'))
            AND NOT EXISTS (SELECT FROM runs s WHERE s.parent_run=e.id AND s.status IN ('queued','running'))
          ORDER BY e.created_at,e.id",
     )
@@ -202,7 +206,7 @@ pub(crate) async fn advance_after(app: &App, id: Uuid, ended: Option<Ended<'_>>)
     // a person, holding no turn and no seat of its own.
     let opening = status == "queued";
     let next = plan.next();
-    if next.is_none() && plan.side_by_side() {
+    if next.is_none() && (plan.side_by_side() || plan.merging()) {
         return finish(tx, ended.is_some()).await;
     }
     // A step that ended without moving the record on would be queued again

@@ -3,11 +3,13 @@
 //! (`steps`, driven by `crate::conductor`): a step cut off by a restart runs
 //! again from the worktree, and a step whose results are recorded never does.
 mod bot_pr;
+pub(crate) mod branch;
 pub(crate) mod card;
 pub(crate) mod ci;
 pub(crate) mod escalation;
 pub(crate) mod limits;
 pub(crate) mod manage;
+mod merge;
 pub(crate) mod parallel;
 mod planning;
 mod review;
@@ -76,8 +78,18 @@ pub(crate) struct Plan {
     #[serde(default)]
     units: Vec<units::Unit>,
     active_unit: Option<usize>,
-    /// Units that build run side by side, each with its own pull request.
-    /// A sprint without it, or from before it, goes unit by unit.
+    /// `branch::FLOW`: the units land on one branch, and the whole goes to
+    /// GitHub in one pull request. Work from before it has none and ends as
+    /// it was started.
+    #[serde(default, skip_serializing_if = "zero")]
+    flow: u8,
+    /// The sprint branch with every unit on it, once this record holds their
+    /// joined work as its own candidate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
+    /// Units that build run side by side: each on the sprint branch, or in
+    /// earlier work with its own pull request. Without it the work goes unit
+    /// by unit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     parallel: bool,
     /// The default branch with every unit in it, for PLN to conclude on.
@@ -151,6 +163,9 @@ pub(crate) const MAX_UNITS: u8 = 10;
 
 fn one() -> u8 {
     1
+}
+fn zero(n: &u8) -> bool {
+    *n == 0
 }
 fn legacy() -> bool {
     true
@@ -307,6 +322,12 @@ pub(crate) async fn plan(
         max_units,
         units: Vec::new(),
         active_unit: None,
+        flow: if planner.is_some() || (quick && mini) {
+            branch::FLOW
+        } else {
+            0
+        },
+        branch: None,
         parallel: false,
         merged: None,
         part: None,
@@ -454,7 +475,7 @@ impl Sprint<'_> {
                 self.id,
                 &self.plan.units,
                 self.plan.rounds.len(),
-                self.plan.parallel,
+                self.plan.parallel || self.plan.joined(),
             )
             .await?;
         }
@@ -594,7 +615,7 @@ impl Sprint<'_> {
         .execute(&mut *tx)
         .await?;
         self.sync_units(&mut tx).await?;
-        if status == "verified" && self.plan.multi() {
+        if status == "verified" && self.plan.multi() && !self.plan.joined() {
             crate::conductor::items::approve(
                 &mut tx,
                 self.id,
@@ -960,8 +981,8 @@ impl Sprint<'_> {
         self.plan.repair_route_reason = reason.clone();
         self.save(
             "repair",
-            &if self.plan.conflicted(attempt) {
-                "DEV is resolving the conflicts with the default branch".to_owned()
+            &if let Some(why) = self.plan.conflict(attempt) {
+                why
             } else if self.plan.red(attempt) {
                 "DEV is repairing the checks that failed on GitHub".to_owned()
             } else {

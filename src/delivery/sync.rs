@@ -34,6 +34,27 @@ pub(crate) struct Synced {
     /// checks it (`git_handoff`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     carried: Option<usize>,
+    /// It came from the sprint's own branch, not from the default branch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    sprint: bool,
+}
+
+impl Moved {
+    pub(super) fn new(base: &str, tree: String, synced: Synced) -> Self {
+        Self {
+            base: base.to_owned(),
+            tree,
+            synced,
+        }
+    }
+
+    pub(super) fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub(super) fn tree(&self) -> &str {
+        &self.tree
+    }
 }
 
 /// File names in a prompt, bounded.
@@ -51,6 +72,24 @@ fn names(files: &[String]) -> String {
 }
 
 impl Synced {
+    /// A unit joined with the ones that landed before it.
+    pub(super) fn on_branch(conflicts: Vec<String>, both: Vec<String>) -> Self {
+        Self {
+            conflicts,
+            both,
+            sprint: true,
+            ..Self::default()
+        }
+    }
+
+    fn place(&self) -> &'static str {
+        if self.sprint {
+            "the sprint branch"
+        } else {
+            "the default branch"
+        }
+    }
+
     pub(super) fn conflicted(&self) -> bool {
         !self.conflicts.is_empty() && !self.resolved
     }
@@ -70,17 +109,17 @@ impl Synced {
 
     /// What REV is told about this round.
     fn review(&self) -> String {
+        let place = self.place();
         if self.resolved {
             format!(
-                "Synced with the default branch: DEV resolved conflicts in {}. Check that both sides are kept.",
+                "Synced with {place}: DEV resolved conflicts in {}. Check that both sides are kept.",
                 names(&self.conflicts)
             )
         } else if self.apart() {
-            "Synced with the default branch since your approval. repair.patch holds what came in."
-                .into()
+            format!("Synced with {place} since your approval. repair.patch holds what came in.")
         } else {
             format!(
-                "Synced with the default branch since your approval. Both sides changed {}. repair.patch holds what came in. Judge whether the change still does what was agreed.",
+                "Synced with {place} since your approval. Both sides changed {}. repair.patch holds what came in. Judge whether the change still does what was agreed.",
                 names(&self.both)
             )
         }
@@ -99,6 +138,24 @@ impl Plan {
                 .count()
     }
 
+    /// Why DEV repairs this round, where it did not merge.
+    pub(super) fn conflict(&self, attempt: usize) -> Option<String> {
+        let sync = self.rounds.get(attempt)?.sync.as_ref()?;
+        sync.conflicted()
+            .then(|| format!("DEV is resolving the conflicts with {}", sync.place()))
+    }
+
+    /// The next step moves this work to that merge.
+    pub(super) fn follow_on(&mut self, moved: Moved) {
+        // A repair takes its own liberties: check them again.
+        if moved.synced.conflicted() && self.yolo {
+            self.liberties = None;
+        }
+        self.sync = Some(moved);
+        self.stage = "resuming".into();
+    }
+
+    #[cfg(test)]
     pub(super) fn conflicted(&self, attempt: usize) -> bool {
         self.rounds
             .get(attempt)
@@ -177,11 +234,12 @@ impl Sprint<'_> {
         candidate.answer = self.saved_candidate(attempt - 1).await?.answer;
         candidate.readings_saved = true;
         let conflicted = moved.synced.conflicted();
+        let place = moved.synced.place();
         let assessment = conflicted.then(|| {
             Assessment::requested(
-                "Conflicts with the default branch",
+                &format!("Conflicts with {place}"),
                 &format!(
-                    "The default branch moved. {} hold conflict markers, or only one side. Keep what both sides mean and leave no markers. This work's version: git show {}:<file>. The default branch's: git show {}:<file>.",
+                    "{} hold conflict markers, or only one side, after a merge with {place}. Keep what both sides mean and leave no markers. This work's version: git show {}:<file>. The other: git show {}:<file>.",
                     names(&moved.synced.conflicts),
                     last.tree,
                     moved.base
@@ -218,10 +276,10 @@ impl Sprint<'_> {
         self.plan.sync = None;
         self.save(
             "checking",
-            if conflicted {
-                "Conflicts with the default branch. DEV resolves them."
+            &if conflicted {
+                format!("Conflicts with {place}. DEV resolves them.")
             } else {
-                "Synced with the default branch"
+                format!("Synced with {place}")
             },
             Some(&candidate),
         )
@@ -235,6 +293,25 @@ impl Sprint<'_> {
         }
         Ok(())
     }
+}
+
+/// Queue approved work again with the merge its next step takes.
+pub(super) async fn requeue(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    plan: &Plan,
+    line: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE runs SET delivery=$2,status='queued',finished_at=NULL,review_fingerprint=NULL,progress=$3
+         WHERE id=$1",
+    )
+    .bind(id)
+    .bind(Json(plan))
+    .bind(line)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 pub(super) const KEPT: &str = "Synced with the default branch. REV's approval stands.";
@@ -288,23 +365,13 @@ pub(crate) async fn follow(
     else {
         return Ok(false);
     };
-    // A repair takes its own liberties: check them again.
-    if synced.conflicted() && plan.yolo {
-        plan.liberties = None;
-    }
-    plan.sync = Some(Moved {
-        base: base.to_owned(),
-        tree: merge.tree,
-        synced,
-    });
-    plan.stage = "resuming".into();
-    sqlx::query(
-        "UPDATE runs SET delivery=$2,status='queued',finished_at=NULL,review_fingerprint=NULL,
-            progress='The default branch moved. Queued to sync.' WHERE id=$1",
+    plan.follow_on(Moved::new(base, merge.tree, synced));
+    requeue(
+        &mut tx,
+        id,
+        &plan,
+        "The default branch moved. Queued to sync.",
     )
-    .bind(id)
-    .bind(Json(&plan))
-    .execute(&mut *tx)
     .await?;
     card::take_back(&mut tx, id, &plan).await?;
     tx.commit().await?;

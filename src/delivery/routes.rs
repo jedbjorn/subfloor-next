@@ -264,6 +264,16 @@ impl Offer {
                 let now: Vec<_> = now.iter().map(i32::to_string).collect();
                 format!("Next in {label} #{number}: unit {}.", now.join(", then "))
             }
+            Act::Skip { unit, .. } => {
+                let out = manage::skip(app, &self.login, id, *unit)
+                    .await
+                    .map_err(why)?;
+                let out: Vec<_> = out.iter().map(i32::to_string).collect();
+                format!(
+                    "{label} #{number} goes on without unit {}.",
+                    out.join(" and ")
+                )
+            }
             Act::Tell { unit, text, .. } => {
                 let done = manage::tell(app, &self.login, id, *unit, text)
                     .await
@@ -380,6 +390,6 @@ impl Offer {
     }
 }
 
-const ACTS: &str = r#"When it asks you to act on this work, reply the same way with "manage" in place of "route": a list of {"do":"pause","sprint":N,"unit":U} (no unit: all of it), {"do":"resume",…} (also to keep going after review rounds), {"do":"order","sprint":N,"units":[U,…]} (what starts first), {"do":"tell","sprint":N,"unit":U,"text":"…"} (answer or steer DEV, in the operator's sense). Changing the spec stays theirs, and so does merging, except what starting it already allowed."#;
+const ACTS: &str = r#"When it asks you to act on this work, reply the same way with "manage" in place of "route": a list of {"do":"pause","sprint":N,"unit":U} (no unit: all of it), {"do":"resume",…} (also to keep going after review rounds), {"do":"order","sprint":N,"units":[U,…]} (what starts first), {"do":"skip","sprint":N,"unit":U} (go on without a stuck unit and what needs it), {"do":"tell","sprint":N,"unit":U,"text":"…"} (answer or steer DEV, in the operator's sense). Changing the spec stays theirs, and so does merging, except what starting it already allowed."#;
 const NOTHING: &str = "Nothing changed.";
 const UNAVAILABLE: &str = "The server could not save it. Try again.";

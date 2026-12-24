@@ -188,6 +188,9 @@ impl Plan {
         };
         match self.after(assessment.verdict, attempt, &round.tree) {
             After::Conclude if self.liberty_due() => Some(Next::Liberties),
+            After::Conclude if self.conclusion.is_none() && self.one_branch() => {
+                self.approved_next()
+            }
             After::Conclude if self.conclusion.is_none() => Some(Next::Conclude),
             After::Repair => Some(Next::Repair(attempt)),
             _ => Some(Next::Settle),
@@ -421,6 +424,9 @@ impl Sprint<'_> {
             Next::Sync => {
                 job.session = None;
                 job.inbox = None;
+                if self.plan.rounds.is_empty() {
+                    return self.join_step(job).await;
+                }
                 self.sync_step(job).await
             }
             Next::Conclude => {
@@ -432,7 +438,7 @@ impl Sprint<'_> {
                 let last = self.plan.rounds.len().saturating_sub(1);
                 let saved = self.saved_candidate(last).await?;
                 runner::confirm_delivery(job, &saved).await?;
-                if self.checks_first().await? {
+                if self.plan.merged.is_none() && self.checks_first().await? {
                     return Ok(());
                 }
                 self.conclude(job, &saved, stop).await
@@ -539,7 +545,7 @@ impl Sprint<'_> {
 
     /// The candidate a DEV step made: record its round and save it for the
     /// check, or stop for the operator's question.
-    async fn candidate_ready(
+    pub(super) async fn candidate_ready(
         &mut self,
         job: &Job,
         candidate: Outcome,
@@ -805,6 +811,12 @@ impl Sprint<'_> {
                     None,
                 )
                 .await
+            }
+            After::Conclude if self.plan.one_branch() => {
+                if self.plan.liberty_due() {
+                    return self.save("review", "REV approved.", None).await;
+                }
+                self.after_approval(job, candidate).await
             }
             After::Conclude => {
                 self.save("concluding", "REV approved. Preparing PLN closeout.", None)

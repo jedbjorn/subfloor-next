@@ -284,6 +284,8 @@ export interface UnitRun {
   state: 'pending' | 'active' | 'done' | 'stopped'
   /** What it waits for, in a few words. */
   waits?: string
+  /** The person went on without it. */
+  left_out?: boolean
   started_ms?: number
   ended_ms?: number
   run?: string
@@ -380,6 +382,10 @@ export interface Delivery {
   escalations?: Escalation[]
   max_units?: UnitLimit
   units?: WorkUnit[]
+  /** 2: the units land on one sprint branch and go out in one pull request. */
+  flow?: number
+  /** That branch, once this run holds the joined work of its units. */
+  branch?: string
   /** The units build side by side, each a run of its own (`Run.unit_runs`). */
   parallel?: boolean
   /** The default branch with every unit merged. */

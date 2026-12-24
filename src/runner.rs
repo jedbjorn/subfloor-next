@@ -12,6 +12,7 @@ mod approval;
 pub(crate) mod baseline;
 pub(crate) mod bot_pr;
 pub(crate) mod boxes;
+pub(crate) mod branch;
 pub(crate) mod bundle;
 pub(crate) mod checks;
 mod claude;

@@ -27,6 +27,7 @@ pub(crate) struct Row {
     pub resumed: bool,
     pub fresh: bool,
     pub on_hold: bool,
+    pub skipped: bool,
     pub started_ms: Option<i64>,
     pub ended_ms: Option<i64>,
 }
@@ -40,7 +41,7 @@ pub(crate) async fn load<'e>(
 ) -> Result<Option<Vec<Unit>>> {
     let rows = sqlx::query_as::<_, Row>(
         "SELECT unit,position,title,task,kind,requires,state,base,before_tree,after_tree,summary,
-            developer,route_reason,session_id,resumed,fresh,on_hold,started_ms,ended_ms
+            developer,route_reason,session_id,resumed,fresh,on_hold,skipped,started_ms,ended_ms
          FROM work_items WHERE run_id=$1 ORDER BY unit",
     )
     .bind(run)

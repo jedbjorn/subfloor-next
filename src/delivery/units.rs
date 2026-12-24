@@ -70,6 +70,9 @@ pub(crate) struct Unit {
     /// The person paused it.
     #[serde(skip)]
     pub(super) on_hold: bool,
+    /// The person went on without it.
+    #[serde(skip)]
+    skipped: bool,
 }
 
 impl Unit {
@@ -106,6 +109,7 @@ impl Unit {
             fresh: row.fresh,
             base: row.base,
             on_hold: row.on_hold,
+            skipped: row.skipped,
         }
     }
 
@@ -138,6 +142,7 @@ impl Unit {
             resumed: self.resumed,
             fresh: self.fresh,
             on_hold: self.on_hold,
+            skipped: self.skipped,
             started_ms: self.started_ms,
             ended_ms: self.ended_ms,
         }
@@ -207,6 +212,7 @@ impl Proposal {
                 ended_ms: None,
                 session: None,
                 on_hold: false,
+                skipped: false,
                 fresh: false,
                 base: None,
             });
@@ -239,12 +245,30 @@ impl Unit {
 
     /// What this unit did or found, for a later one.
     pub(super) fn result(&self) -> Value {
-        json!({"id":self.id,"title":self.task.title,"kind":self.task.kind,
-            "summary":self.summary.as_deref().unwrap_or_default()})
+        json!({"id":self.id,"title":self.task.title,"kind":self.task.kind,"summary":self.said()})
+    }
+}
+
+impl Unit {
+    fn said(&self) -> &str {
+        if self.skipped {
+            return "Left out on the person's word.";
+        }
+        self.summary.as_deref().unwrap_or_default()
     }
 }
 
 impl Plan {
+    /// The model that built the last unit of joined work.
+    pub(super) fn last_builder(&self) -> Option<Lead> {
+        self.units
+            .iter()
+            .filter(|u| u.builds() && !u.skipped)
+            .max_by_key(|u| u.order)?
+            .developer
+            .clone()
+    }
+
     pub(crate) fn multi(&self) -> bool {
         !self.units.is_empty()
     }
@@ -263,6 +287,15 @@ impl Plan {
     pub(super) fn planning_units(&self, split: bool) -> String {
         if self.max_units == 1 {
             return String::new();
+        }
+        if split && self.one_branch() {
+            return format!(
+                r#"You may split the build into at most {} DEV work units. Each gets its own worktree and review, and all ready ones run at the same time. An approved unit lands on the sprint's own branch; at the end the whole goes out as one pull request. Cut them so that units side by side touch different code where you can, and so that the branch keeps working after each one. How to split is your call. For one DEV turn, omit units. For more, add a top-level "units" array to the same JSON object, each entry in this shape:
+{{"title":"Short name","task":"Concrete outcome and how to verify it","kind":"build","requires":[]}}
+Use distinct outcomes and titles, and a title up to 240 bytes. requires lists units by their 1-based position in this array, without cycles: the unit starts once those are approved, so name only what it really builds on. Kind "report" is a read-only investigation that informs later units; at least one unit is a build. The spec still holds every requirement.
+"#,
+                self.max_units
+            );
         }
         if split {
             return format!(
@@ -328,7 +361,9 @@ impl Plan {
             .iter()
             .map(|u| {
                 let mut item = u.assignment(&self.units);
-                if u.task.kind == Kind::Report && u.state == State::Done {
+                if u.skipped {
+                    item["left_out"] = json!(true);
+                } else if u.task.kind == Kind::Report && u.state == State::Done {
                     item["report"] = json!(u.summary);
                 }
                 item
@@ -336,8 +371,12 @@ impl Plan {
             .collect()
     }
 
-    fn result_text(&self) -> String {
-        let mut complete: Vec<_> = self.units.iter().filter(|u| u.summary.is_some()).collect();
+    pub(super) fn result_text(&self) -> String {
+        let mut complete: Vec<_> = self
+            .units
+            .iter()
+            .filter(|u| u.summary.is_some() || u.skipped)
+            .collect();
         complete.sort_by_key(|u| u.order);
         complete
             .into_iter()
@@ -351,7 +390,7 @@ impl Plan {
                     "### {role} #{} · {}\n\n{}",
                     u.id,
                     heading_title(&u.task.title),
-                    u.summary.as_deref().unwrap_or_default()
+                    u.said()
                 )
             })
             .collect::<Vec<_>>()
@@ -408,7 +447,7 @@ impl Sprint<'_> {
                 .into_iter()
                 .map(|u| {
                     json!({"id":u.id,"title":u.task.title,
-                "kind":u.task.kind,"summary":u.summary})
+                "kind":u.task.kind,"summary":u.said()})
                 })
                 .collect();
             prompt.push_str(&format!(

@@ -10,6 +10,14 @@ use tokio::{fs, process::Command};
 // or a later change to the operator's HEAD doesn't move our starting point.
 const BASE: &str = "refs/worktree/subfloor-base";
 
+/// Who makes the commits of the host's own.
+pub(super) const AUTHOR: [&str; 4] = [
+    "-c",
+    "user.name=Subfloor",
+    "-c",
+    "user.email=subfloor@localhost",
+];
+
 pub(super) fn git(path: &Path) -> Command {
     let mut cmd = process::command(Path::new("/usr/bin/git"), path);
     cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -504,23 +512,10 @@ pub(super) async fn merged_onto(
     tip: &str,
 ) -> Result<Option<Merged>> {
     // A commit of its own gives Git the history to merge from.
-    let own = query(
-        repo,
-        &[
-            "-c",
-            "user.name=Subfloor",
-            "-c",
-            "user.email=subfloor@localhost",
-            "commit-tree",
-            "--no-gpg-sign",
-            "-p",
-            from,
-            "-m",
-            "This work",
-            tree,
-        ],
-    )
-    .await?;
+    let mut args = AUTHOR.to_vec();
+    args.extend(["commit-tree", "--no-gpg-sign", "-p", from, "-m"]);
+    args.extend(["This work", tree]);
+    let own = query(repo, &args).await?;
     let mut merge = git(repo);
     merge.args([
         "merge-tree",

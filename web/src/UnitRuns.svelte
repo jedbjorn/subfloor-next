@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { UnitRun } from './api'
+  import { active, type Run } from './api'
   import { yourMerge } from './merge'
   import { describeLead } from './models.svelte'
   import { pullRequests } from './pullRequests.svelte'
@@ -9,16 +9,21 @@
   import MergeAction from './MergeAction.svelte'
   import MergeChip from './MergeChip.svelte'
   import PRChip from './PRChip.svelte'
+  import SkipUnit from './SkipUnit.svelte'
 
-  // The units of a sprint side by side: who builds each and where it is, its pull request and
-  // checks, and what it waits for. A merge that only the person can allow is right here.
-  let { units }: { units: UnitRun[] } = $props()
-  let done = $derived(units.filter(u => u.state === 'done').length)
+  // The units of a sprint side by side: who builds each, where it is and what it waits for. An
+  // approved unit lands on the sprint branch; in a sprint from before it, each has its own pull
+  // request, and a merge that only the person can allow is right here.
+  let { run }: { run: Run } = $props()
+  let units = $derived(run.unit_runs ?? [])
+  let done = $derived(units.filter(u => u.state === 'done' && !u.left_out).length)
+  let branch = $derived(run.delivery?.flow === 2)
+  let building = $derived(branch && !!run.delivery?.parallel && (active(run.status) || run.status === 'blocked'))
 </script>
 
 <div class="unit-runs">
   <ProgressLine label="Units" steps={units.map(u => ({ state: u.state, title: 'Unit ' + u.unit + ' · ' + u.title }))}
-    text={done + ' of ' + units.length + ' units done'}/>
+    text={done + ' of ' + units.length + ' units ' + (branch ? 'landed' : 'done')}/>
   <ul>
     {#each units as unit (unit.unit)}
       {const merge = $derived(unit.run ? pullRequests.byRun[unit.run]?.merge : undefined)}
@@ -44,6 +49,7 @@
         {:else if unit.waits}<small class="waits">{unit.waits}</small>{/if}
         {#if unit.question}<p class="small">{unit.question}</p>{/if}
         {#if unit.run && unit.status === 'verified'}<MergeAction runId={unit.run} compact/>{/if}
+        {#if building && (unit.state === 'stopped' || unit.status === 'blocked')}<SkipUnit run={run.id} unit={unit.unit}/>{/if}
       </li>
     {/each}
   </ul>

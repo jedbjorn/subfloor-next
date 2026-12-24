@@ -1,9 +1,12 @@
 //! Units of a sprint side by side. The sprint's own run plans, writes the
 //! reports and concludes; each unit that builds is a run of its own, reviewed
-//! like any mini-sprint, in its own chat and worktree with its own pull
-//! request. This file is what the record says about that: which sprints work
-//! this way, the plan a unit starts with, and the conclusion on the merged
-//! default branch. `crate::conductor::parallel` launches and follows them.
+//! like any mini-sprint, in its own chat and worktree. This file is what the
+//! record says about that: which sprints work this way and the plan a unit
+//! starts with. `crate::conductor::parallel` launches and follows them, and
+//! `branch` says how they become one candidate.
+//!
+//! A sprint planned before `branch` has a pull request per unit and concludes
+//! on the merged default branch (`conclude_merged`).
 use super::*;
 use units::State;
 
@@ -20,14 +23,19 @@ pub(crate) struct Part {
     /// What earlier units did and found, when this one started.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     results: Vec<Value>,
+    /// It lands on the sprint's own branch and never opens a pull request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    local: bool,
 }
 
+const LOCAL: &str = "One unit of a sprint. Do and judge this unit only: the spec covers the whole sprint, and other units build the rest. Approved units land on the sprint branch, which must keep working with this one on it. The whole is checked, reviewed and merged once, at the end.";
 const UNIT: &str = "One unit of a sprint, with its own pull request. Do and judge this unit only: the spec covers the whole sprint, and the other units have pull requests of their own. The default branch must keep working with this one merged.";
 
 impl Part {
     pub(super) fn describe(&self) -> Value {
+        let note = if self.local { LOCAL } else { UNIT };
         let mut unit =
-            json!({"unit":self.unit,"of":self.of,"note":UNIT,"prior_unit_results":self.results});
+            json!({"unit":self.unit,"of":self.of,"note":note,"prior_unit_results":self.results});
         if let Some(task) = &self.task {
             unit["task"] = json!(task);
         }
@@ -87,6 +95,7 @@ impl Plan {
             of: self.units.len(),
             task: None,
             results,
+            local: self.one_branch(),
         });
         plan.without_planner();
         plan.max_units = 1;
@@ -135,10 +144,20 @@ impl Plan {
 }
 
 impl Sprint<'_> {
-    /// Units can have pull requests of their own here: a team project with
-    /// GitHub and drafts on, and no edits in the sprint's chat that are not
-    /// on the default branch.
+    /// Units can run side by side here. Work from before the sprint branch
+    /// also needs what a pull request per unit does: GitHub, drafts, and no
+    /// edits in the sprint's chat that are not on the default branch.
     pub(super) async fn can_split(&self, initial: &Outcome) -> Result<bool> {
+        if self.plan.one_branch() {
+            return Ok(self.plan.max_units > 1
+                && sqlx::query_scalar::<_, bool>(
+                    "SELECT p.mode<>'solo' FROM runs r JOIN conversations c ON c.id=r.conversation_id
+                     JOIN projects p ON p.id=c.project_id WHERE r.id=$1",
+                )
+                .bind(self.id)
+                .fetch_one(&self.app.db)
+                .await?);
+        }
         Ok(self.plan.max_units > 1
             && initial.diff.is_empty()
             && sqlx::query_scalar::<_, bool>(

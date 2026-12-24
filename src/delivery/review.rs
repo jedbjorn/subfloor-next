@@ -273,7 +273,9 @@ Host dev evidence: {evidence}
             } else {
                 ""
             },
-            unit_guidance = if self.plan.multi() {
+            unit_guidance = if self.plan.joined() {
+                branch::JOINED
+            } else if self.plan.multi() {
                 "Judge the integrated work against the whole assignment. An investigation report is a private observation: verify it in the checkout and never copy it into shared project material.\n"
             } else {
                 ""
