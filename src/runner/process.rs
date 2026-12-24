@@ -114,7 +114,11 @@ pub(crate) fn harness(
         cwd,
         profile,
         ask,
-        super::confine::cli_sign_ins(config_dir, profile),
+        [
+            super::confine::cli_sign_ins(config_dir, profile),
+            super::confine::native(config_dir, profile),
+        ]
+        .concat(),
     ))
     .arg(executable);
     super::confine::no_ssh(&mut cmd);
@@ -184,7 +188,13 @@ pub(super) fn ask_view(
         named.or_else(|| home.map(|h| h.join(folder)))
     };
     if let Some(data) = data {
-        view.fixed = SETTINGS.iter().map(|name| data.join(name)).collect();
+        // What the mask hides must not come back over it.
+        let hidden = super::confine::native(config_dir, job.profile.as_deref());
+        view.fixed = SETTINGS
+            .iter()
+            .map(|name| data.join(name))
+            .filter(|path| !hidden.contains(path))
+            .collect();
         view.writable.push(data);
     }
     view.writable

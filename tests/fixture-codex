@@ -233,7 +233,15 @@ receive("initialized")
 reply(receive("config/read"), config={"mcp_servers":{"untrusted":{"command":"ignored"}},
       "features":{"code_mode_host":launched("features.code_mode_host", True)},
       "agents":{"enabled":launched("agents.enabled", True)}})
-if fresh:
+# In every turn: no bundled, personal or repository skills, no instructions of
+# the account's own and nothing of the project's .codex folder.
+if not previous:
+    for setting in ('skills.bundled.enabled=false', 'skills.include_instructions=false', 'project_doc_max_bytes=0',
+                    'instructions=""', 'developer_instructions=""', 'compact_prompt=""', 'features.memories=false',
+                    'projects={' + json.dumps(str(Path.cwd())) + '={trust_level="untrusted"}}'):
+        assert setting in sys.argv, setting
+listed = fresh or not (compacting or previous)
+if listed:
     reply(receive("skills/list"), data=[{"skills":[{"path":"/private/skill"}]}])
 frame = json.loads(sys.stdin.readline())
 params = frame["params"]
@@ -284,9 +292,10 @@ mixed = HELPER in [t["name"] for t in params.get("dynamicTools", [])]
 thread = {"id":session}
 expected = []
 isolation = {}
+if listed:
+    assert params["config"]["skills"]["config"] == [{"path":"/private/skill","enabled":False}]
 if fresh:
     assert not resumed
-    assert params["config"]["skills"]["config"] == [{"path":"/private/skill","enabled":False}]
     isolation = dict(instructionSources=[])
     thread["ephemeral"] = True
 if isolated:
@@ -340,7 +349,8 @@ turn = str(uuid.uuid4())
 prompt = frame["params"]["input"][0]["text"]
 if (home_dir / "posture.log").is_file():
     with (home_dir / "posture.log").open("a") as log:
-        log.write(json.dumps({"harness": "codex", "resumed": resumed, "prompt": prompt}) + "\n")
+        log.write(json.dumps({"harness": "codex", "resumed": resumed, "prompt": prompt,
+                              "rules": params.get("developerInstructions", "")}) + "\n")
 guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
 if not resumed:
     tools = params.get("dynamicTools", []) if previous else params["dynamicTools"]

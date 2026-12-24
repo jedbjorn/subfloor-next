@@ -9,7 +9,7 @@ use super::super::{
     process::{self, Interactive},
     session_id,
 };
-use super::{Policy, decline, posture, rpc, settings};
+use super::{Policy, decline, inspection, posture, rpc, settings};
 use crate::models::Telemetry;
 use crate::vault::detect::{self, At, Direction};
 use anyhow::{Context, Result};
@@ -31,6 +31,7 @@ pub(in crate::runner) async fn compact(spec: &Compaction) -> Result<Compact> {
     for setting in settings(false, false, Policy::ReadOnly) {
         cmd.args(["-c", setting]);
     }
+    inspection::plain(&mut cmd, &spec.cwd);
     let mut server = Interactive::spawn(&mut cmd).context("Cannot start the Codex app-server")?;
     let initialize = json!({
         "clientInfo":{"name":"subfloor","title":"Subfloor","version":env!("CARGO_PKG_VERSION")},

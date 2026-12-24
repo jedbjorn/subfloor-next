@@ -117,8 +117,7 @@ fn settings(questions: bool, delegation: bool, policy: Policy) -> Vec<&'static s
         } else {
             "web_search=\"disabled\""
         },
-        // The host supplies the project's instruction files to every harness
-        // (project_guidance.rs), without v1's generated ones.
+        // The app writes everything an agent starts with.
         "project_doc_max_bytes=0",
         "features.code_mode_host=true",
         "features.shell_snapshot=false",
@@ -186,6 +185,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     for setting in settings(questions::enabled(job), feature.is_some(), Policy::of(job)) {
         cmd.args(["-c", setting]);
     }
+    inspection::plain(&mut cmd, cwd);
     if let Some(name) = feature {
         cmd.args(["--enable", name]);
         progress.note("Codex started with native delegation available");
@@ -444,8 +444,8 @@ async fn run(
             // Codex's own reviewer decides most requests.
             params["approvalsReviewer"] = json!("auto_review");
         }
+        inspection::without_skills(&mut server, cwd, &mut params).await?;
         if fresh {
-            inspection::without_skills(&mut server, cwd, &mut params).await?;
             inspection::proofs(cwd, &mut tools).await;
         }
         profile

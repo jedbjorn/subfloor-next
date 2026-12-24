@@ -911,6 +911,10 @@ while True:
     assert key not in text
     if prompt is None:
         prompt = text
+        # The project rules: OpenCode reads this file into its system text.
+        given = [Path(name).read_text() for name in config.get("instructions", [])]
+        with (DATA / "posture.log").open("a") as log:
+            log.write(json.dumps({"harness": "opencode", "resumed": resumed, "prompt": prompt, "rules": "".join(given)}) + "\n")
         request = prompt.rsplit("Current operator request:\n", 1)[-1]
         if "require resume" in request:
             assert resumed

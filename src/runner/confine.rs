@@ -70,6 +70,8 @@ struct Masks {
     files: Vec<PathBuf>,
     /// A member's own profile, bound back over the hidden profiles directory.
     own: Option<PathBuf>,
+    /// Hidden after that: folders that can lie inside the own profile.
+    inner: Vec<PathBuf>,
 }
 
 /// The host seen by an Ask turn or a review: nothing in the project can be
@@ -266,6 +268,28 @@ fn sign_in_files(home: &Path, claude: &Path, codex: &Path) -> [(&'static str, Pa
         (CLAUDE, claude.join(".credentials.json")),
         ("CODEX_HOME", codex.join("auth.json")),
     ]
+}
+
+/// Codex reads these from its folder in every turn, and no setting stops it:
+/// the account's instructions and its own agent roles. They stay on disk for
+/// the person's use of Codex outside this app.
+pub(crate) const CODEX_NATIVE: [&str; 3] = ["AGENTS.md", "AGENTS.override.md", "agents"];
+
+/// What a harness would tell its model besides this app, where only the mask
+/// keeps it out.
+pub(crate) fn native(own: &str, profile: Option<&Path>) -> Vec<PathBuf> {
+    if own != "CODEX_HOME" {
+        return vec![];
+    }
+    let data = match profile {
+        Some(home) => Some(home.join(".codex")),
+        None => std::env::var_os(own)
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex"))),
+    };
+    data.map_or_else(Vec::new, |data| {
+        CODEX_NATIVE.iter().map(|name| data.join(name)).collect()
+    })
 }
 
 fn others(own: &str, owner: [(&str, PathBuf); 4], profile: Option<&Path>) -> Vec<PathBuf> {
@@ -520,7 +544,10 @@ fn arguments(cwd: &Path, masks: &Masks, ask: Option<&ReadOnly>) -> Vec<OsString>
     if let Some(own) = &masks.own {
         args.extend([OsString::from("--bind"), own.into(), own.into()]);
     }
-    for dir in &masks.dirs {
+    for dir in &masks.inner {
+        args.extend([OsString::from("--tmpfs"), dir.into()]);
+    }
+    for dir in masks.dirs.iter().chain(&masks.inner) {
         args.extend([OsString::from("--remount-ro"), dir.into()]);
     }
     for file in &masks.files {
@@ -541,7 +568,7 @@ fn arguments(cwd: &Path, masks: &Masks, ask: Option<&ReadOnly>) -> Vec<OsString>
 }
 
 /// The wrapper's arguments for this launch; the caller appends the CLI.
-/// `hidden` are more files this harness must not see.
+/// `hidden` are more files and folders this harness must not see.
 pub(crate) fn wrap(
     cwd: &Path,
     profile: Option<&Path>,
@@ -549,12 +576,13 @@ pub(crate) fn wrap(
     hidden: Vec<PathBuf>,
 ) -> Vec<OsString> {
     let mut masks = masks(profile);
-    masks.files.extend(
-        hidden
-            .iter()
-            .filter_map(|p| existing(p))
-            .filter(|p| p.is_file()),
-    );
+    for path in hidden.iter().filter_map(|p| existing(p)) {
+        if path.is_file() {
+            masks.files.push(path);
+        } else if path.is_dir() {
+            masks.inner.push(path);
+        }
+    }
     masks.dirs.retain(|dir| !cwd.starts_with(dir));
     masks.empty.retain(|dir| !cwd.starts_with(dir));
     arguments(cwd, &masks, ask)
@@ -636,6 +664,7 @@ mod tests {
             files: vec!["/state/vault.key".into()],
             own: Some("/state/profiles/member".into()),
             empty: vec!["/home/someone/.mozilla".into()],
+            inner: vec!["/state/profiles/member/.codex/agents".into()],
         };
         let args: Vec<String> = arguments(Path::new("/state/worktrees/x"), &masks, None)
             .into_iter()
@@ -648,7 +677,9 @@ mod tests {
         assert!(joined.contains(
             "--tmpfs /home/someone/.config/gh --tmpfs /state/profiles \
              --tmpfs /home/someone/.mozilla --bind /state/profiles/member /state/profiles/member \
-             --remount-ro /home/someone/.config/gh --remount-ro /state/profiles"
+             --tmpfs /state/profiles/member/.codex/agents \
+             --remount-ro /home/someone/.config/gh --remount-ro /state/profiles \
+             --remount-ro /state/profiles/member/.codex/agents"
         ));
         assert!(joined.contains("--ro-bind /dev/null /state/vault.key"));
         assert!(joined.ends_with("--chdir /state/worktrees/x --"));
@@ -672,14 +703,23 @@ mod tests {
             std::fs::write(profiles.join(name).join("auth.json"), name).unwrap();
         }
         std::fs::write(root.join("visible"), "seen").unwrap();
+        // The own profile's instructions and agent roles for Codex.
+        let codex = profiles.join("own/.codex");
+        std::fs::create_dir_all(codex.join("agents")).unwrap();
+        std::fs::write(codex.join("agents/role.toml"), "hidden").unwrap();
+        std::fs::write(codex.join("AGENTS.md"), "hidden").unwrap();
+        let native = native("CODEX_HOME", Some(&profiles.join("own")));
+        assert!(native.contains(&codex.join("AGENTS.md")));
         let masks = Masks {
             dirs: vec![gh.clone(), profiles.clone()],
-            files: vec![key.clone()],
+            files: vec![key.clone(), codex.join("AGENTS.md")],
             own: Some(profiles.join("own")),
+            inner: vec![codex.join("agents")],
             ..Masks::default()
         };
         let script = format!(
             "cat {gh}/hosts.yml 2>/dev/null; cat {key} 2>/dev/null; cat {p}/other/auth.json 2>/dev/null; \
+             cat {p}/own/.codex/AGENTS.md {p}/own/.codex/agents/* 2>/dev/null; \
              cat {p}/own/auth.json; cat {v}; test -d /proc/{parent} || echo ' isolated'",
             gh = gh.display(),
             key = key.display(),
