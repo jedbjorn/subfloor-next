@@ -415,7 +415,6 @@ def admins(h, ops, project, fresh, box):
     # What it does: the closed list, on this project's own machines.
     good = ops.ask("Restart our box", {"action": "check", "target": "@Test box"}, "Checked.", remote=h.USER, **mine)
     assert good["status"] == "complete"
-    hidden = "m9"
     refused = [
         {"action": "pause", "target": "@Test box"}, {"action": "forget_machine", "target": "@Test box"},
         {"action": "box_command", "target": "@Test box", "command": "id"}, {"action": "audit"},
@@ -425,14 +424,15 @@ def admins(h, ops, project, fresh, box):
         {"action": "test_box", "target": "@Test box", "do": "release"},
         {"action": "test_box", "target": "@Test box", "do": "retire"},
         {"action": "message", "to": "p1", "kind": "info", "body": "Hello"},
-        {"action": "check", "target": hidden}, {"action": "add_device", "device": "d1"},
+        {"action": "check", "target": "m9"}, {"action": "check", "target": private},
+        {"action": "check", "target": "@Hidden builder"}, {"action": "add_device", "device": "d1"},
         {"action": "pin_addon", "addon": "a1"}, {"action": "cli_update", "cli": "codex", "do": "check"},
     ]
     before = sql("SELECT md5(string_agg(m::text,'' ORDER BY m.id)) FROM (SELECT id,name,paused,pause_revision FROM dev_machines "
                  "JOIN machine_maintenance ON machine_id=id) m")
     for i, op in enumerate(refused):
         row = ops.ask(f"Forbidden {i}", op, expected="blocked", remote=h.USER, **mine)
-        assert "Hidden" not in json.dumps(row) and BENCH not in json.dumps(row), row
+        assert "Hidden" not in row["answer"].replace(op.get("target", ""), "") and BENCH not in json.dumps(row), row
     after = sql("SELECT md5(string_agg(m::text,'' ORDER BY m.id)) FROM (SELECT id,name,paused,pause_revision FROM dev_machines "
                 "JOIN machine_maintenance ON machine_id=id) m")
     assert before == after
