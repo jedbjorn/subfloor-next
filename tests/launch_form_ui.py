@@ -92,6 +92,8 @@ def exercise(h, project, fresh):
     # Each mini-sprint and the sprint may merge what is approved. The quick fix may not.
     assert sql("SELECT count(*) FROM merge_grants WHERE via='launch'") == "3"
     assert tax and int(sql("SELECT count(*) FROM runs WHERE kind='ask'")) == before + 8
+    # Nobody is signed in to GitHub here, so the approved ones wait. Disconnected, they end.
+    sql(f"DELETE FROM github_projects WHERE project_id='{pid}'")
     # And they ran: the fix, the reviewed fix and the planned sprint all reached their end.
     for run in api("state?project=" + pid)["mini_sprints"] + api("state?project=" + pid)["sprints"]:
         h.wait_for(run, "cancelled" if "REV_WAIT" in run["prompt"] else "verified", timeout=120)

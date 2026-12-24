@@ -41,7 +41,7 @@ export async function progress(page, url, { project, active, old, recent }, shot
   assert.match(await working.innerText(), /Across model routes/)
   const bar = working.getByRole('progressbar')
   assert.equal(await bar.getAttribute('aria-valuenow'), '4')
-  assert.equal(await bar.getAttribute('aria-valuemax'), '8')
+  assert.equal(await bar.getAttribute('aria-valuemax'), '9')
   assert.match(await bar.getAttribute('aria-valuetext'), /Check · Round 2 · pending/)
   assert.doesNotMatch(await working.innerText(), /Check passed/)
   assert.match(await card('Format the print').innerText(), /Queued · \d.* waiting\n[^]*Waiting for a free turn/)
