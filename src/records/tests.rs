@@ -278,6 +278,24 @@ async fn private_chats_stay_private(c: Case) {
     assert!(!r.text.contains("zebra"), "{r:?}");
     let r = read(&theirs, json!({"kind": "report"})).await;
     assert!(r.ok && r.text.contains("zebrasummary"), "{r:?}");
+
+    // A person's own work reads by its number; a teammate's does not.
+    c.exec(&format!(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,answer,finished_at)
+         SELECT conversation_id,'build','zebrafix','true','true','verified','zebradone',now()
+         FROM runs WHERE id='{}'",
+        theirs.run
+    ))
+    .await;
+    for args in [json!({"kind": "work"}), json!({"query": "zebrafix"})] {
+        assert!(!read(&mine, args).await.text.contains("zebra"));
+    }
+    let r = read(&mine, json!({"kind": "work", "number": 1})).await;
+    assert!(!r.ok && !r.text.contains("zebra"), "{r:?}");
+    let r = read(&theirs, json!({"kind": "work", "status": "finished"})).await;
+    assert!(r.ok && r.text.contains("Quick fix #1"), "{r:?}");
+    let r = read(&theirs, json!({"kind": "work", "number": 1})).await;
+    assert!(r.ok && r.text.contains("zebradone"), "{r:?}");
 }
 
 /// A frozen spec reads but never changes; a current one keeps its history.

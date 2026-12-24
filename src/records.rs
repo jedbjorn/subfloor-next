@@ -6,8 +6,9 @@
 //! features, saves documents and records decisions.
 //!
 //! Scope is the run's project under its owner's membership, checked on every
-//! call: numbers resolve inside that project only, no chat text is read and
-//! every answer is scrubbed of vault values. Writes carry the owner's
+//! call: numbers resolve inside that project only and every answer is
+//! scrubbed of vault values. Chat text is never read, but for the person's
+//! own sprints and quick fixes: what was asked and reported (`work`). Writes carry the owner's
 //! authority through the app's own cores (`planning::save_*_in`,
 //! `decisions`), so validation, numbering, revisions, conflicts and the
 //! admin rule for decisions are the app's; each leaves a receipt on the turn

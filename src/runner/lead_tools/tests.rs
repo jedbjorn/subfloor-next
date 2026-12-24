@@ -234,8 +234,15 @@ async fn a_closing_turn_lists_the_chats_tools_and_answers_none() {
         assert!(crate::questions::enabled(&job));
         for name in names {
             let args = serde_json::json!({"query": "help"});
-            let reply = ready(tools.call(name, name, args, true, &Progress::quiet()).unwrap());
-            assert!(!reply.ok && reply.text == crate::position::REFUSED, "{name}");
+            let reply = ready(
+                tools
+                    .call(name, name, args, true, &Progress::quiet())
+                    .unwrap(),
+            );
+            assert!(
+                !reply.ok && reply.text == crate::position::REFUSED,
+                "{name}"
+            );
         }
     }
 }

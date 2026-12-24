@@ -1124,4 +1124,26 @@ mod tests {
         assert!(launch.contains(&"approval_policy=\"on-request\""));
         assert!(settings(false, false, Policy::Full).contains(&"approval_policy=\"never\""));
     }
+
+    /// A closing turn has the chat's tools and may neither write nor ask.
+    #[test]
+    fn a_closing_turn_only_reads() {
+        let launch = settings(true, true, Policy::Closing);
+        assert!(launch.contains(&"approval_policy=\"never\""));
+        assert!(launch.contains(&"web_search=\"live\""));
+        assert!(launch.contains(&"sandbox_workspace_write.network_access=false"));
+        let cwd = Path::new("/work");
+        let confirmed = json!({"approvalPolicy":"never","cwd":"/work",
+            "sandbox":{"type":"readOnly","networkAccess":false}});
+        sandbox(&confirmed, cwd, Policy::Closing, None).unwrap();
+        for (path, value) in [
+            ("/approvalPolicy", json!("on-request")),
+            ("/sandbox/type", json!("workspaceWrite")),
+            ("/sandbox/type", json!("dangerFullAccess")),
+        ] {
+            let mut weaker = confirmed.clone();
+            *weaker.pointer_mut(path).unwrap() = value;
+            assert!(sandbox(&weaker, cwd, Policy::Closing, None).is_err());
+        }
+    }
 }
