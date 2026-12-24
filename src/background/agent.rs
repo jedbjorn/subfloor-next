@@ -77,15 +77,20 @@ impl Agent {
             Request::List => Ok(json!({"jobs":scope.rows(Some(self.project),None,false).await?})),
             Request::Status { id } => scope.get(id, false).await,
             Request::Tail { id } => {
-                let job = scope.get(id, true).await?;
+                let mut job = scope.get(id, true).await?;
                 // The log so far, for an agent that wants more than its end.
-                let cwd = self.app.cfg.state.join("worktrees");
-                crate::full::Files::of(&self.app, &self.login, self.conversation, self.source)
-                    .place(
-                        &super::worker::name(id),
-                        &cwd.join(self.conversation.to_string()),
-                    )
-                    .await;
+                let trees = self.app.cfg.state.join("worktrees");
+                let tree = trees.join(self.conversation.to_string());
+                let aside = crate::outputs::aside(self.conversation).filter(|_| !tree.exists());
+                let files = crate::full::Files {
+                    aside: aside.is_some(),
+                    ..crate::full::Files::of(&self.app, &self.login, self.conversation, self.source)
+                };
+                let name = super::worker::name(id);
+                files.place(&name, aside.as_deref().unwrap_or(&tree)).await;
+                if let Some(log) = job["log"].as_str() {
+                    job["log"] = files.located(&name, log).into();
+                }
                 Ok(job)
             }
             Request::Kill { id } => scope.cancel(id).await,

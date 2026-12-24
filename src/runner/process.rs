@@ -232,7 +232,7 @@ pub(super) fn aside(job: &super::Job) -> Option<PathBuf> {
     if job.worktree.exists() {
         return None;
     }
-    let folder = crate::outputs::aside(files.run)?;
+    let folder = crate::outputs::aside(files.chat)?;
     let made = std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

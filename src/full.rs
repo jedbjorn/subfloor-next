@@ -140,6 +140,16 @@ impl Files {
         ends(text, saved.then_some(place.as_str()), limit)
     }
 
+    /// A job's log as saved for the chat, with the path this turn sees.
+    pub(crate) fn located(&self, name: &str, log: &str) -> String {
+        if !self.aside {
+            return log.to_owned();
+        }
+        let from = format!("The whole text is in {}:", path(name));
+        let to = format!("The whole text is in {ASIDE}/{FOLDER}/{name}:");
+        log.replacen(&from, &to, 1)
+    }
+
     /// Put the chat's kept texts into the folder a turn works in.
     pub(crate) async fn show(&self, cwd: &Path) {
         let (chat, cwd) = (self.chat, cwd.to_owned());
@@ -256,12 +266,15 @@ pub(crate) async fn expire(app: &App) -> Result<()> {
     .fetch_all(&app.db)
     .await?;
     tokio::task::spawn_blocking(move || sweep(&root, &busy)).await?;
-    // Left behind by an Ask that was cut off.
-    let active: Vec<Uuid> =
-        sqlx::query_scalar("SELECT id FROM runs WHERE status IN ('queued','running')")
-            .fetch_all(&app.db)
-            .await?;
-    crate::outputs::sweep_aside(&active).await;
+    // Files an Ask could not hand over stay for its chat's next turn.
+    let recent: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT conversation_id FROM runs WHERE conversation_id IS NOT NULL
+           AND (status IN ('queued','running') OR finished_at>now()-$1*interval '1 second')",
+    )
+    .bind(KEPT.as_secs_f64())
+    .fetch_all(&app.db)
+    .await?;
+    crate::outputs::sweep_aside(&recent).await;
     Ok(())
 }
 

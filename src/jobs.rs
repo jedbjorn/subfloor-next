@@ -1516,14 +1516,15 @@ async fn execute(
     } else {
         ("complete", "Candidate ready for review · unverified".into())
     };
-    let aside = outputs::aside(id).filter(|folder| folder.exists());
+    let aside = outputs::aside(a.conversation_id).filter(|_| a.aside(app));
+    let aside = aside.filter(|folder| folder.exists());
     if result.question.is_none()
         && let Err(e) = outputs::publish(app, aside.as_deref().unwrap_or(&tree), id).await
     {
         progress += &format!(" · Output warning: {e}");
     }
     if let Some(folder) = aside {
-        let _ = tokio::fs::remove_dir_all(folder).await;
+        outputs::clear_aside(&folder).await;
     }
     // Keep access and the target stable through publication of direct
     // named results, including the final freshness check on the worktree.
