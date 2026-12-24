@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Check the packaged archive: its files, links, notices and checksum.
+# Usage: scripts/release/test-package, after scripts/release/build
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+source scripts/env
+files=${RELEASE_FILES:-$PWD/dist}
+archive="subfloor-next-$SF_VERSION-linux-$(uname -m).tar.gz"
+(cd "$files" && sha256sum --strict -c "$archive.sha256")
+python3 -B tests/package.py "$files/$archive"

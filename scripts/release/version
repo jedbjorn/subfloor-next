@@ -13,6 +13,12 @@ files=(Cargo.toml Cargo.lock desktop/Cargo.toml desktop/Cargo.lock scripts/env
 for file in "${files[@]}"; do
     grep -qF -- "$old" "$file" || { echo "Issue: $file does not name version $old. Nothing changed." >&2; exit 1; }
 done
+stamp=web/node_modules/.subfloor-lock
+sum() { sha256sum web/package-lock.json | cut -d' ' -f1; }
+installed=false
+if [[ -r $stamp && $(<"$stamp") == "$(sum)" ]]; then installed=true; fi
 sed -i "s/${old//./\\.}/$new/g" "${files[@]}"
+# The same packages: the next build need not install them again.
+if "$installed"; then sum > "$stamp"; fi
 echo "Version $old -> $new in:"
 printf '  %s\n' "${files[@]}"

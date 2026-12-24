@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Build Subfloor Next from this checkout and package it into dist/.
+# Usage: scripts/release/build
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$((($(nproc) + 1) / 2))}
+if [[ -n ${RELEASE_VERSION:-} ]]; then
+    # A release's sandbox has a small home folder and a small /tmp. Its copy of
+    # the commit is thrown away afterwards, so everything the tools fetch goes there.
+    mkdir -p .release/tmp
+    export CARGO_HOME="$PWD/.release/cargo" npm_config_cache="$PWD/.release/npm" TMPDIR="$PWD/.release/tmp"
+fi
+source scripts/env
+if [[ ${RELEASE_VERSION:-$SF_VERSION} != "$SF_VERSION" ]]; then
+    echo "Issue: This commit is version $SF_VERSION, not $RELEASE_VERSION. Run scripts/release/version $RELEASE_VERSION and merge that first." >&2
+    exit 1
+fi
+scripts/build --only=web
+# Panic locations keep the paths rustc saw: without the folders of this machine.
+export RUSTFLAGS="--remap-path-prefix=$PWD=/build --remap-path-prefix=$HOME=/build"
+cargo build --release --locked
+cargo build --release --locked --manifest-path desktop/Cargo.toml --features custom-protocol
+scripts/package-linux

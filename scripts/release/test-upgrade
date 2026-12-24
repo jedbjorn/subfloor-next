@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Upgrade copies of earlier releases to the packaged one, with the records they hold.
+
+Usage: scripts/release/test-upgrade [--earlier FOLDER | --list URL]
+
+Takes the newest three published releases before this one and two old ones.
+Downloads them from GitHub, or takes the
+archives in FOLDER. Run scripts/release/build first.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import sys
+import tomllib
+import urllib.request
+
+sys.dont_write_bytecode = True
+from run_side_by_side import ROOT, finish, run
+
+NEWEST = 3
+# Old ones that stay in the test: alpha.3 has no owner token yet.
+ALWAYS = ("0.4.0-alpha.3", "0.4.0-alpha.10")
+VERSION = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?"
+
+
+def order(version):
+    """As SemVer sorts: a pre-release comes before its release."""
+    core, _, pre = version.partition("-")
+    return ([int(n) for n in core.split(".")], not pre,
+            [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split(".")] if pre else [])
+
+
+def fetch(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "subfloor-next-release-test"})
+    with urllib.request.urlopen(request, timeout=300) as answer:
+        return answer.read()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    package = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--earlier", type=Path, metavar="FOLDER", help="archives that are here already")
+    where.add_argument("--list", metavar="URL", help="another list of releases, in GitHub's format",
+                       default=package["repository"].replace("https://github.com/", "https://api.github.com/repos/") + "/releases?per_page=100")
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    version, arch = package["version"], platform.machine()
+    pattern = re.compile(rf"subfloor-next-({VERSION})-linux-{re.escape(arch)}\.tar\.gz")
+    candidate = Path(os.environ.get("RELEASE_FILES") or ROOT / "dist").resolve() / f"subfloor-next-{version}-linux-{arch}.tar.gz"
+    if not candidate.is_file():
+        sys.exit(f"Issue: {candidate} is not there. Run scripts/release/build first.")
+
+    found = {}
+    if args.earlier:
+        for path in args.earlier.resolve().iterdir():
+            if match := pattern.fullmatch(path.name):
+                found[match[1]] = path
+    else:
+        for release in json.loads(fetch(args.list)):
+            assets = {a["name"]: a["browser_download_url"] for a in release["assets"]}
+            for name in assets:
+                if not release["draft"] and (match := pattern.fullmatch(name)) and name + ".sha256" in assets:
+                    found[match[1]] = (assets[name], assets[name + ".sha256"])
+    earlier = sorted((v for v in found if order(v) < order(version)), key=order, reverse=True)
+    chosen = earlier[:NEWEST] + [v for v in ALWAYS if v in earlier[NEWEST:]]
+    if not chosen:
+        sys.exit("Issue: No earlier release to upgrade from.")
+    if missing := [v for v in ALWAYS if v not in found and order(v) < order(version)]:
+        sys.exit("Issue: Not among the earlier releases: " + ", ".join(missing) + ".")
+
+    folder = ROOT / "target/earlier"
+    folder.mkdir(parents=True, exist_ok=True)
+    archives = {}
+    for v in chosen:
+        if args.earlier:
+            archives[v] = found[v]
+            continue
+        archives[v] = folder / f"subfloor-next-{v}-linux-{arch}.tar.gz"
+        data, sums = (fetch(url) for url in found[v])
+        if hashlib.sha256(data).hexdigest() != sums.split()[0].decode():
+            sys.exit(f"Issue: The download of {v} does not match its checksum.")
+        archives[v].write_bytes(data)
+    print("Upgrades from " + ", ".join(chosen) + " to " + version, flush=True)
+
+    def test(script, *paths):
+        return [sys.executable, "-B", f"tests/{script}.py", *map(str, paths), str(candidate)]
+    newest = archives[chosen[0]]
+    tests = {"install over the previous release": test("launcher", newest),
+             "reviewed work across the upgrade": test("upgrade_review", newest),
+             **{f"upgrade from {v}": test("upgrade", path) for v, path in archives.items()}}
+    logs = ROOT / "target/upgrades"
+    return finish(run(tests, logs, len(tests)), logs, len(tests))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
