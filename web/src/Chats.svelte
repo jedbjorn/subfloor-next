@@ -29,6 +29,7 @@
   import { startedWith } from './starters'
   import { counted } from './attach.svelte'
   import JobPanel from './JobPanel.svelte'
+  import ReleaseLine from './ReleaseLine.svelte'
   import ListChecks from '@lucide/svelte/icons/list-checks'
 
   let jobs = $state(false)
@@ -129,6 +130,7 @@
       {ws.syncMessage}<button class="link" onclick={() => ws.refresh()}>Refresh</button>
     </div>
   {/if}
+  <ReleaseLine/>
   <div class={['split-view', { asks: panelOut }]}>
     {#if !compact.current || inbox}
       <aside class="sidebar" aria-label="Conversation history">

@@ -6,6 +6,7 @@ pub(crate) mod exclusion;
 mod images;
 pub(crate) mod lease;
 pub(crate) mod manage;
+pub(crate) mod release;
 pub(super) mod rules;
 mod snapshot;
 

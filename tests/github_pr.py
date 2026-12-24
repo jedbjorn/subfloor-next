@@ -2,6 +2,7 @@
 """Deterministic gh fixture and host tests. Run via integration.py --github."""
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -60,6 +61,8 @@ def fixture():
             print("You are not logged into any GitHub hosts.", file=sys.stderr)
             sys.exit(1)
         print((root / "gh-login-token").read_text())
+        return
+    if (root / "releases.json").exists() and releasing(root, args, calls):
         return
     method = args[4] if len(args) > 4 else ""
     write = method in ("POST", "PATCH", "PUT")
@@ -155,6 +158,150 @@ def fixture():
     print(json.dumps(data))
 
 
+def releasing(root, args, calls):
+    """Releases, their files and tags (releases.py). releases.json holds them
+    and the faults to play, each once: a status per kind of call, an answer
+    that gets lost after the work was done, a file that arrives cut."""
+    route, method = args[-1], args[4]
+    api, uploads = f"/repos/{REPO}/", f"https://uploads.github.com/repos/{REPO}/releases/"
+    kinds = [("list", "GET", r"releases\?per_page=100"), ("draft", "POST", "releases"),
+             ("read", "GET", r"releases/(\d+)"), ("publish", "PATCH", r"releases/(\d+)"),
+             ("delete", "DELETE", r"releases/(\d+)"), ("assets", "GET", r"releases/(\d+)/assets\?per_page=100"),
+             ("download", "GET", r"releases/assets/(\d+)"), ("drop", "DELETE", r"releases/assets/(\d+)"),
+             ("look", "GET", r"git/ref/tags/([\w.-]+)"), ("tag", "POST", "git/refs"),
+             ("untag", "DELETE", r"git/refs/tags/([\w.-]+)")]
+    if route.startswith(uploads):
+        kind, found = "upload", re.fullmatch(r"(\d+)/assets\?name=([\w.%-]+)", route[len(uploads):])
+        name = found.group(2).replace("%2B", "+")
+        source = args[7]
+        assert method == "POST" and args[:7] == ["api", "--hostname", "github.com", "--method", "POST", "--include", "--input"]
+        assert args[8:-1] == ["-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10",
+                              "-H", "Content-Type: application/octet-stream"], args
+    else:
+        if not route.startswith(api):
+            return False
+        for kind, verb, rule in kinds:
+            found = re.fullmatch(rule, route[len(api):])
+            if found and verb == method:
+                break
+        else:
+            return False
+        accept = "application/octet-stream" if kind == "download" else "application/vnd.github+json"
+        assert args[5:-1] == [*(["--include"] if kind != "download" else []),
+                              *(["--input", "-"] if kind in ("draft", "tag", "publish") else []),
+                              "-H", "Accept: " + accept, "-H", "X-GitHub-Api-Version: 2026-03-10"], args
+    with calls.open("a") as out:
+        print(method, route, file=out)
+    remote = root / "remote" / f"{REPO}.git"
+
+    def git(*command):
+        return subprocess.run(["git", "--git-dir", str(remote), *command], capture_output=True, text=True)
+
+    def say(status, data=None):
+        sys.stdout.write(f"HTTP/2.0 {status} X\r\n\r\n" + ("" if data is None else json.dumps(data)))
+        sys.stdout.flush()
+        if status >= 400:
+            print(f"gh: HTTP {status}", file=sys.stderr)
+            sys.exit(1)
+
+    store = root / "releases.json"
+    with (root / "releases.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads(store.read_text())
+        fault = state["faults"].pop(kind, None)
+        if isinstance(fault, list):
+            # One fault per call, in turn.
+            state["faults"].update({kind: fault[1:]} if fault[1:] else {})
+            fault = fault[0]
+
+        def save():
+            store.write_text(json.dumps(state))
+        save()
+        if isinstance(fault, int):
+            say(fault, {"message": "Resource not accessible by integration" if fault in (403, 404) else "Validation Failed"})
+        releases, assets = state["releases"], state["assets"]
+        body = json.loads(sys.stdin.read()) if kind in ("draft", "tag", "publish") else None
+        id = found.group(1) if found.groups() else None
+        release = next((r for r in releases if str(r["id"]) == id), None)
+        own = [a for a in assets if a["release"] == (release or {}).get("id")]
+        shown = lambda a: {k: a[k] for k in ("id", "name", "size", "state", "digest")}
+        files = root / "release-files"
+        status, data = 200, None
+        if kind == "list":
+            data = releases
+        elif kind == "draft":
+            assert set(body) == {"tag_name", "target_commitish", "name", "body", "draft", "prerelease"}, body
+            assert body["draft"] is True and git("cat-file", "-e", body["target_commitish"]).returncode == 0
+            data = {"id": 100 + len(calls.read_text().splitlines()), "html_url": f"https://github.com/{REPO}/releases/tag/untagged", **body}
+            releases.append(data)
+            status = 201
+        elif kind in ("read", "publish", "delete", "assets", "upload") and release is None:
+            status, data = 404, {"message": "Not Found"}
+        elif kind == "read":
+            data = release
+        elif kind == "publish":
+            assert body == {"draft": False, "make_latest": "legacy"}, body
+            # As the real one makes a missing tag itself, seeing it here means the server came first.
+            assert git("rev-parse", "-q", "--verify", "refs/tags/" + release["tag_name"]).returncode == 0
+            release.update(draft=False, html_url=f"https://github.com/{REPO}/releases/tag/{release['tag_name']}")
+            state["published_with"] = sorted(a["name"] for a in own)
+            data = release
+        elif kind == "delete":
+            assert release["draft"], "a published release was deleted"
+            releases.remove(release)
+            state["assets"] = [a for a in assets if a not in own]
+            status = 204
+        elif kind == "assets":
+            data = [shown(a) for a in own]
+        elif kind == "upload":
+            if any(a["name"] == name for a in own):
+                status, data = 422, {"message": "Validation Failed"}
+            else:
+                assert release["draft"], "a file was added to a published release"
+                content = Path(source).read_bytes()
+                kept = content[:len(content) // 2] if fault == "cut" else content
+                data = {"id": 9000 + len(calls.read_text().splitlines()), "release": release["id"], "name": name,
+                        "size": len(kept), "state": "starter" if fault == "cut" else "uploaded",
+                        "digest": "sha256:" + hashlib.sha256(kept).hexdigest()}
+                files.mkdir(exist_ok=True)
+                (files / str(data["id"])).write_bytes(kept)
+                assets.append(data)
+                status, data = (502, {"message": "Bad Gateway"}) if fault == "cut" else (201, shown(data))
+        elif kind == "drop":
+            assert any(str(a["id"]) == id and next(r for r in releases if r["id"] == a["release"])["draft"] for a in assets)
+            state["assets"] = [a for a in assets if str(a["id"]) != id]
+            status = 204
+        elif kind == "look":
+            at = git("rev-parse", "-q", "--verify", "refs/tags/" + id)
+            status, data = (404, {"message": "Not Found"}) if at.returncode else (
+                200, {"ref": "refs/tags/" + id, "object": {"type": "commit", "sha": at.stdout.strip()}})
+        elif kind == "tag":
+            assert set(body) == {"ref", "sha"} and body["ref"].startswith("refs/tags/"), body
+            # Only ever a new one: Git's "must not exist yet".
+            made = git("update-ref", body["ref"], body["sha"], "0" * 40)
+            status, data = (422, {"message": "Reference already exists"}) if made.returncode else (201, {"ref": body["ref"]})
+        elif kind == "untag":
+            published = [r for r in releases if r["tag_name"] == id and not r["draft"]]
+            assert not published, "the tag of a published release was deleted"
+            git("update-ref", "-d", "refs/tags/" + id)
+            status = 204
+        save()
+    if kind == "download":
+        content = (files / id).read_bytes()
+        sys.stdout.buffer.write(content[::-1] if fault == "wrong" else content)
+        return True
+    if fault == "lost":
+        print("error connecting to api.github.com", file=sys.stderr)
+        sys.exit(1)
+    if fault == "hang":
+        (root / "release-held").touch()
+        while (root / "releases.json").exists():
+            time.sleep(.05)
+        sys.exit(1)
+    say(status, data)
+    return True
+
+
 def host_pull(root, method, route):
     """The repository and the host's own pull requests (git_push.py): the
     file:// stand-in for GitHub holds the branches, pulls.json the PRs."""
@@ -174,6 +321,8 @@ def host_pull(root, method, route):
         assert method == "GET"
         data = {"id": 1, "full_name": REPO, "url": f"https://api.github.com/repos/{REPO}",
                 "default_branch": "main", "private": not (root / "github-public").exists()}
+        if (root / "read-only").exists():
+            data["permissions"] = {"admin": False, "push": False, "pull": True}
         print("HTTP/2.0 200 OK\r\n")
         print(json.dumps(data))
         return True

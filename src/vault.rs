@@ -14,6 +14,7 @@ pub(crate) mod providers;
 pub(crate) mod proxy;
 mod routes;
 pub(crate) mod scrub;
+pub(crate) mod signing;
 mod store;
 
 pub(crate) use routes::routes;
@@ -224,7 +225,8 @@ impl Vault {
             .fetch_optional(&db)
             .await?;
         let sealed = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT FROM vault_entries WHERE sealed IS NOT NULL OR previous IS NOT NULL)",
+            "SELECT EXISTS (SELECT FROM vault_entries WHERE sealed IS NOT NULL OR previous IS NOT NULL)
+                OR EXISTS (SELECT FROM vault_signing_keys WHERE sealed IS NOT NULL)",
         )
         .fetch_one(&db)
         .await?;

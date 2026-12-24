@@ -168,7 +168,21 @@ impl Agent {
             });
             return Ok(());
         }
-        let reply = if raw.len() > 131072 {
+        let release = (raw.len() <= 131072)
+            .then(|| serde_json::from_slice::<crate::releases::Request>(&raw).ok())
+            .flatten();
+        let reply = if let Some(request) = release {
+            crate::releases::Caller {
+                app: self.app.clone(),
+                run: self.source,
+                conversation: self.conversation,
+                project: self.project,
+                login: self.login.clone(),
+            }
+            .handle(request)
+            .await
+            .unwrap_or_else(|error| json!({"error":error.1}))
+        } else if raw.len() > 131072 {
             json!({"error":"Job request too large."})
         } else {
             self.dispatch(&raw)

@@ -1,0 +1,125 @@
+//! What a release runs and reads: the project's own steps in the sandbox of a
+//! background job, on a copy of one recorded commit, and that commit itself.
+use super::{git, process, scratch::Scratch};
+use anyhow::{Context, Result, ensure};
+use std::path::{Path, PathBuf};
+use tokio::process::Command;
+
+/// One copy of the commit's files. The steps that share it follow each other.
+pub(crate) struct Copy {
+    dir: PathBuf,
+    scratch: Scratch,
+}
+
+impl Copy {
+    pub(crate) async fn new(repo: &Path, tree: &str) -> Result<Self> {
+        let scratch = process::scratch()?;
+        let dir = scratch.path().join("checkout");
+        tokio::fs::create_dir(&dir).await?;
+        let checkout = git::Checkout {
+            path: repo.to_owned(),
+            base: String::new(),
+        };
+        let flat = git::flat(&checkout, tree).await?;
+        let (repo, tree) = flat
+            .as_ref()
+            .map_or((repo, tree), |f| (f.checkout.path.as_path(), &f.tree));
+        git::task_copy(repo, tree, &dir).await?;
+        Ok(Self { dir, scratch })
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// One step. `files` are the built files, read-only at `/release`.
+    pub(crate) fn command(
+        &self,
+        script: &str,
+        env: &[(&str, String)],
+        files: Option<&Path>,
+    ) -> Result<Command> {
+        let mut cmd = super::sandbox(&self.dir, &self.scratch, true)?;
+        for (name, value) in env {
+            cmd.args(["--setenv", name, value]);
+        }
+        if let Some(files) = files {
+            cmd.arg("--ro-bind").arg(files).args([
+                "/release",
+                "--setenv",
+                "RELEASE_FILES",
+                "/release",
+            ]);
+        }
+        cmd.args(["--", "/bin/sh", "-eu", "-c", script]);
+        Ok(cmd)
+    }
+}
+
+/// Unpack what can be unpacked in `files`, twice for an archive in an
+/// archive, into `out`. No network, and nothing of the server in view.
+pub(crate) fn unpack(files: &Path, out: &Path) -> Command {
+    let mut cmd = process::command(Path::new("/usr/bin/bwrap"), Path::new("/"));
+    cmd.args([
+        "--unshare-all",
+        "--unshare-user",
+        "--disable-userns",
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop",
+        "ALL",
+    ]);
+    for path in ["/usr", "/bin", "/lib", "/lib64", "/etc/ld.so.cache"] {
+        cmd.args(["--ro-bind-try", path, path]);
+    }
+    cmd.args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
+        .arg("--ro-bind")
+        .arg(files)
+        .arg("/files")
+        .arg("--bind")
+        .arg(out)
+        .args(["/out", "--chdir", "/out", "--", "/bin/sh", "-c"])
+        .arg(include_str!("unpack.sh"));
+    cmd
+}
+
+/// A file in a commit, if it is there and not huge.
+pub(crate) async fn read(repo: &Path, commit: &str, path: &str) -> Result<Option<String>> {
+    let mut cmd = git::git(repo);
+    cmd.args(["cat-file", "blob", &format!("{commit}:{path}")]);
+    let (status, out, _) =
+        process::execute(&mut cmd, &[], |p| process::capture(p, 256 << 10)).await?;
+    if !status.success() {
+        return Ok(None);
+    }
+    ensure!(!out.truncated, "file too large");
+    Ok(Some(String::from_utf8(out.bytes)?))
+}
+
+/// The checkout's own commit.
+pub(crate) async fn head(repo: &Path) -> Result<String> {
+    let mut cmd = git::git(repo);
+    cmd.args(["rev-parse", "--verify", "HEAD^{commit}"]);
+    Ok(process::output(&mut cmd, 4096).await?.trim().to_owned())
+}
+
+/// A full commit ID, its tree and its time.
+pub(crate) async fn commit(repo: &Path, name: &str) -> Result<(String, String, i64)> {
+    ensure!(!name.starts_with('-'), "not a commit");
+    let mut cmd = git::git(repo);
+    cmd.args(["show", "-s", "--no-show-signature", "--format=%H %T %ct"])
+        .arg(format!("{name}^{{commit}}"))
+        .arg("--");
+    let text = process::output(&mut cmd, 4096).await?;
+    let mut words = text.split_whitespace();
+    let mut next = || words.next().context("no commit");
+    Ok((next()?.to_owned(), next()?.to_owned(), next()?.parse()?))
+}
+
+/// Whether the commit's own files hold this text, in any case.
+pub(crate) async fn mentions(repo: &Path, commit: &str, text: &str) -> Result<bool> {
+    let mut cmd = git::git(repo);
+    cmd.args(["grep", "-q", "-i", "-a", "-F", "-e", text, commit, "--"]);
+    let (status, _, _) = process::execute(&mut cmd, &[], |p| process::capture(p, 1024)).await?;
+    Ok(status.success())
+}

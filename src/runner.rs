@@ -34,6 +34,7 @@ pub(crate) mod opencode;
 mod pack;
 pub(crate) mod process;
 mod reading;
+pub(crate) mod release;
 pub(crate) mod remote;
 mod scratch;
 mod taps;

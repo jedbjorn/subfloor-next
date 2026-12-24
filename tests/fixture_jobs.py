@@ -3,6 +3,16 @@ import json
 import subprocess
 
 
+def release(request):
+    """The agent's `sc release` calls for tests/releases.py, and what it read."""
+    found = json.loads(request.split("RELEASE_SC ", 1)[1].splitlines()[0])
+    answers = []
+    for args in found:
+        done = subprocess.run(["sc", "release", *args], capture_output=True, text=True, timeout=100)
+        answers.append([done.returncode, (done.stdout or done.stderr).strip()])
+    return " RELEASE_SAID " + json.dumps(answers) + " RELEASE_END"
+
+
 def ask(request, shell="/bin/sh"):
     """Start a job through the shell the CLI gives its model, or read what it
     did in the follow-up the person asked for."""

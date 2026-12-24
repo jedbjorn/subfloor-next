@@ -52,7 +52,9 @@ fn problem_message(code: &str) -> &'static str {
         "branch" => {
             "This checkout has no remote to get a release from, so it cannot update itself."
         }
-        "diverged" => "This checkout has commits of its own, so it cannot update itself. Update it with Git.",
+        "diverged" => {
+            "This checkout has commits of its own, so it cannot update itself. Update it with Git."
+        }
         _ => "Updates could not be checked. The installed version keeps working.",
     }
 }
@@ -252,32 +254,31 @@ async fn check(app: &App) -> sqlx::Result<()> {
     let Some(install) = supported(app) else {
         return Ok(());
     };
-    let (problem, available, commits): (Option<&str>, Option<String>, Option<i32>) =
-        match install.kind {
-            Kind::Archive => {
-                let list = match crate::components::fetch::Upstream::for_updates() {
-                    Ok(upstream) => release::releases(&upstream, release::arch()).await,
-                    Err(_) => Err(crate::components::fetch::Problem::Unreachable),
-                };
-                match list.map(|l| release::pick(&l, &install.version, None)) {
-                    Ok(Pick::Newer(v)) => (None, Some(v.to_string()), None),
-                    Ok(Pick::Platform(_)) => (Some("platform"), None, None),
-                    Ok(_) => (None, None, None),
-                    Err(p) => (Some(p.code()), None, None),
-                }
+    let (problem, available, commits): (Option<&str>, Option<String>, Option<i32>) = match install
+        .kind
+    {
+        Kind::Archive => {
+            let list = match crate::components::fetch::Upstream::for_updates() {
+                Ok(upstream) => release::releases(&upstream, release::arch()).await,
+                Err(_) => Err(crate::components::fetch::Problem::Unreachable),
+            };
+            match list.map(|l| release::pick(&l, &install.version, None)) {
+                Ok(Pick::Newer(v)) => (None, Some(v.to_string()), None),
+                Ok(Pick::Platform(_)) => (Some("platform"), None, None),
+                Ok(_) => (None, None, None),
+                Err(p) => (Some(p.code()), None, None),
             }
-            Kind::Clone => {
-                match release::clone_update(&install.root, &install.version, None).await {
-                    Ok((_, Some(t))) => (
-                        None,
-                        Some(t.version.to_string()),
-                        Some(t.commits.min(99_999) as i32),
-                    ),
-                    Ok(_) => (None, None, None),
-                    Err(p) => (Some(p.code()), None, None),
-                }
-            }
-        };
+        }
+        Kind::Clone => match release::clone_update(&install.root, &install.version, None).await {
+            Ok((_, Some(t))) => (
+                None,
+                Some(t.version.to_string()),
+                Some(t.commits.min(99_999) as i32),
+            ),
+            Ok(_) => (None, None, None),
+            Err(p) => (Some(p.code()), None, None),
+        },
+    };
     sqlx::query("UPDATE server_update SET checked_at=now(),problem=$1,available=$2,commits=$3")
         .bind(problem)
         .bind(available)
@@ -332,6 +333,7 @@ pub async fn idle(app: &App) -> sqlx::Result<bool> {
         "SELECT NOT ((SELECT busy FROM harness_work)
             OR EXISTS(SELECT FROM research_runs WHERE status IN ('queued','running'))
             OR EXISTS(SELECT FROM box_leases)
+            OR EXISTS(SELECT FROM releases WHERE status='running')
             OR EXISTS(SELECT FROM harness_updates WHERE state IN ('requested','running')))",
     )
     .fetch_one(&app.db)

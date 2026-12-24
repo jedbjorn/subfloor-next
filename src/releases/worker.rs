@@ -1,0 +1,849 @@
+//! A release goes step by step, and each step can run again: after a restart
+//! of the server, or when someone lets a failed one go on.
+use super::plan::{FILE, On, Plan, SIGNATURE, SIGNERS, SUMS, Step, name};
+use crate::{
+    App,
+    environments::boxes::release as boxes,
+    github::boundary::{self, Checker, Finding, refused},
+    github::sync,
+    runner::{follow, process, release},
+    vault,
+};
+use anyhow::Context;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::{FromRow, types::Json};
+use std::{
+    fs,
+    io::{Read, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{
+    io::AsyncReadExt,
+    sync::{Notify, watch},
+    task::JoinSet,
+    time::{sleep, timeout},
+};
+use uuid::Uuid;
+
+static WAKE: Notify = Notify::const_new();
+pub(super) fn poke() {
+    WAKE.notify_one();
+}
+
+/// A step that says nothing for this long hangs.
+const SILENT: Duration = Duration::from_secs(2 * 3600);
+
+pub(super) type Outcome<T = ()> = Result<T, Halt>;
+
+/// Why a release does not go on now.
+pub(super) enum Halt {
+    /// One or two sentences for whoever asked, with what must not be sent.
+    Problem(String, Vec<Finding>),
+    /// Ready, and publishing waits for a person.
+    Held,
+    /// An earlier step has to run again.
+    Back(&'static str),
+    /// Someone stopped it.
+    Cancelled,
+    /// The server stops: the next start goes on.
+    Stopping,
+}
+
+pub(super) fn stop(text: impl Into<String>) -> Halt {
+    Halt::Problem(text.into(), Vec::new())
+}
+
+impl From<anyhow::Error> for Halt {
+    fn from(e: anyhow::Error) -> Self {
+        eprintln!(
+            "A release stopped: {}",
+            vault::scrub::scrub(&format!("{e:#}"))
+        );
+        stop("The server could not finish this step. Its log has the reason. Try again.")
+    }
+}
+impl From<sqlx::Error> for Halt {
+    fn from(e: sqlx::Error) -> Self {
+        anyhow::Error::from(e).into()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Built {
+    pub name: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(FromRow)]
+pub(super) struct Row {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub login: String,
+    run_id: Option<Uuid>,
+    pub version: String,
+    pub notes: String,
+    pub prerelease: bool,
+    pub asked_commit: Option<String>,
+    pub repository: String,
+    pub commit_id: Option<String>,
+    pub tree: Option<String>,
+    pub tag: Option<String>,
+    steps: Option<Json<Plan>>,
+    pub step: String,
+    #[sqlx(json)]
+    pub files: Vec<Built>,
+    pub release_id: Option<i64>,
+    pub tag_made: bool,
+    pub revision: i64,
+    /// The repository the project is connected to now.
+    bound: String,
+    path: String,
+}
+
+pub(super) struct Work {
+    pub app: App,
+    pub row: Row,
+}
+
+pub(super) fn folder(app: &App, id: Uuid) -> PathBuf {
+    app.cfg.state.join("releases").join(id.to_string())
+}
+
+pub async fn recover(app: &App) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE releases SET crashes=next_crash(crashes,started_at),
+            status=CASE WHEN next_crash(crashes,started_at)>=$1 THEN 'failed' ELSE 'waiting' END,
+            problem=CASE WHEN next_crash(crashes,started_at)>=$1
+                THEN 'The server stopped several times during this step.' END
+         WHERE status='running'",
+    )
+    .bind(crate::resume::MOST)
+    .execute(&app.db)
+    .await?;
+    Ok(())
+}
+
+/// Built files stay until the release is published or cleaned up, a month at
+/// most, and so does the log of one that is over.
+pub async fn expire(app: &App) -> anyhow::Result<()> {
+    let Ok(entries) = fs::read_dir(app.cfg.state.join("releases")) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let Some(id) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| Uuid::parse_str(n).ok())
+        else {
+            continue;
+        };
+        let keep = sqlx::query_scalar::<_, bool>(
+            "SELECT status IN ('waiting','running','held') OR coalesce(finished_at,created_at)>now()-interval '30 days'
+             FROM releases WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?;
+        if keep != Some(true) {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn worker(app: App, mut stop: watch::Receiver<bool>) {
+    let mut updates = app.events.subscribe();
+    let mut jobs = JoinSet::new();
+    while !*stop.borrow() {
+        while jobs.try_join_next().is_some() {}
+        match next(&app, jobs.len()).await {
+            Ok(Some(id)) => {
+                let (app, stop) = (app.clone(), stop.clone());
+                jobs.spawn(async move {
+                    if let Err(e) = drive(&app, id, stop).await {
+                        eprintln!("Could not record a release: {e}");
+                    }
+                });
+                continue;
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("Releases unavailable: {e}"),
+        }
+        tokio::select! {
+            _ = stop.changed() => break,
+            Some(_) = jobs.join_next() => {},
+            _ = updates.recv() => {},
+            _ = WAKE.notified() => {},
+            _ = sleep(Duration::from_secs(5)) => {},
+        }
+    }
+    while jobs.join_next().await.is_some() {}
+}
+
+/// Clean up what was stopped, then claim one that can go on.
+async fn next(app: &App, running: usize) -> sqlx::Result<Option<Uuid>> {
+    let stopped = sqlx::query_scalar::<_, Uuid>(
+        "SELECT v.id FROM releases v WHERE status IN ('waiting','held','failed') AND (cancel_requested
+            OR (status<>'failed' AND NOT EXISTS(
+                SELECT FROM members m WHERE m.project_id=v.project_id AND m.login=v.login)))",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for id in stopped {
+        if let Some(mut work) = load(app, id).await? {
+            work.clean_up().await?;
+        }
+    }
+    let waiting = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>(
+        "SELECT id,step,after_sprint FROM releases WHERE status='waiting'
+            AND NOT EXISTS(SELECT FROM harness_updates WHERE state='running')
+            AND NOT EXISTS(SELECT FROM machine_maintenance WHERE setup_until>statement_timestamp()
+                AND machine_id='00000000-0000-0000-0000-000000000001')
+         ORDER BY created_at",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for (id, step, sprint) in waiting {
+        if let Some(sprint) = sprint.filter(|_| step == "check")
+            && !merged(app, id, sprint).await?
+        {
+            continue;
+        }
+        let heavy = matches!(step.as_str(), "check" | "build" | "files" | "test");
+        if heavy && !crate::scheduler::job_room(running) {
+            continue;
+        }
+        let claimed = sqlx::query(
+            "UPDATE releases SET status='running',started_at=now(),problem=NULL,findings=NULL
+             WHERE id=$1 AND status='waiting' AND NOT cancel_requested",
+        )
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+        if claimed.rows_affected() == 1 {
+            if heavy {
+                crate::scheduler::job_starting();
+            }
+            app.changed();
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the sprint this release waits for is merged. Its merge commit is
+/// what gets released.
+async fn merged(app: &App, id: Uuid, sprint: Uuid) -> sqlx::Result<bool> {
+    let (works, open, merged, commit) = sqlx::query_as::<_, (bool, bool, bool, Option<String>)>(
+        "WITH pulls AS (SELECT p.id,p.state,p.updated_at FROM pull_requests p, releases v
+            WHERE v.id=$1 AND p.project_id=v.project_id AND granting_sprint(p.run_id)=$2)
+         SELECT coalesce((SELECT status IN ('queued','running','blocked') FROM runs WHERE id=$2),false),
+            EXISTS(SELECT FROM pulls WHERE state='open'),
+            EXISTS(SELECT FROM pulls WHERE state='merged'),
+            (SELECT m.merge_sha FROM merges m JOIN pulls p ON p.id=m.pull_request
+             WHERE m.state='merged' ORDER BY m.merged_at DESC LIMIT 1)",
+    )
+    .bind(id)
+    .bind(sprint)
+    .fetch_one(&app.db)
+    .await?;
+    if works || open {
+        return Ok(false);
+    }
+    if merged {
+        sqlx::query("UPDATE releases SET asked_commit=coalesce(asked_commit,$2) WHERE id=$1")
+            .bind(id)
+            .bind(commit)
+            .execute(&app.db)
+            .await?;
+        return Ok(true);
+    }
+    sqlx::query(
+        "UPDATE releases SET status='failed',finished_at=now(),
+            problem='The work ended without a merge, so there is nothing new to release.'
+         WHERE id=$1 AND status='waiting'",
+    )
+    .bind(id)
+    .execute(&app.db)
+    .await?;
+    app.changed();
+    Ok(false)
+}
+
+async fn load(app: &App, id: Uuid) -> sqlx::Result<Option<Work>> {
+    let row = sqlx::query_as::<_, Row>(
+        "SELECT v.id,v.project_id,v.login,v.run_id,v.version,v.notes,v.prerelease,v.asked_commit,
+            v.repository,v.commit_id,v.tree,v.tag,v.steps,v.step,coalesce(v.files,'[]') AS files,v.release_id,
+            v.tag_made,coalesce(g.revision,0) AS revision,coalesce(g.repository,'') AS bound,p.path
+         FROM releases v JOIN projects p ON p.id=v.project_id
+         LEFT JOIN github_projects g ON g.project_id=v.project_id WHERE v.id=$1",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?;
+    Ok(row.map(|row| Work {
+        app: app.clone(),
+        row,
+    }))
+}
+
+async fn drive(app: &App, id: Uuid, mut stopping: watch::Receiver<bool>) -> sqlx::Result<()> {
+    vault::scrub::settle().await;
+    let Some(mut work) = load(app, id).await? else {
+        return Ok(());
+    };
+    let halt = loop {
+        let step = work.row.step.clone();
+        // Publishing is not left half way by a click.
+        let firm = matches!(step.as_str(), "publish" | "compare");
+        let done = tokio::select! {
+            done = work.step(&step) => done,
+            _ = stopping.wait_for(|s| *s) => Err(Halt::Stopping),
+            _ = asked_to_stop(app, id), if !firm => Err(Halt::Cancelled),
+        };
+        let next = match done {
+            Ok(next) => next,
+            Err(Halt::Back(step)) => step,
+            Err(halt) => break halt,
+        };
+        sqlx::query("UPDATE releases SET step=$2,detail=NULL WHERE id=$1")
+            .bind(id)
+            .bind(next)
+            .execute(&app.db)
+            .await?;
+        work.row.step = next.into();
+        app.changed();
+        if next == "done" {
+            return work.end("published", None, &[]).await;
+        }
+    };
+    match halt {
+        Halt::Stopping | Halt::Back(_) => Ok(()),
+        Halt::Cancelled => work.clean_up().await,
+        Halt::Held => work.end("held", None, &[]).await,
+        Halt::Problem(text, findings) => {
+            work.log(&format!("\n{text}\n"));
+            work.end("failed", Some(&text), &findings).await
+        }
+    }
+}
+
+/// Ends when someone stopped this release or its owner left the project.
+async fn asked_to_stop(app: &App, id: Uuid) {
+    loop {
+        let stopped = sqlx::query_scalar::<_, bool>(
+            "SELECT cancel_requested OR NOT EXISTS(
+                SELECT FROM members m WHERE m.project_id=v.project_id AND m.login=v.login)
+             FROM releases v WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await;
+        if matches!(stopped, Ok(None | Some(true))) {
+            return;
+        }
+        sleep(Duration::from_secs(1)).await;
+    }
+}
+
+fn private_dir(path: &Path) -> std::io::Result<()> {
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(path)
+}
+
+impl Work {
+    fn dir(&self) -> PathBuf {
+        folder(&self.app, self.row.id)
+    }
+
+    /// The release's files, the server's own among them once it signed.
+    pub(super) fn files(&self) -> PathBuf {
+        self.dir().join("files")
+    }
+
+    fn repo_path(&self) -> &Path {
+        Path::new(&self.row.path)
+    }
+
+    fn plan(&self) -> Outcome<Plan> {
+        let plan = self.row.steps.as_ref().map(|p| p.0.clone());
+        plan.ok_or(Halt::Back("check"))
+    }
+
+    fn log(&self, text: &str) {
+        self.log_bytes(text.as_bytes());
+    }
+
+    fn log_bytes(&self, bytes: &[u8]) {
+        let written = private_dir(&self.dir()).and_then(|()| {
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(self.dir().join("log"))?
+                .write_all(bytes)
+        });
+        if let Err(e) = written {
+            eprintln!("Could not write a release's log: {e}");
+        }
+    }
+
+    /// What the step works on, for the line people see.
+    pub(super) async fn now(&self, detail: Option<&str>) -> sqlx::Result<()> {
+        sqlx::query("UPDATE releases SET detail=$2 WHERE id=$1")
+            .bind(self.row.id)
+            .bind(detail)
+            .execute(&self.app.db)
+            .await?;
+        self.app.changed();
+        Ok(())
+    }
+
+    async fn end(
+        &self,
+        status: &str,
+        problem: Option<&str>,
+        findings: &[Finding],
+    ) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE releases SET status=$2,problem=$3,findings=$4,detail=NULL,cancel_requested=false,
+                finished_at=CASE WHEN $2<>'held' THEN now() END WHERE id=$1",
+        )
+        .bind(self.row.id)
+        .bind(status)
+        .bind(problem)
+        .bind((!findings.is_empty()).then(|| Json(&findings[..findings.len().min(50)])))
+        .execute(&self.app.db)
+        .await?;
+        if matches!(status, "published" | "cancelled") {
+            let _ = fs::remove_dir_all(self.files());
+        }
+        self.app.changed();
+        poke();
+        Ok(())
+    }
+
+    /// Stop for good: nothing stays on GitHub or here.
+    async fn clean_up(&mut self) -> sqlx::Result<()> {
+        if self.row.release_id.is_some() || self.row.tag_made {
+            match self.take_back().await {
+                Ok(true) => {}
+                Ok(false) => {
+                    sqlx::query("UPDATE releases SET step='compare' WHERE id=$1")
+                        .bind(self.row.id)
+                        .execute(&self.app.db)
+                        .await?;
+                    let text = "It is published already. A published release stays as it is.";
+                    return self.end("failed", Some(text), &[]).await;
+                }
+                Err(halt) => {
+                    let why = match halt {
+                        Halt::Problem(text, _) => text,
+                        _ => "GitHub did not answer.".into(),
+                    };
+                    let text = format!("Not cleaned up. {why}");
+                    return self.end("failed", Some(&text), &[]).await;
+                }
+            }
+        }
+        self.end("cancelled", None, &[]).await
+    }
+
+    /// One step. Returns the next.
+    async fn step(&mut self, step: &str) -> Outcome<&'static str> {
+        if !self.row.bound.eq_ignore_ascii_case(&self.row.repository) {
+            return Err(stop(
+                "The project is connected to another GitHub repository now. Start a new release.",
+            ));
+        }
+        match step {
+            "check" => self.check().await.map(|()| "build"),
+            "build" => self.build().await.map(|()| "files"),
+            "files" => self.guard().await.map(|()| "test"),
+            "test" => self.test().await.map(|()| "sign"),
+            "sign" => self.sign().await.map(|()| "upload"),
+            "upload" => {
+                let key = self.key().await?;
+                self.whole()?;
+                self.upload(&key).await.map(|()| "publish")
+            }
+            "publish" => {
+                if self.waits().await? {
+                    return Err(Halt::Held);
+                }
+                self.publish().await.map(|()| "compare")
+            }
+            "compare" => {
+                let url = self.compare().await?;
+                sqlx::query("UPDATE releases SET url=$2 WHERE id=$1")
+                    .bind(self.row.id)
+                    .bind(url)
+                    .execute(&self.app.db)
+                    .await?;
+                Ok("done")
+            }
+            other => Err(anyhow::anyhow!("unknown release step {other}").into()),
+        }
+    }
+
+    /// The commit, the project's steps and the name, before any work starts.
+    async fn check(&mut self) -> Outcome {
+        self.log(&format!("== Release {}\n", self.row.version));
+        let described = self.repo().describe().await.map_err(|e| {
+            eprintln!("A release can't read its repository: {e:#}");
+            stop("GitHub can't be reached, or this project's sign-in can't read the repository.")
+        })?;
+        if described["permissions"]["push"] == false {
+            return Err(stop(
+                "This project's GitHub connection may read the repository but not write to it. A release needs the right to write Contents.",
+            ));
+        }
+        let branch = described["default_branch"].as_str().unwrap_or_default();
+        let path = self.repo_path().to_owned();
+        let have = release::head(&path).await?;
+        let newest = sync::fetch(
+            self.row.project_id,
+            &path,
+            &self.row.repository,
+            branch,
+            &have,
+        )
+        .await
+        .map_err(|e| {
+            eprintln!("A release can't fetch its branch: {e:#}");
+            stop(format!("Couldn't fetch {branch} from GitHub. Try again."))
+        })?;
+        let asked = self.row.asked_commit.as_deref().unwrap_or(&newest);
+        let (commit, tree, time) = release::commit(&path, asked)
+            .await
+            .map_err(|_| stop(format!("There is no commit {asked} here.")))?;
+        if !follow::ancestor(&path, &commit, &newest).await? {
+            return Err(stop(format!(
+                "Commit {} is not in {branch} on GitHub. Merge it first.",
+                &commit[..12]
+            )));
+        }
+        let text = release::read(&path, &commit, FILE)
+            .await?
+            .ok_or_else(|| {
+                stop(format!(
+                    "There is no {FILE} in {branch}. It says how this project is built, tested and packaged. An agent can write it: see sc release help."
+                ))
+            })?;
+        let plan = Plan::read(&text).map_err(stop)?;
+        let tag = plan.tag_for(&self.row.version).map_err(stop)?;
+        self.unused(&tag).await?;
+        // Better now than after an hour of building.
+        self.key().await?;
+        sqlx::query(
+            "UPDATE releases SET branch=$2,commit_id=$3,tree=$4,tag=$5,steps=$6 WHERE id=$1",
+        )
+        .bind(self.row.id)
+        .bind(branch)
+        .bind(&commit)
+        .bind(&tree)
+        .bind(&tag)
+        .bind(Json(&plan))
+        .execute(&self.app.db)
+        .await?;
+        self.log(&format!("{tag} from {commit}, {branch}\n"));
+        self.epoch(time)?;
+        self.row.commit_id = Some(commit);
+        self.row.tree = Some(tree);
+        self.row.tag = Some(tag);
+        self.row.steps = Some(Json(plan));
+        Ok(())
+    }
+
+    fn epoch(&self, time: i64) -> Outcome {
+        private_dir(&self.dir()).context("release folder")?;
+        fs::write(self.dir().join("epoch"), time.to_string()).context("release folder")?;
+        Ok(())
+    }
+
+    fn env(&self) -> Vec<(&'static str, String)> {
+        let own = |text: &Option<String>| text.clone().unwrap_or_default();
+        vec![
+            ("RELEASE_VERSION", self.row.version.clone()),
+            ("RELEASE_TAG", own(&self.row.tag)),
+            ("RELEASE_COMMIT", own(&self.row.commit_id)),
+            (
+                "SOURCE_DATE_EPOCH",
+                fs::read_to_string(self.dir().join("epoch")).unwrap_or_else(|_| "0".into()),
+            ),
+        ]
+    }
+
+    async fn copy(&self) -> Outcome<release::Copy> {
+        let tree = self.row.tree.as_deref().ok_or(Halt::Back("check"))?;
+        Ok(release::Copy::new(self.repo_path(), tree).await?)
+    }
+
+    async fn build(&mut self) -> Outcome {
+        let plan = self.plan()?;
+        let copy = self.copy().await?;
+        for step in &plan.build {
+            self.here(&copy, step, None).await?;
+        }
+        self.now(Some("Collecting the files")).await?;
+        let files = self.files();
+        let (root, version) = (copy.dir().to_owned(), self.row.version.clone());
+        let built = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            let found = match plan.collect(&root, &version) {
+                Ok(found) => found,
+                Err(problem) => return Ok(Err(problem)),
+            };
+            if files.exists() {
+                fs::remove_dir_all(&files)?;
+            }
+            private_dir(&files)?;
+            let mut built = Vec::new();
+            for path in found {
+                let to = files.join(name(&path));
+                fs::copy(&path, &to)?;
+                built.push(fingerprint(&to)?);
+            }
+            Ok(Ok(built))
+        })
+        .await
+        .context("collecting")??
+        .map_err(stop)?;
+        self.record(built).await
+    }
+
+    async fn record(&mut self, files: Vec<Built>) -> Outcome {
+        sqlx::query("UPDATE releases SET files=$2 WHERE id=$1")
+            .bind(self.row.id)
+            .bind(Json(&files))
+            .execute(&self.app.db)
+            .await?;
+        self.row.files = files;
+        Ok(())
+    }
+
+    /// The files are here and are the ones that were recorded.
+    fn whole(&self) -> Outcome {
+        let same = !self.row.files.is_empty()
+            && tokio::task::block_in_place(|| {
+                self.row.files.iter().all(|f| {
+                    fingerprint(&self.files().join(&f.name)).is_ok_and(|now| now.sha256 == f.sha256)
+                })
+            });
+        if same {
+            Ok(())
+        } else {
+            Err(Halt::Back("build"))
+        }
+    }
+
+    /// The leak guard: over the notes, the files and what is in them.
+    async fn guard(&mut self) -> Outcome {
+        self.whole()?;
+        let commit = self.row.commit_id.clone().ok_or(Halt::Back("check"))?;
+        let checker = Checker::load(&self.repo()).await.map_err(stop)?;
+        let mut found: Vec<Finding> = checker
+            .text("release notes", &self.row.notes)
+            .into_iter()
+            // A private detail in words is replaced when they are sent.
+            .filter(|f| f.stand_in.is_none())
+            .collect();
+        found.extend(super::scan::files(checker, self.repo_path(), &commit, &self.files()).await?);
+        if found.is_empty() {
+            return Ok(());
+        }
+        boundary::name(
+            &self.app.db,
+            self.row.run_id.unwrap_or_default(),
+            &mut found,
+        )
+        .await?;
+        Err(Halt::Problem(refused(&found), found))
+    }
+
+    async fn test(&mut self) -> Outcome {
+        self.whole()?;
+        let plan = self.plan()?;
+        let (here, there): (Vec<_>, Vec<_>) = plan.test.iter().partition(|s| s.on == On::Server);
+        if !here.is_empty() {
+            let copy = self.copy().await?;
+            for step in here {
+                self.here(&copy, step, Some(&self.files())).await?;
+            }
+        }
+        if !there.is_empty() {
+            self.on_box(&there).await?;
+        }
+        Ok(())
+    }
+
+    /// Run one step in the sandbox on this server.
+    async fn here(&self, copy: &release::Copy, step: &Step, files: Option<&Path>) -> Outcome {
+        self.now(Some(&step.name)).await?;
+        self.log(&format!("\n== {}\n", step.name));
+        let mut cmd = copy.command(&step.run, &self.env(), files)?;
+        let (reader, writer) = std::io::pipe().context("pipe")?;
+        let mut out =
+            tokio::net::unix::pipe::Receiver::from_owned_fd(std::os::fd::OwnedFd::from(reader))
+                .context("pipe")?;
+        let mut child = cmd
+            .stdin(Stdio::null())
+            .stdout(writer.try_clone().context("pipe")?)
+            .stderr(writer)
+            .spawn()
+            .context("start a release step")?;
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        let _group = process::ProcessGroup(child.id().context("missing step PID")? as i32);
+        let hangs = || stop(format!("{} said nothing for two hours.", step.name));
+        let mut buf = vec![0; 64 * 1024];
+        loop {
+            let read = timeout(SILENT, out.read(&mut buf)).await;
+            match read.map_err(|_| hangs())?.context("read a step's output")? {
+                0 => break,
+                n => self.log_bytes(&buf[..n]),
+            }
+        }
+        let status = timeout(SILENT, child.wait()).await.map_err(|_| hangs())?;
+        let status = status.context("wait for a step")?;
+        if status.success() {
+            return Ok(());
+        }
+        Err(self.failed(&step.name, status.code()))
+    }
+
+    fn failed(&self, name: &str, code: Option<i32>) -> Halt {
+        let code = code.map_or(String::new(), |c| format!(" (exit {c})"));
+        stop(format!("{name} failed{code}. The log has the reason."))
+    }
+
+    async fn on_box(&self, steps: &[&Step]) -> Outcome {
+        self.now(Some("Waiting for a test box")).await?;
+        let why: String = format!("Release {}", self.row.version)
+            .chars()
+            .take(80)
+            .collect();
+        let held = boxes::take(
+            &self.app,
+            self.row.project_id,
+            &self.row.login,
+            self.row.id,
+            &why,
+        )
+        .await?
+        .map_err(stop)?;
+        self.log(&format!("\n== On {}\n", held.name));
+        let result = self.use_box(&held, steps).await;
+        held.release().await;
+        result
+    }
+
+    async fn use_box(&self, held: &boxes::TestBox, steps: &[&Step]) -> Outcome {
+        self.now(Some("Sending the files to the test box")).await?;
+        let files: Vec<_> = self
+            .row
+            .files
+            .iter()
+            .map(|f| self.files().join(&f.name))
+            .collect();
+        let commit = self.row.commit_id.as_deref().ok_or(Halt::Back("check"))?;
+        if !held.put(self.repo_path(), commit, &files).await? {
+            return Err(stop("The test box did not take the files. Try again."));
+        }
+        for step in steps {
+            self.now(Some(&step.name)).await?;
+            self.log(&format!("\n== {}\n", step.name));
+            let (output, code) = held.run(&step.run, &self.env()).await?;
+            self.log(&output);
+            match code {
+                Some(0) => {}
+                None => {
+                    return Err(stop(format!(
+                        "The connection to the test box ended during {}. Try again.",
+                        step.name
+                    )));
+                }
+                code => return Err(self.failed(&step.name, code)),
+            }
+        }
+        Ok(())
+    }
+
+    /// The project's signing key. The server makes it for the first release.
+    async fn key(&self) -> Outcome<vault::signing::Public> {
+        let vault = vault::get()
+            .ok_or_else(|| stop("This server has no vault to keep the signing key in."))?;
+        vault
+            .signing_key(self.row.project_id)
+            .await
+            .map_err(|e| stop(format!("No signing key: {}", crate::ApiError::from(e).1)))
+    }
+
+    async fn sign(&mut self) -> Outcome {
+        self.whole()?;
+        let mut built = self.row.files.clone();
+        built.retain(|f| ![SUMS, SIGNATURE, SIGNERS].contains(&f.name.as_str()));
+        let sums: String = built
+            .iter()
+            .map(|f| format!("{}  {}\n", f.sha256, f.name))
+            .collect();
+        let key = self.key().await?;
+        let vault = vault::get().context("vault")?;
+        let signature = vault
+            .sign_release(self.row.project_id, &key, sums.as_bytes())
+            .await
+            .map_err(|e| stop(format!("Not signed: {}", crate::ApiError::from(e).1)))?;
+        let signers = format!(
+            "{} namespaces=\"{}\" {}\n",
+            self.row.repository,
+            vault::signing::NAMESPACE,
+            key.line()
+        );
+        for (name, text) in [(SUMS, &sums), (SIGNATURE, &signature), (SIGNERS, &signers)] {
+            let path = self.files().join(name);
+            fs::write(&path, text).context("write the checksums")?;
+            built.push(fingerprint(&path).context("read the checksums")?);
+        }
+        sqlx::query("UPDATE releases SET signing_key=$2 WHERE id=$1")
+            .bind(self.row.id)
+            .bind(key.id)
+            .execute(&self.app.db)
+            .await?;
+        self.record(built).await
+    }
+
+    /// Whether publishing is a person's step and nobody took it yet.
+    async fn waits(&self) -> Outcome<bool> {
+        Ok(sqlx::query_scalar(&format!(
+            "SELECT v.approved_by IS NULL AND ({}) FROM releases v WHERE v.id=$1",
+            super::WAITS
+        ))
+        .bind(self.row.id)
+        .fetch_one(&self.app.db)
+        .await?)
+    }
+}
+
+fn fingerprint(path: &Path) -> std::io::Result<Built> {
+    let mut file = fs::File::open(path)?;
+    let (mut sum, mut size) = (Sha256::new(), 0);
+    let mut buf = vec![0; 1 << 20];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        size += n as u64;
+        sum.update(&buf[..n]);
+    }
+    Ok(Built {
+        name: name(path),
+        size,
+        sha256: format!("{:x}", sum.finalize()),
+    })
+}

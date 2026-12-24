@@ -213,6 +213,10 @@ pub async fn state(
         .iter()
         .any(|r| Some(r.0) == pid && r.1["shared"] == true);
     let projects: Vec<_> = rows.into_iter().map(|r| r.1).collect();
+    let release = match pid {
+        Some(id) => crate::releases::current(&app, id, &login).await?,
+        None => None,
+    };
     let delivery_defaults = match pid {
         Some(id) => Some(defaults::current(db, id, &login).await?),
         None => None,
@@ -339,7 +343,7 @@ pub async fn state(
     };
     Ok(Json(
         json!({"build":crate::server_update::running(),"update_result":update_result,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,
-        "decisions":decisions,"team_work":team_work,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
+        "decisions":decisions,"team_work":team_work,"release":release,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
         "commands_default":crate::commands::server_default(db).await?,
         "preferences":prefs,"presets":presets,"delivery_defaults":delivery_defaults,"opencode":opencode,

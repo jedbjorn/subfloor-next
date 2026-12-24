@@ -6,7 +6,7 @@ pub(super) mod json;
 
 use super::boundary::Checker;
 use crate::{login::program, runner::process};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use sqlx::PgPool;
 use std::{path::Path, time::Duration};
@@ -55,6 +55,14 @@ pub(crate) enum Read<'a> {
     CheckRun(i64),
     /// One check run's annotations, first page only. For CI repairs.
     Annotations(i64),
+    /// The tag a release is to have, and nothing else about tags.
+    Tag(&'a str),
+    /// The releases there are, drafts included.
+    Releases,
+    /// One release the host made, by GitHub's number.
+    Release(i64),
+    /// Its files.
+    Assets(i64),
 }
 
 /// The only changes the host makes on GitHub. Each is a fixed endpoint in
@@ -78,7 +86,9 @@ pub(crate) enum Write<'a> {
     },
     /// Mark a draft PR ready for review: one fixed GraphQL mutation on the
     /// node ID GitHub gave for that PR. Nothing else goes to GraphQL.
-    MarkReady { node: &'a str },
+    MarkReady {
+        node: &'a str,
+    },
     /// Squash-merge PR `number` only while its head is still `sha`, so
     /// GitHub itself refuses when someone pushed since the checks.
     Merge {
@@ -87,7 +97,38 @@ pub(crate) enum Write<'a> {
         title: &'a str,
     },
     /// Delete a host `sf/` branch after its merge. Never another ref.
-    DeleteRef { branch: &'a str },
+    DeleteRef {
+        branch: &'a str,
+    },
+    /// A release that nobody sees yet, for one full commit ID.
+    DraftRelease {
+        tag: &'a str,
+        commit: &'a str,
+        title: &'a str,
+        notes: &'a str,
+        prerelease: bool,
+    },
+    /// Make a new tag. GitHub refuses when the name is taken, so this can
+    /// never move one.
+    CreateTag {
+        tag: &'a str,
+        commit: &'a str,
+    },
+    /// Show a draft release to everyone.
+    PublishRelease {
+        id: i64,
+    },
+    /// Take back a draft, a file of a draft or a tag made for one. The caller
+    /// checks that it is the host's own and was never published.
+    DeleteRelease {
+        id: i64,
+    },
+    DeleteAsset {
+        id: i64,
+    },
+    DeleteTag {
+        tag: &'a str,
+    },
 }
 
 /// The one GraphQL document the host ever sends.
@@ -111,6 +152,22 @@ fn valid_node(id: &str) -> bool {
 
 const ACCEPT: &str = "Accept: application/vnd.github+json";
 const VERSION: &str = "X-GitHub-Api-Version: 2026-03-10";
+
+fn full_commit(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// A tag name that means the same in Git, in a path and in a URL.
+pub(crate) fn valid_tag(name: &str) -> bool {
+    (1..=100).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !name.ends_with(['.', '/'])
+        && !name.contains("..")
+        && !name.ends_with(".lock")
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
+}
 
 /// The repository-relative path of a read. Every part is validated or fixed.
 fn read_path(read: &Read<'_>, repository: &str) -> Result<String> {
@@ -138,6 +195,19 @@ fn read_path(read: &Read<'_>, repository: &str) -> Result<String> {
         Read::Annotations(id) => {
             ensure!(id > 0);
             format!("check-runs/{id}/annotations?per_page=100")
+        }
+        Read::Tag(tag) => {
+            ensure!(valid_tag(tag));
+            format!("git/ref/tags/{tag}")
+        }
+        Read::Releases => "releases?per_page=100".into(),
+        Read::Release(id) => {
+            ensure!(id > 0);
+            format!("releases/{id}")
+        }
+        Read::Assets(id) => {
+            ensure!(id > 0);
+            format!("releases/{id}/assets?per_page=100")
         }
         Read::Commit(id)
         | Read::Checks(id)
@@ -224,6 +294,66 @@ fn write_request(write: &Write<'_>) -> Result<(&'static str, Target, Option<Valu
                 204,
             )
         }
+        Write::DraftRelease {
+            tag,
+            commit,
+            title,
+            notes,
+            prerelease,
+        } => {
+            ensure!(valid_tag(tag) && full_commit(commit));
+            ensure!(!title.trim().is_empty() && title.len() <= 256 && notes.len() <= 125_000);
+            (
+                "POST",
+                Target::Repo("releases".into()),
+                Some(serde_json::json!({
+                    "tag_name": tag, "target_commitish": commit, "name": title, "body": notes,
+                    "draft": true, "prerelease": prerelease,
+                })),
+                201,
+            )
+        }
+        Write::CreateTag { tag, commit } => {
+            ensure!(valid_tag(tag) && full_commit(commit));
+            (
+                "POST",
+                Target::Repo("git/refs".into()),
+                Some(serde_json::json!({ "ref": format!("refs/tags/{tag}"), "sha": commit })),
+                201,
+            )
+        }
+        Write::PublishRelease { id } => {
+            ensure!(id > 0);
+            (
+                "PATCH",
+                Target::Repo(format!("releases/{id}")),
+                // GitHub decides by date and version which one is the latest.
+                Some(serde_json::json!({ "draft": false, "make_latest": "legacy" })),
+                200,
+            )
+        }
+        Write::DeleteRelease { id } => {
+            ensure!(id > 0);
+            ("DELETE", Target::Repo(format!("releases/{id}")), None, 204)
+        }
+        Write::DeleteAsset { id } => {
+            ensure!(id > 0);
+            (
+                "DELETE",
+                Target::Repo(format!("releases/assets/{id}")),
+                None,
+                204,
+            )
+        }
+        Write::DeleteTag { tag } => {
+            ensure!(valid_tag(tag));
+            (
+                "DELETE",
+                Target::Repo(format!("git/refs/tags/{tag}")),
+                None,
+                204,
+            )
+        }
     })
 }
 
@@ -245,7 +375,20 @@ fn texts<'a>(write: &Write<'a>) -> Vec<(&'static str, &'a str)> {
         ],
         Write::UpdatePull { body, .. } => vec![("pull request body", body)],
         Write::Merge { title, .. } => vec![("merge message", title)],
-        Write::MarkReady { .. } | Write::DeleteRef { .. } => Vec::new(),
+        Write::DraftRelease {
+            tag, title, notes, ..
+        } => vec![
+            ("tag", tag),
+            ("release title", title),
+            ("release notes", notes),
+        ],
+        Write::CreateTag { tag, .. } => vec![("tag", tag)],
+        Write::MarkReady { .. }
+        | Write::DeleteRef { .. }
+        | Write::PublishRelease { .. }
+        | Write::DeleteRelease { .. }
+        | Write::DeleteAsset { .. }
+        | Write::DeleteTag { .. } => Vec::new(),
     }
 }
 
@@ -399,7 +542,7 @@ impl Repository<'_> {
             .filter(|f| f.stand_in.is_none())
             .collect();
         ensure!(found.is_empty(), super::boundary::refused(&found));
-        for field in ["title", "body", "commit_title"] {
+        for field in ["title", "body", "commit_title", "name"] {
             if let Some(Value::String(text)) = body.as_mut().and_then(|b| b.get_mut(field)) {
                 *text = checker.redact(text);
             }
@@ -444,6 +587,124 @@ impl Repository<'_> {
         let (_, out, _) = raw??;
         ensure!(!out.truncated, "output exceeds the limit");
         reply(&String::from_utf8(out.bytes)?, expect)
+    }
+
+    /// A read whose refusal matters: any answer GitHub gives, with its status.
+    pub(crate) async fn look(&self, read: Read<'_>) -> Result<Reply> {
+        let route = self.route(&read_path(&read, self.name)?);
+        self.answer(
+            arguments("GET", false, &route),
+            None,
+            Duration::from_secs(30),
+        )
+        .await
+    }
+
+    /// The same for a write: also "you may not", which a person has to hear.
+    pub(crate) async fn attempt(&self, write: Write<'_>) -> Result<Reply> {
+        let (method, target, mut body, _) = write_request(&write)?;
+        self.guard(&write, &mut body).await?;
+        let input = body.as_ref().map(serde_json::to_vec).transpose()?;
+        let args = arguments(method, input.is_some(), &self.target(&target));
+        self.answer(args, input, Duration::from_secs(30)).await
+    }
+
+    async fn answer(
+        &self,
+        args: Vec<String>,
+        input: Option<Vec<u8>>,
+        wait: Duration,
+    ) -> Result<Reply> {
+        ensure!(self.bound(None).await?, "binding changed");
+        let mut cmd = self.command().await;
+        cmd.0.args(args);
+        let raw = timeout(
+            wait,
+            process::execute(&mut cmd.0, input.as_deref().unwrap_or(&[]), |pipe| {
+                process::capture(pipe, 4 * 1024 * 1024)
+            }),
+        )
+        .await;
+        cmd.finish().await;
+        let (_, out, _) = raw??;
+        ensure!(!out.truncated, "output exceeds the limit");
+        answered(&String::from_utf8(out.bytes)?)
+    }
+
+    /// Add one file to a draft release, straight from the host's own copy.
+    /// `gh` signs the request in; the address is fixed but for the name.
+    pub(crate) async fn upload(&self, release: i64, name: &str, file: &Path) -> Result<Reply> {
+        ensure!(release > 0 && valid_asset(name) && file.is_absolute());
+        let size = tokio::fs::metadata(file).await?.len();
+        let mut args: Vec<String> = [
+            "api",
+            "--hostname",
+            "github.com",
+            "--method",
+            "POST",
+            "--include",
+            "--input",
+        ]
+        .map(str::to_owned)
+        .into();
+        args.push(file.to_str().context("file name")?.to_owned());
+        args.extend(
+            [
+                "-H",
+                ACCEPT,
+                "-H",
+                VERSION,
+                "-H",
+                "Content-Type: application/octet-stream",
+            ]
+            .map(str::to_owned),
+        );
+        args.push(format!(
+            "https://uploads.github.com/repos/{}/releases/{release}/assets?name={}",
+            self.name,
+            name.replace('+', "%2B")
+        ));
+        self.answer(args, None, transfer(size)).await
+    }
+
+    /// What GitHub serves for one file: its SHA-256 and size.
+    pub(crate) async fn fetch_asset(&self, asset: i64, size: u64) -> Result<(String, u64)> {
+        ensure!(asset > 0);
+        ensure!(self.bound(None).await?, "binding changed");
+        let route = self.route(&format!("releases/assets/{asset}"));
+        let mut cmd = self.command().await;
+        cmd.0.args([
+            "api",
+            "--hostname",
+            "github.com",
+            "--method",
+            "GET",
+            "-H",
+            "Accept: application/octet-stream",
+            "-H",
+            VERSION,
+            &route,
+        ]);
+        let run = process::execute(&mut cmd.0, &[], |mut pipe| async move {
+            use sha2::Digest;
+            use tokio::io::AsyncReadExt;
+            let (mut sum, mut total) = (sha2::Sha256::new(), 0u64);
+            let mut buf = vec![0; 256 * 1024];
+            loop {
+                let n = pipe.read(&mut buf).await?;
+                if n == 0 {
+                    break;
+                }
+                total += n as u64;
+                sum.update(&buf[..n]);
+            }
+            Ok((format!("{:x}", sum.finalize()), total))
+        });
+        let raw = timeout(transfer(size), run).await;
+        cmd.finish().await;
+        let (status, found, _) = raw??;
+        ensure!(status.success(), "process exited with {status}");
+        Ok(found)
     }
 
     fn target(&self, target: &Target) -> String {
@@ -691,6 +952,8 @@ fn listed(read: &Read<'_>) -> bool {
             | Read::Annotations(_)
             | Read::OpenAlerts(_)
             | Read::OpenPulls(_)
+            | Read::Releases
+            | Read::Assets(_)
     )
 }
 
@@ -830,6 +1093,40 @@ pub(super) fn identifies(repo: &str, url: &Value, path: &str) -> bool {
 pub(crate) struct Reply {
     pub status: u16,
     pub body: Value,
+}
+
+/// A file name GitHub keeps as it is.
+pub(crate) fn valid_asset(name: &str) -> bool {
+    (1..=200).contains(&name.len())
+        && !name.starts_with(['.', '-'])
+        && !name.ends_with('.')
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-._+".contains(&c))
+}
+
+/// How long one file may take: minutes, and more for a large one on a slow line.
+fn transfer(size: u64) -> Duration {
+    Duration::from_secs(300 + size / (100 * 1024))
+}
+
+/// Any answer from GitHub, whatever its status.
+fn answered(raw: &str) -> Result<Reply> {
+    let status = raw
+        .lines()
+        .next()
+        .filter(|l| l.starts_with("HTTP/"))
+        .and_then(|l| l.split_ascii_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .context("Missing response status")?;
+    let body = raw
+        .split_once("\r\n\r\n")
+        .or_else(|| raw.split_once("\n\n"))
+        .map_or("", |(_, body)| body)
+        .trim();
+    // An error page need not be JSON.
+    let body = json::parse(body.as_bytes(), None).unwrap_or_default();
+    Ok(Reply { status, body })
 }
 
 fn reply(raw: &str, expect: u16) -> Result<Reply> {

@@ -543,6 +543,10 @@ impl Vault {
         )
         .execute(&mut *tx)
         .await?;
+        // A release signs with a new key from here on.
+        sqlx::query("UPDATE vault_signing_keys SET sealed=NULL")
+            .execute(&mut *tx)
+            .await?;
         event(&mut tx, None, "reset", false).await?;
         let stamp: String = sqlx::query_scalar(
             "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD\"T\"HH24MISS\"Z\"')",

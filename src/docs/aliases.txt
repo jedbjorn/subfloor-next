@@ -25,6 +25,7 @@ delivery#keep-a-finished-output proof expired|expired proof|proof expires|output
 delivery#keep-roadmap-streams-specific roadmap|streams|split stream|consolidate a feature
 delivery#live-drive-on-dev live drive results|live drive receipt|live drive failed
 delivery#local-server-cli cli|server cli
+delivery#make-a-release release|releases|publish|publish a release|cut a release|sc release|release json|checksums|signing key|sha256sums|publish a version
 delivery#maintain-dependencies-across-projects dependabot|maintenance|security alerts|sync github
 delivery#progress-and-private-timing timing|forecast|estimate
 delivery#read-the-result-of-each-dev-check dev check|verification guide|verification results|read a dev check

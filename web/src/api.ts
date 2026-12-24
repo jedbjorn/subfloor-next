@@ -686,6 +686,8 @@ export interface State {
   decisions: Decision[]
   /** Teammates' open Builds and Sprints. */
   team_work: TeamWork[]
+  /** The project's release that is under way or did not finish. */
+  release: import('./releases').Release | null
   user: string
   is_owner: boolean
   /** The version this server runs. */

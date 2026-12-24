@@ -429,6 +429,20 @@ pub async fn bundle(worktree: &Path, scratch: &Path) -> Result<Bundle> {
     } else {
         head
     };
+    Ok(Bundle {
+        uncommitted,
+        ..packed(worktree, commit, file).await?
+    })
+}
+
+/// One commit with its history, for a release's tests.
+pub async fn pack(repo: &Path, commit: &str, scratch: &Path) -> Result<Bundle> {
+    ensure!(object_id(commit), "not a commit");
+    let file = tempfile::NamedTempFile::new_in(scratch)?;
+    packed(repo, commit.to_owned(), file).await
+}
+
+async fn packed(worktree: &Path, commit: String, file: tempfile::NamedTempFile) -> Result<Bundle> {
     // A bundle carries refs, so name the commit under a private ref just
     // long enough to pack it. The ref is removed whatever happens.
     let reference = format!("refs/subfloor/box-put/{}", uuid::Uuid::new_v4().simple());
@@ -449,7 +463,7 @@ pub async fn bundle(worktree: &Path, scratch: &Path) -> Result<Bundle> {
         file,
         reference,
         commit,
-        uncommitted,
+        uncommitted: false,
     })
 }
 
@@ -479,7 +493,11 @@ pub async fn put(
     scratch: &Path,
     project: uuid::Uuid,
 ) -> Result<Put> {
-    let bundle = bundle(worktree, scratch).await?;
+    send(target, &bundle(worktree, scratch).await?, project).await
+}
+
+/// Unpack a bundle in the project's work dir on the box.
+pub async fn send(target: &Target, bundle: &Bundle, project: uuid::Uuid) -> Result<Put> {
     let size = std::fs::metadata(bundle.file.path())?.len();
     let dir = work_dir(project);
     // Ten minutes, and a second for every further megabyte: a slow line may
@@ -499,7 +517,7 @@ pub async fn put(
     };
     Ok(Put {
         outcome,
-        commit: bundle.commit,
+        commit: bundle.commit.clone(),
         uncommitted: bundle.uncommitted,
     })
 }

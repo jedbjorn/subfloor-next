@@ -327,7 +327,7 @@ A sprint whose PR waits for your click stands under **Needs attention** and coun
 
 To keep one sprint's PR for yourself, untick **Merge when verified** in the form, say "leave the pull request to me" in the chat, or `--no-merge`. A quick fix or a single Build waits for your word.
 
-Subfloor asks a project admin once, where you start work: **Does merging to main deploy to a server?** Publishing a release or package does not count. The question holds nothing up. Until it is answered, finished sprints and mini-sprints merge as after **No**, so if merging deploys to a server, answer before the first one. **Yes** leaves every merge to your own click on that pull request, **Merge when ready**, also for a sprint started before you answered. ADM asks it during setup too. Change the answer under **Settings → GitHub → Merging deploys to a server** or with `./scripts/subfloor cli merge PROJECT_ID --deploys on` or `off`. Agents never deploy to a server or touch production. They may run a release when the work calls for it or you ask, as far as their tools reach: they hold no GitHub sign-in.
+Subfloor asks a project admin once, where you start work: **Does merging to main deploy to a server?** Publishing a release or package does not count. The question holds nothing up. Until it is answered, finished sprints and mini-sprints merge as after **No**, so if merging deploys to a server, answer before the first one. **Yes** leaves every merge to your own click on that pull request, **Merge when ready**, also for a sprint started before you answered. ADM asks it during setup too. Change the answer under **Settings → GitHub → Merging deploys to a server** or with `./scripts/subfloor cli merge PROJECT_ID --deploys on` or `off`. Agents never deploy to a server or touch production. They may run [a release](#make-a-release) when the work calls for it or you ask.
 
 With your word, the server merges when all of this holds at the PR's current head: the giver can still merge here, the GitHub connection is the one you gave it for, REV approved exactly that tree, the checks allow it under the project's CI setting (Off: not needed when you ask for that one PR, while a sprint or mini-sprint still waits for what GitHub runs and stops at a red check REV has not judged; Advisory: recorded once finished; Required: the selected checks green), and GitHub says it can merge. It marks a draft ready and squash-merges with the PR title, telling GitHub the exact head it checked. A restart halfway merges once.
 
@@ -369,6 +369,29 @@ git branch --no-track "$branch" "$commit" &&
 ```
 
 If that branch name already exists, choose another. For an existing PR, compare the proposed commit's tree with the final candidate using `git rev-parse 'YOUR_REF^{tree}'` in a copy containing that ref. A matching tree tells you the tracked files and modes agree. It says nothing about the remote review, CI status, running environment or authorization to deploy. You retain control of the PR, merge and release.
+
+## Make a release
+
+Ask DEV or PLN: "Release 1.4.0", or "release this once it is merged". DEV may also start one when the work calls for it. The project needs [its GitHub connection](#check-a-github-pull-request).
+
+A project says once how it is built, tested and packaged, in `.subfloor/release.json` in its repository. DEV writes it with the first release and it changes through review like the code. `sc release help` prints the format. Build steps run on the server in a sandbox, on a fresh copy of one commit of the default branch. Tests run there too or on a [test box](admin.md#choose-a-dev-environment).
+
+The server does what no agent may do. It checks that the commit is on the default branch and the version is new, looks for secrets and private details in the notes, the files and the archives in them, writes `SHA256SUMS`, signs it with a key only the server has, uploads everything as a draft, makes the tag, publishes, downloads every file again and compares it. Nobody sees half a release, and an existing tag never moves.
+
+One line on the project's chat page says where it stands, with **Stop**. After a failure, **Try again** goes on at the step that failed and **Clean up** takes the draft away. When the code has to change, merge the fix and start the same version again. **Settings → Releases** lists them with their logs. A found value that is fine to publish: an admin chooses **Allow** there.
+
+Publishing never deploys to a server. If it does in your project, say so under **Settings → Releases → Publishing deploys to a server**. Then everything is made ready and waits for an admin's **Publish**. Until someone answers, the answer for merging counts. A release started by a member who is no admin waits as well.
+
+Tags and releases need a GitHub sign-in that can write Contents, and Workflows when the release changes files in `.github/workflows`. The server says so when yours cannot. With the server's `gh` sign-in, its owner runs `gh auth refresh -h github.com -s repo,workflow`.
+
+To check a download, take `SHA256SUMS`, `SHA256SUMS.sig` and `allowed_signers` from the release too:
+
+```sh
+ssh-keygen -Y verify -f allowed_signers -I OWNER/REPOSITORY -n file -s SHA256SUMS.sig < SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+The key stays the same from release to release; its fingerprint is under **Settings → Releases**. Resetting the vault key makes a new one.
 
 ## Check a GitHub pull request
 
