@@ -12,9 +12,13 @@ ALTER TABLE handoff_offers
     DROP CONSTRAINT handoff_offers_role_check,
     ADD CONSTRAINT handoff_offers_role_check CHECK (role IN ('PLN','DEV','REV','ADM'));
 
--- Some projects deploy to production when their default branch changes. An
--- admin says so, and then a sprint merges only on the person's own word.
-ALTER TABLE projects ADD COLUMN merge_deploys boolean NOT NULL DEFAULT false;
+-- Some projects publish or deploy when their default branch changes. An admin
+-- says whether, and where it does a sprint merges only on the person's own
+-- word. Null: nobody said yet, so merges wait and the person is asked once.
+ALTER TABLE projects ADD COLUMN merge_deploys boolean;
+-- A sprint or mini-sprint whose merges wait for that answer.
+ALTER TABLE runs ADD COLUMN merge_asks boolean NOT NULL DEFAULT false;
+CREATE INDEX runs_merge_asks ON runs(conversation_id) WHERE merge_asks;
 
 -- Another role passed this on to a turn: the person did not write it.
 ALTER TABLE run_inputs ADD COLUMN passed_on boolean NOT NULL DEFAULT false;

@@ -8,13 +8,14 @@
   import NextLead from './NextLead.svelte'
   import { openFeature } from './planView'
   import { mergeSettings } from './mergeSettings.svelte'
+  import MergeQuestion from './MergeQuestion.svelte'
 
   let { preview, changed, refresh, busy }: {
     preview: ReturnType<typeof sprintPreview>; changed: boolean; refresh: () => void; busy: boolean
   } = $props()
   let { feature, issue, request, matches, occupied, specs } = $derived(preview)
   let project = $derived(ws.project!)
-  $effect(() => { mergeSettings.load(project.id) })
+  $effect(() => { mergeSettings.load(project.id, true) })
 </script>
 
 {#snippet lead(role: string, route: LeadRequest)}
@@ -73,6 +74,7 @@
       {@render lead('DEV', request.selection)}
       {@render lead('REV', request.reviewer!)}
     </div>
+    <MergeQuestion/>
     <details>
       <summary>Scope and checks · {specs.length} {specs.length === 1 ? 'spec' : 'specs'}</summary>
       {#if feature.summary}<p>{feature.summary}</p>{/if}
@@ -81,7 +83,7 @@
       <code>{project.verify}</code>
       {#if project.check_labels?.length}<p>{project.check_labels.join(' · ')}</p>{/if}
       {#if request.live_drive}<code>{project.live_drive}</code>{/if}
-      <p>{!mergeSettings.github ? 'No merge or deployment.' : mergeSettings.merge_deploys ? 'Leaves the pull requests for you to merge.' : 'Merges each approved PR when its checks pass · Pause merges on the sprint card.'}</p>
+      <p>{!mergeSettings.github ? 'No merge or deployment.' : mergeSettings.merge_deploys !== false ? 'Leaves the pull requests for you to merge.' : 'Merges each approved PR when its checks pass · Pause merges on the sprint card.'}</p>
     </details>
   {/if}
 </div>

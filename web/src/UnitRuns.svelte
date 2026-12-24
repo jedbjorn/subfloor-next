@@ -8,17 +8,20 @@
   import { ProgressLine, RoleCode, Status } from './lib/ui'
   import MergeAction from './MergeAction.svelte'
   import MergeChip from './MergeChip.svelte'
+  import MergeQuestion from './MergeQuestion.svelte'
   import PRChip from './PRChip.svelte'
 
   // The units of a sprint side by side: who builds each and where it is, its pull request and
   // checks, and what it waits for. A merge that only the person can allow is right here.
   let { units }: { units: UnitRun[] } = $props()
   let done = $derived(units.filter(u => u.state === 'done').length)
+  let waits = $derived(units.some(u => u.run && u.status === 'verified' && yourMerge(pullRequests.byRun[u.run])))
 </script>
 
 <div class="unit-runs">
   <ProgressLine label="Units" steps={units.map(u => ({ state: u.state, title: 'Unit ' + u.unit + ' · ' + u.title }))}
     text={done + ' of ' + units.length + ' units done'}/>
+  {#if waits}<MergeQuestion/>{/if}
   <ul>
     {#each units as unit (unit.unit)}
       {const merge = $derived(unit.run ? pullRequests.byRun[unit.run]?.merge : undefined)}

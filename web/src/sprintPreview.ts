@@ -28,7 +28,7 @@ export function sprintPreview(command: SprintCommand, choice: Selection) {
     },
     launch: ws.launch(expected, drive !== policy.live_drive),
     selection, planner, reviewer, repairs: policy.repairs, live_drive: drive,
-    max_units: policy.max_units, wake_on_jobs: false,
+    max_units: policy.max_units, merge_approved: null, wake_on_jobs: false,
     expected_environment_revision: project.environment_revision,
     expected_plan_revision: project.plan_revision,
   } : undefined

@@ -75,7 +75,7 @@ For a quick fix or a sprint you do not need the button. Describe the work in a c
 
 The server checks every value a role proposes. A preset that does not exist, a feature that is shipped or unknown, a sprint in a Solo project and an option that is not set up are dropped or corrected, each with a short note in the form. A proposal starts nothing. Your Start is the launch. Models or presets you named for a role are filled in.
 
-A role cannot grant what only you can grant. **YOLO** arrives on only when you said so in your own message in that chat; the form quotes your words. Otherwise it arrives off, whatever the role wrote. The same holds for **Merge approved units** where [merging deploys to production](#merge-a-pull-request-subfloor-opened).
+A role cannot grant what only you can grant. **YOLO** arrives on only when you said so in your own message in that chat; the form quotes your words. Otherwise it arrives off, whatever the role wrote. The same holds for **Merge approved units** where [merging deploys to production](#merge-a-pull-request-subfloor-opened) or nobody has said yet. What PLN passes on to DEV never counts as your words.
 
 PLN starts mini-sprints and sprints, DEV quick fixes and small mini-sprints, ADM quick fixes. REV judges work and starts none. DEV's own quick fix continues its chat; everything else starts in a new DEV chat.
 
@@ -305,7 +305,7 @@ Subfloor merges its own PR only on your word: choose **Merge when ready** on the
 
 Starting a sprint or a mini-sprint also permits merging its pull requests once REV approved them and the checks pass. Turn it off for one: **Merge approved units** in the form, say "leave the pull requests to me" in the chat, or `--no-merge`. A quick fix or a single Build waits for your word.
 
-If merging deploys to production in your project, an admin turns on **Settings → GitHub → Merging deploys to production**, ADM sets it during setup, or run `./scripts/subfloor cli merge PROJECT_ID --deploys on`. New sprints then leave merging to you unless you say otherwise. Agents never cut a release, publish or deploy.
+Subfloor asks a project admin once, where you start work or where a merge waits: **Does merging to main publish or deploy something?** Until that is answered, work runs as usual and its merges wait. **No** lets them go on. **Yes** leaves merging to you unless you say otherwise. ADM asks it during setup too. Change the answer under **Settings → GitHub → Merging deploys to production** or with `./scripts/subfloor cli merge PROJECT_ID --deploys on` or `off`. Agents never cut a release, publish or deploy.
 
 With your word, the server merges when all of this holds at the PR's current head: the giver can still merge here, the GitHub connection is the one you gave it for, REV approved exactly that tree, the checks allow it under the project's CI setting (Off: not needed when you ask for that one PR, while a sprint or mini-sprint still waits for what GitHub runs and stops at a red check REV has not judged; Advisory: recorded once finished; Required: the selected checks green), and GitHub says it can merge. It marks a draft ready and squash-merges with the PR title, telling GitHub the exact head it checked. A restart halfway merges once.
 

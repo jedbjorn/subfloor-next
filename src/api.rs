@@ -635,14 +635,24 @@ pub struct Turn {
     #[serde(skip_serializing_if = "Option::is_none")]
     launch: Option<defaults::Launch>,
     /// Whether a sprint or a mini-sprint merges its approved pull requests.
-    /// It does, unless the person says no here. Where merging deploys, only
-    /// when they say yes.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    merge_approved: Option<bool>,
+    /// Null leaves it to the project: yes, unless merging deploys there or
+    /// nobody said yet. Left out, nothing merges: before 0.4.0-alpha.15 the
+    /// launch form sent nothing for an unticked box.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    merge_approved: Option<Option<bool>>,
     /// A mini-sprint a role started in its chat (src/launch.rs). A request
     /// never carries it.
     #[serde(skip)]
     mini: bool,
+}
+
+/// Tells a field that is null from one that is left out.
+fn present<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Option<bool>>, D::Error> {
+    Option::deserialize(value).map(Some)
 }
 
 /// What a mini-sprint starts with.
@@ -802,7 +812,7 @@ impl Turn {
             repairs: Some(u8::from(mini.repairs)),
             live_drive: mini.live_drive,
             yolo: mini.yolo,
-            merge_approved: mini.merge,
+            merge_approved: Some(mini.merge),
             mini: true,
             maintenance_base: None,
             ..Self::maintenance(
@@ -1169,13 +1179,20 @@ pub(crate) async fn enqueue(
     let sprints = delivery
         .as_ref()
         .is_some_and(|plan| t.kind == "sprint" || plan.is_mini());
-    if t.merge_approved == Some(true) && !sprints {
+    if t.merge_approved == Some(Some(true)) && !sprints {
         return Err(bad(
             "Merge approved units needs a reviewed sprint or mini-sprint.",
         ));
     }
     if sprints {
-        crate::github::merge::launch_grant(tx, id, rid, login, t.merge_approved).await?;
+        crate::github::merge::launch_grant(
+            tx,
+            id,
+            rid,
+            login,
+            t.merge_approved.unwrap_or(Some(false)),
+        )
+        .await?;
     }
     crate::models::assign(app, tx, id, login, &role, rid, t.selection.as_ref()).await?;
     if let Some(choices) = &t.mixed_helpers {
@@ -1665,6 +1682,23 @@ mod batch_tests {
         ] {
             assert!(!Turn::has_switch(key), "{key}");
         }
+    }
+
+    /// A page from before alpha.15 leaves the field out for an unticked box.
+    #[test]
+    fn a_missing_merge_wish_is_not_the_projects_default() {
+        let wish = |body: Value| {
+            let turn = serde_json::from_value::<Turn>(body).unwrap();
+            let sent = serde_json::to_value(&turn).unwrap();
+            (turn.merge_approved, sent.get("merge_approved").cloned())
+        };
+        let turn = |merge: Value| json!({"prompt":"","kind":"sprint","merge_approved":merge});
+        assert_eq!(wish(json!({"prompt":"","kind":"sprint"})), (None, None));
+        assert_eq!(wish(turn(json!(null))), (Some(None), Some(json!(null))));
+        assert_eq!(
+            wish(turn(json!(false))),
+            (Some(Some(false)), Some(json!(false)))
+        );
     }
 
     #[test]

@@ -137,7 +137,7 @@ const SWITCHES: &[Switch] = &[
         key: "merge",
         field: "merge_approved",
         kinds: &[Kind::Mini, Kind::Sprint],
-        // Part of the work, unless merging deploys here (`Facts::grants`).
+        // Part of the work, unless merging may deploy here (`Facts::grants`).
         grant: false,
     },
     // Deliver without stopping to ask, with Full access: the person's call.
@@ -236,6 +236,9 @@ async fn line(app: &App, run: Uuid) -> anyhow::Result<String> {
             list(grants.iter().map(|s| s.key).collect())
         );
     }
+    if facts.github && facts.deploys {
+        line += " Merges wait for the person here.";
+    }
     if !facts.check {
         line += " No dev check is saved, so review cannot run yet.";
     }
@@ -291,7 +294,7 @@ struct Facts {
     drive: bool,
     /// GitHub is connected, so there is something to merge.
     github: bool,
-    /// Merging deploys to production here.
+    /// Merging deploys to production here, or nobody said yet.
     deploys: bool,
     /// The person's saved sprint default, or null.
     policy: Value,
@@ -305,7 +308,7 @@ impl Facts {
             "SELECT c.project_id AS project,c.owner_login AS login,c.role,r.feature_id AS feature,p.mode<>'solo' AS team,
                     btrim(p.verify)<>'' AS \"check\",btrim(coalesce(p.live_drive,''))<>'' AS drive,
                     EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>'') AS github,
-                    p.merge_deploys AS deploys,r.cancel_requested AS stopped,
+                    coalesce(p.merge_deploys,true) AS deploys,r.cancel_requested AS stopped,
                     coalesce((SELECT d.policies->'sprint' FROM delivery_defaults d
                      WHERE d.project_id=p.id AND d.login=c.owner_login),'null') AS policy
              FROM runs r JOIN conversations c ON c.id=r.conversation_id
@@ -812,10 +815,11 @@ async fn start(
             facts.drive && facts.policy["live_drive"] == true,
         ),
         yolo: granted("yolo"),
+        // The project decides, unless the person did.
         merge: if granted("merge") {
             Some(true)
         } else {
-            proposal["options"]["merge"].as_bool()
+            proposal["options"]["merge"].as_bool().filter(|on| !on)
         },
     });
     let _ = api::enqueue(

@@ -532,6 +532,11 @@ pub(crate) async fn sprint_set(
         .execute(&mut *tx)
         .await?;
     }
+    // Their own word on this sprint stands, whatever is answered later.
+    sqlx::query("UPDATE runs SET merge_asks=false WHERE id=$1 AND merge_asks")
+        .bind(run)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     WAKE.notify_one();
     changed(&app, s.project).await;
@@ -541,9 +546,10 @@ pub(crate) async fn sprint_set(
 /// Record "Merge approved units" for a sprint or a mini-sprint being
 /// launched, in the launch transaction. Only the operator's own launch
 /// reaches this. It is on unless they turned it off (`wish`), and off unless
-/// they turned it on where merging deploys. Without a GitHub connection
-/// there is nothing to merge and nothing is recorded: "Allow merges" on the
-/// sprint grants it after connecting.
+/// they turned it on where merging deploys. While nobody has said whether it
+/// does, the run notes that its merges wait for the answer. Without a GitHub
+/// connection there is nothing to merge and nothing is recorded: "Allow
+/// merges" on the sprint grants it after connecting.
 pub(crate) async fn launch_grant(
     tx: &mut sqlx::PgConnection,
     project: Uuid,
@@ -551,17 +557,27 @@ pub(crate) async fn launch_grant(
     login: &str,
     wish: Option<bool>,
 ) -> Api<()> {
-    let bound: Option<String> = sqlx::query_scalar(
-        "SELECT g.repository FROM github_projects g JOIN projects p ON p.id=g.project_id
-         WHERE g.project_id=$1 AND g.repository<>'' AND coalesce($2,NOT p.merge_deploys)",
+    let bound: Option<(String, Option<bool>)> = sqlx::query_as(
+        "SELECT g.repository,p.merge_deploys FROM github_projects g JOIN projects p ON p.id=g.project_id
+         WHERE g.project_id=$1 AND g.repository<>'' FOR SHARE OF p",
     )
     .bind(project)
-    .bind(wish)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(bound) = bound else {
+    let Some((bound, deploys)) = bound else {
         return Ok(());
     };
+    match wish.or(deploys.map(|deploys| !deploys)) {
+        Some(true) => {}
+        Some(false) => return Ok(()),
+        None => {
+            sqlx::query("UPDATE runs SET merge_asks=true WHERE id=$1")
+                .bind(run)
+                .execute(tx)
+                .await?;
+            return Ok(());
+        }
+    }
     sqlx::query(
         "INSERT INTO merge_grants(project_id,kind,sprint_run_id,repository,granted_by,via)
          VALUES ($1,'sprint',$2,$3,$4,'launch')",
@@ -575,6 +591,50 @@ pub(crate) async fn launch_grant(
     Ok(())
 }
 
+/// Save whether merging deploys. Work whose merges waited for the answer may
+/// merge when it does not, as its owner's launch, and else waits for a click.
+/// Call `answered` once this is committed.
+pub(crate) async fn save_deploys(
+    tx: &mut sqlx::PgConnection,
+    project: Uuid,
+    deploys: bool,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE projects SET merge_deploys=$2 WHERE id=$1")
+        .bind(project)
+        .bind(deploys)
+        .execute(&mut *tx)
+        .await?;
+    if !deploys {
+        sqlx::query(
+            "WITH allowed AS (
+                INSERT INTO merge_grants(project_id,kind,sprint_run_id,repository,granted_by,via)
+                SELECT c.project_id,'sprint',r.id,g.repository,c.owner_login,'launch'
+                FROM runs r JOIN conversations c ON c.id=r.conversation_id
+                JOIN github_projects g ON g.project_id=c.project_id AND g.repository<>''
+                WHERE r.merge_asks AND NOT r.cancel_requested AND c.project_id=$1
+                ON CONFLICT DO NOTHING RETURNING sprint_run_id)
+             UPDATE pull_requests p SET merge_next_at=now() FROM allowed a
+             WHERE p.state='open' AND p.project_id=$1 AND granting_sprint(p.run_id)=a.sprint_run_id",
+        )
+        .bind(project)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "UPDATE runs r SET merge_asks=false FROM conversations c
+         WHERE r.merge_asks AND c.id=r.conversation_id AND c.project_id=$1",
+    )
+    .bind(project)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn answered(app: &App, project: Uuid) {
+    WAKE.notify_one();
+    changed(app, project).await;
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Settings {
@@ -585,21 +645,26 @@ pub(crate) struct Settings {
 
 /// Whether a merge fast-forwards a clean checkout on the default branch,
 /// whether a candidate's draft PR opens before review, and whether merging
-/// deploys to production, so that a sprint merges only on the person's word.
+/// deploys, so that a sprint merges only on the person's word. That one is
+/// null until an admin answers it; `branch` names the default branch to ask.
 pub(crate) async fn settings(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
     Path(project): Path<Uuid>,
 ) -> Api {
-    Ok(Json(sqlx::query_scalar(
+    let (mut settings, path): (Value, String) = sqlx::query_as(
         "SELECT jsonb_build_object('follow_checkout',p.follow_checkout,'draft_prs',p.draft_prs,'merge_deploys',p.merge_deploys,'can_edit',m.role='admin',
-            'github',EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>''))
+            'github',EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>'')),p.path
          FROM projects p JOIN members m ON m.project_id=p.id WHERE p.id=$1 AND m.login=$2",
     )
     .bind(project)
     .bind(&login)
     .fetch_one(&app.db)
-    .await?))
+    .await?;
+    if settings["merge_deploys"].is_null() && settings["github"] == true {
+        settings["branch"] = json!(crate::runner::follow::default_branch(FsPath::new(&path)).await);
+    }
+    Ok(Json(settings))
 }
 
 pub(crate) async fn configure(
@@ -608,20 +673,27 @@ pub(crate) async fn configure(
     Path(project): Path<Uuid>,
     Json(input): Json<Settings>,
 ) -> Api {
+    let mut tx = app.db.begin().await?;
     let done = sqlx::query(
         "UPDATE projects p SET follow_checkout=coalesce($3,p.follow_checkout),
-            draft_prs=coalesce($4,p.draft_prs),merge_deploys=coalesce($5,p.merge_deploys) FROM members m
+            draft_prs=coalesce($4,p.draft_prs) FROM members m
          WHERE p.id=$1 AND m.project_id=p.id AND m.login=$2 AND m.role='admin'",
     )
     .bind(project)
     .bind(&login)
     .bind(input.follow_checkout)
     .bind(input.draft_prs)
-    .bind(input.merge_deploys)
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?;
     if done.rows_affected() == 0 {
         return Err(denied());
+    }
+    if let Some(deploys) = input.merge_deploys {
+        save_deploys(&mut tx, project, deploys).await?;
+    }
+    tx.commit().await?;
+    if input.merge_deploys.is_some() {
+        answered(&app, project).await;
     }
     app.changed();
     settings(State(app), Extension(Operator(login)), Path(project)).await
