@@ -70,6 +70,8 @@ struct Masks {
     files: Vec<PathBuf>,
     /// A member's own profile, bound back over the hidden profiles directory.
     own: Option<PathBuf>,
+    /// The turn's own test files, bound back read-only over the hidden ones.
+    shown: Option<PathBuf>,
     /// Hidden after that: folders that can lie inside the own profile.
     inner: Vec<PathBuf>,
 }
@@ -470,6 +472,8 @@ fn masks(profile: Option<&Path>) -> Masks {
                 "pg",
                 // What people added to their chats: a turn has its own copies.
                 crate::files::FOLDER,
+                // Every project's test files: a turn gets its own back.
+                crate::test_files::FOLDER,
                 super::scratch::RELEASES,
                 // Connections the owner approved, and the server's key for them.
                 "trusted-devices",
@@ -580,6 +584,9 @@ fn arguments(cwd: &Path, masks: &Masks, ask: Option<&ReadOnly>) -> Vec<OsString>
     if let Some(own) = &masks.own {
         args.extend([OsString::from("--bind"), own.into(), own.into()]);
     }
+    if let Some(shown) = &masks.shown {
+        args.extend([OsString::from("--ro-bind"), shown.into(), shown.into()]);
+    }
     for dir in &masks.inner {
         args.extend([OsString::from("--tmpfs"), dir.into()]);
     }
@@ -604,14 +611,17 @@ fn arguments(cwd: &Path, masks: &Masks, ask: Option<&ReadOnly>) -> Vec<OsString>
 }
 
 /// The wrapper's arguments for this launch; the caller appends the CLI.
-/// `hidden` are more files and folders this harness must not see.
+/// `hidden` are more files and folders this harness must not see, `shown` the
+/// project's test files, which it sees read-only.
 pub(crate) fn wrap(
     cwd: &Path,
     profile: Option<&Path>,
     ask: Option<&ReadOnly>,
     hidden: Vec<PathBuf>,
+    shown: Option<&Path>,
 ) -> Vec<OsString> {
     let mut masks = masks(profile);
+    masks.shown = shown.and_then(existing);
     for path in hidden.iter().filter_map(|p| existing(p)) {
         if path.is_file() {
             masks.files.push(path);
@@ -701,7 +711,7 @@ pub(crate) async fn check() -> Result<()> {
     let ready = *READY
         .get_or_init(|| async {
             let mut cmd = super::process::command(Path::new(BWRAP), Path::new("/"));
-            cmd.args(wrap(Path::new("/"), None, None, vec![]))
+            cmd.args(wrap(Path::new("/"), None, None, vec![], None))
                 .arg("/bin/true");
             no_ssh(&mut cmd);
             super::process::output(&mut cmd, 1024).await.is_ok()
@@ -776,7 +786,7 @@ mod tests {
         let seen = |own: &str| -> Vec<String> {
             // As the turns do: OpenCode names no sign-in of its own (`HOME`).
             let out = std::process::Command::new(BWRAP)
-                .args(wrap(&cwd, None, None, cli_sign_ins(own, None)))
+                .args(wrap(&cwd, None, None, cli_sign_ins(own, None), None))
                 .args(["/bin/sh", "-c"])
                 .arg("for p; do if [ -d \"$p\" ]; then [ -n \"$(ls -A \"$p\")\" ] && echo \"$p\"; elif [ -s \"$p\" ]; then echo \"$p\"; fi; done; true")
                 .arg("sh")

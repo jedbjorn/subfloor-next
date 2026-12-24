@@ -68,6 +68,7 @@ mod team;
 mod teammates;
 #[cfg(test)]
 mod test_db;
+mod test_files;
 mod vault;
 
 use anyhow::{Context, Result, ensure};
@@ -340,6 +341,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(skills::routes())
         .merge(sharing::routes())
         .merge(team::routes())
+        .merge(test_files::routes())
         .merge(vault::routes())
         .route("/api/conversations/{cid}/turns", get(api::older))
         .route("/api/status", get(api::status))
@@ -623,6 +625,7 @@ async fn daemon() -> Result<()> {
     // After jobs::recover: leases of runs the restart ended are released
     // with the cleanup check, and interrupted host work resumes.
     tokio::spawn(environments::boxes::driver(app.clone(), stop.clone()));
+    tokio::spawn(test_files::tidy(app.clone()));
     let maintenance = async {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;

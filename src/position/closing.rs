@@ -437,6 +437,7 @@ async fn job(app: &App, chat: &Chat) -> Result<Job> {
         full: None,
         pictures: Vec::new(),
         rules: None,
+        test_files: None,
     };
     // The same text in the system slot as every turn of the chat.
     job.hold(

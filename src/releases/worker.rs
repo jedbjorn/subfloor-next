@@ -675,7 +675,7 @@ impl Work {
         let plan = self.plan()?;
         let copy = self.copy().await?;
         for step in &plan.build {
-            self.here(&copy, step, None).await?;
+            self.here(&copy, step, None, None).await?;
         }
         self.now(Some("Collecting the files")).await?;
         let files = self.files();
@@ -758,8 +758,14 @@ impl Work {
         let (here, there): (Vec<_>, Vec<_>) = plan.test.iter().partition(|s| s.on == On::Server);
         if !here.is_empty() {
             let copy = self.copy().await?;
+            let commit = self.row.commit_id.clone().ok_or(Halt::Back("check"))?;
+            let tests = crate::test_files::Project::of(&self.app, self.row.project_id)
+                .checks(self.repo_path(), &commit)
+                .await
+                .map_err(|e| stop(format!("{e:#}")))?;
             for step in here {
-                self.here(&copy, step, Some(&self.files())).await?;
+                self.here(&copy, step, Some(&self.files()), tests.as_ref())
+                    .await?;
             }
         }
         if !there.is_empty() {
@@ -769,10 +775,16 @@ impl Work {
     }
 
     /// Run one step in the sandbox on this server.
-    async fn here(&self, copy: &release::Copy, step: &Step, files: Option<&Path>) -> Outcome {
+    async fn here(
+        &self,
+        copy: &release::Copy,
+        step: &Step,
+        files: Option<&Path>,
+        tests: Option<&crate::test_files::Set>,
+    ) -> Outcome {
         self.now(Some(&step.name)).await?;
         self.log(&format!("\n== {}\n", step.name));
-        let mut cmd = copy.command(&step.run, &self.env(), files)?;
+        let mut cmd = copy.command(&step.run, &self.env(), files, tests)?;
         let (reader, writer) = std::io::pipe().context("pipe")?;
         let mut out =
             tokio::net::unix::pipe::Receiver::from_owned_fd(std::os::fd::OwnedFd::from(reader))

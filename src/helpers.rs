@@ -222,6 +222,7 @@ struct Base {
     commands: crate::commands::Mode,
     timeout: Option<Duration>,
     rules: Option<crate::rules::Rules>,
+    test_files: Option<crate::test_files::Turn>,
 }
 
 /// A finished consultation, for asking on.
@@ -276,6 +277,7 @@ impl Turn {
                 commands: job.commands,
                 timeout: job.timeout,
                 rules: job.rules.clone(),
+                test_files: job.test_files.clone(),
             }),
             state: Arc::default(),
         }
@@ -580,6 +582,7 @@ impl Grant {
             rules: base.rules.as_ref().map(crate::rules::Rules::advice),
             author: None,
             timeout: base.timeout,
+            test_files: base.test_files.clone(),
         };
         let (progress, _) = mpsc::channel(1);
         let (_cancel, stop) = watch::channel(false);

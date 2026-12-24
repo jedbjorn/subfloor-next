@@ -108,6 +108,7 @@ pub(crate) fn harness(
     config_dir: &str,
     profile: Option<&Path>,
     ask: Option<&super::confine::ReadOnly>,
+    tests: Option<&Path>,
 ) -> Result<Command> {
     let mut cmd = provider(Path::new(super::confine::BWRAP), cwd, config_dir, profile)?;
     cmd.args(super::confine::wrap(
@@ -119,9 +120,13 @@ pub(crate) fn harness(
             super::confine::native(config_dir, profile),
         ]
         .concat(),
+        tests,
     ))
     .arg(executable);
     super::confine::no_ssh(&mut cmd);
+    if let Some(tests) = tests {
+        cmd.env(crate::test_files::VARIABLE, tests);
+    }
     Ok(cmd)
 }
 

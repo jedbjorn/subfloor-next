@@ -136,6 +136,7 @@ pub(crate) async fn run(
         round,
         job.remote.as_ref(),
         None,
+        job.test_files.as_ref().map(|t| &t.project),
     )
     .await?;
     confirm(&checkout, candidate).await?;
@@ -156,6 +157,7 @@ pub(super) async fn observe(
     round: usize,
     remote: Option<&super::dev::Remote>,
     guard: Option<Guard<'_>>,
+    tests: Option<&crate::test_files::Project>,
 ) -> Result<Observation> {
     let observed = if let Some(remote) = remote {
         let lease = match guard {
@@ -172,6 +174,10 @@ pub(super) async fn observe(
             .as_ref()
             .map_or((checkout, tree), |f| (&f.checkout, f.tree.as_str()));
         let browser = super::project_browsers(checkout, tree, packs).await?;
+        let tests = match tests {
+            Some(project) => project.checks(&checkout.path, tree).await?,
+            None => None,
+        };
         let scratch = super::scratch::drive()?;
         let dir = scratch.path().join("checkout");
         fs::create_dir(&dir).await?;
@@ -187,6 +193,9 @@ pub(super) async fn observe(
         }
         let mut cmd = sandbox(&dir, &scratch, false)?;
         cmd.args(crate::components::browser::sandbox_args(packs, browser)?);
+        if let Some(tests) = &tests {
+            cmd.args(tests.sandbox_args());
+        }
         cmd.args([
             "--ro-bind-try",
             "/etc/fonts",

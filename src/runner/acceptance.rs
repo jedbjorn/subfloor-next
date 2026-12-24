@@ -127,6 +127,8 @@ pub(crate) struct Snapshot {
     pub(super) remote: Option<Remote>,
     packs: Vec<String>,
     bot_pr: bool,
+    /// The project whose test files its checks get.
+    pub(crate) tests: Option<crate::test_files::Project>,
 }
 
 impl Snapshot {
@@ -156,6 +158,7 @@ impl Snapshot {
                 remote,
                 packs,
                 bot_pr,
+                tests: None,
             });
         }
         let mut cmd = bundle::object_command(Path::new(path)).await?;
@@ -211,6 +214,7 @@ impl Snapshot {
             remote,
             packs,
             bot_pr,
+            tests: None,
         })
     }
 
@@ -262,7 +266,10 @@ impl Snapshot {
                 &self.tree,
                 &script,
                 &self.packs,
-                super::Keep::loose(!self.bot_pr),
+                super::Keep {
+                    tests: self.tests.as_ref(),
+                    ..super::Keep::loose(!self.bot_pr)
+                },
                 async || crate::acceptance::authorized(&app.db, id).await.map(|_| ()),
             )
             .await?
@@ -286,6 +293,7 @@ impl Snapshot {
             1,
             self.remote.as_ref(),
             Some(drive::Guard::Acceptance(&app.db, id)),
+            self.tests.as_ref(),
         )
         .await?;
         crate::acceptance::authorized(&app.db, id).await?;

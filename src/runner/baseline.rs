@@ -273,7 +273,10 @@ impl Lease<'_> {
                 )
                 .await
         } else {
-            let keep = super::Keep::loose(true);
+            let keep = super::Keep {
+                tests: snapshot.tests.as_ref(),
+                ..super::Keep::loose(true)
+            };
             super::verify_copy(
                 &snapshot.checkout,
                 &p.head.tree,
@@ -377,7 +380,7 @@ impl Lease<'_> {
             state: self.app.cfg.state.clone(),
         });
         steps.phase = Some("Snapshot");
-        let Ok(snapshot) = Snapshot::stage(
+        let Ok(mut snapshot) = Snapshot::stage(
             &p.path,
             &p.head.commit,
             &p.head.tree,
@@ -390,6 +393,7 @@ impl Lease<'_> {
             steps.record("blocked. Check the project's Git objects and the 64 MiB snapshot limit.");
             return Ok(false);
         };
+        snapshot.tests = Some(crate::test_files::Project::of(&self.app, p.project));
         steps.phase = None;
         // Same validated, ordered plan as delivery. Stop at the first issue.
         // Never send a transcript or an arbitrary error back to the model.
@@ -411,6 +415,7 @@ impl Lease<'_> {
                 1,
                 snapshot.remote.as_ref(),
                 Some(drive::Guard::Baseline(self)),
+                snapshot.tests.as_ref(),
             )
             .await;
             self.authorized().await?;
