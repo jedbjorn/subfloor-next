@@ -4,7 +4,7 @@ export const requestKinds = { vm: 'VM', tailscale: 'Machine' }
 export const platforms = { linux: 'Linux', windows: 'Windows', macos: 'macOS', unknown: 'Setup required' }
 export type Platform = keyof typeof platforms
 export type Kind = keyof typeof kinds
-export const adminViews = ['Environments', 'Add-ons', 'Worktrees', 'Dependencies', 'Services', 'Server', 'Maintenance', 'Import from v1'] as const
+export const adminViews = ['Environments', 'Test files', 'Add-ons', 'Worktrees', 'Dependencies', 'Services', 'Server', 'Maintenance', 'Import from v1'] as const
 export type AdminView = typeof adminViews[number]
 export type EnvironmentView = Extract<AdminView, 'Environments' | 'Add-ons' | 'Server'>
 export interface Registration {

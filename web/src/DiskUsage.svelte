@@ -1,7 +1,7 @@
 <script module lang="ts">
   export type Storage = { bytes: number; limit: number; kept_bytes: number; kept_limit: number }
   type Disk = Storage & {
-    checked_at: string; database_bytes: number | null; state_available_bytes: number | null
+    checked_at: string; database_bytes: number | null; state_available_bytes: number | null; test_file_bytes: number
     count: number; kept_count: number; next_expiry: string | null
     due_bytes: number; due_count: number; day_bytes: number; day_count: number
     later_bytes: number; later_count: number
@@ -123,6 +123,7 @@
             <div class="row"><span>PostgreSQL on disk</span>{@render size(disk.database_bytes)}</div>
             <p class="dim small">Includes outputs. PostgreSQL can reuse space after expiry without shrinking.</p>
           </div>
+          <div class="row"><span>Test files</span>{@render size(disk.test_file_bytes)}</div>
           <div>
             <div class="row">
               <span>Worktree files <small class="dim">{trees.measured} of {trees.count} measured</small></span>
