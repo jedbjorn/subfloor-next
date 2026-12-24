@@ -804,7 +804,7 @@ if readonly:
         dest = Path(re.search(r"/tmp/\.subfloor-outputs/[0-9a-f-]+", prompt).group())
         (dest / "draft.md").write_text("# Draft totals\n")
         (dest / "rates.csv").write_text("rate\n5\n")
-        answer = "Drafted." if "just once" in request else "Question for you: Which currency?"
+        answer = "Question for you: Which currency?"
     elif "Are the drafts still there" in request:
         kept = sorted(p.name for p in Path("/tmp/.subfloor-outputs").glob("*/*") if p.is_file())
         answer = "Kept: " + ", ".join(kept)

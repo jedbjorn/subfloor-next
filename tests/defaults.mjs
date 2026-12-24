@@ -56,14 +56,13 @@ export async function defaults(page, browser, url, { project, other, drive, repo
     await button('Review changes').nth(n - 1).waitFor({ timeout: 20000 })
     await button('Send message').waitFor()
   }
-  // A quick fix is a card. The other sizes are Build and a workload.
-  const quick = 'Quick fix'
+  const card = 'UI fix or bug'
   async function build(workload, on = page) {
     await button('Build', on).click()
     await field('Workload', on).selectOption(workload)
   }
   await page.goto(fresh())
-  await button(quick).waitFor()
+  await page.getByRole('button', { name: card }).waitFor()
   await button('Edit presets').click()
   await button('Delivery defaults').click()
   await button('Use Quality for quick and medium').click()
@@ -131,7 +130,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
     assert.equal(await button('Open Admin', member).count(), 0)
   } finally { await member.close() }
   await page.goto(fresh(other))
-  await button(quick).click()
+  await build('quick')
   await review.click()
   assert(await field('Independent review with REV').isDisabled())
   await dialog.getByRole('tooltip').filter({ hasText: driveHint }).waitFor()
@@ -185,11 +184,10 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await button('Use current settings').click()
   assert(await send.isEnabled())
   await page.goto(fresh())
-  await button(quick).waitFor()
+  await page.getByRole('button', { name: card }).waitFor()
   await size(1366, 850, 'delivery-start')
-  await button(quick).click()
+  await build('quick')
   assert.equal(await button('Build').getAttribute('aria-pressed'), 'true')
-  assert(await prompt.evaluate(node => document.activeElement === node))
   assert.match(await review.innerText(), /Quality.*REV.*About 8 turns/)
   const first = await submit('Fix addition and add a test.')
   assert.equal(first.selection.workload, 'quick')
@@ -265,7 +263,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   assert(!ask.reviewer && !ask.mixed_helpers && !ask.live_drive)
   await page.getByRole('log').locator('.markdown').waitFor()
   await page.goto(fresh())
-  await button(quick).click()
+  await build('quick')
   await lead.click()
   await pickModel(page, 'pinned-model')
   await button('Apply to chat').click()

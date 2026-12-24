@@ -84,22 +84,19 @@ def run(h, url):
     assert not (h.state / "asides" / asked["conversation_id"]).exists()
     sql(f"DELETE FROM outputs WHERE run_id='{asked['id']}'")
 
-    # What it could not hand over stays for the chat's next turn: files beside
-    # a question, and a kind the library does not take.
-    def ask(prompt, status="complete", **chat):
-        return h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": prompt, **chat}), status)
+    # A question does not hold files back. What it could not hand over stays
+    # for the chat's next turn: a kind the library does not take.
+    def ask(prompt, **chat):
+        return h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": prompt, **chat}), "complete")
 
-    asked = ask("Draft the totals and ask me", "blocked")
-    chat = {"conversation_id": asked["conversation_id"]}
-    folder = h.state / "asides" / asked["conversation_id"]
-    assert not asked["outputs"] and not asked["worktree"], asked
-    assert ask("Are the drafts still there?", **chat)["answer"] == "Kept: draft.md, rates.csv"
-    assert sorted(p.name for p in folder.glob(".subfloor-outputs/*/*")) == ["draft.md", "rates.csv"]
-    asked = ask("Draft the totals and ask me just once")
+    asked = ask("Draft the totals and ask me")
+    assert asked["asked"] == {"count": 1, "open": 1} and not asked["worktree"], asked
     folder = h.state / "asides" / asked["conversation_id"]
     assert [o["name"] for o in asked["outputs"]] == ["draft.md"], asked["outputs"]
     assert asked["progress"].endswith("They remain in the chat's output folder"), asked["progress"]
     assert [p.name for p in folder.glob(".subfloor-outputs/*/*")] == ["rates.csv"]
+    chat = {"conversation_id": asked["conversation_id"]}
+    assert ask("Are the drafts still there?", **chat)["answer"] == "Kept: rates.csv"
     assert not (Path(home) / ".subfloor-outputs").exists()
     sql(f"DELETE FROM outputs WHERE run_id='{asked['id']}'")
     # Its job's long log is where the shortened one says.

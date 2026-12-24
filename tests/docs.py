@@ -242,12 +242,12 @@ def exercise(h, project, fresh):
     check(full, "jobs#start-a-job")
     assert full["delivery"]["stage"] == "concluded"
     chain = prompts(h)[start:]
-    assert len(chain) == 4
+    assert len(chain) == 5
     for text in chain:
         assert text.count(MARKER) == 1 and docs_url("help/jobs.html#start-a-job") in text
     assert not (h.repo / "docs").exists() and "a - b" in (h.repo / "calculator.py").read_text()
     assert "jobs.md" not in full["diff"] and "subfloor-docs" not in full["diff"]
-    print("✓ Ordinary build stays lean and all four controlled delivery turns get the requested guide", flush=True)
+    print("✓ Ordinary build stays lean and all five controlled delivery turns get the requested guide", flush=True)
 
     # Claude Code leads call the same subfloor_docs tool over SDK MCP.
     claude = {"provider": "claude", "model": "sonnet", "workload": "question"}
