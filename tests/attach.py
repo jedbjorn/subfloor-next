@@ -44,12 +44,12 @@ def png(width=8, height=8, color=(200, 40, 40)):
 def pdf(text):
     parts = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
              "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
-             f"<</Length {len(text) + 32}>>stream\nBT /F1 18 Tf 20 100 Td ({text}) Tj ET\nendstream",
+             f"<</Length {len(text) + 31}>>stream\nBT /F1 18 Tf 20 100 Td ({text}) Tj ET\nendstream",
              "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
     out, at = b"%PDF-1.4\n", []
     for n, part in enumerate(parts, 1):
         at.append(len(out))
-        out += f"{n} 0 obj{part}endobj\n".encode()
+        out += f"{n} 0 obj\n{part}\nendobj\n".encode()
     start = len(out)
     out += b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in at)
     return out + f"trailer<</Size 6/Root 1 0 R>>\nstartxref\n{start}\n%%EOF".encode()
