@@ -19,6 +19,7 @@ mod diagnostics;
 mod doc_context;
 pub mod docs;
 mod environments;
+mod evidence;
 mod exposure;
 mod files;
 mod flags;
@@ -318,6 +319,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(connections::routes())
         .merge(diagnostics::routes())
         .merge(environments::routes())
+        .merge(evidence::routes())
         .merge(exposure::routes())
         .merge(files::routes())
         .merge(decisions::routes())

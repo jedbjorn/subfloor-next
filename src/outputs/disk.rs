@@ -86,7 +86,7 @@ pub(super) async fn report(
            'day_count',count(*) FILTER (WHERE period='day'),
            'later_bytes',coalesce(sum(size) FILTER (WHERE period='later'),0),
            'later_count',count(*) FILTER (WHERE period='later'),
-           'next_expiry',min(expires_at) FILTER (WHERE period IN ('day','later')))
+           'next_expiry',min(expires_at) FILTER (WHERE period IN ('day','later') AND expires_at<'infinity'))
          FROM files",
     )
     .bind(limits.files())

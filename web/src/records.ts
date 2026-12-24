@@ -2,7 +2,7 @@
 // label is the record as written; the person opens it to check or undo.
 import { reference, type ItemRef } from './references.ts'
 
-export type RecordKind = 'flag' | 'feature' | 'document' | 'decision' | 'rule'
+export type RecordKind = 'flag' | 'feature' | 'document' | 'decision' | 'rule' | 'measurement'
 export type RecordAction = 'opened' | 'added' | 'resolved' | 'moved' | 'edited' | 'created' | 'saved' | 'revised' |
   'published' | 'proposed' | 'noted' | 'asked' | 'same' | 'reported' | 'reopened'
 
@@ -50,7 +50,7 @@ const verbs: Record<RecordAction, string> = {
   saved: 'Saved', revised: 'Revised', published: 'Published', proposed: 'Proposed',
   noted: 'Noted', asked: 'Your call', same: 'Already decided', reported: 'Reported', reopened: 'Reopened',
 }
-const kinds: Record<RecordKind, string> = { flag: 'Flag', feature: 'Feature', document: 'Doc', decision: 'Decision', rule: 'Project rule' }
+const kinds: Record<RecordKind, string> = { flag: 'Flag', feature: 'Feature', document: 'Doc', decision: 'Decision', rule: 'Project rule', measurement: 'Measurement' }
 
 const endings: Partial<Record<NonNullable<DecisionSubmission['ended']>, string>> = {
   accepted: 'Accepted', moved: 'Accepted', refused: 'Dismissed', undone: 'Undone', reworded: 'Reworded', overtaken: 'Replaced',

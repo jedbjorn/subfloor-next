@@ -5,7 +5,7 @@
   import FileText from '@lucide/svelte/icons/file-text'
   import Presentation from '@lucide/svelte/icons/presentation'
   import { timestamp, type Output } from './api'
-  import { unavailable } from './output'
+  import { retention, unavailable } from './output'
   import { workspace as ws } from './workspace.svelte'
 
   let { items }: { items: Output[] } = $props()
@@ -17,10 +17,10 @@
     {const Icon = $derived(icons[item.kind])}
     {const expired = $derived(unavailable(item))}
     <a class={{expired}} data-output={item.id} href={ws.outputLink(item.id)}
-      title={expired ? 'Expired' : item.kept_at ? 'Kept ' + timestamp(item.kept_at, true) : 'Expires ' + timestamp(item.expires_at, true)}>
+      title={item.evidence ? retention(item) : expired ? 'Expired' : item.kept_at ? 'Kept ' + timestamp(item.kept_at, true) : 'Expires ' + timestamp(item.expires_at!, true)}>
       <Icon size={16}/>
       <span class="truncate">{item.name}</span>
-      {#if expired}<span>Expired</span>{:else if item.kept_at}<Status state="done" label="Kept" size="dense" embedded written/>{/if}
+      {#if item.moved_to}<span>Moved</span>{:else if expired}<span>{item.evidence ? 'Deleted' : 'Expired'}</span>{:else if item.kept_at}<Status state="done" label="Kept" size="dense" embedded written/>{/if}
     </a>
   {/each}
 </div>

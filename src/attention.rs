@@ -4,6 +4,7 @@
 use crate::{
     Api, App,
     auth::{LOCAL, LocalConnection, Operator},
+    evidence,
 };
 use axum::{
     Json, Router,
@@ -23,6 +24,8 @@ const DAY: i64 = 86_400;
 const SIGN_IN_WARN: i64 = 7 * DAY;
 /// A vault entry this close to its expiry turns amber.
 const VAULT_WARN: i64 = 14 * DAY;
+/// Files of a feature this close to their deletion turn amber.
+const EVIDENCE_WARN: i64 = 3 * DAY;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,6 +46,9 @@ pub(crate) struct Item {
     /// When the condition began, for "since 14:02".
     #[serde(skip_serializing_if = "Option::is_none")]
     since: Option<i64>,
+    /// The feature whose files will be deleted, and what they are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence: Option<evidence::Due>,
 }
 
 /// Red within a day of `until` (or past it), amber within `warn`.
@@ -81,6 +87,7 @@ fn connection_items(accounts: &crate::connections::Accounts, now: i64, owner: bo
         until,
         project: None,
         since: None,
+        evidence: None,
     };
     let mut items = Vec::new();
     if let Some(level) = claude_level(accounts.claude, accounts.claude_expires, now, owner) {
@@ -105,6 +112,7 @@ fn vault_items(locked: bool, entries: &[crate::vault::Notice], now: i64) -> Vec<
             until: None,
             project: None,
             since: None,
+            evidence: None,
         });
     }
     for entry in entries {
@@ -120,6 +128,7 @@ fn vault_items(locked: bool, entries: &[crate::vault::Notice], now: i64) -> Vec<
             until,
             project: entry.project_id,
             since: None,
+            evidence: None,
         };
         if entry.rejected {
             items.push(item("vault-rejected", Level::Red, None));
@@ -153,6 +162,7 @@ fn research_items(not_ready: bool) -> Vec<Item> {
         until: None,
         project: None,
         since: None,
+        evidence: None,
     }]
 }
 
@@ -175,6 +185,7 @@ fn devops_items(approvals: i64, questions: i64) -> Vec<Item> {
         until: None,
         project: None,
         since: None,
+        evidence: None,
     })
     .collect()
 }
@@ -195,6 +206,7 @@ fn box_items(reasons: &[String]) -> Vec<Item> {
             until: None,
             project: None,
             since: None,
+            evidence: None,
         })
         .collect()
 }
@@ -218,6 +230,7 @@ fn github_items(rows: &[(Uuid, String, i64)]) -> Vec<Item> {
                 until: None,
                 project: Some(*project),
                 since: Some(*since),
+                evidence: None,
             })
         })
         .collect()
@@ -234,6 +247,7 @@ fn exposure_items(rows: &[(Option<Uuid>, i64)]) -> Vec<Item> {
             until: None,
             project,
             since: Some(since),
+            evidence: None,
         })
         .collect()
 }
@@ -251,6 +265,26 @@ fn component_items(sources: &[&'static str]) -> Vec<Item> {
             until: None,
             project: None,
             since: None,
+            evidence: None,
+        })
+        .collect()
+}
+
+/// Evidence media about to be deleted: a reminder three days before, and a
+/// second one, red, a day before. One per feature, for the person whose
+/// files they are.
+fn evidence_items(due: Vec<evidence::Due>, now: i64) -> Vec<Item> {
+    due.into_iter()
+        .filter_map(|due| {
+            Some(Item {
+                area: "evidence",
+                source: "evidence-expiry",
+                level: countdown(due.until, now, EVIDENCE_WARN)?,
+                until: Some(due.until),
+                project: Some(due.project),
+                since: None,
+                evidence: Some(due),
+            })
         })
         .collect()
 }
@@ -312,6 +346,11 @@ pub(crate) async fn items(app: &App, login: &str, local: bool) -> Vec<Item> {
             crate::exposure::short(&e)
         ),
     }
+    // Screenshots and videos of finished work, before they are deleted.
+    match evidence::due(&app.db, login).await {
+        Ok(rows) => items.extend(evidence_items(rows, now())),
+        Err(e) => eprintln!("Could not check evidence dates: {e}"),
+    }
     // A newer version of this server, once per version, for the owner only.
     if owner && let Some(source) = crate::server_update::attention(app).await {
         items.extend(component_items(&[source]));
@@ -337,6 +376,25 @@ mod tests {
     }
     fn levels(items: &[Item]) -> Vec<(&'static str, &'static str, Level)> {
         items.iter().map(|i| (i.area, i.source, i.level)).collect()
+    }
+
+    #[test]
+    fn evidence_is_announced_three_days_and_one_day_before() {
+        let due = |left: i64| evidence::Due {
+            project: Uuid::nil(),
+            feature: Uuid::nil(),
+            number: 12,
+            title: "Totals".into(),
+            until: NOW + left,
+            files: 2,
+            bytes: 10,
+        };
+        let level = |left| evidence_items(vec![due(left)], NOW).first().map(|i| i.level);
+        assert_eq!(level(3 * DAY + 1), None);
+        assert_eq!(level(3 * DAY), Some(Level::Amber));
+        assert_eq!(level(DAY + 1), Some(Level::Amber));
+        assert_eq!(level(DAY), Some(Level::Red));
+        assert_eq!(level(HOUR), Some(Level::Red));
     }
 
     #[test]
@@ -393,7 +451,8 @@ mod tests {
                 level: Level::Amber,
                 until: Some(NOW + 3 * DAY),
                 project: None,
-                since: None
+                since: None,
+                evidence: None,
             }]
         );
         let mut out = accounts("connected", None);

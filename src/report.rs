@@ -22,8 +22,10 @@ struct Media {
     id: Uuid,
     round: i32,
     mime: String,
-    expires: String,
+    /// None while the work on its feature goes on.
+    expires: Option<String>,
     expired: bool,
+    moved: bool,
     bytes: Option<Vec<u8>>,
 }
 
@@ -49,7 +51,8 @@ pub async fn open(
     // attachments, no reliance on filenames alone and no second durable copy.
     let media = sqlx::query_as::<_, Media>(
         "SELECT o.id,o.drive_round AS round,o.mime,o.kept_at IS NULL AND o.expires_at<=now() AS expired,
-            to_char(o.expires_at AT TIME ZONE 'UTC','DD Mon YYYY HH24:MI \"UTC\"') AS expires,
+            to_char(nullif(o.expires_at,'infinity') AT TIME ZONE 'UTC','DD Mon YYYY HH24:MI \"UTC\"') AS expires,
+            o.moved_to IS NOT NULL AS moved,
             CASE WHEN $3 AND (o.kept_at IS NOT NULL OR o.expires_at>now()) THEN o.bytes END AS bytes
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
@@ -887,9 +890,11 @@ Tree <code>{}</code></div>"#,
             return;
         };
         if file.expired {
+            // A moved file says when, not where: the report travels.
+            let gone = if file.moved { "moved off" } else { "expired" };
             *html += &format!(
-                "<p class='notice'>{name} · Proof expired {}.</p>",
-                file.expires
+                "<p class='notice'>{name} · Proof {gone} {}.</p>",
+                file.expires.as_deref().unwrap_or_default()
             );
             return;
         }
@@ -909,7 +914,11 @@ Tree <code>{}</code></div>"#,
             }
             format!("{name} · Saved in this copy")
         } else {
-            format!(r#"<a href="{url}">{name}</a> · Expires {}"#, file.expires)
+            let expires = file.expires.as_deref().map_or_else(
+                || "Stays while the work goes on".into(),
+                |at| format!("Expires {at}"),
+            );
+            format!(r#"<a href="{url}">{name}</a> · {expires}"#)
         };
         let image = proof["kind"] == "image";
         if image {

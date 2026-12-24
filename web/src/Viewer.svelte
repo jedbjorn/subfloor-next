@@ -86,7 +86,7 @@
     {#if !output || expired || error}
       <div class="empty">
         <FileWarning size={30}/>
-        <h2>{expired ? 'This output has expired.' : ready ? 'Preview unavailable' : error || 'This output is unavailable.'}</h2>
+        <h2>{output?.moved_to ? 'This file was moved to ' + output.moved_to : expired ? output?.evidence ? 'This file was deleted.' : 'This output has expired.' : ready ? 'Preview unavailable' : error || 'This output is unavailable.'}</h2>
         {#if ready && !expired}<p class="dim">Use Download above to save the file.</p>{/if}
         <Button onclick={close}>{ws.route.outputs ? 'Back to outputs' : 'Back to chat'}</Button>
       </div>

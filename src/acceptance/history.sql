@@ -14,7 +14,8 @@ SELECT jsonb_build_object(
         WHEN a.source IS DISTINCT FROM $3::jsonb THEN 'The project checkout or approval changed.'
     END,
     'drive',a.drive || jsonb_build_object('proofs',coalesce((
-        SELECT jsonb_agg(proof || jsonb_build_object('expires_at',o.expires_at,'available',
+        SELECT jsonb_agg(proof || jsonb_build_object('expires_at',nullif(o.expires_at,'infinity'),
+            'moved',o.moved_to IS NOT NULL,'available',
             coalesce((o.kept_at IS NOT NULL OR o.expires_at>statement_timestamp()) AND encode(sha256(o.bytes),'hex')=proof->>'sha256',false)))
         FROM jsonb_array_elements(a.drive->'proofs') proof
         LEFT JOIN outputs o ON o.id::text=proof->>'id' AND o.run_id=a.run_id AND o.acceptance_id=a.id

@@ -165,6 +165,11 @@ async fn keep(
         return Ok(Json(current));
     }
     if request.keep {
+        if current["evidence"] == true {
+            return Err(conflict(
+                "Evidence of a feature has no Keep. Move it, or download a copy.",
+            ));
+        }
         if current["expired"] == true {
             return Err(gone());
         }

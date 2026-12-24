@@ -3,7 +3,8 @@
 //! retired too), decisions in every status, flags, the shared records of
 //! concluded deliveries and the skills this turn may load.
 //! `update_project_record` opens, files and closes flags, moves and adds
-//! features, saves documents, records decisions and proposes project rules.
+//! features, saves documents, records decisions and measurements and
+//! proposes project rules. A step of reviewed work writes measurements only.
 //!
 //! Scope is the run's project under its owner's membership, checked on every
 //! call: numbers resolve inside that project only and every answer is
@@ -40,6 +41,13 @@ const DUPLICATE: &str = "Duplicate record request refused.";
 const UNAVAILABLE: &str = "Project records are unavailable now. Continue without them.";
 const SHORTENED: &str = "\n[Shortened to 16 KiB. Narrow the request or pass the next page.]";
 
+/// Key numbers are a feature's evidence that stays (`evidence`).
+macro_rules! measurement_guidance {
+    () => {
+        "Record a feature's key numbers (benchmarks, before and after, test results with figures) with update_project_record, action record_measurement: what was measured, before and after, the commit, the machine and how to repeat it. A few lines; no logs, full test output or pictures. "
+    };
+}
+
 /// What every role knows about flags. Closing them is in PLN's own texts.
 macro_rules! flag_guidance {
     () => {
@@ -54,13 +62,17 @@ macro_rules! flag_guidance {
 pub(crate) const GUIDANCE: &str = concat!(
     "Project records: look up what you need with project_records instead of asking the person to paste it. Keep the project's records current with update_project_record: finished work moves its card. ",
     flag_guidance!(),
+    measurement_guidance!(),
     crate::decisions::decision_guidance!(),
     " In an Ask, change existing records only as the person asked; raise flags and submit decisions as you find them. In reviewed work the host records review findings and moves the card at the end.\n",
     crate::markdown_guidance!()
 );
-/// Guidance for the independent delivery roles, which only read.
+/// Guidance for the independent delivery roles, which read, and add only
+/// measurements.
 pub(crate) const READ_GUIDANCE: &str = concat!(
     "Look up project records with project_records instead of guessing.\n",
+    measurement_guidance!(),
+    "\n",
     crate::markdown_guidance!()
 );
 
@@ -80,7 +92,7 @@ pub(crate) struct Grant {
     role: String,
     /// The feature the chat is working on, if any.
     feature: Option<Uuid>,
-    /// A step of reviewed work, which only reads.
+    /// A step of reviewed work, which writes measurements only.
     step: bool,
 }
 
@@ -125,9 +137,10 @@ impl Grant {
     }
 }
 
-/// The grant and whether this turn is offered the writing tool: both tools
-/// in every Ask, Build and Sprint turn, reading only for the independent
-/// delivery roles (REV, PLN planning and conclusion), nothing elsewhere.
+/// The grant and whether this turn may change records: both tools in every
+/// Ask, Build and Sprint turn, reading and measurements only for the
+/// independent delivery roles (REV, PLN planning and conclusion), nothing
+/// elsewhere.
 /// A chat's turns all get the same tools, so a native session that keeps
 /// its tool definitions (Codex) can resume across them.
 pub(crate) fn offered(job: &Job) -> Option<(&Grant, bool)> {
@@ -233,10 +246,10 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
     let mut specs = vec![Spec {
         name: READ,
         description:
-            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, project rules, this person's own work (sprints, mini-sprints and quick fixes: state, result and patch), and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Long answers come in pages."
+            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, measurements (a feature's key numbers), concluded delivery reports, project rules, this person's own work (sprints, mini-sprints and quick fixes: state, result and patch), and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Long answers come in pages."
                 .into(),
         schema: json!({"type":"object","properties":{
-            "kind":{"type":"string","enum":["stream","feature","document","decision","flag","report","rule","work","skill"]},
+            "kind":{"type":"string","enum":["stream","feature","document","decision","flag","measurement","report","rule","work","skill"]},
             "number":{"type":"integer","description":"Read this item in full."},
             "name":{"type":"string","description":"Skill name, with kind skill."},
             "query":{"type":"string","description":"Words to search for, at most 256 bytes."},
@@ -244,14 +257,16 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
             "page":{"type":"integer","description":"Page of a list or a long text, from 1."}
         },"additionalProperties":false}),
     }];
-    if write {
+    if !write {
+        specs.push(measurement_spec());
+    } else {
         specs.push(Spec {
             name: WRITE,
             description:
-                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note with the proof; duplicate_of for a duplicate; from a role other than PLN it reports the flag and PLN closes it), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, words, supersedes), propose_rule (body: one absolute rule for an admin to save, only when the person asks for one or an instruction file states one). feature defaults to this chat's feature. A decision is noted, waits for a tap or is kept as a hint, and the answer says which. Every change shows on this turn."
+                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note with the proof; duplicate_of for a duplicate; from a role other than PLN it reports the flag and PLN closes it), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, words, supersedes), record_measurement (title, body with the key numbers, commit, machine, repeat, feature, spec), propose_rule (body: one absolute rule for an admin to save, only when the person asks for one or an instruction file states one). feature defaults to this chat's feature. A decision is noted, waits for a tap or is kept as a hint, and the answer says which. Every change shows on this turn."
                     .into(),
             schema: json!({"type":"object","properties":{
-                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","reopen_flag","move_feature","add_feature","edit_feature","save_document","record_decision","propose_rule"]},
+                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","reopen_flag","move_feature","add_feature","edit_feature","save_document","record_decision","record_measurement","propose_rule"]},
                 "number":{"type":"integer","description":"The flag, feature or document to change."},
                 "title":{"type":"string"},
                 "body":{"type":"string","description":"Flag details, the whole document in Markdown, or the decision with its reason."},
@@ -268,11 +283,37 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
                 "document_kind":{"type":"string","enum":["spec","doc"]},
                 "revision":{"type":"integer","description":"The revision you read. Required to revise a document."},
                 "words":{"type":"string","description":"The person's own words in this chat that settled the decision, copied exactly."},
-                "supersedes":{"type":"integer","description":"Number of the active decision this replaces, or of the waiting one it rewords."}
+                "supersedes":{"type":"integer","description":"Number of the active decision this replaces, or of the waiting one it rewords."},
+                "commit":{"type":"string","description":"The commit a measurement was taken on."},
+                "machine":{"type":"string","description":"The machine it was taken on."},
+                "repeat":{"type":"string","description":"How to repeat a measurement."},
+                "measured":{"type":"string","description":"The day it was measured, YYYY-MM-DD; today when left out."},
+                "spec":{"type":"integer","description":"Number of the spec a measurement is about."}
             },"required":["action"],"additionalProperties":false}),
         });
     }
     specs
+}
+
+/// The writing tool as a step of reviewed work has it.
+fn measurement_spec() -> Spec {
+    Spec {
+        name: WRITE,
+        description:
+            "Add a feature's key numbers to the project's records: action record_measurement (title, body with before and after, commit, machine, repeat, feature, spec). feature defaults to this work's feature. A step of reviewed work changes nothing else."
+                .into(),
+        schema: json!({"type":"object","properties":{
+            "action":{"type":"string","enum":["record_measurement"]},
+            "title":{"type":"string"},
+            "body":{"type":"string","description":"The key numbers in short Markdown."},
+            "commit":{"type":"string"},
+            "machine":{"type":"string"},
+            "repeat":{"type":"string","description":"How to repeat it."},
+            "measured":{"type":"string","description":"The day it was measured, YYYY-MM-DD; today when left out."},
+            "feature":{"type":"integer"},
+            "spec":{"type":"integer"}
+        },"required":["action"],"additionalProperties":false}),
+    }
 }
 
 #[derive(Default)]
@@ -306,7 +347,7 @@ impl Turn {
 
     /// Whether `tool` is one of the offered tools.
     pub(crate) fn handles(&self, tool: &str) -> bool {
-        tool == READ || (self.write && tool == WRITE)
+        tool == READ || tool == WRITE
     }
 
     /// The answer to a repeated call id: its first answer, or a refusal
