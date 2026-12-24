@@ -140,7 +140,7 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
       if (delivery.plan?.feasible === false) return { status, label: 'PLN found a blocker' }
       if (delivery.stage === 'concluding') return { status, label: 'Conclusion blocked' }
       if (delivery.stage === 'changes_requested')
-        return { status, label: latest?.verdict === 'approved' ? 'Verification failed' : 'Changes requested' }
+        return { status, label: latest?.verified?.criteria.some(c => c.result === 'failed') ? 'Verification failed' : 'Changes requested' }
       return { status, label: 'Blocked' }
     case 'failed':
       if (delivery.stage === 'failed' && latest?.verdict === 'failed') return { status, label: 'REV rejected' }

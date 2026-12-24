@@ -73,6 +73,8 @@ export type Assignment = {
   reviewer?: LeadRequest; planner?: LeadRequest; repairs?: RepairLimit; live_drive?: boolean; max_units?: UnitLimit
   yolo?: boolean
   merge_approved?: boolean
+  /** The stopped sprint whose finished units this one keeps. */
+  continues?: string
   expected_environment_revision?: number; expected_plan_revision?: number
   /** The turn whose launch proposal the person confirmed. */
   proposal?: string

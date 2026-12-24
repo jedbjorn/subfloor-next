@@ -263,6 +263,8 @@ export interface WorkUnit {
   kind: 'build' | 'report'
   title: string
   task?: string
+  /** How it is seen working, as PLN planned it. */
+  verify?: string
   requires: number[]
   state: 'pending' | 'active' | 'done' | 'stopped'
   developer?: Lead | null

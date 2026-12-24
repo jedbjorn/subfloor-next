@@ -110,6 +110,7 @@
   let merges = $derived(review && mergeSettings.github)
   let merge = $derived(v.merge ?? !mergeSettings.merge_deploys)
   let units = $derived(planning ? v.maxUnits : 1)
+  let goesOn = $derived(planning && !target.conversation ? offer?.continues : undefined)
 
   function setKind(kind: LaunchKind) {
     v.kind = kind
@@ -220,6 +221,7 @@
       expected_environment_revision: project.environment_revision,
       expected_plan_revision: linked ? project.plan_revision : undefined,
       proposal: from?.run,
+      continues: goesOn?.id,
       ...switchFields(v.kind, v.more, offer, review),
     }
   }
@@ -272,6 +274,9 @@
       {#each granted as grant (grant.key)}
         <p class="granted small">{grant.label} is on: you said “{grant.said}”.</p>
       {/each}
+      {#if goesOn}
+        <p class="small">{#if goesOn.stops}Stops Sprint #{goesOn.number} and keeps{:else}Goes on from Sprint #{goesOn.number}. Keeps{/if} its finished {goesOn.units.length === 1 ? 'unit' : 'units'}: {goesOn.units.join(', ')}.</p>
+      {/if}
       {#if offer?.notes?.length && !pending}
         <ul class="notes small" aria-label="Changed by the host">
           {#each offer.notes as note}<li>{note}</li>{/each}

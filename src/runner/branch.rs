@@ -53,6 +53,20 @@ pub(crate) async fn show(path: &Path, base: &str, tip: &str) -> Result<()> {
     git::sync(path, None, base, &tree_of(path, tip).await?).await
 }
 
+/// Put the branch another sprint left at `tip` in a fresh worktree, on the
+/// commit of the default branch it was built on. Nothing changes the second
+/// time.
+pub(crate) async fn take_up(path: &Path, tip: &str) -> Result<()> {
+    let base = query(path, &["merge-base", "HEAD", tip]).await?;
+    let tree = tree_of(path, tip).await?;
+    let held = git::task_tree(path, true).await?;
+    ensure!(
+        held == tree || held == tree_of(path, "HEAD").await?,
+        "The sprint's own worktree has edits"
+    );
+    git::sync(path, None, &base, &tree).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,6 +103,20 @@ mod tests {
         );
         // Shown twice changes nothing; someone's own edit is never lost.
         show(&own, &base, &tip).await.unwrap();
+        // Another sprint takes it up, also when the default branch moved on.
+        std::fs::write(repo.join("later.txt"), "later\n").unwrap();
+        let later = git::task_tree(&repo, true).await.unwrap();
+        let moved = commit(&repo, &base, &later, "Later").await.unwrap();
+        let next = home.path().join("next");
+        crate::runner::place(&repo, &next, &moved).await.unwrap();
+        for _ in 0..2 {
+            take_up(&next, &tip).await.unwrap();
+            assert_eq!(query(&next, &["rev-parse", "HEAD"]).await.unwrap(), base);
+            assert_eq!(git::task_tree(&next, true).await.unwrap(), made);
+            assert!(!next.join("later.txt").exists());
+        }
+        std::fs::write(next.join("mine.txt"), "mine\n").unwrap();
+        assert!(take_up(&next, &tip).await.is_err());
         std::fs::write(own.join("mine.txt"), "mine\n").unwrap();
         assert!(show(&own, &base, &tip).await.is_err());
         assert!(own.join("mine.txt").is_file());

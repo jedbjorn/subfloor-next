@@ -164,6 +164,7 @@ impl Sprint<'_> {
             .take()
             .context("The dev target was not inspected.")?;
         current(self.app, self.id).await?;
+        self.begin_linked(job).await?;
         let initial = runner::planned_checkout(job).await?;
         let split = self.can_split(&initial).await?;
         let (planner, route_reason) = self.planner(job).await?;
@@ -194,7 +195,7 @@ impl Sprint<'_> {
 {yolo}{communication}
 {bounds}
 Inspect candidate/ at base {base} and the dev readiness below. Promise no proof it cannot give. The spec is shared with the project and frozen on success: start it with a concise descriptive Markdown heading and write only project-safe behavior, requirements and test guidance. Omit private requests, secrets, paths to operator files, chat and raw logs. Private considerations and next steps go in reason.
-Agreed requirements: {scope}
+{linked}Agreed requirements: {scope}
 Dev readiness: {setup}
 After planning: {work}
 While automatic repair is on, each REV request for changes repeats the round. There is no fixed number of rounds: a typical run takes about typical_review_rounds, so judge how many this scope needs. comparable_runs, if given, is the seconds earlier runs took from DEV through conclusion: private context for your own estimate.
@@ -208,6 +209,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(),
             units = self.plan.planning_units(split),
+            linked = self.plan.linked_note(),
             bounds = bounds(job),
             base = initial.base,
             tree = initial.tree,

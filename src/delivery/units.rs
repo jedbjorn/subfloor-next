@@ -16,6 +16,9 @@ enum Kind {
 pub(super) struct Task {
     title: String,
     task: String,
+    /// How it is seen working, or that only production can show it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    verify: String,
     #[serde(default)]
     kind: Kind,
     #[serde(default)]
@@ -89,6 +92,7 @@ impl Unit {
             task: Task {
                 title: row.title,
                 task: row.task,
+                verify: row.verify,
                 kind: if row.kind == "report" {
                     Kind::Report
                 } else {
@@ -119,6 +123,7 @@ impl Unit {
             position: self.order as i32,
             title: self.task.title.clone(),
             task: self.task.task.clone(),
+            verify: self.task.verify.clone(),
             kind: match self.task.kind {
                 Kind::Build => "build",
                 Kind::Report => "report",
@@ -184,6 +189,7 @@ impl Proposal {
                 valid(&task.title)
                     && task.title.len() <= 240
                     && valid(&task.task)
+                    && !task.verify.contains('\0')
                     && !units
                         .iter()
                         .any(|u| normalized(&u.task.title) == normalized(&task.title)
@@ -291,7 +297,7 @@ impl Plan {
         if split && self.one_branch() {
             return format!(
                 r#"You may split the build into at most {} DEV work units. Each gets its own worktree and review, and all ready ones run at the same time. An approved unit lands on the sprint's own branch; at the end the whole goes out as one pull request. Cut them so that units side by side touch different code where you can, and so that the branch keeps working after each one. How to split is your call. For one DEV turn, omit units. For more, add a top-level "units" array to the same JSON object, each entry in this shape:
-{{"title":"Short name","task":"Concrete outcome and how to verify it","kind":"build","requires":[]}}
+{{"title":"Short name","task":"Concrete outcome","verify":"How it is seen working","kind":"build","requires":[]}}
 Use distinct outcomes and titles, and a title up to 240 bytes. requires lists units by their 1-based position in this array, without cycles: the unit starts once those are approved, so name only what it really builds on. Kind "report" is a read-only investigation that informs later units; at least one unit is a build. The spec still holds every requirement.
 "#,
                 self.max_units
@@ -300,7 +306,7 @@ Use distinct outcomes and titles, and a title up to 240 bytes. requires lists un
         if split {
             return format!(
                 r#"You may split the build into at most {} DEV work units. Each gets its own worktree, pull request and review, and all ready ones run at the same time. Cut them so that each leaves the default branch working when it merges alone, and so that units side by side touch different code where you can. How to split is your call. For one DEV turn, omit units. For more, add a top-level "units" array to the same JSON object, each entry in this shape:
-{{"title":"Short name","task":"Concrete outcome and how to verify it","kind":"build","requires":[]}}
+{{"title":"Short name","task":"Concrete outcome","verify":"How it is seen working","kind":"build","requires":[]}}
 Use distinct outcomes and titles, and a title up to 240 bytes. requires lists units by their 1-based position in this array, without cycles: the unit starts once those are merged, so name only what it really builds on. Kind "report" is a read-only investigation that informs later units; at least one unit is a build. The spec still holds every requirement.
 "#,
                 self.max_units
@@ -308,7 +314,7 @@ Use distinct outcomes and titles, and a title up to 240 bytes. requires lists un
         }
         format!(
             r#"You may split the build into at most {} DEV work units, as few as make sense. For one DEV turn, omit units. For more, add a top-level "units" array to the same JSON object, each entry in this shape:
-{{"title":"Short name","task":"Concrete outcome and how to verify it","kind":"build","requires":[]}}
+{{"title":"Short name","task":"Concrete outcome","verify":"How it is seen working","kind":"build","requires":[]}}
 Use distinct outcomes and titles, and a title up to 240 bytes. requires lists only essential prerequisites by their 1-based position in this array, without cycles. DEV does one ready unit at a time in this single checkout, earlier entries first. Kind "report" is a read-only investigation that informs later units; at least one unit is a build. The spec still holds every requirement: the host checks and REV judges the cumulative result once per round.
 "#,
             self.max_units
@@ -335,8 +341,12 @@ impl Unit {
             .iter()
             .map(|&id| json!({"id":id,"title":units[id-1].task.title}))
             .collect();
-        json!({"id":self.id,"order":self.order,"title":self.task.title,"task":self.task.task,
-            "kind":self.task.kind,"requires":self.task.requires,"prerequisites":prerequisites})
+        let mut unit = json!({"id":self.id,"order":self.order,"title":self.task.title,"task":self.task.task,
+            "kind":self.task.kind,"requires":self.task.requires,"prerequisites":prerequisites});
+        if !self.task.verify.is_empty() {
+            unit["verify"] = json!(self.task.verify);
+        }
+        unit
     }
 }
 
@@ -378,23 +388,24 @@ impl Plan {
             .filter(|u| u.summary.is_some() || u.skipped)
             .collect();
         complete.sort_by_key(|u| u.order);
-        complete
+        let kept = self
+            .linked_results()
             .into_iter()
-            .map(|u| {
-                let role = if u.task.kind == Kind::Build {
-                    "DEV unit"
-                } else {
-                    "Read-only report"
-                };
-                format!(
-                    "### {role} #{} · {}\n\n{}",
-                    u.id,
-                    heading_title(&u.task.title),
-                    u.said()
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n")
+            .map(|(title, summary)| format!("### {}\n\n{summary}", heading_title(&title)));
+        let own = complete.into_iter().map(|u| {
+            let role = if u.task.kind == Kind::Build {
+                "DEV unit"
+            } else {
+                "Read-only report"
+            };
+            format!(
+                "### {role} #{} · {}\n\n{}",
+                u.id,
+                heading_title(&u.task.title),
+                u.said()
+            )
+        });
+        kept.chain(own).collect::<Vec<_>>().join("\n\n")
     }
 }
 
@@ -845,6 +856,24 @@ mod tests {
             units.iter().map(|u| u.order).collect::<Vec<_>>(),
             [3, 1, 4, 2, 5]
         );
+    }
+
+    #[test]
+    fn a_unit_says_how_it_is_verified_and_need_not() {
+        let units = schedule(json!([
+            {"title":"A","task":"do A","verify":"Open it and add two numbers."},
+            {"title":"B","task":"do B","verify":"Only testable in production."},
+            {"title":"C","task":"do C"}
+        ]))
+        .unwrap();
+        let told: Vec<_> = units
+            .iter()
+            .map(|u| u.assignment(&units)["verify"].clone())
+            .collect();
+        assert_eq!(told[0], "Open it and add two numbers.");
+        assert_eq!(told[1], "Only testable in production.");
+        assert!(told[2].is_null());
+        assert_eq!(units[1].row().verify, "Only testable in production.");
     }
 
     #[test]

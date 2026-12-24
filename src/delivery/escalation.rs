@@ -359,6 +359,14 @@ pub(crate) async fn answer(
                 open.choice = Some("rewrite".into());
             }
             rewritten = plan.part().map(|p| p.sprint);
+            let number: Option<i32> = if kind == "sprint" || rewritten.is_some() {
+                sqlx::query_scalar("SELECT number FROM work_labels WHERE run_id=$1")
+                    .bind(rewritten.unwrap_or(id))
+                    .fetch_optional(&mut *tx)
+                    .await?
+            } else {
+                None
+            };
             sqlx::query(
                 "UPDATE runs SET delivery=$2,question=NULL,status='cancelled',cancel_requested=true,
                     progress='Cancelled to rewrite the spec' WHERE id=$1",
@@ -368,7 +376,7 @@ pub(crate) async fn answer(
             .execute(&mut *tx)
             .await?;
             json!({"ok":true,"feature_id":feature,"conversation_id":conversation,
-                "round":round,"objections":objections})
+                "round":round,"objections":objections,"sprint":number})
         }
         _ => return Err(crate::bad("Choose keep going or stop.")),
     };

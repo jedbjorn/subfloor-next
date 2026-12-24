@@ -781,7 +781,7 @@ async fn launch(
         return Ok(false);
     };
     let item = sqlx::query_as::<_, (i64, String, String, i32, i64)>(
-        "SELECT w.id,w.title,w.task,l.number,(SELECT count(*) FROM work_items o WHERE o.run_id=w.run_id)
+        "SELECT w.id,w.title,unit_task(w),l.number,(SELECT count(*) FROM work_items o WHERE o.run_id=w.run_id)
          FROM work_items w JOIN work_labels l ON l.run_id=w.run_id
          WHERE w.run_id=$1 AND w.unit=$2 AND w.unit_run IS NULL AND w.state='pending' FOR UPDATE OF w",
     )
@@ -890,7 +890,7 @@ pub(crate) async fn unit_of(
     chat: Uuid,
 ) -> sqlx::Result<Option<(Uuid, i64, Plan, String)>> {
     Ok(sqlx::query_as::<_, (Uuid, i64, Json<Plan>, String)>(
-        "SELECT s.id,w.id,r.delivery,w.title||E'\n\n'||w.task FROM work_items w JOIN runs r ON r.id=w.unit_run
+        "SELECT s.id,w.id,r.delivery,w.title||E'\n\n'||unit_task(w) FROM work_items w JOIN runs r ON r.id=w.unit_run
          JOIN runs s ON s.id=w.run_id
          WHERE r.conversation_id=$1 AND w.state<>'done' AND r.status IN ('blocked','failed','cancelled')
            AND s.status IN ('running','blocked') AND NOT s.cancel_requested AND s.delivery->>'parallel'='true'

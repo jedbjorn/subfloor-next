@@ -639,6 +639,10 @@ pub struct Turn {
     /// when they say yes.
     #[serde(skip_serializing_if = "Option::is_none")]
     merge_approved: Option<bool>,
+    /// The sprint whose spec was wrong: it stops, and this one keeps its
+    /// finished units (src/delivery/linked.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    continues: Option<Uuid>,
     /// A mini-sprint a role started in its chat (src/launch.rs). A request
     /// never carries it.
     #[serde(skip)]
@@ -729,6 +733,7 @@ pub async fn submit(
     crate::models::defaults::warm(&app, &login).await;
     let mut tx = app.db.begin().await?;
     let sent = t.prompt.clone();
+    let before = t.continues;
     let mut receipt = enqueue(&app, &mut tx, id, &login, t, Uuid::new_v4()).await?;
     // Keep the original two-field receipt by default. A caller can request
     // the same private labels on the first submit and any exact retry.
@@ -747,6 +752,9 @@ pub async fn submit(
         .await?;
     }
     tx.commit().await?;
+    if let Some(before) = before {
+        crate::delivery::linked::replaced(&app, before).await?;
+    }
     // A key pasted into a chat is an exposure too. The message is unchanged.
     let uuid = |key: &str| receipt.0[key].as_str().and_then(|s| s.parse().ok());
     crate::vault::detect::seen(
@@ -873,6 +881,7 @@ impl Turn {
             sprint_go: None,
             launch: None,
             merge_approved: None,
+            continues: None,
             mini: false,
         }
     }
@@ -1094,6 +1103,11 @@ pub(crate) async fn enqueue(
         None
     };
     let (sprint, item) = unit.as_ref().map(|(s, i, ..)| (*s, *i)).unzip();
+    if t.continues.is_some()
+        && (t.kind != "sprint" || t.planner.is_none() || t.conversation_id.is_some())
+    {
+        return Err(bad("Go on from a sprint with a new planned sprint."));
+    }
     let mut delivery = None;
     if let Some(reviewer) = t.reviewer.as_ref() {
         if t.kind == "ask" || t.wake_on_jobs {
@@ -1120,6 +1134,9 @@ pub(crate) async fn enqueue(
         plan.bot_pr = t.bot_pr.take();
         if let Some((_, _, before, task)) = unit {
             plan.go_on_with(before, task);
+        }
+        if let Some(before) = t.continues {
+            plan.link(tx, id, login, before).await?;
         }
         delivery = Some(sqlx::types::Json(plan));
     } else if t.live_drive || t.planner.is_some() || t.repairs.is_some() {

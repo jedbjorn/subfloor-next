@@ -8,6 +8,7 @@ pub(crate) mod card;
 pub(crate) mod ci;
 pub(crate) mod escalation;
 pub(crate) mod limits;
+pub(crate) mod linked;
 pub(crate) mod manage;
 mod merge;
 pub(crate) mod parallel;
@@ -89,6 +90,9 @@ pub(crate) struct Plan {
     /// joined work as its own candidate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     branch: Option<String>,
+    /// The stopped sprint this one goes on from (`linked`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    linked: Option<linked::Linked>,
     /// Units that build run side by side: each on the sprint branch, or in
     /// earlier work with its own pull request. Without it the work goes unit
     /// by unit.
@@ -333,6 +337,7 @@ pub(crate) async fn plan(
             0
         },
         branch: None,
+        linked: None,
         parallel: false,
         merged: None,
         part: None,
@@ -743,6 +748,9 @@ impl Sprint<'_> {
             "linked_scope": self.scope,"project_decisions":self.plan.decisions,
             "spec": lean(json!({"spec":self.plan.spec()}))["spec"],
             "units":lean(json!(self.plan.review_units()))});
+        if let Some(kept) = self.plan.kept_units() {
+            scope["kept_units"] = lean(kept);
+        }
         if let Some(part) = &self.plan.part {
             scope["sprint_unit"] = lean(part.describe());
         }

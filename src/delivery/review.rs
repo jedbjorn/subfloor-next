@@ -264,7 +264,7 @@ Assess each agreed requirement against the changes from base {base}, the code in
 {source}
 {instructions}
 {sync}{allowance} A failing check or required interaction precludes approval. Missing essential evidence is inconclusive, or stalled with the reason.
-{drive_guidance}{unit_guidance}Agreed requirements: {scope}
+{drive_guidance}{unit_guidance}{linked}Agreed requirements: {scope}
 Candidate patches: {changes}
 Host dev evidence: {evidence}
 {checks}Return one JSON object. Copy the tree, choose one verdict (approved, changes_requested, stalled, failed or inconclusive), give evidence and reasons, and state blocking gaps (empty for approval). {guide}
@@ -281,6 +281,7 @@ Host dev evidence: {evidence}
             } else {
                 ""
             },
+            linked = self.plan.linked_review(),
             guidance = concat!(
                 include_str!("reviewer.md"),
                 "\n",

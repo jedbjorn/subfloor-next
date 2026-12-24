@@ -31,6 +31,8 @@ export interface LaunchProposal {
   /** Models the person named for a seat. */
   models?: Partial<Record<Seat, Lead>>
   units?: number
+  /** The sprint this one goes on from, and the finished units it keeps. */
+  continues?: { id: string; number: number; units: string[]; stops: boolean }
   /** Plain switches the role set. */
   options?: Record<string, boolean>
   /** Switches only the person can grant, each with the person's own words. */
