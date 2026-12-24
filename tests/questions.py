@@ -56,7 +56,8 @@ class Person:
         until = time.monotonic() + 20
         while time.monotonic() < until:
             rows = self.turns(turn["conversation_id"])
-            later = [r for r in rows if r["created_at"] > turn["created_at"]]
+            own, = [r["created_at"] for r in rows if r["id"] == turn["id"]]
+            later = [r for r in rows if r["created_at"] > own]
             if len(later) >= count and all(r["status"] not in ("queued", "running") for r in later):
                 assert len(later) == count, later
                 return max(later, key=lambda r: r["created_at"])
@@ -99,7 +100,7 @@ def check(h, project, fresh, root):
         for bad in ([answer(layout, 2)], [answer(layout)], [answer(layout, 0), answer(layout, 1)],
                     [{**answer(layout, 0), "agent": True}], [answer(layout, 0, "a\0b")], []):
             me.send(*bad, status=400)
-        api("questions/submit", submission({**answer(layout, 0), "grant": True}), status=422)
+        api("questions/submit", submission({**answer(layout, 0), "grant": True}), status=422, raw=True)
         assert len(me.open()) == 2
         # One answer and one put off go in one message, which wakes the chat.
         sent = me.send(answer(layout, 1, "Keep it short"), defer=[period])
@@ -143,7 +144,7 @@ def check(h, project, fresh, root):
     turn = me.ask("repeat context", selection=claude)
     answer_text = wait(turn, "complete")["answer"]
     assert "Still open with the person" in answer_text and "Round per line?" in answer_text and "(from the chat " in answer_text
-    other = me.ask("repeat context", selection=claude, role="REV")
+    other = me.ask("repeat context", selection=claude, role="PLN")
     assert "Round per line?" not in wait(other, "complete")["answer"]
     me.send({"id": rounding["id"], "agent": True}, conversation=turn["conversation_id"])
     woken = me.after(turn)
@@ -190,11 +191,12 @@ def check(h, project, fresh, root):
     assert any("Saved before the crash" in p for p in told())
     print("✓ A saved answer survives a killed host and wakes its chat after the start", flush=True)
 
+    api(me.url, {**project, "mode": "small"})
     # The chat goes away; its question stays, and the answer opens a new chat.
     turn = me.ask("Name the archive.", {"questions": [question("What is the archive called?")]}, selection=codex, role="REV")
     wait(turn, "complete")
     archive, = me.open()
-    sql(f"DELETE FROM conversations WHERE id='{turn['conversation_id']}'")
+    sql(f"DELETE FROM runs WHERE id='{turn['id']}'; DELETE FROM conversations WHERE id='{turn['conversation_id']}'")
     assert "conversation_id" not in me.open()[0]
     me.send(answer(archive, comment="Vault 7"))
     until = time.monotonic() + 20
@@ -204,7 +206,6 @@ def check(h, project, fresh, root):
     print("✓ A question outlives its chat", flush=True)
 
     # Reviewed work: DEV goes on, the step's end waits for the answer.
-    api(me.url, {**project, "mode": "small"})
     (feature,) = [api(me.url + "/features", {"title": "Invoice totals", "status": "next", "criteria": "Both lines count."})]
     def build(name):
         return api(me.url + "/runs", {"kind": "build", "selection": codex, "reviewer": claude, "feature_id": feature["id"],

@@ -65,6 +65,8 @@ CREATE TABLE question_answers (
     -- The turn that got it, and whether it was running already.
     run_id uuid REFERENCES runs(id) ON DELETE SET NULL,
     place text CHECK (place IN ('live','woke','read')),
+    -- The step of reviewed work that got it.
+    stage text,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     delivered_at timestamptz,
     retry_at timestamptz NOT NULL DEFAULT now()
@@ -141,5 +143,5 @@ CREATE OR REPLACE VIEW operator_updates AS
         WHERE status='sent' AND completed AND exchange IS NOT NULL
     UNION ALL
     -- Waiting for a turn, or read by one with its own message.
-    SELECT coalesce(run_id,asked_run),NULL,body,created_at,0,true FROM question_answers
+    SELECT coalesce(run_id,asked_run),stage,body,created_at,0,true FROM question_answers
         WHERE place='read' OR (delivered_at IS NULL AND run_id IS NULL AND asked_run IS NOT NULL);

@@ -356,7 +356,8 @@ pub(crate) async fn after_step(
     reclaim(app).await?;
     let mut tx = app.db.begin().await?;
     let answers: Vec<String> = sqlx::query_scalar(
-        "WITH taken AS (UPDATE question_answers SET run_id=$1,place='read',delivered_at=now()
+        "WITH taken AS (UPDATE question_answers SET run_id=$1,place='read',delivered_at=now(),
+                stage=(SELECT delivery->>'stage' FROM runs WHERE id=$1)
             WHERE asked_run=$1 AND delivered_at IS NULL AND run_id IS NULL RETURNING body,created_at)
          SELECT body FROM taken ORDER BY created_at",
     )

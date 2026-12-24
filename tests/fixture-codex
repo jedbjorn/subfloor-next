@@ -564,6 +564,11 @@ if judging:
     fixture_steps.probe(prompt, "codex", home_dir)
     if fixture_steps.by_shell(prompt):
         ran(fixture_steps.by_shell(prompt))
+if resumed and prompt.startswith(("The person went through your questions", "Host receipt, not the person's words")):
+    # The same editing step goes on with what the person said, or without it.
+    emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":"Fixed the arithmetic. It fits the answer."})
+    emit("turn/completed",turn={"id":turn,"status":"completed"})
+    sys.exit(0)
 if "\nAssigned unit: " in prompt:
     import fixture_units
     item=fixture_units.assignment(prompt)
