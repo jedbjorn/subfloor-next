@@ -221,7 +221,7 @@ Open **Check in** from the app header or the Linux tray. The drawer covers the p
 - **Active** opens a running or queued assignment. Use **Steer** while its lead is taking live input.
 - **Recent issues** shows blocked and failed turns from the last 24 hours. Open the chat or review to check the reason, evidence and next step. Background commands have their own **Jobs** view.
 
-Reviewed work can stop by ending its final reply with a line beginning `Question for you:`. An ordinary question mark leaves the badge alone. Stopping preserves any partial candidate. The host skips further handoffs and records no successful timing outcome for the blocked turn. Once you queue another turn in that chat, the question leaves the drawer. **Set aside** hides one question while keeping the original answer in chat. Opening the drawer, setting a question aside or walking away starts no work.
+Reviewed work stops only for a sign-in from you. Its last reply then ends with a line beginning `Question for you:`. Stopping preserves any partial candidate. The host skips further handoffs and records no successful timing outcome for the blocked turn. Once you queue another turn in that chat, the question leaves the drawer. **Set aside** hides one question while keeping the original answer in chat. Opening the drawer, setting a question aside or walking away starts no work.
 
 ## Answer questions
 
@@ -235,11 +235,11 @@ An agent asks what is yours to decide and goes on without waiting. Its questions
 
 The control at the panel's left edge folds it away. Folded, the number of open questions rests above the message box. On a phone the panel never opens by itself. Unsent answers stay on your device. Keep passwords, codes and tokens out of answers. An answer gives an agent no permission it did not have.
 
-Nothing expires. Your open questions follow you into the next chat with the same role under **From earlier chats**, and **Check in** shows them for every role. An answer reaches the agent live while it works, or wakes the chat. If you started another chat with that role, it goes to the chat you are in.
+Nothing expires. Your open questions follow you into the next chat with the same role under **From earlier chats**, and **Check in** shows them for every role. An answer reaches the agent live while it works, or wakes the chat, also one you closed. If you started another chat with that role, it goes to the chat you are in.
 
 In a sprint or mini-sprint, DEV finishes what does not depend on the answer, then waits up to ten minutes at the end of its step. If you miss it, the agent decides from your active decisions, then superseded and obsolete ones, and the work goes on. Reviewed work lists that under **Liberties taken**. The question stays open, and your later answer counts as a correction.
 
-A planner, a reviewer and a YOLO sprint do not wait. A step that needs a sign-in from you still stops with `Question for you:` and stays in **Check in**.
+A planner, a reviewer and a YOLO sprint do not wait. A step that needs a sign-in from you still stops and stays in **Check in**.
 
 **From a terminal**, run `./scripts/subfloor cli questions` on your server, then answer by number:
 
