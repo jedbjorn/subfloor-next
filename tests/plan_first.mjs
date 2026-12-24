@@ -88,7 +88,7 @@ export async function planFirst(page, url, data, shot) {
   assert.equal(await page.getByRole('button', { name: /^Start (sprint|mini-sprint)/ }).count(), 0, 'DEV starts fixes only')
   await looks('bug')
   await page.goto(url + '/?project=' + data.project + '&draft=PLN')
-  await button('Start a sprint').waitFor()
+  await page.getByRole('button', { name: /^Start a sprint/ }).waitFor()
   console.log('✓ "Just do it" is done by DEV without a second offer; REV\'s bug becomes a quick fix to send')
 
   // ---- Roadmap: without a spec the next step is PLN, with one it is the work. Both stay possible.
