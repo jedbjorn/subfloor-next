@@ -85,6 +85,7 @@ def main():
         if hashlib.sha256(data).hexdigest() != sums.split()[0].decode():
             sys.exit(f"Issue: The download of {v} does not match its checksum.")
         archives[v].write_bytes(data)
+        Path(f"{archives[v]}.sha256").write_bytes(sums)
     print("Upgrades from " + ", ".join(chosen) + " to " + version, flush=True)
 
     def test(script, *paths):
