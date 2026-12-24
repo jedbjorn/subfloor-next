@@ -57,6 +57,9 @@ use crate::vault::{
 };
 
 pub struct Job {
+    /// The hidden turn that writes where a chat stopped (`crate::position`):
+    /// the chat's own session and tools, and nothing it may do or that is kept.
+    pub closing: Option<crate::position::Closing>,
     pub bot_pr: bool,
     pub mixed: Option<crate::helpers::Grant>,
     pub inbox: Option<crate::steering::Inbox>,
@@ -620,7 +623,11 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         full.show(place).await;
     }
     if let Some(rules) = &job.rules {
-        rules.brief(job.session).await?;
+        // A closing turn has the chat's system text and its one task: no news
+        // about the rules, and nothing of it is remembered for the chat.
+        rules
+            .brief(job.session.filter(|_| job.closing.is_none()))
+            .await?;
     }
     if let Some(inbox) = &job.inbox {
         *inbox.place.lock().expect("a turn's folder") = Some((place.to_owned(), aside.is_some()));
@@ -635,7 +642,9 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         full.hide(place).await;
     }
     let mut reply = reply?;
-    if let Some(rules) = &job.rules {
+    if let Some(rules) = &job.rules
+        && job.closing.is_none()
+    {
         rules.given(reply.session, reply.compacted).await?;
     }
     reply.telemetry.peak_rss(peak.kb());
@@ -730,6 +739,26 @@ fn clean(diff: String) -> Result<String> {
 }
 
 async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Outcome> {
+    if job.closing.is_some() {
+        ensure!(
+            matches!(phase, Phase::Direct)
+                && matches!(job.kind.as_str(), "ask" | "build" | "sprint")
+                && job.session.is_some()
+                && job.background.is_none()
+                && job.inbox.is_none()
+                && job.full.is_none(),
+            "Invalid closing permissions"
+        );
+        // Where the session ran, as it is: no checkout is made for it.
+        let cwd = if job.worktree.try_exists()? {
+            job.worktree.clone()
+        } else {
+            tokio::fs::canonicalize(&job.repo)
+                .await
+                .context("Project directory unavailable")?
+        };
+        return invoke(job, &cwd, progress).await;
+    }
     if job.snapshot() {
         ensure!(
             matches!(phase, Phase::Direct)

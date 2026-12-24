@@ -193,6 +193,20 @@ pub(crate) fn job_room(running: usize) -> bool {
     running < settings().jobs && room(busy)
 }
 
+/// Whether a chat may write its closing note now (`crate::position`). A
+/// person waits for one that a new chat asked for; it is as small as a turn.
+pub(crate) fn closing_room(idle: bool) -> bool {
+    let room = if idle {
+        room(!RUNNING.lock().expect("running turns").is_empty())
+    } else {
+        available().is_none_or(|mb| mb >= INTERACTIVE_FLOOR_MB)
+    };
+    if room {
+        starting(RESERVE_MB);
+    }
+    room
+}
+
 /// A background job starts now: set its memory aside until it shows.
 pub(crate) fn job_starting() {
     starting(JOB_RESERVE_MB);
@@ -747,10 +761,12 @@ async fn pass(
 }
 
 /// Wait for a change worth another look: a shared or private change, a
-/// finished turn, or five seconds (memory moves on its own).
+/// finished turn, or five seconds (memory moves on its own). A `wake` is for
+/// the turn queue: only its loop listens, so no other one takes it.
 async fn settle(
     events: &mut tokio::sync::broadcast::Receiver<Change>,
     shutdown: &mut watch::Receiver<bool>,
+    queue: bool,
 ) -> bool {
     let changed = async {
         loop {
@@ -764,7 +780,7 @@ async fn settle(
     tokio::select! {
         _ = shutdown.changed() => false,
         _ = changed => true,
-        _ = WAKE.notified() => true,
+        _ = WAKE.notified(), if queue => true,
         _ = tokio::time::sleep(Duration::from_secs(5)) => true,
     }
 }
@@ -797,6 +813,10 @@ pub async fn worker(app: App, shutdown: watch::Receiver<bool>) {
                 }
             }
         }
+        // The hidden turns that write where a chat stopped, for the next one.
+        if let Err(error) = crate::position::pass(&app, &mut tasks, &shutdown).await {
+            eprintln!("Could not close out chats: {error}");
+        }
         // Compactions the host makes on its own: the backstop and idle chats.
         match crate::compaction::sweep(&app).await {
             Ok(true) => app.changed(),
@@ -807,7 +827,7 @@ pub async fn worker(app: App, shutdown: watch::Receiver<bool>) {
             eprintln!("Queue unavailable: {e}");
         }
         while tasks.try_join_next().is_some() {}
-        if !settle(&mut events, &mut stop).await {
+        if !settle(&mut events, &mut stop, true).await {
             break;
         }
     }
@@ -825,7 +845,7 @@ async fn checks(app: App, shutdown: watch::Receiver<bool>) {
             Ok(false) => {}
             Err(e) => eprintln!("Could not process the integration queue: {e}"),
         }
-        if !settle(&mut events, &mut stop).await {
+        if !settle(&mut events, &mut stop, false).await {
             break;
         }
     }
@@ -844,7 +864,7 @@ async fn updates(app: App, shutdown: watch::Receiver<bool>) {
             Ok(false) => {}
             Err(_) => eprintln!("Harness update queue unavailable"),
         }
-        if !settle(&mut events, &mut stop).await {
+        if !settle(&mut events, &mut stop, false).await {
             break;
         }
     }

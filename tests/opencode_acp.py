@@ -826,13 +826,16 @@ asked = {rule["action"] for rule in config["permissions"] if rule["effect"] == "
 FILES = {"read", "glob", "grep"}
 WORK = {"shell", "external_directory", "webfetch", "websearch", "subagent"}
 posture = allowed - {"question"} - set(lead_names)
+# A chat's hidden closing turn (src/position) runs on a copy of its session,
+# in the turn's own scratch, and nothing of the checkout can be written.
+closing = bool(DATA) and "runner-scratch" in DATA.parts and (DATA / "fixture-session").exists()
 if "shell" in posture:
     commands = ("" if "edit" in posture else "ask-") + ("full" if "doom_loop" in posture else "approve")
     assert posture == FILES | WORK | ({"edit"} & posture) | ({"doom_loop"} & posture), posture
     assert asked == (set() if commands.endswith("full") else {"doom_loop"}), asked
     assert config["websearch"] == {"provider": "exa"}
     # A review's folder also holds a copy of its own to run things in.
-    assert os.access(".", os.W_OK) is (reviewing or "edit" in posture)
+    assert os.access(".", os.W_OK) is (not closing and (reviewing or "edit" in posture))
     shell = subprocess.run([config["shell"], "-c", "env"], capture_output=True, text=True, check=True).stdout
     assert not [l for l in shell.splitlines() if l.startswith(("SF_PROXY", "SF_TOOLS", "OPENCODE_", "XDG_CONFIG", "XDG_DATA"))], shell
 else:
@@ -912,11 +915,14 @@ while True:
     blocks += frame["params"]["prompt"][1:]
     assert key not in text
     if prompt is None:
-        prompt = text
+        import fixture_position
+        prompt = whole = text
+        if fixture_position.START in prompt:
+            prompt = fixture_position.without_start(prompt)
         # The project rules: OpenCode reads this file into its system text.
         given = [Path(name).read_text() for name in config.get("instructions", [])]
         with (DATA / "posture.log").open("a") as log:
-            log.write(json.dumps({"harness": "opencode", "resumed": resumed, "prompt": prompt, "rules": "".join(given)}) + "\n")
+            log.write(json.dumps({"harness": "opencode", "resumed": resumed, "prompt": whole, "rules": "".join(given)}) + "\n")
         request = prompt.rsplit("Current operator request:\n", 1)[-1]
         if "require resume" in request:
             assert resumed
@@ -930,6 +936,18 @@ while True:
         assert text.startswith("Operator update:\n")
         updates.append(text.split("\n", 1)[1])
     message(key, "agent_thought_chunk")
+    if prompt.startswith(fixture_position.TASK):
+        assert closing and resumed, DATA
+        answer = fixture_position.closing("opencode", DATA, session, prompt, lead_call,
+                                          [n.removeprefix("subfloor_") for n in lead_names])
+        if answer is None:
+            send(id=frame["id"], error={"code": -32603, "message": "Internal error: rate limited " + key, "data": {
+                "service": "session", "errorName": "provider.rate-limit", "status": 429, "retryAfterMs": 3600000}})
+            sys.exit(0)
+        message(answer)
+        reply(frame, stopReason="end_turn", usage={"inputTokens": 23, "outputTokens": 60, "totalTokens": 9083,
+                                                   "cachedReadTokens": 9000})
+        break
     if "LEAVE:" in text:
         import fixture_leftovers
         fixture_leftovers.leave(text)
@@ -1137,7 +1155,7 @@ while True:
     elif "ask for decision" in request:
         answer = "Question for you: Which currency?"
     elif "repeat context" in request:
-        answer = prompt
+        answer = whole
     elif updates:
         answer = "Applied " + " / ".join(updates)
     elif lead_extra:
@@ -1147,6 +1165,9 @@ while True:
     answer += lead_extra + perm_note
     import fixture_files
     answer = fixture_files.final(prompt, request, blocks, updates, answer)
+    if "NOTE {" in request:
+        fixture_position.remember(request, DATA, session)
+    answer = fixture_position.goes_on(whole, request, lead_call) or fixture_position.late(request, lead_call) or answer
     message(answer)
     usage = {"inputTokens": 125, "outputTokens": 9, "totalTokens": 134, "other": key}
     if "cached usage" in request:

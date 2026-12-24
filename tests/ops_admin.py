@@ -102,6 +102,8 @@ def private_copy(original, destination, line, code):
     source = Path(original).read_text()
     assert source.count(line) == 1
     result = source.replace(line, line + "\n" + code)
+    # The copy is elsewhere, and still finds the fixtures beside the original.
+    result = result.replace("\nimport sys\n", f"\nimport sys\nsys.path.append({str(Path(__file__).parent)!r})\n", 1)
     compile(result, str(destination), "exec")
     destination.write_text(result)
     destination.chmod(0o700)

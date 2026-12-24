@@ -10,7 +10,8 @@ export async function communication(page, url, data, shot) {
   })
   context.on('request', request => {
     // Opening Markdown in MD Converter takes and releases a private read-only view.
-    if (request.method() !== 'GET' && request.method() !== 'HEAD'
+    // A new draft lets the last chat close out.
+    if (request.method() !== 'GET' && request.method() !== 'HEAD' && !request.url().endsWith('/new-chat')
       && !new URL(request.url()).pathname.startsWith('/api/markdown/views')) unexpected.push(request.url())
   })
   // Exercise explicit copy and its failure state without touching a real clipboard.

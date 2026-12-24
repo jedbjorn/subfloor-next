@@ -144,15 +144,15 @@ const SETTINGS: &[&str] = &[
     "prompts",
 ];
 
-/// The read-only host of one Ask turn or review, or None for editing work and
-/// the turns without a shell, which have their own confinement.
+/// The read-only host of one Ask turn, review or closing turn, or None for
+/// editing work and the turns without a shell, which have their own confinement.
 pub(super) fn ask_view(
     job: &super::Job,
     cwd: &Path,
     config_dir: &str,
     scratch: &[&Path],
 ) -> Result<Option<super::confine::ReadOnly>> {
-    if !job.investigates() {
+    if !job.investigates() && job.closing.is_none() {
         return Ok(None);
     }
     let program = if config_dir == "CODEX_HOME" {

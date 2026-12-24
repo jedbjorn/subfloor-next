@@ -59,6 +59,22 @@ fn resume(directory: &Path, scope: &Value) -> Result<String> {
         .to_owned())
 }
 
+/// Copy a session's private folder. Links in it are left out.
+fn copy(from: &Path, to: &Path) -> Result<()> {
+    fs::DirBuilder::new().mode(0o700).create(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 /// Unix milliseconds, as OpenCode stamps its messages.
 fn now() -> Result<i64> {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
@@ -116,8 +132,14 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         "model":model, "endpoint":account.upstream, "checkout":cwd,
         "conversation":job.worktree, "readOnly":ask, "host":job.shell()
     });
-    let kept = !job.isolated();
-    let (data, saved) = if !kept {
+    let kept = !job.isolated() && job.closing.is_none();
+    let (data, saved) = if job.closing.is_some() {
+        // A copy for this turn alone: the chat's session stays as it is.
+        let session = resume(&durable, &scope)?;
+        let data = scratch.path().join("data");
+        copy(&durable.join("data"), &data)?;
+        (data, Some(session))
+    } else if !kept {
         // Read-only roles start fresh and nothing of their session is kept.
         ensure!(job.session.is_none(), "Read-only roles need fresh sessions");
         let data = scratch.path().join("data");

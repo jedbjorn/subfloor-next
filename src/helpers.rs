@@ -545,6 +545,7 @@ impl Grant {
             format!("{role}\n\n{before}Question:\n{question}")
         };
         let helper = Job {
+            closing: None,
             bot_pr: false,
             kind: "ask".into(),
             provider: lead.provider.clone(),

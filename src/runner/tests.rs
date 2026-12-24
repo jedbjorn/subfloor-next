@@ -52,6 +52,7 @@ impl Fixture {
 
     fn job(&self, kind: &str, task: &str, script: Option<&str>) -> Job {
         Job {
+            closing: None,
             bot_pr: false,
             mixed: None,
             inbox: None,

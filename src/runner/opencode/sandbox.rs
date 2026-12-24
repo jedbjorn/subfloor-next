@@ -245,7 +245,8 @@ impl Launch {
     /// The read-only host and what this turn may write there; None with Full
     /// access.
     fn view(&self, room: &Room, job: &Job) -> Result<Option<confine::ReadOnly>> {
-        if !job.investigates() && job.commands == Mode::Full {
+        let closing = job.closing.is_some();
+        if !job.investigates() && job.commands == Mode::Full && !closing {
             return Ok(None);
         }
         let mut view = process::read_only(job, room.cwd, &[&self.binary, &self.forwarder]);
@@ -253,7 +254,9 @@ impl Launch {
             .extend([room.scratch.to_owned(), room.data.to_owned()]);
         view.fixed.push(room.setup());
         process::hand_out(job, &mut view);
-        if !job.investigates() {
+        if closing {
+            // Nothing but its own scratch.
+        } else if !job.investigates() {
             view.writable.push(room.cwd.to_owned());
             view.fixed.push(room.cwd.join(".git"));
         } else if job.kind == "review" {

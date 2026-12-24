@@ -39,6 +39,23 @@ def emit(method, **params):
     print(json.dumps({"method":method, "params":{"threadId":session, "turnId":turn, **params}}), flush=True)
 
 
+def lead_caller(session, turn, first=200):
+    """Calls to the daemon's tools, as Codex dynamic tools make them."""
+    ids = iter(range(first, first + 800))
+    def call(tool, args, call_id=None, turn_id=None):
+        import fixture_machines
+        n = next(ids)
+        print(json.dumps({"id": n, "method": "item/tool/call", "params": {
+            "threadId": session, "turnId": turn_id or turn, "callId": call_id or f"machines-{n}",
+            "namespace": None, "tool": tool, "arguments": args}}), flush=True)
+        frame = json.loads(sys.stdin.readline())
+        assert frame["id"] == n, frame
+        if "error" in frame:
+            return frame["error"]
+        return frame["result"]["success"], fixture_machines.told(frame["result"]["contentItems"])
+    return call
+
+
 def ask(request, start):
     def field(key, header, question, first, second):
         return {"id":key, "header":header, "question":question, "isOther":True, "isSecret":False,
@@ -282,6 +299,31 @@ except ImportError:
     # The runner's unit tests copy this file alone.
     class fixture_compaction:
         codex_launched = codex_turn = staticmethod(lambda *args: None)
+# A chat's hidden closing turn (src/position): a copy of its thread in memory,
+# with its tools, on a read-only host that asks for nothing.
+closing = frame["method"] == "thread/fork"
+if closing:
+    assert params["ephemeral"] is True and params["excludeTurns"] and "dynamicTools" not in params
+    assert params["sandbox"] == "read-only" and params["approvalPolicy"] == "never"
+    chat, session = str(uuid.UUID(params["threadId"])), str(uuid.uuid4())
+    reply(frame, thread={"id": session, "ephemeral": True}, approvalPolicy="never", cwd=str(Path.cwd()),
+          model=params.get("model"), sandbox={"type": "readOnly", "networkAccess": False})
+    frame = receive("turn/start")
+    assert frame["params"]["threadId"] == session
+    turn = str(uuid.uuid4())
+    reply(frame, turn={"id": turn})
+    import fixture_position
+    told = fixture_position.closing("codex", os.environ["CODEX_HOME"], chat, frame["params"]["input"][0]["text"],
+                                    lead_caller(session, turn), ["project_records"])
+    if told is None:
+        emit("turn/completed", turn={"id": turn, "status": "failed", "error": {
+            "message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded"}})
+        sys.exit(1)
+    spent = {"inputTokens": 9063, "cachedInputTokens": 9000, "outputTokens": 60, "totalTokens": 9123}
+    emit("thread/tokenUsage/updated", tokenUsage={"total": spent, "last": spent, "modelContextWindow": 272000})
+    emit("item/completed", item={"type": "agentMessage", "id": "note", "phase": "final_answer", "text": told})
+    emit("turn/completed", turn={"id": turn, "status": "completed"})
+    sys.exit(0)
 fixture_compaction.codex_launched(params)
 if compacting:
     assert resumed
@@ -356,9 +398,13 @@ assert frame["params"]["threadId"] == session
 turn = str(uuid.uuid4())
 prompt = frame["params"]["input"][0]["text"]
 blocks = frame["params"]["input"][1:]
+whole = prompt
+if "\nWhere you are (" in prompt:
+    import fixture_position
+    prompt = fixture_position.without_start(prompt)
 if (home_dir / "posture.log").is_file():
     with (home_dir / "posture.log").open("a") as log:
-        log.write(json.dumps({"harness": "codex", "resumed": resumed, "prompt": prompt,
+        log.write(json.dumps({"harness": "codex", "resumed": resumed, "prompt": whole,
                               "rules": params.get("developerInstructions", "")}) + "\n")
 guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
 if not resumed:
@@ -554,17 +600,7 @@ if "MACHINES {" in request or "CONSULT " in request:
     sys.dont_write_bytecode = True
     import fixture_helpers
     import fixture_machines
-    machine_calls = iter(range(200, 1000))
-    def machine_call(tool, args, call_id=None, turn_id=None):
-        n = next(machine_calls)
-        print(json.dumps({"id": n, "method": "item/tool/call", "params": {
-            "threadId": session, "turnId": turn_id or turn, "callId": call_id or f"machines-{n}",
-            "namespace": None, "tool": tool, "arguments": args}}), flush=True)
-        frame = json.loads(sys.stdin.readline())
-        assert frame["id"] == n, frame
-        if "error" in frame:
-            return frame["error"]
-        return frame["result"]["success"], fixture_machines.told(frame["result"]["contentItems"])
+    machine_call = lead_caller(session, turn)
     if "CONSULT " in request:
         lead_research += fixture_helpers.consult(request, machine_call)
     else:
@@ -798,7 +834,7 @@ if readonly:
         answer = path.read_text() if path.exists() else "Keep this stream together."
     elif "repeat context" in request:
         # A full 256 KiB handoff is too long for one reply: fold the filler.
-        answer = re.sub("é{2,}", "é…", prompt)
+        answer = re.sub("é{2,}", "é…", whole)
     elif "Hand me the totals as files" in request:
         try:
             Path("calculator.py").write_text("changed")
@@ -906,6 +942,13 @@ if "LIMIT_DEV_" in prompt and not readonly:
         usage_limit(0 if "LIMIT_RESET_UNKNOWN" in prompt else 3600)
 if updates:
     answer += " Applied " + " / ".join(updates)
+if "NOTE {" in request:
+    import fixture_position
+    fixture_position.remember(request, os.environ["CODEX_HOME"], session)
+if request.strip() in ("continue", "LATE_TOOL"):
+    import fixture_position
+    lead = lead_caller(session, turn, 2000)
+    answer = fixture_position.goes_on(whole, request, lead) or fixture_position.late(request, lead) or answer
 if "VAULT_ECHO" in request:
     answer += " Key " + " and ".join(vault_echo())
 if "CHECK_IN_QUESTION" in request:

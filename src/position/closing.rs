@@ -1,0 +1,436 @@
+//! The hidden closing turn. Every decision is read from the database, so a
+//! restart picks up where the server stopped. It takes no seat and no turn
+//! of the project: Solo mode's one turn is the person's.
+use super::{Closing, TASK};
+use crate::{
+    App,
+    compaction::{cache_minutes, idle_minutes},
+    records, research,
+    runner::{self, Job},
+    scheduler,
+    vault::detect,
+};
+use anyhow::{Context, Result};
+use std::time::Duration;
+use tokio::{
+    sync::{mpsc, watch},
+    task::JoinSet,
+};
+use uuid::Uuid;
+
+/// A closing turn may take this long. The new chat waits far less.
+const TIME_LIMIT: Duration = Duration::from_secs(120);
+/// Closing turns at once.
+const AT_ONCE: i64 = 3;
+/// A quiet chat writes its note this many minutes before its idle
+/// compaction, so the note is written from the whole session.
+const AHEAD: i64 = 3;
+
+/// The person's last chat with a role: the one they last wrote in. A
+/// sprint's unit and a chat only another role wrote in are not theirs.
+macro_rules! last_chat {
+    ($and:literal) => {
+        concat!(
+            "SELECT c.id FROM conversations c
+             WHERE c.project_id=$1 AND c.owner_login=$2 AND c.role=$3 ",
+            $and,
+            " AND EXISTS(SELECT FROM runs r WHERE r.conversation_id=c.id
+                AND r.role_message IS NULL AND r.sprint_run IS NULL AND r.job_parent IS NULL)
+             ORDER BY c.updated_at DESC,c.id LIMIT 1"
+        )
+    };
+}
+
+pub(super) async fn last(
+    app: &App,
+    project: Uuid,
+    login: &str,
+    role: &str,
+    besides: Option<Uuid>,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar(last_chat!("AND c.id IS DISTINCT FROM $4"))
+        .bind(project)
+        .bind(login)
+        .bind(role)
+        .bind(besides)
+        .fetch_optional(&app.db)
+        .await
+}
+
+/// A chat's latest turn, and the latest one whose session can be resumed.
+const LATEST: &str = "JOIN LATERAL (
+        SELECT r.id FROM runs r WHERE r.conversation_id=c.id ORDER BY r.created_at DESC,r.id DESC LIMIT 1
+    ) r ON true";
+const RESUMABLE: &str = "t.conversation_id=c.id AND t.session_id IS NOT NULL AND t.answer<>''
+    AND t.status IN ('complete','verified','blocked','failed') AND t.kind IN ('ask','build','sprint')";
+const BUSY: &str =
+    "EXISTS(SELECT FROM runs a WHERE a.conversation_id=c.id AND a.status IN ('queued','running'))";
+/// The note covers the chat's latest turn.
+const WRITTEN: &str = "EXISTS(SELECT FROM current_states s JOIN members m ON m.grant_id=s.grant_id
+        AND m.project_id=c.project_id AND m.login=c.owner_login
+    WHERE s.conversation_id=c.id AND s.run_id=r.id)";
+
+/// The note of a chat, when it covers its latest turn, and when it was
+/// written.
+pub(super) async fn current(app: &App, chat: Uuid) -> sqlx::Result<Option<(String, String)>> {
+    sqlx::query_as(&format!(
+        "SELECT s.body,to_char(s.written_at AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI')
+         FROM conversations c {LATEST} JOIN current_states s ON s.conversation_id=c.id AND s.run_id=r.id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login AND m.grant_id=s.grant_id
+         WHERE c.id=$1"
+    ))
+    .bind(chat)
+    .fetch_optional(&app.db)
+    .await
+}
+
+/// Whether the chat's note is still being written, or will be.
+pub(super) async fn pending(app: &App, chat: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM chat_closings WHERE conversation_id=$1 AND status IN ('queued','running'))",
+    )
+    .bind(chat)
+    .fetch_one(&app.db)
+    .await
+}
+
+pub(super) async fn busy(app: &App, chat: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(&format!("SELECT {BUSY} FROM conversations c WHERE c.id=$1"))
+        .bind(chat)
+        .fetch_one(&app.db)
+        .await
+}
+
+/// Close this chat out, unless its note is current, one is on its way or it
+/// has been tried since the chat's latest turn. A chat at work closes out
+/// when it is done.
+pub(super) async fn request(app: &App, chat: Uuid) -> sqlx::Result<()> {
+    let queued = sqlx::query(&format!(
+        "INSERT INTO chat_closings(conversation_id,cause,run_id)
+         SELECT c.id,'new',r.id FROM conversations c {LATEST}
+         WHERE c.id=$1 AND c.project_id IS NOT NULL AND NOT {WRITTEN}
+           AND ({BUSY} OR EXISTS(SELECT FROM runs t WHERE {RESUMABLE}))
+           AND NOT EXISTS(SELECT FROM chat_closings k WHERE k.conversation_id=c.id AND k.run_id=r.id
+               AND k.cause='new' AND k.status IN ('done','failed','skipped'))
+         ON CONFLICT DO NOTHING"
+    ))
+    .bind(chat)
+    .execute(&app.db)
+    .await?;
+    if queued.rows_affected() > 0 {
+        scheduler::wake();
+    }
+    Ok(())
+}
+
+/// Queue the notes of chats that went quiet: each person's last chat with a
+/// role, shortly before its prompt cache expires.
+async fn quiet(app: &App) -> sqlx::Result<()> {
+    let from = |provider| idle_minutes(provider).unwrap_or_default() - AHEAD;
+    let until = |provider| cache_minutes(provider).unwrap_or_default();
+    sqlx::query(&format!(
+        "INSERT INTO chat_closings(conversation_id,cause,run_id)
+         SELECT c.id,'idle',r.id FROM chat_context x JOIN conversations c ON c.id=x.conversation_id {LATEST}
+         WHERE x.provider IN ('claude','codex') AND c.project_id IS NOT NULL
+           AND x.model_activity_at <= now()-make_interval(mins => CASE x.provider WHEN 'claude' THEN $1 ELSE $2 END)
+           AND x.model_activity_at > now()-make_interval(mins => CASE x.provider WHEN 'claude' THEN $3 ELSE $4 END)
+           AND EXISTS(SELECT FROM runs t WHERE t.id=r.id AND t.provider=x.provider AND {RESUMABLE})
+           AND NOT {WRITTEN}
+           AND NOT EXISTS(SELECT FROM chat_closings k WHERE k.conversation_id=c.id AND k.run_id=r.id)
+           AND NOT EXISTS(SELECT FROM conversations n WHERE n.project_id=c.project_id AND n.owner_login=c.owner_login
+               AND n.role=c.role AND n.updated_at>c.updated_at AND EXISTS(SELECT FROM runs w WHERE w.conversation_id=n.id
+                   AND w.role_message IS NULL AND w.sprint_run IS NULL AND w.job_parent IS NULL))
+           AND EXISTS(SELECT FROM runs w WHERE w.conversation_id=c.id
+               AND w.role_message IS NULL AND w.sprint_run IS NULL AND w.job_parent IS NULL)
+         ON CONFLICT DO NOTHING"
+    ))
+    .bind(from("claude") as i32)
+    .bind(from("codex") as i32)
+    .bind(until("claude") as i32)
+    .bind(until("codex") as i32)
+    .execute(&app.db)
+    .await?;
+    Ok(())
+}
+
+/// Start the closing turns that can run now. Called by the scheduler loop.
+pub(crate) async fn pass(
+    app: &App,
+    tasks: &mut JoinSet<()>,
+    shutdown: &watch::Receiver<bool>,
+) -> sqlx::Result<()> {
+    quiet(app).await?;
+    let waiting = sqlx::query_as::<_, (Uuid, bool)>(&format!(
+        "SELECT k.id,k.cause='idle' FROM chat_closings k JOIN conversations c ON c.id=k.conversation_id
+         WHERE k.status='queued' AND NOT {BUSY}
+         ORDER BY k.cause='idle',k.created_at,k.id LIMIT $1"
+    ))
+    .bind(AT_ONCE)
+    .fetch_all(&app.db)
+    .await?;
+    for (id, idle) in waiting {
+        if *shutdown.borrow() || !scheduler::closing_room(idle) {
+            break;
+        }
+        // Never beside a turn or a compaction of the same session.
+        let claimed = sqlx::query(&format!(
+            "UPDATE chat_closings k SET status='running',started_at=now(),run_id=r.id
+             FROM conversations c {LATEST}
+             WHERE k.id=$1 AND k.status='queued' AND c.id=k.conversation_id AND NOT {BUSY}
+               AND NOT EXISTS(SELECT FROM chat_compactions p WHERE p.conversation_id=c.id AND p.status='running')
+               AND (SELECT count(*) FROM chat_closings o WHERE o.status='running')<$2"
+        ))
+        .bind(id)
+        .bind(AT_ONCE)
+        .execute(&app.db)
+        .await?;
+        if claimed.rows_affected() == 0 {
+            continue;
+        }
+        let (app, stop) = (app.clone(), shutdown.clone());
+        tasks.spawn(async move {
+            execute(&app, id, stop).await;
+            scheduler::wake();
+        });
+    }
+    Ok(())
+}
+
+/// After a restart: nothing of a cut-off closing turn was kept, so it runs
+/// again.
+pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
+    sqlx::query("UPDATE chat_closings SET status='queued',started_at=NULL WHERE status='running'")
+        .execute(&app.db)
+        .await?;
+    Ok(())
+}
+
+async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) {
+    let turn = stop.clone();
+    // On the heap: a harness run is a large future (`jobs::started`).
+    let work = Box::pin(attempt(app, id, turn));
+    let ended = tokio::select! {
+        biased;
+        // It runs again after the restart.
+        _ = stop.wait_for(|s| *s) => return,
+        ended = work => ended,
+    };
+    let settled = match ended {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            // For the logs of this table only: nobody is shown it.
+            let text = crate::vault::scrub::scrub_owned(format!("{error:#}").replace('\0', ""));
+            settle(app, id, "failed", &text).await
+        }
+    };
+    if let Err(error) = settled {
+        eprintln!("Could not record closing turn {id}: {error}");
+    }
+}
+
+/// It ended without a note: the new chat goes on with the live facts.
+async fn settle(app: &App, id: Uuid, status: &str, detail: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "WITH ended AS (
+            UPDATE chat_closings SET status=$2,detail=left($3,300),finished_at=now()
+            WHERE id=$1 AND status IN ('queued','running') RETURNING conversation_id
+         ) DELETE FROM chat_openings WHERE previous IN (SELECT conversation_id FROM ended)",
+    )
+    .bind(id)
+    .bind(status)
+    .bind(detail)
+    .execute(&app.db)
+    .await?;
+    Ok(())
+}
+
+/// The chat and the turn whose session closes out.
+#[derive(sqlx::FromRow)]
+struct Chat {
+    conversation_id: Uuid,
+    project_id: Uuid,
+    owner_login: String,
+    role: String,
+    path: String,
+    grant_id: Uuid,
+    /// The turn whose session is resumed, and what it was launched with.
+    run: Uuid,
+    session: Uuid,
+    provider: String,
+    model: Option<String>,
+    effort: Option<String>,
+    kind: String,
+    feature_id: Option<Uuid>,
+    helpers: Option<sqlx::types::Json<Vec<crate::helpers::Choice>>>,
+    questions: bool,
+}
+
+async fn attempt(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()> {
+    let chat = sqlx::query_as::<_, Chat>(&format!(
+        "SELECT c.id AS conversation_id,c.project_id,c.owner_login,c.role,p.path,m.grant_id,
+            t.id AS run,t.session_id AS session,t.provider,t.model,t.effort,t.kind,t.feature_id,
+            t.mixed_helpers->'choices' AS helpers,
+            t.role_message IS NULL AND t.job_parent IS NULL AND t.sprint_run IS NULL
+                AND coalesce(t.delivery->>'yolo','')<>'true' AS questions
+         FROM chat_closings k JOIN conversations c ON c.id=k.conversation_id
+         JOIN projects p ON p.id=c.project_id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         JOIN LATERAL (SELECT t.* FROM runs t WHERE {RESUMABLE}
+            ORDER BY t.created_at DESC,t.id DESC LIMIT 1) t ON true
+         WHERE k.id=$1 AND k.status='running'"
+    ))
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?;
+    let Some(chat) = chat else {
+        settle(app, id, "skipped", "The chat has no session to close out.").await?;
+        return Ok(());
+    };
+    let job = job(app, &chat).await?;
+    let (progress, _) = mpsc::channel(1);
+    let done = {
+        // An update of this CLI waits until the note is written.
+        let _cli = scheduler::cli(&chat.provider).read().await;
+        detect::within(
+            detect::Scope::run(chat.run),
+            runner::run(
+                &job,
+                runner::Phase::Direct,
+                progress,
+                Default::default(),
+                stop,
+            ),
+        )
+        .await?
+    };
+    let [input, cached, cache_write, output] = done.telemetry.spent();
+    // The note replaces the chat's earlier one.
+    sqlx::query(
+        "WITH done AS (
+            UPDATE chat_closings SET status='done',finished_at=now(),input_tokens=$2,cached_input_tokens=$3,
+                cache_write_input_tokens=$4,output_tokens=$5
+            WHERE id=$1 AND status='running' RETURNING conversation_id,run_id
+         )
+         INSERT INTO current_states(conversation_id,run_id,grant_id,body)
+         SELECT conversation_id,run_id,$6,$7 FROM done WHERE run_id IS NOT NULL
+         ON CONFLICT (conversation_id) DO UPDATE SET run_id=EXCLUDED.run_id,grant_id=EXCLUDED.grant_id,
+            body=EXCLUDED.body,written_at=now()",
+    )
+    .bind(id)
+    .bind(input)
+    .bind(cached)
+    .bind(cache_write)
+    .bind(output)
+    .bind(chat.grant_id)
+    .bind(super::note(&done.answer))
+    .execute(&app.db)
+    .await?;
+    Ok(())
+}
+
+/// The chat's own turn once more, as its harness knows it: the same model,
+/// effort, folder and tools, so the prompt cache is read. What it may do is
+/// taken away in the runner (`Job::closing`).
+async fn job(app: &App, chat: &Chat) -> Result<Job> {
+    let login = &chat.owner_login;
+    let tree = app
+        .cfg
+        .state
+        .join("worktrees")
+        .join(chat.conversation_id.to_string());
+    let opencode = if chat.provider == "opencode" {
+        let launch = runner::opencode::Launch::new(
+            app,
+            login,
+            Some(chat.project_id),
+            chat.model.as_deref(),
+            Some(TIME_LIMIT),
+        );
+        Some(launch.await?)
+    } else {
+        None
+    };
+    let machines = crate::environments::broker::Grant::new(
+        app,
+        login,
+        chat.project_id,
+        chat.conversation_id,
+        chat.run,
+        &chat.role,
+        &chat.kind,
+    );
+    let mut job = Job {
+        closing: Some(Closing {
+            questions: chat.questions,
+        }),
+        bot_pr: false,
+        mixed: chat.helpers.clone().map(|choices| crate::helpers::Grant {
+            app: app.clone(),
+            login: login.clone(),
+            run: chat.run,
+            project: chat.project_id,
+            conversation: chat.conversation_id,
+            choices: choices.0,
+            phase: "lead",
+        }),
+        inbox: None,
+        background: None,
+        profile: crate::connections::profile(app, login)
+            .await
+            .context("Connections unavailable")?,
+        repo: chat.path.clone().into(),
+        worktree: tree,
+        kind: chat.kind.clone(),
+        prompt: TASK.into(),
+        verify: None,
+        named_checks: None,
+        remote: None,
+        packs: Vec::new(),
+        provider: chat.provider.clone(),
+        session: Some(chat.session),
+        codex: app.cfg.codex.clone(),
+        claude: app.cfg.claude.clone(),
+        opencode,
+        model: chat.model.clone(),
+        effort: chat.effort.clone(),
+        timeout: Some(TIME_LIMIT),
+        research: None,
+        lead_research: research::tool::eligible(&chat.role, &chat.kind).then(|| {
+            research::tool::Grant::new(
+                app,
+                login,
+                chat.run,
+                chat.conversation_id,
+                Some(chat.project_id),
+            )
+        }),
+        records: Some(records::Grant::new(
+            app,
+            login,
+            chat.project_id,
+            chat.run,
+            &chat.role,
+            chat.feature_id,
+        )),
+        machines: machines.await?,
+        browser: crate::operator_browser::Grant::new(
+            login,
+            chat.project_id,
+            chat.conversation_id,
+            chat.run,
+        ),
+        commands: crate::commands::effective(&app.db, Some(chat.project_id), false)
+            .await?
+            .mode,
+        scope: Vec::new(),
+        full: None,
+        pictures: Vec::new(),
+        rules: None,
+    };
+    // The same text in the system slot as every turn of the chat.
+    job.hold(
+        crate::rules::seat(&chat.role, &chat.kind)
+            .map(|seat| crate::rules::Rules::new(app, chat.project_id, seat)),
+    );
+    Ok(job)
+}

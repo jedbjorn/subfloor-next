@@ -604,6 +604,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             None
         };
         let job = Job {
+            closing: None,
             bot_pr: false,
             kind: "ops".into(),
             prompt,

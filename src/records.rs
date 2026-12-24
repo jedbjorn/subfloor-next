@@ -6,14 +6,16 @@
 //! features, saves documents, records decisions and proposes project rules.
 //!
 //! Scope is the run's project under its owner's membership, checked on every
-//! call: numbers resolve inside that project only, no chat text is read and
-//! every answer is scrubbed of vault values. Writes carry the owner's
-//! authority through the app's own cores (`planning::save_*_in`,
-//! `decisions`), so validation, numbering, revisions, conflicts and the
-//! admin rule for decisions are the app's; each leaves a receipt on the turn
-//! (`run_record_writes`). A harness only carries the calls (`lead_tools`).
+//! call: numbers resolve inside that project only and every answer is
+//! scrubbed of vault values. Chat text is never read, but for the person's
+//! own sprints and quick fixes: what was asked and reported (`work`). Writes
+//! carry the owner's authority through the app's own cores
+//! (`planning::save_*_in`, `decisions`), so validation, numbering, revisions,
+//! conflicts and the admin rule for decisions are the app's; each leaves a
+//! receipt on the turn (`run_record_writes`). A harness only carries the calls (`lead_tools`).
 mod read;
 pub(crate) use read::{cut, page};
+mod work;
 mod write;
 
 use crate::{
@@ -92,6 +94,17 @@ impl Grant {
         }
     }
 
+    /// Whose records these are, for the live facts of a new chat.
+    pub(crate) fn reader(&self) -> (&App, Uuid, &str) {
+        (&self.app, self.project, &self.login)
+    }
+
+    /// Where the person's last chat stopped, if this run's chat still waits
+    /// for that.
+    pub(crate) fn late(&self) -> crate::position::Late {
+        crate::position::Late::new(&self.app, self.run)
+    }
+
     pub(crate) fn new(
         app: &App,
         login: &str,
@@ -147,6 +160,22 @@ pub(crate) async fn brief(
     read::brief(g, kind, status, limit).await
 }
 
+/// The first `limit` lines of one record list, and how many there are.
+pub(crate) async fn lines(
+    g: &Grant,
+    kind: &str,
+    status: &str,
+    limit: i64,
+) -> sqlx::Result<(Vec<String>, i64)> {
+    read::first(g, kind, Some(status), limit).await
+}
+
+/// These items of one kind as their list shows them now, and which of the
+/// numbers this project does not have.
+pub(crate) async fn numbered(g: &Grant, kind: &str, numbers: &[i32]) -> sqlx::Result<Vec<String>> {
+    read::numbered(g, kind, numbers).await
+}
+
 /// One feature, its linked records and its deliveries, as this person reads it.
 pub(crate) async fn on_feature(g: &Grant, feature: Uuid) -> sqlx::Result<String> {
     read::on_feature(g, feature).await
@@ -174,14 +203,14 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
     let mut specs = vec![Spec {
         name: READ,
         description:
-            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, project rules, and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Long answers come in pages."
+            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, project rules, this person's own work (sprints, mini-sprints and quick fixes: state, result and patch), and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Long answers come in pages."
                 .into(),
         schema: json!({"type":"object","properties":{
-            "kind":{"type":"string","enum":["stream","feature","document","decision","flag","report","rule","skill"]},
+            "kind":{"type":"string","enum":["stream","feature","document","decision","flag","report","rule","work","skill"]},
             "number":{"type":"integer","description":"Read this item in full."},
             "name":{"type":"string","description":"Skill name, with kind skill."},
             "query":{"type":"string","description":"Words to search for, at most 256 bytes."},
-            "status":{"type":"string","description":"Filter: a roadmap status; active, later, proposed, superseded or obsolete for decisions; open, resolved, reported (fixed or duplicate, waiting for PLN) or unfiled (no stream) for flags; current, frozen, retired, spec or doc for documents."},
+            "status":{"type":"string","description":"Filter: a roadmap status; active, later, proposed, superseded or obsolete for decisions; open, resolved, reported (fixed or duplicate, waiting for PLN) or unfiled (no stream) for flags; current, frozen, retired, spec or doc for documents; running or finished for work."},
             "page":{"type":"integer","description":"Page of a list or a long text, from 1."}
         },"additionalProperties":false}),
     }];

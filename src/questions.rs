@@ -68,7 +68,8 @@ impl Grant {
 
 pub fn enabled(job: &Job) -> bool {
     matches!(job.kind.as_str(), "ask" | "build" | "sprint")
-        && job.inbox.as_ref().is_some_and(|i| i.questions.is_some())
+        && (job.inbox.as_ref().is_some_and(|i| i.questions.is_some())
+            || job.closing.is_some_and(|c| c.questions))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -362,7 +363,10 @@ pub async fn open<'a>(
     {
         return Ok(None);
     }
-    let inbox = job.inbox.as_ref().unwrap();
+    // A closing turn lists the question tool and asks nothing.
+    let Some(inbox) = &job.inbox else {
+        return Ok(None);
+    };
     let grant = inbox.questions.as_ref().unwrap();
     let fields = redact(fields);
     let now = Instant::now();

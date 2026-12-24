@@ -163,7 +163,8 @@ struct Job {
 pub(crate) async fn claim(app: &App, id: Uuid) -> sqlx::Result<bool> {
     let claimed = sqlx::query(
         "UPDATE chat_compactions k SET status='running',started_at=now() WHERE k.id=$1 AND k.status='queued'
-           AND NOT EXISTS(SELECT FROM runs a WHERE a.conversation_id=k.conversation_id AND a.status='running')",
+           AND NOT EXISTS(SELECT FROM runs a WHERE a.conversation_id=k.conversation_id AND a.status='running')
+           AND NOT EXISTS(SELECT FROM chat_closings n WHERE n.conversation_id=k.conversation_id AND n.status='running')",
     )
     .bind(id)
     .execute(&app.db)

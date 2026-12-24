@@ -38,6 +38,7 @@ fn grant() -> Grant {
 
 fn job(kind: &str, provider: &str, grant: Option<Grant>) -> Job {
     Job {
+        closing: None,
         bot_pr: false,
         mixed: None,
         inbox: None,

@@ -45,6 +45,7 @@ spaced. Role codes (`DEV`, `PLN1`) are mono, 12 px, spaced. Operator text stays 
 | `Mark3D` | The glass mark, 48 px and up. |
 | `Wordmark`, `Lockup` | The name. NEXT is always there, in sunset. Keep one mark-layer of clear space around it. |
 | `Working` | Something is thinking or busy. `variant="line"` once per chat, the default in rows. Do not use a spinner. |
+| `Handover` | The moment a new chat opens: two seconds, ending on the resting mark. Nothing waits for it. |
 | `Reveal` | The start-up animation. It plays once per browser session and is mounted in `main.ts` only. |
 | `Overlay` | A picture or preview shown over the dimmed app. |
 

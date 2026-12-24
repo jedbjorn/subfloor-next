@@ -20,7 +20,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   const forbidden = []
   const lines = {}
   page.on('request', request => {
-    if (request.method() !== 'POST') return
+    if (request.method() !== 'POST' || request.url().endsWith('/new-chat')) return
     const path = new URL(request.url()).pathname
     if (path.endsWith('/runs')) runs.push(request.postDataJSON())
     else if (!path.endsWith('/steer')) forbidden.push(path)
