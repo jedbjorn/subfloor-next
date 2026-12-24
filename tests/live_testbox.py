@@ -147,7 +147,7 @@ def through_tools(h, project, box):
     run = lambda command, **args: tool("run_on_machine", machine="Live box", command=command, **args)
     steps = [tool("test_box", action="take", why="machine tools"), run("id -un; echo err >&2; exit 4"),
              run("sleep 300", wait_seconds=1), tool("machine_output", id="$last", stop=True),
-             run("pgrep -x sleep || echo none left"), run("sudo systemctl poweroff; sleep 60", wait_seconds=60),
+             run("sleep 3; pgrep -xf 'sleep 300' || echo none left"), run("sudo systemctl poweroff; sleep 60", wait_seconds=60),
              tool("test_box", action="release")]
     turn = h.request(f"projects/{project['id']}/runs", {"kind": "build", "prompt":
         "Correct addition MACHINES " + json.dumps({"steps": steps, "out": str(out)}) + " END"})

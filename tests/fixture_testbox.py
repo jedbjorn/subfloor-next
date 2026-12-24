@@ -137,7 +137,7 @@ def agent(request):
         record["release"] = sc("release")
         save("snapbad")
     elif scenario == "snapblocked":
-        record["take"] = sc("take", "fresh", "--why", "should not get it", "--wait", "20", status=None)
+        record["take"] = sc("take", "fresh", "--why", "should not get it", "--wait", "110", status=None)
         save("snapblocked")
     elif scenario in ("browser", "snapbrowser"):
         # The Browser add-on's files and variables, then a clean release.
