@@ -32,7 +32,8 @@ export async function permissions(page, url, { project, conversation, waiting, s
   await control.waitFor()
   assert.deepEqual(await control.getByRole('button').allTextContents(), ['Approve for me', 'Full access'])
   const follow = field.getByRole('button', { name: 'Use global default', exact: true })
-  await field.getByText('Suggested', { exact: true }).waitFor()
+  // The suite chose Approve for me for all projects, so it says Global.
+  await field.getByText('Global', { exact: true }).waitFor()
   assert.equal(await follow.count(), 0)
   assert.equal(await button('Approve for me', control).getAttribute('aria-pressed'), 'true')
   await field.getByText('Agents run commands themselves. Risky ones come to you in Check in.').waitFor()
