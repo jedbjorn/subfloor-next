@@ -643,6 +643,10 @@ if isinstance(prompt, list):
     prompt = prompt[0]["text"]
     if "NO_ANSWER" in prompt:
         sys.exit(1)
+whole = prompt
+if "\nWhere you are (" in prompt:
+    import fixture_position
+    prompt = fixture_position.without_start(prompt)
 # Exactly the tools the job is entitled to: the manual in tool loops, research
 # exactly with its guidance. A resumed session got the guidance on its first
 # turn (it is part of the session fingerprint) and the tools on every turn.
@@ -710,7 +714,7 @@ if small:
 request = prompt.split("Current operator request:\n")[-1]
 if (_config / "posture.log").is_file():
     with (_config / "posture.log").open("a") as _log:
-        _log.write(json.dumps({"harness": "claude", "resumed": "--resume" in args, "prompt": prompt}) + "\n")
+        _log.write(json.dumps({"harness": "claude", "resumed": "--resume" in args, "prompt": whole}) + "\n")
 if "PROBE_HARNESS" in request:
     sys.dont_write_bytecode = True
     import harness_probe
@@ -1042,7 +1046,7 @@ elif readonly:
             emit("user", parent_tool_use_id="toolu_helper", message={"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": "toolu_env", "content": [
                     {"type": "text", "text": "password = Example12345678\nKEY=" + value + "\n"}]}]})
-        answer = prompt if "repeat context" in request else "Claude inspected the checkout read-only."
+        answer = whole if "repeat context" in request else "Claude inspected the checkout read-only."
 elif "\nSprint unit: {" in prompt and "DO {" in request and not repairing:
     import fixture_parallel
     answer = fixture_parallel.build(prompt, request, resumed)
@@ -1091,7 +1095,7 @@ if "NOTE {" in request:
     fixture_position.remember(request, _config, session)
 if request.strip() in ("continue", "LATE_TOOL"):
     import fixture_position
-    answer = fixture_position.goes_on(prompt, request, lead_call) or fixture_position.late(request, lead_call) or answer
+    answer = fixture_position.goes_on(whole, request, lead_call) or fixture_position.late(request, lead_call) or answer
 if "CHECK_IN_QUESTION" in request:
     import checkin
     answer = checkin.final(prompt, request, resumed, answer)

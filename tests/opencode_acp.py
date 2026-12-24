@@ -828,7 +828,7 @@ WORK = {"shell", "external_directory", "webfetch", "websearch", "subagent"}
 posture = allowed - {"question"} - set(lead_names)
 # A chat's hidden closing turn (src/position) runs on a copy of its session,
 # in the turn's own scratch, and nothing of the checkout can be written.
-closing = "runner-scratch" in DATA.parts if DATA else False
+closing = bool(DATA) and "runner-scratch" in DATA.parts and (DATA / "fixture-session").exists()
 if "shell" in posture:
     commands = ("" if "edit" in posture else "ask-") + ("full" if "doom_loop" in posture else "approve")
     assert posture == FILES | WORK | ({"edit"} & posture) | ({"doom_loop"} & posture), posture
@@ -913,7 +913,10 @@ while True:
     text = frame["params"]["prompt"][0]["text"]
     assert key not in text
     if prompt is None:
-        prompt = text
+        import fixture_position
+        prompt = whole = text
+        if fixture_position.START in prompt:
+            prompt = fixture_position.without_start(prompt)
         request = prompt.rsplit("Current operator request:\n", 1)[-1]
         if "require resume" in request:
             assert resumed
@@ -927,7 +930,6 @@ while True:
         assert text.startswith("Operator update:\n")
         updates.append(text.split("\n", 1)[1])
     message(key, "agent_thought_chunk")
-    import fixture_position
     if prompt.startswith(fixture_position.TASK):
         assert closing and resumed, DATA
         answer = fixture_position.closing("opencode", DATA, session, prompt, lead_call,
@@ -1147,7 +1149,7 @@ while True:
     elif "ask for decision" in request:
         answer = "Question for you: Which currency?"
     elif "repeat context" in request:
-        answer = prompt
+        answer = whole
     elif updates:
         answer = "Applied " + " / ".join(updates)
     elif lead_extra:
@@ -1157,7 +1159,7 @@ while True:
     answer += lead_extra + perm_note
     if "NOTE {" in request:
         fixture_position.remember(request, DATA, session)
-    answer = fixture_position.goes_on(prompt, request, lead_call) or fixture_position.late(request, lead_call) or answer
+    answer = fixture_position.goes_on(whole, request, lead_call) or fixture_position.late(request, lead_call) or answer
     message(answer)
     usage = {"inputTokens": 125, "outputTokens": 9, "totalTokens": 134, "other": key}
     if "cached usage" in request:

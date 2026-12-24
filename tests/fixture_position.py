@@ -16,6 +16,16 @@ KINDS = {"feature": "feature", "spec": "document", "decision": "decision", "flag
          "sprint": "work", "quick fix": "work"}
 
 
+START = "\nWhere you are ("
+
+
+def without_start(prompt):
+    """The prompt without how the chat starts. That names other work by its
+    title, and these stand-ins take their steps from words in a prompt."""
+    head, start = prompt.split(START, 1)
+    return head + start.split("open those records first.\n", 1)[1]
+
+
 def remember(request, place, session):
     found = re.search(r"NOTE (\{.*?\}) END", request)
     if found:

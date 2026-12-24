@@ -380,9 +380,13 @@ frame = receive("turn/start")
 assert frame["params"]["threadId"] == session
 turn = str(uuid.uuid4())
 prompt = frame["params"]["input"][0]["text"]
+whole = prompt
+if "\nWhere you are (" in prompt:
+    import fixture_position
+    prompt = fixture_position.without_start(prompt)
 if (home_dir / "posture.log").is_file():
     with (home_dir / "posture.log").open("a") as log:
-        log.write(json.dumps({"harness": "codex", "resumed": resumed, "prompt": prompt}) + "\n")
+        log.write(json.dumps({"harness": "codex", "resumed": resumed, "prompt": whole}) + "\n")
 guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
 if not resumed:
     tools = params.get("dynamicTools", []) if previous else params["dynamicTools"]
@@ -810,7 +814,7 @@ if readonly:
         answer = path.read_text() if path.exists() else "Keep this stream together."
     elif "repeat context" in request:
         # A full 256 KiB handoff is too long for one reply: fold the filler.
-        answer = re.sub("é{2,}", "é…", prompt)
+        answer = re.sub("é{2,}", "é…", whole)
     elif "Hand me the totals as files" in request:
         try:
             Path("calculator.py").write_text("changed")
@@ -904,7 +908,7 @@ if "NOTE {" in request:
 if request.strip() in ("continue", "LATE_TOOL"):
     import fixture_position
     lead = lead_caller(session, turn, 2000)
-    answer = fixture_position.goes_on(prompt, request, lead) or fixture_position.late(request, lead) or answer
+    answer = fixture_position.goes_on(whole, request, lead) or fixture_position.late(request, lead) or answer
 if "VAULT_ECHO" in request:
     answer += " Key " + " and ".join(vault_echo())
 if "CHECK_IN_QUESTION" in request:
