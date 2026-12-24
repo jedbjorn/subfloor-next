@@ -70,7 +70,12 @@ pub(crate) enum Write<'a> {
         draft: bool,
     },
     /// Replace the body of a PR the host opened.
-    UpdatePull { number: i32, body: &'a str },
+    UpdatePull {
+        number: i32,
+        body: &'a str,
+        /// What people wrote around the host's own part, as GitHub shows it.
+        kept: &'a str,
+    },
     /// Mark a draft PR ready for review: one fixed GraphQL mutation on the
     /// node ID GitHub gave for that PR. Nothing else goes to GraphQL.
     MarkReady { node: &'a str },
@@ -177,7 +182,7 @@ fn write_request(write: &Write<'_>) -> Result<(&'static str, Target, Option<Valu
                 201,
             )
         }
-        Write::UpdatePull { number, body } => {
+        Write::UpdatePull { number, body, .. } => {
             ensure!(number > 0 && body.len() <= 65_000);
             (
                 "PATCH",
@@ -329,6 +334,14 @@ impl Repository<'_> {
                 })
                 && value["default_branch"].as_str().is_some_and(valid_base)
         );
+        sqlx::query(
+            "UPDATE github_projects SET private=$3,private_at=now() WHERE project_id=$1 AND revision=$2",
+        )
+        .bind(self.project)
+        .bind(self.revision)
+        .bind(value["private"].as_bool())
+        .execute(self.db)
+        .await?;
         Ok(value)
     }
 
@@ -365,28 +378,36 @@ impl Repository<'_> {
         }
     }
 
-    /// The secret check on exactly the words about to be sent. The callers
-    /// take values out of what they compose, so a refusal here is rare.
-    async fn guard(&self, write: &Write<'_>) -> Result<()> {
+    /// The check on exactly the words about to be sent: a secret refuses the
+    /// write, a private detail is replaced in its JSON body. The callers do
+    /// both to what they compose, so there is rarely anything left here.
+    async fn guard(&self, write: &Write<'_>, body: &mut Option<Value>) -> Result<()> {
         let texts = texts(write);
         if texts.is_empty() {
             return Ok(());
         }
-        let checker = Checker::load(self.db, self.name)
-            .await
-            .map_err(anyhow::Error::msg)?;
+        let mut checker = Checker::load(self).await.map_err(anyhow::Error::msg)?;
+        if let Write::UpdatePull { kept, .. } = write {
+            checker = checker.beside(kept);
+        }
         let found: Vec<_> = texts
             .iter()
             .flat_map(|(place, text)| checker.text(place, text))
+            .filter(|f| f.stand_in.is_none())
             .collect();
         ensure!(found.is_empty(), super::boundary::refused(&found));
+        for field in ["title", "body", "commit_title"] {
+            if let Some(Value::String(text)) = body.as_mut().and_then(|b| b.get_mut(field)) {
+                *text = checker.redact(text);
+            }
+        }
         Ok(())
     }
 
     /// One write from the closed list, under the same binding recheck.
     pub(crate) async fn write(&self, write: Write<'_>) -> Result<Value> {
-        self.guard(&write).await?;
-        let (method, target, body, expect) = write_request(&write)?;
+        let (method, target, mut body, expect) = write_request(&write)?;
+        self.guard(&write, &mut body).await?;
         let input = body.as_ref().map(serde_json::to_vec).transpose()?;
         let raw = self
             .call(
@@ -402,8 +423,8 @@ impl Repository<'_> {
     /// and JSON body come back for the success status and for a refusal
     /// (404, 405, 409, 422). Anything else, or no answer, is an error.
     pub(crate) async fn send(&self, write: Write<'_>) -> Result<Reply> {
-        self.guard(&write).await?;
-        let (method, target, body, expect) = write_request(&write)?;
+        let (method, target, mut body, expect) = write_request(&write)?;
+        self.guard(&write, &mut body).await?;
         let input = body.as_ref().map(serde_json::to_vec).transpose()?;
         ensure!(self.bound(None).await?, "binding changed");
         let mut cmd = self.command().await;
@@ -933,6 +954,7 @@ mod tests {
         let update = write_request(&Write::UpdatePull {
             number: 7,
             body: "x",
+            kept: "",
         })
         .unwrap();
         assert_eq!(
@@ -1078,7 +1100,8 @@ mod tests {
         assert!(
             write_request(&Write::UpdatePull {
                 number: 0,
-                body: ""
+                body: "",
+                kept: "",
             })
             .is_err()
         );

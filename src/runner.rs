@@ -744,6 +744,28 @@ fn clean(diff: String) -> Result<String> {
     Ok(diff)
 }
 
+/// The candidate as the worktree holds it now, after the host changed a file.
+pub(crate) async fn recapture(job: &Job, out: &mut Outcome) -> Result<()> {
+    let checkout = git::Checkout::prepare(job).await?;
+    let (tree, left) = checkout.capture().await?;
+    out.diff = clean(checkout.patch(&tree).await?)?;
+    out.verification = captured(&out.base, &tree, &left);
+    out.tree = tree;
+    Ok(())
+}
+
+/// The evidence of a new candidate, with the notes that stayed out of it.
+fn captured(base: &str, tree: &str, left: &[String]) -> String {
+    let mut text = evidence(base, tree);
+    if !left.is_empty() {
+        text += &format!(
+            "Left out of the change, as an agent's own notes: {}.\n",
+            left.join(", ")
+        );
+    }
+    text
+}
+
 async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Outcome> {
     if job.closing {
         ensure!(
@@ -895,13 +917,7 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     }
     // Even with a question pending, a candidate holding a vault value stops here.
     out.diff = clean(std::mem::take(&mut out.diff))?;
-    out.verification = evidence(&out.base, &out.tree);
-    if !left.is_empty() {
-        out.verification.push_str(&format!(
-            "Left out of the change, as an agent's own notes: {}.\n",
-            left.join(", ")
-        ));
-    }
+    out.verification = captured(&out.base, &out.tree, &left);
     if out.question.is_some() {
         out.verification
             .push_str("Stopped before verification for an operator decision.");

@@ -99,7 +99,7 @@ fn public_v6_class(ip: Ipv6Addr) -> bool {
 
 /// Addresses on this host's interfaces, read now (they change with DHCP,
 /// VPNs and the tailnet). Includes each address's canonical IPv4 form.
-fn own_addresses() -> HashSet<IpAddr> {
+pub(crate) fn own_addresses() -> HashSet<IpAddr> {
     let mut out = HashSet::new();
     let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
     // SAFETY: getifaddrs fills a linked list we free below; we only read

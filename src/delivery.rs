@@ -947,8 +947,10 @@ impl Sprint<'_> {
 
     /// One editing turn. When its changes hold a value GitHub must not get,
     /// the agent is told at once and takes it out in the same session, before
-    /// checks and review. Told once: an unknown key it then leaves waits for
-    /// a person when the pull request opens, and a vault value ends the step.
+    /// checks and review. Told once: an unknown key or a private detail it
+    /// then leaves waits for a person when the pull request opens, and a vault
+    /// value ends the step. Private details in prose the host replaces itself,
+    /// last, so REV reads what is pushed.
     async fn edit(&mut self, job: &mut Job, stop: &mut watch::Receiver<bool>) -> Result<Outcome> {
         if let Some(questions) = &job.questions {
             questions.waits(true);
@@ -974,24 +976,46 @@ impl Sprint<'_> {
             Vec::new()
         } else {
             let patch = first.held.as_ref().unwrap_or(&first.diff);
-            crate::github::boundary::preflight(&self.app.db, self.id, patch).await
+            let root = &job.worktree;
+            crate::github::boundary::preflight(&self.app.db, self.id, root, patch).await?
         };
         if found.is_empty() {
-            return match first.held {
-                Some(_) => Err(blocked()),
-                None => Ok(first),
-            };
+            if first.held.is_some() {
+                return Err(blocked());
+            }
+            if !asks {
+                self.tidy(job, &mut first).await?;
+            }
+            return Ok(first);
         }
         let stage = self.plan.stage.clone();
-        self.save(&stage, "DEV is taking a secret out", None)
+        self.save(&stage, crate::github::boundary::task(&found), None)
             .await?;
-        let last = self
+        let mut last = self
             .again(job, first, crate::github::boundary::receipt(&found), stop)
             .await?;
         if last.held.is_some() {
             return Err(blocked());
         }
+        if last.question.is_none() {
+            self.tidy(job, &mut last).await?;
+        }
         Ok(last)
+    }
+
+    /// Replace the private details this work adds to its prose files, for a
+    /// public repository. The result is the candidate that is checked,
+    /// reviewed and pushed.
+    async fn tidy(&self, job: &Job, outcome: &mut Outcome) -> Result<()> {
+        // Once is enough, unless one finding hid another.
+        for _ in 0..4 {
+            let (db, root) = (&self.app.db, &job.worktree);
+            if !crate::github::boundary::tidy(db, self.id, root, &outcome.diff).await? {
+                break;
+            }
+            runner::recapture(job, outcome).await?;
+        }
+        Ok(())
     }
 
     /// One more message in the session of an editing turn that just ended,

@@ -33,6 +33,7 @@ const NOT_OPENED: &str =
     "The branch is on GitHub, but GitHub didn't open the pull request. Try again shortly.";
 const NOT_DESCRIBED: &str =
     "The branch is on GitHub, but the pull request's text wasn't updated. Try again shortly.";
+const NOW_PUBLIC: &str = "This repository was private and is public now. Try again to check everything for private details.";
 const NOT_SAVED: &str = "Couldn't save the pull request here. Try again shortly.";
 
 static OPENING: Semaphore = Semaphore::const_new(2);
@@ -157,6 +158,11 @@ pub(crate) async fn show(
     let refused = boundary::view(&app.db, &login, run).await?;
     if view["pull_request"].is_null() && !refused.is_null() {
         view["refused"] = refused;
+    }
+    // The same for private details the host replaced.
+    let replaced = boundary::shown(&app.db, &login, run).await?;
+    if !replaced.is_null() {
+        view["replaced"] = replaced;
     }
     Ok(Json(view))
 }
@@ -392,12 +398,10 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
         revision,
         name: repository,
     };
-    let checker = Checker::load(&app.db, repository)
-        .await
-        .map_err(|reason| Stop::Failed {
-            message: reason,
-            note: "the secret check can't run",
-        })?;
+    let checker = Checker::load(&repo).await.map_err(|reason| Stop::Failed {
+        message: reason,
+        note: "the secret check can't run",
+    })?;
     let title = title(work, &checker);
     let summary = summary(&work.answer, &checker);
     let sent = match sent {
@@ -420,6 +424,11 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
         }
         None => create(app, work, &repo, &sent, &title, &text, &describes).await?,
     };
+    let texts = [
+        ("pull request title", heading(work)),
+        ("pull request text", work.answer.as_str()),
+    ];
+    boundary::sent(&app.db, work.run, &checker, &texts).await?;
     let told = if described.as_deref() == Some(&describes) {
         Ok(())
     } else {
@@ -460,6 +469,10 @@ async fn send(
         .describe()
         .await
         .map_err(|_| Stop::unreachable(UNREACHABLE))?;
+    if !checker.fits(&described) {
+        // It was private a moment ago. The next try checks all of it.
+        return Err(Stop::failed(NOW_PUBLIC, "the repository is public now"));
+    }
     let default = described["default_branch"].as_str().unwrap_or_default();
     let earlier: Vec<String> = commits
         .iter()
@@ -477,7 +490,14 @@ async fn send(
         .elapsed()
         .map_or(0, |d| d.as_secs() as i64);
     let branch = last.map_or_else(
-        || push::branch(&work.kind, work.run, title),
+        || {
+            let named = push::branch(&work.kind, work.run, title);
+            // Joined up, the title's words can spell one nobody may post.
+            match checker.text("branch name", &named).is_empty() {
+                true => named,
+                false => push::branch(&work.kind, work.run, ""),
+            }
+        },
         |c| c.branch.clone(),
     );
     // The work was synced with a later default branch: the commit brings
@@ -488,7 +508,9 @@ async fn send(
     });
     let (parent, when, message) = match last {
         // The same commit again: a push that failed, or a restart after it.
-        Some(c) if c.is(work) => (c.parent_sha.clone(), c.made_at, c.message.clone()),
+        Some(c) if c.is(work) && c.pushed => (c.parent_sha.clone(), c.made_at, c.message.clone()),
+        // Not sent yet: what may not go is taken out first.
+        Some(c) if c.is(work) => (c.parent_sha.clone(), c.made_at, checker.redact(&c.message)),
         Some(c) => (
             c.head_sha.clone(),
             now,
@@ -753,10 +775,14 @@ async fn describe(
         return Err(not_described());
     }
     let reviewed = describes.starts_with("reviewed ");
-    if let Some(body) = spliced(pr["body"].as_str().unwrap_or_default(), text, reviewed) {
+    let current = pr["body"].as_str().unwrap_or_default();
+    if let Some(body) = spliced(current, text, reviewed) {
+        // What people wrote on GitHub is there already.
+        let kept = spliced(current, "", true).unwrap_or_else(|| current.to_owned());
         repo.write(Write::UpdatePull {
             number,
-            body: &checker.redact(&body),
+            body: &checker.beside(&kept).redact(&body),
+            kept: &kept,
         })
         .await
         .map_err(|_| not_described())?;
@@ -784,10 +810,9 @@ fn own_pull(pr: &Value, repository: &str, branch: &str, head: &str) -> bool {
         && pr["number"].as_i64().is_some_and(|n| n > 0)
 }
 
-/// The work's title, else the first line of the request. Scrubbed, one line.
-fn title(work: &Work, checker: &Checker) -> String {
-    let source = work
-        .title
+/// The work's title, else the first line of the request.
+fn heading(work: &Work) -> &str {
+    work.title
         .as_deref()
         .filter(|t| !t.trim().is_empty())
         .unwrap_or_else(|| {
@@ -795,7 +820,12 @@ fn title(work: &Work, checker: &Checker) -> String {
                 .lines()
                 .find(|l| !l.trim().is_empty())
                 .unwrap_or("")
-        });
+        })
+}
+
+/// The heading as a title: scrubbed, one line.
+fn title(work: &Work, checker: &Checker) -> String {
+    let source = heading(work);
     crate::vault::detect::seen(
         crate::vault::detect::At::new("GitHub post", crate::vault::detect::Direction::Model),
         source,

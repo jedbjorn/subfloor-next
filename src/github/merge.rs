@@ -1134,7 +1134,7 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
     }
     // The subject is the title on GitHub, which someone may have edited:
     // take out what the secret check would refuse, so it cannot stop here.
-    let title = match super::boundary::Checker::load(&app.db, name).await {
+    let title = match super::boundary::Checker::load(&repo).await {
         Ok(checker) => checker.redact(&subject(&pr.title, row.number)),
         Err(reason) => {
             eprintln!("Merge: {}#{} waits: {reason}", row.repository, row.number);

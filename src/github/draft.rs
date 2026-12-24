@@ -153,9 +153,9 @@ async fn process(app: &App, run: Uuid, turn: i64) -> anyhow::Result<()> {
             crate::delivery::ci::reopen(app, run).await?;
         }
         (Err(Stop::Refused(findings)), Some(work)) => {
-            open::refuse(app, &work, findings).await?;
             // Another try changes nothing: a repair or an Allow does.
-            let note = "Draft PR held · possible secret found";
+            let note = super::boundary::note(&findings);
+            open::refuse(app, &work, findings).await?;
             ended(app, run, turn, Some(note), None).await?;
         }
         (Err(Stop::Failed { note, .. }), _) => {

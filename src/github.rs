@@ -39,6 +39,10 @@ use uuid::Uuid;
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/projects/{id}/github", get(project).post(configure))
+        .route(
+            "/api/projects/{id}/github/words",
+            get(boundary::words::show).post(boundary::words::save),
+        )
         .route("/api/runs/{id}/github", get(show).post(check))
         .route(
             "/api/runs/{id}/github/open",
@@ -167,7 +171,9 @@ async fn configure(
     sqlx::query(
         "INSERT INTO github_projects(project_id,revision,repository,ci,required)
          VALUES ($1,1,$2,$3,$4) ON CONFLICT(project_id) DO UPDATE SET
-         revision=github_projects.revision+1, repository=$2, ci=$3, required=$4",
+         revision=github_projects.revision+1, repository=$2, ci=$3, required=$4,
+         private_at=CASE WHEN github_projects.repository=$2 THEN github_projects.private_at END,
+         private=CASE WHEN github_projects.repository=$2 THEN github_projects.private END",
     )
     .bind(id)
     .bind(input.repository)

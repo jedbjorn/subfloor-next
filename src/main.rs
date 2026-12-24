@@ -569,6 +569,7 @@ async fn daemon() -> Result<()> {
         markdown: Arc::default(),
         harness: Arc::default(),
     };
+    github::boundary::private::install(app.access.clone());
     exposure::tidy(&app.db).await?;
     // Exposure scanning: scan points hand text over without waiting.
     vault::detect::start(app.clone());

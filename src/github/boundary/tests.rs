@@ -279,6 +279,7 @@ fn the_receipt_names_place_kind_and_repair() {
         name: name.map(str::to_owned),
         holder: None,
         digest: None,
+        stand_in: None,
     };
     let text = receipt(&[
         found(12, None, Some("Stripe key"), None),
@@ -294,14 +295,193 @@ fn the_receipt_names_place_kind_and_repair() {
     assert!(!refused(&[found(3, None, None, Some("Deploy key"))]).contains("Deploy key"));
 }
 
+/// The check of a public repository, with made-up details.
+fn public() -> Checker {
+    let mut checker = Checker::sample(&[VAULT]);
+    checker.private = Some(Arc::new(private::tests::known()));
+    checker
+}
+
+#[tokio::test]
+async fn details_are_found_in_what_is_added_with_one_stand_in_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let checker = public();
+    git(dir, &["init", "-q", "-b", "main"]);
+    write(dir, "old.md", "see /home/cquill/a\nend\n");
+    commit(dir, "start");
+    git(dir, &["tag", "sent"]);
+    write(dir, "old.md", "see /home/cquill/a\nthe end\n");
+    write(dir, "src/a.py", "x = 1\nroot = '/home/cquill/a'\n");
+    write(dir, "src/b.py", "h = 'marmot'\nu = 'cquill@marmot'\n");
+    commit(dir, "from kestrel.vole-fathom.ts.net");
+    let who = "Casey <casey.quill@fernhill.internal>";
+    write(dir, "empty-acme", "");
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "--author", who, "-m", "who"]);
+    let found = log(dir, "sent..", &checker).await;
+    let seen: Vec<_> = found
+        .iter()
+        .map(|f| {
+            (
+                f.place.as_str(),
+                f.line.unwrap_or(0),
+                f.kind.as_deref().unwrap(),
+                f.stand_in.as_deref().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (
+                "commit message",
+                1,
+                "machine name",
+                "my-server.example.ts.net"
+            ),
+            ("src/a.py", 2, "home folder", "/home/you"),
+            ("src/b.py", 2, "machine name", "you@my-server-2"),
+            ("commit author", 0, "email address", "you@example.com"),
+            ("a file name", 0, "private word", "example"),
+        ]
+    );
+    let told = receipt(&found);
+    assert!(told.starts_with("GitHub check: not sent, it holds private details.\n"));
+    assert!(told.contains("- src/a.py:2 in unsent commit"));
+    assert!(told.contains("home folder, use /home/you\n") && told.contains("You cannot."));
+    for text in [
+        serde_json::to_string(&found).unwrap(),
+        told,
+        refused(&found),
+        format!("{found:?}"),
+    ] {
+        let text = text.to_lowercase();
+        for value in ["cquill", "marmot", "vole", "kestrel", "fernhill", "acme"] {
+            assert!(!text.contains(value), "{value}: {text}");
+        }
+    }
+    // A repository GitHub calls private has no such check.
+    assert!(
+        log(dir, "sent..", &Checker::sample(&[VAULT]))
+            .await
+            .is_empty()
+    );
+}
+
+#[test]
+fn texts_lose_details_and_secrets_and_keep_what_was_allowed_or_is_there() {
+    let checker = public();
+    let text = format!("cquill@marmot has {VAULT} in /home/cquill/x");
+    assert_eq!(
+        checker.redact(&text),
+        format!("you@my-server has {REDACTED} in /home/you/x")
+    );
+    let found = checker.text("x", &text);
+    assert_eq!(held(&found), "secrets and private details");
+    // Allowed here, for this one value.
+    let mut allowed = checker.clone();
+    allowed.allowed.insert(found[2].digest.clone().unwrap());
+    assert_eq!(
+        allowed.redact("/home/cquill/x cquill@marmot"),
+        "/home/cquill/x you@my-server"
+    );
+    // On the page already: nothing is gained by changing it. A secret goes.
+    let beside = checker.beside(&format!("my box is cquill@marmot {VAULT}"));
+    assert_eq!(
+        beside.redact(&text),
+        format!("cquill@marmot has {REDACTED} in /home/you/x")
+    );
+    assert!(checker.fits(&json!({"private": false})) && checker.fits(&json!({})));
+    let hidden = Checker::sample(&[]);
+    assert!(hidden.fits(&json!({"private": true})));
+    assert!(!hidden.fits(&json!({"private": false})) && !hidden.fits(&json!({})));
+}
+
+#[tokio::test]
+async fn a_cut_makes_no_detail_of_half_a_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let checker = public();
+    git(dir, &["init", "-q", "-b", "main"]);
+    // One long line, with a detail across each place the text is cut.
+    for at in [WINDOW - 14, WINDOW - 4, WINDOW + OVERLAP - 9] {
+        for (value, found) in [("/home/cquillan", 0), ("100.72.31.99", 1)] {
+            let mut body = "a b c ".repeat(at / 6 + 1);
+            body.truncate(at - 1);
+            body += &format!(" {value} {}", "a b c ".repeat(200_000));
+            write(dir, "f", &body);
+            git(dir, &["add", "-A"]);
+            let patch = String::from_utf8(git(dir, &["diff", "--cached", "--no-color"])).unwrap();
+            assert_eq!(
+                checker.patch(&patch).await.unwrap().len(),
+                found,
+                "{value} {at}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_host_changes_added_lines_of_prose_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let checker = public();
+    git(dir, &["init", "-q", "-b", "main"]);
+    write(dir, "README.md", "in /home/cquill/a\n\nend\n");
+    commit(dir, "start");
+    write(
+        dir,
+        "README.md",
+        "in /home/cquill/a\r\n\nRun it on marmot: `ssh cquill@marmot`, é, /home/cquill/b\nend\n",
+    );
+    write(dir, "run.sh", "cd /home/cquill/a\n");
+    write(
+        dir,
+        "wide.txt",
+        [b"\xff /home/cquill/a\n".as_slice()].concat(),
+    );
+    std::os::unix::fs::symlink("/home/cquill/a", dir.join("link.md")).unwrap();
+    git(dir, &["add", "-A"]);
+    let patch = |_: ()| {
+        String::from_utf8_lossy(&git(dir, &["diff", "--cached", "--no-color"])).into_owned()
+    };
+    let (mut ours, mut left) = (Vec::new(), Vec::new());
+    for finding in checker.patch(&patch(())).await.unwrap() {
+        if prose::ours(dir, &finding).await {
+            ours.push(finding);
+        } else {
+            left.push(finding);
+        }
+    }
+    assert_eq!(places(&left), ["link.md:1", "run.sh:1", "wide.txt:1"]);
+    let replaced = prose::replace(dir, &checker, ours).await.unwrap();
+    assert!(replaced.iter().all(|f| f.place == "README.md"));
+    let text = std::fs::read_to_string(dir.join("README.md")).unwrap();
+    // The first line changed too, by its ending.
+    assert_eq!(
+        text,
+        "in /home/you/a\r\n\nRun it on marmot: `ssh you@my-server`, é, /home/you/b\nend\n"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("run.sh")).unwrap(),
+        b"cd /home/cquill/a\n"
+    );
+    git(dir, &["add", "-A"]);
+    let after = checker.patch(&patch(())).await.unwrap();
+    assert!(after.iter().all(|f| f.place != "README.md"));
+}
+
 /// The detector over a whole repository, for its false positives: every
-/// commit and message. Prints counts by kind, never a value.
+/// commit and message, as for a public repository. Prints counts by kind,
+/// never a value.
 /// `SF_SCAN_REPO=/path cargo test scan_a_repository -- --ignored --nocapture`
 #[tokio::test]
 #[ignore = "reads the repository named by SF_SCAN_REPO"]
 async fn scan_a_repository() {
     let dir = std::env::var("SF_SCAN_REPO").unwrap();
-    let checker = Checker::sample(&[]);
+    let mut checker = Checker::sample(&[]);
+    checker.private = Some(Arc::new(Known::here()));
     let started = std::time::Instant::now();
     let found = log(Path::new(&dir), "HEAD", &checker).await;
     let commits =
