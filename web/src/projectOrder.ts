@@ -3,7 +3,7 @@ import { store, stored } from './storage'
 // Stars and the last use of each project belong to this device, by user.
 export const starredProjects = (user: string) => stored<string[]>('sf-stars/' + user, [])
 export const storeStarred = (user: string, ids: string[]) => store('sf-stars/' + user, ids)
-/** The person opened this project here, or sent something in it. */
+/** The person chose this project here, opened a link to it, or sent something in it. */
 export const used = (user: string, project: string) =>
   store('sf-used/' + user, { ...stored('sf-used/' + user, {}), [project]: Date.now() })
 

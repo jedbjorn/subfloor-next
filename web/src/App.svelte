@@ -29,7 +29,6 @@
   import UpdateResult from './UpdateResult.svelte'
   import { levelLabels } from './attention'
   import { attention } from './attention.svelte'
-  import { used } from './projectOrder'
 
   import Library from '@lucide/svelte/icons/library'
   import Flag from '@lucide/svelte/icons/flag'
@@ -43,12 +42,6 @@
   let visibleTabs = $derived(tabs.filter(t => t !== 'Admin' || ws.project?.role === 'admin'))
   let devOps = $derived(!!ws.opsPlace && !!ws.route.ops)
   let showWorkspace = $derived(!!ws.project && !devOps && !ws.route.global && !ws.route.research)
-  // The drawer lists projects by when the person last used them on this device.
-  let openProject = $derived(!ws.loading && (showWorkspace || devOps && ws.opsPlace === 'project') ? ws.project?.id : undefined)
-  $effect(() => {
-    const project = openProject
-    if (project) untrack(() => used(ws.data!.user, project))
-  })
   const primary: Tab[] = ['Chats', 'Sprints', 'Docs']
   let tabsWidth = $state(0)
   let more = $state(false)

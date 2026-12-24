@@ -15,7 +15,7 @@
   import { devopsLabel, highest, levelLabels, projectSettingsLabel } from './attention'
   import { attention } from './attention.svelte'
   import Badge from './Badge.svelte'
-  import { ordered, starredProjects, storeStarred } from './projectOrder'
+  import { ordered, starredProjects, storeStarred, used } from './projectOrder'
   import { matches } from './search'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
@@ -48,6 +48,8 @@
   }
 
   function switchTo(project: Project) {
+    // The open one too: the person may not have picked it themselves.
+    used(user!, project.id)
     close()
     if (!selected(project)) ws.switchProject(project.id)
   }

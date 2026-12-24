@@ -149,10 +149,19 @@ function href(route: Location) {
   return '?' + params
 }
 
+/** The link the person opened the app with. A reload only shows again what was there, and
+    the app fills in the address of the project the server fell back to. */
+function openedLink() {
+  if ((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type !== 'navigate') return
+  const route = readLocation()
+  return route.project || route.conversation || route.review || route.output ? route : undefined
+}
+
 class Workspace {
   data = $state.raw<State>()
   receivedAt = $state(0)
   route = $state.raw<Location>(readLocation())
+  private link = openedLink()
   plan = $state.raw<Plan>(emptyPlan)
   private listening = $state(false)
   stale = $state(false)
@@ -306,6 +315,12 @@ class Workspace {
       }
       this.receivedAt = receivedAt
       this.data = data
+      if (this.link) {
+        // A link to a project that is not there lands on another one.
+        const { project, conversation, review, output } = this.link
+        if (data.project_id && (conversation || review || output || project === data.project_id)) used(data.user, data.project_id)
+        this.link = undefined
+      }
       if (this.previousViews.size) {
         const accessible = new Set(data.projects.map(p => p.id))
         for (const id of this.previousViews.keys()) if (!accessible.has(id)) this.previousViews.delete(id)
@@ -349,6 +364,8 @@ class Workspace {
   }
 
   private routeTo(next: Location) {
+    // Going to another project is the person using it.
+    if (this.data && next.project && next.project !== this.route.project) used(this.data.user, next.project)
     // Remember the underlying page in this window. A project switch should
     // return to the selected chat or draft without reopening a dialog.
     if (!this.loading && !this.error && this.route.project && this.route.project !== next.project) {

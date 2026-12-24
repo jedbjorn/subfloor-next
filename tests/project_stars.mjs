@@ -22,10 +22,46 @@ export async function projectStars(page, browser, url, { project, fresh, north }
   const opacity = locator => locator.evaluate(el => getComputedStyle(el).opacity)
   const order = async (expected, why, on = page) => assert.deepEqual(await names(on), expected, why)
 
+  const box = page.getByRole('textbox', { name: 'Message', exact: true })
+  const send = async text => {
+    const sent = page.waitForResponse(r => r.url().endsWith('/runs') && r.request().method() === 'POST')
+    await box.fill(text)
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    assert((await sent).ok())
+  }
+  const unused = [last, quill, two, calc]
+  // The plain address, as the desktop app loads it, shows the server's first project.
+  // The person did not pick it: it stays where it is, also after a reload.
+  const arrive = async load => {
+    await load()
+    await current(calc)
+    await open()
+  }
+  for (const [load, why] of [
+    [() => page.goto(url), 'the plain address moves nothing'],
+    [() => page.reload(), 'a reload of it moves nothing'],
+    [() => page.goto(url), 'reconnecting moves nothing'],
+  ]) {
+    await arrive(load)
+    await order(unused, why)
+    await close()
+  }
+  await send('Hello')
+  await open()
+  await order([calc, last, quill, two], 'sending in the default project moves it up')
+  await page.evaluate(() => localStorage.clear())
+  await arrive(() => page.goto(url))
+  await order(unused, 'forgotten')
+  await choose(calc)
+  await open()
+  await order([calc, last, quill, two], 'choosing the open project moves it up')
+  await page.evaluate(() => localStorage.clear())
+  console.log('✓ The project the server falls back to counts only once the person chooses it or sends in it')
+
   await page.goto(url + '/?project=' + project)
   await current(calc)
   await open()
-  await order([calc, last, quill, two], 'the open project, then the unused, newest added first')
+  await order([calc, last, quill, two], 'a link to a project counts; the unused follow, newest added first')
   for (const name of [calc, two, quill, last]) await pressed(name, false)
   await choose(two)
   await open()
@@ -109,13 +145,6 @@ export async function projectStars(page, browser, url, { project, fresh, north }
   await close()
 
   // Sending counts too, also while another window of this device has moved on.
-  const box = page.getByRole('textbox', { name: 'Message', exact: true })
-  const send = async text => {
-    const sent = page.waitForResponse(r => r.url().endsWith('/runs') && r.request().method() === 'POST')
-    await box.fill(text)
-    await page.getByRole('button', { name: 'Send message', exact: true }).click()
-    assert((await sent).ok())
-  }
   await send('First question')
   await page.waitForURL(/conversation=/)
   await page.getByText('Investigated in read-only mode.').nth(1).waitFor({ timeout: 30_000 })
