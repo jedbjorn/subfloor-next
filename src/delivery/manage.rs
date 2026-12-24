@@ -233,8 +233,9 @@ async fn listener(app: &App, login: &str, id: Uuid, unit: Option<i32>) -> Api<Op
         .await?)
 }
 
-/// Pass a message on to DEV, marked as not the person's own writing: as the answer to its open question, into
-/// the turn that runs, or as a new turn of a unit that stopped.
+/// Pass a message on to DEV, marked as not the person's own writing: as the
+/// answer to its open question, into the turn that runs, or as a new turn of
+/// a unit that stopped.
 pub(super) async fn tell(
     app: &App,
     login: &str,

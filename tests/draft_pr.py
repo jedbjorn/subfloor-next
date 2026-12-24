@@ -327,7 +327,7 @@ def exercise(h, project, fresh):
     card = lambda: next(f for f in request(path + "/plan")["features"] if f["id"] == feature)["status"]
     # PLN runs on Codex, so only REV holds.
     run = work(hold("sprint"), kind="sprint", planner={"provider": "codex", "workload": "medium"},
-               feature_id=feature, live_drive=True)
+               feature_id=feature, live_drive=True, merge_approved=None)
     until(lambda: (w := watch(run)) and w["checks"]["total"], timeout=60, what="the sprint's draft")
     browser("board", r"PR #\d+ · Not reviewed · CI 0/1$")
     release("sprint")
