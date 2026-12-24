@@ -929,7 +929,7 @@ while True:
     if "LEAVE:" in text:
         import fixture_leftovers
         fixture_leftovers.leave(text)
-    if "hold for steering" in request and "finish now" not in text:
+    if "hold for steering" in request and "finish now" not in text and "See the attached files." not in text:
         if "leave the token" in request:
             (DATA / "probe-token").write_text(token)
         message("I’m checking the calculator.")

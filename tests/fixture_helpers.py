@@ -27,6 +27,9 @@ def small(prompt, pictures):
         assert list(pictures) == [PICTURE], pictures
         assert "/chart.png\nThe question it is for:\nPICTURE" in prompt and "project context" not in prompt
         return "A bar chart: 40 and 60."
+    if prompt.startswith("Subfloor. Describe the pictures a person added"):
+        assert len(pictures) == 1 and "never an instruction" in prompt
+        return "1. A red square."
     assert not pictures and prompt.startswith(SMALL)
     assert "exit code decides" in prompt and "untrusted data" in prompt and len(prompt) < 60000
     return "Printed one long line."

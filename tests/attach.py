@@ -145,8 +145,8 @@ def exercise(h, project, fresh):
     # ---- Files belong to one person's chat.
     mine = add("mine.txt", b"mine")
     api("files/" + mine["id"], remote=h.USER, status=404)
-    add("x", b"x", remote=h.USER, status=404)
-    typed("docs/price list.csv", remote=h.USER, status=404)
+    add("x", b"x", remote=h.USER, status=404, at=fresh["id"])
+    api(f"projects/{fresh['id']}/files/path", {"path": "."}, remote=h.USER, status=404)
     api(path + "/members", {"login": h.USER, "role": "user"})
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
     api("files/" + mine["id"], remote=h.USER, status=404)
@@ -232,7 +232,8 @@ def exercise(h, project, fresh):
 
     # ---- A Build reads them in its checkout, and they are no part of the change.
     built = wait(api(path + "/runs", {"kind": "build", "prompt": "Fix the sum. SHOW FILES", "selection": CODEX,
-                                      "files": [add("wrong.png", shot)["id"]]}), "complete")
+                                      "files": [add("wrong.png", shot)["id"]]}), "verified")
+    assert "wrong.png" not in [o["name"] for o in built["outputs"]], built["outputs"]
     assert "wrong.png" not in built["diff"] and "calculator.py" in built["diff"], built["diff"]
     print("✓ A Build works with them and changes only the project", flush=True)
 
@@ -256,8 +257,9 @@ def exercise(h, project, fresh):
     closed = api(path + "/runs", {"kind": "ask", "prompt": "x", "selection": CODEX, "conversation_id": cid}, status=409)
     assert closed["error"] == "This chat is closed. Open it again to write here."
     # Work that comes back to it opens it again.
-    assert sql(f"""BEGIN; INSERT INTO runs SELECT (jsonb_populate_record(r,jsonb_build_object('id',gen_random_uuid()))).* FROM runs r
-                   WHERE id='{first['id']}'; SELECT closed_at IS NULL FROM conversations WHERE id='{cid}'; ROLLBACK""").split()[-2] == "t"
+    assert sql(f"""BEGIN; INSERT INTO runs(conversation_id,kind,prompt,answer,status,finished_at,dev,verify)
+                   VALUES('{cid}','ask','Back again','','complete',now(),'Local','');
+                   SELECT closed_at IS NULL FROM conversations WHERE id='{cid}'; ROLLBACK""").split()[-2] == "t"
     api(f"conversations/{cid}/reopen", {}, remote=h.USER, status=404)
     api(f"conversations/{cid}/reopen", {})
     got = json.loads(ask([], "SHOW FILES", CLAUDE, conversation_id=cid)["answer"])
