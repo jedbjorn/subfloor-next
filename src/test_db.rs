@@ -1,10 +1,7 @@
 //! A disposable PostgreSQL cluster for tests that need the database:
 //! initdb into a temporary directory, Unix socket only, no TCP listener.
 //! None when the server tools are not installed.
-use sqlx::{
-    PgPool,
-    postgres::{PgConnectOptions, PgPoolOptions},
-};
+use sqlx::{PgPool, postgres::PgConnectOptions};
 use std::{
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -84,7 +81,7 @@ impl Cluster {
 
     pub(crate) async fn pool(&self, db: &str) -> PgPool {
         for _ in 0..200 {
-            if let Ok(pool) = PgPoolOptions::new()
+            if let Ok(pool) = crate::database::pool()
                 .max_connections(4)
                 .connect_with(self.options(db))
                 .await

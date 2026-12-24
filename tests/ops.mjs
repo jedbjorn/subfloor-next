@@ -213,7 +213,9 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   })
   await send()
   await click('Retry original request')
-  await page.unroute(refresh)
+  // unroute would hand a refresh that is still being answered back to the
+  // browser, and its fulfill then fails: "Route is already handled".
+  await page.unrouteAll({ behavior: 'wait' })
   await received(/Paired dev runner is online/)
   assert.equal(opsCalls.length, 4)
   assert.deepEqual(opsCalls[1], opsCalls[2])
@@ -412,7 +414,10 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   console.log('✓ Combined ADM and OPS questions, precise dismissal and project draft recovery from DevOps')
   await page.getByRole('button', { name: /Fold the questions away$/ }).click()
   // Words typed while the last turn still ran wait for a tap once it has ended.
-  if (await button('Use as next message').count()) await click('Use as next message')
+  // Until the page hears of that end it offers neither the tap nor Send.
+  const tap = button('Use as next message')
+  await tap.or(page.getByRole('button', { name: 'Send message', exact: true, disabled: false })).waitFor()
+  if (await tap.count()) await tap.click()
   await send()
   await page.getByText(/Live · Codex/).waitFor()
   await prompt.fill('Only advise')

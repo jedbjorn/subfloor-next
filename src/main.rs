@@ -11,6 +11,7 @@ mod compaction;
 mod components;
 mod conductor;
 mod connections;
+mod database;
 mod decisions;
 mod delivery;
 mod diagnostics;
@@ -77,7 +78,7 @@ use axum::{
 };
 use clap::Parser;
 use serde_json::{Value, json};
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::PgPool;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
@@ -494,7 +495,7 @@ async fn daemon() -> Result<()> {
         probe.close().await?;
         max.parse::<i64>().unwrap_or(16) - reserved.parse::<i64>().unwrap_or(3) - 4
     };
-    let pool = PgPoolOptions::new()
+    let pool = database::pool()
         .max_connections(allowed.clamp(6, 40) as u32)
         .acquire_timeout(Duration::from_secs(5));
     // The database just answered: a slow second connection means a busy
