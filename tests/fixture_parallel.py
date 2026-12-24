@@ -32,6 +32,8 @@ def joined(prompt, scope, tree):
     request = scope["assignment"]
     if any(u["kind"] == "build" for u in scope["units"]):
         assert "REV approved every unit on its own already" in prompt
+    # What DEV said about its work is no evidence for REV.
+    assert not any("summary" in u for u in (scope.get("kept_units") or {"units": []})["units"])
     assert bool(scope.get("kept_units")) == ("kept_units were finished under an earlier spec" in prompt)
     for path in Path("candidate").glob("*.txt"):
         assert "<<<<<<<" not in path.read_text(), path

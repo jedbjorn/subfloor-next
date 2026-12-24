@@ -143,11 +143,16 @@ impl Plan {
         Ok(())
     }
 
-    /// The finished units it began with, for every role.
+    /// The finished units it began with: DEV's account of them for PLN to plan
+    /// on, only what they were for those who judge the whole later.
     pub(super) fn kept_units(&self) -> Option<Value> {
-        self.linked
-            .as_ref()
-            .map(|l| json!({"from_sprint":l.number,"units":l.units}))
+        self.linked.as_ref().map(|l| {
+            let units = match &self.plan {
+                None => json!(l.units),
+                Some(_) => l.units.iter().map(|u| json!({"title":u.title})).collect(),
+            };
+            json!({"from_sprint":l.number,"units":units})
+        })
     }
 
     /// Told to PLN when it plans.
