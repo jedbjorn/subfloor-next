@@ -72,6 +72,7 @@ fn job(kind: &str, provider: &str, grant: Option<Grant>) -> Job {
         full: None,
         pictures: Vec::new(),
         rules: None,
+        author: None,
     }
 }
 

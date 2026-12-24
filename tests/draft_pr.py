@@ -4,6 +4,7 @@ A round that goes to REV is pushed and opened as a draft by itself, so CI and
 REV run at the same time. git_push.py's file:// repository and the gh fixture
 stand in for GitHub; ci.json says what CI reports per commit (github_pr.py)."""
 import json
+import os
 import secrets
 import subprocess
 import time
@@ -131,14 +132,39 @@ def exercise(h, project, fresh):
         assert NOT_YET not in pull["body"] and pull["draft"] is draft, pull
         return pull
 
-    def commits(pull):
-        """The branch as one line of commits on the base, all the host's own."""
+    def who(sha):
+        return git("log", "-1", "--format=%an <%ae>, %cn <%ce>", sha)
+
+    signed = "DEV 1 <dev1-calculator@subfloornext.local>, Subfloor Next <server@subfloornext.local>"
+    unsigned = "Subfloor Next <noreply@subfloor.invalid>"
+
+    def commits(pull, old=0):
+        """The branch as one line of commits on the base, all the host's own.
+        The first `old` are from before shells signed theirs."""
         ids = git("rev-list", "--first-parent", "--reverse", "main.." + pull["head"]["ref"]).split()
         assert git("rev-parse", ids[0] + "^") == git("merge-base", "main", ids[0])
-        for sha in ids:
+        for n, sha in enumerate(ids):
             assert len(git("rev-list", "--parents", "-n1", sha).split()) == 2
-            assert git("log", "-1", "--format=%an <%ae>", sha) == "Subfloor Next <noreply@subfloor.invalid>"
+            assert who(sha) == (f"{unsigned}, {unsigned}" if n < old else signed), who(sha)
         return ids
+
+    def as_before(run, pull):
+        """The run's one commit as it was before shells signed theirs."""
+        ref = "refs/heads/" + pull["head"]["ref"]
+        parent, tree, made_at, message = json.loads(sql(
+            f"SELECT jsonb_build_array(parent_sha,tree,made_at,message) FROM branch_commits WHERE run_id='{run['id']}'"))
+        old_name, old_mail = "Subfloor Next", "noreply@subfloor.invalid"
+        old = subprocess.run(["git", "--git-dir", str(remote), "commit-tree", tree, "-p", parent, "-F", "-"],
+                             input=message + "\n", text=True, check=True, capture_output=True, env={
+                                 **os.environ, "GIT_AUTHOR_NAME": old_name, "GIT_AUTHOR_EMAIL": old_mail,
+                                 "GIT_COMMITTER_NAME": old_name, "GIT_COMMITTER_EMAIL": old_mail,
+                                 "GIT_AUTHOR_DATE": f"@{made_at} +0000", "GIT_COMMITTER_DATE": f"@{made_at} +0000"}).stdout.strip()
+        git("update-ref", ref, old)
+        pulls_file.write_text(json.dumps([{**p, "head": {**p["head"], "sha": old}} if p["number"] == pull["number"] else p
+                                          for p in pulls()]))
+        sql(f"UPDATE branch_commits SET head_sha='{old}',author=NULL WHERE run_id='{run['id']}'")
+        sql(f"UPDATE pull_requests SET head_sha='{old}',observed_head='{old}' WHERE run_id='{run['id']}'")
+        return old
 
     def rounds(run):
         return current(run)["delivery"]["rounds"]
@@ -257,6 +283,18 @@ def exercise(h, project, fresh):
     assert len(commits(reviewed(run))) == 2 and len(pulls()) == 3
     print("✓ Green with changes requested: the repair round updates the same PR.", flush=True)
 
+    # ---- A branch from before the update: its commit stays, the next one is signed
+    ci({"1": [job("Tests")], "2": [job("Tests")]})
+    run = work("REV_REPAIR " + hold("before"))
+    until(lambda: watch(run), what="the draft before REV")
+    pull = pull_of(run)
+    old = as_before(run, pull)
+    release("before")
+    run = h.wait_for(run, "verified")
+    ids = commits(reviewed(run), old=1)
+    assert len(ids) == 2 and ids[0] == old and len(pulls()) == 4, (ids, old)
+    print("✓ A branch started before shells signed their commits goes on: the old commit stays, the next is signed.", flush=True)
+
     # ---- Both at once: one round repairs both
     ci({"1": [job("Tests", "failure", app="checks-app")], "2": [job("Tests")]}, "Two problems")
     run = work("REV_REPAIR " + hold("both"))
@@ -266,7 +304,7 @@ def exercise(h, project, fresh):
     assert len(rounds(run)) == 2 and rounds(run)[0]["ci"] == {"failing": ["Tests"]}
     assert "DEV repaired both. [GitHub Tests=failure base=did not run" in run["answer"], run["answer"]
     assert "Two problems" in run["answer"] and "src/add.ts:4 unused name" in run["answer"], run["answer"]
-    assert len(commits(reviewed(run))) == 2 and len(pulls()) == 4
+    assert len(commits(reviewed(run))) == 2 and len(pulls()) == 5
     print("✓ A red check and REV's findings are repaired in one round.", flush=True)
 
     # ---- Red on the base already: judged by the models, once
@@ -282,7 +320,7 @@ def exercise(h, project, fresh):
     # REV had it on its desk before the first verdict or after DEV left it.
     assert known[-1]["ci"] == {"failing": ["Tests"], "judged": True}, known
     assert "[GitHub Tests=failure base=failure" in known[-1]["evidence"], known
-    assert len(commits(pull)) == 1 and len(pulls()) == 5
+    assert len(commits(pull)) == 1 and len(pulls()) == 6
     print("✓ A check that was red on the base is judged with that in view, and is not repaired over and over.", flush=True)
 
     # ---- Red after the approval: the same work repairs it
@@ -294,7 +332,7 @@ def exercise(h, project, fresh):
     until(lambda: len(rounds(run)) == 2, what="the repair round")
     run = h.wait_for(run, "verified")
     assert rounds(run)[0]["ci"] == {"failing": ["Tests"]} and "DEV repaired the checks" in run["answer"]
-    assert len(commits(reviewed(run))) == 2 and len(pulls()) == 6
+    assert len(commits(reviewed(run))) == 2 and len(pulls()) == 7
     assert reviewed(run)["number"] == pull["number"]
     print("✓ Approved while CI runs ends as approved. A check that goes red later reopens the same work.", flush=True)
 
@@ -436,6 +474,13 @@ def exercise(h, project, fresh):
     opened = api("runs/" + run["id"] + "/github/open", {})
     assert opened["pull_request"]["draft"] and opened["watch"]["reviewed"]
     assert NOT_YET not in pull_of(run)["body"] and len(pulls()) == count + 1
+    # Sent just before the update, and the server stopped before it knew.
+    pull = pull_of(run)
+    old = as_before(run, pull)
+    pulls_file.write_text(json.dumps([p for p in pulls() if p["number"] != pull["number"]]))
+    sql(f"UPDATE branch_commits SET pushed_at=NULL WHERE run_id='{run['id']}'")
+    sql(f"DELETE FROM pull_requests WHERE run_id='{run['id']}'")
+    assert api("runs/" + run["id"] + "/github/open", {})["pull_request"]["head"] == old
     assert api(path + "/merge-settings", {"draft_prs": True})["draft_prs"] is True
     print("✓ Turned off, nothing goes to GitHub before the approval, and Open pull request works as before.", flush=True)
 

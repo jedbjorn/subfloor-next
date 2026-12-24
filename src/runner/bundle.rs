@@ -1,6 +1,11 @@
 //! Export one recorded approval without opening the operator's Git repository.
 use super::process;
-use crate::{Api, App, auth::Operator, bad, conflict, denied, missing};
+use crate::{
+    Api, App,
+    attribution::{self, Credits},
+    auth::Operator,
+    bad, conflict, denied, missing,
+};
 use axum::{
     extract::{Extension, Path, RawQuery, State},
     http::{HeaderMap, Method, header},
@@ -71,7 +76,8 @@ pub(crate) async fn download(
     let _slot = EXPORTS
         .try_acquire()
         .map_err(|_| conflict("Git export is busy. Try again shortly."))?;
-    let bundle = timeout(patience(&candidate.diff), export(&candidate))
+    let credits = attribution::of(&app.db, id).await?.ok_or_else(missing)?;
+    let bundle = timeout(patience(&candidate.diff), export(&candidate, &credits))
         .await
         .ok()
         .and_then(Result::ok)
@@ -98,7 +104,7 @@ pub(crate) async fn download(
         .into_response())
 }
 
-async fn export(candidate: &Approved) -> anyhow::Result<Vec<u8>> {
+async fn export(candidate: &Approved, credits: &Credits) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(
         matches!(candidate.base.len(), 40 | 64)
             && candidate.base.len() == candidate.tree.len()
@@ -114,7 +120,10 @@ async fn export(candidate: &Approved) -> anyhow::Result<Vec<u8>> {
         .arg(&candidate.base)
         .arg(&candidate.tree)
         .arg(candidate.completed.to_string())
-        .arg(limit.to_string());
+        .arg(limit.to_string())
+        .arg(format!("Reviewed changes\n\n{}", credits.sign("")))
+        .args(<[&str; 2]>::from(attribution::split(&credits.author())))
+        .args([attribution::NAME, attribution::EMAIL]);
     let (status, out, _) = process::execute(&mut cmd, candidate.diff.as_bytes(), |pipe| {
         process::capture(pipe, limit)
     })

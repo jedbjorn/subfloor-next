@@ -83,6 +83,7 @@ impl Fixture {
             full: None,
             pictures: Vec::new(),
             rules: None,
+            author: None,
             model: Some("sample".into()),
             effort: Some("high".into()),
             timeout: Some(Duration::from_secs(10)),

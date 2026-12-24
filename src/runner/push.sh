@@ -4,10 +4,10 @@
 # remote URL, its protocol, the commit message, what to do, the parent of the
 # new commit (the base, an ancestor GitHub already has or this branch's last
 # commit), the commit the secret check read, the default branch's commit when
-# the new commit also brings that in (or nothing), and then this branch's earlier
-# commits whole, oldest first: they exist only here and on GitHub. The
-# project's own Git config, hooks and includes are never read: only its
-# objects, read-only.
+# the new commit also brings that in (or nothing), its author's and its
+# committer's name and address, and then this branch's earlier commits whole,
+# oldest first: they exist only here and on GitHub. The project's own Git
+# config, hooks and includes are never read: only its objects, read-only.
 #
 # `check` and `tips` send nothing: they print every commit the push would
 # send, whole, for the host's secret check (src/github/boundary.rs). `push`
@@ -23,7 +23,9 @@ mode=$8
 parent=$9
 expect=${10}
 second=${11}
-shift 11
+export GIT_AUTHOR_NAME="${12}" GIT_AUTHOR_EMAIL="${13}"
+export GIT_COMMITTER_NAME="${14}" GIT_COMMITTER_EMAIL="${15}"
+shift 15
 case ${#base} in
     40) format=sha1 ;;
     64) format=sha256 ;;
@@ -44,8 +46,6 @@ case $mode in
 esac
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1
 export GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
-export GIT_AUTHOR_NAME='Subfloor Next' GIT_COMMITTER_NAME='Subfloor Next'
-export GIT_AUTHOR_EMAIL=noreply@subfloor.invalid GIT_COMMITTER_EMAIL=noreply@subfloor.invalid
 export GIT_AUTHOR_DATE="@$when +0000" GIT_COMMITTER_DATE="@$when +0000"
 git init -q --bare --template= --object-format="$format" --initial-branch=main .
 git config core.packedGitWindowSize 16m

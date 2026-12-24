@@ -172,6 +172,7 @@ impl Launch {
             self.closed(room, Files::of(job))?
         };
         let mut cmd = self.started(cmd, room, account)?;
+        crate::attribution::commits(&mut cmd, &room.temp(), job)?;
         if let Some(tools) = daemon.token() {
             // Like the run token: off disk and revoked when the run ends.
             cmd.env(lead::TOKEN_ENV, tools);

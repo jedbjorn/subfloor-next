@@ -294,7 +294,7 @@ def merging(root, method, route, listed, pulls, remote):
     if found:
         assert method == "PUT"
         body = json.loads(sys.stdin.read())
-        assert set(body) == {"sha", "merge_method", "commit_title"} and body["merge_method"] == "squash", body
+        assert set(body) == {"sha", "merge_method", "commit_title", "commit_message"} and body["merge_method"] == "squash", body
         with (root / "watch.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             listed = json.loads(pulls.read_text())
@@ -326,7 +326,7 @@ def merging(root, method, route, listed, pulls, remote):
             tree = joined.stdout.split()[0]
             people = {"GIT_AUTHOR_NAME": "GitHub", "GIT_AUTHOR_EMAIL": "noreply@github.invalid",
                       "GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.invalid"}
-            sha = git("commit-tree", tree, "-p", parent, "-m", body["commit_title"],
+            sha = git("commit-tree", tree, "-p", parent, "-m", body["commit_title"], "-m", body["commit_message"],
                       env={**os.environ, **people}).stdout.strip()
             assert git("update-ref", "refs/heads/main", sha, parent).returncode == 0
             pull.update(state="closed", merged=True, merge_commit_sha=sha, draft=False,
@@ -385,7 +385,7 @@ def scripted_ci(root, method, route, listed, remote):
             names = git("ls-tree", "--name-only", sha).stdout.split()
             if has in names and lacks not in names:
                 return found
-        names = subprocess.run(["git", "--git-dir", str(remote), "log", "--first-parent", "--format=%an", sha],
+        names = subprocess.run(["git", "--git-dir", str(remote), "log", "--first-parent", "--format=%cn", sha],
                                capture_output=True, text=True).stdout.splitlines()
         own = next((i for i, name in enumerate(names) if name != "Subfloor Next"), len(names))
         return config.get("rounds", {}).get(str(own), [])

@@ -1,6 +1,7 @@
 # Fixed argv only, inside a private mount and network namespace. The binary
-# patch arrives on stdin. The host supplies two full Git IDs, UTC seconds and
-# how many bytes the changed files may hold together.
+# patch arrives on stdin. The host supplies two full Git IDs, UTC seconds, how
+# many bytes the changed files may hold together, the commit message, and the
+# author's and the committer's name and address.
 base=$1
 tree=$2
 ref=refs/heads/subfloor-reviewed
@@ -11,8 +12,8 @@ case ${#base} in
 esac
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1
 export GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0
-export GIT_AUTHOR_NAME='Subfloor Next' GIT_COMMITTER_NAME='Subfloor Next'
-export GIT_AUTHOR_EMAIL=subfloor@localhost GIT_COMMITTER_EMAIL=subfloor@localhost
+export GIT_AUTHOR_NAME="$6" GIT_AUTHOR_EMAIL="$7"
+export GIT_COMMITTER_NAME="$8" GIT_COMMITTER_EMAIL="$9"
 export GIT_AUTHOR_DATE="@$3 +0000" GIT_COMMITTER_DATE="@$3 +0000"
 git init -q --bare --template= --object-format="$format" --initial-branch=main .
 # Keep mappings small when reading a large repository under RLIMIT_AS.
@@ -24,7 +25,7 @@ test "$(git hash-object -t commit parent)" = "$base"
 git read-tree "$base"
 git apply --cached --whitespace=nowarn
 test "$(git write-tree)" = "$tree"
-commit=$(git commit-tree "$tree" -p "$base" --no-gpg-sign -m 'Reviewed changes')
+commit=$(git commit-tree "$tree" -p "$base" --no-gpg-sign -m "$5")
 git update-ref "$ref" "$commit"
 
 # A Git bundle normally includes the parent subject. Write the standard

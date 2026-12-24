@@ -67,6 +67,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         cmd.env("XDG_RUNTIME_DIR", runtime.path())
             .env("TMPDIR", scratch.path())
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+        crate::attribution::commits(&mut cmd, scratch.path(), job)?;
         if job.shell() {
             // Its sub-agents answer within the turn, so the turn has one
             // end. A long command runs with `sc job`.

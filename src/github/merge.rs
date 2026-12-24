@@ -1094,8 +1094,11 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
     }
     // The subject is the title on GitHub, which someone may have edited:
     // take out what the secret check would refuse, so it cannot stop here.
-    let title = match super::boundary::Checker::load(&repo).await {
-        Ok(checker) => checker.redact(&subject(&pr.title, row.number)),
+    let (title, message) = match super::boundary::Checker::load(&repo).await {
+        Ok(checker) => (
+            checker.redact(&subject(&pr.title, row.number)),
+            super::open::squashed(app, row.run, &checker).await?,
+        ),
         Err(reason) => {
             eprintln!("Merge: {}#{} waits: {reason}", row.repository, row.number);
             return Ok(wait(app, &row, Some(Wait::Github), None).await?);
@@ -1141,6 +1144,7 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
             number: row.number,
             sha: &pr.head,
             title: &title,
+            message: &message,
         })
         .await;
     match reply {

@@ -3,6 +3,7 @@ call this when a turn asks for PROBE_HARNESS. Only outcomes are recorded,
 never a value read."""
 import json
 import os
+import subprocess
 from pathlib import Path
 
 
@@ -24,6 +25,7 @@ def record(provider):
                 seen[path] = "visible"
         except OSError:
             seen[path] = "hidden"
-    result = {"paths": seen, "env": sorted(k for k in os.environ if k.startswith(("GH_", "GITHUB_"))),
+    who = subprocess.run(["git", "var", "GIT_AUTHOR_IDENT"], cwd="/", text=True, capture_output=True).stdout
+    result = {"git": who.rsplit(" ", 2)[0], "paths": seen, "env": sorted(k for k in os.environ if k.startswith(("GH_", "GITHUB_"))),
               "server": Path(f"/proc/{paths['server']}").exists()}
     (data / f"probe-{provider}.json").write_text(json.dumps(result))

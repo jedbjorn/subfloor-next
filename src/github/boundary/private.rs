@@ -219,6 +219,7 @@ const NOWHERE: &[&str] = &[
     "runner",
     "server",
     "stable",
+    "subfloornext",
     "test",
     "ubuntu",
     "vm",

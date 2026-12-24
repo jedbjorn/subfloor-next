@@ -6,6 +6,7 @@ use super::{
     client::{self, Fault},
     process::{self, ProcessGroup},
 };
+use crate::attribution::{EMAIL, NAME};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
@@ -414,10 +415,10 @@ pub async fn bundle(worktree: &Path, scratch: &Path) -> Result<Bundle> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        cmd.env("GIT_AUTHOR_NAME", "Subfloor Next")
-            .env("GIT_COMMITTER_NAME", "Subfloor Next")
-            .env("GIT_AUTHOR_EMAIL", "subfloor@localhost")
-            .env("GIT_COMMITTER_EMAIL", "subfloor@localhost")
+        cmd.env("GIT_AUTHOR_NAME", NAME)
+            .env("GIT_COMMITTER_NAME", NAME)
+            .env("GIT_AUTHOR_EMAIL", EMAIL)
+            .env("GIT_COMMITTER_EMAIL", EMAIL)
             .env("GIT_AUTHOR_DATE", format!("@{now} +0000"))
             .env("GIT_COMMITTER_DATE", format!("@{now} +0000"))
             .args(["commit-tree", &tree, "-p", &head, "--no-gpg-sign", "-m"])

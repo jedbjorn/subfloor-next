@@ -79,7 +79,9 @@ impl Daemon {
     /// checkout: not in Anthropic's cloud and not in a worktree of its own,
     /// which would leave its edits out of the candidate.
     pub(super) fn settings(&self, allow: &[&str]) -> String {
-        let mut settings = json!({"disableAllHooks":true,"autoMemoryEnabled":false});
+        let mut settings = json!({"disableAllHooks":true,"autoMemoryEnabled":false,
+            // The app says who made a commit (`crate::attribution`).
+            "attribution":{"commit":"","pr":"","sessionUrl":false}});
         let mut rules: Vec<String> = allow.iter().map(|t| (*t).to_owned()).collect();
         if self.offered() {
             rules.extend(self.names.iter().cloned());

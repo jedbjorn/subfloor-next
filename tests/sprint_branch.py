@@ -211,6 +211,9 @@ def exercise(h, project, fresh):
     let("used")
     done = finished(run)
     n, = merged()
+    # The merge names every seat whose unit it holds, once, and no other.
+    names = git("log", "-1", "--format=%(trailers:key=Co-authored-by,valueonly)", "main").splitlines()
+    assert sorted(filter(None, names)) == [f"DEV {i} <dev{i}-calculator@subfloornext.local>" for i in (1, 2)], names
     assert done["delivery"]["merged"] == git("rev-parse", "main") and f"Merged: #{n}." in said(done), said(done)
     order = steps(run)
     assert order.index("verify") < order.index("conclude") and order.count("review") == 1 and order[-1] == "conclude", order

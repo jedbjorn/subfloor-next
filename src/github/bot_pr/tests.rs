@@ -330,6 +330,7 @@ fn job(root: &Path) -> Job {
         full: None,
         pictures: Vec::new(),
         rules: None,
+        author: None,
         provider: String::new(),
         session: None,
         codex: PathBuf::new(),

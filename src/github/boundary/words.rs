@@ -41,6 +41,39 @@ pub(super) async fn load(
     Ok(compared(&list(db, project).await?))
 }
 
+/// The list by itself, for a name that has to stay the same whether or not
+/// the repository is public now.
+pub(crate) struct Words(Known);
+
+impl Words {
+    pub(crate) async fn load(db: &PgPool, project: Uuid) -> sqlx::Result<Self> {
+        Ok(Self::of(load(db, project).await?))
+    }
+
+    /// Words in small letters, the longest first.
+    pub(crate) fn of(words: Vec<(String, Option<String>)>) -> Self {
+        Self(Known {
+            words,
+            ..Known::default()
+        })
+    }
+
+    pub(crate) fn hold(&self, text: &str) -> bool {
+        !self.0.find(text, &mut StandIns::default()).is_empty()
+    }
+
+    pub(crate) fn replaced(&self, text: &str) -> String {
+        let mut out = String::new();
+        let mut done = 0;
+        for hit in self.0.find(text, &mut StandIns::default()) {
+            out += &text[done..hit.range.start];
+            out += &hit.stand_in;
+            done = hit.range.end;
+        }
+        out + &text[done..]
+    }
+}
+
 fn compared(words: &[Word]) -> Vec<(String, Option<String>)> {
     let mut words: Vec<_> = words
         .iter()
@@ -90,10 +123,12 @@ pub(crate) async fn save(
     };
     let held = |text: &str| !check.find(text, &mut StandIns::default()).is_empty();
     // Those the server makes itself count too.
-    let own = "you@example.com my-server.example.ts.net my-tailnet /home/you";
+    let own = "you@example.com my-server.example.ts.net my-tailnet /home/you \
+        Subfloor Next <server@subfloornext.local> DEV 1 <dev1-example@subfloornext.local> \
+        Co-authored-by: PLN 1 REV 1 ADM DevOps";
     if held(own) {
         return Err(bad(
-            "That word is too common: Subfloor uses it in its own examples.",
+            "That word is too common: Subfloor uses it in its own names and examples.",
         ));
     }
     if words

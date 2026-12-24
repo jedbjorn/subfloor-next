@@ -179,10 +179,14 @@ def exercise(h, project, fresh):
     assert git("--git-dir", str(remote), "rev-parse", head + "^{tree}") == approved["tree"]
     assert git("--git-dir", str(remote), "rev-list", "--parents", "-n1", head).split() == [head, base]
     assert git("--git-dir", str(remote), "rev-list", "--count", "main.." + branch) == "1"
-    assert git("--git-dir", str(remote), "log", "-1", "--format=%an <%ae>", head) == "Subfloor Next <noreply@subfloor.invalid>"
+    # The shell that made it is the author and a co-author, the server records it.
+    dev = "DEV 1 <dev1-calculator@subfloornext.local>"
+    said = git("--git-dir", str(remote), "log", "-1", "--format=%an <%ae>%n%cn <%ce>%n%(trailers)", head)
+    assert said.splitlines() == [dev, "Subfloor Next <server@subfloornext.local>", "Co-authored-by: " + dev], said
     stored = json.loads(pulls.read_text())
     assert len(stored) == 1 and stored[0]["draft"] and stored[0]["head"]["ref"] == branch
     assert stored[0]["base"]["ref"] == "main"
+    assert "Made by DEV 1, reviewed by REV 1 in Subfloor Next. Approved tree" in stored[0]["body"], stored[0]["body"]
     assert (remote_root(h) / "token.log").read_text().splitlines()[-1] == "ok"
     assert [line.split()[0] for line in (remote_root(h) / "sandbox.log").read_text().splitlines()] == ["hidden"] * 3
     assert int((remote_root(h) / "count.log").read_text()) < 20
@@ -258,6 +262,8 @@ def exercise(h, project, fresh):
         h.wait_for(request(path + "/runs", {"kind": "ask", "prompt": "PROBE_HARNESS", "selection": selection}),
                    "complete")
         probe = json.loads((homes[provider] / f"probe-{provider}.json").read_text())
+        # A commit of the turn's own shell names the shell too.
+        assert probe["git"] == "DEV 1 <dev1-calculator@subfloornext.local>", probe
         assert probe["paths"] == {**{p: "hidden" for p in hidden}, **{p: "visible" for p in visible}}, probe
         assert probe["env"] == [] and probe["server"] is False, probe
     print("✓ Codex and Claude harnesses cannot read the gh sign-in, vault key or database, see GH_* or the server.",

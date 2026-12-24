@@ -7,7 +7,11 @@
 //! the push would send, which `boundary` checks for secrets; the second
 //! sends exactly the commit that was checked.
 use super::boundary::{Checker, Finding, Scan};
-use crate::{runner::process, vault::Secret};
+use crate::{
+    attribution::{EMAIL, NAME, split},
+    runner::process,
+    vault::Secret,
+};
 use std::{
     ffi::OsString,
     io::Write as _,
@@ -275,16 +279,31 @@ pub(super) fn child(pipe: &OwnedFd) -> tokio::process::Command {
 /// A commit as Git stores it. Every commit the host makes is this function of
 /// its tree, parents, time and message, so it can be made again anywhere. The
 /// second parent is the default branch, where the work was synced with it.
+/// Without an author it is a commit from before shells signed theirs.
 pub(crate) fn raw_commit(
     tree: &str,
     parent: &str,
     second: Option<&str>,
     when: i64,
     message: &str,
+    author: Option<&str>,
 ) -> String {
-    let who = format!("Subfloor Next <noreply@subfloor.invalid> {when} +0000");
+    let (author, server) = signed_by(author);
     let second = second.map_or(String::new(), |id| format!("parent {id}\n"));
-    format!("tree {tree}\nparent {parent}\n{second}author {who}\ncommitter {who}\n\n{message}")
+    format!(
+        "tree {tree}\nparent {parent}\n{second}author {author} {when} +0000\ncommitter {server} {when} +0000\n\n{message}"
+    )
+}
+
+/// The author and the committer of a commit the host makes.
+fn signed_by(author: Option<&str>) -> (String, String) {
+    match author {
+        Some(author) => (author.to_owned(), format!("{NAME} <{EMAIL}>")),
+        None => {
+            let who = format!("{NAME} <noreply@subfloor.invalid>");
+            (who.clone(), who)
+        }
+    }
 }
 
 /// One commit to send: the tree on `parent`, which is the base, an earlier
@@ -294,6 +313,8 @@ pub(crate) struct Send<'a> {
     pub repository: &'a str,
     pub branch: &'a str,
     pub message: &'a str,
+    /// Who made it, as `Name <address>` (`raw_commit`).
+    pub author: Option<&'a str>,
     pub parent: &'a str,
     /// The default branch this commit brings in.
     pub second: Option<&'a str>,
@@ -342,6 +363,7 @@ impl Send<'_> {
         if tokio::fs::canonicalize(&info).await.ok().as_ref() != Some(&info) {
             return Err(Failure::Rebuild);
         }
+        let (author, server) = signed_by(self.author);
         let mut cmd = child(pipe);
         cmd.args(sandbox(&objects, remote.bind.as_deref()));
         if mode != "push" {
@@ -371,6 +393,8 @@ impl Send<'_> {
             expect,
             self.second.unwrap_or_default(),
         ])
+        .args(<[&str; 2]>::from(split(&author)))
+        .args(<[&str; 2]>::from(split(&server)))
         .args(self.earlier);
         Ok(cmd)
     }

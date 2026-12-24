@@ -428,6 +428,9 @@ def check(h, project, fresh):
             assert "sfp_" not in json.dumps(seen) and "fixture-private" not in json.dumps(seen)
             assert not set(seen["headers"]) & {"x-opencode-session", "origin", "cookie"}
             token = (home / session(done) / "data/probe-token").read_text()
+            # Its shell's own commits name the shell.
+            who = (home / session(done) / "data/probe-git").read_text()
+            assert who == "DEV 1 <dev1-calculator@subfloornext.local>", who
             assert token.startswith("sfp_") and token not in json.dumps(request("state?conversation=" + done["conversation_id"]))
             tokens.append(token)
             if expected == PROBE_KEY:
