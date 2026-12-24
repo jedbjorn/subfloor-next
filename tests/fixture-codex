@@ -880,9 +880,10 @@ if "LAUNCH_FORM" in request and (readonly or "Task type build." in prompt[:80]):
 if "YOLO_" in request and not readonly:
     import fixture_yolo
     answer = fixture_yolo.dev(prompt, answer)
-sys.dont_write_bytecode = True
-import fixture_files
-answer = fixture_files.final(prompt, request, blocks, updates, answer)
+if "SHOW FILES" in prompt or "show-files" in prompt or any("SHOW FILES" in u or "show-files" in u for u in updates):
+    sys.dont_write_bytecode = True
+    import fixture_files
+    answer = fixture_files.final(prompt, request, blocks, updates, answer)
 if "ROLE_MSG" in prompt:
     sys.dont_write_bytecode = True
     import fixture_messages
