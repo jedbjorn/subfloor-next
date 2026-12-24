@@ -32,6 +32,7 @@ pub fn routes() -> Router<App> {
             get(catalog::read).post(catalog::refresh),
         )
         .route("/api/models/next", get(next::read))
+        .route("/api/defaults/presets", post(presets::save_global))
         .route("/api/projects/{id}/presets", post(presets::save))
         .route("/api/projects/{id}/presets/fill", post(presets::fill))
 }
@@ -58,7 +59,8 @@ pub(crate) async fn available(app: &App, login: &str, provider: &'static str) ->
     catalog::listing(app, login, provider, false).await
 }
 
-/// Every preset `login` saved in `project`: its role, model and fallback.
+/// Every preset `login` works with in `project`, its own or their global one:
+/// role, model and fallback.
 pub(crate) async fn saved(
     app: &App,
     project: Uuid,
@@ -74,7 +76,7 @@ pub(crate) async fn saved(
             Option<DbJson<Fallback>>,
         ),
     >(
-        "SELECT role,provider,model,effort,fallback FROM model_presets
+        "SELECT role,provider,model,effort,fallback FROM effective_presets
          WHERE project_id=$1 AND login=$2 ORDER BY role,workload",
     )
     .bind(project)
@@ -214,8 +216,8 @@ impl Selection {
 }
 
 /// The preset a seat of new work starts from when nobody named one: the
-/// usual size, or the nearest one this person saved for the role. Without a
-/// saved one every size is the role's default row.
+/// usual size, or the nearest one this person saved for the role, here or for
+/// all projects. Without a saved one every size is the role's default row.
 /// `seat` in web/src/models.svelte.ts shows the same.
 pub(crate) async fn seat(
     tx: &mut Transaction<'_, Postgres>,
@@ -224,8 +226,19 @@ pub(crate) async fn seat(
     role: &str,
     usual: &'static str,
 ) -> sqlx::Result<Selection> {
+    let workload = saved_size(tx, project, login, role, usual).await?;
+    Ok(Selection::preset(workload.unwrap_or(usual)))
+}
+
+async fn saved_size(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    login: &str,
+    role: &str,
+    usual: &'static str,
+) -> sqlx::Result<Option<&'static str>> {
     let saved: Vec<String> = sqlx::query_scalar(
-        "SELECT workload FROM model_presets WHERE project_id=$1 AND login=$2 AND role=$3",
+        "SELECT workload FROM effective_presets WHERE project_id=$1 AND login=$2 AND role=$3",
     )
     .bind(project)
     .bind(login)
@@ -233,8 +246,7 @@ pub(crate) async fn seat(
     .fetch_all(&mut **tx)
     .await?;
     let order = [usual, "big", "medium", "quick"];
-    let workload = order.iter().find(|w| saved.iter().any(|s| s == *w));
-    Ok(Selection::preset(workload.unwrap_or(&usual)))
+    Ok(order.into_iter().find(|w| saved.iter().any(|s| s == w)))
 }
 
 fn validate_workload(workload: &str) -> Api<()> {
@@ -444,7 +456,7 @@ pub async fn select(
         (lead, last.model_override, fallback)
     } else {
         let mut preset = sqlx::query_as::<_, Stored>(
-            "SELECT provider,model,effort,fallback FROM model_presets
+            "SELECT provider,model,effort,fallback FROM effective_presets
              WHERE project_id=$1 AND login=$2 AND role=$3 AND workload=$4",
         )
         .bind(project)
@@ -528,6 +540,16 @@ pub async fn assign(
     run_id: Uuid,
     selection: Option<&Selection>,
 ) -> Api<(Lead, Option<bool>)> {
+    // Nobody chose for a turn another role's message opened, or one that
+    // answers a closed chat: it starts from the person's preset, as a new
+    // chat of theirs would.
+    let own = match selection {
+        None => saved_size(tx, project, login, role, "question")
+            .await?
+            .map(Selection::preset),
+        Some(_) => None,
+    };
+    let selection = selection.or(own.as_ref());
     let workload = selection.map(|s| s.workload.as_str());
     let (lead, custom, fallback) =
         select(app, tx, project, login, role, Some(run_id), selection).await?;

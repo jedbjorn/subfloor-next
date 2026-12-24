@@ -634,7 +634,9 @@ pub(crate) async fn answered(app: &App, project: Uuid) {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Settings {
     follow_checkout: Option<bool>,
-    draft_prs: Option<bool>,
+    /// Null goes back to the global default.
+    #[serde(default, deserialize_with = "crate::server_defaults::given")]
+    draft_prs: Option<Option<bool>>,
     merge_deploys: Option<bool>,
 }
 
@@ -648,7 +650,10 @@ pub(crate) async fn settings(
     Path(project): Path<Uuid>,
 ) -> Api {
     let (mut settings, path): (Value, String) = sqlx::query_as(&format!(
-        "SELECT jsonb_build_object('follow_checkout',p.follow_checkout,'draft_prs',p.draft_prs,'merge_deploys',p.merge_deploys,'merge_waits',{MERGE_WAITS},'can_edit',m.role='admin',
+        "SELECT jsonb_build_object('follow_checkout',p.follow_checkout,'draft_prs',draft_prs_on(p.draft_prs),
+            'draft_prs_source',CASE WHEN p.draft_prs IS NOT NULL THEN 'project'
+                WHEN (SELECT draft_prs FROM server_defaults) IS NOT NULL THEN 'global' ELSE 'suggested' END,
+            'merge_deploys',p.merge_deploys,'merge_waits',{MERGE_WAITS},'can_edit',m.role='admin',
             'github',EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>'')),p.path
          FROM projects p JOIN members m ON m.project_id=p.id WHERE p.id=$1 AND m.login=$2",
     ))
@@ -671,13 +676,14 @@ pub(crate) async fn configure(
     let mut tx = app.db.begin().await?;
     let done = sqlx::query(
         "UPDATE projects p SET follow_checkout=coalesce($3,p.follow_checkout),
-            draft_prs=coalesce($4,p.draft_prs) FROM members m
+            draft_prs=CASE WHEN $4 THEN $5 ELSE p.draft_prs END FROM members m
          WHERE p.id=$1 AND m.project_id=p.id AND m.login=$2 AND m.role='admin'",
     )
     .bind(project)
     .bind(&login)
     .bind(input.follow_checkout)
-    .bind(input.draft_prs)
+    .bind(input.draft_prs.is_some())
+    .bind(input.draft_prs.flatten())
     .execute(&mut *tx)
     .await?;
     if done.rows_affected() == 0 {

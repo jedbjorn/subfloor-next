@@ -221,6 +221,14 @@ pub async fn state(
         Some(id) => Some(defaults::current(db, id, &login).await?),
         None => None,
     };
+    let global_delivery = defaults::global(db, &login).await?;
+    let global_presets = sqlx::query_scalar::<_, Value>(
+        "SELECT to_jsonb(g)-'login'||'{\"source\":\"global\"}'::jsonb FROM global_presets g
+         WHERE login=$1 ORDER BY role,workload",
+    )
+    .bind(&login)
+    .fetch_all(db)
+    .await?;
     let prefs = sqlx::query_scalar::<_, Value>(
         "SELECT jsonb_build_object('profile',profile,'style',style,'theme',theme,
            'converter_profile',converter_profile,'converter_style',converter_style)
@@ -229,11 +237,12 @@ pub async fn state(
     .bind(&login)
     .fetch_one(db)
     .await?;
+    // What each role and workload runs on here. A global one says so.
     let presets = sqlx::query_scalar::<_, Value>(
-        "SELECT to_jsonb(p)-'login'-'project_id'-'follow_revision'
-             || CASE WHEN follow_revision IS NULL THEN '{}'::jsonb
-                     ELSE '{\"follow_latest\":true}'::jsonb END FROM model_presets p
-         WHERE project_id=$1 AND login=$2 ORDER BY role, workload",
+        "SELECT to_jsonb(p)-'login'-'project_id'-'follow_latest'-'source'
+             || CASE WHEN follow_latest THEN '{\"follow_latest\":true}'::jsonb ELSE '{}'::jsonb END
+             || CASE source WHEN 'global' THEN '{\"source\":\"global\"}'::jsonb ELSE '{}'::jsonb END
+         FROM effective_presets p WHERE project_id=$1 AND login=$2 ORDER BY role, workload",
     )
     .bind(pid)
     .bind(&login)
@@ -346,7 +355,9 @@ pub async fn state(
         "decisions":decisions,"team_work":team_work,"release":release,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
         "commands_default":crate::commands::server_default(db).await?,
+        "server_defaults":crate::server_defaults::shown(db).await?,
         "preferences":prefs,"presets":presets,"delivery_defaults":delivery_defaults,"opencode":opencode,
+        "global_presets":global_presets,"global_delivery":global_delivery,
         "role_defaults":crate::models::defaults::shown(&app, &login),
         "runs":runs,"linked_run":linked_run,"sprints":sprints,
         "mini_sprints":minis,"server_ms":now,"questions":questions,"questions_mark":mark}),
@@ -491,6 +502,10 @@ async fn insert_project(
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
+    }
+    // A new project starts with the global team size unless it names one.
+    if p.mode.is_empty() {
+        p.mode = crate::server_defaults::team(&mut **tx).await?;
     }
     p.validate()?;
     let id = sqlx::query_scalar::<_, Uuid>(
