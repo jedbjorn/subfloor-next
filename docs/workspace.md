@@ -78,7 +78,7 @@ Drop files on the message box, choose them with the paperclip, paste a screensho
 
 - Pictures go to the model and open large in the chat. If the model cannot see, another of your connected models describes them and the chat says which.
 - Agents read text, Markdown, code, data, logs and the text of a PDF. Anything else is passed on unread and says so.
-- A file can be up to 25 MB.
+- A file can be up to 25 MB. A larger one stays in the box with the reason until you remove it. The rest is sent.
 
 Only you can open the files of your chats. They stay while the chat is open. **Close chat** deletes them and keeps their names in the history; **Open again** lets you write on without them.
 
