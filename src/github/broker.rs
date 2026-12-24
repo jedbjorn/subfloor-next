@@ -386,7 +386,10 @@ impl Repository<'_> {
         if texts.is_empty() {
             return Ok(());
         }
-        let mut checker = Checker::load(self).await.map_err(anyhow::Error::msg)?;
+        let words: Vec<&str> = texts.iter().map(|(_, text)| *text).collect();
+        let mut checker = Checker::sending(self, &words)
+            .await
+            .map_err(anyhow::Error::msg)?;
         if let Write::UpdatePull { kept, .. } = write {
             checker = checker.beside(kept);
         }

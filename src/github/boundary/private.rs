@@ -9,7 +9,7 @@
 //! stand-ins counts as a detail.
 use sqlx::PgPool;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     net::IpAddr,
     ops::Range,
     sync::{Arc, OnceLock, RwLock},
@@ -20,7 +20,7 @@ const EMAIL: &str = "email address";
 const HOME: &str = "home folder";
 const MACHINE: &str = "machine name";
 const ADDRESS: &str = "network address";
-const WORD: &str = "private word";
+pub(super) const WORD: &str = "private word";
 
 /// What the server knows, in small letters. Never shown, logged or stored.
 #[derive(Clone, Default)]
@@ -389,13 +389,21 @@ fn after(text: &str, at: usize) -> Option<char> {
     text[at..].chars().next()
 }
 
-/// Whether a host name ends here: a dot counts only when more follows it.
+/// Whether a host name ends here: a dot counts only when more follows it. An
+/// underscore is no part of one, but Markdown's emphasis.
 fn ends(text: &str, at: usize) -> bool {
     match after(text, at) {
         Some('.') => !after(text, at + 1).is_some_and(char::is_alphanumeric),
-        Some(c) => !(c.is_alphanumeric() || matches!(c, '_' | '-')),
+        Some(c) => !(c.is_alphanumeric() || c == '-'),
         None => true,
     }
+}
+
+/// Right after a line end or tab as code writes it: `"Hi\nname"`.
+fn escaped(text: &str, at: usize) -> bool {
+    ["\\n", "\\r", "\\t"]
+        .iter()
+        .any(|end| text[..at].ends_with(end))
 }
 
 /// The login in front of `@` at `at`, if there is one: its start.
@@ -415,7 +423,8 @@ struct Found<'a> {
     text: &'a str,
     lower: &'a str,
     names: &'a mut StandIns,
-    hits: Vec<Hit>,
+    /// By where each starts.
+    hits: BTreeMap<usize, Hit>,
 }
 
 impl Known {
@@ -428,7 +437,7 @@ impl Known {
             text,
             lower: &lower,
             names,
-            hits: Vec::new(),
+            hits: BTreeMap::new(),
         };
         found.emails();
         found.tailnet_names();
@@ -436,26 +445,43 @@ impl Known {
         found.addresses();
         found.hosts();
         found.words();
-        let mut hits = found.hits;
-        hits.sort_by_key(|h| h.range.start);
-        hits
+        found.hits.into_values().collect()
     }
 }
 
 impl Found<'_> {
     fn free(&self, range: &Range<usize>) -> bool {
-        !self
-            .hits
-            .iter()
-            .any(|h| h.range.start < range.end && range.start < h.range.end)
+        // They never overlap, so only the last one before this end can reach in.
+        self.hits
+            .range(..range.end)
+            .next_back()
+            .is_none_or(|(_, h)| h.range.end <= range.start)
             && !self.own(range)
     }
 
-    /// Inside this repository's own name.
+    /// Inside this repository's own name, or its owner's where that is meant.
     fn own(&self, range: &Range<usize>) -> bool {
         let name = &self.known.repository;
-        if name.is_empty() {
+        let Some((owner, _)) = name.split_once('/') else {
             return false;
+        };
+        let (head, tail) = (&self.lower[..range.start], &self.lower[range.end..]);
+        if self.lower[range.clone()] == *owner
+            && !tail.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '-')
+            && ([
+                "github.com/",
+                "github.com:",
+                "githubusercontent.com/",
+                "ghcr.io/",
+            ]
+            .iter()
+            .any(|site| head.ends_with(site))
+                || head
+                    .strip_suffix('@')
+                    .is_some_and(|h| !h.ends_with(name_char))
+                || tail.starts_with(".github.io"))
+        {
+            return true;
         }
         let from = self
             .lower
@@ -468,20 +494,22 @@ impl Found<'_> {
     }
 
     fn add(&mut self, kind: &'static str, range: Range<usize>, value: String, stand_in: String) {
-        self.hits.push(Hit {
+        let hit = Hit {
             kind,
             range,
             value,
             stand_in,
-        });
+        };
+        self.hits.insert(hit.range.start, hit);
     }
 
     fn emails(&mut self) {
         for mail in &self.known.emails {
             for (at, _) in self.lower.match_indices(mail.as_str()) {
                 let range = at..at + mail.len();
-                let inside = |c: char| c.is_alphanumeric() || "._%+-".contains(c);
-                if before(self.text, at).is_some_and(inside)
+                // After a dot or a plus it is still this person's address.
+                let inside = before(self.text, at).is_some_and(char::is_alphanumeric);
+                if (inside && !escaped(self.text, at))
                     || !ends(self.text, range.end)
                     || !self.free(&range)
                 {
@@ -622,6 +650,10 @@ impl Found<'_> {
             // A Windows account can have spaces in its name.
             name = &rest[..end];
         }
+        let plain = name.trim_end_matches('_');
+        if self.known.accounts.contains(&plain.to_lowercase()) {
+            name = plain;
+        }
         let account = name.to_lowercase();
         if account.is_empty() || nobody(&account) {
             return;
@@ -685,15 +717,14 @@ impl Found<'_> {
             let start = word.as_ptr() as usize - self.text.as_ptr() as usize;
             let range = start..start + word.len();
             let known = self.known.addresses.contains(&ip) && !anyones(ip);
-            let joined = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
-            if before(self.text, start).is_some_and(|c| c.is_alphanumeric() || c == '_')
-                || after(self.text, range.end).is_some_and(|c| c.is_alphanumeric() || c == '_')
-            {
+            let around = (before(self.text, start), after(self.text, range.end));
+            let emphasis = around == (Some('_'), Some('_'));
+            let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+            if !emphasis && (part(around.0) || part(around.1)) {
                 continue;
             }
             // Numbers in a drawing's path can look like one too.
-            let alone = !before(self.text, start).is_some_and(joined)
-                && !after(self.text, range.end).is_some_and(joined);
+            let alone = around.0 != Some('-') && around.1 != Some('-');
             if known || (alone && tailnet(ip) && !self.network(ip, range.end)) {
                 let stand_in = self.names.address(ip);
                 self.host(range, stand_in, ADDRESS);
@@ -748,8 +779,10 @@ impl Found<'_> {
     }
 
     fn words(&mut self) {
+        // Two words stay the same two at the end of a line. Same length again.
+        let flat = self.lower.replace(['\n', '\t'], " ");
         for (word, stand_in) in &self.known.words {
-            for (at, _) in self.lower.match_indices(word.as_str()) {
+            for (at, _) in flat.match_indices(word.as_str()) {
                 let range = at..at + word.len();
                 // A part of a longer word is another word, a part of a joined
                 // name (`acmeClient`) is not.

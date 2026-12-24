@@ -24,6 +24,7 @@ use crate::{
     Api, App,
     auth::{LOCAL, Operator},
     conflict, missing,
+    runner::Job,
     vault::{
         detect::{self, Kind},
         scrub::{Needles, REDACTED},
@@ -55,6 +56,8 @@ const WINDOW: usize = 4 << 20;
 const OVERLAP: usize = 128 << 10;
 /// Minutes GitHub's word on whether a repository is private counts.
 const SEEN: i32 = 10;
+/// The most of DEV's answer that is kept, in bytes.
+const SAID: usize = 2000;
 
 /// One value found in what would be sent. Never the value.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -179,6 +182,18 @@ pub(crate) fn receipt(findings: &[Finding]) -> String {
     out
 }
 
+/// The same once more, for private details DEV left in: it can say why.
+pub(crate) fn reminder(findings: &[Finding]) -> String {
+    let mut out = format!("{RECEIPT} not sent, these private details are still there.\n");
+    for finding in findings.iter().take(LISTED) {
+        out += &format!("- {}\n", finding.line(true));
+    }
+    if findings.len() > LISTED {
+        out += &format!("- and {} more\n", findings.len() - LISTED);
+    }
+    out + "Put the stand-ins in. If one has to stay, leave it and answer why, in a sentence or two: a person reads that and decides. Never print the detail.\n"
+}
+
 const UNREAD: &str = "Couldn't run the secret check. Nothing was sent.";
 
 /// GitHub's last word on whether this repository is private, and whether it
@@ -204,10 +219,15 @@ async fn hidden(repo: &Repository<'_>) -> bool {
         (Some(private), true) => return private,
         (saved, _) => saved,
     };
+    asked(repo).await.or(saved).unwrap_or(false)
+}
+
+/// What GitHub says about it right now, if it answers.
+async fn asked(repo: &Repository<'_>) -> Option<bool> {
     let read = tokio::time::timeout(std::time::Duration::from_secs(10), repo.describe());
     match read.await {
-        Ok(Ok(described)) => described["private"] == true,
-        _ => saved.unwrap_or(false),
+        Ok(Ok(described)) => Some(described["private"] == true),
+        _ => None,
     }
 }
 
@@ -235,11 +255,32 @@ struct Match {
     digest: Option<String>,
 }
 
+impl Match {
+    fn detail(&self) -> bool {
+        matches!(self.what, What::Detail(..))
+    }
+}
+
 impl Checker {
     /// Fails with one line for the person when the vault is locked or cannot
     /// be read: what it holds is then unknown, so nothing may be sent.
     pub(crate) async fn load(repo: &Repository<'_>) -> Result<Self, String> {
         Self::load_as(repo, hidden(repo).await).await
+    }
+
+    /// The same for words about to be sent: what they hold is private only if
+    /// GitHub says so now, not some minutes ago.
+    pub(crate) async fn sending(repo: &Repository<'_>, texts: &[&str]) -> Result<Self, String> {
+        let checker = Self::load(repo).await?;
+        if checker.private.is_some() {
+            return Ok(checker);
+        }
+        let public = Self::load_as(repo, false).await?;
+        let holds = |text: &&str| public.matches(text, "").iter().any(Match::detail);
+        if texts.iter().any(holds) && asked(repo).await != Some(true) {
+            return Ok(public);
+        }
+        Ok(checker)
     }
 
     async fn load_as(repo: &Repository<'_>, hidden: bool) -> Result<Self, String> {
@@ -373,12 +414,19 @@ impl Checker {
             .collect()
     }
 
-    /// Whether the check goes by what GitHub says about the repository.
-    pub(super) fn fits(&self, described: &Value) -> bool {
-        self.private.is_some() || described["private"] == true
+    /// This check for the repository as GitHub just described it. None when
+    /// that is public and the check does not know what is private.
+    pub(super) fn fitting(&self, described: &Value) -> Option<Self> {
+        let mut checker = self.clone();
+        if described["private"] == true {
+            checker.private = None;
+            return Some(checker);
+        }
+        self.private.is_some().then_some(checker)
     }
 
     /// Findings in what a patch adds.
+    #[cfg(test)]
     pub(crate) async fn patch(&self, patch: &str) -> Result<Vec<Finding>> {
         let mut scan = Scan::new(self);
         scan.read(patch.as_bytes()).await?;
@@ -438,78 +486,87 @@ pub(crate) async fn name(db: &PgPool, run: Uuid, findings: &mut [Finding]) -> sq
 // ---------------------------------------------------------------------------
 // Before review: tell the agent in the same turn.
 
-/// The check of what a reviewed run changed so far, when its project sends to
-/// GitHub. The push makes the binding check later; when this one cannot run,
-/// it finds nothing.
-async fn early(db: &PgPool, run: Uuid, patch: &str) -> Option<(Checker, Vec<Finding>)> {
-    let found = async {
-        let bound: Option<(Uuid, i64, String)> = sqlx::query_as(
-            "SELECT g.project_id,g.revision,g.repository FROM runs r
-             JOIN conversations c ON c.id=r.conversation_id
-             JOIN github_projects g ON g.project_id=c.project_id
-             WHERE r.id=$1 AND g.repository<>''",
-        )
-        .bind(run)
-        .fetch_optional(db)
-        .await?;
-        let Some((project, revision, name)) = bound else {
-            return Ok(None);
-        };
-        let repo = Repository {
-            db,
-            project,
-            revision,
-            name: &name,
-        };
-        // GitHub is asked only when something hangs on its answer.
-        let known = said(&repo).await == (Some(true), true);
-        let mut checker = Checker::load_as(&repo, known)
-            .await
-            .map_err(anyhow::Error::msg)?;
-        let mut findings = checker.patch(patch).await?;
-        if findings.iter().any(|f| f.stand_in.is_some()) && hidden(&repo).await {
-            checker.private = None;
-            findings.retain(|f| f.stand_in.is_none());
-        }
-        Ok::<_, anyhow::Error>(Some((checker, findings)))
-    };
-    found.await.unwrap_or_else(|e| {
-        eprintln!("The early secret check did not run: {e}");
-        None
-    })
+/// What a reviewed run would send so far, looked at before its review. The
+/// push makes the binding check later; when this one cannot run, it finds
+/// nothing.
+#[derive(Default)]
+pub(crate) struct Preflight {
+    checker: Option<Checker>,
+    /// Private details in prose, the host's to replace (`tidy`).
+    ours: Vec<Finding>,
+    /// What DEV has to take out of its changes itself.
+    pub left: Vec<Finding>,
 }
 
-/// What DEV has to take out of its changes itself. Private details in prose
-/// are the host's to replace (`tidy`).
+/// Look at what this tree adds, read as the push will read it.
 pub(crate) async fn preflight(
     db: &PgPool,
     run: Uuid,
-    root: &FsPath,
-    patch: &str,
-) -> sqlx::Result<Vec<Finding>> {
-    let mut findings = Vec::new();
-    for finding in early(db, run, patch).await.map_or_else(Vec::new, |f| f.1) {
-        if !prose::ours(root, &finding).await {
-            findings.push(finding);
-        }
+    job: &Job,
+    tree: &str,
+) -> sqlx::Result<Preflight> {
+    let mut found = early(db, run, job, tree).await.unwrap_or_else(|e| {
+        eprintln!("The early secret check did not run: {e}");
+        Preflight::default()
+    });
+    if found.left.iter().any(|f| f.stand_in.is_some()) {
+        // DEV said already why these stay: a person decides.
+        let settled = answered(db, run).await?;
+        let same = |f: &Finding, s: &Finding| s.place == f.place && s.digest == f.digest;
+        found.left.retain(|f| {
+            f.stand_in.is_none() || !settled.iter().flat_map(|a| &a.findings).any(|s| same(f, s))
+        });
     }
-    name(db, run, &mut findings).await?;
-    Ok(findings)
+    name(db, run, &mut found.left).await?;
+    Ok(found)
 }
 
-/// Put the stand-ins into the prose files of this worktree, for what `patch`
-/// adds. Whether a file changed: then the candidate is a new one.
-pub(crate) async fn tidy(db: &PgPool, run: Uuid, root: &FsPath, patch: &str) -> Result<bool> {
-    let Some((checker, findings)) = early(db, run, patch).await else {
+async fn early(db: &PgPool, run: Uuid, job: &Job, tree: &str) -> Result<Preflight> {
+    let bound: Option<(Uuid, i64, String)> = sqlx::query_as(
+        "SELECT g.project_id,g.revision,g.repository FROM runs r
+         JOIN conversations c ON c.id=r.conversation_id
+         JOIN github_projects g ON g.project_id=c.project_id
+         WHERE r.id=$1 AND g.repository<>''",
+    )
+    .bind(run)
+    .fetch_optional(db)
+    .await?;
+    let Some((project, revision, name)) = bound else {
+        return Ok(Preflight::default());
+    };
+    let repo = Repository {
+        db,
+        project,
+        revision,
+        name: &name,
+    };
+    // GitHub is asked only when something hangs on its answer.
+    let known = said(&repo).await == (Some(true), true);
+    let mut checker = Checker::load_as(&repo, known)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let mut scan = Scan::new(&checker);
+    crate::runner::added(job, tree, |pipe| scan.read(pipe)).await?;
+    let mut findings = scan.findings;
+    if findings.iter().any(|f| f.stand_in.is_some()) && hidden(&repo).await {
+        checker.private = None;
+        findings.retain(|f| f.stand_in.is_none());
+    }
+    let (ours, left) = prose::split(&job.worktree, &checker, findings).await;
+    Ok(Preflight {
+        checker: Some(checker),
+        ours,
+        left,
+    })
+}
+
+/// Put the stand-ins into the prose files of this worktree. Whether a file
+/// changed: then the candidate is a new one.
+pub(crate) async fn tidy(db: &PgPool, run: Uuid, root: &FsPath, found: Preflight) -> Result<bool> {
+    let Some(checker) = &found.checker else {
         return Ok(false);
     };
-    let mut ours = Vec::new();
-    for finding in findings {
-        if prose::ours(root, &finding).await {
-            ours.push(finding);
-        }
-    }
-    let replaced = prose::replace(root, &checker, ours).await?;
+    let replaced = prose::replace(root, checker, found.ours).await?;
     if replaced.is_empty() {
         return Ok(false);
     }
@@ -523,6 +580,54 @@ pub(crate) async fn tidy(db: &PgPool, run: Uuid, root: &FsPath, patch: &str) -> 
     .execute(db)
     .await?;
     Ok(true)
+}
+
+/// Private details DEV left in after it was told twice, and what it said.
+#[derive(Serialize, Deserialize)]
+struct Answer {
+    findings: Vec<Finding>,
+    reason: String,
+}
+
+/// Keep DEV's answer for the person who decides. It loses what it must not
+/// say, like every text on its way out.
+pub(crate) async fn answer(
+    db: &PgPool,
+    run: Uuid,
+    found: &Preflight,
+    said: &str,
+) -> sqlx::Result<()> {
+    let left = found.left.iter().filter(|f| f.stand_in.is_some());
+    let findings: Vec<Finding> = left.cloned().collect();
+    let (Some(checker), false) = (&found.checker, findings.is_empty()) else {
+        return Ok(());
+    };
+    let mut reason = checker.redact(said.trim()).replace('\0', "");
+    if reason.len() > SAID {
+        reason.truncate(reason.floor_char_boundary(SAID));
+        reason.push('…');
+    }
+    sqlx::query(
+        "INSERT INTO github_replaced(run_id,answers) VALUES ($1,$2)
+         ON CONFLICT (run_id) DO UPDATE SET answers=github_replaced.answers||excluded.answers",
+    )
+    .bind(run)
+    .bind(sqlx::types::Json([Answer { findings, reason }]))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// DEV's answers in a run's work, its units' included.
+async fn answered(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Answer>> {
+    let rows: Vec<sqlx::types::Json<Vec<Answer>>> = sqlx::query_scalar(
+        "SELECT x.answers FROM github_replaced x JOIN runs r ON r.id=x.run_id
+         WHERE (r.id=$1 OR r.sprint_run=$1) AND x.answers<>'[]' ORDER BY r.created_at,r.id",
+    )
+    .bind(run)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().flat_map(|r| r.0).collect())
 }
 
 // ---------------------------------------------------------------------------
@@ -716,7 +821,7 @@ fn key(finding: &Finding) -> Option<&str> {
 impl Refusal {
     /// What a person sees. A vault entry's name goes to its owner only, as
     /// everywhere else.
-    fn view(&self, login: &str) -> Value {
+    fn view(&self, login: &str, answers: &[Answer]) -> Value {
         let findings: Vec<Value> = self
             .findings
             .iter()
@@ -728,7 +833,18 @@ impl Refusal {
                 })
             })
             .collect();
+        // Only what is said about something that is still held.
+        let held = |a: &&Answer| {
+            let mut digests = a.findings.iter().map(|f| &f.digest);
+            digests.any(|d| self.findings.iter().any(|f| f.digest == *d)) && !a.reason.is_empty()
+        };
+        let reasons: Vec<&str> = answers
+            .iter()
+            .filter(held)
+            .map(|a| a.reason.as_str())
+            .collect();
         json!({
+            "reason": (!reasons.is_empty()).then(|| reasons.join("\n\n")),
             "id": self.id, "run_id": self.run_id, "project_id": self.project_id,
             "project_name": self.project_name, "conversation_id": self.conversation_id,
             "repository": self.repository, "since": self.since, "findings": findings,
@@ -761,14 +877,20 @@ async fn visible(db: &PgPool, login: &str, run: Option<Uuid>) -> sqlx::Result<Ve
 
 /// For Check in.
 pub(crate) async fn waiting_on(db: &PgPool, login: &str) -> sqlx::Result<Vec<Value>> {
-    let rows = visible(db, login, None).await?;
-    Ok(rows.iter().map(|r| r.view(login)).collect())
+    let mut found = Vec::new();
+    for refusal in visible(db, login, None).await? {
+        found.push(refusal.view(login, &answered(db, refusal.run_id).await?));
+    }
+    Ok(found)
 }
 
 /// For the run's own page, or null.
 pub(super) async fn view(db: &PgPool, login: &str, run: Uuid) -> sqlx::Result<Value> {
     let rows = visible(db, login, Some(run)).await?;
-    Ok(rows.first().map_or(Value::Null, |r| r.view(login)))
+    let Some(refusal) = rows.first() else {
+        return Ok(Value::Null);
+    };
+    Ok(refusal.view(login, &answered(db, run).await?))
 }
 
 async fn one(app: &App, login: &str, run: Uuid) -> Api<Refusal> {
@@ -1209,8 +1331,9 @@ impl<'a> Scan<'a> {
         for dropped in ['\0', '\r'] {
             if self.text.contains(dropped) {
                 let short = self.text.replace(dropped, "");
+                let gone = gone(&self.text, dropped);
                 for mut hit in checker.matches_as(&short, &self.place, &mut self.names) {
-                    hit.range = original(&self.text, dropped, &hit.range);
+                    hit.range = original(&gone, &hit.range);
                     found.push(hit);
                 }
             }
@@ -1280,18 +1403,17 @@ fn after(line: &[u8], prefixes: &[&str]) -> Option<String> {
         .map(trimmed)
 }
 
-/// The place in `text` of a range found after `dropped` was taken out.
-fn original(text: &str, dropped: char, range: &Range<usize>) -> Range<usize> {
-    let at = |want: usize| {
-        let mut kept = 0;
-        text.char_indices()
-            .find(|(_, c)| {
-                let here = *c != dropped && kept >= want;
-                kept += if *c == dropped { 0 } else { c.len_utf8() };
-                here
-            })
-            .map_or(text.len(), |(i, _)| i)
-    };
+/// Where each `dropped`, a character of one byte, was in the text without them.
+fn gone(text: &str, dropped: char) -> Vec<usize> {
+    text.match_indices(dropped)
+        .enumerate()
+        .map(|(before, (at, _))| at - before)
+        .collect()
+}
+
+/// The place in the whole text of a range found in the text without them.
+fn original(gone: &[usize], range: &Range<usize>) -> Range<usize> {
+    let at = |place: usize| place + gone.partition_point(|g| *g <= place);
     at(range.start)..at(range.end)
 }
 

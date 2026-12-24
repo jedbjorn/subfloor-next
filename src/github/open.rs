@@ -483,10 +483,10 @@ async fn send(
         .describe()
         .await
         .map_err(|_| Stop::unreachable(UNREACHABLE))?;
-    if !checker.fits(&described) {
+    let Some(checker) = &checker.fitting(&described) else {
         // It was private a moment ago. The next try checks all of it.
         return Err(Stop::failed(NOW_PUBLIC, "the repository is public now"));
-    }
+    };
     let default = described["default_branch"].as_str().unwrap_or_default();
     let earlier: Vec<String> = commits
         .iter()

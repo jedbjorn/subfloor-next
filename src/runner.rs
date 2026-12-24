@@ -744,6 +744,18 @@ fn clean(diff: String) -> Result<String> {
     Ok(diff)
 }
 
+/// Read what a candidate adds, as it is printed (`Checkout::added`).
+pub(crate) async fn added<F: Future<Output = Result<()>>>(
+    job: &Job,
+    tree: &str,
+    read: impl FnOnce(tokio::process::ChildStdout) -> F,
+) -> Result<()> {
+    let mut cmd = git::Checkout::prepare(job).await?.added(tree);
+    let (status, ..) = process::execute(&mut cmd, &[], read).await?;
+    ensure!(status.success(), "Git ended with {status}");
+    Ok(())
+}
+
 /// The candidate as the worktree holds it now, after the host changed a file.
 pub(crate) async fn recapture(job: &Job, out: &mut Outcome) -> Result<()> {
     let checkout = git::Checkout::prepare(job).await?;

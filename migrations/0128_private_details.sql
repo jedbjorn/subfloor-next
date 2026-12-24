@@ -16,9 +16,10 @@ CREATE TABLE github_words (
 
 -- What the host replaced, for the line beside the pull request: findings as
 -- in github_refusals, so places, kinds, stand-ins and keyed digests, never a
--- value.
+-- value. And why DEV left some in, for the person who decides.
 CREATE TABLE github_replaced (
     run_id uuid PRIMARY KEY REFERENCES runs ON DELETE CASCADE,
     files jsonb NOT NULL DEFAULT '[]',
-    texts jsonb NOT NULL DEFAULT '[]'
+    texts jsonb NOT NULL DEFAULT '[]',
+    answers jsonb NOT NULL DEFAULT '[]'
 );

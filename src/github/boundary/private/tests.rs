@@ -198,3 +198,44 @@ fn common_machine_names_and_tailnets_of_one_word_never_count() {
     assert_eq!(replaced_by(&known, text), text);
     assert_eq!(replaced_by(&known, "me@desk"), "me@my-server");
 }
+
+#[test]
+fn the_public_owners_name_stays_where_it_is_the_owner() {
+    let mut known = known();
+    known.words = vec![("cquill-labs".into(), None)];
+    for text in [
+        "https://github.com/cquill-labs/other",
+        "git clone git@github.com:cquill-labs/other.git",
+        "npm i @cquill-labs/ui",
+        "docker pull ghcr.io/cquill-labs/app",
+        "https://cquill-labs.github.io/calculator",
+        "* @cquill-labs",
+    ] {
+        assert_eq!(replaced_by(&known, text), text);
+    }
+    assert_eq!(replaced_by(&known, "cquill-labs pays"), "example pays");
+}
+
+#[test]
+fn emphasis_and_line_ends_hide_nothing() {
+    becomes(
+        &format!("ask _{MAIL}_ or \"Hi\\n{MAIL}\""),
+        "ask _you@example.com_ or \"Hi\\nyou@example.com\"",
+    );
+    becomes(
+        "_kestrel.vole-fathom.ts.net_ _100.72.31.9_ _/home/cquill_",
+        "_my-server.example.ts.net_ _192.0.2.10_ _/home/you_",
+    );
+    becomes("The Project\nHeron ships", "The the project ships");
+}
+
+#[test]
+fn a_large_file_full_of_details_is_read_in_seconds() {
+    let line = "2026-12-24 /home/cquill/app started\r\n";
+    let text = line.repeat((4 << 20) / line.len());
+    let started = std::time::Instant::now();
+    known().find(&text, &mut StandIns::default());
+    let took = started.elapsed();
+    println!("{took:?}");
+    assert!(took.as_secs() < 5, "{took:?}");
+}

@@ -909,6 +909,33 @@ impl Checkout {
         self.patch_from(&self.base, tree, true).await
     }
 
+    /// Prints what `tree` adds to the base as the check of a push reads it
+    /// (`push.sh`): moved files as moved, binary ones as text.
+    pub fn added(&self, tree: &str) -> Command {
+        let mut cmd = git(&self.path);
+        cmd.args([
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "-M",
+            "--text",
+            "-U3",
+            "--full-index",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--submodule=short",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            &self.base,
+            tree,
+            "--",
+            ".",
+            ":(top,exclude).subfloor-outputs",
+        ]);
+        cmd
+    }
+
     pub async fn patch_from(&self, base: &str, tree: &str, binary: bool) -> Result<String> {
         let mut cmd = git(&self.path);
         cmd.arg("diff");
@@ -937,6 +964,44 @@ impl Checkout {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[tokio::test]
+    async fn what_is_added_is_read_as_a_push_reads_it() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let repo = root.path().join("repo");
+        fs::create_dir(&repo)?;
+        initialize(&repo).await?;
+        query(&repo, &["config", "user.name", "Test"]).await?;
+        query(&repo, &["config", "user.email", "test@example.com"]).await?;
+        query(&repo, &["config", "diff.noprefix", "true"]).await?;
+        let old = "an old line\n".repeat(20);
+        fs::write(repo.join("old.py"), &old)?;
+        query(&repo, &["add", "."]).await?;
+        query(&repo, &["commit", "-qm", "Start"]).await?;
+        fs::remove_file(repo.join("old.py"))?;
+        fs::create_dir(repo.join("b"))?;
+        fs::write(repo.join("b/new.py"), old + "one more\n")?;
+        fs::write(repo.join("Über.bin"), b"\0\x01\nin the binary\n")?;
+        query(&repo, &["add", "."]).await?;
+        let checkout = Checkout {
+            path: fs::canonicalize(&repo)?,
+            base: query(&repo, &["rev-parse", "HEAD"]).await?,
+        };
+        let tree = query(&repo, &["write-tree"]).await?;
+        let text = process::output(&mut checkout.added(&tree), 1 << 20).await?;
+        let added: Vec<_> = text.lines().filter(|l| l.starts_with('+')).collect();
+        assert_eq!(
+            added,
+            [
+                "+++ b/b/new.py",
+                "+one more",
+                "+++ b/Über.bin",
+                "+\0\u{1}",
+                "+in the binary"
+            ]
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn an_agents_notes_stay_out_and_asked_for_files_stay_in() -> Result<()> {

@@ -89,9 +89,12 @@ pub(crate) async fn save(
         ..Known::default()
     };
     let held = |text: &str| !check.find(text, &mut StandIns::default()).is_empty();
-    if words
-        .iter()
-        .any(|w| held(w.stand_in.as_deref().unwrap_or("example")))
+    // Those the server makes itself count too.
+    let own = "you@example.com my-server.example.ts.net my-tailnet /home/you";
+    if held(own)
+        || words
+            .iter()
+            .any(|w| held(w.stand_in.as_deref().unwrap_or("example")))
     {
         return Err(bad("A stand-in can't hold a word from this list."));
     }

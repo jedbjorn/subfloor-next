@@ -29,7 +29,9 @@ pub(crate) use steps::{Next, Start};
 pub(crate) use units::Unit;
 
 use crate::{
-    Api, App, bad, connections, jobs,
+    Api, App, bad, connections,
+    github::boundary,
+    jobs,
     models::{self, Fallback, Lead, Policy, Selection, reserve},
     outputs, planner_records,
     runner::{self, Job, Outcome, Phase},
@@ -947,10 +949,11 @@ impl Sprint<'_> {
 
     /// One editing turn. When its changes hold a value GitHub must not get,
     /// the agent is told at once and takes it out in the same session, before
-    /// checks and review. Told once: an unknown key or a private detail it
-    /// then leaves waits for a person when the pull request opens, and a vault
-    /// value ends the step. Private details in prose the host replaces itself,
-    /// last, so REV reads what is pushed.
+    /// checks and review. An unknown key it then leaves waits for a person
+    /// when the pull request opens, and a vault value ends the step. A private
+    /// detail it leaves is told once more; what stays then waits too, with
+    /// DEV's reason. Private details in prose the host replaces itself, last,
+    /// so REV reads what is pushed.
     async fn edit(&mut self, job: &mut Job, stop: &mut watch::Receiver<bool>) -> Result<Outcome> {
         if let Some(questions) = &job.questions {
             questions.waits(true);
@@ -971,51 +974,52 @@ impl Sprint<'_> {
             questions.waits(false);
         }
         let blocked = || anyhow::anyhow!(crate::vault::scrub::BLOCKED);
-        let asks = first.question.is_some() || self.plan.bot_pr.is_some();
-        let found = if asks || first.session.is_none() {
-            Vec::new()
-        } else {
-            let patch = first.held.as_ref().unwrap_or(&first.diff);
-            let root = &job.worktree;
-            crate::github::boundary::preflight(&self.app.db, self.id, root, patch).await?
-        };
-        if found.is_empty() {
-            if first.held.is_some() {
-                return Err(blocked());
+        let mut last = first;
+        // What DEV answered to the last time it was told, and how often it was.
+        let (mut said, mut told) = (None::<String>, 0);
+        // Replaced once is enough, unless one finding hid another.
+        for _ in 0..8 {
+            let asks = last.question.is_some() || self.plan.bot_pr.is_some();
+            if asks || (told > 0 && last.held.is_some()) {
+                break;
             }
-            if !asks {
-                self.tidy(job, &mut first).await?;
+            let (db, run) = (&self.app.db, self.id);
+            let found = boundary::preflight(db, run, job, &last.tree).await?;
+            // An unknown key is told once, a private detail twice.
+            let detail = |f: &boundary::Finding| f.stand_in.is_some();
+            let left: Vec<_> = match told {
+                0 => found.left.clone(),
+                1 => found.left.iter().filter(|f| detail(f)).cloned().collect(),
+                _ => Vec::new(),
+            };
+            if left.is_empty() || last.session.is_none() {
+                if last.held.is_some() {
+                    break;
+                }
+                if let Some(said) = said.take_if(|_| told > 1) {
+                    boundary::answer(db, run, &found, &said).await?;
+                }
+                if !boundary::tidy(db, run, &job.worktree, found).await? {
+                    break;
+                }
+                runner::recapture(job, &mut last).await?;
+                continue;
             }
-            return Ok(first);
+            let stage = self.plan.stage.clone();
+            self.save(&stage, boundary::task(&left), None).await?;
+            let text = match told {
+                0 => boundary::receipt(&left),
+                _ => boundary::reminder(&left),
+            };
+            let before = last.answer.len();
+            last = self.again(job, last, text, stop).await?;
+            said = last.answer.get(before..).map(str::to_owned);
+            told += 1;
         }
-        let stage = self.plan.stage.clone();
-        self.save(&stage, crate::github::boundary::task(&found), None)
-            .await?;
-        let mut last = self
-            .again(job, first, crate::github::boundary::receipt(&found), stop)
-            .await?;
         if last.held.is_some() {
             return Err(blocked());
         }
-        if last.question.is_none() {
-            self.tidy(job, &mut last).await?;
-        }
         Ok(last)
-    }
-
-    /// Replace the private details this work adds to its prose files, for a
-    /// public repository. The result is the candidate that is checked,
-    /// reviewed and pushed.
-    async fn tidy(&self, job: &Job, outcome: &mut Outcome) -> Result<()> {
-        // Once is enough, unless one finding hid another.
-        for _ in 0..4 {
-            let (db, root) = (&self.app.db, &job.worktree);
-            if !crate::github::boundary::tidy(db, self.id, root, &outcome.diff).await? {
-                break;
-            }
-            runner::recapture(job, outcome).await?;
-        }
-        Ok(())
     }
 
     /// One more message in the session of an editing turn that just ended,

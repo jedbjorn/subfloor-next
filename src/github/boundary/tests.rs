@@ -392,10 +392,18 @@ fn texts_lose_details_and_secrets_and_keep_what_was_allowed_or_is_there() {
         beside.redact(&text),
         format!("cquill@marmot has {REDACTED} in /home/you/x")
     );
-    assert!(checker.fits(&json!({"private": false})) && checker.fits(&json!({})));
+    // The repository as GitHub describes it just before a push.
+    let holds = |described| {
+        let fitting = checker.fitting(&described).unwrap();
+        fitting.redact("/home/cquill/x") == "/home/you/x"
+    };
+    assert!(holds(json!({"private": false})) && holds(json!({})));
+    assert!(!holds(json!({"private": true})));
     let hidden = Checker::sample(&[]);
-    assert!(hidden.fits(&json!({"private": true})));
-    assert!(!hidden.fits(&json!({"private": false})) && !hidden.fits(&json!({})));
+    assert!(hidden.fitting(&json!({"private": true})).is_some());
+    for described in [json!({"private": false}), json!({})] {
+        assert!(hidden.fitting(&described).is_none());
+    }
 }
 
 #[tokio::test]
@@ -446,14 +454,8 @@ async fn the_host_changes_added_lines_of_prose_and_nothing_else() {
     let patch = |_: ()| {
         String::from_utf8_lossy(&git(dir, &["diff", "--cached", "--no-color"])).into_owned()
     };
-    let (mut ours, mut left) = (Vec::new(), Vec::new());
-    for finding in checker.patch(&patch(())).await.unwrap() {
-        if prose::ours(dir, &finding).await {
-            ours.push(finding);
-        } else {
-            left.push(finding);
-        }
-    }
+    let found = checker.patch(&patch(())).await.unwrap();
+    let (ours, left) = prose::split(dir, &checker, found).await;
     assert_eq!(places(&left), ["link.md:1", "run.sh:1", "wide.txt:1"]);
     let replaced = prose::replace(dir, &checker, ours).await.unwrap();
     assert!(replaced.iter().all(|f| f.place == "README.md"));
@@ -470,6 +472,56 @@ async fn the_host_changes_added_lines_of_prose_and_nothing_else() {
     git(dir, &["add", "-A"]);
     let after = checker.patch(&patch(())).await.unwrap();
     assert!(after.iter().all(|f| f.place != "README.md"));
+}
+
+#[tokio::test]
+async fn a_word_in_a_command_a_link_or_a_licence_is_devs_to_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let checker = public();
+    git(dir, &["init", "-q", "-b", "main"]);
+    let body = "Acme uses it, and Acme's team too.\n\n```sh\nnpm i acme\n```\n\
+                See [notes](docs/acme.md).\nRun `acme build` for Acme.\nacme.md, @acme/ui\n\
+                Ask casey.quill@fernhill.internal, `cd /home/cquill/x`. (acme)\n";
+    write(dir, "docs/a.md", body);
+    let mit = "Copyright (c) 2026 Casey <casey.quill@fernhill.internal>\n";
+    write(dir, "LICENSE", mit);
+    git(dir, &["add", "-A"]);
+    let patch = String::from_utf8(git(dir, &["diff", "--cached", "--no-color"])).unwrap();
+    let found = checker.patch(&patch).await.unwrap();
+    let (ours, left) = prose::split(dir, &checker, found).await;
+    assert_eq!(
+        places(&left),
+        [
+            "LICENSE:1",
+            "docs/a.md:4",
+            "docs/a.md:6",
+            "docs/a.md:7",
+            "docs/a.md:8"
+        ]
+    );
+    prose::replace(dir, &checker, ours).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("docs/a.md")).unwrap(),
+        body.replace("Acme uses", "example uses")
+            .replace("Acme's", "example's")
+            .replace("casey.quill@fernhill.internal", "you@example.com")
+            .replace("/home/cquill", "/home/you")
+            .replace("(acme)", "(example)")
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("LICENSE")).unwrap(), mit);
+}
+
+#[test]
+fn a_reminder_names_no_value_and_asks_why() {
+    let found = public().text("src/a.py", "x = '/home/cquill/a'");
+    assert_eq!(
+        reminder(&found),
+        "GitHub check: not sent, these private details are still there.\n\
+         - src/a.py:1: home folder, use /home/you\n\
+         Put the stand-ins in. If one has to stay, leave it and answer why, in a sentence or two: \
+         a person reads that and decides. Never print the detail.\n"
+    );
 }
 
 /// The detector over a whole repository, for its false positives: every
@@ -504,4 +556,20 @@ async fn scan_a_repository() {
             f.commit.map(|c| c[..8].to_owned())
         );
     }
+}
+
+#[tokio::test]
+async fn a_large_windows_file_full_of_details_is_read_in_seconds() {
+    let line = "2026-12-24 /home/cquill/app started\r\n";
+    let count = (2 << 20) / line.len();
+    let patch = format!(
+        "diff --git a/x.log b/x.log\nnew file mode 100644\n--- /dev/null\n+++ b/x.log\n@@ -0,0 +1,{count} @@\n{}",
+        format!("+{line}").repeat(count)
+    );
+    let started = std::time::Instant::now();
+    let checker = public();
+    let read = checker.patch(&patch);
+    let found = read.await.unwrap();
+    println!("{} in {:?}", found.len(), started.elapsed());
+    assert!(started.elapsed().as_secs() < 10);
 }
