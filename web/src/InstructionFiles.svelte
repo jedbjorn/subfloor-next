@@ -4,7 +4,9 @@
   import { hasDraft, startDraft } from './drafts'
   import { listed, loadFiles } from './projectRules'
   import { workspace as ws } from './workspace.svelte'
-  import { Button } from './lib/ui'
+
+  // `bring`: the ADM chat this stands in, which takes it up itself.
+  let { bring }: { bring?: () => void } = $props()
 
   // The project's own instruction files, until an admin had them gone through once. No agent reads
   // them any more, and nothing in them is lost without a word.
@@ -33,19 +35,18 @@
 </script>
 
 {#if files.length}
-  <div class="files" role="status">
-    <p><FileText size={15}/> <span>Agents no longer read {listed(files)}. {files.length > 1 ? 'The files stay' : 'The file stays'} as {files.length > 1 ? 'they are' : 'it is'}.</span></p>
-    <div class="row wrap">
-      <Button size="sm" onclick={() => startDraft('ADM', 'read-instructions')}>{hasDraft('ADM') ? 'Open ADM draft' : 'Bring over what matters with ADM'}</Button>
-      <button class="link" disabled={busy} onclick={skip}>Not needed</button>
-    </div>
-    {#if error}<p class="alert" role="alert">{error}</p>{/if}
-  </div>
+  <p class="files" role="status">
+    <span class="what" title={files.length > 1 ? 'The files stay as they are' : 'The file stays as it is'}><FileText size={14}/> Agents no longer read {listed(files)}.</span>
+    <button class="link" title="ADM puts what still holds where every agent finds it" onclick={bring ?? (() => startDraft('ADM', 'read-instructions'))}>{!bring && hasDraft('ADM') ? 'Open ADM draft' : 'Bring over what matters'}</button>
+    <button class="link" disabled={busy} onclick={skip}>Not needed</button>
+  </p>
+  {#if error}<p class="alert" role="alert">{error}</p>{/if}
 {/if}
 
 <style>
-  .files { display: grid; gap: 8px; margin-bottom: var(--section-gap); padding: 10px 14px; text-align: left; font-size: 13px; color: var(--soft); background: var(--canvas); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere }
-  p { display: flex; gap: 8px; margin: 0 }
-  p :global(svg) { flex: none; margin-top: 2px }
-  .row { gap: 14px }
+  .files { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 14px; margin: 0; font-size: 12.5px; color: var(--dim); overflow-wrap: anywhere }
+  .what { display: inline-flex; align-items: center; gap: 7px; min-height: 28px }
+  .what :global(svg) { flex: none }
+  .link { min-height: 28px }
+  .files + :global(.page-note) { margin-top: 16px }
 </style>

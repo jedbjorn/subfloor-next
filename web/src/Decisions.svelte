@@ -170,8 +170,8 @@
   {#snippet actions()}
     <Button variant="primary" onclick={() => edit()}><Plus size={16}/> {admin ? 'New decision' : 'Propose decision'}</Button>
   {/snippet}
-  <InstructionFiles/>
   <Rules/>
+  <InstructionFiles/>
   <p class="page-note">
     {ws.project!.name} · {admin ? 'Your decisions take effect immediately.' : 'An admin must accept your proposals.'}
   </p>

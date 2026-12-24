@@ -42,7 +42,8 @@ export async function projectRules(page, browser, url, data, shot) {
   // Above the decisions.
   const [top, below] = await Promise.all([section(), page.getByText('Round half up.')].map(l => l.boundingBox()))
   assert(top.y < below.y)
-  await page.getByText('Agents no longer read AGENTS.md. The file stays as it is.').waitFor()
+  const notice = await page.getByText('Agents no longer read AGENTS.md.').boundingBox()
+  assert(notice.y > top.y + top.height && notice.y < below.y + below.height, 'below the rules')
   await looks('rules')
 
   // ---- A proposal becomes a rule when an admin saves it, in the words they leave.
@@ -97,10 +98,21 @@ export async function projectRules(page, browser, url, data, shot) {
 
   // ---- Instruction files: ADM goes through them, or the admin says it is not needed.
   await page.goto(url + at + '&draft=DEV')
+  await page.getByRole('group', { name: 'Quick starts' }).waitFor()
+  await page.waitForTimeout(500)
+  assert.equal(await page.getByText('Agents no longer read').count(), 0, 'only ADM shows it')
+  await page.goto(url + at + '&draft=ADM')
   await page.getByText('Agents no longer read AGENTS.md.').waitFor()
+  // Writing hides it and moves nothing.
+  const head = () => page.getByRole('heading', { name: 'What are we working on?' }).boundingBox()
+  await page.waitForTimeout(300)
+  const rest = await head()
+  await composer.fill('H')
+  assert.deepEqual(await head(), rest)
+  await composer.fill('')
   await looks('files')
-  await page.getByRole('button', { name: 'Bring over what matters with ADM' }).click()
-  assert.match(await composer.inputValue(), /instruction files/)
+  await page.getByRole('button', { name: 'Bring over what matters' }).click()
+  assert.match(await composer.getAttribute('placeholder'), /instruction files/)
   await shot('files-adm')
   const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/runs'))
   await page.getByRole('button', { name: 'Send message' }).click()
