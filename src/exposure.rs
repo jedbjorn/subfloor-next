@@ -258,7 +258,7 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
             'kind',CASE WHEN f.entry_id IS NULL THEN 'shape' ELSE 'vault' END,
             'rule',f.rule,'entry_id',f.entry_id,'entry_name',coalesce(v.name,f.entry_name),
             'entry_exists',CASE WHEN f.entry_id IS NOT NULL THEN v.id IS NOT NULL END,
-            'entry_project',v.project_id,
+            'entry_project',v.project_id,'key_page',v.kind,
             'count',f.count,'first_seen',f.first_seen,'last_seen',f.last_seen,
             'status',f.status,'handled_by',f.handled_by,'handled_at',f.handled_at,
             'places',(SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
@@ -284,6 +284,11 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
         .await?;
     // A chat title may quote what was pasted first: never send a value back.
     for row in &mut rows {
+        // The old key has to go at the provider too: its page, or nothing.
+        let page = row["key_page"]
+            .as_str()
+            .map(crate::vault::key_pages::key_page);
+        row["key_page"] = page.unwrap_or(Value::Null);
         if let Some(places) = row["places"].as_array_mut() {
             for place in places {
                 if let Some(title) = place["chat_title"].as_str() {

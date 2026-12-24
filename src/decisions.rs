@@ -1095,7 +1095,10 @@ async fn settings(State(app): State<App>, Extension(Operator(login)): Actor) -> 
         Some(true) => "rejected",
         Some(false) => "present",
     };
-    Ok(Json(json!({"jev": enabled(&app.db).await?, "key": key})))
+    let page = crate::vault::key_pages::key_page(jev::KIND);
+    Ok(Json(
+        json!({"jev": enabled(&app.db).await?, "key": key, "key_page": page}),
+    ))
 }
 
 #[derive(Deserialize)]

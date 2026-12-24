@@ -9,6 +9,7 @@ mod crypto;
 mod db_tests;
 pub(crate) mod detect;
 pub(crate) mod import;
+pub(crate) mod key_pages;
 mod probe;
 pub(crate) mod providers;
 pub(crate) mod proxy;

@@ -3,6 +3,7 @@
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import Server from '@lucide/svelte/icons/server'
   import { message, timestamp, type Exposure } from './api'
+  import KeyLink from './KeyLink.svelte'
   import { Card, Status } from './lib/ui'
   import { exposures } from './exposure.svelte'
   import { directionLabels, handledLine, headline, placeName, rotateRoute, seenCount } from './exposure'
@@ -61,6 +62,9 @@
         {/each}
       </ul>
     </details>
+  {/if}
+  {#if open && rotate && finding.key_page}
+    <p class="small dim">Delete the old key at <KeyLink page={finding.key_page} inline>{finding.key_page.at}</KeyLink> too.</p>
   {/if}
   {#if error}<p class="alert small" role="alert">{error}</p>{/if}
   <div class="row actions">

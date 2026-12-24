@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { api, ApiError, message } from './api'
+  import KeyLink from './KeyLink.svelte'
+  import { api, ApiError, message, type KeyPage } from './api'
   import { Button, Card, Checkbox, SectionLabel, Status } from './lib/ui'
 
   // Settings → Server: whether Jev scores the decisions shells submit. Owner only.
   /** Opens the Vault add form for TypeSafe. */
   let { addKey }: { addKey?: () => void } = $props()
-  type Setting = { jev: boolean; key: 'present' | 'missing' | 'rejected' }
+  type Setting = { jev: boolean; key: 'present' | 'missing' | 'rejected'; key_page: KeyPage | null }
   let data = $state<Setting>()
   let saving = $state(false)
   let error = $state('')
@@ -37,6 +38,7 @@
       <div class="row wrap">
         <Status state="warning" label={data.key === 'missing' ? 'No key' : 'Key refused'} written/>
         {#if addKey && data.key === 'missing'}<Button size="sm" onclick={addKey}>Add key</Button>{/if}
+        {#if data.key_page}<KeyLink page={data.key_page}>{data.key === 'missing' ? 'Get a key' : 'New key'} at {data.key_page.at}</KeyLink>{/if}
       </div>
     {/if}
   {/if}

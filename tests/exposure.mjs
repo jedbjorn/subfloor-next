@@ -53,6 +53,7 @@ try {
       await section().getByText('Closed by rotation').first().waitFor()
       await section().getByText('Handled by local').first().waitFor()
     }
+    if (phase === 'open') await cards.filter({ hasText: 'Delete the old key at' }).scrollIntoViewIfNeeded()
     await shot(phase + '-' + look.toLowerCase() + '-' + size)
     await page.keyboard.press('Escape')
     await panel().waitFor({ state: 'detached' })
@@ -62,6 +63,10 @@ try {
     await page.setViewportSize({ width: 1280, height: 900 })
     await checkIn()
     const card = section().locator('article', { hasText: 'Rotate ' + entry + '.' })
+    // The old key has to go at the provider too: its page, in a new tab.
+    await card.getByText('Delete the old key at OpenAI too.').waitFor()
+    assert.deepEqual(await card.getByRole('link', { name: 'OpenAI' }).evaluate(a => [a.href, a.target, a.rel]),
+      ['https://platform.openai.com/api-keys', '_blank', 'noopener noreferrer'])
     await card.getByRole('button', { name: 'Rotate' }).click()
     const dialog = page.getByRole('dialog', { name: 'Rotate ' + entry })
     await dialog.waitFor()

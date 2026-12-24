@@ -270,6 +270,17 @@ def check(h, project, fresh):
     sf("rm", "CLI token")
     sf("reveal", "CLI token", status=1)
     sf("reset", status=1)
+    # A person typing is told where to get the key; a pipe is not.
+    ours, theirs = os.openpty()
+    typed = subprocess.Popen(["scripts/subfloor", "cli", "vault", "add", "Typed", "--kind", "anthropic"],
+                             env=h.env, stdin=theirs, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert typed.stderr.readline() == "Get a key: https://platform.claude.com/keys/api-keys\n"
+    finally:
+        typed.kill()
+        typed.communicate()
+        os.close(ours)
+        os.close(theirs)
     print("✓ sf vault add, list, rotate, reveal and rm through a pipe", flush=True)
 
     probe(h, get, entry, error, pid)

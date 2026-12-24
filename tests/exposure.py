@@ -59,7 +59,7 @@ def check(h, project, fresh):
     def rows(run):
         return sql(f"SELECT row_to_json(r)::text FROM runs r WHERE id='{run['id']}'")
 
-    entries = {name: api("vault/entries", {"name": name, "kind": "custom", "value": value})
+    entries = {name: api("vault/entries", {"name": name, "kind": "openai" if name == "Answer key" else "custom", "value": value})
                for name, value in (("Answer key", answer_key), ("Role key", role_key),
                                    ("Check key", check_key), ("Chat key", chat_key),
                                    ("Shown key", shown_key), ("Read key", read_key))}

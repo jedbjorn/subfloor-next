@@ -54,7 +54,9 @@ try {
   // One sentence, no docs link; Native first and ready out of the box.
   await page.getByText(SENTENCE, { exact: true }).waitFor()
   assert.equal(await page.locator('main a').filter({ hasText: /help|docs|guide/i }).count(), 0)
-  assert.equal(await section.locator('a').count(), 0)
+  // The only links are the providers' own key pages.
+  assert.deepEqual(await section.locator('a').evaluateAll(els => els.map(a => a.href)),
+    ['https://ollama.com/settings/keys', 'https://api-dashboard.search.brave.com/app/keys', 'https://app.tavily.com/home'])
   assert.deepEqual(await options(section), [
     ['native', 'Native', false], ['ollama', 'Ollama · no key', true],
     ['brave', 'Brave · no key', true], ['tavily', 'Tavily · no key', true]])
