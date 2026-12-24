@@ -134,9 +134,13 @@ def no_connection(listener):
 
 
 def stop_during_input(tree, env):
-    # Leave a verified CLI waiting for a typed answer. Stopping must still
-    # work, and a replacement listener must never receive the delayed POST.
-    command = ["scripts/subfloor", "trial", "cli", "answer", str(uuid.uuid4()), str(uuid.uuid4()), "-"]
+    # Leave a verified CLI waiting for its input. Stopping must still work,
+    # and a replacement listener must never receive the delayed POST.
+    project = str(uuid.uuid4())
+    window = json.dumps({"project_id": project, "observed_at": int(time.time()), "window_minutes": 15, "version": "1.2.3",
+                         "availability": "up", "coverage": "complete",
+                         "errors": dict.fromkeys(("timeout", "upstream", "database", "application", "other"), 0)})
+    command = ["scripts/subfloor", "trial", "cli", "diagnostics", "import", project, "--revision", str(uuid.uuid4())]
     proc = subprocess.Popen(command, cwd=tree, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True)
     try:
@@ -159,9 +163,9 @@ def stop_during_input(tree, env):
             foreign.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             foreign.bind(("127.0.0.1", int(env["SF_TRIAL_PORT"])))
             foreign.listen()
-            out, err = proc.communicate("Private fixture answer\n", timeout=5)
-            assert proc.returncode != 0 and not out and "trial stopped" in err, (out, err)
-            assert "Private fixture answer" not in err
+            out, err = proc.communicate(window, timeout=5)
+            assert proc.returncode != 0 and not out and "Diagnostics unavailable" in err, (out, err)
+            assert project not in err
             no_connection(foreign)
     finally:
         if proc.poll() is None:
