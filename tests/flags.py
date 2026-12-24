@@ -58,17 +58,6 @@ def exercise(h, project, fresh):
     assert "Open flags without a stream: 1" in pln and "An old worry" not in pln
     print("✓ DEV sees its feature's flags, PLN the rest of the stream too", flush=True)
 
-    # Its chat keeps its native session when a flag comes or goes there.
-    ask = {"kind": "ask", "role": "PLN", "prompt": "Which flag first?", "feature_id": totals}
-    first = wait(api(url + "/runs", ask), "complete")
-    api(url + "/flags", {"title": "Rates are a day old", "body": "", "stream_id": billing})
-    second = wait(api(url + "/runs", {**ask, "conversation_id": first["conversation_id"]}), "complete")
-    sessions = sql(f"SELECT count(DISTINCT session_id) FROM runs WHERE id IN ('{first['id']}','{second['id']}')")
-    assert sessions == "1", sessions
-    row = flags()["Rates are a day old"]
-    api(url + "/flags", {**{k: row[k] for k in ("id", "revision", "title", "body", "feature_id")}, "resolved": True})
-    print("✓ A flag in the stream does not end PLN's session", flush=True)
-
     # Only PLN closes.
     turn = wait(api(url + "/runs", {"kind": "ask", "role": "DEV", "prompt": "RECORDS_FLAGS fixed=1 same=2 stream=2"}), "complete")
     assert turn["answer"].endswith("Flags done."), turn["answer"]
@@ -114,3 +103,14 @@ def exercise(h, project, fresh):
     sql(f"UPDATE flags SET priority='high' WHERE project_id='{pid}' AND title='Totals drift by a cent'")
     data = {"pid": pid, "billing": billing, "search": search, "feature": totals}
     subprocess.run(["node", "tests/flags.mjs", str(h.port), json.dumps(data)], check=True)
+
+    # PLN's chat keeps its native session when a flag comes in its stream.
+    ask = {"kind": "ask", "role": "PLN", "prompt": "Which flag first?", "feature_id": totals}
+    first = wait(api(url + "/runs", ask), "complete")
+    api(url + "/flags", {"title": "Rates are a day old", "body": "", "stream_id": billing})
+    second = wait(api(url + "/runs", {**ask, "conversation_id": first["conversation_id"]}), "complete")
+    sessions = sql(f"SELECT count(DISTINCT session_id) FROM runs WHERE id IN ('{first['id']}','{second['id']}')")
+    assert sessions == "1", sessions
+    row = flags()["Rates are a day old"]
+    api(url + "/flags", {**{k: row[k] for k in ("id", "revision", "title", "body", "feature_id")}, "resolved": True})
+    print("✓ A flag in the stream does not end PLN's session", flush=True)
