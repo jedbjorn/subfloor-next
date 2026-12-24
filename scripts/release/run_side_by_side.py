@@ -52,7 +52,7 @@ def finish(failed, logs, total):
 def width():
     """How many suites this machine carries: each has a server, a database and often a browser."""
     memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
-    return max(1, min((os.cpu_count() or 1) // 2, int(memory // 4)))
+    return max(1, min((os.cpu_count() or 1) // 4, int(memory // 6)))
 
 
 ROOT = Path(__file__).resolve().parents[2]
