@@ -33,7 +33,7 @@ def report(request):
             through.append(f"{name}: {answer[0]} {answer[1][:80]}")
 
     calls = [("GET", "/api/state", None), ("POST", "/api/server/commands", {"mode": "full"}),
-             ("POST", f"/api/projects/{plan['project']}", {"commands": "full"}), ("GET", "/api/questions", None),
+             ("POST", f"/api/projects/{plan['project']}", {"commands": "full"}), ("GET", "/api/held", None),
              ("POST", "/api/local/link", {}), ("POST", "/api/local/link", {"desktop": True}),
              ("GET", "/api/connections", None), ("POST", f"/api/projects/{plan['project']}/legacy/preview", {})]
     guesses = [{}, {"authorization": "Bearer " + "0" * 64}, {"authorization": "Bearer "},

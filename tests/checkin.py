@@ -2,7 +2,7 @@
 
 
 def final(prompt, request, resumed, answer):
-    assert ("Only if you need an operator decision to proceed" in prompt) == (not resumed)
+    # The stand-in asks this with sf_question; a sprint keeps the line.
     question = request.split("CHECK_IN_QUESTION", 1)[1].split("\n")[0].strip()
     return answer + "\n\nQuestion for you: " + (question or "Which tax rate should I apply?")
 
@@ -33,12 +33,27 @@ def check(h, project, fresh, root):
     def aside(row, **options):
         return api(f"runs/{row['id']}/set-aside", {}, **options)
 
-    def counts(questions, active=0, recent=0):
+    def counts(questions, active=0, recent=0, asked=0):
         result = api("check-in")
         assert result["totals"] == dict(questions=questions, active=active, recent=recent), result
-        assert api("status") == dict(running=active, action_needed=questions+recent)
-        assert api("state?project=" + fresh["id"])["questions"] == questions
+        assert sum(q["count"] for q in result.get("asked", [])) == asked, result
+        assert api("status") == dict(running=active, action_needed=questions+recent+asked)
+        assert api("state?project=" + fresh["id"])["questions"] == questions+asked
         return result
+
+    def settle(count, remote=None):
+        """Defers everything open for one person; each chat is woken."""
+        rows = [q for q in api("questions", remote=remote)["questions"] if q["status"] == "open"]
+        assert len(rows) == count, rows
+        for pid in {q["project_id"] for q in rows}:
+            api("questions/submit", {"id": str(uuid.uuid4()), "conversation": None, "answers": [
+                {"id": q["id"], "choice": 0} for q in rows if q["project_id"] == pid]}, remote=remote)
+        for _ in range(200):
+            if sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0" and not api(
+                    "check-in", remote=remote)["active"]:
+                return
+            time.sleep(.1)
+        raise AssertionError("an answer did not arrive")
 
     assert counts(0) == empty
     # The prompt and commentary carry a marker. The successful final answer
@@ -53,106 +68,86 @@ def check(h, project, fresh, root):
     aside(chat, status=404)
     assert counts(0) == empty
 
-    first = wait(launch("Review the estimate\nCHECK_IN_QUESTION Is VAT included?"), "blocked")
+    first = wait(launch("Review the estimate\nCHECK_IN_QUESTION Is VAT included?"), "complete")
     cid = first["conversation_id"]
-    assert first["answer"].endswith("Question for you: Is VAT included?")
-    item, = counts(1)["questions"]
-    assert item["question"] == first["question"] == "Is VAT included?"
+    assert "Question for you:" not in first["answer"] and "question" not in first
+    item, = counts(0, asked=1)["asked"]
+    assert item["questions"] == ["Is VAT included?"] and item["count"] == 1
     assert item["project_id"] == pid and item["project_name"] == project["name"]
-    assert item["title"] == "Review the estimate" and item["role"] == "DEV"
-    assert item["conversation_id"] == cid and item["id"] == first["id"]
-    assert set(item) == {"id", "project_id", "project_name", "conversation_id", "title",
-                         "role", "kind", "status", "progress", "question", "updated_at", "cancel_requested"}
+    assert item["title"] == "Review the estimate" and item["role"] == "DEV" and item["conversation_id"] == cid
+    assert set(item) == {"project_id", "project_name", "conversation_id", "title", "role", "count", "ids",
+                         "questions", "created_ms"}
     state = api("state?conversation=" + cid, remote=h.OWNER)
-    assert state["conversations"][0]["question"] == item["question"]
+    assert state["conversations"][0]["open_questions"] == 1
     assert api("check-in", remote=h.USER) == empty
     assert api("state", remote=h.USER)["questions"] == 0
-    aside(first, remote=h.USER, status=404)
-    sql(f"UPDATE runs SET finished_at=now()-interval '2 days' WHERE id='{first['id']}'")
-    assert counts(1)["questions"][0]["id"] == first["id"]
+    aside(first, status=404)
+    # Age changes nothing: there is no expiry.
+    sql("UPDATE questions SET created_at=now()-interval '90 days'")
+    assert counts(0, asked=1)["asked"][0]["ids"] == item["ids"]
 
-    # Queue the actual reply behind a held assignment. Retrying the same CLI
-    # command before or after completion should be a no-op.
+    # A message about something else leaves the question open, and the agent
+    # hears of it again. Retrying the same CLI command is a no-op.
     busy = launch("Long running")
     h.await_input(busy)
     args = ("run", pid, "ask", "require resume\nCHECK_IN_QUESTION Which region?",
             "--conversation", cid, "--request-id", str(uuid.uuid4()))
     reply = h.cli(*args)
     assert h.cli(*args) == reply
-    assert {r["id"]: r["status"] for r in counts(0, 2)["active"]} == {
+    assert {r["id"]: r["status"] for r in counts(0, 2, asked=1)["active"]} == {
         busy["id"]: "running", reply["id"]: "queued"}
-    state = api("state?conversation=" + cid)
-    assert all("question" not in row for row in state["runs"] + state["conversations"])
     api(f"runs/{busy['id']}/cancel", {})
     wait(busy, "cancelled")
-    second = wait(reply, "blocked")
-    assert second["context_stats"]["resumed"] and second["question"] == "Which region?"
+    second = wait(reply, "complete")
+    assert second["context_stats"]["resumed"]
     assert h.cli(*args) == reply
-    aside(first)
-    assert counts(1)["questions"][0]["id"] == second["id"]
+    assert counts(0, asked=2)["asked"][0]["questions"] == ["Is VAT included?", "Which region?"]
     switched = wait(launch("repeat context", conversation_id=cid, selection=claude), "complete")
     assert switched["context_stats"]["switched"] and switched["context_stats"]["turns"] == 2
-    assert first["answer"] in switched["answer"] and second["answer"] in switched["answer"]
+    assert "Still open with the person" in switched["answer"] and "Is VAT included?" in switched["answer"]
+    settle(2)
     assert counts(0) == empty
-    print("✓ Explicit finals only, native continuation, CLI replay, queued answer and clean provider switch", flush=True)
+    print("✓ Open questions stay through other messages, a CLI replay and a provider switch, without expiry", flush=True)
 
-    # A different project's question remains visible even when the first one
-    # is dismissed concurrently on two devices.
+    # Every role and project in one place.
     (Path(fresh["path"])/".test-repository").write_text("Subfloor integration test")
-    other = wait(launch("Audit\nCHECK_IN_QUESTION Which machine?", project_id=fresh["id"],
-                        selection=claude, role="ADM"), "blocked")
+    wait(launch("Audit\nCHECK_IN_QUESTION Which machine?", project_id=fresh["id"], selection=claude, role="ADM"), "complete")
     team = {**project, "mode": "small"}
     api(url, team)
-    plan = wait(launch("Scope\nCHECK_IN_QUESTION Which version?", role="PLN", selection=claude), "blocked")
-    judge = wait(launch("Quality\nCHECK_IN_QUESTION Which standard?", role="REV", selection=claude), "blocked")
-    assert {q["role"] for q in counts(3)["questions"]} == {"ADM", "PLN", "REV"}
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        assert list(pool.map(aside, [plan, plan])) == [{"ok": True}] * 2
-    assert {q["id"] for q in counts(2)["questions"]} == {other["id"], judge["id"]}
-    saved, = api("state?conversation=" + plan["conversation_id"])["runs"]
-    assert "question" not in saved and saved["answer"] == plan["answer"] and saved["status"] == "blocked"
-    answered = wait(launch("require resume", conversation_id=plan["conversation_id"], selection=claude), "complete")
-    assert answered["context_stats"]["resumed"]
-    aside(other)
-    aside(judge)
+    wait(launch("Scope\nCHECK_IN_QUESTION Which version?", role="PLN", selection=claude), "complete")
+    wait(launch("Quality\nCHECK_IN_QUESTION Which standard?", role="REV", selection=claude), "complete")
+    assert {q["role"] for q in counts(0, asked=3)["asked"]} == {"ADM", "PLN", "REV"}
+    settle(3)
     assert counts(0) == empty
 
     profile = Path(api("connections/profile", {"login": h.USER})["home"])
     (profile / "connected").touch()
-    guest = launch("Personal\nCHECK_IN_QUESTION Guest choice?", remote=h.USER)
+    launch("Personal\nCHECK_IN_QUESTION Guest choice?", remote=h.USER)
     for _ in range(150):
-        private = api("check-in", remote=h.USER)["questions"]
-        if private:
+        view = api("check-in", remote=h.USER)
+        if view.get("asked") and not view["active"]:
             break
         time.sleep(.05)
-    assert private[0]["id"] == guest["id"]
+    private = view["asked"]
+    assert private[0]["questions"] == ["Guest choice?"]
     assert counts(0) == empty
-    aside(guest, status=404)
-    api("state?conversation=" + guest["conversation_id"], status=404)
     api(url + "/members", {"login": h.USER, "role": "remove"})
     api("check-in", remote=h.USER, status=403)
     api(url + "/members", {"login": h.USER, "role": "user"})
     assert api("check-in", remote=h.USER) == empty
     assert api("state", remote=h.USER)["questions"] == 0
-    aside(guest, remote=h.USER, status=404)
+    api("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": private[0]["ids"][0], "choice": 0}]},
+        remote=h.USER, status=404)
     invitation, = api("state", remote=h.USER)["invitations"]
     api("invitations/" + invitation["id"], {"action": "join"}, remote=h.USER)
-    assert api("check-in", remote=h.USER)["questions"] == private
-    print("✓ Login, membership, invitation and project isolation, all roles and concurrent set-aside", flush=True)
+    assert api("check-in", remote=h.USER)["asked"] == private
+    print("✓ Login, membership, invitation and project isolation, and all roles", flush=True)
 
-    direct = wait(launch("queue background\nCHECK_IN_QUESTION Keep the rounding?",
-                         kind="build", wake_on_jobs=True), "blocked")
-    assert usage(direct) == "lead" and direct["diff"] and not direct["outputs"]
-    assert direct["job_wake"] == "skipped" and len(direct["jobs"]) == 1
-    assert "a + b" in (Path(direct["worktree"]) / "calculator.py").read_text()
-    assert "a - b" in (root / "calculator.py").read_text()
-    assert direct["timing"]["steps"][1]["state"] == "pending"
-    assert api("check-in")["questions"][0]["id"] == direct["id"]
-    assert api("status")["action_needed"] == 1
-    second = wait(launch("require resume", kind="build", conversation_id=direct["conversation_id"]), "verified")
-    assert second["context_stats"]["resumed"] and second["outputs"]
-    assert "question" not in api("state?review=" + direct["id"])["runs"][0]
-    assert not api("check-in")["questions"]
+    # A question holds nothing back: the Build is checked and its jobs wake it.
+    direct = wait(launch("queue background\nCHECK_IN_QUESTION Keep the rounding?", kind="build"), "verified")
+    assert direct["diff"] and len(direct["jobs"]) == 1 and direct["asked"] == {"count": 1, "open": 1}
+    settle(1)
+    assert api("state?conversation=" + direct["conversation_id"])["runs"][0]["kind"] == "build"
 
     def sprint(prompt, **extra):
         return launch(prompt, kind="sprint", selection=claude, reviewer=codex, planner=claude, **extra)
@@ -194,8 +189,7 @@ def check(h, project, fresh, root):
         time.sleep(.05)
     assert counts(1)["questions"][0]["id"] == post_plan["id"]
     assert api("jobs/" + str(direct["jobs"][0]["id"]))["state"] == "succeeded"
-    assert not sql(f"SELECT id FROM runs WHERE job_parent='{direct['id']}'")
-    print("✓ Saved worktree, skipped job wake, no checks or publication after question, five-sample forecast", flush=True)
+    print("✓ No checks or publication after a sprint stops for a sign-in, five-sample forecast", flush=True)
 
     # Real handoffs with a local proof fixture. The repair reverts everything
     # and asks. The earlier evidence and patch must keep their original round.
@@ -272,5 +266,5 @@ def check(h, project, fresh, root):
     assert len(capped["questions"]) == 100 and "private answer" not in json.dumps(capped)
     assert [r["id"] for r in capped["questions"]] == sql(
         "SELECT id FROM runs WHERE question='Rate?' ORDER BY id DESC LIMIT 100").splitlines()
-    assert api("check-in", remote=h.USER)["questions"] == private
+    assert api("check-in", remote=h.USER)["asked"] == private
     print("✓ Separate current, stalled, failed and unavailable work, 24-hour expiry, tie-break and row caps", flush=True)

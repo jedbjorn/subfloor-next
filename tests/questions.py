@@ -1,233 +1,235 @@
-"""Live decisions via the disposable Codex fixture, private host and PostgreSQL."""
-from concurrent.futures import ThreadPoolExecutor
+"""Questions an agent asks the person (`sf_question`): asked without waiting,
+saved before any agent hears of the answer, never lost. Disposable provider
+fixtures, a private host and PostgreSQL."""
 import json
 from pathlib import Path
 import time
 import uuid
 
-ASK = "Choose a report layout"
-PROMPT = "How should the report open?"
+OPTIONS = [{"label": "Summary first", "description": "Lead with the key findings.", "recommended": True},
+           {"label": "Full details", "description": "Start with the individual results."}]
 
 
-def choice(index):
-    return {"choices": [index], "text": ""}
+def question(text, topic="", options=None, **more):
+    return {"question": text, "topic": topic, "options": options or OPTIONS, **more}
 
 
-def custom(text):
-    return {"choices": [], "text": text}
+def script(*steps, **more):
+    return " SF_ASK " + json.dumps({"steps": list(steps), **more}) + " END"
 
 
-def response(*answers):
-    return {"id": str(uuid.uuid4()), **({"answers": list(answers)} if answers else {"skip": True})}
+def answer(item, choice=None, comment=""):
+    return {"id": item["id"], "choice": choice, "comment": comment}
 
 
-def path(batch):
-    return f"runs/{batch['run_id']}/questions/{batch['id']}"
+def submission(*answers, defer=(), conversation=None):
+    return {"id": str(uuid.uuid4()), "conversation": conversation, "answers": list(answers),
+            "defer": [{"id": item["id"], "comment": ""} for item in defer]}
+
+
+class Person:
+    """What the panel does, over the API."""
+
+    def __init__(self, h, project):
+        self.h, self.project = h, project
+        self.url = "projects/" + project["id"]
+
+    def ask(self, prompt, *steps, **options):
+        return self.h.request(self.url + "/runs", {"kind": "ask", "prompt": prompt + (script(*steps) if steps else ""), **options})
+
+    def listed(self, remote=None):
+        return self.h.request("questions?project=" + self.project["id"], remote=remote)["questions"]
+
+    def open(self, remote=None):
+        return [q for q in self.listed(remote) if q["status"] == "open"]
+
+    def send(self, *answers, status=200, remote=None, **options):
+        body = submission(*answers, **options)
+        self.h.request("questions/submit", body, status=status, remote=remote)
+        return body
+
+    def turns(self, conversation):
+        return self.h.request("state?conversation=" + conversation)["runs"]
+
+    def after(self, turn, count=1):
+        """The turn that the answer woke, once it is done."""
+        until = time.monotonic() + 20
+        while time.monotonic() < until:
+            rows = self.turns(turn["conversation_id"])
+            own, = [r["created_at"] for r in rows if r["id"] == turn["id"]]
+            later = [r for r in rows if r["created_at"] > own]
+            if len(later) >= count and all(r["status"] not in ("queued", "running") for r in later):
+                assert len(later) == count, later
+                return max(later, key=lambda r: r["created_at"])
+            time.sleep(.1)
+        raise AssertionError(rows)
 
 
 def check(h, project, fresh, root):
     api, wait, sql = h.request, h.wait_for, h.sql
-    url = "projects/" + project["id"]
+    me = Person(h, project)
     codex = {"provider": "codex", "workload": "big", "model": "standard"}
     claude = {"provider": "claude", "workload": "medium", "model": "sonnet"}
+    logs = {"codex": Path(h.env["CODEX_HOME"]) / "posture.log", "claude": Path(h.env["CLAUDE_CONFIG_DIR"]) / "posture.log"}
+    for log in logs.values():
+        log.touch()
 
-    def start(prompt=ASK, remote=None, **options):
-        return api(url + "/runs", {"kind": "ask", "prompt": prompt, **options}, remote=remote)
+    def told(provider="codex"):
+        return [json.loads(line)["prompt"] for line in logs[provider].read_text().splitlines()]
 
-    def usage(turn):
-        return sql(f"""SELECT string_agg(step,',' ORDER BY recorded_at)
-                      FROM model_usage WHERE run_id='{turn['id']}'""")
+    # Asking returns at once: the turn ends by itself, with its questions open.
+    assert not me.listed()
+    for selection in (codex, claude):
+        turn = me.ask("Draft the finance report.", {"questions": [
+            question("How should the finance report open?", "Layout"),
+            question("Which period should the finance report cover?", "Period", [{"label": "Last week"}, {"label": "Last month"}])]},
+            selection=selection)
+        done = wait(turn, "complete")
+        assert "Asked Q" in done["answer"] and "The answer reaches you as a message." in done["answer"], done["answer"]
+        assert done["asked"] == {"count": 2, "open": 2} and "question" not in done
+        layout, period = me.open()
+        assert [q["topic"] for q in (layout, period)] == ["Layout", "Period"]
+        assert layout["options"] == OPTIONS and layout["role"] == "DEV" and layout["run_id"] == turn["id"]
+        assert layout["conversation_id"] == turn["conversation_id"] and period["number"] == layout["number"] + 1
+        assert api("state?project=" + fresh["id"])["questions"] == 2 and api("status")["action_needed"] >= 1
+        asked, = api("check-in")["asked"]
+        assert asked["count"] == 2 and asked["conversation_id"] == turn["conversation_id"], asked
+        # Nobody else sees or answers them.
+        assert not me.listed(h.USER) and "asked" not in api("check-in", remote=h.USER)
+        me.send(answer(layout, 0), remote=h.USER, status=404)
+        for bad in ([answer(layout, 2)], [answer(layout)], [answer(layout, 0), answer(layout, 1)],
+                    [{**answer(layout, 0), "agent": True}], [answer(layout, 0, "a\0b")], []):
+            me.send(*bad, status=400)
+        api("questions/submit", submission({**answer(layout, 0), "grant": True}), status=422, raw=True)
+        assert len(me.open()) == 2
+        # One answer and one put off go in one message, which wakes the chat.
+        sent = me.send(answer(layout, 1, "Keep it short"), defer=[period])
+        again = api("questions/submit", sent)["questions"]
+        assert sorted(q["status"] for q in again) == ["answered", "deferred"]
+        woken = me.after(turn)
+        assert woken["kind"] == "ask" and woken["status"] == "complete", woken
+        note, = [p for p in told(selection["provider"]) if f"Q{layout['number']} " in p.rsplit("Current operator request:", 1)[-1]]
+        note = note.rsplit("Current operator request:", 1)[1]
+        assert 'Answer: "Full details" Comment: "Keep it short"' in note and "Put off (flag #" in note
+        assert "it gives no permission you did not have" in note and "Still open with the person" not in note
+        entry, = woken["answers"]
+        assert entry["place"] == "woke" and [i["way"] for i in entry["items"]] == ["answer", "defer"]
+        me.send(answer(layout, 0), status=409)
+        flag, = [f for f in api(me.url + "/plan")["flags"] if not f["resolved"]]
+        assert flag["priority"] == "low" and flag["next_up"] == "you" and flag["title"] == "Which period should the finance report cover?", flag
+        assert "1. Last week" in flag["body"] and "Question from DEV on" in flag["body"]
+        # Answered from its flag: resolved, and the agent hears of it.
+        later, = [q for q in me.listed() if q["status"] == "deferred"]
+        assert later["flag"]["id"] == flag["id"] and not later["flag"]["resolved"]
+        me.send(answer(later, 0))
+        assert me.after(turn, 2)["answers"][0]["items"][0]["answer"] == "Last week"
+        assert sql(f"SELECT resolved||' '||(body LIKE '%Answered: Last week') FROM flags WHERE id='{flag['id']}'") == "true true"
+    print("✓ Codex and Claude Code ask without waiting; an answer and a put-off question wake the chat once, and the flag is answered in place", flush=True)
 
-    def current(turn, remote=None):
-        until = time.monotonic() + 15
-        while time.monotonic() < until:
-            item, = api("state?conversation=" + turn["conversation_id"], remote=remote)["runs"]
-            if item["status"] not in ("queued", "running"):
-                raise AssertionError(item)
-            rows = api("questions", remote=remote)
-            if rows:
-                batch, = rows
-                assert batch["run_id"] == turn["id"] and batch["conversation_id"] == turn["conversation_id"]
-                assert batch["project_id"] == project["id"] and batch["provider"] == "codex"
-                assert batch["status"] == "pending" and batch["fields"][0]["question"] == PROMPT
-                assert batch["created_ms"] <= batch["server_ms"] < batch["expires_ms"]
-                assert 0 < batch["expires_ms"] - batch["created_ms"] <= 600_000
-                assert not any(t in batch for t in ("session_key", "request_key", "grant_id", "invocation", "exchange"))
-                return batch
-            time.sleep(.04)
-        raise AssertionError(turn)
-
-    assert not api("questions")
-    turn = start(ASK + " and a date range. hold for steering")
-    batch = current(turn)
-    assert batch["kind"] == "ask" and not any(batch[key] for key in ("work_ref", "unit_ref", "feature_ref"))
-    cid = turn["conversation_id"]
-    assert not batch["answers"] and len(batch["fields"]) == 2 and not usage(turn)
-    state = api("state?conversation=" + cid)
-    assert state["conversations"][0]["live_question_id"] == batch["id"]
-    item, = state["runs"]
-    assert item["questions"][0]["id"] == batch["id"] and "question" not in item
-    assert api("state?project=" + fresh["id"])["questions"] == 1
-    assert api("status") == {"running": 1, "action_needed": 1}
-    listed, = api("check-in")["questions"]
-    assert listed["live_question_id"] == batch["id"] and listed["question"] == PROMPT
-    assert listed["expires_ms"] == batch["expires_ms"] and not api("check-in")["active"]
-    assert not api("check-in", remote=h.USER)["questions"] and not api("questions", remote=h.USER)
-    api(f"runs/{turn['id']}/set-aside", {}, status=404)
-    steer = f"runs/{turn['id']}/steer"
-    api(steer, h.update("Hold this draft"), status=409)
-    endpoint = path(batch)
-    answer = response(choice(0), custom("Financial year 2025"))
-    for data in (response(choice(0)), response(choice(2), choice(0)), response(choice(1), custom(" ")),
-                 response(choice(-1), choice(0)), response(choice(0), custom("a\0b")),
-                 response(choice(0), custom("水"*1366)), response({**choice(0), "text": "also"}, choice(0)),
-                 response({"choices": [1, 1], "text": ""}, choice(0)), response([[1], ""], choice(0)),
-                 {**answer, "skip": False}, {**answer, "id": str(uuid.UUID(int=0))},
-                 {**answer, "grant": True}, response({**choice(0), "role": "ADM"}, choice(0))):
-        api(endpoint, data, status=400)
-    api(endpoint, answer, remote=h.USER, status=404)
-    api(endpoint.replace(turn["id"], str(uuid.uuid4())), answer, status=404)
-    api(endpoint.replace(batch["id"], str(uuid.uuid4())), answer, status=404)
-    assert current(turn)["id"] == batch["id"]
-    # Two tabs retry the same HTTP operation. A different payload cannot reuse it.
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        for receipt in pool.map(lambda _: api(endpoint, answer), range(2)):
-            assert receipt["id"] == batch["id"] and receipt["status"] in ("sent", "submitted")
-    api(endpoint, response(), status=409)
-    api(endpoint, {"id": answer["id"], "skip": True}, status=409)
-    h.await_input(turn, lambda r: r["questions"][0]["status"] == "sent")
-    assert not api("questions") and not api("check-in")["questions"]
-    api(steer, h.update("Keep totals and finish now"))
+    # The answer reaches a turn that still works, live, before its own end.
+    turn = me.ask("hold for steering", {"questions": [question("Which currency do totals use?"), question("Round per line?")]}, selection=codex)
+    h.await_input(turn, lambda r: r["input_open"] and (r["asked"] or {}).get("count") == 2)
+    currency, rounding = me.open()
+    me.send(answer(currency, 1))
+    row = h.await_input(turn, lambda r: r["answers"])
+    assert row["answers"][0]["place"] == "live" and not row["inputs"]
     done = wait(turn, "complete")
-    q, = done["questions"]
-    assert q["status"] == "sent" and q["answers"] == answer["answers"]
-    assert q["created_ms"] <= q["submitted_ms"] <= q["sent_ms"] and q["submitted_ms"] <= q["expires_ms"]
-    assert done["inputs"][0]["status"] == "accepted" and usage(turn) == "lead"
-    assert api(endpoint, answer) == {"id": q["id"], "status": "sent"}
-    handoff = wait(start("repeat context", conversation_id=cid, selection=claude), "complete")
-    assert handoff["context_stats"]["switched"] and handoff["context_stats"]["turns"] == 1
-    history = handoff["answer"]
-    assert all(history.count(s) == 1 for s in (PROMPT, "Summary first", "Financial year 2025"))
-    assert "Full details" not in history and "Last week" not in history
-    assert history.index("Financial year 2025") < history.index("Keep totals and finish now")
-    print("✓ Private batch, answer bounds, exact retry, ordered steering and clean handoff", flush=True)
+    assert '"Full details"' in done["answer"] and f"Q{rounding['number']}" in done["answer"], done["answer"]
+    assert len(me.turns(turn["conversation_id"])) == 1 and me.open()[0]["id"] == rounding["id"]
+    print("✓ An answer reaches a running agent live; what stays open is named beside it", flush=True)
 
-    for suffix, result, status in (("", "complete", "skipped"), (" and a date range for a moment, then ask again", "complete", "expired"),
-                                   (" then withdraw", "complete", "interrupted"),
-                                   (" then disconnect", "failed", "interrupted")):
-        turn = start(ASK + suffix)
-        batch = current(turn)
-        if status == "skipped":
-            skip = response()
-            api(path(batch), skip)
-        if status == "expired":
-            # A missed question never blocks the next one.
-            h.await_input(turn, lambda r: len(r["questions"]) == 2)
-            api(path(current(turn)), response(choice(1), choice(0)))
-        done = wait(turn, result)
-        q, *later = done["questions"]
-        assert q["status"] == status and q["answers"] is None
-        api(path(q), response(*(choice(1) for f in q["fields"])), status=409)
-        if status == "skipped":
-            assert api(path(q), skip)["status"] == "skipped"
-            history = wait(start("repeat context", conversation_id=turn["conversation_id"], selection=claude), "complete")
-            assert PROMPT not in history["answer"]
-        if status == "expired":
-            # The agent decided it, so nothing waits in Check in.
-            assert "question" not in done and not q["submitted_ms"]
-            assert [q["status"] for q in later] == ["sent"]
-            assert [f["question"] for f in q["fields"]] == [PROMPT, "Which period should it cover?"]
-            assert not api("check-in")["questions"]
-    # A provider can fail even after the host has returned no answer on
-    # timeout. That is a failure like any other, without a fabricated reply.
-    turn = start(ASK + " for a moment. hold for steering")
-    current(turn)
-    h.await_input(turn, lambda r: r["questions"][0]["status"] == "expired" and r["questions"][0]["sent_ms"])
-    api(f"runs/{turn['id']}/steer", h.update("lose connection"))
-    done = wait(turn, "failed")
-    assert "question" not in done and not done["answer"] and not usage(turn)
-    print("✓ Skip, a missed question then an answered one, withdrawal and lost provider", flush=True)
+    # Open questions belong to the work: a new chat of the role knows them,
+    # another role does not, and the answer goes to the chat the person is in.
+    first = turn
+    turn = me.ask("repeat context", selection=claude)
+    answer_text = wait(turn, "complete")["answer"]
+    assert "Still open with the person" in answer_text and "Round per line?" in answer_text and "(from the chat " in answer_text
+    other = me.ask("repeat context", selection=claude, role="PLN")
+    assert "Round per line?" not in wait(other, "complete")["answer"]
+    me.send({"id": rounding["id"], "agent": True}, conversation=turn["conversation_id"])
+    woken = me.after(turn)
+    assert woken["answers"][0]["items"][0]["way"] == "agent" and len(me.turns(first["conversation_id"])) == 1
+    note = told("claude")[-1]
+    assert 'You decide. Take the choice you recommended ("Summary first")' in note and "in the chat" in note
+    assert not me.open()
+    print("✓ A new chat of the same role carries open questions over and gets the answer; another role does not", flush=True)
 
-    for cancel in (True, False):
-        turn = start()
-        batch = current(turn)
-        if cancel:
-            api(f"runs/{turn['id']}/cancel", {})
-        else:
-            h.daemon.kill()
-            h.daemon.wait(timeout=10)
-            h.launch()
-            # The turn goes on and asks again. The old call takes no answer.
-            again = current(turn)
-            assert again["id"] != batch["id"]
-            api(path(batch), response(choice(0)), status=409)
-            api(path(again), response(choice(1)))
-        done = wait(turn, "cancelled" if cancel else "complete")
-        assert [q["status"] for q in done["questions"]] == ["interrupted", *([] if cancel else ["sent"])]
-        assert not api("questions") and "question" not in done
-        if cancel:
-            assert not usage(turn)
-        api(path(batch), response(choice(0)), status=409)
-    print("✓ Cancellation discards a pending question; a killed host asks it again", flush=True)
+    # The agent withdraws and replaces; it cannot ask junk or a secret.
+    secret = "ghp_" + "a1B2" * 9
+    turn = me.ask("Plan the export.", {"questions": [question("CSV or XLSX?"), question("Daily or weekly?")]}, selection=codex)
+    wait(turn, "complete")
+    csv, daily = me.open()
+    done = wait(me.ask("Go on.", {}, {"withdraw": [{"id": f"Q{csv['number']}", "reason": "The spec says CSV."}],
+                                      "questions": [question("Daily, weekly or monthly?", replaces=f"Q{daily['number']}")]},
+                       {"questions": [question("Alone?", options=[{"label": "Yes"}])]},
+                       {"questions": [question("Is " + secret + " right?")]},
+                       conversation_id=turn["conversation_id"], selection=codex), "complete")
+    assert "Still open with the person" in done["answer"] and f"Withdrew Q{csv['number']}." in done["answer"]
+    assert "Refused: Give “Alone?” 2 to 4 choices." in done["answer"] and secret not in json.dumps(me.listed())
+    kept, *rest = me.open()
+    assert kept["question"] == "Daily, weekly or monthly?" and kept["was"] == "Daily or weekly?" and kept["number"] == daily["number"]
+    for q in rest:
+        me.send(answer(q, comment="No"))
+        me.after(turn, 2)
+    assert [q["reason"] for q in me.listed() if q["status"] == "withdrawn"] == ["The spec says CSV."]
+    print("✓ Withdrawn, replaced and refused questions", flush=True)
 
-    (Path(api("connections/profile", {"login": h.USER})["home"])/"connected").touch()
-    for role in ("admin", "remove"):
-        turn = start(remote=h.USER)
-        batch = current(turn, h.USER)
-        assert not api("questions")
-        api(path(batch), response(choice(0)), status=404)
-        api(url + "/members", {"login": h.USER, "role": role})
-        api(url + "/members", {"login": h.USER, "role": "user"})
-        if role == "remove":
-            invitation, = api("state", remote=h.USER)["invitations"]
-            api("invitations/" + invitation["id"], {"action": "join"}, remote=h.USER)
-        assert not api("questions", remote=h.USER)
-        api(path(batch), response(choice(0)), remote=h.USER, status=404)
-        for _ in range(100):
-            row, = api("state?conversation=" + turn["conversation_id"], remote=h.USER)["runs"]
-            if row["status"] != "running":
-                break
-            time.sleep(.05)
-        assert row["status"] in ("cancelled", "failed") and row["questions"][0]["status"] == "interrupted"
-    print("✓ Role replacement and removal with immediate rejoin invalidate the old grant", flush=True)
+    # The host dies with a question open and an answer on its way.
+    h.daemon.kill()
+    h.daemon.wait(timeout=10)
+    sql(f"""WITH q AS (UPDATE questions SET status='answered',choice=1,closed_at=now(),submission='{uuid.uuid4()}'
+                WHERE id='{kept['id']}' RETURNING *)
+            INSERT INTO question_answers(submission,owner_login,project_id,role,asked_run,conversation_id,title,body,items,questions)
+            SELECT submission,owner_login,project_id,role,run_id,conversation_id,'Export','Saved before the crash','[]',ARRAY[id] FROM q""")
+    h.launch()
+    until = time.monotonic() + 20
+    while time.monotonic() < until and sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") != "0":
+        time.sleep(.1)
+    assert sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0"
+    latest = max(me.turns(turn["conversation_id"]), key=lambda r: r["created_at"])
+    wait(latest, "complete")
+    assert any("Saved before the crash" in p for p in told())
+    print("✓ A saved answer survives a killed host and wakes its chat after the start", flush=True)
 
-    api(url, {**project, "mode": "small"})
-    for role in ("ADM", "PLN", "REV"):
-        turn = start(role=role)
-        batch = current(turn)
-        assert batch["role"] == role
-        api(path(batch), response(choice(0)))
-        assert wait(turn, "complete")["questions"][0]["status"] == "sent"
-    feature = api(url + "/features", {"title": "Invoice totals", "status": "next",
-                                     "criteria": "Both lines count."})
-    expected_feature = {key: feature[key] for key in ("id", "number", "title")}
-    for multi in (False, True):
-        options = {"kind": "sprint", "planner": claude, "max_units": 3} if multi else {"kind": "build"}
-        turn = start(ASK + " QUESTION_SCOPE REV_REPAIR" + (" UNITS_CHAIN" if multi else ""),
-                     selection=codex, reviewer=claude, feature_id=feature["id"], **options)
-        first = current(turn)
-        assert first["kind"] == options["kind"] and first["feature_ref"] == expected_feature
-        assert first["work_ref"]["id"] == turn["id"] and first["work_ref"]["number"] > 0
-        assert first["work_ref"]["title"].startswith(ASK)
-        assert first["unit_ref"] == ({"number": 3, "title": "Restore accurate totals"} if multi else None)
-        assert (first["unit"], first["stage"], first["round"]) == (3 if multi else None, "development", 1)
-        assert usage(turn) == ("plan,unit2" if multi else "")
-        original = response(custom("Keep headings compact"))
-        api(path(first), original)
-        repair = current(turn)
-        assert repair["work_ref"] == first["work_ref"] and repair["feature_ref"] == expected_feature
-        assert repair["unit_ref"] is None
-        assert (repair["unit"], repair["stage"], repair["round"]) == (None, "repair", 2)
-        assert usage(turn) == ("plan,unit2,unit3,unit1,review" if multi else "lead,review")
-        api(path(first), response(choice(1)), status=409)
-        api(path(repair), original, status=409)
-        assert current(turn)["id"] == repair["id"]
-        api(path(repair), response(custom("Preserve the footer")))
-        done = wait(turn, "verified")
-        assert [q["id"] for q in done["questions"]] == [first["id"], repair["id"]]
-        assert all(q["status"] == "sent" for q in done["questions"])
-        assert [r["check"] for r in done["delivery"]["rounds"]] == ["passed", "passed"]
-        assert usage(turn) == ("plan,unit2,unit3,unit1,review,repair,recheck,conclusion" if multi
-                               else "lead,review,repair,recheck")
-        assert "test_add.py" in done["diff"] and "a - b" in (root/"calculator.py").read_text()
-    print("✓ ADM, PLN, REV, reviewed Build and dependent DEV units with scoped repair and recheck", flush=True)
+    api(me.url, {**project, "mode": "small"})
+    # The chat goes away; its question stays, and the answer opens a new chat.
+    turn = me.ask("Name the archive.", {"questions": [question("What is the archive called?")]}, selection=codex, role="REV")
+    wait(turn, "complete")
+    archive, = me.open()
+    sql(f"DELETE FROM runs WHERE id='{turn['id']}'; DELETE FROM conversations WHERE id='{turn['conversation_id']}'")
+    assert "conversation_id" not in me.open()[0]
+    me.send(answer(archive, comment="Vault 7"))
+    until = time.monotonic() + 20
+    while time.monotonic() < until and not any("Vault 7" in p for p in told()):
+        time.sleep(.1)
+    assert "in a chat that is gone" in told()[-1] and "Role REV" in told()[-1]
+    print("✓ A question outlives its chat", flush=True)
+
+    # Reviewed work: DEV goes on, the step's end waits for the answer.
+    (feature,) = [api(me.url + "/features", {"title": "Invoice totals", "status": "next", "criteria": "Both lines count."})]
+    def build(name):
+        return api(me.url + "/runs", {"kind": "build", "selection": codex, "reviewer": claude, "feature_id": feature["id"],
+                   "prompt": name + script({"questions": [question("Keep headings compact?", "Headings")]}, dev=True)})
+    turn = build("Correct the totals.")
+    row = h.await_input(turn, lambda r: r["progress"] == "DEV waits for your answer", 30)
+    heading, = me.open()
+    assert heading["role"] == "DEV" and row["delivery"]["stage"] == "development"
+    me.send(answer(heading, 1))
+    done = wait(turn, "verified", timeout=60)
+    assert any(p.startswith("The person went through your questions") and "Full details" in p for p in told())
+    assert any("Full details" in p and "Role REV" in p[:80] for p in told("claude")), "the reviewer reads the answer"
+    print("✓ Reviewed work waits for an answer at the end of the step that asked, in the same session", flush=True)
+
+    h.stop()
+    h.env["SF_QUESTION_WAIT"] = "2"
+    h.launch()
+    turn = build("Correct the totals again.")
+    done = wait(turn, "verified", timeout=60)
+    heading, = me.open()
+    assert heading["missed"] and any(p.startswith("Host receipt, not the person's words") for p in told())
+    me.send(answer(heading, 0))
+    me.after(turn)
+    correction = told()[-1]
+    assert "take it as a correction" in correction and "The work that asked this has ended." in correction
+    assert not me.open() and sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0"
+    print("✓ A missed question never blocks the work; the later answer comes as a correction", flush=True)

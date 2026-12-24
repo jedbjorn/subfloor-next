@@ -69,7 +69,7 @@ def request(path, data=None, *, status=200, remote=None, headers=None, raw=False
 
 
 def wait_for(result, expected, project=None, timeout=30):
-    until = time.monotonic() + timeout
+    until, seen = time.monotonic() + timeout, None
     while time.monotonic() < until:
         found = request(f"state?conversation={result['conversation_id']}" +
                         (f"&project={project}" if project else ""))
@@ -77,8 +77,10 @@ def wait_for(result, expected, project=None, timeout=30):
             if item["id"] == result["id"] and (item["status"] not in ("queued","running") or item["status"] == expected):
                 assert item["status"] == expected, item
                 return item
+            if item["id"] == result["id"]:
+                seen = item["status"], item["progress"]
         time.sleep(0.15)
-    raise AssertionError(f"Run {result} did not reach {expected}")
+    raise AssertionError(f"Run {result} did not reach {expected}: {seen}")
 
 
 def ask_after(project_id, rounds):

@@ -104,7 +104,7 @@ test('what waits on the owner, and what waits on DevOps', () => {
     ['calculator · PR #7', 'Needs your approval on GitHub', 'Needs your approval', { url: 'https://github.com/o/r/pull/7' }],
     ['ADM ↔ DevOps · calculator', 'ADM already woke others 50 times this hour. DevOps reads “Thanks” at its next turn.', 'Stopped waking', { ops: 'ops-chat' }],
     ['DevOps · ADM escalated', 'Which system?', 'Question for you', { ops: 'c' }],
-    ['calculator · PLN 2 asks', 'Ship it?', 'Live question', { chat: 'c', project: 'a' }],
+    ['calculator · PLN 2 asks', 'Ship it?', 'Allow a command?', { chat: 'c', project: 'a' }],
     ['DevOps asks', 'Pause Builder?', 'Question for you', { ops: 'c' }],
   ])
   assert(you.every(w => w.state === 'you'))
@@ -114,6 +114,13 @@ test('what waits on the owner, and what waits on DevOps', () => {
     ['ADM asked', 'Runner image', 'working', 'DevOps is on it', { ops: 'c' }],
     ['Billing asks for a machine', 'Windows VM', 'waiting', 'No offer yet', { ask: 'Offer a machine for Billing’s request.' }],
   ])
+  // Open questions are one row for each chat that asked.
+  const asks = waiting({ ...checkin, questions: [], active: [], merges: [], messages: [], asked: [
+    { role: 'OPS', conversation_id: 'o', title: 'VM', count: 3, ids: ['x'], questions: ['Which system?', 'How big?'], created_ms: 1,
+      role_message: { from_role: 'ADM', kind: 'escalation', subject: 'A spare VM' } },
+    { role: 'PLN', project_id: 'a', project_name: 'calculator', count: 1, ids: ['y'], questions: ['Ship it?'], created_ms: 1 }] }, [], [])
+  assert.deepEqual(asks.you.map(w => [w.title, w.detail, w.action]), [
+    ['DevOps · ADM escalated', 'Which system? And 2 more.', { ops: 'o', asks: 'OPS' }], ['calculator · PLN asks', 'Ship it?', undefined]])
   // A thread the project side started opens in that project's chat.
   const started = waiting({ ...checkin, questions: [], active: [], merges: [],
     messages: [{ ...checkin.messages![0], from_conversation: 'adm-chat' }, { ...checkin.messages![0], thread_id: 'u', conversation_id: undefined }] }, [], [])

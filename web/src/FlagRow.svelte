@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import FlagIcon from '@lucide/svelte/icons/flag'
+  import QuestionIcon from '@lucide/svelte/icons/message-circle-question-mark'
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw'
   import Check from '@lucide/svelte/icons/check'
   import { featureLabel, reference } from './references'
@@ -11,10 +12,12 @@
   import { priorities, type Flag } from './planning'
   import { Button, Card, Status } from './lib/ui'
 
-  // One flag of the list. `actions` come before Edit and Resolve; `children` open under its text.
-  let { flag, busy = false, toggle, actions, children }: {
+  // One flag of the list. `actions` come before Edit and Resolve; `children` take the place of its text.
+  let { flag, busy = false, asked = false, toggle, actions, children }: {
     flag: Flag
     busy?: boolean
+    /** An agent's question that was put off. */
+    asked?: boolean
     /** Close it, or open it again. */
     toggle: () => void
     actions?: Snippet
@@ -26,11 +29,10 @@
 
 <Card as="article" pad>
   <div class="row">
-    <FlagIcon size={16} class={flag.resolved ? 'dim' : 'warn'}/>
+    {#if asked}<QuestionIcon size={16} class="dim"/>{:else}<FlagIcon size={16} class={flag.resolved ? 'dim' : 'warn'}/>{/if}
     <button class="grow name" onclick={open}>{reference(flag, 'Flag')}</button>
   </div>
-  {#if flag.body}<Markdown text={flag.body}/>{/if}
-  {@render children?.()}
+  {#if children}{@render children()}{:else if flag.body}<Markdown text={flag.body}/>{/if}
   <div class="row wrap small dim">
     {#if flag.reported}<Status state="review" label={flag.reported === 'fixed' ? 'Reported fixed' : 'Reported duplicate'} size="dense" live={false} written/>{/if}
     {#if flag.priority !== 'medium'}<strong class={flag.priority}>{priorities[flag.priority]}</strong>{/if}

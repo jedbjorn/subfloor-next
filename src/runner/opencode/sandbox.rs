@@ -15,7 +15,6 @@
 use super::{Launch, forward, lead};
 use crate::{
     commands::Mode,
-    questions,
     runner::{Job, confine, process},
     vault::{accounts::Account, providers},
 };
@@ -147,13 +146,7 @@ impl Launch {
             .as_deref()
             .context("Choose an OpenCode provider/model")?;
         let shell = job.shell().then_some(job.commands);
-        let mut base = settings(
-            account,
-            model,
-            Files::of(job),
-            questions::enabled(job),
-            shell,
-        )?;
+        let mut base = settings(account, model, Files::of(job), shell)?;
         if job.shell() {
             let program = room.setup().join("bash");
             fs::create_dir_all(room.setup())?;
@@ -188,7 +181,7 @@ impl Launch {
 
     /// OpenCode on a saved session without tools, files or network.
     pub(super) fn bare(&self, room: &Room, model: &str, account: &Account) -> Result<Command> {
-        write(room, &settings(account, model, Files::None, false, None)?)?;
+        write(room, &settings(account, model, Files::None, None)?)?;
         self.started(self.closed(room, Files::None)?, room, account)
     }
 
@@ -245,7 +238,7 @@ impl Launch {
     /// The read-only host and what this turn may write there; None with Full
     /// access.
     fn view(&self, room: &Room, job: &Job) -> Result<Option<confine::ReadOnly>> {
-        let closing = job.closing.is_some();
+        let closing = job.closing;
         if !job.investigates() && job.commands == Mode::Full && !closing {
             return Ok(None);
         }
@@ -350,7 +343,6 @@ pub(super) fn settings(
     account: &Account,
     model: &str,
     files: Files,
-    interactive: bool,
     shell: Option<Mode>,
 ) -> Result<Value> {
     let (provider, name) = model
@@ -362,9 +354,6 @@ pub(super) fn settings(
         for tool in ["read", "glob", "grep"] {
             permissions.push(json!({"action":tool,"resource":"*","effect":"allow"}));
         }
-    }
-    if interactive {
-        permissions.push(json!({"action":"question","resource":"*","effect":"allow"}));
     }
     if let Some(mode) = shell {
         for action in [
@@ -446,13 +435,7 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
         ("ollama-cloud", "ollama-cloud"),
         ("openai-compatible", "demo"),
     ] {
-        let cfg = settings(
-            &account(kind, id),
-            &format!("{id}/m-1"),
-            Files::Edit,
-            true,
-            None,
-        )?;
+        let cfg = settings(&account(kind, id), &format!("{id}/m-1"), Files::Edit, None)?;
         let block = &cfg["providers"][id];
         assert_eq!(block["settings"]["apiKey"], "{env:SF_PROXY_TOKEN}");
         assert_eq!(
@@ -470,26 +453,10 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
         let text = cfg.to_string();
         assert!(!text.contains("upstream.example") && !text.contains("SF_OPENCODE_KEY"));
     }
-    assert!(
-        settings(
-            &account("openai", "openai"),
-            "demo/m-1",
-            Files::Read,
-            false,
-            None
-        )
-        .is_err()
-    );
+    assert!(settings(&account("openai", "openai"), "demo/m-1", Files::Read, None).is_err());
     // The shell per mode; an Ask or a review has it without edits.
     let rules = |files, shell| {
-        let cfg = settings(
-            &account("openai", "openai"),
-            "openai/m-1",
-            files,
-            false,
-            shell,
-        )
-        .unwrap();
+        let cfg = settings(&account("openai", "openai"), "openai/m-1", files, shell).unwrap();
         cfg["permissions"]
             .as_array()
             .unwrap()

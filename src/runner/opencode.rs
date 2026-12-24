@@ -5,7 +5,6 @@
 pub(super) mod acp;
 mod approve;
 mod compact;
-mod forms;
 pub(crate) mod forward;
 mod lead;
 mod levels;
@@ -132,8 +131,8 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         "model":model, "endpoint":account.upstream, "checkout":cwd,
         "conversation":job.worktree, "readOnly":ask, "host":job.shell()
     });
-    let kept = !job.isolated() && job.closing.is_none();
-    let (data, saved) = if job.closing.is_some() {
+    let kept = !job.isolated() && !job.closing;
+    let (data, saved) = if job.closing {
         // A copy for this turn alone: the chat's session stays as it is.
         let session = resume(&durable, &scope)?;
         let data = scratch.path().join("data");
@@ -189,7 +188,6 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         (cwd, saved.as_deref()),
         (model, job.effort.as_deref()),
         progress,
-        crate::questions::enabled(job),
     )
     .await?;
     daemon.ready().await?;

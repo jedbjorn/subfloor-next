@@ -58,8 +58,10 @@ use crate::vault::{
 
 pub struct Job {
     /// The hidden turn that writes where a chat stopped (`crate::position`):
-    /// the chat's own session and tools, and nothing it may do or that is kept.
-    pub closing: Option<crate::position::Closing>,
+    /// the chat's own session and tools, so it reads the prompt cache, but
+    /// every tool call is refused, the host is read-only and the harness
+    /// saves nothing.
+    pub closing: bool,
     pub bot_pr: bool,
     pub mixed: Option<crate::helpers::Grant>,
     pub inbox: Option<crate::steering::Inbox>,
@@ -98,6 +100,8 @@ pub struct Job {
     pub machines: Option<crate::environments::broker::Grant>,
     /// The owner's own browser, in their chats.
     pub browser: Option<crate::operator_browser::Grant>,
+    /// Questions to the person; `questions::offered` decides per turn.
+    pub questions: Option<crate::questions::Grant>,
     /// Command access (commands.rs) for every turn with a shell.
     pub commands: crate::commands::Mode,
     /// Linked specs and decisions too large for the prompt, for a review's
@@ -583,7 +587,7 @@ pub async fn run(
     scrub::settle().await;
     let waited = || {
         let questions = job.inbox.as_ref().and_then(|i| i.questions.as_ref());
-        questions.map_or(Duration::ZERO, crate::questions::Grant::waited)
+        questions.map_or(Duration::ZERO, crate::held::Grant::waited)
     };
     let started = process::Started::default();
     let work = process::STARTED.scope(started.clone(), deliver(job, phase, &progress));
@@ -625,9 +629,7 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     if let Some(rules) = &job.rules {
         // A closing turn has the chat's system text and its one task: no news
         // about the rules, and nothing of it is remembered for the chat.
-        rules
-            .brief(job.session.filter(|_| job.closing.is_none()))
-            .await?;
+        rules.brief(job.session.filter(|_| !job.closing)).await?;
     }
     if let Some(inbox) = &job.inbox {
         *inbox.place.lock().expect("a turn's folder") = Some((place.to_owned(), aside.is_some()));
@@ -643,7 +645,7 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     }
     let mut reply = reply?;
     if let Some(rules) = &job.rules
-        && job.closing.is_none()
+        && !job.closing
     {
         rules.given(reply.session, reply.compacted).await?;
     }
@@ -660,7 +662,7 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         tree: String::new(),
         telemetry: reply.telemetry,
         answer: scrub::scrub_owned(reply.answer),
-        question: crate::questions::finish(job).await?,
+        question: crate::held::finish(job).await?,
         session: (!job.snapshot()).then_some(reply.session),
         compacted: reply.compacted,
         diff: String::new(),
@@ -739,7 +741,7 @@ fn clean(diff: String) -> Result<String> {
 }
 
 async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Outcome> {
-    if job.closing.is_some() {
+    if job.closing {
         ensure!(
             matches!(phase, Phase::Direct)
                 && matches!(job.kind.as_str(), "ask" | "build" | "sprint")
@@ -848,9 +850,11 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     });
     let checkout = git::Checkout::prepare(job).await?;
     let mut out = invoke(job, &checkout.path, progress).await?;
-    // The provider adapter has confirmed a final answer. Read-only
-    // structured handoffs returned above and never use this convention.
-    out.question = crate::checkin::question(&out.answer).or(out.question);
+    // Reviewed work stops for a sign-in only the person can enter. Everything
+    // else is a question that holds nobody (`questions`).
+    if matches!(phase, Phase::Develop) {
+        out.question = crate::checkin::question(&out.answer).or(out.question);
+    }
     if out.question.is_some() {
         out.blocked = true;
         out.success = false;

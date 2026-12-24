@@ -43,6 +43,10 @@
   import LimitPause from './LimitPause.svelte'
   import LiveQuestion from './LiveQuestion.svelte'
   import QuestionReceipt from './QuestionReceipt.svelte'
+  import AnsweredCard from './AnsweredCard.svelte'
+  import AskedEntry from './AskedEntry.svelte'
+  import type { AnswerCard } from './questions'
+  import { projectQuestions } from './questions.svelte'
   import RoleMessage from './RoleMessage.svelte'
   import SentFiles from './SentFiles.svelte'
   import { startedWith } from './starters'
@@ -116,9 +120,10 @@
   }
 
   function exchanges(run: Run) {
-    if (!run.questions?.length) return run.inputs
-    const at = (item: LiveInput | Batch) => 'created_ms' in item ? item.created_ms : Date.parse(item.created_at)
-    return [...run.inputs, ...run.questions.filter(q => q.status !== 'pending')].sort((a, b) => at(a) - at(b))
+    const answers = run.answers?.filter(a => a.place === 'live') ?? []
+    if (!run.questions?.length && !answers.length) return run.inputs
+    const at = (item: LiveInput | Batch | AnswerCard) => 'created_ms' in item ? item.created_ms : Date.parse(item.created_at)
+    return [...run.inputs, ...run.questions?.filter(q => q.status !== 'pending') ?? [], ...answers].sort((a, b) => at(a) - at(b))
   }
 
   function position() {
@@ -214,6 +219,7 @@
         {const status = $derived(outcome(run, changedDev(run, ws.project!)))}
         {const unit = $derived(activeUnit(run.delivery))}
         {const woke = $derived(run.role_messages?.find(m => m.place === 'woke'))}
+        {const replies = $derived(run.answers?.filter(a => a.place === 'woke') ?? [])}
         <div class="meta row wrap user">
           {#if start && run === ws.runs[0]}<span class="started"><QuickIcon name={start.key} size={16}/>{start.label}</span>{/if}
           {#if !run.work_ref || run.id !== ws.runs.at(-1)?.id || run.work_ref.id !== ws.thread?.work_ref?.id}
@@ -229,6 +235,8 @@
         {const source = $derived(sourceReference(run.prompt))}
         {#if woke}
           <div class="woke"><RoleMessage message={woke}/></div>
+        {:else if replies.length}
+          {#each replies as card (card.id)}<AnsweredCard {card} role={ws.role}/>{/each}
         {:else if !run.unspoken}
         <div class="prompt">{#if source}{source.before}<a href={source.href} onclick={e => {
           if (!e.button && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
@@ -241,6 +249,7 @@
         {#each run.role_messages?.filter(m => m.place === 'read') ?? [] as note (note.id)}
           <div class="woke"><RoleMessage message={note}/></div>
         {/each}
+        {#each run.answers?.filter(a => a.place === 'read') ?? [] as card (card.id)}<AnsweredCard {card} role={ws.role}/>{/each}
         {#if run.spec_review}
           {const source = $derived(run.spec_review)}
           {const current = $derived(ws.plan.docs.find(d => d.id === source.document_id))}
@@ -256,6 +265,8 @@
         {#each exchanges(run) as item (item.id)}
           {#if 'fields' in item}
             <QuestionReceipt batch={item} unit={item.unit ? unitLabel(item.unit, run.delivery?.units) : undefined}/>
+          {:else if 'items' in item}
+            <AnsweredCard card={item} role={ws.role}/>
           {:else}
             {const retry = $derived(item.status === 'missed' || item.status === 'unconfirmed')}
             {const provider = $derived(providers[item.provider ?? run.provider])}
@@ -313,6 +324,7 @@
           {#each run.role_messages?.filter(m => m.place === 'sent') ?? [] as sent (sent.id)}
             <RoleMessage message={sent}/>
           {/each}
+          {#if run.asked}<AskedEntry asked={run.asked} role={ws.role} show={() => projectQuestions.show(ws.role)}/>{/if}
           {const warning = $derived(run.progress.includes('Output warning'))}
           {#if pending}
             <div class="row wrap current">

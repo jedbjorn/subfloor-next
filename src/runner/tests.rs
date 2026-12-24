@@ -52,7 +52,7 @@ impl Fixture {
 
     fn job(&self, kind: &str, task: &str, script: Option<&str>) -> Job {
         Job {
-            closing: None,
+            closing: false,
             bot_pr: false,
             mixed: None,
             inbox: None,
@@ -76,6 +76,7 @@ impl Fixture {
             records: None,
             machines: None,
             browser: None,
+            questions: None,
             commands: Default::default(),
             scope: Vec::new(),
             full: None,

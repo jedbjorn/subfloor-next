@@ -12,7 +12,8 @@ FROM (
                  WHEN s.at='escalated' OR r.reserve_held
                      OR (r.question IS NOT NULL AND NOT r.question_set_aside) THEN 'waiting' END
              WHEN r.status='queued' THEN 'queued'
-             WHEN EXISTS(SELECT FROM pending_questions q WHERE q.run_id=r.id) THEN 'waiting'
+             WHEN EXISTS(SELECT FROM pending_questions q WHERE q.run_id=r.id)
+                 OR (NOT r.input_open AND EXISTS(SELECT FROM questions q WHERE q.run_id=r.id AND q.status='open' AND q.due_at>now())) THEN 'waiting'
              WHEN r.delivery IS NULL THEN 'building'
              ELSE CASE WHEN s.at='planning' THEN 'planning'
                  WHEN s.at IN ('checking','driving','review') THEN 'review'

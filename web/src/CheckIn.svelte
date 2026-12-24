@@ -3,7 +3,7 @@
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import Server from '@lucide/svelte/icons/server'
   import MessagesSquare from '@lucide/svelte/icons/messages-square'
-  import { api, message, timestamp, type CheckGroup, type CheckIn, type CheckItem, type MessageWait } from './api'
+  import { api, message, timestamp, type AskedGroup, type CheckGroup, type CheckIn, type CheckItem, type MessageWait } from './api'
   import { roleName, stalledLine } from './roleMessages'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
@@ -25,6 +25,9 @@
   import { refusalLine } from './refusal'
   import { mergeWords } from './merge'
   import MergeAction from './MergeAction.svelte'
+  import { roleName as askerName } from './questions'
+  import { opsQuestions, projectQuestions, unsentAmong } from './questions.svelte'
+  import { ops } from './ops.svelte'
 
   let { visit, research, leave }: {
     visit: (item: CheckItem, review?: boolean) => void
@@ -82,6 +85,21 @@
   function openAsked(conversation: string, project: string) {
     leave?.()
     ws.openThread(conversation, undefined, project)
+  }
+
+  // The chat that asked, or a new one with that role when it is gone: its
+  // questions are there too.
+  function answer(group: AskedGroup) {
+    leave?.()
+    if (group.role === 'OPS') {
+      opsQuestions.show('OPS')
+      if (group.conversation_id) ops.visit(group.conversation_id)
+      ws.devOps()
+      return
+    }
+    projectQuestions.showIn(group.role, group.project_id)
+    ws.navigate({ tab: 'Chats', project: group.project_id, conversation: group.conversation_id,
+      draft: group.conversation_id ? undefined : group.role, context: undefined, stream: undefined, review: undefined })
   }
 
   function openForm(wait: { conversation_id: string; project_id: string; run_id: string }) {
@@ -153,13 +171,34 @@
     <section aria-label={group.title}>
       <h3 class="row">
         {#if group.key === 'questions'}<Status state="you" size="heading" decorative written label=""/>{/if}
-        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) + (items.decisions?.length ?? 0) + (items.cards?.length ?? 0) + (items.launches?.length ?? 0) : 0)}</span>
+        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) + (items.decisions?.length ?? 0) + (items.cards?.length ?? 0) + (items.launches?.length ?? 0) + (items.asked?.reduce((n, a) => n + a.count, 0) ?? 0) : 0)}</span>
         {#if group.key === 'recent'}<small class="dim">Last 24 hours</small>{/if}
       </h3>
       {#if rows.length < total}
         <p class="dim small">Showing the latest {rows.length} of {total}</p>
       {/if}
       {#if group.key === 'questions'}
+        {#each items.asked ?? [] as wait (wait.ids[0])}
+          {const unsent = $derived(unsentAmong(wait.ids))}
+          {const more = $derived([wait.count > 3 && 'and ' + (wait.count - 3) + ' more', unsent && unsent + (unsent === 1 ? ' answer' : ' answers') + ' not sent'].filter(Boolean))}
+          <Card as="article" class="item question asked">
+            <div class="row wrap meta small dim">
+              <span class="row source">
+                {#if wait.role === 'OPS'}<Server size={14}/><strong>DevOps</strong>
+                {:else}<FolderGit2 size={14}/><strong>{wait.project_name}</strong>{/if}
+              </span>
+              <span class="row">{#if wait.role !== 'OPS'}<span class="mono">{wait.role}</span>{/if}
+                <time datetime={new Date(wait.created_ms).toISOString()}>{timestamp(new Date(wait.created_ms).toISOString())}</time></span>
+            </div>
+            <h4 class="row"><Status state="you" label="Question for you" size="dense" decorative/> {wait.title ?? askerName(wait.role) + ' · Deleted chat'}</h4>
+            {#if wait.role_message}<p class="small dim">{roleName(wait.role_message.from_role)} {wait.role_message.kind === 'escalation' ? 'escalated' : 'asked'}: {wait.role_message.subject}</p>{/if}
+            <ol>{#each wait.questions as text}<li title={text}>{text}</li>{/each}</ol>
+            {#if more.length}<p class="small dim">{more.join(' · ')}</p>{/if}
+            <div class="row actions">
+              <button class="link open" onclick={() => answer(wait)}>Answer in chat <ArrowRight size={14}/></button>
+            </div>
+          </Card>
+        {/each}
         {#each items.merges ?? [] as pr (pr.run_id)}
           {const words = $derived(mergeWords(pr))}
           <Card as="article" class="item question">
@@ -324,7 +363,7 @@
           </div>
         </Card>
       {:else}
-        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length || items.decisions?.length || items.cards?.length || items.launches?.length)}<p class="dim small">{group.empty}</p>{/if}
+        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length || items.decisions?.length || items.cards?.length || items.launches?.length || items.asked?.length)}<p class="dim small">{group.empty}</p>{/if}
       {/each}
     </section>
   {/each}
@@ -351,6 +390,8 @@
 {/if}
 
 <style>
+  :global(.asked) ol { list-style: none; padding: 0; margin: 4px 0; display: grid; gap: 4px }
+  :global(.asked) li { font-size: 13px; font-weight: 500; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere }
   .scope { margin-bottom: 18px }
   .alert { margin-bottom: 12px }
   section { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px }

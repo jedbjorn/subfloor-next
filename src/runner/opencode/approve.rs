@@ -3,7 +3,7 @@
 //! prompt when a call is refused, so a refusal is followed by one more
 //! prompt that says what the person decided.
 use crate::{
-    questions,
+    held,
     runner::{Job, approval, process::Interactive},
 };
 use anyhow::{Result, bail};
@@ -24,7 +24,7 @@ struct Waiting<'a> {
     allow: String,
     reject: String,
     what: String,
-    reply: questions::Pending<'a>,
+    reply: held::Pending<'a>,
 }
 
 fn option(params: &Value, kind: &str) -> Option<String> {
@@ -99,7 +99,7 @@ impl<'a> Approvals<'a> {
             .await
     }
 
-    pub async fn reply(&mut self) -> Result<questions::Reply> {
+    pub async fn reply(&mut self) -> Result<held::Reply> {
         self.waiting.as_mut().unwrap().reply.as_mut().await
     }
 
@@ -107,7 +107,7 @@ impl<'a> Approvals<'a> {
         &mut self,
         cli: &mut Interactive,
         job: &Job,
-        reply: questions::Reply,
+        reply: held::Reply,
     ) -> Result<()> {
         let waiting = self.waiting.take().unwrap();
         let chosen = if approval::allowed(&reply) {
@@ -124,7 +124,7 @@ impl<'a> Approvals<'a> {
     /// The prompt ended: no answer is awaited any more.
     pub async fn withdraw(&mut self, job: &Job) -> Result<()> {
         if self.waiting.take().is_some() {
-            questions::withdraw(job).await?;
+            held::withdraw(job).await?;
         }
         Ok(())
     }

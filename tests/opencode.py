@@ -298,8 +298,17 @@ def check(h, project, fresh):
     refused = wait(launch("Continue", conversation_id=broken["conversation_id"]), "failed")
     assert "could not reopen" in refused["progress"] and not refused["answer"] and not session(refused)
     assert wait(h.cli("admin", pid, "How does the test work?", *manual), "complete")["model"] == SECOND
-    blocked = wait(launch("ask for decision"), "blocked")
-    assert blocked["question"] == "Which currency?"
+    asking = wait(launch("ask for decision"), "complete")
+    assert asking["asked"] == {"count": 1, "open": 1} and "Which currency?" not in asking["answer"]
+    asked, = [q for q in request("questions")["questions"] if q["run_id"] == asking["id"]]
+    assert asked["question"] == "Which currency?" and asked["options"][0] == {"label": "Yes", "description": "", "recommended": True}
+    request("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": asked["id"], "choice": 1, "comment": "Euros"}]})
+    for _ in range(200):
+        rows = request("state?conversation=" + asking["conversation_id"])["runs"]
+        if len(rows) == 2 and all(r["status"] == "complete" for r in rows):
+            break
+        time.sleep(.1)
+    assert [r["answers"][0]["items"][0]["comment"] for r in rows if r["answers"]] == ["Euros"], rows
     print("✓ Explicit CLI leads, saved choices, private resume after restart, model swap and missing usage", flush=True)
 
     held = launch("hold for steering")
@@ -330,45 +339,9 @@ def check(h, project, fresh):
     file_exposure(h, launch)
     print("✓ Typed steering, private cancellation, retry and cross-provider history without partial text", flush=True)
 
-    chart = launch("Choose two chart series")
-    h.await_input(chart, lambda r:r["questions"] and r["questions"][0]["status"] == "pending")
-    form, = request("questions")
-    item, = form["fields"]
-    assert form["run_id"] == chart["id"] and item["min"] == item["max"] == 2
-    assert item["multiple"] and not item["custom"] and "series-0" not in str(form)
-    url_answer = f"runs/{chart['id']}/questions/{form['id']}"
-    for indexes, text in [([1],""), ([0,1,2],""), ([1],"Other")]:
-        request(url_answer, {"id":str(uuid.uuid4()),"answers":[dict(choices=indexes,text=text)]}, status=400)
-    request(url_answer, {"id":str(uuid.uuid4()),"answers":[dict(choices=[2,0],text="")]})
-    chart_done = wait(chart,"complete")
-    assert [q["status"] for q in chart_done["questions"]] == ["sent"]
-    transferred = wait(launch("repeat context",selection=CODEX,conversation_id=chart["conversation_id"]), "complete")
-    assert '["Fees","Orders"]' in transferred["answer"]
-    assert all(v not in transferred["answer"] for v in ("series-2","Credits","toolCallId","api_key"))
-    withdrawn = launch("Choose two chart series then withdraw")
-    removed = wait(withdrawn,"complete")["questions"]
-    assert len(removed) == 1 and removed[0]["status"] == "interrupted" and not request("questions")
-    request(f"runs/{withdrawn['id']}/questions/{removed[0]['id']}", {"id":str(uuid.uuid4()),"skip":True},status=409)
+    # Its own question tool is off; a form that comes anyway is refused.
     assert not wait(launch("test unsupported permission"),"failed")["questions"]
-    print("✓ Bound ACP request and tool IDs, native values, selection limits, withdrawal and clean handoff", flush=True)
-
-    # The fake child asserts the wire content: {"q0":"blue"} or {"q0_custom":"teal"}.
-    for suffix, answer in (("", dict(choices=[1], text="")), (" typed", dict(choices=[], text="teal"))):
-        color = launch("Choose a recorded color" + suffix)
-        h.await_input(color, lambda r:r["questions"] and r["questions"][0]["status"] == "pending")
-        form, = request("questions")
-        item, = form["fields"]
-        assert item["header"] == "Color Preference" and item["question"] == "Which color do you prefer?"
-        assert item["custom"] and not item["multiple"] and item["min"] == item["max"] == 1
-        assert [o["label"] for o in item["options"]] == ["red", "blue"] and "single_select" not in str(form)
-        request(f"runs/{color['id']}/questions/{form['id']}", {"id":str(uuid.uuid4()),"answers":[answer]})
-        done = wait(color, "complete")
-        assert [q["status"] for q in done["questions"]] == ["sent"] and done["answer"] == "OpenCode checked the calculator."
-        assert done["questions"][0]["answers"] == [answer]
-    unsupported = wait(launch("Choose a recorded color unsupported"), "blocked")
-    assert unsupported["question"] == "OpenCode asked something Subfloor cannot show. Tell it how to go on in chat.", unsupported
-    assert not unsupported["questions"] and not request("questions")
-    print("✓ Recorded OpenCode question with model-added keys answered by choice and by text. An unsupported form stopped visibly", flush=True)
+    print("✓ OpenCode asks with sf_question, and the answer goes back to its session", flush=True)
 
     direct = wait(launch("Fix addition", kind="build"), "verified")
     assert "a + b" in direct["diff"] and not direct["jobs"]

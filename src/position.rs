@@ -20,15 +20,6 @@ pub(crate) use api::routes;
 pub(crate) use closing::{pass, recover};
 pub(crate) use opening::{Late, Opening, late, start};
 
-/// Marks a closing turn's job (`runner::Job::closing`): the chat's own
-/// session and tools, so it reads the prompt cache, but every tool call is
-/// refused, the host is read-only and the harness saves nothing.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Closing {
-    /// The chat's turns are offered the question tool, so it stays listed.
-    pub questions: bool,
-}
-
 /// The answer to any tool call of a closing turn.
 pub(crate) const REFUSED: &str = "No tools in this turn. Answer with the note alone.";
 

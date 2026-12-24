@@ -18,6 +18,9 @@
   import { modeNames, seatLabel, seatName } from './team'
   import { workspace as ws } from './workspace.svelte'
   import Composer from './Composer.svelte'
+  import QuestionPanel from './QuestionPanel.svelte'
+  import { projectQuestions } from './questions.svelte'
+  import { split, type Question } from './questions'
   import Deferred from './Deferred.svelte'
   import RunStatus from './RunStatus.svelte'
   import { Button, QuickIcon, RoleCode, SectionLabel, Segmented, Status } from './lib/ui'
@@ -52,6 +55,14 @@
   let reviewable = $derived(ws.linkedRuns.filter(r => r.kind !== 'ask'))
   let current = $derived(reviewable.find(r => r.id === ws.route.review))
   let query = $state('')
+  let composer = $state<ReturnType<typeof Composer>>()
+  let asked = $derived(split(projectQuestions.live, ws.role, ws.thread?.id))
+  let panelOut = $derived(!inbox && !current && !unavailable && projectQuestions.out(ws.role) &&
+    [...asked.here, ...asked.earlier].some(q => q.status === 'open'))
+  function openAsker(q: Question) {
+    if (compact.current) projectQuestions.fold(ws.role)
+    ws.openThread(q.conversation_id!)
+  }
   let featureId = $derived(ws.thread ? ws.runs.at(-1)?.feature_id : ws.route.context)
   let feature = $derived(ws.plan.features.find(f => f.id === featureId))
   let title = $derived(current ? 'Run history' : ws.thread?.work_ref ? workLabel(ws.thread) : ws.thread?.title ?? 'New chat')
@@ -109,7 +120,7 @@
       {ws.syncMessage}<button class="link" onclick={() => ws.refresh()}>Refresh</button>
     </div>
   {/if}
-  <div class="split-view">
+  <div class={['split-view', { asks: panelOut }]}>
     {#if !compact.current || inbox}
       <aside class="sidebar" aria-label="Conversation history">
         {#if !compact.current}
@@ -247,10 +258,17 @@
           </Deferred>
         {:else}
           {#key ws.thread?.id ?? (ws.role + '/' + (ws.route.context ?? ''))}
-            <Composer/>
+            <Composer bind:this={composer}/>
           {/key}
         {/if}
       </section>
+      {#if !current && !unavailable}
+        {#key ws.project!.id + '/' + (ws.thread?.id ?? ws.role)}
+          <QuestionPanel questions={projectQuestions} role={ws.role} conversation={ws.thread?.id}
+            code={ws.thread && seatLabel(ws.project!, ws.thread.role, ws.thread.lane)} working={active(ws.runs.at(-1)?.status)}
+            discuss={q => composer?.discuss(q)} move={text => composer?.move(text)} openChat={openAsker}/>
+        {/key}
+      {/if}
     {/if}
   </div>
 </WorkspacePage>
@@ -258,6 +276,13 @@
 
 <style>
   @media (max-width: 380px) { .jobs-title { display: none } }
+  /* The questions of this chat are a third column; without room for three they take the list's. */
+  .split-view { grid-template-columns: var(--sidebar-width) minmax(0, 1fr) auto; position: relative }
+  @media (max-width: 1180px) and (min-width: 861px) {
+    .split-view.asks { grid-template-columns: var(--role-width) minmax(0, 1fr) auto }
+    .asks .history { display: none }
+  }
+  @media (max-width: 860px) { .split-view { grid-template-columns: minmax(0, 1fr) } }
   .feature { padding: 8px var(--gutter); border-bottom: 1px solid var(--line); background: var(--selection); max-height: 18dvh; overflow-y: auto }
   .feature .link { flex-shrink: 1; text-align: left; white-space: normal; overflow-wrap: anywhere }
   .feature small { flex: none }

@@ -38,7 +38,7 @@ pub(crate) fn job(kind: &str, provider: &str, research: bool) -> Job {
         )
     });
     Job {
-        closing: None,
+        closing: false,
         bot_pr: false,
         mixed: None,
         inbox: None,
@@ -65,6 +65,7 @@ pub(crate) fn job(kind: &str, provider: &str, research: bool) -> Job {
         records: None,
         machines: None,
         browser: None,
+        questions: None,
         commands: Default::default(),
         scope: Vec::new(),
         full: None,
@@ -112,6 +113,27 @@ async fn each_job_gets_exactly_its_tools_on_every_harness() {
     for (spec, shared) in specs[1..].iter().zip(&research) {
         assert_eq!(spec.description, shared.description);
         assert_eq!(spec.schema, shared.schema);
+    }
+}
+
+fn asks() -> crate::questions::Grant {
+    let id = Uuid::from_u128;
+    crate::questions::Grant::new(&app(), "local", Some(id(1)), id(2), id(3), "REV")
+}
+
+#[tokio::test]
+async fn questions_come_last_for_every_role_and_harness() {
+    for provider in ["codex", "claude", "opencode"] {
+        for kind in [
+            "ask", "build", "sprint", "review", "ops", "snapshot", "research",
+        ] {
+            let mut job = job(kind, provider, true);
+            job.questions = Some(asks());
+            let tools = LeadTools::new(&job);
+            let lead = !matches!(kind, "snapshot" | "research");
+            assert_eq!(tools.handles("sf_question"), lead, "{provider} {kind}");
+            assert_eq!(tools.names().last() == Some(&"sf_question"), lead);
+        }
     }
 }
 
@@ -228,11 +250,12 @@ async fn open_calls_finish_in_any_order() {
 async fn a_closing_turn_lists_the_chats_tools_and_answers_none() {
     for provider in ["codex", "claude", "opencode"] {
         let mut job = job("ask", provider, true);
+        job.questions = Some(asks());
         let names = LeadTools::new(&job).names();
-        job.closing = Some(crate::position::Closing { questions: true });
+        assert!(names.contains(&"sf_question"));
+        job.closing = true;
         let mut tools = LeadTools::new(&job);
         assert_eq!(tools.names(), names);
-        assert!(crate::questions::enabled(&job));
         for name in names {
             let args = serde_json::json!({"query": "help"});
             let reply = ready(

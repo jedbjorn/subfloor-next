@@ -24,6 +24,7 @@ mod full;
 mod github;
 mod handoff;
 mod harness_updates;
+mod held;
 mod helpers;
 mod history;
 mod instance;
@@ -326,6 +327,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(outputs::routes())
         .merge(limits::routes())
         .merge(planning::routes())
+        .merge(questions::routes())
         .merge(research::routes())
         .merge(rules::routes())
         .merge(scheduler::routes())
@@ -338,8 +340,8 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/status", get(api::status))
         .route("/api/local/link", post(auth::local::link))
         .route("/api/check-in", get(checkin::list))
-        .route("/api/questions", get(questions::list))
-        .route("/api/runs/{id}/questions/{batch}", post(questions::submit))
+        .route("/api/held", get(held::list))
+        .route("/api/runs/{id}/held/{batch}", post(held::submit))
         .route("/api/state", get(api::state))
         .route("/api/events", get(events))
         .route("/api/projects", post(api::add_project))
@@ -606,6 +608,7 @@ async fn daemon() -> Result<()> {
     tokio::spawn(github::draft::worker(app.clone(), stop.clone()));
     tokio::spawn(conductor::parallel::worker(app.clone(), stop.clone()));
     tokio::spawn(messages::worker(app.clone(), stop.clone()));
+    tokio::spawn(questions::worker(app.clone(), stop.clone()));
     // After jobs::recover: leases of runs the restart ended are released
     // with the cleanup check, and interrupted host work resumes.
     tokio::spawn(environments::boxes::driver(app.clone(), stop.clone()));

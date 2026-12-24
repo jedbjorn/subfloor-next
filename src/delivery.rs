@@ -685,7 +685,7 @@ impl Sprint<'_> {
 
     async fn updates(&self) -> Result<Vec<(String, bool)>> {
         let updates = sqlx::query_as::<_, (String,bool)>(
-            "SELECT body,stage='repair' FROM operator_updates WHERE run_id=$1 ORDER BY created_at,position",
+            "SELECT body,coalesce(stage='repair',false) FROM operator_updates WHERE run_id=$1 ORDER BY created_at,position",
         )
         .bind(self.id)
         .fetch_all(&self.app.db)
@@ -696,7 +696,16 @@ impl Sprint<'_> {
     // Independent roles start fresh. Give each the same requested guide
     // excerpts without adding them to the published records or scope.
     fn communication(&self) -> String {
-        self.shared(crate::records::READ_GUIDANCE)
+        let mut guidance = self.shared(crate::records::READ_GUIDANCE);
+        if self.asks() {
+            guidance.push_str(crate::questions::STEP);
+        }
+        guidance
+    }
+
+    /// Whether this work's steps carry `sf_question` (`jobs::execute`).
+    fn asks(&self) -> bool {
+        !self.plan.yolo && self.plan.bot_pr.is_none() && self.plan.maintenance_base.is_none()
     }
 
     /// The same for a delivery's own repair turn, with both records tools.
@@ -901,8 +910,24 @@ impl Sprint<'_> {
     /// checks and review. Told once: an unknown key it then leaves waits for
     /// a person when the pull request opens, and a vault value ends the step.
     async fn edit(&mut self, job: &mut Job, stop: &mut watch::Receiver<bool>) -> Result<Outcome> {
+        if let Some(questions) = &job.questions {
+            questions.waits(true);
+        }
         let mut first =
             jobs::dispatch(self.app, self.id, self.login, job, Phase::Develop, stop).await?;
+        // What it asked and still waits for: the answers, or after ten
+        // minutes the host's word to decide, in the same session.
+        while job.questions.is_some()
+            && first.question.is_none()
+            && first.session.is_some()
+            && let Some(text) =
+                crate::questions::after_step(self.app, self.id, self.login, stop).await?
+        {
+            first = self.again(job, first, text, stop).await?;
+        }
+        if let Some(questions) = &job.questions {
+            questions.waits(false);
+        }
         let blocked = || anyhow::anyhow!(crate::vault::scrub::BLOCKED);
         let asks = first.question.is_some() || self.plan.bot_pr.is_some();
         let found = if asks || first.session.is_none() {
@@ -920,7 +945,25 @@ impl Sprint<'_> {
         let stage = self.plan.stage.clone();
         self.save(&stage, "DEV is taking a secret out", None)
             .await?;
-        let prompt = std::mem::replace(&mut job.prompt, crate::github::boundary::receipt(&found));
+        let last = self
+            .again(job, first, crate::github::boundary::receipt(&found), stop)
+            .await?;
+        if last.held.is_some() {
+            return Err(blocked());
+        }
+        Ok(last)
+    }
+
+    /// One more message in the session of an editing turn that just ended,
+    /// as part of the same turn.
+    async fn again(
+        &mut self,
+        job: &mut Job,
+        mut first: Outcome,
+        text: String,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<Outcome> {
+        let prompt = std::mem::replace(&mut job.prompt, text);
         let session = std::mem::replace(&mut job.session, first.session);
         let mixed = job.mixed.take();
         let result = jobs::dispatch(self.app, self.id, self.login, job, Phase::Develop, stop).await;
@@ -928,9 +971,6 @@ impl Sprint<'_> {
         job.session = session;
         job.mixed = mixed;
         let mut last = result?;
-        if last.held.is_some() {
-            return Err(blocked());
-        }
         last.telemetry.after(std::mem::take(&mut first.telemetry));
         last.readings_saved &= first.readings_saved;
         last.compacted |= first.compacted;
@@ -985,9 +1025,7 @@ Major findings: {findings}
             communication = self.dev_communication(),
             chat = jobs::CHAT,
             yolo = self.plan.yolo_guidance(),
-            interactive = if self.plan.yolo {
-                ""
-            } else if job.inbox.as_ref().is_some_and(|i| i.questions.is_some()) {
+            interactive = if self.asks() {
                 crate::questions::GUIDANCE
             } else {
                 ""

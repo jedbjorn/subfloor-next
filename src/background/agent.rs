@@ -19,6 +19,7 @@ pub struct Agent {
     pub conversation: Uuid,
     pub project: Uuid,
     pub login: String,
+    pub questions: Option<crate::questions::Grant>,
 }
 
 #[derive(Deserialize)]
@@ -26,9 +27,19 @@ pub struct Agent {
 enum Request {
     Start(Start),
     List,
-    Status { id: i64 },
-    Tail { id: i64 },
-    Kill { id: i64 },
+    Status {
+        id: i64,
+    },
+    Tail {
+        id: i64,
+    },
+    Kill {
+        id: i64,
+    },
+    /// `sf-question`: the tool for whatever runs in the shell.
+    Question {
+        args: Value,
+    },
 }
 
 impl Agent {
@@ -47,6 +58,12 @@ impl Agent {
             .mode(0o700)
             .open(dir.join("sc"))?;
         client.write_all(include_bytes!("../../scripts/sc"))?;
+        fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o700)
+            .open(dir.join("sf-question"))?
+            .write_all(b"#!/bin/sh\nexec \"$(dirname \"$0\")/sc\" question \"$@\"\n")?;
         fs::OpenOptions::new()
             .create_new(true)
             .write(true)
@@ -94,6 +111,17 @@ impl Agent {
                 Ok(job)
             }
             Request::Kill { id } => scope.cancel(id).await,
+            Request::Question { args } => {
+                let Some(grant) = &self.questions else {
+                    return Err(bad(
+                        "This work decides by itself. Go on with the choice you recommend.",
+                    ));
+                };
+                match crate::questions::run(grant, args).await {
+                    Ok(text) => Ok(json!({ "text": text })),
+                    Err(text) => Ok(json!({ "error": text })),
+                }
+            }
         }
     }
 

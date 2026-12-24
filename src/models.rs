@@ -424,7 +424,9 @@ pub async fn select(
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(|| bad("Start a conversation before continuing a previous turn."))?;
-        if last.id != previous || last.workload.as_deref() != workload {
+        // A turn launched without a choice has none stored; the host goes on as medium.
+        let same = last.workload.as_deref().unwrap_or("medium") == workload.unwrap_or("medium");
+        if last.id != previous || !same {
             return Err(conflict(
                 "The conversation changed. Review the latest turn and try again.",
             ));

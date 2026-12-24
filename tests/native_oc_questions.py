@@ -9,39 +9,27 @@ import native_opencode as oc
 
 
 ASK = "Draft an order report."
-AFTER = "Group the report by region."
+SUBTOTAL = "Include a subtotal"
 FOLLOW = "Summarize my previous choices."
-BEFORE = "Compare the report options."
-REDIRECT = "Compare annual reports instead."
-SKIP = "Consider a report subtitle if useful."
-RESUME = "Omit the subtitle and finish."
 CANCEL = "Prepare a quarterly report."
 DENY = "Check access to project files."
+SECRET = "Assess the archive."
 BUILD = "Fix report totals and add a test. REV_REPAIR QUESTION_SCOPE"
-PARTIAL = "Fix the calculation before choosing a layout."
-EXPIRE = "Which report format is missing?"
-FORMAT = dict(header="Layout", question="How should the report open?",
-              options=[dict(label="Summary first", description="Lead with the key findings."),
+MISSED = "Fix the calculation before choosing a layout."
+FORMAT = dict(topic="Layout", question="How should the report open?",
+              options=[dict(label="Summary first", description="Lead with the key findings.", recommended=True),
                        dict(label="Keep headings compact", description="Leave more space for the figures.")])
-SECTIONS = dict(header="Sections", question="Which sections should the report include?", multiple=True,
+SECTIONS = dict(topic="Sections", question="Which section should the report include?",
                 options=[dict(label="Trends", description="Compare results over time."),
                          dict(label="Forecast", description="Estimate future orders.")])
-FOOTER = dict(header="Footer", question="What belongs at the bottom of the page?", options=[])
-# Shape recorded from a real gpt-oss:20b call: OpenCode accepts the extra keys.
-COLOR = dict(header="Color Preference", question="Which color do you prefer?", type="single_select",
-             options=[dict(label=c, description=c, value=c) for c in ("red", "blue")])
-RECORDED = "Pick the chart color."
-UNSUPPORTED = "OpenCode asked something Subfloor cannot show. Tell it how to go on in chat."
-BLOCKED = {
-    "Assess the archive.": [dict(FORMAT, question="Is ghp_"+"a1B2"*9+" the right one?")],
-    "Look at the report template.": [dict(FORMAT, secret=True)],
-    "Compare both layouts.": [FORMAT, FORMAT],
-}
-STARTED, ANSWERED = threading.Event(), threading.Event()
+# OpenCode's own tool is off in every turn.
+NATIVE = ("question", dict(questions=[dict(header="Layout", question="Which one?", options=[
+    dict(label="A", description="a"), dict(label="B", description="b")])]))
+ASKED, WAITING = threading.Event(), threading.Event()
 
 
 def question(*fields):
-    return "question", dict(questions=fields)
+    return "subfloor_sf_question", dict(questions=fields)
 
 
 class Provider(oc.Provider):
@@ -50,28 +38,21 @@ class Provider(oc.Provider):
         if ASK in history:
             if FOLLOW in history:
                 return [], "The saved layout and sections are unchanged."
-            if AFTER in history:
-                return [], "Grouped by region."
+            if SUBTOTAL in history:
+                return [], "The subtotal is included."
             if sum(m["role"] == "tool" for m in messages) == 2:
-                ANSWERED.set()
-                time.sleep(3)  # This stream should be cancelled by steering.
-            return [question(FORMAT, SECTIONS), question(FOOTER)], "Unsteered."
-        if BEFORE in history:
-            if REDIRECT not in history:
-                STARTED.set()
+                ASKED.set()
+                time.sleep(3)  # This stream should be cancelled by the answer.
+            return [question(FORMAT, SECTIONS), NATIVE], "Went on without it."
+        if CANCEL in history and "The person went through your questions" in history:
+            return [], "The report follows the answer."
+        if CANCEL in history:
+            if any(m["role"] == "tool" for m in messages):
+                WAITING.set()
                 time.sleep(3)
             return [question(FORMAT)], "Unexpected continuation."
-        if RESUME in history:
-            return [], "Subtitle omitted."
-        if RECORDED in history:
-            return [question(COLOR)], "Using the chosen color."
-        if EXPIRE in history:
-            return [question(FORMAT)], "Chose the summary myself."
-        if SKIP in history or CANCEL in history:
-            return [question(FORMAT)], "Unexpected continuation."
-        for marker, fields in BLOCKED.items():
-            if marker in history:
-                return [question(*fields)], "Unexpected continuation."
+        if SECRET in history:
+            return [question(dict(FORMAT, question="Is ghp_"+"a1B2"*9+" the right one?"))], "Did not ask."
         if DENY in history:
             return [
                 ("read", {"path": "calculator.py"}),
@@ -79,16 +60,13 @@ class Provider(oc.Provider):
                 ("write", {"path": "unwanted", "content": "blocked"}),
                 ("edit", {"path": "calculator.py", "oldString": "a - b", "newString": "a * b"}),
             ], "Checked project file access."
-        assert BUILD in history or PARTIAL in history
+        assert BUILD in history or MISSED in history
         if "One authorized repair." in history:
             return [question(FORMAT),
                     ("write", {"path":"test_add.py",
                                "content":"# missing addition regression test\nfrom calculator import add\nassert add(1,2)==3\n"})], "Added a test."
-        edits = [("read", {"path":"calculator.py"}),
-                 ("edit", {"path":"calculator.py", "oldString":"a - b", "newString":"a + b"})]
-        if PARTIAL in history:
-            return [*edits, question(FORMAT)], "Unexpected continuation."
-        return [question(FORMAT), *edits], "Fixed totals."
+        return [question(FORMAT), ("read", {"path":"calculator.py"}),
+                ("edit", {"path":"calculator.py", "oldString":"a - b", "newString":"a + b"})], "Fixed totals."
 
 
 def exercise(h, repo):
@@ -110,138 +88,86 @@ def exercise(h, repo):
     def outputs(call):
         return [m["content"] for m in call["messages"] if m["role"] == "tool"]
 
-    def pending(turn, stage=None):
-        row = h.await_input(turn, lambda r:any(q["status"]=="pending" for q in r["questions"]))
-        q, = api("questions")
-        assert q["run_id"] == turn["id"] and q["provider"] == "opencode" and q["stage"] == stage
-        assert q["status"] == "pending" and q["answers"] is None
-        assert q["id"] == row["questions"][-1]["id"] and "ses_" not in str(q)
-        if stage:
-            assert len(row["delivery"]["rounds"]) == (0 if stage == "development" else 1)
-        return f"runs/{turn['id']}/questions/{q['id']}", q["fields"]
+    def waiting(turn):
+        return [q for q in api("questions?project="+project["id"])["questions"]
+                if q["status"] == "open" and q["run_id"] == turn["id"]]
 
-    def answer(url, *values, status=200):
-        data = {"answers":[dict(choices=choices, text=text) for choices,text in values]} if values else {"skip":True}
-        api(url, {"id":str(uuid.uuid4()),**data}, status=status)
+    def answer(turn, *values, stage=None):
+        if stage:
+            row = h.await_input(turn, lambda r:r["progress"] == "DEV waits for your answer" and r["delivery"]["stage"] == stage, 40)
+            assert row["delivery"]["stage"] == stage
+            assert len(row["delivery"]["rounds"]) == (0 if stage == "development" else 1)
+        rows = waiting(turn)
+        assert len(rows) == len(values) and "ses_" not in str(rows), rows
+        api("questions/submit", {"id":str(uuid.uuid4()), "answers":[
+            dict(id=q["id"], choice=choice, comment=text) for q,(choice,text) in zip(rows,values)]})
 
     run = ask(ASK)
-    url, (layout, sections) = pending(run)
-    assert layout["max"] == layout["min"] == sections["min"] == 1 and sections["max"] == 3
-    assert layout["custom"] and sections["custom"] and not layout["multiple"] and sections["multiple"]
-    assert layout["options"] == FORMAT["options"] and sections["options"] == SECTIONS["options"]
-    steer = "runs/"+run["id"]+"/steer"
-    api(steer, h.update("Hold this draft."), status=409)
-    answer(url, ([1],""), ([0,1],"Refunds"))
-    typed, (footer,) = pending(run)
-    assert footer["custom"] and footer["options"] == []
-    answer(url, ([0],""), ([1],""), status=409)
-    answer(typed, ([],"Include a subtotal"))
-    h.await_input(run, lambda r:ANSWERED.is_set())
-    api(steer, h.update(AFTER))
+    h.await_input(run, lambda r:ASKED.is_set() and r["input_open"])
+    answer(run, (1,""), (0,SUBTOTAL))
     done = h.wait_for(run, "complete")
-    assert done["answer"] == "Grouped by region." and done["inputs"][0]["status"] == "accepted"
-    assert [q["status"] for q in done["questions"]] == ["sent","sent"]
+    assert done["answer"] == "The subtotal is included." and done["asked"] == {"count":2,"open":0}, done
+    assert not done["inputs"] and [a["place"] for a in done["answers"]] == ["live"]
     cid = run["conversation_id"]
     resumed = h.wait_for(ask(FOLLOW,conversation_id=cid), "complete")
-    assert resumed["context_stats"]["resumed"] and not resumed["questions"]
+    assert resumed["context_stats"]["resumed"]
     assert h.sql(f"SELECT count(distinct session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
-    initial, picked, custom, redirected, again = calls(ASK)
-    # The manual, research and the records, from Subfloor's own MCP server, for a PLN/DEV/ADM lead.
-    lead = oc.LEAD_TOOLS
-    assert tools(initial) == {"read","glob","grep","question"} | oc.WORK | lead, tools(initial)
-    assert all(c["tools"] == initial["tools"] for c in (picked,custom,redirected,again))
-    assert "Keep headings compact" in outputs(picked)[0] and "Trends, Forecast, Refunds" in outputs(picked)[0]
-    assert "Include a subtotal" in outputs(custom)[1] and AFTER in str(redirected["messages"])
-    assert str(again["messages"]).count("Include a subtotal") == str(again["messages"]).count("Subfloor. Role") == 1
-    print("✓ OpenCode answered a mixed form and a typed-only question, accepted a correction and resumed the same session", flush=True)
+    initial, asked, refused, answered, again = calls(ASK)
+    # The manual, research, the records and questions, from Subfloor's own MCP server.
+    assert tools(initial) == {"read","glob","grep"} | oc.WORK | oc.LEAD_TOOLS, tools(initial)
+    assert all(c["tools"] == initial["tools"] for c in (asked,refused,answered,again))
+    assert "Asked Q" in outputs(asked)[0] and "Asked Q" not in outputs(refused)[1], outputs(refused)
+    told = str(answered["messages"][-1])
+    assert "Keep headings compact" in told and "Trends" in told and SUBTOTAL in told, told
+    assert str(again["messages"]).count(SUBTOTAL) == str(again["messages"]).count("Subfloor. Role") == 1
+    print("✓ OpenCode asked two questions without waiting, got the answers live and resumed the same session. Its own question tool was refused", flush=True)
 
-    before = ask(BEFORE)
-    h.await_input(before, lambda r:r["input_open"] and STARTED.is_set())
-    api("runs/"+before["id"]+"/steer", h.update(REDIRECT))
-    stopped = h.wait_for(before, "blocked")
-    assert stopped["question"] == FORMAT["question"] and not stopped["questions"] and not api("questions")
-    assert stopped["inputs"][0]["status"] == "accepted" and len(calls(BEFORE)) == 2
-    assert REDIRECT in str(calls(BEFORE)[-1]["messages"])
-    print("✓ A redirected prompt did not open a question while awaiting its steering receipt", flush=True)
-
-    skipped = ask(SKIP, role="ADM")
-    url, _ = pending(skipped)
-    answer(url)
-    stopped = h.wait_for(skipped, "blocked")
-    assert stopped["question"] == FORMAT["question"] and stopped["questions"][0]["status"] == "skipped"
-    assert len(calls(SKIP)) == 1 and tools(calls(SKIP)[0]) == tools(initial)
-    continued = h.wait_for(ask(RESUME,role="ADM",conversation_id=skipped["conversation_id"]), "complete")
-    assert continued["context_stats"]["resumed"] and continued["answer"] == "Subtitle omitted."
-    cancelled = ask(CANCEL)
-    url, _ = pending(cancelled)
+    cancelled = ask(CANCEL, role="ADM")
+    h.await_input(cancelled, lambda r:WAITING.is_set() and r["asked"])
     api("runs/"+cancelled["id"]+"/cancel",{})
     stopped = h.wait_for(cancelled, "cancelled")
-    assert stopped["questions"][0]["status"] == "interrupted" and not stopped.get("question") and len(calls(CANCEL)) == 1
-    answer(url, ([1],""), status=409)
-    print("✓ ADM Skip stopped for an explicit new request. Cancellation closed its own question without continuation", flush=True)
+    assert stopped["asked"] == {"count":1,"open":1} and tools(calls(CANCEL)[0]) == tools(initial)
+    api("questions/submit", {"id":str(uuid.uuid4()), "answers":[dict(id=waiting(cancelled)[0]["id"], agent=True)]})
+    print("✓ A stopped ADM turn keeps its question open", flush=True)
 
-    for marker in BLOCKED:
-        stopped = h.wait_for(ask(marker), "blocked")
-        assert stopped["question"] == UNSUPPORTED and not stopped["questions"] and len(calls(marker)) == 1, stopped
+    refused = h.wait_for(ask(SECRET), "complete")
+    assert not refused.get("asked") and "looks like a key" in outputs(calls(SECRET)[-1])[0]
     checked = h.wait_for(ask(DENY), "complete")
-    assert not checked["questions"] and not (repo/"unwanted").exists()
+    assert not (repo/"unwanted").exists()
     attempts = outputs(calls(DENY)[-1])
     assert len(attempts) == 4 and "a - b" in attempts[0] and "refused" in attempts[1]
     assert all("error" in result for result in attempts[2:]), attempts
-    print("✓ Secret, duplicate and unsupported fields were refused and stopped visibly. An Ask ran a command and could not write the project", flush=True)
-
-    colored = ask(RECORDED)
-    url, (color,) = pending(colored)
-    assert [o["label"] for o in color["options"]] == ["red", "blue"] and color["custom"] and not color["multiple"]
-    answer(url, ([1],""))
-    done = h.wait_for(colored, "complete")
-    assert done["answer"] == "Using the chosen color." and [q["status"] for q in done["questions"]] == ["sent"]
-    assert len(calls(RECORDED)) == 2 and "blue" in outputs(calls(RECORDED)[-1])[0]
-    print("✓ A question with model-added type and value keys reached the operator and returned the chosen value", flush=True)
+    print("✓ A question with a secret in it was refused. An Ask ran a command and could not write the project", flush=True)
 
     reviewed = dict(kind="build", selection=dict(selection,workload="medium"),
                     reviewer={"provider":"codex","workload":"medium"}, repairs=1)
-    partial = api(endpoint, dict(reviewed, prompt=PARTIAL))
-    url, _ = pending(partial, "development")
-    answer(url)
-    stopped = h.wait_for(partial, "blocked")
-    first, = stopped["delivery"]["rounds"]
-    assert first["check"] == "blocked" and not first.get("reviewer") and not first.get("verdict")
-    assert "+    return a + b" in stopped["diff"] and stopped["question"] == FORMAT["question"]
-    assert len(calls(PARTIAL)) == 3 and stopped["questions"][0]["status"] == "skipped"
-    print("✓ A skipped Build question kept the partial patch and stopped before the check and review", flush=True)
-
     build = api(endpoint, dict(reviewed, prompt=BUILD))
-    url, _ = pending(build, "development")
-    answer(url, ([1],""))
-    url, _ = pending(build, "repair")
-    answer(url, ([],"Preserve the footer"))
-    done = h.wait_for(build, "verified")
-    assert [q["status"] for q in done["questions"]] == ["sent","sent"]
+    answer(build, (1,""), stage="development")
+    answer(build, (None,"Preserve the footer"), stage="repair")
+    done = h.wait_for(build, "verified", timeout=60)
+    assert done["asked"] == {"count":2,"open":0}
     assert [r["verdict"] for r in done["delivery"]["rounds"]] == ["changes_requested","approved"]
     assert all(r["check"] == "passed" for r in done["delivery"]["rounds"])
     assert "test_add.py" in done["diff"] and "+    return a + b" in done["diff"]
     assert "a - b" in (repo/"calculator.py").read_text() and not (repo/"test_add.py").exists()
-    dev, picked, read, edited, repair, typed, written = calls(BUILD)
+    dev, asked, read, edited, picked, repair, asked_again, written, typed = calls(BUILD)
     assert tools(dev) - {"opencode_worktree_remove"} == tools(initial) | {"write","edit"}, tools(dev)
-    assert all(c["tools"] == dev["tools"] for c in (picked,read,edited,repair,typed,written))
-    assert "Keep headings compact" in outputs(picked)[0] and "Keep headings compact" in str(repair["messages"])
-    assert "Preserve the footer" in outputs(typed)[0]
-    print("✓ OpenCode DEV and repair answered in their own stage. The Codex review fixture checked both decisions and both checks passed", flush=True)
+    assert all(c["tools"] == dev["tools"] for c in (asked,read,edited,picked,repair,asked_again,written,typed))
+    assert "the host waits for the answer for a while" in outputs(asked)[0]
+    assert "Keep headings compact" in str(picked["messages"][-1]) and "Keep headings compact" in str(repair["messages"])
+    assert "Preserve the footer" in str(typed["messages"][-1])
+    print("✓ OpenCode DEV and repair got their answers at the end of their own step. The Codex review fixture checked both decisions and both checks passed", flush=True)
 
     h.stop()
     long = "SF_TEST_LONG_CALL" in os.environ
     h.env["SF_QUESTION_WAIT"] = "600" if long else "4"
     h.launch()
-    expired = ask(EXPIRE)
-    url, _ = pending(expired)
-    done = h.wait_for(expired, "complete", timeout=700 if long else 30)
-    assert done["questions"][0]["status"] == "expired" and "question" not in done
-    assert done["answer"] == "Chose the summary myself." and not api("questions")
-    asked, decided = calls(EXPIRE)
-    assert "active decisions" in str(decided["messages"][-1]) and decided["tools"] == asked["tools"]
-    answer(url, ([1],""), status=409)
-    print("✓ A missed question went back as the host's receipt, the session decided and finished, and late input was rejected", flush=True)
+    missed = api(endpoint, dict(reviewed, prompt=MISSED))
+    done = h.wait_for(missed, "verified", timeout=700 if long else 60)
+    assert done["asked"] == {"count":1,"open":1} and "question" not in done
+    last = calls(MISSED)[-1]
+    assert "Host receipt" in str(last["messages"][-1]) and "active decisions" in str(last["messages"][-1])
+    print("✓ A missed question went back as the host's receipt; the session decided and finished, and the question stays open", flush=True)
 
 
 def check():

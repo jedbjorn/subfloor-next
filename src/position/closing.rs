@@ -1,7 +1,7 @@
 //! The hidden closing turn. Every decision is read from the database, so a
 //! restart picks up where the server stopped. It takes no seat and no turn
 //! of the project: Solo mode's one turn is the person's.
-use super::{Closing, TASK};
+use super::TASK;
 use crate::{
     App,
     compaction::{cache_minutes, idle_minutes},
@@ -262,6 +262,7 @@ struct Chat {
     kind: String,
     feature_id: Option<Uuid>,
     helpers: Option<sqlx::types::Json<Vec<crate::helpers::Choice>>>,
+    /// Its turns are offered `sf_question`, so it stays listed.
     questions: bool,
 }
 
@@ -270,8 +271,8 @@ async fn attempt(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()>
         "SELECT c.id AS conversation_id,c.project_id,c.owner_login,c.role,p.path,m.grant_id,
             t.id AS run,t.session_id AS session,t.provider,t.model,t.effort,t.kind,t.feature_id,
             t.mixed_helpers->'choices' AS helpers,
-            t.role_message IS NULL AND t.job_parent IS NULL AND t.sprint_run IS NULL
-                AND coalesce(t.delivery->>'yolo','')<>'true' AS questions
+            coalesce(t.delivery->>'yolo','')<>'true'
+                AND NOT EXISTS(SELECT FROM maintenance_attempts WHERE run_id=t.id) AS questions
          FROM chat_closings k JOIN conversations c ON c.id=k.conversation_id
          JOIN projects p ON p.id=c.project_id
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
@@ -360,9 +361,7 @@ async fn job(app: &App, chat: &Chat) -> Result<Job> {
         &chat.kind,
     );
     let mut job = Job {
-        closing: Some(Closing {
-            questions: chat.questions,
-        }),
+        closing: true,
         bot_pr: false,
         mixed: chat.helpers.clone().map(|choices| crate::helpers::Grant {
             app: app.clone(),
@@ -419,6 +418,16 @@ async fn job(app: &App, chat: &Chat) -> Result<Job> {
             chat.conversation_id,
             chat.run,
         ),
+        questions: chat.questions.then(|| {
+            crate::questions::Grant::new(
+                app,
+                login,
+                Some(chat.project_id),
+                chat.conversation_id,
+                chat.run,
+                &chat.role,
+            )
+        }),
         commands: crate::commands::effective(&app.db, Some(chat.project_id), false)
             .await?
             .mode,

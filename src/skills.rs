@@ -46,6 +46,7 @@ const BUILTINS: &[&str] = &[
     include_str!("../skills/flag-sweep/SKILL.md"),
     include_str!("../skills/make-presentation/SKILL.md"),
     include_str!("../skills/make-video/SKILL.md"),
+    include_str!("../skills/sf-question/SKILL.md"),
 ];
 
 /// The project roles, in the order they are shown.

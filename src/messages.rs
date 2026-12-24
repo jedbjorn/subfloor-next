@@ -866,7 +866,7 @@ async fn wake_one(app: &App, id: Uuid) -> Result<bool> {
         .collect();
     let prompt = render(&mut tx, m.id).await?;
     let run = if m.to_role == "OPS" {
-        crate::ops::wake(&mut tx, app, conversation, &title, &prompt, m.id).await?
+        crate::ops::wake(&mut tx, app, conversation, &title, &prompt, Some(m.id)).await?
     } else {
         let project = m
             .to_project

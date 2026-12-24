@@ -344,7 +344,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     let prompt = prompt(app, &a, &child).await?;
     let child = Arc::new(child);
     let job = Job {
-        closing: None,
+        closing: false,
         bot_pr: false,
         kind: "research".into(),
         provider: lead.provider.clone(),
@@ -371,6 +371,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         records: None,
         machines: None,
         browser: None,
+        questions: None,
         commands: Default::default(),
         scope: Vec::new(),
         full: None,
@@ -549,7 +550,7 @@ pub(super) async fn small(
         _ => None,
     };
     let job = Job {
-        closing: None,
+        closing: false,
         bot_pr: false,
         // Without tools, in an empty folder, and it leaves no session behind.
         kind: "small".into(),
@@ -577,6 +578,7 @@ pub(super) async fn small(
         records: None,
         machines: None,
         browser: None,
+        questions: None,
         commands: Default::default(),
         scope: Vec::new(),
         full: None,

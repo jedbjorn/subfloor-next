@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import MessagesSquare from '@lucide/svelte/icons/messages-square'
   import Columns3 from '@lucide/svelte/icons/columns-3'
   import BookCheck from '@lucide/svelte/icons/book-check'
@@ -11,6 +11,7 @@
   import { sprintStatus } from './jobs'
   import { workspace as ws, tabs, type Tab } from './workspace.svelte'
   import { ops } from './ops.svelte'
+  import { opsQuestions, projectQuestions } from './questions.svelte'
   import { compact } from './viewport.svelte'
   import ProjectForm from './ProjectForm.svelte'
   import Invitations from './Invitations.svelte'
@@ -62,6 +63,18 @@
     apply()
     light.addEventListener('change', apply)
     return () => light.removeEventListener('change', apply)
+  })
+  // The person's questions follow the server's mark, on every screen: the
+  // chat, the Flags page and Check in read the same ones.
+  $effect(() => {
+    const data = ws.data
+    if (!data || ws.stale) return
+    const mark = (data.questions_mark ?? '') + '/' + (ws.project?.plan_revision ?? '')
+    const project = data.project_id ?? undefined
+    untrack(() => {
+      if (project) projectQuestions.sync(data.user, project, mark)
+      if (data.is_owner) opsQuestions.sync(data.user, undefined, data.questions_mark ?? '')
+    })
   })
   let navigation = $state(false)
   // The drawer's dot and badges follow workspace state; the open drawer reads at once.

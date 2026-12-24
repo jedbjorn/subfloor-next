@@ -35,10 +35,28 @@
   import Stack from './Stack.svelte'
   import Thinking from './Thinking.svelte'
   import RoleMessage from './RoleMessage.svelte'
+  import AnsweredCard from './AnsweredCard.svelte'
+  import AskedEntry from './AskedEntry.svelte'
+  import QuestionDock from './QuestionDock.svelte'
+  import QuestionPanel from './QuestionPanel.svelte'
+  import { split, type Question } from './questions'
+  import { opsQuestions } from './questions.svelte'
   import { party } from './roleMessages'
   import { runState } from './statusMap'
   import { Button, PickerButton, Status } from './lib/ui'
 
+  let asked = $derived(split(opsQuestions.live, 'OPS', ops.chat))
+  let asks = $derived(opsQuestions.out('OPS') && [...asked.here, ...asked.earlier].some(q => q.status === 'open'))
+  function word(text: string) {
+    if (ops.busy || ops.draft?.retry) return
+    if (compact.current) opsQuestions.fold('OPS')
+    ops.edit(text)
+    void tick().then(() => input?.focus())
+  }
+  function discuss(q: Question) {
+    const prompt = ops.draft?.prompt ?? ''
+    word(prompt.includes('About Q' + q.number) ? prompt : 'About Q' + q.number + (q.topic ? ' (' + q.topic + ')' : '') + ': ' + prompt)
+  }
   let connections = $state(false)
   let picker = $state(false)
   let input = $state<HTMLTextAreaElement>()
@@ -213,10 +231,13 @@
             {const woke = $derived(turn.role_messages?.find(m => m.place === 'woke'))}
             <article>
               <div class="meta row user"><time title={timestamp(turn.created_at, true)}>{timestamp(turn.created_at)}</time>{woke ? 'From ' + party(woke.from_role, woke.from_seat, woke.from_project, true) : 'You'}</div>
-              {#if woke}<div class="woke"><RoleMessage message={woke} ops/></div>{:else}<div class="prompt">{turn.prompt}</div>{/if}
+              {#if woke}<div class="woke"><RoleMessage message={woke} ops/></div>
+              {:else if turn.answers?.some(a => a.place === 'woke')}{#each turn.answers.filter(a => a.place === 'woke') as card (card.id)}<AnsweredCard {card} role="OPS"/>{/each}
+              {:else}<div class="prompt">{turn.prompt}</div>{/if}
               {#each turn.role_messages?.filter(m => m.place === 'read') ?? [] as note (note.id)}
                 <div class="woke"><RoleMessage message={note} ops/></div>
               {/each}
+              {#each turn.answers?.filter(a => a.place !== 'woke') ?? [] as card (card.id)}<AnsweredCard {card} role="OPS"/>{/each}
               <div class="meta row wrap">
                 <strong class="accent">DevOps</strong>{#if !active(turn.status)}<RunStatus status={turn.status} paused={!!turn.resume_ms}/>{/if}
                 <ExposureMark run={turn.id}/>
@@ -230,6 +251,7 @@
                 {#each turn.role_messages?.filter(m => m.place === 'sent') ?? [] as sent (sent.id)}
                   <RoleMessage message={sent} ops/>
                 {/each}
+                {#if turn.asked}<AskedEntry asked={turn.asked} role="OPS" show={() => opsQuestions.show('OPS')}/>{/if}
                 {#if active(turn.status)}
                   {const stopping = $derived(turn.cancel_requested || turn.progress === 'Stopping…')}
                   <div class="row current">
@@ -268,6 +290,7 @@
       {/if}
     </div>
 
+    <QuestionDock questions={opsQuestions} role="OPS" conversation={ops.chat} inner/>
     <div class="composer inner">
       {#if current}<ChatStatus cid={current} version={ops.page}/>{/if}
       {#if retry}
@@ -327,7 +350,13 @@
     <p class="empty" role="status">Loading DevOps…</p>
   {/if}
   </section>
-  {#if roomy.current}
+  {#if ops.page}
+    {#key ops.chat}
+      <QuestionPanel questions={opsQuestions} role="OPS" conversation={ops.chat || undefined} working={ops.running}
+        {discuss} move={text => word([ops.draft?.prompt.trim(), text].filter(Boolean).join('\n'))} openChat={q => pick(q.conversation_id!)}/>
+    {/key}
+  {/if}
+  {#if roomy.current && !asks}
     <aside class="rail" aria-label="Reference" data-panel>
       <DevOpsReference {put}/>
     </aside>
@@ -355,7 +384,7 @@
 <style>
   main, .scroll, article, .chat, aside { display: flex; flex-direction: column; min-height: 0; min-width: 0 }
   main, .scroll, .chat { flex: 1 }
-  .frame { flex: 1; display: flex; min-height: 0; min-width: 0 }
+  .frame { position: relative; flex: 1; display: flex; min-height: 0; min-width: 0 }
   aside { overflow-y: auto; overscroll-behavior: contain }
   /* The chats: the page's own surface, parted by a hairline. */
   .chats { flex: 0 0 clamp(236px, 19vw, 300px); padding: 0 12px 14px; background: var(--bg); border-right: 1px solid var(--line) }

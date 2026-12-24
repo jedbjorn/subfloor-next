@@ -121,9 +121,7 @@ pub async fn send(
     .fetch_one(&mut *tx)
     .await?
     {
-        return Err(conflict(
-            "Answer or skip the live question before steering.",
-        ));
+        return Err(conflict("Allow or deny the waiting command first."));
     }
     sqlx::query(
         "INSERT INTO run_inputs(id,run_id,body,stage,round,unit,passed_on,unspoken) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
@@ -169,7 +167,7 @@ pub struct Inbox {
     pub app: App,
     pub run: Uuid,
     pub login: String,
-    pub questions: Option<crate::questions::Grant>,
+    pub questions: Option<crate::held::Grant>,
     /// The project rules this turn has.
     pub rules: Option<crate::rules::Rules>,
     /// The model answered something in this attempt.
@@ -265,6 +263,9 @@ impl Inbox {
                 update.body = format!("{changed}\n{}", update.body);
             }
             self.bring(update).await;
+            if let Some(open) = crate::questions::still_open(&self.app, self.run).await? {
+                update.body += &format!("\n\n(Host note: still open with the person: {open}.)");
+            }
             self.app.private_changed(&self.login);
         }
         Ok(input)

@@ -4,7 +4,7 @@ import { workspace as ws } from './workspace.svelte'
 
 export type Turn = Pick<Run, 'id' | 'conversation_id' | 'request_id' | 'prompt' | 'answer' | 'progress' |
   'status' | 'cancel_requested' | 'created_at' | 'finished_at' | 'question' | 'skills' | 'context_stats' |
-  'role_messages' | 'resume' | 'resume_ms' | 'limited' | 'route_reason'> & Lead & {
+  'role_messages' | 'answers' | 'asked' | 'resume' | 'resume_ms' | 'limited' | 'route_reason'> & Lead & {
   /** What the chat goes on with, when a fallback stood in for this turn. */
   lead?: Lead | null
   fallback?: Fallback | null
@@ -19,6 +19,8 @@ export interface Chat {
   status?: Run['status'] | null
   /** Its latest turn waits on the owner. */
   question?: boolean
+  /** Questions it has open with the owner. */
+  open_questions?: number
 }
 interface Page {
   conversation_id: string | null

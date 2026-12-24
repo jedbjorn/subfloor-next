@@ -124,19 +124,21 @@ def check(h, project, fresh, root):
     print("✓ A chat with edit tools closes out on a read-only host on all three harnesses", flush=True)
 
     # 3. The live facts, each with its kind and number.
-    asked = s.ask("CHECK_IN_QUESTION Which currency comes first?", role="ADM", status="blocked")
+    asked = s.ask("CHECK_IN_QUESTION Which currency comes first?", role="ADM")
     held = s.ask("Long running", role="DEV", kind="build", wait=False)
     h.await_input(held, lambda r: r["status"] == "running")
     text = s.ask("repeat context")["answer"]
     start = text.split("Where you are (", 1)[1].split("Current operator request:", 1)[0]
-    for line in ("Work under way:\n- Quick fix #", "Last finished:\n- Quick fix #", "Questions still open for the person:\n- ADM in",
+    for line in ("Work under way:\n- Quick fix #", "Last finished:\n- Quick fix #", "Other roles and stopped work wait for the person:\n- Q1 from ADM in chat",
                  "Which currency comes first?", f"Flags that wait for the person or are high priority:\n- Flag #{g} · Negative cents",
                  f"Features in progress:\n- Feature #{f} · Round every total"):
         assert line in start, (line, start)
     assert start.count("\n") < 40 and len(start) < 6000, len(start)
     api(f"runs/{held['id']}/cancel", {})
     h.wait_for(held, "cancelled")
-    api(f"runs/{asked['id']}/set-aside", {})
+    # The role that asked has its own questions with every message, and once.
+    text = s.ask("repeat context", role="ADM")["answer"]
+    assert text.count("Which currency comes first?") == 1 and "Still open with the person" in text, text
     print("✓ Live facts: work under way and finished, open questions, urgent flags and features", flush=True)
 
     # 4. A chat still at work closes out when it is done. The new one starts

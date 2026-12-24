@@ -231,14 +231,13 @@ def exercise(h, project, fresh):
     assert broken["answer"] == "Hm.\n\nNothing started: use one JSON object with kind and request."
     vague = turn("DEV", opening({"kind": "epic", "request": "Everything."}))
     assert vague["answer"] == "Launch form not opened: choose quick-fix, mini-sprint or sprint."
-    asking = turn("DEV", opening({"kind": "quick-fix", "request": "Fix it."}) + "\nLAUNCH_FORM ask Which total?",
-                  expect="blocked")
-    assert asking["question"] == "Which total?" and "subfloor-launch" not in asking["answer"]
+    asking = turn("DEV", opening({"kind": "quick-fix", "request": "Fix it."}) + "\nLAUNCH_FORM ask Which total?")
+    assert asking["asked"] == {"count": 1, "open": 1} and asking["launch"]["request"] == "Fix it.", asking
     two = turn("DEV", opening({"kind": "quick-fix", "request": "First."}) + "\n"
                + opening({"kind": "quick-fix", "request": "Second."}))
     assert two["launch"]["request"] == "First." and two["answer"] == "One start a turn. Took the first."
-    assert int(sql("SELECT count(*) FROM launch_proposals")) == proposals + 1
-    print("✓ A quoted example, a broken block, an unknown kind and a reply that asks first open nothing", flush=True)
+    assert int(sql("SELECT count(*) FROM launch_proposals")) == proposals + 2
+    print("✓ A quoted example, a broken block and an unknown kind open nothing; a question beside a form holds neither", flush=True)
 
     # ---- The person's launch names the proposal: it starts work once.
     assert count("kind<>'ask'") == 1
@@ -267,7 +266,9 @@ def exercise(h, project, fresh):
         held = turn("PLN", prompt + "\n" + unseen({**mini, "go": go}), cid=talk["conversation_id"])
         assert "launch" not in held and held["answer"].endswith(not_yet), (prompt, held["answer"])
     stopped = turn("PLN", "Go ahead.\n" + unseen({**mini, "go": "Go ahead"}) + "\nLAUNCH_FORM ask Which total?",
-                   cid=talk["conversation_id"], expect="blocked")
+                   cid=talk["conversation_id"])
+    assert stopped["asked"] == {"count": 1, "open": 1}
+    assert stopped["answer"].endswith("Mini-sprint not started: answer the question first."), stopped["answer"]
     assert "launch" not in stopped and count("kind<>'ask'") == runs, stopped
     # A model that fits nothing is said, instead of another one starting.
     wrong = turn("PLN", "Go ahead, DEV on huge.\n" + unseen({**mini, "go": "Go ahead", "seats": {"DEV": "huge"}}))
@@ -277,13 +278,17 @@ def exercise(h, project, fresh):
 
     # What PLN passes on to DEV is not the person's go, as an update or as an
     # answer, typed or picked. The same words from the person are.
+    steered = "Long running: fix addition."
+    question = "Long running: ask how the report opens."
+    # Its words are nowhere in the person's own message.
+    (h.fixture_home / "asks.json").write_text(json.dumps({question: {"dev": True, "steps": [{"questions": [
+        {"question": "How should the report open?", "options": [{"label": "Summary first"}, {"label": "Go ahead, finish now"}]}]}]}}))
     def quick(ask, go):
         run = api(path + "/runs", {"kind": "build", "role": "DEV", "request_id": str(uuid.uuid4()),
                                    "prompt": ask + "\n" + unseen({**mini, "go": go})})
         until = time.monotonic() + 20
-        waits = "pending_questions" if "layout" in ask else "runs"
-        key = "run_id" if "layout" in ask else "input_open AND id"
-        while sql(f"SELECT count(*) FROM {waits} WHERE {key}='{run['id']}'") != "1":
+        asks = f" AND EXISTS(SELECT FROM waiting_questions WHERE run_id='{run['id']}')" if ask == question else ""
+        while sql(f"SELECT count(*) FROM runs WHERE input_open AND id='{run['id']}'{asks}") != "1":
             assert time.monotonic() < until, "the turn never listened"
             time.sleep(.05)
         return run
@@ -293,15 +298,15 @@ def exercise(h, project, fresh):
         return turn("PLN", "MANAGE_DIRECTIVE " + json.dumps([{"do": "tell", "sprint": int(number), "text": text}]),
                     selection={"provider": "claude", "model": "sonnet", "workload": "medium"})["answer"]
 
-    steered, question = "Long running: fix addition.", "Fix addition. Choose a report layout"
-    for ask, text in ((steered, "Go ahead, finish now"), (question, "Go ahead"), (question, "Summary first")):
+    for ask, text in ((steered, "Go ahead, finish now"), (question, "Go ahead and finish now"), (question, "Go ahead, finish now")):
         run = quick(ask, text)
         passed = passes_on(run, text)
         assert ": DEV " in passed, passed
         held = finished(run, expect="verified", timeout=60)
         assert "launch" not in held and held["answer"].endswith(not_yet), (text, held["answer"])
     assert sql("SELECT count(*) FROM run_inputs WHERE passed_on") == "1"
-    assert sql("SELECT count(*) FROM run_questions WHERE passed_on AND answers IS NOT NULL") == "2"
+    assert sql("SELECT count(*) FROM question_answers WHERE passed_on AND place='live'") == "2"
+    assert sql("SELECT count(*) FROM questions WHERE status='answered' AND choice=1") == "1"
     run = quick(steered, "Go ahead, finish now")
     api("runs/" + run["id"] + "/steer", {"id": str(uuid.uuid4()), "body": "Go ahead, finish now"})
     own = finished(run, expect="verified", timeout=60)

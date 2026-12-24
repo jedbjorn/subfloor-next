@@ -1,653 +1,561 @@
-//! One provider request, one private receipt. No new turn or permission.
-//! The adapter polls Pending alongside its own input stream. Nothing owns
-//! the provider pipe after that invocation exits.
-use crate::{Api, App, Change, auth::Operator, bad, conflict, runner::Job, steering::Inbox};
-use anyhow::{Context, Result, ensure};
-use axum::{
-    Json,
-    extract::{Extension, Path, State},
+//! Questions an agent asks the person: `sf_question`, the same for every
+//! role and harness. Each harness's own question tool is off in every turn.
+//!
+//! Asking returns at once, so no agent waits blocked. A question belongs to
+//! the person's work in the project, not to the turn or the chat that asked:
+//! it stays open until the person answers it, hands it back or puts it off,
+//! or the role that asked withdraws it. What comes back is saved first and
+//! then brought to an agent (`answers`).
+//!
+//! Scope is the run's owner, project and role, checked on every call. The
+//! host words the notes an agent gets; an answer grants no permission.
+//! Commands that wait for Allow or Deny are not questions (`held`).
+mod answers;
+mod person;
+pub(crate) use answers::{after_step, read, wake_soon, worker};
+pub(crate) use person::pass_on;
+pub use person::routes;
+
+use crate::{
+    App,
+    held::safe,
+    research::tool::{Pending, Reply},
+    runner::Job,
+    vault::{
+        detect::{At, Direction, Scope, seen},
+        scrub::scrub_owned,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
-    pin::Pin,
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
-use tokio::time::Instant;
 use uuid::Uuid;
 
-pub const GUIDANCE: &str = "When a consequential choice is still open after you checked the project, use your native question tool: brief, with real alternatives and room for their own answer. Skip routine decisions. Never ask for a password, key or other credential, and never write one in a question; an answer clarifies only the authorized task.\n";
+pub(crate) const TOOL: &str = "sf_question";
+/// Five pages of ten: what one chat can have open.
+const MOST: i64 = 50;
+/// How many open questions a turn is reminded of by name.
+const SHOWN: usize = 20;
 
-/// How long one question waits for the person. Every question gets its own.
-const WAIT: Duration = Duration::from_secs(600);
+pub(crate) const GUIDANCE: &str = "When a choice is the person's and your checks did not settle it, ask with sf_question and go on: it returns at once and the answer reaches you later as a message. Do what does not depend on it, or end your turn; never wait for it, and never leave a question only in your reply. Skip routine choices. Never ask for a password, key or other credential.\n";
+/// Reviewed work: a step that plans or reviews does not wait at all.
+pub(crate) const STEP: &str = "You can ask the person with sf_question when a choice is theirs. Do not wait for the answer: go on with the choice you recommend and say so.\n";
 
-/// `WAIT`, or the seconds a test on a scratch server gives instead.
-fn patience() -> Duration {
-    crate::scheduler::memory::test_override("SF_QUESTION_WAIT")
-        .and_then(|s| s.trim().parse().ok())
-        .map_or(WAIT, Duration::from_secs)
-}
-
-/// The header of a stopped command (`runner::approval`). Only the person can
-/// allow one, so it waits in Check in after its time runs out.
-pub const COMMAND: &str = "Command";
-
-pub struct Grant {
-    id: Uuid,
+/// Whose questions a turn asks, and as which role.
+#[derive(Clone)]
+pub(crate) struct Grant {
+    app: App,
+    login: String,
+    /// None for server DevOps.
+    project: Option<Uuid>,
     conversation: Uuid,
+    run: Uuid,
     role: String,
-    // Empty for the common path. Only an invocation that actually asked a
-    // question needs to finalize anything before returning its result.
-    invocation: Mutex<Option<Uuid>>,
-    /// Milliseconds this turn spent waiting for the person. They do not
-    /// count toward the turn's own time limit.
-    waited: Arc<AtomicU64>,
+    /// An editing step of reviewed work: the host waits for its answers when
+    /// it ends (`answers::after_step`).
+    waits: Arc<AtomicBool>,
 }
 
 impl Grant {
-    pub fn new(id: Uuid, conversation: Uuid, role: String) -> Self {
+    pub(crate) fn new(
+        app: &App,
+        login: &str,
+        project: Option<Uuid>,
+        conversation: Uuid,
+        run: Uuid,
+        role: &str,
+    ) -> Self {
         Self {
-            id,
+            app: app.clone(),
+            login: login.to_owned(),
+            project,
             conversation,
-            role,
-            invocation: Mutex::default(),
-            waited: Arc::default(),
+            run,
+            role: role.to_owned(),
+            waits: Arc::default(),
         }
     }
 
-    pub fn waited(&self) -> Duration {
-        Duration::from_millis(self.waited.load(Ordering::Relaxed))
+    pub(crate) fn waits(&self, on: bool) {
+        self.waits.store(on, Ordering::Relaxed);
     }
 }
 
-pub fn enabled(job: &Job) -> bool {
-    matches!(job.kind.as_str(), "ask" | "build" | "sprint")
-        && (job.inbox.as_ref().is_some_and(|i| i.questions.is_some())
-            || job.closing.is_some_and(|c| c.questions))
+/// Every lead turn that carries a grant. A bare snapshot has no tools.
+pub(crate) fn offered(job: &Job) -> Option<&Grant> {
+    job.questions.as_ref().filter(|_| {
+        matches!(
+            job.kind.as_str(),
+            "ask" | "build" | "sprint" | "review" | "ops"
+        )
+    })
+}
+
+pub(crate) const DESCRIPTION: &str = "Ask the person one or more questions beside the chat. Returns at once; answers come later as a message. Give each question 2 to 4 real choices, mark the one you recommend, and write it so it makes sense by itself weeks later. The person can choose, write a comment, hand it back to you or put it off. Call it without arguments to list what is open. Withdraw or replace a question that no longer fits.";
+
+pub(crate) fn schema() -> Value {
+    json!({"type":"object","properties":{
+        "questions":{"type":"array","maxItems":MOST,"items":{"type":"object","properties":{
+            "topic":{"type":"string","description":"One to three words, such as Database."},
+            "question":{"type":"string","description":"The whole question with the context it needs."},
+            "options":{"type":"array","minItems":2,"maxItems":4,"items":{"type":"object","properties":{
+                "label":{"type":"string"},
+                "description":{"type":"string","description":"What it means or costs, in one sentence."},
+                "recommended":{"type":"boolean"}
+            },"required":["label"],"additionalProperties":false}},
+            "replaces":{"type":"string","description":"An open question this one takes the place of, such as Q57."}
+        },"required":["question","options"],"additionalProperties":false}},
+        "withdraw":{"type":"array","items":{"type":"object","properties":{
+            "id":{"type":"string","description":"Such as Q57."},
+            "reason":{"type":"string","description":"Why it no longer needs an answer, in one sentence."}
+        },"required":["id","reason"],"additionalProperties":false}}
+    },"additionalProperties":false})
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Choice {
-    pub label: String,
-    pub description: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Field {
-    pub header: String,
-    pub question: String,
-    pub options: Vec<Choice>,
-    pub multiple: bool,
-    pub custom: bool,
-    pub min: usize,
-    pub max: usize,
-    /// The held command itself, when the person may allow it for good.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub command: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Answer {
-    pub choices: Vec<usize>,
-    pub text: String,
+pub(crate) struct Choice {
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recommended: bool,
 }
 
-fn plain(text: &str, limit: usize) -> bool {
-    text.len() <= limit
-        && !text.chars().any(|c| {
-            c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct New {
+    #[serde(default)]
+    topic: String,
+    question: String,
+    #[serde(default)]
+    options: Vec<Choice>,
+    #[serde(default)]
+    replaces: Option<Value>,
 }
 
-/// Plain text that holds no actual secret. Naming a password, a token or a
-/// sign-in is fine: that agents never ask for one is an instruction.
-pub(crate) fn safe(text: &str, limit: usize) -> bool {
-    plain(text, limit) && crate::vault::detect::detect(text).is_empty()
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Withdraw {
+    id: Value,
+    #[serde(default)]
+    reason: String,
 }
 
-pub(crate) fn valid(fields: &[Field]) -> bool {
-    let mut seen = HashSet::new();
-    (1..=8).contains(&fields.len())
-        && fields.iter().all(|f| {
-            let mut labels = HashSet::new();
-            !f.question.trim().is_empty()
-                && safe(&f.question, 1024)
-                && safe(&f.header, 128)
-                && seen.insert(f.question.trim().to_lowercase())
-                && f.options.len() <= 20
-                && f.min >= 1
-                && f.min <= f.max
-                && f.max <= f.options.len() + usize::from(f.custom)
-                && (f.multiple || f.max == 1)
-                && f.options.iter().all(|o| {
-                    !o.label.trim().is_empty()
-                        // The host words the choices for a held command.
-                        && (safe(&o.label, 256) || f.command.is_some() && plain(&o.label, 256))
-                        && safe(&o.description, 1024)
-                        && labels.insert(o.label.trim().to_lowercase())
-                })
-        })
-        && json!(fields).to_string().len() <= 32768
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct Args {
+    questions: Vec<New>,
+    withdraw: Vec<Withdraw>,
 }
 
-fn exchange(fields: &[Field], answers: &[Answer]) -> Option<String> {
-    if fields.len() != answers.len() || answers.iter().map(|a| a.text.len()).sum::<usize>() > 16384
-    {
-        return None;
+/// One line: a question reads the same in a panel, a list and a flag.
+fn line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn clip(text: &str, most: usize) -> String {
+    if text.len() <= most {
+        text.to_owned()
+    } else {
+        format!("{}…", &text[..text.floor_char_boundary(most - 3)])
     }
-    let mut parts = Vec::new();
-    for (field, answer) in fields.iter().zip(answers) {
-        let mut values = Vec::new();
-        let mut selected = HashSet::new();
-        for index in &answer.choices {
-            if !selected.insert(index) {
-                return None;
+}
+
+/// "Q57", "57" or 57.
+fn number(id: &Value) -> Option<i64> {
+    id.as_i64().or_else(|| {
+        let text = id.as_str()?.trim();
+        text.trim_start_matches(['Q', 'q', '#']).parse().ok()
+    })
+}
+
+impl New {
+    /// Clean text with nothing secret in it, or what to change.
+    fn check(mut self) -> Result<Self, String> {
+        let clean = |text: &str| {
+            let text = line(text);
+            seen(At::new("question", Direction::Model), &text);
+            scrub_owned(text)
+        };
+        self.topic = clip(&clean(&self.topic), 60);
+        self.question = clean(&self.question);
+        let named = clip(&self.question, 60);
+        if self.question.is_empty() {
+            return Err("Write the question.".into());
+        }
+        if !(2..=4).contains(&self.options.len()) {
+            return Err(format!("Give “{named}” 2 to 4 choices."));
+        }
+        let mut labels = HashSet::new();
+        for option in &mut self.options {
+            option.label = clean(&option.label);
+            option.description = clean(&option.description);
+            if option.label.is_empty() || !labels.insert(option.label.to_lowercase()) {
+                return Err(format!("Give each choice of “{named}” its own label."));
             }
-            values.push(field.options.get(*index)?.label.as_str());
         }
-        if !answer.text.is_empty() {
-            if !field.custom || answer.text.trim().is_empty() || !plain(&answer.text, 4096) {
-                return None;
-            }
-            values.push(answer.text.as_str());
+        if self.options.iter().filter(|o| o.recommended).count() > 1 {
+            return Err(format!("Recommend one choice of “{named}”."));
         }
-        if !(field.min..=field.max).contains(&values.len()) {
-            return None;
+        let fits = safe(&self.question, 2048)
+            && safe(&self.topic, 64)
+            && self
+                .options
+                .iter()
+                .all(|o| safe(&o.label, 256) && safe(&o.description, 1024));
+        if !fits {
+            return Err(
+                "Shorten the question and its choices, and leave out anything that looks like a key or password."
+                    .into(),
+            );
         }
-        parts.push(format!(
-            "Agent asked {:?}. Operator answered {}",
-            field.question,
-            json!(values)
+        Ok(self)
+    }
+}
+
+const UNAVAILABLE: &str = "Questions are unavailable now. Say what you need in your reply.";
+const ENDED: &str = "This turn has ended or access was removed. Nothing was asked.";
+
+fn broken(e: impl std::fmt::Display) -> String {
+    eprintln!("Could not save a question: {e}");
+    UNAVAILABLE.into()
+}
+
+/// One call of the tool or of `sf-question` in the sandbox.
+pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
+    let args: Args = if args.is_null() {
+        Args::default()
+    } else {
+        serde_json::from_value(args).map_err(|e| {
+            format!(
+                "{}. Check the arguments of {TOOL}.",
+                clip(&e.to_string(), 200)
+            )
+        })?
+    };
+    if args.questions.is_empty() && args.withdraw.is_empty() {
+        let list = open(g, usize::MAX).await.map_err(broken)?;
+        return Ok(if list.is_empty() {
+            "Nothing is open with the person.".into()
+        } else {
+            list
+        });
+    }
+    let mut asked = Vec::new();
+    for new in args.questions {
+        asked.push(new.check()?);
+    }
+    let mut tx = g.app.db.begin().await.map_err(broken)?;
+    // The chat's row keeps places apart when two calls ask at once. The run
+    // comes first, as in the receipt of a helper asked in the same reply.
+    let turn = sqlx::query_as::<_, (Option<Uuid>, bool)>(
+        "SELECT r.feature_id,r.delivery IS NOT NULL
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         LEFT JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE r.id=$1 AND c.id=$2 AND c.owner_login=$3 AND r.status='running' AND NOT r.cancel_requested
+           AND (m.login IS NOT NULL OR (c.project_id IS NULL AND c.role='OPS'))
+         FOR KEY SHARE OF r FOR UPDATE OF c",
+    )
+    .bind(g.run)
+    .bind(g.conversation)
+    .bind(&g.login)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(broken)?;
+    let Some((feature, reviewed)) = turn else {
+        return Err(ENDED.into());
+    };
+    let mut done = Vec::new();
+    for w in args.withdraw {
+        let n = number(&w.id).ok_or("Name an open question, such as Q57.")?;
+        let reason = scrub_owned(clip(&line(&w.reason), 400));
+        let gone = sqlx::query(
+            "UPDATE questions SET status='withdrawn',reason=$5,closed_at=clock_timestamp(),changed_at=clock_timestamp()
+             WHERE number=$1 AND owner_login=$2 AND project_id IS NOT DISTINCT FROM $3 AND role=$4 AND status='open'",
+        )
+        .bind(n)
+        .bind(&g.login)
+        .bind(g.project)
+        .bind(&g.role)
+        .bind(reason)
+        .execute(&mut *tx)
+        .await
+        .map_err(broken)?;
+        done.push(if gone.rows_affected() == 1 {
+            format!("Withdrew Q{n}.")
+        } else {
+            format!("Q{n} is not open.")
+        });
+    }
+    let (before, list, last) = sqlx::query_as::<_, (i64, i32, i32)>(
+        "SELECT count(*) FILTER (WHERE status='open'),coalesce(max(list),0),
+            coalesce(max(position) FILTER (WHERE list=(SELECT max(list) FROM questions WHERE conversation_id=$1)),0)
+         FROM questions WHERE conversation_id=$1",
+    )
+    .bind(g.conversation)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(broken)?;
+    let added = asked.iter().filter(|q| q.replaces.is_none()).count() as i64;
+    if before + added > MOST {
+        return Err(format!(
+            "{before} questions are open here and the most is {MOST}. Ask the ones that matter most, or withdraw some."
         ));
     }
-    Some(parts.join("\n"))
-}
-
-pub async fn list(
-    State(app): State<App>,
-    Extension(Operator(login)): Extension<Operator>,
-) -> Api<Json<Vec<Value>>> {
-    Ok(Json(
-        sqlx::query_scalar(
-            "SELECT question_info(q)||jsonb_build_object('project_id',p.id,'project_name',p.name,
-            'conversation_id',c.id,'title',c.title,'server_ms',run_ms(statement_timestamp()),
-            'kind',r.kind,'work_ref',w.work_ref,'feature_ref',w.feature_ref,
-            'unit_ref',CASE WHEN q.unit IS NOT NULL THEN (
-                SELECT jsonb_build_object('number',q.unit,'title',u->>'title')
-                FROM jsonb_array_elements(r.delivery->'units') u WHERE u->>'id'=q.unit::text
-            ) END)
-         FROM pending_questions a JOIN run_questions q ON q.id=a.id
-         JOIN conversations c ON c.id=a.conversation_id JOIN projects p ON p.id=a.project_id
-         JOIN runs r ON r.id=q.run_id AND r.conversation_id=c.id
-         LEFT JOIN work_references w ON w.run_id=r.id AND w.project_id=p.id
-             AND w.conversation_id=c.id AND w.owner_login=$1
-         WHERE a.owner_login=$1 ORDER BY q.created_at,q.id",
+    let (list, mut last) = if before > 0 {
+        (list, last)
+    } else {
+        (list + 1, 0)
+    };
+    let waits = g.waits.load(Ordering::Relaxed);
+    let due = waits.then(|| crate::held::patience().as_secs_f64());
+    let mut numbers = Vec::new();
+    for q in asked {
+        let options = json!(q.options);
+        if let Some(old) = &q.replaces {
+            let n = number(old).ok_or("Name an open question, such as Q57.")?;
+            let replaced = sqlx::query(
+                "UPDATE questions SET was=body,topic=$5,body=$6,options=$7,run_id=$8,changed_at=clock_timestamp(),
+                    due_at=clock_timestamp()+$9*interval '1 second',waited_at=NULL,missed_at=NULL
+                 WHERE number=$1 AND owner_login=$2 AND project_id IS NOT DISTINCT FROM $3 AND role=$4 AND status='open'",
+            )
+            .bind(n)
+            .bind(&g.login)
+            .bind(g.project)
+            .bind(&g.role)
+            .bind(&q.topic)
+            .bind(&q.question)
+            .bind(&options)
+            .bind(g.run)
+            .bind(due)
+            .execute(&mut *tx)
+            .await
+            .map_err(broken)?;
+            if replaced.rows_affected() == 0 {
+                return Err(format!("Q{n} is not open. Ask without replaces."));
+            }
+            numbers.push(format!("Q{n}"));
+            continue;
+        }
+        last += 1;
+        let n: i64 = sqlx::query_scalar(
+            "INSERT INTO questions(project_id,owner_login,role,conversation_id,run_id,feature_id,list,position,topic,body,options,due_at)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()+$12*interval '1 second') RETURNING number",
         )
-        .bind(login)
-        .fetch_all(&app.db)
-        .await?,
-    ))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Submission {
-    id: Uuid,
-    #[serde(default)]
-    skip: bool,
-    answers: Option<Vec<Answer>>,
-}
-
-pub async fn submit(
-    State(app): State<App>,
-    Extension(Operator(login)): Extension<Operator>,
-    Path((run, id)): Path<(Uuid, Uuid)>,
-    Json(raw): Json<Value>,
-) -> Api {
-    answer(&app, &login, run, id, raw, false).await
-}
-
-/// `passed_on`: another role answers for the person, in its own words.
-pub(crate) async fn answer(
-    app: &App,
-    login: &str,
-    run: Uuid,
-    id: Uuid,
-    raw: Value,
-    passed_on: bool,
-) -> Api {
-    let invalid = || bad("Answer each question with the allowed choices or skip the request.");
-    // Reject positional struct encodings, unknown fields and mixed actions.
-    if raw.as_object().is_none_or(|v| v.len() != 2)
-        || raw["answers"]
-            .as_array()
-            .is_some_and(|a| !a.iter().all(Value::is_object))
-    {
-        return Err(invalid());
+        .bind(g.project)
+        .bind(&g.login)
+        .bind(&g.role)
+        .bind(g.conversation)
+        .bind(g.run)
+        .bind(feature)
+        .bind(list)
+        .bind(last)
+        .bind(&q.topic)
+        .bind(&q.question)
+        .bind(&options)
+        .bind(due)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(broken)?;
+        numbers.push(format!("Q{n}"));
     }
-    let input: Submission = serde_json::from_value(raw).map_err(|_| invalid())?;
-    if input.id.is_nil() || input.skip == input.answers.is_some() {
-        return Err(invalid());
+    tx.commit().await.map_err(broken)?;
+    g.app.changed();
+    g.app.private_changed(&g.login);
+    if !numbers.is_empty() {
+        done.push(format!(
+            "Asked {}. {}",
+            numbers.join(", "),
+            if waits {
+                "Do everything that does not depend on it, then end your turn: the host waits for the answer for a while, and tells you to decide yourself if none comes."
+            } else if reviewed {
+                "Go on with the choice you recommend and say so. A later answer counts as a correction."
+            } else {
+                "Go on with what does not depend on it, or end your turn. The answer reaches you as a message."
+            }
+        ));
     }
-    let mut tx = app.db.begin().await?;
-    let (state, fields, previous, prior) = sqlx::query_as::<
-        _,
-        (
-            String,
-            sqlx::types::Json<Vec<Field>>,
-            Option<Uuid>,
-            Option<Value>,
-        ),
-    >(
-        "SELECT q.status,q.fields,q.submission_id,q.answers FROM runs r
-         JOIN conversations c ON c.id=r.conversation_id
-         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
-         JOIN run_questions q ON q.run_id=r.id AND q.conversation_id=c.id AND q.role=c.role
-             AND q.grant_id=m.grant_id
-         WHERE r.id=$1 AND c.owner_login=$2 AND q.id=$3 FOR SHARE OF m,c FOR UPDATE OF r,q",
+    Ok(done.join(" "))
+}
+
+/// The open questions of this role in the project, the chat's own first.
+/// Every message carries them, so a shortened or new chat still knows.
+async fn open(g: &Grant, most: usize) -> sqlx::Result<String> {
+    let rows = sqlx::query_as::<_, (i64, String, Option<String>, bool)>(
+        "SELECT q.number,q.body,CASE WHEN q.conversation_id IS DISTINCT FROM $4 THEN
+                coalesce((SELECT title FROM conversations WHERE id=q.conversation_id),'a deleted chat') END,q.missed_at IS NOT NULL
+         FROM waiting_questions q WHERE q.owner_login=$1 AND q.project_id IS NOT DISTINCT FROM $2 AND q.role=$3
+         ORDER BY q.conversation_id IS DISTINCT FROM $4,q.created_at,q.position LIMIT 500",
+    )
+    .bind(&g.login)
+    .bind(g.project)
+    .bind(&g.role)
+    .bind(g.conversation)
+    .fetch_all(&g.app.db)
+    .await?;
+    if rows.is_empty() {
+        return Ok(String::new());
+    }
+    let mut text = String::from(
+        "\nStill open with the person (asked with sf_question; do not ask again, withdraw what no longer matters):\n",
+    );
+    let rest = rows.len().saturating_sub(most);
+    for (n, body, chat, missed) in rows.into_iter().take(most) {
+        text += &format!("- Q{n}: {}", clip(&body, 240));
+        if let Some(chat) = chat {
+            text += &format!(" (from the chat {})", json!(clip(&chat, 80)));
+        }
+        if missed {
+            text += " (you decided this meanwhile; an answer is a correction)";
+        }
+        text.push('\n');
+    }
+    if rest > 0 {
+        text += &format!("- and {rest} more: call sf_question without arguments.\n");
+    }
+    Ok(text)
+}
+
+/// What a message to the agent says about its open questions.
+pub(crate) async fn reminder(g: &Grant) -> sqlx::Result<String> {
+    open(g, SHOWN).await
+}
+
+/// The same in one line, beside an update to a turn that runs.
+pub(crate) async fn still_open(app: &App, run: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar::<_, Option<String>>(
+        "SELECT string_agg('Q'||q.number||CASE WHEN q.topic='' THEN '' ELSE ' '||q.topic END,', ' ORDER BY q.created_at)
+         FROM (SELECT q.* FROM waiting_questions q JOIN runs r ON r.id=$1 JOIN conversations c ON c.id=r.conversation_id
+             WHERE q.owner_login=c.owner_login AND q.project_id IS NOT DISTINCT FROM c.project_id AND q.role=c.role
+             ORDER BY q.conversation_id IS DISTINCT FROM c.id,q.created_at LIMIT 20) q",
     )
     .bind(run)
-    .bind(login)
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
-    let answers = input.answers.as_ref().map(|a| json!(a));
-    let state = if let Some(key) = previous {
-        if key != input.id || prior != answers {
-            return Err(conflict(
-                "Someone already answered or skipped this question.",
-            ));
-        }
-        state
-    } else {
-        if state != "pending" {
-            return Err(conflict(
-                "This question is no longer waiting for an answer.",
-            ));
-        }
-        let body = input
-            .answers
-            .as_ref()
-            .map(|a| exchange(&fields, a).ok_or_else(invalid))
-            .transpose()?;
-        sqlx::query_scalar::<_, String>(
-            "UPDATE run_questions SET submission_id=$2,answers=$3,exchange=$4,
-                status='submitted',submitted_at=clock_timestamp(),passed_on=$5
-             WHERE id=$1 AND id IN (SELECT id FROM pending_questions WHERE id=$1)
-               AND expires_at>clock_timestamp() RETURNING status",
-        )
-        .bind(id)
-        .bind(input.id)
-        .bind(answers)
-        .bind(body)
-        .bind(passed_on)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| conflict("This question is no longer waiting for an answer."))?
-    };
-    tx.commit().await?;
-    if state == "submitted" {
-        app.private_changed(login);
-    }
-    Ok(Json(json!({"id":id,"status":state})))
+    .fetch_one(&app.db)
+    .await
 }
 
-// The model wrote these fields. The recorded copy never carries a vault value.
-fn redact(mut fields: Vec<Field>) -> Vec<Field> {
-    use crate::vault::{
-        detect::{At, Direction, seen},
-        scrub::scrub_owned,
-    };
-    let clean = |text: String| {
-        seen(At::new("question", Direction::Model), &text);
-        scrub_owned(text)
-    };
-    for f in &mut fields {
-        f.header = clean(std::mem::take(&mut f.header));
-        f.question = clean(std::mem::take(&mut f.question));
-        for o in &mut f.options {
-            o.label = clean(std::mem::take(&mut o.label));
-            o.description = clean(std::mem::take(&mut o.description));
-        }
-    }
-    fields
+/// Whether this turn asked something the person has not settled.
+pub(crate) async fn asking(app: &App, run: Uuid) -> bool {
+    sqlx::query_scalar("SELECT EXISTS(SELECT FROM questions WHERE run_id=$1 AND status='open')")
+        .bind(run)
+        .fetch_one(&app.db)
+        .await
+        .unwrap_or(false)
 }
 
-/// Gives a waiting question's time back to the turn: all of it at once, so
-/// the limit cannot pass while the person is asked, less what was not used.
-struct Waited {
-    total: Arc<AtomicU64>,
-    until: Instant,
+/// The tool of one lead turn and its replay answers.
+pub(crate) struct Turn {
+    grant: Grant,
+    answers: Arc<Mutex<HashMap<String, Reply>>>,
 }
 
-impl Waited {
-    fn start(total: &Arc<AtomicU64>, wait: Duration) -> Self {
-        total.fetch_add(wait.as_millis() as u64, Ordering::Relaxed);
+impl Turn {
+    pub(crate) fn new(grant: &Grant) -> Self {
         Self {
-            total: total.clone(),
-            until: Instant::now() + wait,
+            grant: grant.clone(),
+            answers: Arc::default(),
         }
     }
-}
 
-impl Drop for Waited {
-    fn drop(&mut self) {
-        let unused = self.until.saturating_duration_since(Instant::now());
-        self.total
-            .fetch_sub(unused.as_millis() as u64, Ordering::Relaxed);
-    }
-}
-
-pub type Pending<'a> = Pin<Box<dyn Future<Output = Result<Reply>> + Send + 'a>>;
-
-pub async fn open<'a>(
-    job: &'a Job,
-    session: &str,
-    request: &str,
-    fields: Vec<Field>,
-    ttl: Option<Duration>,
-) -> Result<Option<Pending<'a>>> {
-    if !enabled(job)
-        || !valid(&fields)
-        || !plain(session, 256)
-        || session.trim().is_empty()
-        || !plain(request, 256)
-        || request.trim().is_empty()
-    {
-        return Ok(None);
-    }
-    // A closing turn lists the question tool and asks nothing.
-    let Some(inbox) = &job.inbox else {
-        return Ok(None);
-    };
-    let grant = inbox.questions.as_ref().unwrap();
-    let fields = redact(fields);
-    let now = Instant::now();
-    let mut tx = inbox.app.db.begin().await?;
-    // Serialize opening with a simultaneous steer, cancellation or grant change.
-    let invocation = sqlx::query_scalar::<_, Uuid>(
-        "SELECT invocation FROM question_turns WHERE run_id=$1 AND conversation_id=$2
-           AND owner_login=$3 AND grant_id=$4 AND role=$5 AND provider=$6 FOR UPDATE",
-    )
-    .bind(inbox.run)
-    .bind(grant.conversation)
-    .bind(&inbox.login)
-    .bind(grant.id)
-    .bind(&grant.role)
-    .bind(&job.provider)
-    .fetch_one(&mut *tx)
-    .await?;
-    let ttl = ttl
-        .map_or(WAIT, |d| d.saturating_sub(Duration::from_millis(150)))
-        .min(patience())
-        .saturating_sub(now.elapsed());
-    // Each question waits its own ten minutes, however many came before. The
-    // wait does not count toward a turn's own clock (`Grant::waited`).
-    let opened = sqlx::query_as::<_, (Uuid, i64, bool)>(
-        "WITH slot AS (
-            SELECT t.*,$4*interval '1 millisecond' AS allowance
-            FROM question_turns t WHERE run_id=$1 AND invocation=$2
-              AND NOT EXISTS(SELECT FROM run_questions WHERE run_id=$1
-                  AND (closed_at IS NULL OR (invocation=$2 AND session_key<>$3)))
-              AND NOT EXISTS(SELECT FROM run_inputs WHERE run_id=$1 AND status IN ('pending','sending'))
-        )
-        INSERT INTO run_questions(run_id,invocation,session_key,request_key,conversation_id,
-            grant_id,role,provider,stage,round,unit,fields,expires_at)
-        SELECT run_id,invocation,$3,$5,conversation_id,grant_id,role,provider,stage,round,unit,$6,
-            statement_timestamp()+allowance FROM slot WHERE allowance>=interval '250 milliseconds'
-        ON CONFLICT DO NOTHING RETURNING id,run_ms(expires_at)-run_ms(clock_timestamp()),stage IS NOT NULL")
-        .bind(inbox.run).bind(invocation).bind(Sha256::digest(session).to_vec())
-        .bind(ttl.as_millis() as f64)
-        .bind(Sha256::digest(request).to_vec()).bind(sqlx::types::Json(fields))
-        .fetch_optional(&mut *tx).await?;
-    let Some((id, ms, reviewed)) = opened else {
-        return Ok(None);
-    };
-    let wait_for = Duration::from_millis(ms.max(0) as u64);
-    let deadline = Instant::now() + wait_for;
-    let waited = Waited::start(&grant.waited, wait_for);
-    let events = inbox.app.events.subscribe();
-    tx.commit().await?;
-    *grant.invocation.lock().unwrap() = Some(invocation);
-    inbox.app.private_changed(&inbox.login);
-    Ok(Some(Box::pin(async move {
-        let _waited = waited;
-        wait(inbox, id, reviewed, deadline, events).await
-    })))
-}
-
-pub struct Reply {
-    id: Uuid,
-    pub answers: Option<Vec<Answer>>,
-    expired: bool,
-    reviewed: bool,
-}
-
-impl Reply {
-    /// The answer the person gave for good in an earlier turn.
-    pub(crate) fn standing(answers: Vec<Answer>) -> Self {
-        Reply {
-            id: Uuid::nil(),
-            answers: Some(answers),
-            expired: false,
-            reviewed: false,
-        }
-    }
-}
-
-/// What a missed question tells the agent.
-fn receipt(reviewed: bool) -> String {
-    let report = if reviewed {
-        "End your final reply with a fenced block tagged liberties holding a JSON array of these choices, for example [{\"what\":\"Rounded totals to cents\",\"why\":\"No answer came\",\"decision\":\"Decision #4\",\"variance\":\"small: the spec leaves rounding open\"}]. variance says how far it moves from the spec: none, small or large, and how."
-    } else {
-        "In your final answer, say what you chose, why, which decision you leaned on and how far it varies from the spec."
-    };
-    format!(
-        "Host receipt, not the person's words: no answer came in time. Decide this yourself the way the person usually decides: read their active decisions with project_records first, then the superseded and obsolete ones. {report} You can still ask other questions."
-    )
-}
-
-async fn wait(
-    inbox: &Inbox,
-    id: Uuid,
-    reviewed: bool,
-    deadline: Instant,
-    mut events: tokio::sync::broadcast::Receiver<Change>,
-) -> Result<Reply> {
-    loop {
-        tokio::select! {
-            _ = tokio::time::sleep_until(deadline) => {},
-            event = events.recv() => match event {
-                Ok(Change::Activity(_)) => continue,
-                Ok(Change::Private(login)) if login.as_ref() != inbox.login => continue,
-                _ => {}
-            }
-        }
-        let mut tx = inbox.app.db.begin().await?;
-        let (state, answers) = sqlx::query_as::<_, (String, Option<sqlx::types::Json<Vec<Answer>>>)>(
-            "SELECT q.status,q.answers FROM active_questions a JOIN run_questions q ON q.id=a.id
-             WHERE a.id=$1 AND a.run_id=$2 AND a.owner_login=$3 AND q.closed_at IS NULL FOR UPDATE OF q")
-            .bind(id).bind(inbox.run).bind(&inbox.login)
-            .fetch_optional(&mut *tx).await?.context("This question is no longer active.")?;
-        if state == "submitted" {
-            return Ok(Reply {
-                id,
-                answers: answers.map(|a| a.0),
-                expired: false,
-                reviewed,
-            });
-        }
-        if Instant::now() >= deadline {
-            sqlx::query(
-                "UPDATE run_questions SET status='expired',closed_at=clock_timestamp() WHERE id=$1",
-            )
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
-            inbox.app.private_changed(&inbox.login);
-            return Ok(Reply {
-                id,
-                answers: None,
-                expired: true,
-                reviewed,
-            });
-        }
-    }
-}
-
-impl Reply {
-    /// The receipt for a question the person did not get to. None when they
-    /// answered or skipped it.
-    pub fn missed(&self) -> Option<String> {
-        self.expired.then(|| receipt(self.reviewed))
+    /// A question is never asked twice for one call.
+    pub(crate) fn replay(&self, call: &str) -> Reply {
+        let answers = self.answers.lock().unwrap();
+        answers.get(call).cloned().unwrap_or_else(|| Reply {
+            ok: false,
+            text: "Duplicate question refused.".into(),
+            images: Vec::new(),
+        })
     }
 
-    // Successful pipe writes are visible as sent, never as provider approval.
-    pub async fn sent(self, job: &Job) -> Result<()> {
-        // Nobody was asked: the command was allowed for good before.
-        if self.id.is_nil() {
-            return Ok(());
-        }
-        let inbox = job.inbox.as_ref().context("Question input closed.")?;
-        sqlx::query("UPDATE run_questions SET sent_at=clock_timestamp(),
-            closed_at=coalesce(closed_at,clock_timestamp()),status=CASE WHEN status='expired' THEN status
-                WHEN answers IS NULL THEN 'skipped' ELSE 'sent' END
-            WHERE id=$1 AND run_id=$2 AND status IN ('submitted','expired') AND sent_at IS NULL RETURNING id")
-            .bind(self.id).bind(inbox.run).fetch_one(&inbox.app.db).await?;
-        inbox.app.private_changed(&inbox.login);
-        Ok(())
+    pub(crate) fn call(&self, call: &str, args: Value) -> Pending {
+        let (grant, answers) = (self.grant.clone(), self.answers.clone());
+        let call = call.to_owned();
+        Box::pin(async move {
+            let result = run(&grant, args).await;
+            let ok = result.is_ok();
+            let text = scrub_owned(result.unwrap_or_else(|e| e));
+            seen(
+                At::new("questions", Direction::Host).scope(Scope {
+                    project: grant.project,
+                    chat: None,
+                    run: Some(grant.run),
+                }),
+                &text,
+            );
+            let reply = Reply {
+                ok,
+                text,
+                images: Vec::new(),
+            };
+            let mut answers = answers.lock().unwrap();
+            answers.entry(call).or_insert_with(|| reply.clone());
+            reply
+        })
     }
-}
-
-pub async fn withdraw(job: &Job) -> Result<()> {
-    let inbox = job.inbox.as_ref().context("Question input closed.")?;
-    sqlx::query("UPDATE run_questions SET status='interrupted',closed_at=clock_timestamp()
-         WHERE run_id=$1 AND closed_at IS NULL AND invocation=(SELECT input_invocation FROM runs WHERE id=$1)")
-        .bind(inbox.run).execute(&inbox.app.db).await?;
-    inbox.app.private_changed(&inbox.login);
-    Ok(())
-}
-
-// Keep the provider's final text intact. A missed question was the agent's to
-// decide. A command nobody allowed stays a host checkpoint in Check in, even
-// if the final answer ends inside a Markdown fence.
-pub async fn finish(job: &Job) -> Result<Option<String>> {
-    let Some(grant) = job.inbox.as_ref().and_then(|i| i.questions.as_ref()) else {
-        return Ok(None);
-    };
-    let Some(invocation) = grant.invocation.lock().unwrap().take() else {
-        return Ok(None);
-    };
-    let inbox = job.inbox.as_ref().unwrap();
-    let records = sqlx::query_as::<_, (String, String, Option<String>)>(
-        "UPDATE run_questions q SET completed=true FROM runs r JOIN conversations c ON r.conversation_id=c.id
-         JOIN members m ON m.project_id=c.project_id AND c.owner_login=m.login
-         WHERE q.run_id=$1 AND r.id=$1 AND q.invocation=$2 AND r.input_invocation=$2
-           AND r.status='running' AND NOT r.cancel_requested AND c.role=q.role AND m.grant_id=q.grant_id
-         RETURNING q.status,q.fields#>>'{0,question}',q.fields#>>'{0,header}'")
-        .bind(inbox.run).bind(invocation).fetch_all(&inbox.app.db).await?;
-    ensure!(
-        !records.is_empty(),
-        "Access or provider invocation changed during the question."
-    );
-    Ok(records
-        .into_iter()
-        .find(|(state, _, header)| state == "expired" && header.as_deref() == Some(COMMAND))
-        .and_then(|(_, prompt, _)| {
-            crate::checkin::question(&format!("Question for you: {prompt}"))
-        }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn field() -> Field {
-        Field {
-            header: "Filters".into(),
-            question: "Which filters should persist?".into(),
-            options: ["Dates", "Region", "Payment"]
-                .map(|s| Choice {
-                    label: s.into(),
-                    description: String::new(),
-                })
-                .to_vec(),
-            multiple: true,
-            min: 2,
-            max: 3,
-            command: None,
-            custom: true,
-        }
+    fn new(question: &str, labels: &[&str]) -> New {
+        serde_json::from_value(json!({"topic":"Data","question":question,
+            "options":labels.iter().map(|l| json!({"label":l})).collect::<Vec<_>>()}))
+        .unwrap()
     }
 
     #[test]
-    fn rejects_a_real_secret_and_ambiguous_mappings() {
-        let f = field();
-        assert!(valid(std::slice::from_ref(&f)));
-        assert!(!valid(&[]));
-        assert!(!valid(&[f.clone(), f.clone()]));
-        for phrase in [
-            "Should the login page keep the token for a day?",
-            "Which password rules apply?",
+    fn a_question_needs_real_choices_and_no_secret() {
+        assert!(
+            new("Which\n database?", &["A", "B"])
+                .check()
+                .unwrap()
+                .question
+                == "Which database?"
+        );
+        for labels in [
+            &["A"][..],
+            &["A", "a"],
+            &["A", ""],
+            &["A", "B", "C", "D", "E"],
         ] {
-            let mut item = field();
-            item.question = phrase.to_string();
-            assert!(valid(&[item]), "{phrase:?}");
+            assert!(new("Which?", labels).check().is_err(), "{labels:?}");
         }
+        assert!(new(" ", &["A", "B"]).check().is_err());
         let token = format!("ghp_{}", "a1B2".repeat(9));
-        for phrase in ["", "Open\nSettings", &format!("Is {token} the right one?")] {
-            let mut item = field();
-            item.question = phrase.to_string();
-            assert!(!valid(&[item]), "{phrase:?}");
-        }
-        let mut item = field();
-        item.options[1].label = " DATES ".into();
-        assert!(!valid(&[item]));
-        assert!(!valid(&[Field { max: 5, ..field() }]));
-        assert!(!valid(&[Field {
-            multiple: false,
-            ..field()
-        }]));
-        assert!(!valid(&[Field { min: 0, ..field() }]));
-        assert!(!valid(&[Field {
-            question: "水".repeat(342),
-            ..field()
-        }]));
+        assert!(
+            new(&format!("Is {token} right?"), &["A", "B"])
+                .check()
+                .is_err()
+        );
+        assert!(
+            new("Which password rules apply?", &["A", "B"])
+                .check()
+                .is_ok()
+        );
+        let mut two = new("Which?", &["A", "B"]);
+        two.options.iter_mut().for_each(|o| o.recommended = true);
+        assert!(two.check().is_err());
     }
 
     #[test]
-    fn counts_custom_choices_once_and_keeps_only_the_selected_text() {
-        let f = field();
-        let reply = |choices: Vec<usize>, text: &str| Answer {
-            choices,
-            text: text.into(),
-        };
-        let exchange_for = |a| exchange(std::slice::from_ref(&f), &[a]);
-        let text = exchange_for(reply(vec![2, 0], "Invoices")).unwrap();
-        assert!(text.contains("Payment") && text.contains("Dates") && text.contains("Invoices"));
-        assert!(!text.contains("Region"));
-        for a in [
-            reply(vec![2], ""),
-            reply(vec![1, 1], ""),
-            reply(vec![0, 3], ""),
-            reply(vec![0, 1, 2], "Extra"),
-            reply(vec![1], "\0"),
-            reply(vec![1], " "),
-        ] {
-            assert!(exchange_for(a).is_none());
+    fn a_question_is_named_in_any_usual_way() {
+        for id in [json!("Q57"), json!("57"), json!(57), json!(" q57 ")] {
+            assert_eq!(number(&id), Some(57), "{id}");
         }
-        let no_custom = Field {
-            custom: false,
-            ..field()
-        };
-        assert!(exchange(&[no_custom], &[reply(vec![0], "Extra")]).is_none());
+        assert_eq!(number(&json!("next")), None);
+    }
+
+    #[test]
+    fn unknown_arguments_are_refused() {
+        assert!(serde_json::from_value::<Args>(json!({"question":"Which?"})).is_err());
+        assert!(serde_json::from_value::<Args>(json!({})).is_ok());
     }
 }

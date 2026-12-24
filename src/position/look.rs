@@ -4,7 +4,6 @@
 use super::{Opening, pointers};
 use crate::records::{self, Brief};
 use std::collections::HashSet;
-use uuid::Uuid;
 
 /// Lines of one list; the rest is counted.
 const RUNNING: i64 = 6;
@@ -120,9 +119,9 @@ pub(super) async fn facts(
         }
         facts.list(list, limit);
     }
-    let found = questions(grant, new.conversation).await?;
+    let found = questions(grant, new).await?;
     facts.list(
-        brief("Questions still open for the person", found),
+        brief("Other roles and stopped work wait for the person", found),
         QUESTIONS,
     );
     let mut unfiled = 0;
@@ -158,33 +157,38 @@ pub(super) async fn facts(
     Ok(facts.out)
 }
 
-/// The one place that reads the person's open questions for a new chat: what
-/// each of their other chats still waits for, newest first.
-async fn questions(grant: &records::Grant, chat: Uuid) -> sqlx::Result<(Vec<String>, i64)> {
+/// What else the person still owes an answer, newest first: the questions of
+/// other roles, and work that stopped for them. This role's own questions
+/// come with every message (`questions::reminder`).
+async fn questions(grant: &records::Grant, new: &Opening<'_>) -> sqlx::Result<(Vec<String>, i64)> {
     let (app, project, login) = grant.reader();
-    let rows = sqlx::query_as::<_, (String, String, String, i64)>(
-        "SELECT i.role,coalesce(work_line(l),'chat \"'||left(i.title,80)||'\"'),
-            left(coalesce(q.question,i.question),360),count(*) OVER()
-         FROM check_in i LEFT JOIN pending_questions q ON q.run_id=i.id
-         LEFT JOIN work_labels l ON l.run_id=i.id AND l.number IS NOT NULL
-         WHERE i.owner_login=$1 AND i.project_id=$2 AND i.conversation_id<>$3
-           AND coalesce(q.question,i.question) IS NOT NULL
-         ORDER BY i.updated_at DESC,i.id LIMIT $4",
+    let rows = sqlx::query_as::<_, (String, String, i64)>(
+        "SELECT who||' in '||coalesce(work_line(l),'chat \"'||left(title,80)||'\"'),left(body,360),count(*) OVER()
+         FROM (
+            SELECT 'Q'||q.number||' from '||q.role AS who,coalesce(c.title,'a deleted chat') AS title,q.run_id,q.body,q.created_at AS at,q.id
+            FROM waiting_questions q LEFT JOIN conversations c ON c.id=q.conversation_id
+            WHERE q.owner_login=$1 AND q.project_id=$2 AND q.role<>$3
+            UNION ALL
+            SELECT i.role,i.title,i.id,coalesce(h.question,i.question),i.updated_at,i.id
+            FROM check_in i LEFT JOIN pending_questions h ON h.run_id=i.id
+            WHERE i.owner_login=$1 AND i.project_id=$2 AND i.conversation_id<>$4
+              AND coalesce(h.question,i.question) IS NOT NULL
+         ) o LEFT JOIN work_labels l ON l.run_id=o.run_id AND l.number IS NOT NULL
+         ORDER BY at DESC,o.id LIMIT $5",
     )
     .bind(login)
     .bind(project)
-    .bind(chat)
+    .bind(new.role)
+    .bind(new.conversation)
     .bind(QUESTIONS)
     .fetch_all(&app.db)
     .await?;
-    let total = rows.first().map_or(0, |row| row.3);
+    let total = rows.first().map_or(0, |row| row.2);
     let line = crate::labels::single_line;
     let rows = rows.into_iter();
     Ok((
-        rows.map(|(role, from, question, _)| {
-            format!("{role} in {}: {}", line(&from), line(&question))
-        })
-        .collect(),
+        rows.map(|(who, body, _)| format!("{}: {}", line(&who), line(&body)))
+            .collect(),
         total,
     ))
 }

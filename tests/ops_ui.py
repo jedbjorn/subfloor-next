@@ -84,9 +84,8 @@ def fuller(h, root):
               {"revision": revision, "action": "request", "kind": "vm", "platform": "windows", "packs": [],
                "note": "For the installer build"})
     # The owner's newest DevOps question was woken by the project admin's escalation.
-    run, chat = h.sql("""SELECT r.id||' '||c.id FROM runs r JOIN conversations c ON c.id=r.conversation_id
-        WHERE c.role='OPS' AND c.project_id IS NULL AND r.question IS NOT NULL AND NOT r.question_set_aside
-        ORDER BY r.created_at DESC LIMIT 1""").split()
+    run, chat = h.sql("""SELECT run_id||' '||conversation_id FROM questions
+        WHERE role='OPS' AND status='open' ORDER BY number DESC LIMIT 1""").split()
     admin = h.sql(f"SELECT id FROM conversations WHERE project_id='{project['id']}' AND role='ADM' ORDER BY updated_at LIMIT 1")
     h.sql(f"""
         WITH sent AS (

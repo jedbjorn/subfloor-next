@@ -75,7 +75,7 @@ const STOPPED: &str = "OpenCode could not complete the research. Check the key a
 /// the key proxy exactly as ordinary runs declare them, then the research
 /// posture for `native` or client mode.
 fn config(account: &Account, model: &str, native: bool) -> Result<Value> {
-    let mut cfg = settings(account, model, Files::Read, false, None)?;
+    let mut cfg = settings(account, model, Files::Read, None)?;
     let rule = |action: &str, resource: &str, effect: &str| json!({"action":action,"resource":resource,"effect":effect});
     let mut permissions = vec![rule("*", "*", "deny")];
     let policies = cfg["policies"]
@@ -569,7 +569,6 @@ pub(super) async fn invoke(
         (Path::new(sandbox::WORKSPACE), None),
         (model, None),
         progress,
-        false,
     )
     .await?;
     if let Some(lease) = &research {

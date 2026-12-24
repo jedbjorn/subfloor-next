@@ -60,10 +60,13 @@ WITH selected AS MATERIALIZED (
                 'created_at',i.created_at,'accepted_at',i.accepted_at)
                 ||jsonb_strip_nulls(jsonb_build_object('unspoken',nullif(i.unspoken,false),'files',chat_file_items(r.id,i.id)))
                 ORDER BY i.position)
-            FROM run_inputs i WHERE i.run_id=r.id),'[]'::jsonb) END AS inputs,
+            -- Answers to an agent's questions have their own entry (`answers`).
+            FROM run_inputs i WHERE i.run_id=r.id AND NOT EXISTS(SELECT FROM question_answers a WHERE a.id=i.id)),'[]'::jsonb) END AS inputs,
         CASE WHEN $4 IS NOT NULL THEN '[]'::jsonb ELSE coalesce((
             SELECT jsonb_agg(question_info(q) ORDER BY q.created_at)
             FROM run_questions q WHERE q.run_id=r.id),'[]'::jsonb) END AS questions,
+        CASE WHEN $4 IS NULL THEN answer_items(r.id) END AS answers,
+        CASE WHEN $4 IS NULL THEN asked_items(r.id) END AS asked,
         r.dev,r.verify,r.checks,r.machine_id,r.environment_revision,r.packs,r.pack_versions,r.revit_year,r.wake_on_jobs,r.job_wake,r.job_parent,
         (SELECT jsonb_build_object('id',f.id,'status',f.status,'progress',f.progress,'input_open',f.input_open,
             'live_message',f.live_message,'timing',run_clock(f),'cancel_requested',f.cancel_requested)

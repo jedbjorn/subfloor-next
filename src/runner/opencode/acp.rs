@@ -1,6 +1,6 @@
 //! A single outstanding ACP request. Never dispatch client tools, expose
 //! arbitrary provider errors or accept a result on behalf of another ID.
-use super::{approve::Approvals, forms::Forms, lead::Daemon};
+use super::{approve::Approvals, lead::Daemon};
 use crate::{
     runner::{Job, Progress, WORK, process::Interactive, reading::Reading},
     steering,
@@ -195,17 +195,13 @@ pub(super) async fn connect(
     (cwd, saved): (&Path, Option<&str>),
     (model, effort): (&str, Option<&str>),
     progress: &Progress,
-    interactive: bool,
 ) -> Result<String> {
-    let mut initialize = json!({
+    let initialize = json!({
         "protocolVersion":1,
         "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,
             "_meta":{"opencode/child-session-updates":true}},
         "clientInfo":{"name":"Subfloor","version":env!("CARGO_PKG_VERSION")}
     });
-    if interactive {
-        initialize["clientCapabilities"]["elicitation"] = json!({"form":{}});
-    }
     let init = request(
         cli,
         1,
@@ -654,7 +650,7 @@ impl Answer {
             Some("tool_call") => {
                 // The daemon's own tools report their own progress.
                 let name = update["name"].as_str().unwrap_or_default();
-                if name != "question" && !name.starts_with("subfloor_") {
+                if !name.starts_with("subfloor_") {
                     progress.note("OpenCode is working with project files");
                 }
                 self.text.clear();
@@ -931,7 +927,6 @@ pub(super) async fn prompt(
     let inbox = job.inbox.as_ref();
     let mut id = 4;
     let mut current: Option<steering::Input> = None;
-    let mut forms = Forms::default();
     let mut approvals = Approvals::default();
     let mut follow: Option<String> = None;
     let mut usage = Value::Null;
@@ -988,15 +983,11 @@ pub(super) async fn prompt(
                     served?;
                     continue;
                 }
-                reply=forms.reply(), if forms.waiting()=>{
-                    forms.send(cli, job, reply?).await?;
-                    continue;
-                }
                 reply=approvals.reply(), if approvals.waiting()=>{
                     approvals.send(cli, job, reply?).await?;
                     continue;
                 }
-                _=async { if !queued { steering::notified(inbox).await } },if interrupt.is_none() && forms.steerable() && !approvals.waiting()=>{
+                _=async { if !queued { steering::notified(inbox).await } },if interrupt.is_none() && !approvals.waiting()=>{
                     queued=false;
                     if let Some(input)=inbox.unwrap().take().await? {
                         if ended.is_none() { cli.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}})).await?; }
@@ -1013,15 +1004,9 @@ pub(super) async fn prompt(
                 approvals.request(cli, job, &frame, sid).await?;
                 continue;
             }
-            if frame["method"] == "elicitation/create" {
-                forms
-                    .request(
-                        cli,
-                        job,
-                        &frame,
-                        sid,
-                        interrupt.is_some() || current.is_some(),
-                    )
+            // Its own question tool is off: agents ask with the daemon's.
+            if frame["method"] == "elicitation/create" && frame.get("id").is_some() {
+                cli.send(&json!({"jsonrpc":"2.0","id":frame["id"],"result":{"action":"decline"}}))
                     .await?;
                 continue;
             }
@@ -1059,28 +1044,16 @@ pub(super) async fn prompt(
                 inbox.began(Some(handle)).await?;
             }
             daemon.screen(&frame)?;
-            forms.update(job, &frame, sid).await?;
             taps.opencode(&frame, progress);
             if let Some(receipt) = receipt.as_deref_mut() {
                 receipt.update(&frame, sid);
             }
             answer.update(&frame, sid, model, progress)?;
         };
-        forms.withdraw(job).await?;
         approvals.withdraw(job).await?;
         // OpenCode waits for no tool answer once its prompt has ended.
         daemon.abandon();
         let cancelled = interrupt.is_some() && (response["stopReason"] == "cancelled" || waited);
-        // OpenCode 2.6.3 stops the prompt on decline. A question the person
-        // skipped is a checkpoint. One they did not get to is the agent's to
-        // decide: the next prompt says so in the host's words.
-        let missed = forms
-            .missed
-            .take()
-            .filter(|_| response["stopReason"] == "cancelled" && interrupt.is_none());
-        let stopped = forms
-            .stop()
-            .filter(|_| response["stopReason"] == "cancelled");
         ensure!(
             response["sessionId"].is_null() || response["sessionId"] == sid,
             "OpenCode changed sessions during a turn"
@@ -1088,15 +1061,9 @@ pub(super) async fn prompt(
         // A refused call ends the prompt: say what was refused and go on.
         let refused = response["stopReason"] == "cancelled"
             && interrupt.is_none()
-            && stopped.is_none()
-            && missed.is_none()
             && approvals.refused.is_some();
         ensure!(
-            response["stopReason"] == "end_turn"
-                || cancelled
-                || stopped.is_some()
-                || missed.is_some()
-                || refused,
+            response["stopReason"] == "end_turn" || cancelled || refused,
             "OpenCode stopped before it finished. Try again"
         );
         // Notifications are untagged. Only this prompt's matching terminal
@@ -1110,26 +1077,16 @@ pub(super) async fn prompt(
             id += 1;
             continue;
         }
-        if missed.is_some() {
-            follow = missed;
-            id += 1;
-            continue;
-        }
         if refused {
             follow = approvals.follow_up(job);
             id += 1;
             continue;
         }
         approvals.refused = None;
-        if waited && stopped.is_none() {
+        if waited {
             follow = Some(JOIN.to_owned());
             id += 1;
             continue;
-        }
-        if let Some(question) = stopped {
-            answer.text = format!(
-                "OpenCode stopped at an unanswered question.\n\nQuestion for you: {question}"
-            );
         }
         if let Some(input) = interrupt {
             // A completed answer won the race with cancellation.

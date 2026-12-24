@@ -304,7 +304,7 @@ fn fixture(path: &Path, version: &str) -> [Vec<u8>; 2] {
 
 fn job(root: &Path) -> Job {
     Job {
-        closing: None,
+        closing: false,
         bot_pr: true,
         repo: root.join("local"),
         worktree: root.join("worktree"),
@@ -323,6 +323,7 @@ fn job(root: &Path) -> Job {
         records: None,
         machines: None,
         browser: None,
+        questions: None,
         commands: Default::default(),
         scope: Vec::new(),
         full: None,

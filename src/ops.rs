@@ -4,7 +4,7 @@ use crate::environments::operations::MAX_STEPS;
 use crate::{
     Api, App, api,
     auth::{LOCAL, LocalConnection, Operator},
-    bad, checkin, conflict, connections, denied,
+    bad, conflict, connections, denied,
     environments::operations,
     history, jobs, missing,
     models::{self, Fallback, Lead, Policy},
@@ -157,7 +157,8 @@ async fn read(
     let chats = sqlx::query_as::<_, (Uuid, Value)>(
         "SELECT id,to_jsonb(chat) FROM (
             SELECT c.id,c.role,c.title,c.updated_at,l.status,
-                   coalesce(l.question IS NOT NULL AND NOT l.question_set_aside,false) AS question
+                   coalesce(l.question IS NOT NULL AND NOT l.question_set_aside,false) AS question,
+                   (SELECT nullif(count(*),0) FROM questions q WHERE q.conversation_id=c.id AND q.status='open') AS open_questions
             FROM conversations c LEFT JOIN LATERAL (
                 SELECT r.status,r.question,r.question_set_aside FROM runs r
                 WHERE r.conversation_id=c.id ORDER BY r.created_at DESC,r.id DESC LIMIT 1) l ON true
@@ -187,7 +188,8 @@ async fn read(
                    r.resume,run_ms(r.resume_at) AS resume_ms,r.limited,
                    CASE WHEN r.question IS NOT NULL THEN
                        (SELECT question FROM check_in WHERE id=r.id AND owner_login=$2) END AS question,
-                   role_message_items(r.id,$2) AS role_messages
+                   role_message_items(r.id,$2) AS role_messages,
+                   answer_items(r.id) AS answers,asked_items(r.id) AS asked
             FROM runs r JOIN ops_requests q ON q.run_id=r.id
             JOIN conversations c ON c.id=r.conversation_id
             WHERE c.id=$1 AND c.owner_login=$2 AND c.role='OPS' AND c.project_id IS NULL
@@ -383,14 +385,15 @@ async fn submit(
 
 /// Queue a DevOps turn for a role's message (src/messages.rs), in the
 /// owner's latest DevOps chat or a new one. It is a read-only turn: the
-/// message is not the owner's request.
+/// message is not the owner's request. Without a message it carries the
+/// owner's own answers to questions (src/questions).
 pub(crate) async fn wake(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     app: &App,
     conversation: Option<Uuid>,
     title: &str,
     prompt: &str,
-    message: Uuid,
+    message: Option<Uuid>,
 ) -> Result<Uuid> {
     // Read before the owner row is locked: reading a model list writes there.
     let row = if app.cfg.role_defaults() {
@@ -451,7 +454,7 @@ pub(crate) async fn wake(
         "INSERT INTO ops_requests(request_id,payload_hash,run_id,loopback) VALUES($1,sha256($2),$3,false)",
     )
     .bind(Uuid::new_v4())
-    .bind(message.as_bytes().as_slice())
+    .bind(message.unwrap_or(id).as_bytes().as_slice())
     .bind(id)
     .execute(&mut **tx)
     .await?;
@@ -464,6 +467,8 @@ struct Assignment {
     prompt: String,
     budget: i32,
     woken: bool,
+    /// The owner's answers to its questions woke it.
+    answered: bool,
     #[sqlx(flatten)]
     lead: Choice,
     policy: Option<DbJson<Policy>>,
@@ -475,7 +480,8 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     let mut a = sqlx::query_as::<_, Assignment>(
         "SELECT c.id AS conversation_id,r.prompt,r.provider,r.model,r.effort,$3 AS budget,
             r.lead_policy AS policy,coalesce(r.resume IN ('limit','switch'),false) AS settled,
-            r.role_message IS NOT NULL AS woken
+            r.role_message IS NOT NULL AS woken,
+            EXISTS(SELECT FROM question_answers qa WHERE qa.run_id=r.id AND qa.place='woke') AS answered
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN ops_requests q ON q.run_id=r.id JOIN operators o ON o.login=c.owner_login
          WHERE r.id=$1 AND c.role='OPS' AND c.project_id IS NULL AND c.owner_login=$2
@@ -511,14 +517,17 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     }
     let (history, mut stats) = history::replay(app, id, a.conversation_id, a.budget).await?;
     // Only the owner's own words select public guide excerpts.
-    let docs = if a.woken {
+    let docs = if a.woken || a.answered {
         None
     } else {
         crate::doc_context::prepare(app, id, "OPS", &a.prompt).await?
     };
     // Messages from admins that woke no one, and threads waiting on DevOps.
-    let inbox = crate::messages::inbox(app, id).await?;
-    let label = if a.woken {
+    let mut inbox = crate::messages::inbox(app, id).await?;
+    let questions = crate::questions::Grant::new(app, LOCAL, None, a.conversation_id, id, "OPS");
+    inbox += &crate::questions::read(app, id).await?;
+    inbox += &crate::questions::reminder(&questions).await?;
+    let label = if a.woken && !a.answered {
         crate::messages::LABEL
     } else {
         "Current operator request:"
@@ -572,7 +581,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             guide = jobs::communication(),
             advice = jobs::SETUP_ADVICE,
             research = research::GUIDANCE,
-            question = checkin::GUIDANCE,
+            question = crate::questions::GUIDANCE,
             inventory = context.prompt(),
             note = if step == 1 { note.as_str() } else { "" },
             request = a.prompt
@@ -604,7 +613,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             None
         };
         let job = Job {
-            closing: None,
+            closing: false,
             bot_pr: false,
             kind: "ops".into(),
             prompt,
@@ -631,6 +640,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             records: None,
             machines: None,
             browser: None,
+            questions: Some(questions.clone()),
             commands: Default::default(),
             scope: Vec::new(),
             full: None,
@@ -668,7 +678,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     }
     let receipt = ledger.receipt();
     // A woken DevOps turn that did not write on its thread answers it.
-    if a.woken && !receipt.blocked && checkin::question(&receipt.answer).is_none() {
+    if a.woken && !receipt.blocked && !crate::questions::asking(app, id).await {
         let written: Vec<Uuid> =
             sqlx::query_scalar("SELECT thread_id FROM role_messages WHERE from_run=$1")
                 .bind(id)
@@ -692,10 +702,7 @@ async fn still_running(app: &App, id: Uuid) -> Result<bool> {
 }
 
 async fn finish(app: &App, id: Uuid, receipt: operations::Receipt) -> Result<()> {
-    let question = checkin::question(&receipt.answer);
-    let (status, progress) = if question.is_some() {
-        ("blocked", checkin::WAITING)
-    } else if receipt.blocked {
+    let (status, progress) = if receipt.blocked {
         ("blocked", "Check the DevOps result before continuing.")
     } else {
         ("complete", "Answered")
@@ -706,15 +713,13 @@ async fn finish(app: &App, id: Uuid, receipt: operations::Receipt) -> Result<()>
         progress=CASE WHEN cancel_requested THEN 'Cancelled' ELSE $3 END,
         answer=CASE WHEN cancel_requested THEN answer ELSE $4 END,
         context_stats=CASE WHEN cancel_requested THEN context_stats
-            ELSE context_stats||jsonb_build_object('receipt',$6::int) END,
-        question=CASE WHEN NOT cancel_requested THEN $5 END
+            ELSE context_stats||jsonb_build_object('receipt',$5::int) END
         WHERE id=$1 AND status='running'",
     )
     .bind(id)
     .bind(status)
     .bind(progress)
     .bind(receipt.answer)
-    .bind(question)
     .bind(receipt.receipts as i32)
     .execute(&app.db)
     .await?;

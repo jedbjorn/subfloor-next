@@ -8,6 +8,9 @@
   import { featureFor, flagStream, scopeIds, streamTree } from './planView'
   import { message } from './api'
   import { nextUp, priorities, type Flag, type Next, type Priority } from './planning'
+  import MessageReply from '@lucide/svelte/icons/message-square-reply'
+  import FlagAnswer from './FlagAnswer.svelte'
+  import { projectQuestions } from './questions.svelte'
   import { groupByStream, groupLabel, labelled } from './streamGroups'
   import { Button, Field, GroupLabel, Picker, Segmented, Tabs } from './lib/ui'
 
@@ -45,6 +48,9 @@
   // A feature brings its stream. Without one the flag has its own.
   let inherited = $derived(featureFor(linked)?.stream_id)
   let own = $derived(ws.plan.streams.find(s => s.id === stream))
+  // A question that was put off: answered here, in place.
+  let answering = $state('')
+  let asked = $derived(new Map(projectQuestions.items.filter(q => q.flag && q.status !== 'open').map(q => [q.flag!.id, q])))
   const close = () => ws.navigate({ flag: undefined, feature: undefined })
   $effect(() => {
     const id = flagId
@@ -95,7 +101,17 @@
         <GroupLabel as="h2" id={'group-' + group.key} count={group.items.length} title={group.stream?.purpose || undefined}>{groupLabel(group)}</GroupLabel>
       {/if}
       {#each group.items as flag (flag.id)}
-        <FlagRow {flag} {busy} toggle={() => void save(flag)}/>
+        {const question = $derived(flag.resolved ? undefined : asked.get(flag.id))}
+        {const here = $derived(answering === flag.id)}
+        <FlagRow {flag} {busy} asked={!!question} toggle={() => void save(flag)}
+          children={question && (here || question.status === 'answered') ? reply : undefined}
+          actions={question?.status === 'deferred' ? offer : undefined}/>
+        {#snippet reply()}{#if question}<FlagAnswer q={question} close={() => answering = ''}/>{/if}{/snippet}
+        {#snippet offer()}
+          <Button size="sm" aria-expanded={here} onclick={() => answering = here ? '' : flag.id}>
+            {#if here}Not now{:else}<MessageReply size={14}/> Answer{/if}
+          </Button>
+        {/snippet}
       {/each}
     </div>
   {:else}

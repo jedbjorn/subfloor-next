@@ -24,13 +24,13 @@ def check(h, project, fresh, root):
                          kind="sprint", selection=lead, planner=lead, reviewer=lead), "blocked")
     assert stalled["delivery"]["stage"] == "stalled"
     question = wait(start("Plan tax rounding\nCHECK_IN_QUESTION Should I round tax on each line or once on the invoice total?",
-                          role="PLN"), "blocked")
+                          role="PLN"), "complete")
     # Keep the actual signal and replace the fixture prose with a small example.
     sql(f"""UPDATE runs SET created_at=now()-interval '16 minutes',
               started_at=now()-interval '15 minutes',finished_at=now()-interval '15 minutes'
               WHERE id='{stalled["id"]}';
             UPDATE runs SET prompt='Plan tax rounding for invoices with multiple line items.',
-              answer=E'Two lines of $0.05 at 10% tax give different results.\\n\\n- **Per line** rounds each half-cent up to $0.01, for $0.02 in total.\\n- **Per invoice** adds the lines first and rounds to $0.01.\\n\\nQuestion for you: ' || question,
+              answer=E'Two lines of $0.05 at 10% tax give different results.\\n\\n- **Per line** rounds each half-cent up to $0.01, for $0.02 in total.\\n- **Per invoice** adds the lines first and rounds to $0.01.',
               created_at=now()-interval '9 minutes', started_at=now()-interval '9 minutes',
               finished_at=now()-interval '8 minutes' WHERE id='{question["id"]}';
             UPDATE conversations SET updated_at=now()-interval '8 minutes'

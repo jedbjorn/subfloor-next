@@ -19,12 +19,11 @@ fn account() -> Account {
 }
 
 /// An ordinary run's config before the lead tools are added.
-fn base(ask: bool, interactive: bool) -> Value {
+fn base(ask: bool) -> Value {
     settings(
         &account(),
         "demo/m-1",
         if ask { Files::Read } else { Files::Edit },
-        interactive,
         None,
     )
     .unwrap()
@@ -89,7 +88,7 @@ async fn the_config_carries_exactly_the_jobs_tools() {
             "subfloor_research_result"
         ]
     );
-    let ordinary = base(true, true);
+    let ordinary = base(true);
     let mut cfg = ordinary.clone();
     full.configure(&mut cfg);
     assert_eq!(
@@ -152,7 +151,7 @@ async fn the_config_carries_exactly_the_jobs_tools() {
     // No grant: the manual only.
     let review = Daemon::new(&job("review", "opencode", false));
     assert_eq!(review.names, ["subfloor_subfloor_docs"]);
-    let mut cfg = base(false, false);
+    let mut cfg = base(false);
     review.configure(&mut cfg);
     let open: Vec<_> = cfg["permissions"]
         .as_array()
@@ -168,8 +167,8 @@ async fn runs_without_tools_keep_their_config_byte_for_byte() {
     for kind in ["snapshot"] {
         let none = Daemon::new(&job(kind, "opencode", true));
         assert!(!none.offered() && none.names.is_empty());
-        for (ask, interactive) in [(true, true), (false, false), (true, false)] {
-            let ordinary = base(ask, interactive);
+        for ask in [true, false] {
+            let ordinary = base(ask);
             let mut cfg = ordinary.clone();
             none.configure(&mut cfg);
             assert_eq!(

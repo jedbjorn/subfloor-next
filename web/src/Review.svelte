@@ -69,7 +69,7 @@
   {/if}
   {#if ws.question?.run_id === run.id && ws.question.status === 'pending'}
     <Card class="details">
-      <h3>Live question</h3>
+      <h3>Allow a command?</h3>
       <p>{ws.question.fields[0].question}</p>
       <div><button class="link" onclick={() => ws.openThread(run.conversation_id)}>Answer in chat</button></div>
     </Card>

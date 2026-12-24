@@ -13,7 +13,7 @@ admin#run-several-checks-on-one-candidate additional checks|named checks|several
 admin#test-a-shared-setup test setup|test pack|pack version
 admin#transfer-v1-project-knowledge v1|legacy|import|legacy project|subfloor 1|old subfloor|migrate|migration
 admin#use-admin-from-the-server-terminal admin cli|machine cli|cli admin
-delivery#answer-a-live-question multiple choice|multi select|live questions|answer in chat|askuserquestion|requestuserinput|answer a question|interactive questions
+delivery#answer-questions multiple choice|open questions|sf question|defer question|you decide|live questions|answer in chat|askuserquestion|requestuserinput|answer a question|interactive questions
 delivery#check-a-github-pull-request github|pull request|ci policy|check pr|ci|set up ci|review pr|github login for project
 delivery#check-in-across-projects check in|questions for you
 delivery#choose-the-workflow reviewed build|workflow|mini sprint

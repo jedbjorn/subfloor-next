@@ -209,37 +209,37 @@ A receipt identifies the round and tree, exit result, captured transcript, and a
 
 Open **Check in** from the app header or the Linux tray. The drawer covers the projects you can access on this server. For the server owner it includes DevOps, even before the first project exists. Each conversation contributes at most its latest turn. It shows only your own agents, even if you administer the server or share a project with other people.
 
-- **Questions for you** includes [live questions](#answer-a-live-question) and leads that have stopped. A live answer returns to the waiting assignment. For a stopped lead, choose **Reply in chat** to read the conversation. Sending starts a new paid request. Check any partial change in **Review** before choosing the next assignment.
+- **Questions for you** includes [open questions](#answer-questions) of every role and leads that have stopped. **Answer in chat** opens the chat that asked with its questions. For a stopped lead, choose **Reply in chat** to read the conversation. Sending starts a new paid request. Check any partial change in **Review** before choosing the next assignment.
 - **Active** opens a running or queued assignment. Use **Steer** while its lead is taking live input.
 - **Recent issues** shows blocked and failed turns from the last 24 hours. Open the chat or review to check the reason, evidence and next step. Background commands have their own **Jobs** view.
 
-The lead can stop by ending its final reply with a line beginning `Question for you:`. An ordinary question mark leaves the badge alone. Stopping preserves any partial candidate. The host skips further handoffs and records no successful timing outcome for the blocked turn. Once you queue another turn in that chat, the question leaves the drawer. **Set aside** hides one question while keeping the original answer in chat. Opening the drawer, setting a question aside or walking away starts no work.
+Reviewed work can stop by ending its final reply with a line beginning `Question for you:`. An ordinary question mark leaves the badge alone. Stopping preserves any partial candidate. The host skips further handoffs and records no successful timing outcome for the blocked turn. Once you queue another turn in that chat, the question leaves the drawer. **Set aside** hides one question while keeping the original answer in chat. Opening the drawer, setting a question aside or walking away starts no work.
 
-## Answer a live question
+## Answer questions
 
-If a lead needs your judgment while it works, a question can appear in the chat and under **Check in → Questions for you**. A live question has time left to answer. Pick an option, select several where allowed or type your own answer when offered. For a group of questions, complete each one, then choose **Answer** once.
+An agent asks what is yours to decide and goes on without waiting. Its questions open in a panel to the right of the chat, and the chat stays usable: answer some now, talk one over, come back later. Up to five questions are one list; more come in pages of ten.
 
-Answering continues the same assignment with its existing model, tools and worktree. Normal provider usage continues. **Skip** or **Skip all** returns the whole group unanswered. Your reply cannot grant access or approve an operation. Keep passwords, approval codes and tokens out of replies.
+- Pick one of the choices, write a comment, or both. Your own words win where they differ.
+- **You decide** hands the question back. The agent takes the choice it recommends and says so at the end.
+- **Defer** puts it off as a low-priority flag. The agent goes on without that part. Later, **Answer** on the **Flags** page sends the answer and resolves the flag. A question from DevOps has no flag.
+- **Submit** sends the section you see. What you left unanswered there is deferred, and the button says so first: **Submit 3 · defer 2**. **Next** only moves.
+- **Discuss** names the question in the message box.
 
-You can reopen the chat on another connected device. The first submitted answer wins. A submitted receipt means the server has your reply. A sent receipt means it wrote the reply to the provider client. Check the subsequent response for the result. Resume ordinary steering after the question clears.
+The control at the panel's left edge folds it away. Folded, the number of open questions rests above the message box. On a phone the panel never opens by itself. Unsent answers stay on your device. Keep passwords, codes and tokens out of answers. An answer gives an agent no permission it did not have.
 
-A live question leaves your ordinary chat draft alone. If a question expires or closes while you’re typing, look for **Unsent draft · This tab**. Copy what you need before reloading or opening another question. Unsent replies stay in this tab’s memory. They never send automatically.
+Nothing expires. Your open questions follow you into the next chat with the same role under **From earlier chats**, and **Check in** shows them for every role. An answer reaches the agent live while it works, or wakes the chat. If you started another chat with that role, it goes to the chat you are in.
 
-Each question waits up to ten minutes for you. If you miss one, the agent decides it from your active decisions, then superseded and obsolete ones, and carries on. It can still ask later questions. A chat answer says what it chose, why, which decision it leaned on and how far it varies from the spec. Reviewed work lists these under **Liberties taken**. A skipped question that blocks the work stays in **Check in** until you follow up or set it aside.
+In a sprint or mini-sprint, DEV finishes what does not depend on the answer, then waits up to ten minutes at the end of its step. If you miss it, the agent decides from your active decisions, then superseded and obsolete ones, and the work goes on. Reviewed work lists that under **Liberties taken**. The question stays open, and your later answer counts as a correction.
 
-Codex offers one choice or a typed alternative per question. Claude Code and OpenCode can also offer checkboxes and combine selected options with a typed answer. Support depends on the installed CLI and the model using its native question tool.
+A planner, a reviewer and a YOLO sprint do not wait. A step that needs a sign-in from you still stops with `Question for you:` and stays in **Check in**.
 
-Codex and Claude Code can continue after a skip if the choice was optional. **OpenCode 2.6.3 stops after a skip or timeout.** Its first question stays in Check in. If DEV started an edit, inspect the partial patch before following up. No check or review runs on that unfinished attempt.
-
-Live questions apply to supported interactive project leads in Ask and DEV implementation, including repairs. They stay out of automatic maintenance, background jobs, isolated planning and review, helper calls and server DevOps. A question printed as ordinary text cannot create a live form.
-
-**From a terminal**, run `./scripts/subfloor cli questions` on your server. The list prints both IDs. Replace RUN and QUESTION with those IDs.
+**From a terminal**, run `./scripts/subfloor cli questions` on your server, then answer by number:
 
 ```sh
-./scripts/subfloor cli answer RUN QUESTION 1
+./scripts/subfloor cli answer Q57 2 --comment "Keep it short"
 ```
 
-Give one argument per question, in order. The first choice is `1`. Use `1,3` for two choices in one field, or `1 -` for a first choice followed by a typed answer to a second field. Each `-` reads one line from standard input. Use `--skip` alone to decline the whole request. If the receipt is lost, check the chat before repeating the identical command and input with the printed `--request-id`.
+Use `--you-decide` or `--defer` instead of a choice. The same list shows commands that wait for you, with the `allow` and `deny` lines to run.
 
 ## Progress and private timing
 
@@ -247,7 +247,7 @@ On **Sprints**, filter by **All**, **Builds** or **Sprints**. Quick fixes, mini-
 
 The clock starts at server dispatch and uses the server timestamp so a reconnect or a phone's clock difference cannot change a recorded duration. Queue wait is shown separately. A waiting turn shows why it waits, such as **Waiting for a DEV seat**, **Waiting for memory** or **Waiting for a free turn**. Otherwise **Ahead** counts earlier queued assignments, without details of other people’s work. A job that outlives its initiating turn and a later opted-in continuation have their own timing. On failure, stall or cancellation, finished steps remain visible. Missing historical timestamps stay unavailable.
 
-When the agent [asks a live question](#answer-a-live-question), the estimate pauses. Answer time appears separately. The projected finish moves by that wait when the agent continues. The original prediction remains visible.
+While a step [waits for your answer](#answer-questions), the estimate pauses. Answer time appears separately. The projected finish moves by that wait when the agent continues. The original prediction remains visible.
 
 The estimate uses up to 30 of your recent successful comparable runs in the same project, workload, target, add-on versions, Revit year and verification setup. It prefers comparable model choices. With fewer than five matches, it can use other model routes if that provides five or more comparable examples, and labels that sample. With at least five durations, the range drops the bottom and top fifth (rounded down), then shows the remaining low and high. Sparse history shows the last observed duration or that it is still learning. Failed, stalled, cancelled, interrupted and untimed work, queue waits and separate job follow-ups are excluded.
 

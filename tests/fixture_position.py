@@ -45,6 +45,9 @@ def closing(harness, place, session, prompt, call, tools, rules):
     if "project_records" in tools:
         ok, text = call("project_records", {"kind": "feature"})
         assert not ok and text == REFUSED, (ok, text)
+    if "sf_question" in tools:
+        ok, text = call("sf_question", {"questions": [{"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}]})
+        assert not ok and text == REFUSED, (ok, text)
     kept = Path(place) / f"fixture-note-{session}"
     known = json.loads(kept.read_text()) if kept.exists() else {}
     with (Path(place) / "fixture-closings").open("a") as log:

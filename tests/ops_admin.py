@@ -1,5 +1,6 @@
 """Private ADM sessions against the disposable host, fake providers and a local runner transport."""
 import json
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -15,6 +16,8 @@ answers = Path(os.environ["CODEX_HOME"]) / "ops-answers.json"
 choices = json.loads(answers.read_text()) if answers.exists() else {}
 # What PLN manages follows its request.
 request = request.split("\nActive work. You manage ")[0].rstrip("\n")
+if choices and request.startswith("The person went through your questions"):
+    choices[request] = "I go on with that."
 # So do the files that came with it.
 if request.split("\n\nFiles the person added")[0] in choices:
     request = request.split("\n\nFiles the person added")[0]
@@ -42,7 +45,7 @@ if request.split("\n\nFiles the person added")[0] in choices:
                                       if t["label"] == response["target"][1:])
         answer = envelope(response)
     else:
-        answer = response.replace("<turn>", handle)
+        answer = fixture_questions.put(response.replace("<turn>", handle), prompt, can_ask, machine_call)
     # A perfectly shaped proposal outside the final message is inert.
     if handles:
         decoy = envelope({"action":"request","kind":"vm","platform":"windows"})
@@ -104,6 +107,10 @@ def private_copy(original, destination, line, code):
     result = source.replace(line, line + "\n" + code)
     # The copy is elsewhere, and still finds the fixtures beside the original.
     result = result.replace("\nimport sys\n", f"\nimport sys\nsys.path.append({str(Path(__file__).parent)!r})\n", 1)
+    # A copy may run where nothing beside it is in sight, so it carries this.
+    asks = Path(__file__).with_name("fixture_questions.py").read_text()
+    result = re.sub(r"^( *)import fixture_questions$", lambda m: m[1] + "import types; fixture_questions = types.ModuleType('asks'); "
+                    f"exec({asks!r}, fixture_questions.__dict__)", result, flags=re.M)
     compile(result, str(destination), "exec")
     destination.write_text(result)
     destination.chmod(0o700)
@@ -330,8 +337,10 @@ def exercise(h, project, fresh, root):
     assert not reply_row["setup"] and log()[-1]["resumed"]
     assert goal not in log()[-1]["prompt"] and "configure-dev" not in log()[-1]["prompt"]
     query = reply("Which platform?", "Question for you: Which operating system?")
-    question = wait(cli("admin", pid, query, "--manage", *thread), "blocked")
-    assert question["question"] == "Which operating system?" and log()[-1]["resumed"]
+    question = wait(cli("admin", pid, query, "--manage", *thread), "complete")
+    assert question["asked"] == {"count": 1, "open": 1} and log()[-1]["resumed"]
+    waiting, = api("check-in")["asked"]
+    assert waiting["role"] == "ADM" and waiting["questions"] == ["Which operating system?"]
     assert h.CHECK not in log()[-1]["prompt"]
     assert "setup_grant" not in json.dumps(question)
 

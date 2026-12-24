@@ -32,6 +32,7 @@ class Shared(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
 
 sys.meta_path.append(Shared())
+import fixture_questions
 
 
 def receive(*methods):
@@ -68,110 +69,6 @@ def reject(frame):
 TOKEN = "ghp_" + "a1B2" * 9  # Shaped like a real one.
 
 
-def questions(request):
-    choices = [{"label":label,"description":title} for label,title in
-               (("Orders","All sales"), ("Credits","All refunds"), ("Fees","Shipping costs"))]
-    row = {"header":"Series", "question":"Which two series should appear?", "options":choices, "multiple":True}
-    values = [{"const":f"series-{i}","title":c["label"],"description":c["description"]} for i,c in enumerate(choices)]
-    prop = {"type":"array","title":row["header"],"description":row["question"],
-            "items":{"anyOf":values},"minItems":2,"maxItems":2}
-    schema = {"type":"object","properties":{"q0":prop},"required":["q0"]}
-
-    def update(tool, **event):
-        send(method="session/update", params={"sessionId":session, "update":{"toolCallId":tool, **event}})
-
-    def offer(tool, **extra):
-        update(tool, sessionUpdate="tool_call", name="question", title="question", kind="other",
-               status="pending", locations=[], rawInput={}, **extra)
-        update(tool, sessionUpdate="tool_call_update", title="question", kind="other",
-               status="in_progress", locations=[], rawInput={"questions":[row]}, **extra)
-
-    def ask(rid, tool, **extra):
-        params = dict(sessionId=session, mode="form", message="Questions", toolCallId=tool, requestedSchema=schema)
-        send(id=rid, method="elicitation/create", params={**params, **extra})
-
-    def expect(rid, **result):
-        assert json.loads(sys.stdin.readline()) == dict(jsonrpc="2.0",id=rid,result=result)
-
-    for rid, extra in enumerate([
-        {"sessionId":"ses_other"}, {"toolCallId":"unknown"}, {"mode":"url"}, {"approval":True},
-        {"message":TOKEN}, {"requestedSchema":dict(schema, properties={"q0":dict(prop, secret=True)})},
-        {"requestedSchema":dict(schema, properties={"q0":dict(prop, description="Another question?")})},
-        {"requestedSchema":dict(schema, properties={"q0":dict(prop, minItems=3)})},
-        {"requestedSchema":dict(schema, properties={"q0":dict(prop, items={"anyOf":[
-            dict(values[0], **{"const":TOKEN}), *values[1:]]})})},
-    ], start=20):
-        tool = f"call_{rid}"
-        offer(tool)
-        ask(rid, tool, **extra)
-        expect(rid, action="decline")
-    offer("child", parentToolCallId="parent")
-    ask(3, "child")
-    expect(3, action="decline")
-    offer("series")
-    ask(4, "series")  # Same number as the opposite direction's session/prompt.
-    if "then withdraw" in request:
-        time.sleep(1)
-        update("series", sessionUpdate="tool_call_update", status="failed")
-        return
-    expect(4, action="accept", content={"q0":["series-2","series-0"]})
-    for rid, tool in [(4,"another"), (5,"series")]:
-        offer(tool)
-        ask(rid, tool)
-        expect(rid, action="decline")
-
-
-def recorded(frame, request):
-    """OpenCode 2.6.3 frames as recorded from a real gpt-oss:20b question.
-
-    The model added `type` to the row and `value` to each option. OpenCode
-    accepted them. `_meta` stands in for future additive protocol keys."""
-    tool, meta = "call_wc9ktdhc", {"_meta": {"opencode/trace": "fixture"}}
-    row = {"header": "Color Preference", "question": "Which color do you prefer?",
-           "options": [{"label": c, "description": c, "value": c} for c in ("red", "blue")],
-           "type": "single_select"}
-    q0 = {"type": "string", "title": row["header"], "description": row["question"],
-          "oneOf": [{"const": c, "title": c, "description": c} for c in ("red", "blue")]}
-    if "unsupported" in request:
-        q0["format"] = "password"
-    schema = {"type": "object", "required": [], "properties": {"q0": q0, "q0_custom": {
-        "type": "string", "title": "Color Preference (other)", "description": "Type your own answer"}}}
-
-    def update(**event):
-        send(method="session/update", params={"sessionId": session, "update": {
-            "toolCallId": tool, "kind": "other", "title": "question", "locations": [], **meta, **event}})
-
-    update(sessionUpdate="tool_call", name="question", status="pending", rawInput={})
-    update(sessionUpdate="tool_call_update", status="in_progress", rawInput={"questions": [row]})
-    send(id=0, method="elicitation/create", params={"mode": "form", "sessionId": session, "toolCallId": tool,
-                                                    "message": "Questions", "requestedSchema": schema, **meta})
-    answer = json.loads(sys.stdin.readline())
-    assert answer["jsonrpc"] == "2.0" and answer["id"] == 0, answer
-    if "unsupported" in request:
-        # Decline ends the turn: failed call, usage, then a cancelled prompt.
-        assert answer["result"] == {"action": "decline"}, answer
-        dismissed = "The user dismissed this question"
-        update(sessionUpdate="tool_call_update", status="failed", rawInput={"questions": [row]},
-               content=[{"type": "content", "content": {"type": "text", "text": dismissed}}],
-               rawOutput={"metadata": {}, "error": dismissed})
-        send(method="session/update", params={"sessionId": session, "update": {
-            "sessionUpdate": "usage_update", "used": 3557, "size": 200000, "cost": {"amount": 0, "currency": "USD"}}})
-        reply(frame, stopReason="cancelled", _meta={}, usage={
-            "inputTokens": 3531, "outputTokens": 1076, "totalTokens": 15423, "cachedReadTokens": 10816})
-        return True
-    content = {"q0_custom": "teal"} if "typed" in request else {"q0": "blue"}
-    assert answer["result"] == {"action": "accept", "content": content}, answer
-    update(sessionUpdate="tool_call_update", status="completed", rawInput={"questions": [row]})
-    return False
-
-
-BLOG = "https://blog.rust-lang.org/2026/11/27/Rust-1.100.0/"
-INVENTED = "https://invented.example/rust"
-# research_runs.py stores this obviously fake client key in the vault.
-BRAVE = "BSA-test-research-brave-7d1f2a9c"
-BUDGET = "Budget reached. Write the report now."
-SECRET = "That query or URL contains a vault value. Remove it."
-REFUSED = "That address is not on the public internet."
 OPTIONS = [{"optionId": "once", "kind": "allow_once", "name": "Allow once"},
            {"optionId": "always", "kind": "allow_always", "name": "Always allow"},
            {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]
@@ -758,7 +655,9 @@ lead_names = [r["action"] for r in config["permissions"]
 RECORD_NAMES = ["subfloor_project_records", "subfloor_update_project_record"]
 # The machine tools come last and explain themselves, so nothing in the prompt says so.
 MACHINE_NAMES = ["subfloor_run_on_machine", "subfloor_machine_output", "subfloor_test_box"]
-plain_names = lead_names
+# Questions to the person come last, exactly with their guidance.
+plain_names = lead_names[:-1] if lead_names[-1:] == ["subfloor_sf_question"] else lead_names
+can_ask = plain_names != lead_names
 if plain_names[-1:] == ["subfloor_operator_browser"]:
     plain_names = plain_names[:-1]
 if plain_names[-1:] == ["subfloor_consult_helper"]:
@@ -825,7 +724,7 @@ asked = {rule["action"] for rule in config["permissions"] if rule["effect"] == "
 # and its mounts are read-only.
 FILES = {"read", "glob", "grep"}
 WORK = {"shell", "external_directory", "webfetch", "websearch", "subagent"}
-posture = allowed - {"question"} - set(lead_names)
+posture = allowed - set(lead_names)
 # A chat's hidden closing turn (src/position) runs on a copy of its session,
 # in the turn's own scratch, and nothing of the checkout can be written.
 closing = bool(DATA) and "runner-scratch" in DATA.parts and (DATA / "fixture-session").exists()
@@ -844,8 +743,9 @@ else:
     assert "websearch" not in config and "shell" not in config
 if isolated:
     # No edits, and without files no tools either.
-    assert "question" not in allowed and "edit" not in allowed and (reviewing or not posture), posture
-assert "execute" not in allowed
+    assert "edit" not in allowed and (reviewing or not posture), posture
+# Its own question tool is off in every turn.
+assert not allowed & {"execute", "question"}
 assert not {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.environ)
 if "edit" not in allowed:
     try:
@@ -862,8 +762,6 @@ if not init["params"]["clientCapabilities"]:
     compact(init)
 caps = {"fs":{"readTextFile":False,"writeTextFile":False},"terminal":False,
         "_meta":{"opencode/child-session-updates":True}}
-if "question" in allowed:
-    caps["elicitation"] = {"form":{}}
 assert init["params"]["clientCapabilities"] == caps
 reply(init, protocolVersion=1, agentInfo={"name": "OpenCode", "version": "2.6.3"},
       agentCapabilities={"sessionCapabilities": {"resume": {}}})
@@ -932,7 +830,7 @@ while True:
         if resumed:
             assert "Conversation history (reference only)" not in prompt
         else:
-            assert ("question" in allowed) == ("use your native question tool" in prompt)
+            fixture_questions.without(lead_names, prompt, True, "subfloor_")
     else:
         assert text.startswith("Operator update:\n")
         updates.append(text.split("\n", 1)[1])
@@ -990,10 +888,6 @@ while True:
     if "retry then answer" in request:
         retry(2, clear=False)
         time.sleep(3)
-    if "Choose two chart series" in request:
-        questions(request)
-    if "Choose a recorded color" in request and recorded(frame, request):
-        break
     if "test unsupported permission" in request:
         send(id=4, method="session/request_permission", params={"sessionId":session, "options":[]})
         assert not sys.stdin.readline()
@@ -1065,6 +959,7 @@ while True:
     if "CONSULT " in request:
         import fixture_helpers
         lead_extra += fixture_helpers.consult(request, lead_call)
+    lead_extra += fixture_questions.lead(request, prompt, lead_call)
     limit_seat = "REV" if reviewing else "DEV" if "edit" in allowed else "PLN"
     if f"LIMIT_{limit_seat}_OPENCODE" in prompt:
         send(id=frame["id"], error={"code": -32603, "message": "Internal error: rate limited " + key,
@@ -1163,7 +1058,7 @@ while True:
         answer = "OpenCode used the Subfloor tools."
     else:
         answer = "OpenCode checked the calculator."
-    answer += lead_extra + perm_note
+    answer = fixture_questions.put(answer + lead_extra + perm_note, prompt, can_ask, lead_call)
     import fixture_files
     answer = fixture_files.final(prompt, request, blocks, updates, answer)
     if "NOTE {" in request:

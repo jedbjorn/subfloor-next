@@ -152,7 +152,7 @@ pub(super) fn ask_view(
     config_dir: &str,
     scratch: &[&Path],
 ) -> Result<Option<super::confine::ReadOnly>> {
-    if !job.investigates() && job.closing.is_none() {
+    if !job.investigates() && !job.closing {
         return Ok(None);
     }
     let program = if config_dir == "CODEX_HOME" {

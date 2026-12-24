@@ -6,13 +6,14 @@
 //! tools a job gets, their definitions, limits, refusals and replies live
 //! here and in `documentation`, `research::tool`, `records`,
 //! `environments::broker` and `helpers`; the owner's browser
-//! (`operator_browser`) comes last. A turn and its harness's own helpers may
+//! (`operator_browser`) and questions to the person (`sf_question`) come
+//! last. A turn and its harness's own helpers may
 //! have several calls open at once (`Open`). A harness only carries the calls (Codex dynamic tools, Claude Code SDK MCP,
 //! OpenCode's MCP server on the key proxy).
 use super::{Job, Progress, documentation};
 use crate::{
     environments::broker,
-    helpers, operator_browser, records,
+    helpers, operator_browser, questions, records,
     research::tool::{self, Pending, Reply, Turn},
 };
 use anyhow::{Result, ensure};
@@ -125,6 +126,7 @@ pub(crate) struct LeadTools {
     closing: bool,
     /// Where the last chat stopped, when it was still being written down.
     late: Option<crate::position::Late>,
+    questions: Option<questions::Turn>,
     docs_requests: usize,
     requests: usize,
 }
@@ -143,10 +145,11 @@ impl LeadTools {
             machines: broker::offered(job).map(broker::Turn::new),
             helpers: helpers::offered(job).map(|grant| helpers::Turn::new(job, grant)),
             browser: operator_browser::offered(job).map(operator_browser::Turn::new),
-            closing: job.closing.is_some(),
+            closing: job.closing,
             late: records::offered(job)
                 .filter(|(_, write)| *write)
                 .map(|(grant, _)| grant.late()),
+            questions: questions::offered(job).map(questions::Turn::new),
             docs_requests: 0,
             requests: 0,
         }
@@ -159,6 +162,7 @@ impl LeadTools {
             || self.machines.is_some()
             || self.helpers.is_some()
             || self.browser.is_some()
+            || self.questions.is_some()
     }
 
     /// The offered tools in a fixed order: the manual, research, records,
@@ -207,6 +211,13 @@ impl LeadTools {
                 schema: operator_browser::schema(),
             });
         }
+        if self.questions.is_some() {
+            specs.push(Spec {
+                name: questions::TOOL,
+                description: questions::DESCRIPTION.to_owned(),
+                schema: questions::schema(),
+            });
+        }
         specs
     }
 
@@ -222,6 +233,7 @@ impl LeadTools {
             || self.machines.as_ref().is_some_and(|m| m.handles(tool))
             || (self.helpers.is_some() && tool == helpers::TOOL)
             || (self.browser.is_some() && tool == operator_browser::NAME)
+            || (self.questions.is_some() && tool == questions::TOOL)
     }
 
     /// Answer one call of an offered tool. `fresh` is false for a call id
@@ -314,6 +326,13 @@ impl LeadTools {
             }
             progress.note("Using your browser");
             return Answer::Pending(browser.call(call, args));
+        }
+        if let Some(questions) = self.questions.as_ref().filter(|_| name == questions::TOOL) {
+            if !fresh {
+                return Answer::Ready(questions.replay(call));
+            }
+            progress.note("Asking you a question");
+            return Answer::Pending(questions.call(call, args));
         }
         let tool = Value::from(name);
         if let Some(turn) = self.research.as_ref().filter(|_| Turn::handles(&tool)) {
