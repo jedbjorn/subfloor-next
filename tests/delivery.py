@@ -186,7 +186,10 @@ def exercise(h, project):
     result = wait(repair,"verified")
     assert [(i["stage"],i["provider"],i["status"]) for i in result["inputs"]]==[
         ("development","codex","accepted"),("repair","codex","accepted")]
-    continuation = wait(request(runs,{"kind":"ask","prompt":"require fresh. repeat context",
+    # DEV repaired in its own conversation, and the chat goes on there. Another model reads the history.
+    goes_on = wait(request(runs,{"kind":"ask","prompt":"require resume","conversation_id":repair["conversation_id"]}),"complete")
+    assert goes_on["context_stats"]["resumed"]
+    continuation = wait(request(runs,{"kind":"ask","prompt":"require fresh. repeat context","selection":claude,
                                        "conversation_id":repair["conversation_id"]}),"complete")
     assert "include fractions" in continuation["answer"] and "addition regression test" in continuation["answer"]
     assert "calculator.py adds both inputs" not in continuation["answer"]

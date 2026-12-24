@@ -642,7 +642,8 @@ if "\nAssigned unit: " in prompt:
 
 if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
     import fixture_delivery
-    assert readonly == reviewing and not resumed
+    # DEV repairs in its own conversation; REV and PLN always start fresh.
+    assert readonly == reviewing and resumed == ("\nContinue this conversation: " in prompt)
     if pr_repair or "Dependabot PR #" in prompt:
         assert "Dependabot PR #" in prompt and (reviewing or pr_repair)
         command = "test ! -w . && " + ("test ! -s .git && cat package.json" if pr_repair else "cat changes.patch")

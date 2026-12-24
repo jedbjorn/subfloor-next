@@ -16,6 +16,7 @@ mod review;
 pub(crate) mod routes;
 mod steps;
 pub(crate) mod sync;
+mod thread;
 mod units;
 pub(crate) mod yolo;
 use escalation::{Escalation, review_rounds};
@@ -589,10 +590,9 @@ impl Sprint<'_> {
             );
             card::settle(&mut tx, self.id, &self.plan).await?;
         }
-        // Preserve the DEV session only when it represents the complete
-        // approved conversation. A fresh repair sees a bounded assignment, so
-        // its session cannot stand in for the owning chat on the next turn.
-        let resume = status == "verified" && self.plan.rounds.len() == 1;
+        // The chat goes on in DEV's conversation where that holds all of the
+        // approved work (`thread`).
+        let resume = status == "verified";
         // The DEV step that made the candidate ended before this one: its
         // session is on its own row.
         let (session, compacted) = match candidate.session {
@@ -652,24 +652,6 @@ impl Sprint<'_> {
         tx.commit().await?;
         crate::github::draft::wake();
         Ok(())
-    }
-
-    /// The session of the DEV turn that made the first candidate, when it
-    /// holds the whole conversation: a single delivery's development, or
-    /// the last unit when it builds and no unit started from a fresh handoff.
-    async fn dev_session(&self) -> Result<(Option<Uuid>, bool)> {
-        if self.plan.multi() && !self.plan.whole_thread() {
-            return Ok((None, false));
-        }
-        let row = sqlx::query_as::<_, (Uuid, bool)>(
-            "SELECT session_id,native_compacted FROM runs WHERE parent_run=$1
-               AND step IN ('develop','unit') AND session_id IS NOT NULL
-             ORDER BY created_at DESC,id DESC LIMIT 1",
-        )
-        .bind(self.id)
-        .fetch_optional(&self.app.db)
-        .await?;
-        Ok(row.map_or((None, false), |(s, c)| (Some(s), c)))
     }
 
     async fn choose(
@@ -780,7 +762,7 @@ impl Sprint<'_> {
         models::record(self.app, self.id, &result.telemetry, step, route).await?;
         let session = result.session.context("Missing provider session.")?;
         ensure!(
-            !self.sessions.contains(&session),
+            job.session == Some(session) || !self.sessions.contains(&session),
             "A handoff did not start a fresh provider session."
         );
         self.sessions.push(session);
@@ -1047,7 +1029,8 @@ Major findings: {findings}
         }
         self.begin(job, "DEV", None, "repair", attempt, reason.as_deref())
             .await?;
-        let mut result = self.develop(job, stop).await?;
+        job.session = self.dev_thread(&lead).await?;
+        let mut result = self.develop_on(job, stop).await?;
         self.record(
             job,
             if attempt == 0 { "repair" } else { "repair2" },
