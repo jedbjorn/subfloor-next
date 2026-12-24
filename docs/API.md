@@ -498,7 +498,7 @@ Use `POST /outputs/{id}/keep` with `{"keep":true}` for a live, finished, non-dri
 
 ## Releases
 
-`GET /projects/{id}/releases` returns `{releases,github,file,steps,deploys,can_edit,key}`: the last 20, what `.subfloor/release.json` says in the checkout and the public signing key. `POST` there with `{deploys}` (admin) says whether publishing deploys to a server. A release is `{id,version,tag,commit,prerelease,status,step,line,findings,url,files,by,at,can}` with status `waiting`, `running`, `held`, `failed`, `published` or `cancelled`. `GET /releases/{id}` adds the end of its `log`. `POST /releases/{id}/stop`, `/continue`, `/publish` (admin) and `/allow` with `{key}` of a finding (admin) act on it. Only an agent's `sc release start` makes one. `GET /state` has the one under way or unfinished as `release`.
+`GET /projects/{id}/releases` returns `{releases,github,file,steps,deploys,can_edit,key}`: the last 20, what `.subfloor/release.json` says on the default branch and the public signing key. `POST` there with `{deploys}` (admin) says whether publishing deploys to a server. A release is `{id,version,tag,commit,prerelease,status,step,line,findings,url,files,by,at,can}` with status `waiting`, `running`, `held`, `failed`, `published` or `cancelled`. `GET /releases/{id}` adds the end of its `log`. `POST /releases/{id}/stop`, `/continue`, `/publish` (admin) and `/allow` with `{key}` of a finding (admin) act on it. Only an agent's `sc release start` makes one. `GET /state` has the one under way or unfinished as `release`.
 
 ## Background jobs
 

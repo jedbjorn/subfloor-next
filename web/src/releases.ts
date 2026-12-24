@@ -18,7 +18,7 @@ type Step = { name: string; run: string; on: 'server' | 'test box' }
 export type Releases = {
   releases: Release[]
   github: boolean
-  /** The file in the repository that says how a release is made, as the checkout has it. */
+  /** The file in the repository that says how a release is made. */
   file: string
   steps: { plan?: { tag: string; build: Step[]; files: string[]; test: Step[] }; problem?: string } | null
   deploys: boolean

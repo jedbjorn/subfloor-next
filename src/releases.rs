@@ -209,9 +209,25 @@ async fn list(
     .bind(&login)
     .fetch_one(&app.db)
     .await?;
-    // As the checkout has it now. A release reads it from its own commit.
-    let text = crate::runner::release::read(std::path::Path::new(&path), "HEAD", plan::FILE).await;
-    let steps = match text.ok().flatten().map(|t| plan::Plan::read(&t)) {
+    // As the default branch has it, as last read from GitHub, or else the
+    // checkout. A release reads it from its own commit.
+    let branch: Option<String> = sqlx::query_scalar(
+        "SELECT branch FROM releases WHERE project_id=$1 AND branch IS NOT NULL
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(project)
+    .fetch_optional(&app.db)
+    .await?;
+    let base = branch.map(|b| crate::runner::follow::base_ref(&b));
+    let mut text = None;
+    for from in base.iter().map(String::as_str).chain(["HEAD"]) {
+        let read = crate::runner::release::read(std::path::Path::new(&path), from, plan::FILE);
+        text = read.await.ok().flatten();
+        if text.is_some() {
+            break;
+        }
+    }
+    let steps = match text.map(|t| plan::Plan::read(&t)) {
         Some(Ok(plan)) => json!({"plan": plan}),
         Some(Err(problem)) => json!({"problem": problem}),
         None => Value::Null,

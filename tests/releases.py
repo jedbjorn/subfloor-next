@@ -243,7 +243,7 @@ def exercise(h, project, fresh):
     assert draft["draft"] and "v1.3.0-beta.1" not in git("tag").split()
     assert held["can"]["publish"]
     look("held", "1.3.0-beta.1", "deploys to a server", ["Publish", "Stop"],
-         ["Publishing deploys to a server", "waits for an admin to publish it", first["fingerprint"]], press="Publish")
+         ["Publishing deploys to a server", "waits for an admin to publish it", "Unpack", first["fingerprint"]], press="Publish")
     reaches("published")
     assert published("1.3.0-beta.1")[0]["prerelease"] is True
     api(path + "/releases", {"deploys": False})
