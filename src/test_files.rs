@@ -26,9 +26,11 @@ use uuid::Uuid;
 
 mod agent;
 mod api;
+mod send;
 
 pub(crate) use agent::{Caller, Request};
 pub(crate) use api::routes;
+pub(crate) use send::to_runner;
 
 /// Below the server's state. `runner::confine` hides it from every harness,
 /// which gets back only its own project's `view`.

@@ -19,7 +19,7 @@ const MISMATCH: &str = "Check that the dev machine matches its owner-approved co
 /// Runners earlier servers bundled and installed, by SHA-256. A copy that
 /// still matches one is exactly what a server put there. Add the outgoing
 /// digest here whenever scripts/subfloor-dev-runner changes.
-const INSTALLED_BEFORE: [&str; 7] = [
+const INSTALLED_BEFORE: [&str; 8] = [
     "d5aaf8e4f8fd4bd83ce7044244045076adeb4ead6edc00d778d0faf68535ed39", // 1.0.0
     "98f4d28570b7b73d020c12d6435f9e48cc15cb94ca28f5fd01d58082709a2d64", // 1.1.0
     "aed5d0720cfb6392ff58892ba6accac3a09cfb9b0e3b10e94cd4027848f3e87a", // 1.2.0
@@ -27,6 +27,7 @@ const INSTALLED_BEFORE: [&str; 7] = [
     "aa3197dda7a1facf07f66848e3164e9dc953384073117e68c69392e1f41d9b3f", // 1.3.0
     "4a83947ffbd03927a75f8a4019981d67bb8b9b373b91cceda971cbec3687ed8e", // 1.5.0
     "78117aef3bb97251f36533be272448c390774cbb86054ed9c3fc5d1fab214039", // 1.5.1
+    "b563aefd26a02d9f5d1b486232af00e90697fb76f9d3c331daac27e01d8cfe4c", // 1.6.0
 ];
 
 /// The bundled runner's version, as it reports itself.
