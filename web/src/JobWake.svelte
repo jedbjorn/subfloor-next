@@ -18,4 +18,9 @@
     :global(.job-wake.compact span:first-of-type) { display: none }
     :global(.job-wake.compact span:last-child) { display: inline }
   }
+  /* The question panel beside the chat leaves the row less room. */
+  @media (max-width: 1400px) {
+    :global(.asks .job-wake.compact span:first-of-type) { display: none }
+    :global(.asks .job-wake.compact span:last-child) { display: inline }
+  }
 </style>

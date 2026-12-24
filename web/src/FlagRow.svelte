@@ -10,20 +10,22 @@
   import { featureFor, openFeature } from './planView'
   import { timestamp } from './api'
   import { priorities, type Flag } from './planning'
-  import { Button, Card, Status } from './lib/ui'
+  import { flagWords, roleName, type Question } from './questions'
+  import { Button, Card, RoleCode, Status } from './lib/ui'
 
   // One flag of the list. `actions` come before Edit and Resolve; `children` take the place of its text.
-  let { flag, busy = false, asked = false, toggle, actions, children }: {
+  let { flag, busy = false, asked, toggle, actions, children }: {
     flag: Flag
     busy?: boolean
     /** An agent's question that was put off. */
-    asked?: boolean
+    asked?: Question
     /** Close it, or open it again. */
     toggle: () => void
     actions?: Snippet
     children?: Snippet
   } = $props()
   let feature = $derived(featureFor(flag.feature_id))
+  let text = $derived(asked ? flagWords(flag.body, asked) : flag.body)
   const open = () => ws.navigate({ flag: flag.id })
 </script>
 
@@ -32,12 +34,12 @@
     {#if asked}<QuestionIcon size={16} class="dim"/>{:else}<FlagIcon size={16} class={flag.resolved ? 'dim' : 'warn'}/>{/if}
     <button class="grow name" onclick={open}>{reference(flag, 'Flag')}</button>
   </div>
-  {#if children}{@render children()}{:else if flag.body}<Markdown text={flag.body}/>{/if}
+  {#if children}{@render children()}{:else if text}<Markdown {text}/>{/if}
   <div class="row wrap small dim">
     {#if flag.reported}<Status state="review" label={flag.reported === 'fixed' ? 'Reported fixed' : 'Reported duplicate'} size="dense" live={false} written/>{/if}
     {#if flag.priority !== 'medium'}<strong class={flag.priority}>{priorities[flag.priority]}</strong>{/if}
     <time title={timestamp(flag.updated_at,true)}>{timestamp(flag.updated_at)}</time>
-    {#if flag.changed_by}<span class="truncate">{flag.changed_by}</span>{/if}
+    {#if asked}<RoleCode live code={roleName(asked.role)}/>{:else if flag.changed_by}<span class="truncate">{flag.changed_by}</span>{/if}
     {#if feature}<button class="link feature" onclick={() => openFeature(feature.id)}>{featureLabel(feature)}</button>{/if}
     <span class="grow"></span>
     <span class="row">

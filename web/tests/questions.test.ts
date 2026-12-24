@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { answerWords, cardLine, pages, plan, split, submission, submitLabel, type Question, type QuestionDraft } from '../src/questions.ts'
+import { answerWords, cardLine, flagWords, pages, plan, split, submission, submitLabel, type Question, type QuestionDraft } from '../src/questions.ts'
 
 const make = (n: number, over: Partial<Question> = {}): Question => ({
   id: 'q' + n, number: n, role: 'PLN', conversation_id: 'here', list: 1, position: n, topic: '', question: 'Question ' + n + '?',
@@ -55,4 +55,20 @@ test('an answer reads as the choice, or who decides', () => {
   const item = { id: 'q1', number: 1, topic: '', question: '?' }
   assert.equal(cardLine({ ...item, way: 'answer', answer: 'B', comment: 'Soon' }, 'PLN'), 'B · Soon')
   assert.equal(cardLine({ ...item, way: 'agent' }, 'OPS'), 'DevOps decides')
+})
+
+test('questions asked together keep their order, the newest list first', () => {
+  // The rows of one list are written a moment apart.
+  const old = [1, 2].map(n => make(n, { conversation_id: 'a', list: 1, position: n, created_ms: 100 + n }))
+  const fresh = [1, 2, 3].map(n => make(10 + n, { conversation_id: 'a', list: 2, position: n, created_ms: 500 + n }))
+  const other = make(20, { conversation_id: 'b', created_ms: 300, position: 1 })
+  assert.deepEqual(split([...old, other, ...fresh], 'PLN', 'here').earlier.map(q => q.id), ['q11', 'q12', 'q13', 'q20', 'q1', 'q2'])
+})
+
+test('a put-off question’s flag says only what the row does not', () => {
+  const q = make(4, { options: [{ label: 'Keep it', recommended: true, description: 'Free.' }, { label: 'Cancel it' }] })
+  const body = 'Question from PLN on 2026-12-24.\n\n1. Keep it (recommended): Free.\n2. Cancel it\n\nPut off with: after the launch'
+  assert.equal(flagWords(body, q), 'Put off with: after the launch')
+  assert.equal(flagWords('Question from PLN on 2026-12-24.', q), '')
+  assert.equal(flagWords('Someone wrote this.\n3. Not an option', q), 'Someone wrote this.\n3. Not an option')
 })

@@ -11,6 +11,8 @@
   import MessageReply from '@lucide/svelte/icons/message-square-reply'
   import FlagAnswer from './FlagAnswer.svelte'
   import { projectQuestions } from './questions.svelte'
+  import { listOf, type Question } from './questions'
+  import { compact } from './viewport.svelte'
   import { groupByStream, groupLabel, labelled } from './streamGroups'
   import { Button, Field, GroupLabel, Picker, Segmented, Tabs } from './lib/ui'
 
@@ -20,7 +22,9 @@
   const empty: Record<Tab, string> = {
     you: 'Nothing waits for you', agent: 'Nothing waits for an agent', outside: 'Nothing waits outside', resolved: 'No resolved flags',
   }
-  const tabOf = (flag: Flag): Tab => flag.resolved ? 'resolved' : flag.next_up
+  // An answered question stays where it was for a moment and says that it went.
+  let sent = $state.raw<{ q: Question; tab: Tab }>()
+  const tabOf = (flag: Flag): Tab => flag.id === sent?.q.flag?.id ? sent!.tab : flag.resolved ? 'resolved' : flag.next_up
   let flagId = $derived(ws.route.flag)
   let tab = $state<Tab>('you')
   let title = $state('')
@@ -40,9 +44,16 @@
   })
   // A search looks everywhere: without a match here, the first list with one shows.
   let shown = $derived(searching && !lists[tab].length ? (Object.keys(tabs) as Tab[]).find(t => lists[t].length) ?? tab : tab)
-  // Inside a stream the most urgent, then the newest, is first.
+  // Inside a stream the most urgent, then the newest, is first. Questions asked together keep their order.
+  let together = $derived.by(() => {
+    const last = new Map<string, number>()
+    for (const q of asked.values()) last.set(listOf(q), Math.max(last.get(listOf(q)) ?? 0, q.flag!.number))
+    return new Map([...asked].map(([flag, q]) => [flag, { last: last.get(listOf(q))!, position: q.position }]))
+  })
   let groups = $derived(groupByStream(
-    [...lists[shown]].sort((a, b) => rank.indexOf(a.priority) - rank.indexOf(b.priority) || b.number - a.number),
+    [...lists[shown]].sort((a, b) => rank.indexOf(a.priority) - rank.indexOf(b.priority) ||
+      (together.get(b.id)?.last ?? b.number) - (together.get(a.id)?.last ?? a.number) ||
+      (together.get(a.id)?.position ?? 0) - (together.get(b.id)?.position ?? 0)),
     ws.plan.streams, flagStream))
   let named = $derived(labelled(groups, ws.route.stream))
   // A feature brings its stream. Without one the flag has its own.
@@ -50,7 +61,12 @@
   let own = $derived(ws.plan.streams.find(s => s.id === stream))
   // A question that was put off: answered here, in place.
   let answering = $state('')
-  let asked = $derived(new Map(projectQuestions.items.filter(q => q.flag && q.status !== 'open').map(q => [q.flag!.id, q])))
+  let asked = $derived(new Map(projectQuestions.items.filter(q => q.flag && (q.status === 'deferred' || q.id === sent?.q.id || q.flag.id === answering)).map(q => [q.flag!.id, q])))
+  $effect(() => {
+    if (!sent) return
+    const timer = setTimeout(() => sent = undefined, 6000)
+    return () => clearTimeout(timer)
+  })
   const close = () => ws.navigate({ flag: undefined, feature: undefined })
   $effect(() => {
     const id = flagId
@@ -91,8 +107,8 @@
 
 <div class="page-body">
   <div class="page-tools">
-    <Tabs label="Flags" value={shown} onchange={value => tab = value}
-      items={(Object.keys(tabs) as Tab[]).map(value => ({ value, label: `${tabs[value]} · ${lists[value].length}` }))}/>
+    <Tabs label="Flags" class="flag-tabs" value={shown} onchange={value => tab = value}
+      items={(Object.keys(tabs) as Tab[]).map(value => ({ value, label: tabs[value] + (compact.current && value === 'resolved' ? '' : ' · ' + lists[value].length) }))}/>
   </div>
   {#if error && !ws.route.flag}<p class="alert" role="alert">{error}</p>{/if}
   {#each groups as group (group.key)}
@@ -101,12 +117,12 @@
         <GroupLabel as="h2" id={'group-' + group.key} count={group.items.length} title={group.stream?.purpose || undefined}>{groupLabel(group)}</GroupLabel>
       {/if}
       {#each group.items as flag (flag.id)}
-        {const question = $derived(flag.resolved ? undefined : asked.get(flag.id))}
+        {const question = $derived(sent?.q.flag?.id === flag.id ? sent.q : flag.resolved ? undefined : asked.get(flag.id))}
         {const here = $derived(answering === flag.id)}
-        <FlagRow {flag} {busy} asked={!!question} toggle={() => void save(flag)}
+        <FlagRow {flag} {busy} asked={question} toggle={() => void save(flag)}
           children={question && (here || question.status === 'answered') ? reply : undefined}
           actions={question?.status === 'deferred' ? offer : undefined}/>
-        {#snippet reply()}{#if question}<FlagAnswer q={question} close={() => answering = ''}/>{/if}{/snippet}
+        {#snippet reply()}{#if question}<FlagAnswer q={question} sent={q => { answering = ''; sent = { q, tab: shown } }}/>{/if}{/snippet}
         {#snippet offer()}
           <Button size="sm" aria-expanded={here} onclick={() => answering = here ? '' : flag.id}>
             {#if here}Not now{:else}<MessageReply size={14}/> Answer{/if}
@@ -167,6 +183,12 @@
 
 <style>
   .fields { overflow-wrap: anywhere }
+  /* One row on a phone: the four fit, and long counts scroll sideways. */
+  @media (max-width: 600px) {
+    .page-tools :global(.flag-tabs.tabs) { flex-wrap: nowrap; gap: 0 14px; overflow: auto hidden; scrollbar-width: none }
+    .page-tools :global(.flag-tabs .nav-item) { letter-spacing: .06em }
+    .page-tools :global(.flag-tabs .nav-item[aria-pressed=true]::after) { bottom: 0 }
+  }
   .group + .group { margin-top: calc(var(--section-gap) + 6px) }
   .group :global(.group-label) { margin: 10px 0 12px }
 </style>

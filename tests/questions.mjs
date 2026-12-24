@@ -50,7 +50,7 @@ export async function questions(page, browser, url, { project, ready }, shot) {
 
   // It opens while the agent goes on, and the chat stays usable beside it.
   await panel.getByRole('heading', { name: 'DEV asks' }).waitFor()
-  await panel.getByText('keeps working').waitFor()
+  await panel.getByRole('img', { name: 'Keeps working' }).waitFor()
   assert.equal(await message.isEnabled(), true)
   await picture('questions-light')
   const [side, log] = [await panel.boundingBox(), await message.boundingBox()]
@@ -108,7 +108,10 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   await button('Answer', flag).click()
   await flag.getByRole('button', { name: '3 of 3: Both' }).click()
   await picture('questions-flag')
+  assert.doesNotMatch(await flag.innerText(), /Question from|\d{4}-\d\d-\d\d/)
   await button('Send to DEV', flag).click()
+  await flag.getByText('Sent to DEV').waitFor()
+  await picture('questions-flag-sent')
   await until('the flag is resolved', async () => (await api('projects/' + project + '/plan')).flags.every(f => f.resolved))
   await until('the answer arrived', async () => (await api('questions?project=' + project)).questions.every(q => q.delivered !== false))
   console.log('✓ A put-off question is answered from its flag, which resolves it')
@@ -136,12 +139,24 @@ export async function questions(page, browser, url, { project, ready }, shot) {
 
   // A new chat of the role carries them over; another role's does not.
   await page.getByRole('button', { name: 'New chat', exact: true }).first().click()
+  // What is typed at once lands in the message.
+  await page.keyboard.type('Go on')
+  assert.equal(await message.inputValue(), 'Go on')
+  await message.fill('')
   await panel.getByRole('heading', { name: 'From earlier chats' }).waitFor()
+  assert.deepEqual(await panel.locator('.row-open').evaluateAll(all => all.map(row => row.innerText.match(/column (\d+)/)[1])), ['11', '12'], 'as they were asked')
   assert.equal(await submit.count(), 0)
   await panel.getByRole('button', { name: /Which rule applies to column 11/ }).click()
   await picture('questions-earlier')
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const row = await page.locator('.split-view').getByRole('checkbox').first().boundingBox()
+  const model = await button('Choose lead model').boundingBox()
+  assert(Math.abs(row.y + row.height / 2 - model.y - model.height / 2) < 6, 'one row under the message beside the panel')
+  await picture('questions-earlier-1280')
+  await page.setViewportSize({ width: 1440, height: 900 })
   await button('Defer all', panel).click()
   await panel.getByText('2 deferred').waitFor()
+  assert.equal(await page.locator('.split-view.asks').count(), 1, 'the row under the message keeps its place while the panel is out')
   await button('Undo', panel).click()
   await panel.getByRole('button', { name: /Which rule applies to column 12/ }).waitFor()
   assert.equal(await open(), 2)

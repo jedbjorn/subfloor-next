@@ -8,19 +8,21 @@
 
   // A question that was put off, answered from its flag. The answer goes to
   // the agent that asked and resolves the flag.
-  let { q, close }: { q: Question; close: () => void } = $props()
+  let { q, sent }: { q: Question; sent: (q: Question) => void } = $props()
   let draft = $derived(drafts.all[q.id])
   let role = $derived(roleName(q.role))
   async function send() {
-    if (await projectQuestions.submit([q], [])) {
-      close()
+    // The row may let go of the question once it is answered.
+    const [asked, done] = [q, sent]
+    if (await projectQuestions.submit([asked], [])) {
+      done(projectQuestions.items.find(item => item.id === asked.id) ?? asked)
       void ws.refresh()
     }
   }
 </script>
 
 {#if q.status === 'answered'}
-  <p class="sent"><Status state="waiting" label={'On its way to ' + role} size="dense"/>{[answerWords(q), q.comment].filter(Boolean).join(' · ')}</p>
+  <p class="sent" role="status"><Status state="done" label={'Sent to ' + role} size="dense" written/><span>{[answerWords(q), q.comment].filter(Boolean).join(' · ')}</span></p>
 {:else}
   <div class="answer">
     <QuestionOptions options={q.options} choice={draft?.choice} label="Answers" {role}
@@ -35,5 +37,6 @@
   .answer { display: grid; grid-template-columns: minmax(0,1fr); max-width: 660px }
   .answer :global(.btn) { justify-self: start; margin-top: 10px }
   .alert { margin-top: 8px }
-  .sent { display: flex; align-items: center; gap: 8px; color: var(--soft); font-size: 13px; font-weight: 520 }
+  .sent { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; font-size: 13px }
+  .sent span { color: var(--soft) }
 </style>

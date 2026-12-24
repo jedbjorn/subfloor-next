@@ -13,12 +13,14 @@
 
   // What the agent of this chat asks, beside the chat. It opens when a
   // question arrives and stays until none is open; only the person folds it.
-  let { questions, role, conversation, working, code, discuss, move, openChat }: {
+  let { questions, role, conversation, working, code, shown = $bindable(false), discuss, move, openChat }: {
     questions: Questions; role: string; conversation?: string
     /** The agent of this chat is at work. */
     working: boolean
     /** The seat's own name, such as DEV 2. */
     code?: string
+    /** The panel takes room beside the chat. */
+    shown?: boolean
     discuss: (q: Question) => void
     move: (text: string) => void
     openChat: (q: Question) => void
@@ -37,6 +39,7 @@
     return () => clearTimeout(timer)
   })
   let out = $derived(kept && questions.out(role))
+  $effect.pre(() => { shown = out })
   let sections = $derived(pages(view.here))
   let index = $state(untrack(() => Math.max(0, sections.findIndex(p => p.some(q => q.status === 'open')))))
   let at = $derived(Math.min(index, sections.length - 1))
@@ -140,7 +143,7 @@
       <QuestionWidget open={open.length} {unsent} out onclick={fold}/>
       <h2>{#if open.length}<RoleCode live code={code ?? roleName(role)}/> {view.here.some(q => q.status === 'open') ? 'asks' : 'asked'}{:else}Nothing open{/if}</h2>
       {#if working}
-        <span class="agent" title={roleName(role) + ' is working on what does not depend on your answers'}><Working size={16}/> keeps working</span>
+        <span class="agent" role="img" aria-label="Keeps working" title={roleName(role) + ' works on what does not depend on your answers'}><Working size={16}/></span>
       {/if}
     </div>
     {#if sections.length > 1}
@@ -204,7 +207,7 @@
   .panel { position: absolute; inset: 0 auto 0 0; width: var(--q-width); display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line) }
   .top { gap: 10px; padding-inline: 9px 16px }
   h2 { display: flex; align-items: baseline; gap: 7px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap }
-  .agent { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--dim); white-space: nowrap }
+  .agent { margin-left: auto; display: inline-flex }
   .progress { flex: none; display: flex; height: 2px; background: var(--line); margin-top: -1px; position: relative; z-index: 1 }
   .progress span { background: var(--sunset); transition: flex-grow .5s var(--ease-out) }
   .progress .drafted { opacity: .34 }

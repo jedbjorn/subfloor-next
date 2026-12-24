@@ -60,15 +60,22 @@ export const plural = (n: number, word: string) => n + ' ' + word + (n === 1 ? '
 const short = 5
 const page = 10
 
+/** The questions an agent asked together. */
+export const listOf = (q: Question) => [q.conversation_id, q.run_id, q.list].join('/')
+
 /** The questions of this chat's latest list, and the open ones of the role's other chats. */
 export function split(all: Question[], role: string, chat?: string) {
   const own = all.filter(q => q.role === role)
   const here = chat ? own.filter(q => q.conversation_id === chat) : []
   const list = Math.max(0, ...here.map(q => q.list))
+  const earlier = own.filter(q => (!chat || q.conversation_id !== chat) && q.status === 'open')
+  // The newest list first, each in the order it was asked.
+  const asked = new Map<string, number>()
+  for (const q of earlier) asked.set(listOf(q), Math.max(asked.get(listOf(q)) ?? 0, q.created_ms))
   return {
     here: here.filter(q => q.list === list).sort((a, b) => a.position - b.position),
-    earlier: own.filter(q => (!chat || q.conversation_id !== chat) && q.status === 'open')
-      .sort((a, b) => b.created_ms - a.created_ms || a.position - b.position),
+    earlier: earlier.sort((a, b) => asked.get(listOf(b))! - asked.get(listOf(a))! ||
+      listOf(a).localeCompare(listOf(b)) || a.position - b.position),
   }
 }
 
@@ -126,4 +133,11 @@ export function answerWords(q: Question) {
 export function cardLine(item: AnswerItem, role: string) {
   const first = item.way === 'agent' ? roleName(role) + ' decides' : item.answer
   return [first, item.comment].filter(Boolean).join(' · ')
+}
+
+/** What a put-off question's flag says besides the question: its title has that, the row its role and date, Answer the choices. */
+export function flagWords(body: string, q: Question) {
+  const said = (line: string) => /^Question from \S+ on \d{4}-\d\d-\d\d\.$/.test(line) ||
+    q.options.some((o, i) => line.startsWith((i + 1) + '. ' + o.label))
+  return body.split('\n').filter(line => !said(line)).join('\n').trim()
 }
