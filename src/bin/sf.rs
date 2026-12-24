@@ -119,7 +119,7 @@ enum Action {
         /// Repeat the same UUID only to recover this assignment's receipt
         #[arg(long)]
         request_id: Option<Uuid>,
-        /// Leave this sprint's approved pull requests for you to merge. By
+        /// Leave this sprint's pull request for you to merge. By
         /// default each one merges when its checks pass.
         #[arg(long)]
         no_merge: bool,

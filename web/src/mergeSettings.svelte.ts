@@ -9,6 +9,8 @@ class MergeSettings {
   follow_checkout = $state(true)
   draft_prs = $state(true)
   merge_deploys = $state(false)
+  /** The finished PR waits for the person's click: the server's one reading of the setting. */
+  merge_waits = $state(true)
   can_edit = $state(false)
   private project?: string
 
@@ -17,7 +19,7 @@ class MergeSettings {
     // Reading the same project again keeps what is shown until the answer.
     if (project !== this.project) this.github = false
     this.project = project
-    api<{ github: boolean; follow_checkout: boolean; draft_prs: boolean; merge_deploys: boolean; can_edit: boolean }>('/projects/' + project + '/merge-settings')
+    api<{ github: boolean; follow_checkout: boolean; draft_prs: boolean; merge_deploys: boolean; merge_waits: boolean; can_edit: boolean }>('/projects/' + project + '/merge-settings')
       .then(s => { if (this.project === project) Object.assign(this, s) })
       .catch(() => {})
   }

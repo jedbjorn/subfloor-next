@@ -106,9 +106,9 @@
   let others = $derived(otherSwitches(v.kind, offer, review))
   let lead = $derived(models.resolve('DEV', v.selection))
   let wake = $derived(!review && v.wake)
-  // Merging is part of a sprint, unless merging deploys to production here.
+  // Merging is part of a sprint, unless the merge waits for a click here.
   let merges = $derived(review && mergeSettings.github)
-  let merge = $derived(v.merge ?? !mergeSettings.merge_deploys)
+  let merge = $derived(!mergeSettings.merge_waits && (v.merge ?? true))
   let units = $derived(planning ? v.maxUnits : 1)
   let goesOn = $derived(planning && !target.conversation ? offer?.continues : undefined)
 
@@ -217,7 +217,8 @@
       max_units: units > 1 ? units : undefined,
       live_drive: review && v.drive,
       repairs: review ? v.repairs : undefined,
-      merge_approved: merges ? merge : undefined,
+      // Where it waits for a click anyway, nothing was chosen: an answer that merging is safe can still release it.
+      merge_approved: merges && !mergeSettings.merge_waits ? merge : undefined,
       expected_environment_revision: project.environment_revision,
       expected_plan_revision: linked ? project.plan_revision : undefined,
       proposal: from?.run,
@@ -325,9 +326,10 @@
           title={!hasCheck || !hasDrive ? 'Set up dev environment for Live drive' : undefined}
           onchange={e => setDrive(e.currentTarget.checked)}>Live drive{#if !hasCheck || !hasDrive} <span class="dim">· not set up</span>{/if}</Checkbox>
       {/if}
-      {#if merges}
-        <Checkbox checked={merge} onchange={e => v.merge = e.currentTarget.checked}>Merge approved units <span class="dim">· {merge ? 'each approved PR merges when its checks pass' : 'the pull requests wait for you'}</span></Checkbox>
-        {#if mergeSettings.merge_deploys}<span class="dim small hint">Merging deploys this project to production.</span>{/if}
+      {#if merges && mergeSettings.merge_waits}
+        <span class="dim small hint">The finished PR waits for you to merge it.</span>
+      {:else if merges}
+        <Checkbox checked={merge} onchange={e => v.merge = e.currentTarget.checked}>Merge when verified <span class="dim">· {merge ? 'one PR, merged when its checks pass' : 'the PR waits for you'}</span></Checkbox>
       {/if}
       {#each others.filter(s => !s.more) as option (option.key)}{@render other(option)}{/each}
       {#if setup}<DevSetup drive={hasCheck} {pause}/>{/if}

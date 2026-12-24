@@ -79,7 +79,7 @@ export interface LaunchSwitch {
 
 export const launchSwitches: LaunchSwitch[] = [
   { key: 'live_drive', field: 'live_drive', label: 'Live drive', kinds: ['mini-sprint', 'sprint'] },
-  { key: 'merge', field: 'merge_approved', label: 'Merge approved units', kinds: ['mini-sprint', 'sprint'] },
+  { key: 'merge', field: 'merge_approved', label: 'Merge when verified', kinds: ['mini-sprint', 'sprint'] },
   { key: 'repair', field: 'repairs', label: 'Automatic repair', kinds: ['mini-sprint', 'sprint'], more: true },
   { key: 'wake', field: 'wake_on_jobs', label: 'Wake DEV when jobs finish', kinds: ['quick-fix', 'sprint'], more: true },
   { key: 'yolo', field: 'yolo', label: 'YOLO', kinds: ['mini-sprint', 'sprint'], grant: true, review: true,

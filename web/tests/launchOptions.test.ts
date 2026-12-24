@@ -31,7 +31,7 @@ test('a grant is on only with the person\'s words', () => {
   assert.equal(proposed({ ...fix, options: { live_drive: true, repair: false } }, 'live_drive'), true)
   assert.equal(proposed({ ...fix, options: { live_drive: true, repair: false } }, 'repair'), false)
   assert.deepEqual(carried({ ...fix, grants: { merge: 'merge them' } }, { merge: true }),
-    [{ key: 'merge', label: 'Merge approved units', said: 'merge them' }])
+    [{ key: 'merge', label: 'Merge when verified', said: 'merge them' }])
   assert.deepEqual(carried({ ...fix, grants: { merge: 'merge them' } }, { merge: false }), [])
 })
 

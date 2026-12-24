@@ -1188,7 +1188,7 @@ pub(crate) async fn enqueue(
         .is_some_and(|plan| t.kind == "sprint" || plan.is_mini());
     if t.merge_approved == Some(true) && !sprints {
         return Err(bad(
-            "Merge approved units needs a reviewed sprint or mini-sprint.",
+            "Merge when verified needs a reviewed sprint or mini-sprint.",
         ));
     }
     if sprints {

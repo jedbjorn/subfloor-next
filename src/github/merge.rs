@@ -538,11 +538,17 @@ pub(crate) async fn sprint_set(
     Ok(Json(sprint_view(&app.db, run, true).await?))
 }
 
-/// Record "Merge approved units" for a sprint or a mini-sprint being
+/// Whether a finished pull request of project `p` waits for the person's
+/// click: merging publishes or deploys something, or nobody has said yet.
+/// Only a clear no lets the start of a sprint permit its merge. This is the
+/// one reading of the setting; everything else asks here.
+pub(crate) const MERGE_WAITS: &str = "(p.merge_deploys IS DISTINCT FROM false)";
+
+/// Record "Merge when verified" for a sprint or a mini-sprint being
 /// launched, in the launch transaction. Only the operator's own launch
-/// reaches this. It is on unless they turned it off (`wish`), and off unless
-/// they turned it on where merging deploys. Without a GitHub connection
-/// there is nothing to merge and nothing is recorded: "Allow merges" on the
+/// reaches this. It is on unless they turned it off (`wish`). Where the merge
+/// waits for their click (`merge_waits`: merging publishes something, or it
+/// is not known) no launch grants it. Without a GitHub connection there is nothing to merge and nothing is recorded: "Allow merges" on the
 /// sprint grants it after connecting.
 pub(crate) async fn launch_grant(
     tx: &mut sqlx::PgConnection,
@@ -551,10 +557,10 @@ pub(crate) async fn launch_grant(
     login: &str,
     wish: Option<bool>,
 ) -> Api<()> {
-    let bound: Option<String> = sqlx::query_scalar(
+    let bound: Option<String> = sqlx::query_scalar(&format!(
         "SELECT g.repository FROM github_projects g JOIN projects p ON p.id=g.project_id
-         WHERE g.project_id=$1 AND g.repository<>'' AND coalesce($2,NOT p.merge_deploys)",
-    )
+         WHERE g.project_id=$1 AND g.repository<>'' AND NOT {MERGE_WAITS} AND coalesce($2,true)",
+    ))
     .bind(project)
     .bind(wish)
     .fetch_optional(&mut *tx)
@@ -591,11 +597,11 @@ pub(crate) async fn settings(
     Extension(Operator(login)): Extension<Operator>,
     Path(project): Path<Uuid>,
 ) -> Api {
-    Ok(Json(sqlx::query_scalar(
-        "SELECT jsonb_build_object('follow_checkout',p.follow_checkout,'draft_prs',p.draft_prs,'merge_deploys',p.merge_deploys,'can_edit',m.role='admin',
+    Ok(Json(sqlx::query_scalar(&format!(
+        "SELECT jsonb_build_object('follow_checkout',p.follow_checkout,'draft_prs',p.draft_prs,'merge_deploys',p.merge_deploys,'merge_waits',{MERGE_WAITS},'can_edit',m.role='admin',
             'github',EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>''))
          FROM projects p JOIN members m ON m.project_id=p.id WHERE p.id=$1 AND m.login=$2",
-    )
+    ))
     .bind(project)
     .bind(&login)
     .fetch_one(&app.db)

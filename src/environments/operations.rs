@@ -531,7 +531,7 @@ impl Session<'_> {
             .execute(&mut *tx)
             .await?;
         let receipt = if deploys {
-            "Saved: merging deploys to production here, so new sprints and mini-sprints leave their pull requests to you unless you say otherwise."
+            "Saved: merging deploys to production here, so new sprints and mini-sprints leave their pull requests to you."
         } else {
             "Saved: merging does not deploy to production here. Approved pull requests of new sprints and mini-sprints merge once their checks pass."
         };

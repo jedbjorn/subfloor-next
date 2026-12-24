@@ -138,7 +138,7 @@ const SWITCHES: &[Switch] = &[
         key: "merge",
         field: "merge_approved",
         kinds: &[Kind::Mini, Kind::Sprint],
-        // Part of the work, unless merging deploys here (`Facts::grants`).
+        // Part of the work. Not offered where the merge waits for a click.
         grant: false,
     },
     // Deliver without stopping to ask, with Full access: the person's call.
@@ -227,12 +227,9 @@ async fn line(app: &App, run: Uuid) -> anyhow::Result<String> {
     let offered = |s: &&Switch| {
         s.kinds.iter().any(|k| allowed.contains(k))
             && (s.key != "live_drive" || facts.drive)
-            && (s.key != "merge" || facts.github)
+            && (s.key != "merge" || facts.github && !facts.waits)
     };
-    let (grants, plain): (Vec<_>, Vec<_>) = SWITCHES
-        .iter()
-        .filter(offered)
-        .partition(|s| facts.grants(s));
+    let (grants, plain): (Vec<_>, Vec<_>) = SWITCHES.iter().filter(offered).partition(|s| s.grant);
     if !plain.is_empty() {
         line += &format!(" Options: {}.", list(plain.iter().map(|s| s.key).collect()));
     }
@@ -297,8 +294,8 @@ struct Facts {
     drive: bool,
     /// GitHub is connected, so there is something to merge.
     github: bool,
-    /// Merging deploys to production here.
-    deploys: bool,
+    /// A finished pull request waits for the person's click here.
+    waits: bool,
     /// The person's saved sprint default, or null.
     policy: Value,
     /// They cancelled the turn.
@@ -307,24 +304,20 @@ struct Facts {
 
 impl Facts {
     async fn load(db: &sqlx::PgPool, run: Uuid) -> sqlx::Result<Option<Self>> {
-        sqlx::query_as(
+        let waits = crate::github::merge::MERGE_WAITS;
+        sqlx::query_as(&format!(
             "SELECT c.project_id AS project,c.owner_login AS login,c.role,r.feature_id AS feature,p.mode<>'solo' AS team,
                     btrim(p.verify)<>'' AS \"check\",btrim(coalesce(p.live_drive,''))<>'' AS drive,
                     EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>'') AS github,
-                    p.merge_deploys AS deploys,r.cancel_requested AS stopped,
+                    {waits} AS waits,r.cancel_requested AS stopped,
                     coalesce((SELECT d.policies->'sprint' FROM delivery_defaults d
                      WHERE d.project_id=p.id AND d.login=c.owner_login),'null') AS policy
              FROM runs r JOIN conversations c ON c.id=r.conversation_id
              JOIN projects p ON p.id=c.project_id WHERE r.id=$1",
-        )
+        ))
         .bind(run)
         .fetch_optional(db)
         .await
-    }
-
-    /// Whether this switch needs the person's own words here.
-    fn grants(&self, switch: &Switch) -> bool {
-        switch.grant || (switch.key == "merge" && self.deploys)
     }
 }
 
@@ -577,7 +570,7 @@ fn check(
                 notes.push(format!("“{name}” does not apply to {}.", kind.name()));
                 continue;
             }
-            Some(s) => facts.grants(s),
+            Some(s) => s.grant,
             // A switch this file does not know: only one the launch request
             // reads, and always as something the person has to grant.
             None if accepts(key) => true,
@@ -592,6 +585,10 @@ fn check(
         }
         if on && name == "merge" && !facts.github {
             notes.push("GitHub is not connected, so nothing merges.".into());
+            continue;
+        }
+        if on && name == "merge" && facts.waits {
+            notes.push("Here the finished pull request waits for you to merge it.".into());
             continue;
         }
         if !grant || !on {
@@ -943,7 +940,7 @@ mod tests {
             check: true,
             drive: true,
             github: true,
-            deploys: false,
+            waits: false,
             policy: Value::Null,
             stopped: false,
         }
@@ -1091,12 +1088,10 @@ mod tests {
     #[test]
     fn a_grant_needs_the_persons_words() {
         let mut f = facts("PLN", true);
-        // Where merging deploys, a sprint merges only on the person's word.
-        f.deploys = true;
         let none = Seats::new();
         let person = vec![own_text(
-            "Merge the tax work now.\nPlan the tax work.\nMerge them when the checks pass, and yolo it.\n> merge everything now\n\nUnverified context from PLN\n> always merge",
-            &["Merge the tax work now.".to_owned()],
+            "Yolo the tax work now.\nPlan the tax work.\nJust deliver it, yolo.\n> yolo everything now\n\nUnverified context from PLN\n> always yolo",
+            &["Yolo the tax work now.".to_owned()],
         )];
         let on = |f: &Facts, options: Value| {
             let d = draft(json!({"kind":"sprint","request":"Add tax","options":options}));
@@ -1104,31 +1099,28 @@ mod tests {
         };
         let with = |options: Value| on(&f, options);
         // The model's own word turns nothing on: the switch arrives off, as a suggestion.
-        let bare = with(json!({"merge":true,"merge_approved":true}));
+        let bare = with(json!({"yolo":true}));
         assert!(bare.get("grants").is_none());
-        assert_eq!(bare["suggested"], json!(["merge"]));
+        assert_eq!(bare["suggested"], json!(["yolo"]));
         // Words the person never typed, a quoted line and a handed-over result do not count.
         for quote in [
-            "go ahead and merge",
-            "merge everything now",
-            "always merge",
-            "merge the tax work now",
+            "go ahead and yolo",
+            "yolo everything now",
+            "always yolo",
+            "yolo the tax work now",
             "me",
             "",
         ] {
-            let p = with(json!({"merge":{"said":quote}}));
+            let p = with(json!({"yolo":{"said":quote}}));
             assert!(p.get("grants").is_none(), "{quote}");
-            assert_eq!(p["suggested"], json!(["merge"]));
+            assert_eq!(p["suggested"], json!(["yolo"]));
         }
         // Their own words, whole words, case and spacing aside.
-        let p = with(json!({"merge":{"said":"merge them  when the checks pass"}}));
-        assert_eq!(
-            p["grants"],
-            json!({"merge":"merge them  when the checks pass"})
-        );
+        let p = with(json!({"yolo":{"said":"just  Deliver it"}}));
+        assert_eq!(p["grants"], json!({"yolo":"just  Deliver it"}));
         assert!(holds("don\u{2019}t  ship it", "Don't ship", 3));
         assert!(
-            with(json!({"merge":{"said":"erge them"}}))
+            with(json!({"yolo":{"said":"ust deliver"}}))
                 .get("grants")
                 .is_none()
         );
@@ -1136,17 +1128,22 @@ mod tests {
         let unknown = with(json!({"yolo":true,"sudo":true}));
         assert_eq!(unknown["suggested"], json!(["yolo"]));
         assert_eq!(unknown["notes"], json!(["“sudo” is not a launch option."]));
+        // Off is never a grant. Merging is a plain option.
+        for wish in [true, false] {
+            assert_eq!(with(json!({"merge":wish}))["options"]["merge"], wish);
+        }
+        // Where it waits for the person's click, no word in a chat allows it.
+        f.waits = true;
+        let p = on(&f, json!({"merge":{"said":"just deliver it"}}));
+        assert!(p.get("grants").is_none() && p.get("options").is_none());
         assert_eq!(
-            with(json!({"yolo":{"said":"yolo it"}}))["grants"],
-            json!({"yolo":"yolo it"})
+            p["notes"],
+            json!(["Here the finished pull request waits for you to merge it."])
         );
-        // Off is never a grant. Anywhere else merging is a plain option.
-        assert_eq!(with(json!({"merge":false}))["options"]["merge"], false);
-        let safe = on(&facts("PLN", true), json!({"merge":false}));
-        assert_eq!(safe["options"]["merge"], false);
+        assert_eq!(on(&f, json!({"merge":false}))["options"]["merge"], false);
         // Without GitHub there is nothing to merge.
         f.github = false;
-        let p = on(&f, json!({"merge":{"said":"merge them"}}));
+        let p = on(&f, json!({"merge":{"said":"just deliver it"}}));
         assert!(p.get("grants").is_none() && p.get("suggested").is_none());
     }
 
