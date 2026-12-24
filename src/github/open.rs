@@ -429,6 +429,11 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
             .await?
         }
     };
+    let texts = [
+        ("pull request title", heading(work)),
+        ("pull request text", work.answer.as_str()),
+    ];
+    boundary::sent(&app.db, work.run, &checker, &texts).await?;
     let text = section(&summary, work, reviewed);
     let (number, described) = match current {
         Some(p) => {
@@ -440,11 +445,6 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
         }
         None => create(app, work, &repo, &sent, &title, &text, &describes).await?,
     };
-    let texts = [
-        ("pull request title", heading(work)),
-        ("pull request text", work.answer.as_str()),
-    ];
-    boundary::sent(&app.db, work.run, &checker, &texts).await?;
     let told = if described.as_deref() == Some(&describes) {
         Ok(())
     } else {

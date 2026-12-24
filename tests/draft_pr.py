@@ -392,7 +392,8 @@ def exercise(h, project, fresh):
     browser("note", "Draft PR waiting · GitHub refused the branch$", run)
     (git_push.remote_root(h) / "refuse").unlink()
     until(lambda: watch(run), what="the retry")
-    assert run["id"] not in shown()["notes"]
+    # The note goes right after the PR is saved.
+    until(lambda: run["id"] not in shown()["notes"], timeout=5, what="the note to go")
     release("refused")
     reviewed(h.wait_for(run, "verified"))
     print("✓ A refused push is one line and is tried again while REV reviews.", flush=True)
