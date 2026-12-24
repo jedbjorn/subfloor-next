@@ -287,6 +287,18 @@ A stalled or failed delivery retains the round evidence in Review. Only a conclu
 
 Subfloor cleans up temporary check, live-drive and inspection resources and processes. It preserves conversation worktrees, saved history and patches so you can inspect or keep unapplied work. A candidate, check result, REV verdict and concluded record are separate evidence and judgment. Operator release authority stays with you. Open a pull request from Git handoff, or apply approved changes via your own Git workflow after inspecting the saved patch and candidate. This release's authority ends at the dev environment.
 
+### Private details
+
+What goes to a public repository, or one GitHub doesn't describe, loses its private details: members' email addresses, home folders with an account name, and the names and addresses of this server, its machines and their tailnet. Each becomes an example such as `you@example.com`, `/home/you`, `my-server` or `192.0.2.10`. Nothing to set up.
+
+- **Titles, descriptions and commit messages**: replaced as they are sent.
+- **Markdown and text files**: replaced before review, so REV reads what is pushed.
+- **Code, tests and settings**: DEV gets the place and the example to use, and repairs it in the same turn. What is left is not sent and waits in **Check in**.
+
+Git handoff shows **3 private details replaced**; open it for the places. A project admin can **Allow** one value there or in Check in, for this repository from then on. Project admins can list words under **Settings → GitHub → Never post**, each with what to write instead.
+
+Only what the work adds is checked. What GitHub already has, and what people wrote there, stays. A machine or account name counts only as part of an address or path, so list it if it must never appear by itself. Private repositories have the secret check only.
+
 ### CI and review at the same time
 
 With the project connected under **Settings → GitHub**, each Build, mini-sprint or sprint opens one draft PR as soon as a round goes to REV. The server rebuilds the tree as one commit on the base, pushes it to a new `sf/` branch and opens the PR with the item's title and the developer's summary. A sprint with several units opens it once they are [together](#side-by-side-on-one-branch). CI starts while REV reads. The PR says **Not reviewed yet** and its chip **Not reviewed** until REV approves exactly that tree. It stays a GitHub draft after that, so nobody is asked to look before you say so; the merge marks it ready. Where GitHub has no draft PRs, as for private repositories on some plans, it opens as an ordinary one with the same **Not reviewed yet** and the same rules.
@@ -297,7 +309,7 @@ A check that fails on GitHub goes to DEV like a finding of REV's, with its name,
 
 Slow CI never holds up a review. Approved work ends as approved while checks still run. If one fails later, the same work reopens for a repair round on the same PR, unless you have moved on in that chat, the PR changed or the merge has begun. A sprint concludes only after its merge.
 
-If a push doesn't work, the review goes on and the chip says why: **Draft PR waiting · GitHub didn't answer** is tried again by itself; **Draft PR held · possible secret found** waits for you in Check in. A restart continues with the same commit and PR.
+If a push doesn't work, the review goes on and the chip says why: **Draft PR waiting · GitHub didn't answer** is tried again by itself; **Draft PR held · possible secret found** or **private details found** waits for you in Check in. A restart continues with the same commit and PR.
 
 For a public repository or paid CI minutes, a project admin can turn off **Open a draft PR before review** under **Settings → GitHub**. Then nothing leaves before the approval, and failed checks are yours to act on.
 

@@ -241,7 +241,7 @@ Every project member can keep their own AI provider keys (for [OpenCode](models.
 - A run uses the entries of the person whose chat it is: their project key, else their global key. Without one it stops with a message that says what to add. It never uses someone else's.
 - An OpenAI-compatible base URL must be a public HTTPS address. To change it, delete the entry and add it again with its key.
 - Removing a member from a project ends their run tokens there at once, and their runs and research with them. Their entries stay sealed and unusable, like their chats and CLI sign-ins, and work again if they rejoin. Delete your keys before you leave if you want them gone.
-- Redaction and the GitHub secret check cover everyone's values in every run and push. Only the key's owner is told its name.
+- Redaction and the GitHub secret check (which also replaces [private details](delivery.md#private-details) for public repositories) cover everyone's values in every run and push. Only the key's owner is told its name.
 
 The keys rest on the server under its key file. As with everything there, whoever runs the server's account can reach them, so use a server you trust.
 
