@@ -49,6 +49,7 @@ mod relay;
 mod report;
 mod research;
 mod resume;
+mod rules;
 mod runner;
 mod scheduler;
 mod server_update;
@@ -322,6 +323,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(limits::routes())
         .merge(planning::routes())
         .merge(research::routes())
+        .merge(rules::routes())
         .merge(scheduler::routes())
         .merge(server_update::routes())
         .merge(skills::routes())

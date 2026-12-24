@@ -152,6 +152,8 @@ pub struct Inbox {
     pub run: Uuid,
     pub login: String,
     pub questions: Option<crate::questions::Grant>,
+    /// The project rules this turn has.
+    pub rules: Option<crate::rules::Rules>,
     /// The model answered something in this attempt.
     pub spoke: std::sync::atomic::AtomicBool,
 }
@@ -232,6 +234,11 @@ impl Inbox {
             // correction, deduplication key and delivery scope stay intact.
             if let Some(guide) = crate::doc_context::requested(&update.body) {
                 update.body = format!("{}\nOperator correction\n{}", guide.text, update.body);
+            }
+            if let Some(rules) = &self.rules
+                && let Some(changed) = rules.update().await?
+            {
+                update.body = format!("{changed}\n{}", update.body);
             }
             self.app.private_changed(&self.login);
         }

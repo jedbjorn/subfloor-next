@@ -2,7 +2,7 @@ import type { Role, Run } from './api'
 import { initialSelection } from './models.svelte'
 import { excerpt, quoteHeading, sourceLine } from './roleHandoff'
 import type { Feature } from './planning'
-import { setupPrompt } from './starters'
+import { setupPrompt, starterCard, type StarterKey } from './starters'
 import { draftScope, workspace as ws } from './workspace.svelte'
 
 export function draftKey(role: Role, thread?: string, context?: string) {
@@ -37,6 +37,14 @@ export function setupDraft(prompt = setupPrompt) {
       starter: prompt === setupPrompt ? 'set-up-project' : undefined }
   }
   ws.newChat('ADM')
+}
+
+/** A new chat with a role on a task from starters.ts, ready to send. A draft there is kept. */
+export function startDraft(role: Role, starter: StarterKey) {
+  const card = starterCard(role, ws.project?.role === 'admin', starter)
+  if (!card) return
+  if (!hasDraft(role)) ws.drafts[draftKey(role)] = { ...createAskDraft(role, card.opening ?? '', { workload: card.workload }), starter }
+  ws.newChat(role)
 }
 
 // Take work to the role it belongs to. The draft holds what the earlier role

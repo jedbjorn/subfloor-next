@@ -7,9 +7,10 @@
 //! auto reviewer; one that reaches this host goes to the person in Check in.
 //! Full access runs with no sandbox and no approvals. An Ask and a review do
 //! the same on a host whose files stay read-only (confine.rs), a review in a
-//! fresh thread without the account's skills or instructions. In an Ask
-//! Codex's sandbox writes only the temporary folder: workspace-write would
-//! first create files in the checkout, which no Ask can.
+//! fresh thread. No turn takes the account's or the repository's own skills,
+//! instructions or agent roles (inspection.rs). In an Ask Codex's
+//! sandbox writes only the temporary folder: workspace-write would first
+//! create files in the checkout, which no Ask can.
 use super::approval;
 use super::{
     Job, Progress, Reply,
@@ -117,8 +118,7 @@ fn settings(questions: bool, delegation: bool, policy: Policy) -> Vec<&'static s
         } else {
             "web_search=\"disabled\""
         },
-        // The host supplies the project's instruction files to every harness
-        // (project_guidance.rs), without v1's generated ones.
+        // The app writes everything an agent starts with.
         "project_doc_max_bytes=0",
         "features.code_mode_host=true",
         "features.shell_snapshot=false",
@@ -186,6 +186,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     for setting in settings(questions::enabled(job), feature.is_some(), Policy::of(job)) {
         cmd.args(["-c", setting]);
     }
+    inspection::plain(&mut cmd, cwd);
     if let Some(name) = feature {
         cmd.args(["--enable", name]);
         progress.note("Codex started with native delegation available");
@@ -444,8 +445,8 @@ async fn run(
             // Codex's own reviewer decides most requests.
             params["approvalsReviewer"] = json!("auto_review");
         }
+        inspection::without_skills(&mut server, cwd, &mut params).await?;
         if fresh {
-            inspection::without_skills(&mut server, cwd, &mut params).await?;
             inspection::proofs(cwd, &mut tools).await;
         }
         profile
@@ -457,6 +458,10 @@ async fn run(
         params["config"]["model_reasoning_effort"] = json!(effort);
     }
     super::context::codex_config(&mut params);
+    if let Some(rules) = job.system() {
+        // Codex puts these back after a compaction.
+        params["developerInstructions"] = json!(rules);
+    }
     let method = if let Some(id) = job.session {
         // Codex persists the tool definitions with the native thread.
         // thread/resume accepts no dynamicTools override.
@@ -487,7 +492,7 @@ async fn run(
     let session = session_id(&thread["thread"]["id"], job.session)?;
     sandbox(&thread, cwd, policy, profile.as_deref())?;
     let telemetry = Telemetry::codex_session(&thread);
-    let mut params = json!({"threadId":session,"input":[{"type":"text","text":job.prompt}]});
+    let mut params = json!({"threadId":session,"input":[{"type":"text","text":job.opening()}]});
     if let Some(input) = params["input"].as_array_mut() {
         input.extend(job.pictures.iter().map(
             |data| json!({"type":"image","url":format!("data:{};base64,{data}", crate::relay::kind(data))}),

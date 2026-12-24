@@ -20,16 +20,33 @@ use std::{
 use tokio::{fs, io::AsyncReadExt, process::Command, time::timeout};
 use uuid::Uuid;
 
-/// A fresh look: none of the account's own instructions, skills or goals.
-pub(super) fn fresh(cmd: &mut Command) {
+/// What an agent knows and is told comes from this app alone, in every turn
+/// Codex takes: no bundled, personal or repository skills, no instructions
+/// of the account's own and none of the project's `.codex` folder, which
+/// Codex reads only where it is trusted. The person's files stay as they
+/// are, for their own use of Codex; `confine` hides the account's AGENTS.md
+/// and agent roles, which no setting turns off.
+pub(super) fn plain(cmd: &mut Command, cwd: &Path) {
     for setting in [
-        "features.goals=false",
         "skills.bundled.enabled=false",
-        "notify=[]",
+        "skills.include_instructions=false",
         "instructions=\"\"",
         "developer_instructions=\"\"",
         "compact_prompt=\"\"",
     ] {
+        cmd.args(["-c", setting]);
+    }
+    // Said here, Codex also has no reason to write the folder down as trusted.
+    let folder = json!(cwd.to_string_lossy());
+    cmd.args([
+        "-c",
+        &format!("projects={{{folder}={{trust_level=\"untrusted\"}}}}"),
+    ]);
+}
+
+/// A fresh look: none of the account's own goals either.
+pub(super) fn fresh(cmd: &mut Command) {
+    for setting in ["features.goals=false", "notify=[]"] {
         cmd.args(["-c", setting]);
     }
 }

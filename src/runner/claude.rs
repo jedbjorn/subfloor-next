@@ -182,6 +182,16 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         cmd.arg(format!("--effort={effort}"));
     }
     cmd.args(super::context::claude_args(job, &help));
+    if let Some(rules) = job.system() {
+        // A file: other people of this computer can read a command line.
+        ensure!(
+            help.contains("--append-system-prompt"),
+            "Update Claude Code to a version with --append-system-prompt-file support"
+        );
+        let file = scratch.path().join("project-rules.md");
+        std::fs::write(&file, rules)?;
+        cmd.arg("--append-system-prompt-file").arg(file);
+    }
     if let Some(id) = job.session {
         cmd.arg("--resume").arg(id.to_string());
     }
@@ -333,9 +343,9 @@ async fn user(session: &mut process::Interactive, id: Uuid, body: impl Into<Valu
 /// The prompt, with its pictures when it has any.
 fn opening(job: &Job) -> Value {
     if job.pictures.is_empty() {
-        return json!(job.prompt);
+        return json!(job.opening());
     }
-    let mut parts = vec![json!({"type":"text","text":job.prompt})];
+    let mut parts = vec![json!({"type":"text","text":job.opening()})];
     parts.extend(job.pictures.iter().map(|data| {
         json!({"type":"image","source":{"type":"base64","media_type":crate::relay::kind(data),"data":data}})
     }));

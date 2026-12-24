@@ -27,6 +27,7 @@
   import { featureScope, type Feature } from './planning'
   import RetrySubmission from './RetrySubmission.svelte'
   import ModelPicker from './ModelPicker.svelte'
+  import InstructionFiles from './InstructionFiles.svelte'
   import StarterCards from './StarterCards.svelte'
   import { starterCard, type StarterKey } from './starters'
   import { nextLead } from './nextLead.svelte'
@@ -384,6 +385,7 @@
           <button class="link" onclick={() => ws.navigate({ tab: 'Settings', settings: 'presets', preset: draft.selection.workload })}>Edit presets</button>
         </div>
       {/if}
+      {#if !draft.prompt.trim()}<InstructionFiles/>{/if}
       {#if !compact.current || !draft.prompt.trim()}
         <div class="examples row wrap">
           {#if unset}

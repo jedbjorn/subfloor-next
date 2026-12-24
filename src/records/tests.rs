@@ -147,6 +147,7 @@ fn database_scoping() {
         private_chats_stay_private(case().await).await;
         frozen_documents_cannot_change(case().await).await;
         decisions_wait_for_a_person(case().await).await;
+        rules_wait_for_an_admin_and_reach_every_session(case().await).await;
         flags_features_and_documents_round_trip(case().await).await;
         flags_live_in_streams_and_pln_closes(case().await).await;
         a_sprint_settles_its_flags(case().await).await;
@@ -339,6 +340,86 @@ async fn frozen_documents_cannot_change(c: Case) {
             .await
             .unwrap();
     assert_eq!(current, (2, "second body".to_owned()));
+}
+
+/// An agent proposes a project rule and nobody is given it. A saved one is in
+/// every turn; a session that knows other ones is told once.
+async fn rules_wait_for_an_admin_and_reach_every_session(c: Case) {
+    use crate::rules::Rules;
+    for login in [MEMBER, ADMIN] {
+        let shell = c.grant(login, c.project, "ADM").await;
+        let r = write(
+            &shell,
+            json!({"action": "propose_rule", "body": "Keep mail of tracked contacts only."}),
+        )
+        .await;
+        let first = login == MEMBER;
+        assert!(r.ok && r.text.contains("Proposed") == first, "{r:?}");
+        let r = write(&shell, json!({"action": "save_rule", "body": "Mine."})).await;
+        assert!(!r.ok, "{r:?}");
+    }
+    let receipt: String = c
+        .scalar("SELECT kind||':'||action FROM run_record_writes")
+        .await;
+    assert_eq!(receipt, "rule:proposed");
+    let session = Uuid::from_u128(7);
+    let turn = async |session: Option<Uuid>| {
+        let rules = Rules::new(&c.app, c.project, "DEV");
+        rules.brief(session).await.unwrap();
+        rules
+    };
+    // A proposal is in no turn, and a project without rules leaves no trace.
+    let rules = turn(Some(session)).await;
+    assert!(rules.system().is_none() && rules.opening("Hi") == "Hi");
+    rules.given(session, false).await.unwrap();
+    assert_eq!(
+        c.scalar::<i64>("SELECT count(*) FROM session_rules").await,
+        0
+    );
+
+    c.exec("UPDATE project_rules SET proposed=false").await;
+    let g = c.grant(MEMBER, c.project, "REV").await;
+    let r = read(&g, json!({"kind": "rule"})).await;
+    assert!(r.ok && r.text.contains("tracked contacts only"), "{r:?}");
+    let elsewhere = c.grant(ADMIN, c.other, "REV").await;
+    let r = read(&elsewhere, json!({"kind": "rule"})).await;
+    assert!(r.ok && r.text.contains("Project rules: none"), "{r:?}");
+
+    // The session that began without it reads it ahead of the message, once.
+    let rules = turn(Some(session)).await;
+    assert!(rules.system().unwrap().contains("tracked contacts only"));
+    let opening = rules.opening("Hi");
+    assert!(opening.contains("tracked contacts only") && opening.ends_with("\nHi"));
+    rules.given(session, false).await.unwrap();
+    assert_eq!(turn(Some(session)).await.opening("Hi"), "Hi");
+    // A new session has them in its system text alone.
+    assert_eq!(turn(None).await.opening("Hi"), "Hi");
+
+    // A change while a turn runs goes with the next message into it, once.
+    let rules = turn(Some(session)).await;
+    assert!(rules.update().await.unwrap().is_none());
+    c.exec("UPDATE project_rules SET body='Keep no mail.'")
+        .await;
+    let changed = rules.update().await.unwrap().unwrap();
+    assert!(changed.contains("Keep no mail.") && !changed.contains("tracked contacts"));
+    assert!(rules.update().await.unwrap().is_none());
+    rules.given(session, false).await.unwrap();
+    assert_eq!(turn(Some(session)).await.opening("Hi"), "Hi");
+
+    // After a compaction the next turn reads them again.
+    turn(Some(session))
+        .await
+        .given(session, true)
+        .await
+        .unwrap();
+    let rules = turn(Some(session)).await;
+    assert!(rules.opening("Hi").contains("Keep no mail."));
+    rules.given(session, false).await.unwrap();
+    c.exec("DELETE FROM project_rules").await;
+    let rules = turn(Some(session)).await;
+    assert!(rules.system().is_none() && rules.opening("Hi").contains("removed all project rules"));
+    rules.given(session, false).await.unwrap();
+    assert_eq!(turn(Some(session)).await.opening("Hi"), "Hi");
 }
 
 /// The app's rule applied to the run's owner: a member's decision waits for

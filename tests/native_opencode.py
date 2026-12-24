@@ -16,6 +16,8 @@ import threading
 import time
 import uuid
 
+import native_clean
+
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "office-8107"
 KEY = "disposable-local-key"  # Rule::Token: 8+ printable characters
@@ -87,7 +89,8 @@ def check(*, questions=False):
         for path in ["/usr", "/bin", "/lib", "/lib64"]:
             args.extend(["--ro-bind-try", path, path])
         files = ["scripts/env", "scripts/subfloor", "tests/native_opencode.py",
-                 "tests/integration.py", "tests/context_integrity.py", "tests/scratch.py"]
+                 "tests/integration.py", "tests/context_integrity.py", "tests/scratch.py",
+                 "tests/native_clean.py"]
         if questions:
             files += ["tests/native_oc_questions.py", "tests/fixture-codex", "tests/fixture_delivery.py", "tests/fixture_steps.py"]
         for path in files:
@@ -376,8 +379,6 @@ class Provider(BaseHTTPRequestHandler):
             pass
 
 
-RULE, CLAUDE_RULE = "Fixture rule: totals are whole cents.", "Fixture rule: Claude files count too."
-
 
 def hostile(repo):
     """The project's own OpenCode settings, loosened every way that matters:
@@ -425,12 +426,20 @@ export default async () => ({})
 
 
 def exercise(h, repo):
-    (repo/"AGENTS.md").write_text(RULE + "\n")
-    (repo/"CLAUDE.md").write_text("@AGENTS.md\n\n" + CLAUDE_RULE + "\n")
     project = h.request("projects", {"name":"Order totals", "path": str(repo), "verify": h.CHECK})
     def turn(kind, prompt, **more):
         selection = {"provider": "opencode", "model": "demo/"+MODEL, "workload": "question" if kind=="ask" else "quick"}
         return h.request("projects/"+project["id"]+"/runs", {"kind":kind, "prompt":prompt, "selection":selection, **more})
+    # Everything OpenCode would pick up by itself, in the home and in the project.
+    found = native_clean.plant_home(HOME, claude=HOME/".claude", opencode=HOME/".config/opencode")
+    native_clean.plant_repo(repo)
+    native_clean.opencode_control(HOME, repo, PORTS["provider"], MODEL, KEY)
+    seen = native_clean.names(json.dumps(CALLS))
+    for thing in ("opencode-home-file", "opencode-home-skill", "repo-agents-file", "repo-opencode-skill"):
+        assert native_clean.MARK+thing in seen, (thing, seen)
+    print("  OpenCode on its own reads:", ", ".join(seen), flush=True)
+    CALLS.clear()
+    h.request("projects/"+project["id"]+"/rules", {"body": native_clean.RULE})
     # A nested repository and a link out of the checkout stop nothing.
     (repo/"vendor/.git").mkdir(parents=True)
     hostile(repo)
@@ -456,8 +465,6 @@ def exercise(h, repo):
     assert len(CALLS)==8 and all(str(CALLS[3]["messages"]).count(s)==1 for s in (FIRST,CORRECT,AGAIN,NEXT,"Subfloor. Role"))
     # The resumed session reconnected the daemon's tools before its prompt.
     assert set(t["function"]["name"] for t in CALLS[3]["tools"]) == {"read","glob","grep","question"} | WORK | LEAD_TOOLS, [t["function"]["name"] for t in CALLS[3]["tools"]]
-    # OpenCode loads no project instructions itself; the host's copy arrives once.
-    assert all(str(c["messages"]).count(rule) == 1 for c in CALLS for rule in (RULE, CLAUDE_RULE))
     reads=[m["content"] for m in CALLS[-1]["messages"] if m["role"]=="tool"]
     assert "a - b" in reads[0] and "refused" in reads[1] and "calculator.py" in reads[2] and "No such file" not in reads[2] and "error" in reads[3],reads
     assert not (repo/"unwanted").exists() and (repo/"calculator.py").exists()
@@ -484,6 +491,12 @@ def exercise(h, repo):
     ran, = [str(m["content"]) for m in seen["messages"] if m["role"] == "tool"]
     assert all(text in ran for text in ("+    return a + b", "refused", "history-", "built 5", "temporary")), ran
     assert not list((h.state/"runner-scratch").iterdir())
+    # Neither the person's agent files nor the project's reach a request; the project's rules reach all.
+    assert not native_clean.names(json.dumps(CALLS)), native_clean.names(json.dumps(CALLS))
+    assert all(native_clean.RULE in str(c["messages"]) for c in CALLS)
+    native_clean.unchanged(found)
+    print("✓ Installed OpenCode: none of the planted skills, instruction files, memory and agents was in any of "
+          f"{len(CALLS)} requests; the project's rules were in all")
     probe(h, turn)
     print("✓ Installed OpenCode reviewed a long change through its shell and ran it in its own copy. The candidate refused its write")
     print("✓ Installed OpenCode accepted two corrections once each, resumed after restart, asked a question, confined file tools and verified a private Build")

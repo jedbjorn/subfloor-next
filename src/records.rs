@@ -3,7 +3,7 @@
 //! retired too), decisions in every status, flags, the shared records of
 //! concluded deliveries and the skills this turn may load.
 //! `update_project_record` opens, files and closes flags, moves and adds
-//! features, saves documents and records decisions.
+//! features, saves documents, records decisions and proposes project rules.
 //!
 //! Scope is the run's project under its owner's membership, checked on every
 //! call: numbers resolve inside that project only, no chat text is read and
@@ -174,10 +174,10 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
     let mut specs = vec![Spec {
         name: READ,
         description:
-            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Long answers come in pages."
+            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, project rules, and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Long answers come in pages."
                 .into(),
         schema: json!({"type":"object","properties":{
-            "kind":{"type":"string","enum":["stream","feature","document","decision","flag","report","skill"]},
+            "kind":{"type":"string","enum":["stream","feature","document","decision","flag","report","rule","skill"]},
             "number":{"type":"integer","description":"Read this item in full."},
             "name":{"type":"string","description":"Skill name, with kind skill."},
             "query":{"type":"string","description":"Words to search for, at most 256 bytes."},
@@ -189,10 +189,10 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
         specs.push(Spec {
             name: WRITE,
             description:
-                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note with the proof; duplicate_of for a duplicate; from a role other than PLN it reports the flag and PLN closes it), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, words, supersedes). feature defaults to this chat's feature. A decision is noted, waits for a tap or is kept as a hint, and the answer says which. Every change shows on this turn."
+                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note with the proof; duplicate_of for a duplicate; from a role other than PLN it reports the flag and PLN closes it), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, words, supersedes), propose_rule (body: one absolute rule for an admin to save, only when the person asks for one or an instruction file states one). feature defaults to this chat's feature. A decision is noted, waits for a tap or is kept as a hint, and the answer says which. Every change shows on this turn."
                     .into(),
             schema: json!({"type":"object","properties":{
-                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","reopen_flag","move_feature","add_feature","edit_feature","save_document","record_decision"]},
+                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","reopen_flag","move_feature","add_feature","edit_feature","save_document","record_decision","propose_rule"]},
                 "number":{"type":"integer","description":"The flag, feature or document to change."},
                 "title":{"type":"string"},
                 "body":{"type":"string","description":"Flag details, the whole document in Markdown, or the decision with its reason."},

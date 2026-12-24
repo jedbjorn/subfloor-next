@@ -60,6 +60,10 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         ("document", Some(n)) => document(g, n, page).await,
         ("decision", Some(n)) => decision(g, n, page).await,
         ("flag", Some(n)) => flag(g, n, page).await,
+        ("rule", _) => crate::rules::records(&g.app, g.project)
+            .await
+            .map(Some)
+            .map_err(Missing::from),
         (kind, None) if LISTS.iter().any(|(k, ..)| *k == kind) => {
             list(g, kind, &words, status, page).await
         }

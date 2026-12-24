@@ -68,6 +68,7 @@ fn job(kind: &str, provider: &str, grant: Option<Grant>) -> Job {
         scope: Vec::new(),
         full: None,
         pictures: Vec::new(),
+        rules: None,
     }
 }
 

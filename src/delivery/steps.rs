@@ -366,6 +366,11 @@ impl Sprint<'_> {
         if !matches!(next, Next::Develop | Next::Unit(_) | Next::Repair(_)) {
             job.background = None;
         }
+        // Every model of this step has all project rules, for its own seat.
+        job.hold(
+            next.seat()
+                .map(|seat| crate::rules::Rules::new(self.app, self.project, seat)),
+        );
         match next {
             Next::Plan => {
                 job.inbox = None;

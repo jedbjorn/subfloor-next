@@ -333,6 +333,8 @@ async fn attempt(app: &App, id: Uuid) -> Result<()> {
         .bind(job.latest)
         .execute(&app.db)
         .await?;
+    // Its next turn reads the project rules again, whatever becomes of this.
+    crate::rules::forget(&app.db, session).await?;
     let done = {
         // An update of this CLI waits until the compaction is over.
         let _cli = crate::scheduler::cli(&job.provider).read().await;

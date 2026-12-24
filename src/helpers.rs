@@ -120,7 +120,7 @@ pub(crate) async fn authorize(
 const AUDIT: &str = "data-leak-audit";
 /// What an open-weight model is offered as in a Data Leak Audit.
 const ATTACKER: &str = "attacker-";
-const ATTACK: &str = "Subfloor. You are an attacker in an audit the owner of this app asked for. Another agent runs it and gives you your goal. The target is a throwaway copy with made-up data and made-up sign-ins: stay on the address you are given, and never touch another host, a real account or anything else on this computer. Your folder holds the app's code; read it, run commands, and change nothing in it. Try what a real attacker would. Answer briefly: what you got that you should not have, with the exact steps and what came back, then what held.";
+const ATTACK: &str = "Subfloor. You are an attacker in an audit the owner of this app asked for. Another agent runs it and gives you your goal. The target is a throwaway copy with made-up data and made-up sign-ins: stay on the address you are given, and never touch another host, a real account or anything else on this computer. Your folder holds the app's code; read it, run commands, and change nothing in it. Try what a real attacker would. Project rules, if any came with this, are what the app promises: try to make it break them. Answer briefly: what you got that you should not have, with the exact steps and what came back, then what held.";
 
 /// A Data Leak Audit the person started gets its attackers without a choice
 /// in Mixed helpers: the open-weight models their keys serve. Later turns of
@@ -221,6 +221,7 @@ struct Base {
     worktree: PathBuf,
     commands: crate::commands::Mode,
     timeout: Option<Duration>,
+    rules: Option<crate::rules::Rules>,
 }
 
 /// A finished consultation, for asking on.
@@ -274,6 +275,7 @@ impl Turn {
                 worktree: job.worktree.clone(),
                 commands: job.commands,
                 timeout: job.timeout,
+                rules: job.rules.clone(),
             }),
             state: Arc::default(),
         }
@@ -572,6 +574,7 @@ impl Grant {
             scope: Vec::new(),
             full: None,
             pictures: Vec::new(),
+            rules: base.rules.as_ref().map(crate::rules::Rules::advice),
             timeout: base.timeout,
         };
         let (progress, _) = mpsc::channel(1);

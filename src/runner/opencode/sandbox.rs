@@ -161,6 +161,12 @@ impl Launch {
             fs::set_permissions(&program, fs::Permissions::from_mode(0o700))?;
             base["shell"] = json!(program);
         }
+        if let Some(rules) = job.system() {
+            let file = room.setup().join("project-rules.md");
+            fs::create_dir_all(room.setup())?;
+            fs::write(&file, rules)?;
+            base["instructions"] = json!([file]);
+        }
         let mut generated = base.clone();
         daemon.configure(&mut generated);
         ensure!(

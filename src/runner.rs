@@ -104,9 +104,33 @@ pub struct Job {
     pub full: Option<crate::full::Files>,
     /// Pictures beside the prompt, in base64.
     pub pictures: Vec<String>,
+    /// The project's absolute rules, for PLN, DEV and REV (rules.rs).
+    pub rules: Option<crate::rules::Rules>,
 }
 
 impl Job {
+    /// The first message of this turn. A session that goes on and knows
+    /// other project rules reads the current ones ahead of it.
+    pub(crate) fn opening(&self) -> String {
+        match &self.rules {
+            Some(rules) => rules.opening(&self.prompt),
+            None => self.prompt.clone(),
+        }
+    }
+
+    /// All project rules, for the harness's system slot.
+    pub(crate) fn system(&self) -> Option<String> {
+        self.rules.as_ref()?.system()
+    }
+
+    /// The seat whose rules this job's turns get, messages into them too.
+    pub(crate) fn hold(&mut self, rules: Option<crate::rules::Rules>) {
+        if let Some(inbox) = self.inbox.as_mut() {
+            inbox.rules = rules.clone();
+        }
+        self.rules = rules;
+    }
+
     /// Whether this turn gets a shell. The tool-less kinds and the steps on
     /// a Dependabot PR (which must never run package scripts) do not.
     pub(crate) fn shell(&self) -> bool {
@@ -595,6 +619,9 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     if let Some(full) = &job.full {
         full.show(place).await;
     }
+    if let Some(rules) = &job.rules {
+        rules.brief(job.session).await?;
+    }
     let reply = match job.provider.as_str() {
         "claude" => claude::invoke(job, cwd, progress).await,
         "opencode" => opencode::invoke(job, cwd, progress).await,
@@ -605,6 +632,9 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         full.hide(place).await;
     }
     let mut reply = reply?;
+    if let Some(rules) = &job.rules {
+        rules.given(reply.session, reply.compacted).await?;
+    }
     reply.telemetry.peak_rss(peak.kb());
     reply.telemetry.context = progress.take_context();
     if let Some(window) = reply.telemetry.context.window {
@@ -799,9 +829,10 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
 
     progress.stage("Recording the candidate and patch");
     out.base = checkout.base.clone();
+    let mut left = Vec::new();
     let capture = async {
-        out.tree = checkout
-            .snapshot()
+        (out.tree, left) = checkout
+            .capture()
             .await
             .context("Cannot snapshot the candidate")?;
         out.diff = checkout.patch(&out.tree).await?;
@@ -825,6 +856,12 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     // Even with a question pending, a candidate holding a vault value stops here.
     out.diff = clean(std::mem::take(&mut out.diff))?;
     out.verification = evidence(&out.base, &out.tree);
+    if !left.is_empty() {
+        out.verification.push_str(&format!(
+            "Left out of the change, as an agent's own notes: {}.\n",
+            left.join(", ")
+        ));
+    }
     if out.question.is_some() {
         out.verification
             .push_str("Stopped before verification for an operator decision.");

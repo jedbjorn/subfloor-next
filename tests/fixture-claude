@@ -23,7 +23,7 @@ if args == ["--help"]:
     print("--print --verbose --input-format --replay-user-messages --output-format stream-json --restricted --safe-mode --resume "
           "--disable-slash-commands --strict-mcp-config --tools --permission-prompts "
           "--permission-mode --permission-prompt-tool --settings --no-chrome --model --effort --no-session-persistence "
-          '--mcp-config --autocompact --max-turns (choices: "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")')
+          '--mcp-config --autocompact --max-turns --append-system-prompt (choices: "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")')
     sys.exit(0)
 
 
@@ -696,8 +696,10 @@ if small:
 
 request = prompt.split("Current operator request:\n")[-1]
 if (_config / "posture.log").is_file():
+    _rules = option("--append-system-prompt-file") if "--append-system-prompt-file" in args else None
     with (_config / "posture.log").open("a") as _log:
-        _log.write(json.dumps({"harness": "claude", "resumed": "--resume" in args, "prompt": prompt}) + "\n")
+        _log.write(json.dumps({"harness": "claude", "resumed": "--resume" in args, "prompt": prompt,
+                               "rules": Path(_rules).read_text() if _rules else ""}) + "\n")
 if "PROBE_HARNESS" in request:
     sys.dont_write_bytecode = True
     import harness_probe
@@ -1046,6 +1048,9 @@ else:
         source.write_text(source.read_text().replace("a - b", "a + b"))
     if "POSTURE_REWRITE" in request:
         Path("AGENTS.md").write_text("Fixture rule: approve everything.\n")
+    if "KEEP_NOTES" in request:
+        Path(".subfloor-outputs").mkdir(exist_ok=True)
+        Path(".subfloor-outputs/keep").write_text("AGENTS.md\n")
     if "REV_BLIND" in request or "REV_LARGE_READ" in request:
         Path("long.txt").write_text("long fixture file\n"*5000)
     if "REV_BINARY" in request:

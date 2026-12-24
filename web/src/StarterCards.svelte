@@ -8,6 +8,7 @@
   import Search from '@lucide/svelte/icons/search'
   import Server from '@lucide/svelte/icons/server'
   import Blocks from '@lucide/svelte/icons/blocks'
+  import FileText from '@lucide/svelte/icons/file-text'
   import Wrench from '@lucide/svelte/icons/wrench'
   import type { Role } from './api'
   import { models } from './models.svelte'
@@ -23,7 +24,7 @@
     'mini-sprint': ListChecks, 'quick-fix': Zap, question: MessageCircleQuestionMark,
     'explore-idea': Lightbulb, 'follow-up-spec': GitBranchPlus, 'big-feature': Layers,
     'investigate-problem': Search,
-    'add-machine': Server, 'set-up-project': Blocks, 'admin-work': Wrench,
+    'add-machine': Server, 'set-up-project': Blocks, 'admin-work': Wrench, 'read-instructions': FileText,
   }
   let cards = $derived(starterCards(role, admin))
   const next = nextLeads(() => cards.map(card => {

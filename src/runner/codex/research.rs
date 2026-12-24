@@ -59,11 +59,7 @@ const POSTURE: &[&str] = &[
     "agents.enabled=false",
     "tools.experimental_request_user_input.enabled=false",
     "project_doc_max_bytes=0",
-    "skills.bundled.enabled=false",
     "notify=[]",
-    "instructions=\"\"",
-    "developer_instructions=\"\"",
-    "compact_prompt=\"\"",
 ];
 
 /// Features that must read back on, and those that must read back off
@@ -149,6 +145,7 @@ pub(super) async fn invoke(
         .env("TMPDIR", scratch.path())
         .args(["app-server", "--listen", "stdio://"]);
     posture(&mut cmd, native);
+    inspection::plain(&mut cmd, cwd);
     progress.note(if native {
         "Codex started for research with its own web search"
     } else {

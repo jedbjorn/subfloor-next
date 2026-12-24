@@ -18,6 +18,13 @@ test('admin tasks are for project admins, even when a draft remembers one', () =
   assert.equal(starterCard('DEV', true, 'explore-idea'), undefined)
 })
 
+test('a task offered elsewhere is no card, and an admin can still begin it', () => {
+  assert(!starterCards('ADM', true).some(card => card.key === 'read-instructions'))
+  assert.match(starterCard('ADM', true, 'read-instructions')?.opening ?? '', /instruction files/)
+  assert.equal(starterCard('ADM', false, 'read-instructions'), undefined)
+  assert.equal(starterCard('DEV', true, 'read-instructions'), undefined)
+})
+
 test('new work begins with PLN, a fix with DEV', () => {
   assert.equal(starterCard('DEV', true, 'mini-sprint'), undefined)
   assert.equal(starterCards('PLN', true)[0].key, 'mini-sprint')

@@ -415,7 +415,6 @@ struct Given<'a> {
     path: &'a str,
     plan: Option<&'a crate::delivery::Plan>,
     setup: Option<&'a Result<operations::Context, String>>,
-    project: &'a str,
     docs: Option<&'a crate::doc_context::Guide>,
 }
 
@@ -436,7 +435,6 @@ async fn context(
         path,
         plan,
         setup,
-        project,
         docs,
     } = *given;
     let decisions = if let Some(plan) = plan {
@@ -661,9 +659,6 @@ async fn context(
         instructions += &crate::handoff::guidance(&a.role);
         instructions += &crate::launch::guidance(&a.role);
         dynamic += &crate::handoff::now(app, a.id).await?;
-    }
-    for text in [&mut instructions, &mut fingerprint] {
-        text.push_str(project);
     }
     if let Some(feature) = &a.feature_context {
         for text in [&mut instructions, &mut fingerprint] {
@@ -1039,6 +1034,7 @@ async fn execute(
         scope: Vec::new(),
         full: a.files(app),
         pictures: Vec::new(),
+        rules: None,
         timeout: None,
     };
     // The one place a turn or a conducted step gets its command access.
@@ -1109,13 +1105,6 @@ async fn execute(
     if a.delivery.is_some() {
         job.scope = crate::planning::scope::files(&app.db, id).await?;
     }
-    // An Ask reads the checkout it investigates, other work its base
-    // revision. A stream split has only its own bounded input.
-    let guidance = if split.is_some() {
-        Default::default()
-    } else {
-        crate::project_guidance::Files::load(a.path.as_ref(), &tree, &a.owner_login, !ask).await?
-    };
     let mut delivery = a.delivery.take().map(|plan| crate::delivery::Sprint {
         app,
         id,
@@ -1130,7 +1119,7 @@ async fn execute(
         plan: plan.0,
         sessions: Vec::new(),
         records: job.records.is_some(),
-        guidance: &guidance,
+        project: a.project_id,
         at: None,
         carry: None,
         step: None,
@@ -1213,12 +1202,10 @@ async fn execute(
     };
     // This one-shot Ask has its own instructions and bounded input. Skip
     // unrelated project decisions, skills, history and live steering.
-    let project_text = guidance.text();
     let given = Given {
         path: &path,
         plan: delivery.as_ref().map(|d| &d.plan),
         setup: setup.as_ref(),
-        project: &project_text,
         docs: docs.as_ref(),
     };
     let ctx = if resuming {
@@ -1290,8 +1277,15 @@ async fn execute(
         // has none (`force_full` is the YOLO flag).
         questions: (a.interactive() && !force_full)
             .then(|| crate::questions::Grant::new(grant_id, a.conversation_id, a.role.clone())),
+        rules: None,
         spoke: Default::default(),
     });
+    // PLN, DEV and REV have all project rules in every turn. Reviewed work
+    // gives each step those of its own seat.
+    job.hold(
+        crate::rules::seat(&a.role, &a.kind)
+            .map(|seat| crate::rules::Rules::new(app, a.project_id, seat)),
+    );
     // Matches the guidance context() added for this assignment.
     job.lead_research = (split.is_none()
         && !bot_pr
@@ -1354,7 +1348,6 @@ async fn execute(
             path: &path,
             plan: None,
             setup: setup.as_ref(),
-            project: &project_text,
             docs: docs.as_ref(),
         };
         let ctx = context(app, &a, &given, Some(cut)).await?;
@@ -1572,6 +1565,16 @@ async fn execute(
         tx.commit().await?;
     } else {
         save.execute(&app.db).await?;
+    }
+    if status == "complete"
+        && let Some(starter) = a.starter()
+        && crate::starters::sorts_instructions(starter.key)
+        && !crate::project_guidance::waiting(app, a.project_id, &a.owner_login)
+            .await?
+            .is_empty()
+    {
+        crate::project_guidance::sorted(&app.db, a.project_id).await?;
+        app.changed();
     }
     Ok(())
 }
