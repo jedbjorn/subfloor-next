@@ -680,7 +680,7 @@
   .art { width: 180px; margin: 0 auto 6px }
   .intro h2 { font-weight: 580; font-size: clamp(22px, 2vw, 26px) }
   .intro p { color: var(--dim); margin: 10px 0 18px; font-size: 13.5px }
-  .preset-note { justify-content: center; gap: 14px; margin: 14px 0 0 }
+  .preset-note { justify-content: center; gap: 14px; margin: 14px 0 }
   .composer { padding: 8px var(--gutter) 14px; overflow-y: auto }
   .notice .link, .live-status { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left }
   .moved .grow { flex-basis: 100% }
