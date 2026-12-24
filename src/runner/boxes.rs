@@ -225,6 +225,26 @@ pub async fn run(target: &Target, command: &str, limit: usize, wait: Duration) -
     .await
 }
 
+/// The same as `exec`, with files streamed on its input, each after its line.
+pub async fn exec_files(
+    target: &Target,
+    remote: &str,
+    files: &[(String, std::path::PathBuf, u64)],
+    limit: usize,
+    wait: Duration,
+) -> Result<Ran> {
+    let mut sources = Vec::new();
+    for (line, file, size) in files {
+        let source = tokio::fs::File::open(file).await?;
+        ensure!(
+            source.metadata().await?.len() == *size,
+            "the file changed size"
+        );
+        sources.push((line.clone(), source, *size));
+    }
+    run_on(target, remote, Input::Files(sources), limit, wait).await
+}
+
 /// The same as `exec`, with a file from the server's cache streamed on its input.
 pub async fn exec_file(
     target: &Target,
@@ -247,6 +267,8 @@ enum Input {
     /// Nothing, and not closed before the command has ended.
     Open,
     File(tokio::fs::File, u64),
+    /// Several files, each after its own first line.
+    Files(Vec<(String, tokio::fs::File, u64)>),
 }
 
 /// The Tailscale SSH client for one box, still without a remote command.
@@ -305,6 +327,17 @@ async fn run_on(
             Input::File(file, size) => {
                 let mut body = tokio::io::AsyncReadExt::take(file, size);
                 let _ = tokio::io::copy(&mut body, &mut stdin).await;
+            }
+            Input::Files(files) => {
+                for (line, file, size) in files {
+                    if stdin.write_all(line.as_bytes()).await.is_err() {
+                        break;
+                    }
+                    let mut body = tokio::io::AsyncReadExt::take(file, size);
+                    if tokio::io::copy(&mut body, &mut stdin).await.is_err() {
+                        break;
+                    }
+                }
             }
         }
         drop(stdin);

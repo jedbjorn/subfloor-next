@@ -24,6 +24,7 @@ CREATE TABLE test_file_notes (
     PRIMARY KEY (project_id, path)
 );
 
--- What the host put on a held test box: the variable's folder and the set
--- it holds, so a later command sends only what changed.
-ALTER TABLE box_leases ADD COLUMN test_files jsonb;
+-- What the lease's box was last given, so a later command sends only what
+-- changed, and the projects whose copies a box holds.
+ALTER TABLE box_leases ADD COLUMN test_files text;
+ALTER TABLE test_boxes ADD COLUMN test_files uuid[] NOT NULL DEFAULT '{}';

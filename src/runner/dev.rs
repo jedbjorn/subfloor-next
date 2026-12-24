@@ -1022,7 +1022,8 @@ impl Remote {
         }
         // The machine gets the test files before the check starts, or the
         // check does not start and says which machine could not.
-        let project = crate::test_files::Project::new(self.db.clone(), self.state.clone(), self.project);
+        let project =
+            crate::test_files::Project::new(self.db.clone(), self.state.clone(), self.project);
         let tests = project.checks(&checkout.path, tree).await?;
         if let Some(tests) = &tests {
             let name: String = sqlx::query_scalar("SELECT name FROM dev_machines WHERE id=$1")

@@ -1,13 +1,21 @@
 //! Bringing a machine's copy of a project's test files up to date: it gets
 //! only what is new or changed, by SHA-256, and drops what is gone.
 
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::{Project, Set};
-use crate::runner::dev::Machine;
+use crate::runner::{
+    boxes::{self as transport, Outcome, Target},
+    dev::Machine,
+};
+
+/// What a machine keeps free beside the test files it receives.
+const SPARE: u64 = 512 << 20;
+const SHORT: Duration = Duration::from_secs(120);
 
 /// The list a machine gets: every file of the project, so that it keeps no
 /// other, each marked with whether this work needs it.
@@ -81,4 +89,186 @@ fn size(bytes: u64) -> String {
     } else {
         format!("{:.1} GB", megabytes as f64 / 1024.)
     }
+}
+
+/// Where a test box keeps a project's test files: in the account's cache,
+/// which the box's cleanup check leaves alone.
+fn box_folder(project: uuid::Uuid) -> String {
+    format!(
+        "$HOME/.cache/subfloor/test-files/{}",
+        &project.simple().to_string()[..12]
+    )
+}
+
+/// Reads `sha256<tab>wanted<tab>path` lines: drops what the project no longer
+/// has, hashes what this work needs and names what is missing. With nothing
+/// missing, the folder `files` then holds exactly what is wanted, read-only.
+const CHECK: &str = r#"set -eu
+mkdir -p "$d/s"
+cd "$d"
+cat > list
+tab=$(printf '\t')
+for f in s/*; do
+    [ -e "$f" ] || continue
+    grep -q "^${f#s/}$tab" list || rm -f -- "$f"
+done
+missing=0
+while IFS=$tab read -r sha take path; do
+    [ "$take" = 1 ] || continue
+    if [ -f "s/$sha" ] && [ "$(sha256sum < "s/$sha" | cut -c1-64)" = "$sha" ]; then continue; fi
+    rm -f -- "s/$sha"
+    echo "missing $sha"
+    missing=1
+done < list
+if [ "$missing" = 1 ]; then
+    df -Pk . | awk 'NR==2 {print "free " $4}'
+    exit 0
+fi
+if [ -d files ]; then chmod -R u+w files; rm -rf files; fi
+mkdir files
+while IFS=$tab read -r sha take path; do
+    [ "$take" = 1 ] || continue
+    mkdir -p "files/$(dirname -- "$path")"
+    ln "s/$sha" "files/$path"
+done < list
+find files -type d -exec chmod a-w {} +
+echo ready
+"#;
+
+/// Reads `sha256 size` lines, each followed by the file's bytes.
+const RECEIVE: &str = r#"set -eu
+cd "$d/s"
+while read -r sha size; do
+    head -c "$size" > part
+    [ "$(sha256sum < part | cut -c1-64)" = "$sha" ]
+    chmod 444 part
+    mv -f part "$sha"
+done
+"#;
+
+/// A test box's copy, as its shell names it.
+pub(crate) struct OnBox {
+    pub path: String,
+    /// What it holds: unchanged, a later command need not sync again.
+    pub holds: String,
+}
+
+/// Give the box of `machine` the files a checkout of `tree` in `repo` needs.
+/// None: the project has none, and the box keeps none.
+pub(crate) async fn to_box(
+    machine: uuid::Uuid,
+    target: &Target,
+    project: &Project,
+    repo: &Path,
+    tree: &str,
+    held: Option<&str>,
+) -> Result<Option<OnBox>> {
+    let db = &project.db;
+    let name: String = sqlx::query_scalar("SELECT name FROM dev_machines WHERE id=$1")
+        .bind(machine)
+        .fetch_one(db)
+        .await?;
+    let folder = box_folder(project.id);
+    let Some(set) = project.checks(repo, tree).await? else {
+        let kept: bool =
+            sqlx::query_scalar("SELECT $2=ANY(test_files) FROM test_boxes WHERE machine_id=$1")
+                .bind(machine)
+                .bind(project.id)
+                .fetch_one(db)
+                .await?;
+        if kept {
+            let script = format!(
+                "d=\"{folder}\"; [ ! -d \"$d\" ] || {{ chmod -R u+w \"$d\" && rm -rf -- \"$d\"; }}"
+            );
+            let ran = transport::exec(target, &script, vec![], 4096, SHORT).await?;
+            ensure!(
+                ran.outcome == Outcome::Exited(0),
+                "{name} did not remove the project's test files."
+            );
+            sqlx::query(
+                "UPDATE test_boxes SET test_files=array_remove(test_files,$2) WHERE machine_id=$1",
+            )
+            .bind(machine)
+            .bind(project.id)
+            .execute(db)
+            .await?;
+        }
+        return Ok(None);
+    };
+    let path = format!("{folder}/files");
+    let mut hash = Sha256::new();
+    for file in &set.wanted {
+        hash.update(format!("{}\t{}\n", file.sha256, file.path));
+    }
+    let holds = super::hex(&hash.finalize());
+    if held == Some(holds.as_str()) {
+        return Ok(Some(OnBox { path, holds }));
+    }
+    let wanted: HashSet<&str> = set.wanted.iter().map(|f| f.path.as_str()).collect();
+    let list: String = set
+        .files
+        .iter()
+        .map(|f| {
+            let take = u8::from(wanted.contains(f.path.as_str()));
+            format!("{}\t{take}\t{}\n", f.sha256, f.path)
+        })
+        .collect();
+    let failed = || format!("{name} did not get this project's test files.");
+    let check = format!("d=\"{folder}\"\n{CHECK}");
+    let wait = Duration::from_secs(900);
+    // Recorded first: a copy cut off half way is still one to remove later.
+    sqlx::query(
+        "UPDATE test_boxes SET test_files=array_append(array_remove(test_files,$2),$2) WHERE machine_id=$1",
+    )
+    .bind(machine)
+    .bind(project.id)
+    .execute(db)
+    .await?;
+    let ran = transport::exec(target, &check, list.clone().into_bytes(), 4 << 20, wait).await?;
+    ensure!(ran.outcome == Outcome::Exited(0), failed());
+    if ran.stdout.lines().any(|line| line == "ready") {
+        return Ok(Some(OnBox { path, holds }));
+    }
+    let mut missing: Vec<&str> = ran
+        .stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("missing "))
+        .collect();
+    missing.sort_unstable();
+    missing.dedup();
+    let mut files = Vec::new();
+    let mut needed = 0;
+    for sha256 in missing {
+        let file = set
+            .files
+            .iter()
+            .find(|f| f.sha256 == sha256)
+            .with_context(failed)?;
+        let bytes = u64::try_from(file.size)?;
+        needed += bytes;
+        files.push((format!("{sha256} {bytes}\n"), project.object(sha256), bytes));
+    }
+    let free = ran
+        .stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("free "))
+        .and_then(|kilobytes| kilobytes.trim().parse::<u64>().ok())
+        .with_context(failed)?
+        .saturating_mul(1024);
+    ensure!(
+        free > needed + SPARE,
+        "{name} has no room for this project's test files: {} to receive, {} free.",
+        size(needed),
+        size(free)
+    );
+    let receive = format!("d=\"{folder}\"\n{RECEIVE}");
+    let wait = Duration::from_secs(900 + (needed >> 20));
+    let ran = transport::exec_files(target, &receive, &files, 4096, wait).await?;
+    ensure!(ran.outcome == Outcome::Exited(0), failed());
+    let ran = transport::exec(target, &check, list.into_bytes(), 4 << 20, wait).await?;
+    ensure!(
+        ran.outcome == Outcome::Exited(0) && ran.stdout.lines().any(|line| line == "ready"),
+        failed()
+    );
+    Ok(Some(OnBox { path, holds }))
 }
