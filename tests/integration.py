@@ -1482,7 +1482,7 @@ def background(project):
         holder.kill()
         holder.wait()
     assert re.search(rf"^Port {port}: python",said,re.M) and "Port 1: free" in said,said
-    assert re.search(r"GiB  python",said) and re.search(rf"^ +{port}  python",said,re.M),said
+    assert re.search(r"^ +[\d.]+ GiB  \S",said,re.M) and re.search(rf"^ +{port}  python",said,re.M),said
     assert "hidden-argument" not in said and "socket" not in said,said
     print("✓ An agent learns which program uses a port or the memory, by name only",flush=True)
     assert not sql("SELECT argv FROM background_jobs WHERE argv IS NOT NULL")
