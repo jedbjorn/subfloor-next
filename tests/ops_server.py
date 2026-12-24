@@ -12,12 +12,14 @@ CLAUDE = r'''
 if prompt.startswith("Subfloor. Role OPS."):
     import re
     # DevOps has the manual and research as daemon tools, and turns to use them.
-    assert daemon_tools == ["subfloor_docs", "research", "research_result", "sf_question"], daemon_tools
+    # tests/docs.py runs this after the shared fixture took sf_question off the list.
+    guide = ["subfloor_docs", "research", "research_result"]
+    assert daemon_tools in (guide, [*guide, "sf_question"]), daemon_tools
     assert snapshot and "--no-session-persistence" in args and option("--max-turns") == "200"
     assert "--resume" not in args and "--model=sonnet" in args and "--effort=high" in args
     handle, = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)
     session = str(uuid.uuid4())
-    emit("system", subtype="init", cwd=str(Path.cwd()), tools=[f"mcp__{LEAD}__{t}" for t in daemon_tools],
+    emit("system", subtype="init", cwd=str(Path.cwd()), tools=[f"mcp__{LEAD}__{t}" for t in globals().get("every_tool", daemon_tools)],
          permissionMode="dontAsk", additional_directories=[],
          mcp_servers=[{"name": LEAD, "status": "connected", "source": "sdk"}])
     answer = json.dumps(dict(version=1, turn=handle, operation={"action":"check","target":"local"}))

@@ -352,10 +352,11 @@ def check(request, sql, wait, during, root, user, cli):
 
     # Both waits of a sprint for its person: after the unit and after the repair.
     from questions import question as asks
-    wish = "Choose a report layout REV_REPAIR PLN_ESTIMATE"
+    wish = "Choose a report layout REV_REPAIR UNITS_CHAIN PLN_ESTIMATE"
     Path(sys.modules["__main__"].env["CODEX_HOME"], "asks.json").write_text(json.dumps({wish: {
-        "steps": [{"questions": [asks("How should the report open?")]}], "dev": True, "repair": True}}))
-    pending = launch(wish, selection=codex, reviewer=claude, planner=claude, kind="sprint")
+        "steps": [{"questions": [asks("How should the report open?")]}], "dev": True, "repair": True,
+        "unit": "Restore accurate totals"}}))
+    pending = launch(wish, selection=codex, reviewer=claude, planner=claude, kind="sprint", max_units=3)
     for stage in ("development", "repair"):
         turn = during(pending, lambda r: r["progress"] == "DEV waits for your answer" and r["delivery"]["stage"] == stage)
         card = next(r for r in board()["sprints"] if r["id"] == pending["id"])

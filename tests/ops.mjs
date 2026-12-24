@@ -452,7 +452,8 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
     await member.getByText('Can change dev settings').waitFor({ state: 'attached' })
     assert.equal(await button('DevOps', member).count(), 0)
     await ask('Prepare a spare VM.')
-    await count(1)
+    // ADM's question is still open too.
+    await count(2)
     writeFileSync(offline, '')
     const issue = await ask('Inspect this offline server.')
     await click('Check in')

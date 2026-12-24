@@ -120,7 +120,7 @@ test('what waits on the owner, and what waits on DevOps', () => {
       role_message: { from_role: 'ADM', kind: 'escalation', subject: 'A spare VM' } },
     { role: 'PLN', project_id: 'a', project_name: 'calculator', count: 1, ids: ['y'], questions: ['Ship it?'], created_ms: 1 }] }, [], [])
   assert.deepEqual(asks.you.map(w => [w.title, w.detail, w.action]), [
-    ['DevOps · ADM escalated', 'Which system? And 2 more.', { ops: 'o' }], ['calculator · PLN asks', 'Ship it?', undefined]])
+    ['DevOps · ADM escalated', 'Which system? And 2 more.', { ops: 'o', asks: 'OPS' }], ['calculator · PLN asks', 'Ship it?', undefined]])
   // A thread the project side started opens in that project's chat.
   const started = waiting({ ...checkin, questions: [], active: [], merges: [],
     messages: [{ ...checkin.messages![0], from_conversation: 'adm-chat' }, { ...checkin.messages![0], thread_id: 'u', conversation_id: undefined }] }, [], [])

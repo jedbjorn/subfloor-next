@@ -83,7 +83,7 @@ export async function reference(page, url, { project, other }, shot) {
   assert.equal(await rows(history).count(), chats.length)
   await row(asking).click()
   await page.getByRole('complementary', { name: 'Questions from DevOps, 1 open' }).getByText(/Which operating system/).waitFor()
-  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: /Fold the questions away$/ }).click()
   assert.equal(await history.locator('[data-chat=""]').count(), 0)
   console.log('✓ DevOps chats newest first with their state, switching with separate drafts, and New chat')
 
@@ -153,7 +153,7 @@ export async function reference(page, url, { project, other }, shot) {
   await button('New chat', history).click()
   await escalated.getByRole('button').click()
   await page.getByRole('complementary', { name: 'Questions from DevOps, 1 open' }).getByText(/Which operating system/).waitFor()
-  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: /Fold the questions away$/ }).click()
   assert.equal(await history.locator('[aria-current=true]').getAttribute('data-chat'), asking.id)
   await theme('Light')
   await size(1440, 'devops-several-light')

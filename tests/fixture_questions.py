@@ -4,7 +4,7 @@ fixtures. `call(tool, args)` returns (ok, text).
 The operator request can carry `SF_ASK {"steps": [...]} END`. A step is the
 arguments of one call, or {"await": path} to go on when that file is there.
 With "dev": true only the first editing step of reviewed work asks, and with
-"repair": true each repair too. A request named in asks.json of the harness's
+"repair": true each repair too; "unit" names the one unit that asks. A request named in asks.json of the harness's
 home does the same without a word of it in the chat.
 A final answer with a line `Question for you: ...` asks it that way too, so
 older scripts keep their words."""
@@ -44,6 +44,9 @@ def lead(request, prompt, call):
     repair = "One authorized repair." in prompt[:120]
     if script.get("dev") and ("Role DEV" not in prompt[:80] or (repair and not script.get("repair"))):
         return ""
+    assigned = prompt.split("\nAssigned unit: ")[1:]
+    if assigned and script.get("unit", "") not in assigned[-1].splitlines()[0]:
+        return ""
     said = []
     for step in script["steps"]:
         if "await" in step:
@@ -60,7 +63,8 @@ def put(answer, prompt, offered, call):
     """Asks the marked line with the tool, and leaves it out of the reply."""
     found = re.search(r"\n*^Question for you: (.+)$", answer, re.M)
     reviewed = any(t in prompt for t in (STEP, SIGN_IN, "Task type sprint.", "\nAssigned unit: ", "\nSprint unit: {", "One authorized repair."))
-    if not found or not offered or reviewed:
+    # "repeat context" gives the prompt back: a question in it is an old one.
+    if not found or not offered or reviewed or answer.startswith(prompt[:200]):
         return answer
     ok, text = call(TOOL, {"questions": [{"question": found[1], "options": [
         {"label": "Yes", "recommended": True}, {"label": "No"}]}]})

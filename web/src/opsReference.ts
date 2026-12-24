@@ -107,8 +107,9 @@ export function projectRows(projects: Project[], badges: Record<string, ProjectB
 
 /** What pressing a waiting row does. */
 export type WaitAction =
-  | { ops: string }
-  | { chat: string; project: string }
+  /** With `asks`, the role whose questions open beside the chat. */
+  | { ops: string; asks?: string }
+  | { chat: string; project: string; asks?: string }
   | { url: string }
   | { ask: string }
 
@@ -155,8 +156,8 @@ export function waiting(checkin: CheckIn | undefined, requests: PendingRequest[]
     you.push({ key: 'asked:' + wait.ids[0],
       title: (wait.role === 'OPS' ? 'DevOps' : wait.project_name + ' · ' + wait.role) + (wait.role_message ? ' · ' + sent(wait.role_message) : ' asks'),
       detail: wait.questions[0] + (more > 0 ? ' And ' + more + ' more.' : ''), state: 'you', label: 'Question for you',
-      action: !wait.conversation_id ? undefined : wait.role === 'OPS' ? { ops: wait.conversation_id }
-        : { chat: wait.conversation_id, project: wait.project_id! } })
+      action: !wait.conversation_id ? undefined : wait.role === 'OPS' ? { ops: wait.conversation_id, asks: 'OPS' }
+        : { chat: wait.conversation_id, project: wait.project_id!, asks: wait.role } })
   }
   for (const item of checkin?.questions ?? []) {
     you.push({ key: 'run:' + item.id,

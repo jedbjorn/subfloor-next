@@ -3,6 +3,7 @@
   import { ops } from './ops.svelte'
   import type { WaitAction, WaitRow } from './opsReference'
   import { reference } from './opsReference.svelte'
+  import { opsQuestions, projectQuestions } from './questions.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { Button, Card, GroupLabel, ListRow, SectionLabel, Status, Working } from './lib/ui'
 
@@ -33,8 +34,12 @@
   function open(action: WaitAction) {
     if ('ask' in action) return put(action.ask)
     leave?.()
-    if ('ops' in action) ops.visit(action.ops)
-    else if ('chat' in action) ws.openThread(action.chat, undefined, action.project)
+    if ('ops' in action) {
+      if (action.asks) opsQuestions.show('OPS')
+      return ops.visit(action.ops)
+    }
+    if ('chat' in action && action.asks) projectQuestions.showIn(action.asks, action.project)
+    if ('chat' in action) ws.openThread(action.chat, undefined, action.project)
   }
   // The header's Check in, as the tray opens it. It waits for a drawer to close.
   function checkIn() {
