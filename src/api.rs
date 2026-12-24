@@ -65,7 +65,8 @@ pub async fn status(State(app): State<App>, Extension(Operator(login)): Actor) -
             WHERE j.owner_login=$1 AND (j.finished_at IS NULL OR j.finished_at>now()-interval '24 hours')),
         private_status AS (
             SELECT i.status FROM check_in i WHERE i.owner_login=$1
-            UNION ALL SELECT 'blocked' FROM pending_questions WHERE owner_login=$1)
+            UNION ALL SELECT 'blocked' FROM pending_questions WHERE owner_login=$1
+            UNION ALL SELECT 'blocked' FROM waiting_questions WHERE owner_login=$1)
         SELECT jsonb_build_object(
             'running',count(*) FILTER(WHERE status IN ('queued','running'))+(SELECT working FROM commands)
                 +(SELECT count(*) FROM acceptance_checks a JOIN members m ON m.project_id=a.project_id
@@ -87,6 +88,8 @@ pub async fn project_badges(State(app): State<App>, Extension(Operator(login)): 
             FROM check_in WHERE owner_login=$1 AND project_id IS NOT NULL
             UNION ALL
             SELECT project_id,3 FROM pending_questions WHERE owner_login=$1
+            UNION ALL
+            SELECT project_id,3 FROM waiting_questions WHERE owner_login=$1 AND project_id IS NOT NULL
             UNION ALL
             SELECT j.project_id,CASE WHEN j.state IN ('queued','running') THEN 2
                 WHEN j.state='succeeded' THEN 1 ELSE 3 END
@@ -245,6 +248,7 @@ pub async fn state(
         JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,CASE WHEN status='running' THEN id END AS running_id,paused,
             CASE WHEN NOT question_set_aside THEN question END AS question,
             CASE WHEN input_open THEN (SELECT q.id FROM pending_questions q WHERE q.run_id=r.id) END AS live_question_id,
+            (SELECT nullif(count(*),0) FROM questions q WHERE q.conversation_id=c.id AND q.status='open') AS open_questions,
             CASE WHEN input_open AND live_message<>'' THEN left(live_message,240)
                  WHEN status IN ('queued','running','blocked','failed','cancelled') THEN left(progress,240)
                  WHEN length(answer)>480 THEN left(answer,240)||E'\n…\n'||right(answer,240)
@@ -310,6 +314,7 @@ pub async fn state(
     let minis = turns(db, cid, pid, &login, Some("build"), None, None).await?;
     let (now, questions) = sqlx::query_as::<_, (i64, i64)>(
         "SELECT run_ms(clock_timestamp()),count(*)+(SELECT count(*) FROM pending_questions WHERE owner_login=$1)
+             +(SELECT count(*) FROM waiting_questions WHERE owner_login=$1)
              +(SELECT count(*) FROM waiting_decisions WHERE login=$1)
              +(SELECT count(*) FROM waiting_cards WHERE login=$1)
              +(SELECT count(*) FROM waiting_launches WHERE login=$1)
@@ -788,6 +793,35 @@ impl Turn {
                 None,
             )
         }
+    }
+
+    /// The person's own submission, with a retry key like a message has.
+    pub(crate) fn by_person(self) -> Self {
+        Self {
+            request_id: Some(Uuid::new_v4()),
+            ..self
+        }
+    }
+
+    /// Answers to questions whose chat is gone: a new Ask with that role.
+    pub(crate) fn answered(role: &str, prompt: String) -> Self {
+        Self {
+            role: Some(role.into()),
+            kind: "ask".into(),
+            selection: None,
+            maintenance_base: None,
+            reviewer: None,
+            repairs: None,
+            bot_pr: None,
+            ..Self::maintenance(
+                prompt,
+                crate::models::Selection::default(),
+                String::new(),
+                false,
+                None,
+            )
+        }
+        .by_person()
     }
 
     /// A mini-sprint in a DEV chat of its own.

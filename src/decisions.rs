@@ -94,7 +94,7 @@ pub(crate) struct Prepared {
 type Numbered = (Uuid, i32);
 
 struct Said {
-    /// Which message: "prompt", "input" or "answer" and its id.
+    /// Which message: "prompt", "input", "question" or "answer" and its id.
     source: String,
     words: String,
 }
@@ -157,9 +157,17 @@ pub(crate) async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message
               AND NOT EXISTS(SELECT FROM spec_reviews s WHERE s.run_id=own.id)
               AND NOT EXISTS(SELECT FROM stream_splits s WHERE s.run_id=own.id)
               AND NOT EXISTS(SELECT FROM launch_proposals l WHERE l.launched_run=own.id)
+              AND NOT EXISTS(SELECT FROM question_answers a WHERE a.run_id=own.id AND a.place='woke')
             UNION ALL SELECT 'input',i.id,i.body,NULL,NULL,i.created_at,i.run_id
             FROM run_inputs i JOIN runs r ON r.id=i.run_id
             WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1)
+              AND NOT EXISTS(SELECT FROM question_answers a WHERE a.id=i.id)
+            UNION ALL SELECT 'question',q.id,concat_ws(E'\n',q.options->q.choice->>'label',nullif(q.comment,'')),q.body,NULL,
+                q.closed_at,coalesce(a.run_id,a.asked_run)
+            FROM question_answers a JOIN questions q ON q.id=ANY(a.questions) AND q.submission=a.submission
+            JOIN runs r ON r.id=coalesce(a.run_id,a.asked_run)
+            WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1)
+              AND q.status='answered' AND NOT q.handed_back
             UNION ALL SELECT 'answer',q.id,'',NULL,jsonb_build_object('fields',q.fields,'answers',q.answers),q.submitted_at,q.run_id
             FROM run_questions q
             WHERE q.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1) AND q.answers IS NOT NULL

@@ -18,19 +18,18 @@ use super::{
     reading::Reading,
     session_id,
 };
-use crate::{commands::Mode, models::Telemetry, questions, steering};
+use crate::{commands::Mode, held, models::Telemetry, steering};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::{process::Command, time::timeout};
 use uuid::Uuid;
 
 mod compact;
-mod input;
 mod inspection;
 mod research;
 pub(super) use compact::compact;
@@ -95,7 +94,7 @@ impl Policy {
     }
 }
 
-fn settings(questions: bool, delegation: bool, policy: Policy) -> Vec<&'static str> {
+fn settings(delegation: bool, policy: Policy) -> Vec<&'static str> {
     let mut settings = vec![
         if policy.asks() {
             "approval_policy=\"on-request\""
@@ -130,18 +129,11 @@ fn settings(questions: bool, delegation: bool, policy: Policy) -> Vec<&'static s
         "features.remote_plugin=false",
         // Codex's own default stops at three sub-agents.
         "agents.max_threads=16",
+        // Agents ask with the daemon's own tool, which never holds them
+        // (`questions`). Codex's stays off in every turn.
+        "features.default_mode_request_user_input=false",
+        "tools.experimental_request_user_input.enabled=false",
     ];
-    settings.extend(if questions {
-        [
-            "features.default_mode_request_user_input=true",
-            "tools.experimental_request_user_input.enabled=true",
-        ]
-    } else {
-        [
-            "features.default_mode_request_user_input=false",
-            "tools.experimental_request_user_input.enabled=false",
-        ]
-    });
     if !delegation {
         settings.extend([
             "features.multi_agent=false",
@@ -183,7 +175,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     if view.is_some() {
         process::caches(&mut cmd, scratch.path());
     }
-    for setting in settings(questions::enabled(job), feature.is_some(), Policy::of(job)) {
+    for setting in settings(feature.is_some(), Policy::of(job)) {
         cmd.args(["-c", setting]);
     }
     if let Some(name) = feature {
@@ -241,26 +233,11 @@ async fn decline(server: &mut Interactive, frame: &Value) -> Result<bool> {
 }
 
 async fn rpc(server: &mut Interactive, id: i64, method: &str, params: Value) -> Result<Value> {
-    exchange(server, id, method, params, None).await
-}
-
-struct Start {
-    session: Uuid,
-    early: Option<(Instant, Value)>,
-}
-
-async fn exchange(
-    server: &mut Interactive,
-    id: i64,
-    method: &str,
-    params: Value,
-    start: Option<&mut Start>,
-) -> Result<Value> {
     let response = async {
         server
             .send(&json!({"id":id,"method":method,"params":params}))
             .await?;
-        response(server, id, start).await
+        response(server, id).await
     };
     let mut frame = timeout(Duration::from_secs(30), response)
         .await
@@ -279,39 +256,9 @@ async fn exchange(
     )
 }
 
-async fn response(
-    server: &mut Interactive,
-    id: i64,
-    mut start: Option<&mut Start>,
-) -> Result<Value> {
+async fn response(server: &mut Interactive, id: i64) -> Result<Value> {
     loop {
         let frame = server.recv().await?;
-        // A server request can race the turn/start receipt. Keep at most
-        // one until we know the actual turn, without starting a human wait.
-        if let Some(start) = start.as_deref_mut()
-            && frame["params"]["threadId"] == start.session.to_string()
-        {
-            if frame["method"] == input::METHOD
-                && request_id(&frame).is_some()
-                && start.early.is_none()
-            {
-                start.early = Some((Instant::now(), frame));
-                continue;
-            }
-            if let Some((_, early)) = &start.early {
-                if frame["method"] == "serverRequest/resolved"
-                    && frame["params"]["requestId"] == early["id"]
-                {
-                    start.early = None;
-                } else if frame["method"] == "turn/completed"
-                    && frame["params"]["turn"]["id"] == early["params"]["turnId"]
-                {
-                    bail!("Codex closed the turn before confirming its start");
-                } else if frame.get("method").is_some() && frame["id"] == early["id"] {
-                    bail!("Codex reused a pending request ID");
-                }
-            }
-        }
         if !decline(server, &frame).await? && frame["id"] == id {
             return Ok(frame);
         }
@@ -496,22 +443,12 @@ async fn run(
     if let Some(effort) = &job.effort {
         params["effort"] = json!(effort);
     }
-    let mut start = Start {
-        session,
-        early: None,
-    };
-    let started = exchange(
-        &mut server,
-        4,
-        "turn/start",
-        params,
-        questions::enabled(job).then_some(&mut start),
-    )
-    .await
-    .map_err(|e| match e.downcast_ref::<super::limits::Limited>() {
-        Some(_) => progress.limited("codex"),
-        None => e,
-    })?;
+    let started = rpc(&mut server, 4, "turn/start", params)
+        .await
+        .map_err(|e| match e.downcast_ref::<super::limits::Limited>() {
+            Some(_) => progress.limited("codex"),
+            None => e,
+        })?;
     let turn = started["turn"]["id"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -520,7 +457,7 @@ async fn run(
         input.open().await?;
     }
     progress.stage("Codex is working on your request");
-    listen(server, job, cwd, progress, start, turn, telemetry).await
+    listen(server, job, cwd, progress, session, turn, telemetry).await
 }
 
 /// The daemon's lead tools as Codex dynamic tools.
@@ -552,7 +489,7 @@ async fn listen(
     job: &Job,
     cwd: &Path,
     progress: &Progress,
-    start: Start,
+    session: Uuid,
     turn: &str,
     mut telemetry: Telemetry,
 ) -> Result<Reply> {
@@ -564,34 +501,24 @@ async fn listen(
     let mut streaming: Option<(String, bool)> = None;
     let mut compacted = false;
     let mut issue = None;
-    let Start { session, mut early } = start;
     let thread = session.to_string();
     let inbox = job.inbox.as_ref();
     // The open tool calls by request ID, polled alongside provider events.
     let mut open: Open<Value> = Open::default();
     // What Codex's own helpers used, by thread.
     let mut helpers: HashMap<String, Telemetry> = HashMap::new();
-    let mut question: Option<input::Waiting<'_>> = None;
-    let mut question_requests = 0;
     // Approve for me: one approval request at a time, put to the person.
-    let mut approval: Option<(Value, questions::Pending<'_>)> = None;
+    let mut approval: Option<(Value, held::Pending<'_>)> = None;
     let mut approvals = 0;
     let mut seen_calls = HashSet::new();
     let mut seen_ids = HashSet::new();
     // A started research run outlives this turn; only the wait is dropped.
     let mut daemon = LeadTools::new(job);
     loop {
-        let (received, frame) = if let Some(first) = early.take() {
-            first
-        } else {
-            tokio::select! {
-                frame=server.recv()=>(Instant::now(),frame?),
+        let frame = tokio::select! {
+                frame=server.recv()=>frame?,
                 (id, reply)=open.next(), if !open.is_empty()=>{
                     server.send(&json!({"id":id,"result":lead_reply(&reply)})).await?;
-                    continue;
-                }
-                reply=async { (&mut question.as_mut().unwrap().reply).await }, if question.is_some()=>{
-                    question.take().unwrap().send(job, &mut server, reply?).await?;
                     continue;
                 }
                 reply=async { (&mut approval.as_mut().unwrap().1).await }, if approval.is_some()=>{
@@ -602,7 +529,7 @@ async fn listen(
                     reply.sent(job).await?;
                     continue;
                 }
-                _=steering::notified(inbox),if in_flight.is_none() && question.is_none() && approval.is_none()=>{
+                _=steering::notified(inbox),if in_flight.is_none() && approval.is_none()=>{
                     if let Some(input)=inbox.unwrap().take().await? {
                         serial+=1;
                         server.send(&json!({"id":serial,"method":"turn/steer","params":{
@@ -613,19 +540,12 @@ async fn listen(
                     }
                     continue;
                 }
-            }
         };
         let params = &frame["params"];
         // The person's own message is an item too.
         if matches!(
             frame["method"].as_str(),
-            Some(
-                "item/started"
-                    | "item/completed"
-                    | input::METHOD
-                    | COMMAND_APPROVAL
-                    | FILE_APPROVAL
-            )
+            Some("item/started" | "item/completed" | COMMAND_APPROVAL | FILE_APPROVAL)
         ) && params["threadId"] == thread
             && params["item"]["type"] != "userMessage"
             && let Some(input) = inbox
@@ -637,9 +557,7 @@ async fn listen(
             && let Some(id) = rpc_id
         {
             ensure!(
-                question.as_ref().is_none_or(|q| q.id != *id)
-                    && approval.as_ref().is_none_or(|(a, _)| a != id)
-                    && !open.any(|open| open == id),
+                approval.as_ref().is_none_or(|(a, _)| a != id) && !open.any(|open| open == id),
                 "Codex reused a pending request ID"
             );
         }
@@ -666,7 +584,6 @@ async fn listen(
                 && valid_id(&key, 512)
                 && seen_ids.insert(id.clone())
                 && approval.is_none()
-                && question.is_none()
                 && in_flight.is_none()
                 && let Some(what) = what
                 && let Some(reply) = open
@@ -688,29 +605,6 @@ async fn listen(
                     .await?;
             }
             continue;
-        }
-        if frame["method"] == input::METHOD && questions::enabled(job) {
-            question_requests += 1;
-            ensure!(
-                question_requests <= 1000,
-                "Too many Codex question requests"
-            );
-            if params["threadId"] == thread
-                && params["turnId"] == turn
-                && let Some(key) = params["itemId"].as_str().filter(|s| valid_id(s, 256))
-                && let Some(id) = rpc_id
-                && (seen_calls.insert(key.to_owned()) & seen_ids.insert(id.clone()))
-                && frame.get("result").is_none()
-                && frame.get("error").is_none()
-                && question.is_none()
-                && in_flight.is_none()
-                && let Some(waiting) = open
-                    .alongside(input::open(job, &thread, id, params, received))
-                    .await?
-            {
-                question = Some(waiting);
-                continue;
-            }
         }
         if let Some(tool) = params["tool"].as_str().filter(|t| daemon.handles(t))
             && frame["method"] == "item/tool/call"
@@ -792,20 +686,12 @@ async fn listen(
         let item = &params["item"];
         match frame["method"].as_str().unwrap_or_default() {
             "serverRequest/resolved"
-                if question
-                    .as_ref()
-                    .is_some_and(|q| q.id == params["requestId"]) =>
-            {
-                drop(question.take());
-                questions::withdraw(job).await?;
-            }
-            "serverRequest/resolved"
                 if approval
                     .as_ref()
                     .is_some_and(|(id, _)| *id == params["requestId"]) =>
             {
                 drop(approval.take());
-                questions::withdraw(job).await?;
+                held::withdraw(job).await?;
             }
             "item/autoApprovalReview/completed" if params["review"]["status"] == "denied" => {
                 progress.note("Codex's reviewer stopped a command");
@@ -859,10 +745,9 @@ async fn listen(
                         // The terminal notification can precede the reply to
                         // turn/steer. A rejection leaves the answer valid.
                         // Never verify a stale answer on a late or lost ACK.
-                        let reply =
-                            timeout(Duration::from_secs(2), response(&mut server, serial, None))
-                                .await
-                                .context("Codex completed without confirming the live update")??;
+                        let reply = timeout(Duration::from_secs(2), response(&mut server, serial))
+                            .await
+                            .context("Codex completed without confirming the live update")??;
                         let accepted = receipt(&reply, turn)?;
                         input.settle(id, accepted).await?;
                         ensure!(
@@ -988,9 +873,8 @@ mod tests {
     // every tool fail, including the guide, helper and review tools.
     #[test]
     fn tools_stay_reachable_and_delegation_closes_when_off() {
-        for (questions, delegation) in [(false, false), (true, false), (false, true), (true, true)]
-        {
-            let launch = settings(questions, delegation, Policy::ReadOnly);
+        for delegation in [false, true] {
+            let launch = settings(delegation, Policy::ReadOnly);
             let mut cmd = Command::new("codex");
             cmd.args(&launch);
             inspection::restrict(&mut cmd);
@@ -1002,10 +886,7 @@ mod tests {
             assert!(args.iter().any(|a| a == "features.code_mode_host=true"));
             assert!(!args.iter().any(|a| a == "features.code_mode_host=false"));
             assert_eq!(launch.contains(&"agents.enabled=false"), !delegation);
-            assert_eq!(
-                launch.contains(&"tools.experimental_request_user_input.enabled=false"),
-                !questions
-            );
+            assert!(launch.contains(&"tools.experimental_request_user_input.enabled=false"));
         }
         let read = |host: Value, agents: Value| json!({"features":{"code_mode_host":host},"agents":{"enabled":agents}});
         posture(&read(json!(true), json!(false)), false).unwrap();
@@ -1106,8 +987,8 @@ mod tests {
                 "{path}"
             );
         }
-        let launch = settings(false, false, Policy::Approve);
+        let launch = settings(false, Policy::Approve);
         assert!(launch.contains(&"approval_policy=\"on-request\""));
-        assert!(settings(false, false, Policy::Full).contains(&"approval_policy=\"never\""));
+        assert!(settings(false, Policy::Full).contains(&"approval_policy=\"never\""));
     }
 }

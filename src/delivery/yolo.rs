@@ -6,7 +6,7 @@
 //! the person sees one "Liberties taken" section.
 //!
 //! Reviewed work without YOLO uses the same block for the choices a step made
-//! after the person missed its question (`questions::receipt`). No check runs
+//! after the person missed its question (`questions::after_step`). No check runs
 //! for those: the section says so.
 //!
 //! What does not move: credentials (a needed sign-in or key still goes to
@@ -26,6 +26,9 @@ pub(crate) const GUIDANCE: &str = "YOLO is on for this work: the person asked th
 /// The question convention of YOLO work: only a credential the person must
 /// enter stops it.
 pub(crate) const QUESTION: &str = "Do not stop to ask the person. Only if the work truly needs a sign-in, key or other credential that only the person can enter, finish everything else first, then end the final reply with one standalone line starting \"Question for you:\" that asks them to enter it. Never ask them to paste it to you.\n";
+
+/// The same for work that can ask (`questions`).
+const SIGN_IN: &str = "If the work truly needs a sign-in, key or other credential that only the person can enter, finish everything else first, then end the final reply with one standalone line starting \"Question for you:\" that asks them to enter it. Use that line for nothing else, and never ask them to paste it to you.\n";
 
 /// REV's note: YOLO removes the stopping, not the bar.
 pub(crate) const REVIEW: &str = "YOLO is on for this work: the team decides open points itself and lists the liberties it took. That does not lower your bar.\n";
@@ -190,13 +193,9 @@ struct Verdict {
 }
 
 impl Plan {
-    /// The question convention a step of this work is given.
+    /// The one thing a step of this work still stops for.
     pub(crate) fn question(&self) -> &'static str {
-        if self.yolo {
-            QUESTION
-        } else {
-            crate::checkin::GUIDANCE
-        }
+        if self.yolo { QUESTION } else { SIGN_IN }
     }
 
     /// The YOLO instructions a model step adds, if any.

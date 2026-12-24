@@ -5,7 +5,6 @@
 pub(super) mod acp;
 mod approve;
 mod compact;
-mod forms;
 pub(crate) mod forward;
 mod lead;
 mod levels;
@@ -167,7 +166,6 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         (cwd, saved.as_deref()),
         (model, job.effort.as_deref()),
         progress,
-        crate::questions::enabled(job),
     )
     .await?;
     daemon.ready().await?;

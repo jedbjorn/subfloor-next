@@ -75,6 +75,7 @@ impl Fixture {
             records: None,
             machines: None,
             browser: None,
+            questions: None,
             commands: Default::default(),
             scope: Vec::new(),
             full: None,

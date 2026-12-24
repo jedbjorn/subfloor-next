@@ -261,7 +261,7 @@ impl Resume {
             note += "Your background jobs and research run again by themselves. Do not start them twice.\n";
         }
         if self.asked {
-            note += "A question you had open was closed. Ask it again if it still matters.\n";
+            note += "A command that waited for the person was closed. Try it again if you still need it.\n";
         }
         if let Some(operation) = &self.in_flight {
             note += &format!(

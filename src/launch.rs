@@ -640,7 +640,7 @@ fn extract(answer: &str) -> (String, Vec<Option<Map<String, Value>>>) {
 /// start the mini-sprint or save what the form opens with. `person` says
 /// that the person's own message began this turn. Returns the reply without
 /// the block, with one line when nothing came of it. A turn that stops on a
-/// question for the person starts and opens nothing.
+/// held command starts and opens nothing.
 pub(crate) async fn after_turn(
     app: &App,
     run: Uuid,
@@ -653,11 +653,11 @@ pub(crate) async fn after_turn(
     if blocks.is_empty() {
         return text;
     }
-    if question || crate::checkin::question(&text).is_some() {
+    if question {
         // A form can wait for the answer. A start must not be claimed.
         let kind = |d: &Map<String, Value>| Kind::parse(d.get("kind")?.as_str()?);
         if blocks[0].as_ref().and_then(kind) == Some(Kind::Mini) {
-            text += "\n\nMini-sprint not started: answer the question first.";
+            text += "\n\nMini-sprint not started: allow or deny the command first.";
         }
         return text;
     }

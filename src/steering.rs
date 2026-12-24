@@ -102,9 +102,7 @@ pub async fn send(
     .fetch_one(&mut *tx)
     .await?
     {
-        return Err(conflict(
-            "Answer or skip the live question before steering.",
-        ));
+        return Err(conflict("Allow or deny the waiting command first."));
     }
     sqlx::query(
         "INSERT INTO run_inputs(id,run_id,body,stage,round,unit) VALUES($1,$2,$3,$4,$5,$6)",
@@ -141,7 +139,7 @@ pub struct Inbox {
     pub app: App,
     pub run: Uuid,
     pub login: String,
-    pub questions: Option<crate::questions::Grant>,
+    pub questions: Option<crate::held::Grant>,
     /// The model answered something in this attempt.
     pub spoke: std::sync::atomic::AtomicBool,
 }
@@ -222,6 +220,9 @@ impl Inbox {
             // correction, deduplication key and delivery scope stay intact.
             if let Some(guide) = crate::doc_context::requested(&update.body) {
                 update.body = format!("{}\nOperator correction\n{}", guide.text, update.body);
+            }
+            if let Some(open) = crate::questions::still_open(&self.app, self.run).await? {
+                update.body += &format!("\n\n(Host note: still open with the person: {open}.)");
             }
             self.app.private_changed(&self.login);
         }

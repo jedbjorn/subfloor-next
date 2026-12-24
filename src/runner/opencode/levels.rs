@@ -109,7 +109,7 @@ pub(super) fn offline(
 ) -> Result<(crate::runner::scratch::Scratch, tokio::process::Command)> {
     let scratch = process::scratch()?;
     let first = ids.first().context("model id")?;
-    let mut config = sandbox::settings(account, first, sandbox::Files::Read, false, None)?;
+    let mut config = sandbox::settings(account, first, sandbox::Files::Read, None)?;
     for id in ids {
         let (_, name) = id.split_once('/').context("model id")?;
         config["providers"][&account.id]["models"][name] = json!({"name":name});

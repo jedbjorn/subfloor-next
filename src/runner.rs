@@ -95,6 +95,8 @@ pub struct Job {
     pub machines: Option<crate::environments::broker::Grant>,
     /// The owner's own browser, in their chats.
     pub browser: Option<crate::operator_browser::Grant>,
+    /// Questions to the person; `questions::offered` decides per turn.
+    pub questions: Option<crate::questions::Grant>,
     /// Command access (commands.rs) for every turn with a shell.
     pub commands: crate::commands::Mode,
     /// Linked specs and decisions too large for the prompt, for a review's
@@ -556,7 +558,7 @@ pub async fn run(
     scrub::settle().await;
     let waited = || {
         let questions = job.inbox.as_ref().and_then(|i| i.questions.as_ref());
-        questions.map_or(Duration::ZERO, crate::questions::Grant::waited)
+        questions.map_or(Duration::ZERO, crate::held::Grant::waited)
     };
     let started = process::Started::default();
     let work = process::STARTED.scope(started.clone(), deliver(job, phase, &progress));
@@ -618,7 +620,7 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         tree: String::new(),
         telemetry: reply.telemetry,
         answer: scrub::scrub_owned(reply.answer),
-        question: crate::questions::finish(job).await?,
+        question: crate::held::finish(job).await?,
         session: (!job.snapshot()).then_some(reply.session),
         compacted: reply.compacted,
         diff: String::new(),
@@ -786,9 +788,11 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     });
     let checkout = git::Checkout::prepare(job).await?;
     let mut out = invoke(job, &checkout.path, progress).await?;
-    // The provider adapter has confirmed a final answer. Read-only
-    // structured handoffs returned above and never use this convention.
-    out.question = crate::checkin::question(&out.answer).or(out.question);
+    // Reviewed work stops for a sign-in only the person can enter. Everything
+    // else is a question that holds nobody (`questions`).
+    if matches!(phase, Phase::Develop) {
+        out.question = crate::checkin::question(&out.answer).or(out.question);
+    }
     if out.question.is_some() {
         out.blocked = true;
         out.success = false;

@@ -3,10 +3,7 @@
 //! card; the planner on the person's word in its chat (`routes`). A pause
 //! never cuts a turn off, and nothing here changes the spec or allows a merge.
 use super::Plan;
-use crate::{
-    Api, App, api::Turn, auth::Operator, bad, conflict, models::Selection, questions,
-    questions::Field,
-};
+use crate::{Api, App, api::Turn, auth::Operator, bad, conflict, models::Selection, questions};
 use axum::{
     Extension, Json,
     extract::{Path, State as Shared},
@@ -207,20 +204,18 @@ struct Listener {
     chat: Uuid,
     workload: Option<String>,
     delivery: Option<sqlx::types::Json<Plan>>,
-    ask: Option<Uuid>,
-    fields: Option<sqlx::types::Json<Vec<Field>>>,
+    held: bool,
 }
 
 const LISTENER: &str = "SELECT u.id AS run,u.status,u.delivery->>'stage' AS stage,u.input_open AS open,
         (u.delivery->>'active_unit')::int AS active,jsonb_array_length(u.delivery->'rounds')+1 AS round,
-        u.sprint_run IS NOT NULL AS part,c.project_id AS project,c.id AS chat,u.workload,u.delivery,q.id AS ask,q.fields
+        u.sprint_run IS NOT NULL AS part,c.project_id AS project,c.id AS chat,u.workload,u.delivery,
+        EXISTS(SELECT FROM run_questions WHERE run_id=u.id AND status='pending') AS held
      FROM runs r JOIN conversations o ON o.id=r.conversation_id
      JOIN members m ON m.project_id=o.project_id AND m.login=o.owner_login
      LEFT JOIN work_items w ON w.run_id=r.id AND w.unit=$3
      JOIN runs u ON u.id=CASE WHEN $3 IS NULL OR r.delivery->>'parallel' IS NULL THEN r.id ELSE w.unit_run END
      JOIN conversations c ON c.id=u.conversation_id
-     LEFT JOIN LATERAL (SELECT id,fields FROM run_questions WHERE run_id=u.id AND status='pending'
-         ORDER BY created_at DESC LIMIT 1) q ON true
      WHERE r.id=$1 AND o.owner_login=$2 AND NOT r.cancel_requested";
 
 async fn listener(app: &App, login: &str, id: Uuid, unit: Option<i32>) -> Api<Option<Listener>> {
@@ -252,30 +247,12 @@ pub(super) async fn tell(
         return Err(conflict("DEV is not on that unit now."));
     }
     let me = || Extension(Operator(login.to_owned()));
-    if let (Some(ask), Some(fields)) = (to.ask, to.fields) {
-        let [field] = fields.0.as_slice() else {
-            return Err(conflict(
-                "DEV asked several questions. Answer them in its chat.",
-            ));
-        };
-        if field.header == questions::COMMAND {
-            return Err(conflict(
-                "Only you can allow a command. Answer it in its chat.",
-            ));
-        }
-        let choice = field
-            .options
-            .iter()
-            .position(|o| o.label.trim().eq_ignore_ascii_case(text));
-        let answer = match choice {
-            Some(n) => json!({"choices":[n],"text":""}),
-            None => {
-                json!({"choices":[],"text":text.split_whitespace().collect::<Vec<_>>().join(" ")})
-            }
-        };
-        let given = json!({"id":Uuid::new_v4(),"answers":[answer]});
-        let _ =
-            questions::submit(Shared(app.clone()), me(), Path((to.run, ask)), Json(given)).await?;
+    if to.held {
+        return Err(conflict(
+            "Only you can allow a command. Answer it in its chat.",
+        ));
+    }
+    if questions::pass_on(app, login, to.run, text).await? {
         return Ok("DEV has your answer.");
     }
     if to.status == "running" && to.open {

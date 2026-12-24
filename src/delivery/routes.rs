@@ -69,7 +69,8 @@ pub(crate) async fn offer(
                 FROM work_items i JOIN runs u ON u.id=i.unit_run
                 WHERE i.run_id=r.id AND u.status='blocked' AND u.delivery->>'stage'='limited'),'[]'),
             coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('unit',i.unit,'title',i.title,'state',i.state,
-                    'waits',i.waits,'paused',nullif(i.on_hold,false),'question',left(coalesce(q.fields#>>'{0,question}',u.question),1000)))
+                    'waits',i.waits,'paused',nullif(i.on_hold,false),'question',left(coalesce(q.fields#>>'{0,question}',(SELECT string_agg('Q'||a.number||': '||a.body,' ' ORDER BY a.created_at) FROM questions a
+                        WHERE a.run_id=u.id AND a.status='open'),u.question),1000)))
                     ORDER BY i.position)
                 FROM work_items i LEFT JOIN runs u ON u.id=i.unit_run
                 LEFT JOIN LATERAL (SELECT fields FROM run_questions WHERE run_id=u.id AND status='pending'

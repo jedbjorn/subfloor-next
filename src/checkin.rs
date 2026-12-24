@@ -1,5 +1,6 @@
-//! A question is a terminal result of an existing assignment. It never
-//! enqueues a turn and has no independent conversation or delivery lifecycle.
+//! What waits for the person, in one place: their agents' open questions
+//! (`questions`), stopped commands, and work that stopped at a checkpoint of
+//! the host.
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
@@ -11,11 +12,11 @@ use axum::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-pub const GUIDANCE: &str = "Only if you need an operator decision to proceed, end the final reply with one standalone line starting \"Question for you:\" and the specific question. Otherwise leave that line out.\n";
 pub const WAITING: &str = "Stopped for your decision.";
 
-// Called only on a successful provider's final reply, outside the JSON-only
-// handoffs. A quoted example or an unfinished code block is not a request.
+// Reviewed work ends on this line when it needs a sign-in that only the
+// person can enter (`delivery::yolo::QUESTION`). Called only on a successful
+// provider's final reply, outside the JSON-only handoffs. A quoted example or an unfinished code block is not a request.
 pub fn question(answer: &str) -> Option<String> {
     let answer = answer.trim_end();
     let (before, last) = answer.rsplit_once('\n').unwrap_or(("", answer));
@@ -129,6 +130,25 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     let cards = crate::delivery::card::waiting_on(&app.db, &login).await?;
     if !cards.is_empty() {
         result["cards"] = json!(cards);
+    }
+    // Open questions, one card for each chat that asked.
+    let asked: Value = sqlx::query_scalar(
+        "SELECT coalesce(jsonb_agg(item ORDER BY at DESC),'[]') FROM (
+            SELECT max(q.created_at) AS at,jsonb_strip_nulls(jsonb_build_object(
+                'project_id',q.project_id,'project_name',(SELECT name FROM projects WHERE id=q.project_id),
+                'role',q.role,'conversation_id',q.conversation_id,
+                'title',(SELECT left(title,640) FROM conversations WHERE id=q.conversation_id),
+                'count',count(*),'ids',jsonb_agg(q.id),
+                'questions',(array_agg(left(q.body,400) ORDER BY q.created_at,q.position))[1:3],
+                'created_ms',run_ms(max(q.created_at)))) AS item
+            FROM waiting_questions q WHERE q.owner_login=$1
+            GROUP BY q.project_id,q.role,q.conversation_id ORDER BY 1 DESC LIMIT 200) t",
+    )
+    .bind(&login)
+    .fetch_one(&app.db)
+    .await?;
+    if asked.as_array().is_some_and(|rows| !rows.is_empty()) {
+        result["asked"] = asked;
     }
     // Launch forms an agent filled in while nobody was watching.
     let launches = crate::launch::waiting_on(&app.db, &login).await?;

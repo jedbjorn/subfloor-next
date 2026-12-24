@@ -10,7 +10,7 @@
 use super::Job;
 use crate::{
     commands::{self, Mode},
-    questions,
+    held,
 };
 use anyhow::Result;
 
@@ -22,7 +22,7 @@ const ANY_FILES: &str = "change files";
 
 /// Whether this turn may put a stopped command to the person.
 pub(super) fn offered(job: &Job) -> bool {
-    job.commands == Mode::Approve && job.shell() && questions::enabled(job)
+    job.commands == Mode::Approve && job.shell() && held::enabled(job)
 }
 
 /// The command as one plain line, short enough for the question.
@@ -47,34 +47,34 @@ fn standing(what: &str) -> Option<String> {
         .then(|| what.to_owned())
 }
 
-pub(super) fn fields(harness: &str, what: &str, why: Option<&str>) -> Vec<questions::Field> {
+pub(super) fn fields(harness: &str, what: &str, why: Option<&str>) -> Vec<held::Field> {
     let mut question = format!("{harness} wants to run: {}", line(what));
     // The harness's reason only when it reads as a plain, safe phrase.
     if let Some(why) = why
         .map(line)
-        .filter(|w| !w.is_empty() && questions::safe(w, 160))
+        .filter(|w| !w.is_empty() && held::safe(w, 160))
     {
         question += &format!(" ({why})");
     }
     let command = standing(what);
     let mut options = vec![
-        questions::Choice {
+        held::Choice {
             label: ALLOW.into(),
             description: "Run it and continue.".into(),
         },
-        questions::Choice {
+        held::Choice {
             label: "Deny".into(),
             description: "Skip it. The agent continues without it.".into(),
         },
     ];
     if command.is_some() {
-        options.push(questions::Choice {
+        options.push(held::Choice {
             label: ALWAYS.into(),
             description: "Run it now and whenever your agents need it here.".into(),
         });
     }
-    vec![questions::Field {
-        header: questions::COMMAND.into(),
+    vec![held::Field {
+        header: held::COMMAND.into(),
         question,
         options,
         multiple: false,
@@ -94,7 +94,7 @@ pub(super) async fn ask<'a>(
     harness: &str,
     what: &str,
     why: Option<&str>,
-) -> Result<Option<questions::Pending<'a>>> {
+) -> Result<Option<held::Pending<'a>>> {
     if !offered(job) || what.trim().is_empty() {
         return Ok(None);
     }
@@ -104,15 +104,15 @@ pub(super) async fn ask<'a>(
     if let (Some(command), Some(inbox)) = (&command, inbox)
         && commands::always_allowed(&inbox.app.db, inbox.run, command).await?
     {
-        let allow = questions::Answer {
+        let allow = held::Answer {
             choices: vec![0],
             text: String::new(),
         };
         return Ok(Some(Box::pin(std::future::ready(Ok(
-            questions::Reply::standing(vec![allow]),
+            held::Reply::standing(vec![allow]),
         )))));
     }
-    let Some(pending) = questions::open(job, session, request, fields, None).await? else {
+    let Some(pending) = held::open(job, session, request, fields).await? else {
         return Ok(None);
     };
     Ok(Some(Box::pin(async move {
@@ -126,7 +126,7 @@ pub(super) async fn ask<'a>(
     })))
 }
 
-fn chosen(reply: &questions::Reply, choice: usize) -> bool {
+fn chosen(reply: &held::Reply, choice: usize) -> bool {
     reply
         .answers
         .as_ref()
@@ -134,7 +134,7 @@ fn chosen(reply: &questions::Reply, choice: usize) -> bool {
 }
 
 /// The person chose Allow, now or for good. Skipped and expired questions deny.
-pub(super) fn allowed(reply: &questions::Reply) -> bool {
+pub(super) fn allowed(reply: &held::Reply) -> bool {
     chosen(reply, 0) || chosen(reply, 2)
 }
 
@@ -145,7 +145,7 @@ fn the_question_is_one_plain_choice_the_checks_accept() {
         "git push --force\norigin main",
         Some("Untrusted content"),
     );
-    assert!(questions::valid(&fields));
+    assert!(held::valid(&fields));
     assert_eq!(
         fields[0].question,
         "Claude Code wants to run: git push --force origin main (Untrusted content)"
@@ -156,8 +156,8 @@ fn the_question_is_one_plain_choice_the_checks_accept() {
     let plain = self::fields("Codex", "cargo publish", None);
     assert_eq!(plain[0].command.as_deref(), Some("cargo publish"));
     assert_eq!(plain[0].options[2].label, ALWAYS);
-    assert!(questions::valid(&plain));
+    assert!(held::valid(&plain));
     assert!(self::fields("Codex", ANY_FILES, None)[0].command.is_none());
     let long = "x".repeat(2000);
-    assert!(questions::valid(&self::fields("Codex", &long, None)));
+    assert!(held::valid(&self::fields("Codex", &long, None)));
 }

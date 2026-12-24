@@ -28,7 +28,7 @@ pub(in crate::runner) async fn compact(spec: &Compaction) -> Result<Compact> {
     cmd.env("XDG_RUNTIME_DIR", runtime.path())
         .env("TMPDIR", scratch.path())
         .args(["app-server", "--listen", "stdio://"]);
-    for setting in settings(false, false, Policy::ReadOnly) {
+    for setting in settings(false, Policy::ReadOnly) {
         cmd.args(["-c", setting]);
     }
     let mut server = Interactive::spawn(&mut cmd).context("Cannot start the Codex app-server")?;
