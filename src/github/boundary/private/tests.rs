@@ -154,7 +154,7 @@ fn ordinary_words_examples_and_public_names_stay() {
         "100.64.0.7 100.70.1.1 100.101.102.103 100.127.255.254 100.64.0.0/10 100.96.0.0/12 100.100.100.100 1.2.3.4",
         "2001:db8::1 ::1 fd7a:115c:a1e0::/48 std::fs::read a::b",
         "M100.72.5.3-4.2 v100.72.5.3 100.72.5.3.1 100.72.5",
-        "box.example.ts.net <name>.ts.net *.ts.net your-tailnet.ts.net box.tail0000.ts.net other.ts.net .ts.net",
+        "box.example.ts.net <name>.ts.net *.ts.net your-tailnet.ts.net box.tail0000.ts.net box.tail0.ts.net other.ts.net .ts.net",
         // Parts of longer words.
         "macmeal, acmes and PACMEN",
         "npm i left-pad@latest postgres://user:pass@localhost/db me@laptop",

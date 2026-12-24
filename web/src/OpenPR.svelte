@@ -6,14 +6,15 @@
   import { workspace as ws } from './workspace.svelte'
   import PRWatch from './PRWatch.svelte'
   import MergeLine from './MergeLine.svelte'
-  import type { DeliveryRound, Refusal } from './api'
+  import type { DeliveryRound, Refusal, Replaced } from './api'
   import RefusalDetail from './RefusalDetail.svelte'
+  import ReplacedDetails from './ReplacedDetails.svelte'
   import { refusalLine } from './refusal'
   import { headline, stands, type PullWatch } from './prWatch'
 
   // The host pushes the approved tree to a new sf/ branch and opens a draft PR.
   type Pull = { repository: string; number: number; branch: string; url: string; draft: boolean; state: string; head: string; squashed?: boolean }
-  type Opened = { pull_request: Pull | null; repository: string | null; blocked: string | null; watch: PullWatch | null; refused?: Refusal | null }
+  type Opened = { pull_request: Pull | null; repository: string | null; blocked: string | null; watch: PullWatch | null; refused?: Refusal | null; replaced?: Replaced | null }
 
   let { runId, round, rounds }: { runId: string; round?: DeliveryRound; rounds?: number } = $props()
   let path = $derived('/runs/' + runId + '/github/open')
@@ -59,7 +60,7 @@
       <MergeLine {runId} {watch} branch={pull.branch} url={pull.url} {round} {rounds}
         onchange={merge => { if (data?.watch) data = { ...data, watch: { ...data.watch, merge } } }}/>
     {/if}
-    {#if pull.squashed}<p class="small dim">Sent as one commit. Earlier unsent commits hold a secret and stayed on this computer.</p>{/if}
+    {#if pull.squashed}<p class="small dim">Sent as one commit. Earlier unsent commits hold a secret or a private detail and stayed on this computer.</p>{/if}
     {#if watch}<PRWatch {runId} {watch} onchange={next => { if (data) data = { ...data, watch: next } }}/>{/if}
   {:else if data?.blocked}
     <p class="dim" role="status">{data.blocked}</p>
@@ -77,6 +78,7 @@
     </div>
     <p>Pushes the approved tree to a new branch on {data.repository} and opens a draft PR.</p>
   {/if}
+  {#if data?.replaced}<ReplacedDetails replaced={data.replaced}/>{/if}
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
 </section>
 

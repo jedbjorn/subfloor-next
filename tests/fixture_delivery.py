@@ -197,6 +197,13 @@ def review(prompt):
         "Conversation history", "reject this steering", "private reasoning", "private tool",
         "Fixed the arithmetic in", "Claude updated calculator", "do not leak prior chat",
     ))
+    if "GITHUB_BOUNDARY" in scope["assignment"] and "CLAUDE_CONFIG_DIR" in os.environ:
+        # What REV has before it, for private_details.py.
+        files = [f for part in ("docs", "src") for f in Path("candidate", part).glob("*") if f.is_file()]
+        patch = Path("changes.patch").read_text()
+        added = {str(f.relative_to("candidate")): f.read_text() for f in files}
+        added = {name: text for name, text in added.items() if f"b/{name}\n" in patch}
+        Path(os.environ["CLAUDE_CONFIG_DIR"], "reviewed-files.json").write_text(json.dumps({"files": added, "patch": patch}))
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
     if scope["spec"] is not None:
         assert scope["spec"]==SPEC

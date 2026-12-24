@@ -173,7 +173,7 @@ def host_pull(root, method, route):
     if route == f"/repos/{REPO}":
         assert method == "GET"
         data = {"id": 1, "full_name": REPO, "url": f"https://api.github.com/repos/{REPO}",
-                "default_branch": "main", "private": True}
+                "default_branch": "main", "private": not (root / "github-public").exists()}
         print("HTTP/2.0 200 OK\r\n")
         print(json.dumps(data))
         return True

@@ -161,14 +161,18 @@ export type Exposure = {
   status: 'open' | 'handled'; handled_by?: string; handled_at?: string
   places: ExposurePlace[]
 }
-/** One value the secret check found in what would go to GitHub. Never the value. */
+/** One value the check found in what would go to GitHub. Never the value. */
 export type RefusalFinding = {
   place: string; line?: number | null; commit?: string | null
-  /** What an unknown key looks like. A vault value has none, and no Allow. */
+  /** What an unknown key looks like, or a private detail is. A vault value has none, and no Allow. */
   kind?: string | null; key?: string | null
   /** The vault entry, for the server owner. */
   name?: string | null
+  /** What to write instead of a private detail. Secrets have none. */
+  stand_in?: string | null
 }
+/** Private details the server replaced in a run's files and pull request. */
+export type Replaced = { run_id: string; repository: string; findings: RefusalFinding[]; can_allow: boolean }
 /** Approved work the secret check kept from GitHub. */
 export type Refusal = {
   id: string; run_id: string; project_id: string; project_name: string; conversation_id: string

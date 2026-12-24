@@ -67,7 +67,7 @@ try {
     await shot('checkin-vault')
   } else {
     await handoff()
-    await dialog.getByText('Sent as one commit. Earlier unsent commits hold a secret and stayed on this computer.').waitFor()
+    await dialog.getByText('Sent as one commit. Earlier unsent commits hold a secret or a private detail and stayed on this computer.').waitFor()
     await shot('handoff-squashed')
   }
   assert.deepEqual(issues, [])

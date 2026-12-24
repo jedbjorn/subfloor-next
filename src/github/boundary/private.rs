@@ -302,6 +302,7 @@ fn made_up_tailnet(name: &str) -> bool {
             "foo",
             "name",
             "other",
+            "tail0",
             "tail0000",
             "tail1234",
             "tail12345",

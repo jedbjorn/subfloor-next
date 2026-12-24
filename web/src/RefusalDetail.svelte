@@ -19,6 +19,7 @@
   let error = $state('')
   let doing = $state('')
   let allows = $derived(allowable(refusal))
+  let details = $derived(refusal.findings.every(f => f.stand_in))
 
   async function act(what: 'allow' | 'repair' | 'set-aside', key?: string) {
     if (busy) return
@@ -50,7 +51,7 @@
     </li>
   {/each}
 </ul>
-{#if !refusal.can_allow && allows.size}<p class="small dim">A project admin can allow a key that isn’t real.</p>{/if}
+{#if !refusal.can_allow && allows.size}<p class="small dim">{details ? 'A project admin can allow this.' : 'A project admin can allow a key that isn’t real.'}</p>{/if}
 {#if error}<p class="alert small" role="alert">{error}</p>{/if}
 {#if refusal.can_repair || aside || children}
   <div class="row wrap actions">

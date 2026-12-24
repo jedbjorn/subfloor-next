@@ -4,6 +4,7 @@
   import { workspace as ws } from './workspace.svelte'
   import type { GitHubSettings } from './github'
   import GitHubCI from './GitHubCI.svelte'
+  import NeverPost from './NeverPost.svelte'
   import { Button, Card, Checkbox, Field } from './lib/ui'
   import { mergeSettings } from './mergeSettings.svelte'
   import MergeQuestion from './MergeQuestion.svelte'
@@ -146,6 +147,7 @@
         <h3>Project CI · Off</h3>
       {/if}
     </Card>
+    {#if settings.repository && settings.can_edit}<Card as="section" pad><NeverPost/></Card>{/if}
   {/if}
 </div>
 
