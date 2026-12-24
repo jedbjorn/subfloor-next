@@ -140,6 +140,10 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
                 'title',(SELECT left(title,640) FROM conversations WHERE id=q.conversation_id),
                 'count',count(*),'ids',jsonb_agg(q.id),
                 'questions',(array_agg(left(q.body,400) ORDER BY q.created_at,q.position))[1:3],
+                -- A role's escalation that now needs this person.
+                'role_message',(SELECT jsonb_build_object('from_role',m.from_role,'kind',m.kind,'subject',m.subject)
+                    FROM runs r JOIN role_messages m ON m.id=r.role_message
+                    WHERE r.id=ANY(array_agg(q.run_id)) ORDER BY r.created_at DESC LIMIT 1),
                 'created_ms',run_ms(max(q.created_at)))) AS item
             FROM waiting_questions q WHERE q.owner_login=$1
             GROUP BY q.project_id,q.role,q.conversation_id ORDER BY 1 DESC LIMIT 200) t",

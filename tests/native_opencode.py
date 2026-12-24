@@ -89,7 +89,7 @@ def check(*, questions=False):
         files = ["scripts/env", "scripts/subfloor", "tests/native_opencode.py",
                  "tests/integration.py", "tests/context_integrity.py", "tests/scratch.py"]
         if questions:
-            files += ["tests/native_oc_questions.py", "tests/fixture-codex", "tests/fixture_delivery.py", "tests/fixture_steps.py"]
+            files += ["tests/native_oc_questions.py", "tests/fixture-codex", "tests/fixture_delivery.py", "tests/fixture_steps.py", "tests/fixture_questions.py"]
         for path in files:
             args.extend(["--ro-bind", ROOT/path, "/app/"+path])
         script = "tests/native_oc_questions.py" if questions else "tests/native_opencode.py"

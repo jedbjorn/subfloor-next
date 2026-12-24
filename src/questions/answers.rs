@@ -338,6 +338,13 @@ pub(crate) async fn after_step(
                 .bind(run)
                 .execute(&app.db)
                 .await?;
+            // The clock of the work stops here.
+            sqlx::query(
+                "UPDATE questions SET waited_at=clock_timestamp() WHERE run_id=$1 AND status='open' AND missed_at IS NULL AND due_at>clock_timestamp()",
+            )
+            .bind(run)
+            .execute(&app.db)
+            .await?;
             app.private_changed(login);
         }
         let left = Duration::from_millis(left.max(0.0) as u64 + 20);

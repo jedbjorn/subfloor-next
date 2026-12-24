@@ -300,10 +300,11 @@ def exercise(h, project, fresh):
                               "body": "Which image for the nightly run?\nROLE_MSG question"}), cid=dev["conversation_id"])
     settle()
     need, = rows(f"from_run='{asked['id']}'")
-    item = next(i for i in api("check-in")["questions"] if i["id"] == need["woke_run"])
-    assert item["question"] == "Which runner image should DEV use?", item
+    item, = api("check-in")["asked"]
+    assert item["role"] == "ADM" and item["questions"] == ["Which runner image should DEV use?"], item
     assert item["role_message"] == {"from_role": "DEV", "kind": "escalation",
                                     "subject": "Which image for the nightly run?"}, item
+    assert sql(f"SELECT run_id FROM questions WHERE id='{item['ids'][0]}'") == need["woke_run"]
     assert not rows(f"thread_id='{need['thread_id']}' AND from_role='ADM'")
     print("✓ A woken ADM that needs the person asks in Check in, marked with the escalation, and sends no done", flush=True)
 

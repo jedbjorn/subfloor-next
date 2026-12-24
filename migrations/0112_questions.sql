@@ -34,6 +34,7 @@ CREATE TABLE questions (
     -- Reviewed work waits this long for an answer at the end of a step, and
     -- then goes on without it. The question stays open.
     due_at timestamptz,
+    waited_at timestamptz,
     missed_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -104,6 +105,31 @@ $$;
 CREATE FUNCTION asked_items(turn uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$
     SELECT jsonb_build_object('count',count(*),'open',count(*) FILTER (WHERE status='open'))
     FROM questions WHERE run_id=turn HAVING count(*)>0
+$$;
+
+-- The person's time is not the agents': the clock of reviewed work stops while
+-- a stopped command waits, and while a step's end waits for an answer.
+CREATE OR REPLACE FUNCTION operator_waits(assignment uuid, thread uuid) RETURNS jsonb
+LANGUAGE sql STABLE STRICT AS $$
+    SELECT jsonb_agg(jsonb_build_array(run_ms(since),run_ms(until),expiry) ORDER BY since)
+    FROM (
+        SELECT q.created_at AS since,least(q.submitted_at,q.closed_at,q.expires_at,statement_timestamp()) AS until,
+            CASE WHEN q.status='pending' AND q.expires_at>statement_timestamp() THEN run_ms(q.expires_at) END AS expiry
+        FROM run_questions q
+        WHERE q.run_id=assignment AND q.conversation_id=thread
+          AND q.created_at BETWEEN 'epoch' AND statement_timestamp()
+          AND q.expires_at<=q.created_at+interval '11 minutes'
+          AND CASE q.status
+              WHEN 'pending' THEN q.submitted_at IS NULL AND EXISTS (SELECT FROM active_questions a WHERE a.id=q.id)
+              WHEN 'expired' THEN q.submitted_at IS NULL
+              WHEN 'interrupted' THEN true
+              ELSE q.submitted_at IS NOT NULL END
+        UNION ALL
+        SELECT q.waited_at,least(q.closed_at,q.missed_at,q.due_at,statement_timestamp()),
+            CASE WHEN q.status='open' AND q.missed_at IS NULL AND q.due_at>statement_timestamp()
+                AND EXISTS(SELECT FROM runs r WHERE r.id=assignment AND r.status='running') THEN run_ms(q.due_at) END
+        FROM questions q WHERE q.run_id=assignment AND q.waited_at<=statement_timestamp()
+    ) w
 $$;
 
 -- Later steps of reviewed work also read an answer that no DEV turn has got

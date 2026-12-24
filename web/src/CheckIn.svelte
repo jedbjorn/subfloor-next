@@ -191,6 +191,7 @@
                 <time datetime={new Date(wait.created_ms).toISOString()}>{timestamp(new Date(wait.created_ms).toISOString())}</time></span>
             </div>
             <h4 class="row"><Status state="you" label="Question for you" size="dense" decorative/> {wait.title ?? askerName(wait.role) + ' · Deleted chat'}</h4>
+            {#if wait.role_message}<p class="small dim">{roleName(wait.role_message.from_role)} {wait.role_message.kind === 'escalation' ? 'escalated' : 'asked'}: {wait.role_message.subject}</p>{/if}
             <ol>{#each wait.questions as text}<li title={text}>{text}</li>{/each}</ol>
             {#if more.length}<p class="small dim">{more.join(' · ')}</p>{/if}
             <div class="row actions">
@@ -362,7 +363,7 @@
           </div>
         </Card>
       {:else}
-        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length || items.decisions?.length || items.cards?.length || items.launches?.length)}<p class="dim small">{group.empty}</p>{/if}
+        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length || items.decisions?.length || items.cards?.length || items.launches?.length || items.asked?.length)}<p class="dim small">{group.empty}</p>{/if}
       {/each}
     </section>
   {/each}

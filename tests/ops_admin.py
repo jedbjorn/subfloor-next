@@ -40,7 +40,7 @@ if request in choices:
                                       if t["label"] == response["target"][1:])
         answer = envelope(response)
     else:
-        answer = response.replace("<turn>", handle)
+        answer = fixture_questions.put(response.replace("<turn>", handle), prompt, can_ask, machine_call)
     # A perfectly shaped proposal outside the final message is inert.
     if handles:
         decoy = envelope({"action":"request","kind":"vm","platform":"windows"})
@@ -103,6 +103,9 @@ def private_copy(original, destination, line, code):
     compile(result, str(destination), "exec")
     destination.write_text(result)
     destination.chmod(0o700)
+    # The copy runs from another folder and imports this beside itself.
+    beside = Path(__file__).with_name("fixture_questions.py")
+    (destination.parent / beside.name).write_bytes(beside.read_bytes())
 
 
 def provider(h):
@@ -326,8 +329,10 @@ def exercise(h, project, fresh, root):
     assert not reply_row["setup"] and log()[-1]["resumed"]
     assert goal not in log()[-1]["prompt"] and "configure-dev" not in log()[-1]["prompt"]
     query = reply("Which platform?", "Question for you: Which operating system?")
-    question = wait(cli("admin", pid, query, "--manage", *thread), "blocked")
-    assert question["question"] == "Which operating system?" and log()[-1]["resumed"]
+    question = wait(cli("admin", pid, query, "--manage", *thread), "complete")
+    assert question["asked"] == {"count": 1, "open": 1} and log()[-1]["resumed"]
+    waiting, = api("check-in")["asked"]
+    assert waiting["role"] == "ADM" and waiting["questions"] == ["Which operating system?"]
     assert h.CHECK not in log()[-1]["prompt"]
     assert "setup_grant" not in json.dumps(question)
 

@@ -222,14 +222,13 @@ def exercise(h, project, fresh):
     assert broken["answer"] == "Hm.\n\nNothing started: use one JSON object with kind and request."
     vague = turn("DEV", opening({"kind": "epic", "request": "Everything."}))
     assert vague["answer"] == "Launch form not opened: choose quick-fix, mini-sprint or sprint."
-    asking = turn("DEV", opening({"kind": "quick-fix", "request": "Fix it."}) + "\nLAUNCH_FORM ask Which total?",
-                  expect="blocked")
-    assert asking["question"] == "Which total?" and "subfloor-launch" not in asking["answer"]
+    asking = turn("DEV", opening({"kind": "quick-fix", "request": "Fix it."}) + "\nLAUNCH_FORM ask Which total?")
+    assert asking["asked"] == {"count": 1, "open": 1} and asking["launch"]["request"] == "Fix it.", asking
     two = turn("DEV", opening({"kind": "quick-fix", "request": "First."}) + "\n"
                + opening({"kind": "quick-fix", "request": "Second."}))
     assert two["launch"]["request"] == "First." and two["answer"] == "One start a turn. Took the first."
-    assert int(sql("SELECT count(*) FROM launch_proposals")) == proposals + 1
-    print("✓ A quoted example, a broken block, an unknown kind and a reply that asks first open nothing", flush=True)
+    assert int(sql("SELECT count(*) FROM launch_proposals")) == proposals + 2
+    print("✓ A quoted example, a broken block and an unknown kind open nothing; a question beside a form holds neither", flush=True)
 
     # ---- The person's launch names the proposal: it starts work once.
     assert count("kind<>'ask'") == 1

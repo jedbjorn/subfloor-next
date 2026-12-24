@@ -82,7 +82,7 @@ def check(h, project, fresh):
     def question(turn, text):
         until = time.monotonic() + 20
         while time.monotonic() < until:
-            for batch in api("questions"):
+            for batch in api("held"):
                 if batch["run_id"] == turn["id"]:
                     field, = batch["fields"]
                     assert field["question"] == text, field
@@ -96,7 +96,7 @@ def check(h, project, fresh):
     def answer(turn, batch, allow):
         # allow: yes, no, or "always" in this project.
         choice = 2 if allow == "always" else 0 if allow else 1
-        api(f"runs/{turn['id']}/questions/{batch['id']}",
+        api(f"runs/{turn['id']}/held/{batch['id']}",
             {"id": h.update("")["id"], "answers": [{"choices": [choice], "text": ""}]})
 
     # ---- Defaults and who may change them
@@ -161,7 +161,7 @@ def check(h, project, fresh):
         assert row["question"] == stopped and row["answer"].endswith(" Finished without the push."), row
         item = next(i for i in api("check-in")["questions"] if i["id"] == turn["id"])
         assert item["command"] is True and item["question"] == stopped and "expires_ms" not in item, item
-        assert not api("questions")
+        assert not api("held")
         if allow:
             follow = api(f"runs/{turn['id']}/command", {"allow": True})
             assert follow["conversation_id"] == turn["conversation_id"]

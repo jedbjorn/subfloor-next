@@ -104,7 +104,7 @@ def exercise(h, root):
 
     def check_in(questions, active=0, remote=None):
         items = api("check-in", remote=remote)
-        assert items["totals"]["questions"] == api("state", remote=remote)["questions"] == questions
+        assert sum(a["count"] for a in items.get("asked", [])) == api("state", remote=remote)["questions"] == questions
         assert items["totals"]["active"] == active
         assert api("status", remote=remote) == dict(running=active, action_needed=questions+items["totals"]["recent"])
         return items
@@ -203,17 +203,16 @@ def exercise(h, root):
     assert wait(cli("ops", "Inspect once more", "--conversation", cid))["provider"] == "claude"
     changed = wait(api(path, request("Another check", conversation_id=cid, choice=host, expected_choice=claude)))
     assert changed["provider"] == "codex" and "Inspect once more" in logged()[-1]["prompt"]
-    question = wait(cli("ops", "Which machine?"), "blocked")
-    assert question["question"] == "Which dedicated machine should I check?"
+    question = wait(cli("ops", "Which machine?"))
+    assert question["asked"] == {"count": 1, "open": 1}
     thread = question["conversation_id"]
-    dismiss = f"runs/{question['id']}/set-aside"
-    sql(f"UPDATE runs SET finished_at=now()-interval '2 days' WHERE id='{question['id']}'")
-    item, = check_in(1)["questions"]
+    sql("UPDATE questions SET created_at=now()-interval '20 days'")
+    item, = check_in(1)["asked"]
     assert item["role"] == "OPS" and item["title"] == "Which machine?"
-    assert item["conversation_id"] == thread and item["id"] == question["id"]
-    assert item["question"] == question["question"] and item["status"] == "blocked"
-    assert not ({"project_id", "project_name", "answer", "prompt", "live_question_id", "expires_ms"} & item.keys())
-    assert check_in(1, remote=h.OWNER)["questions"] == [item]
+    assert item["conversation_id"] == thread and item["questions"] == ["Which dedicated machine should I check?"]
+    assert not ({"project_id", "project_name"} & item.keys())
+    assert check_in(1, remote=h.OWNER)["asked"] == [item]
+    assert not api("questions", remote=h.USER)["questions"]
     api("check-in", remote="local", status=403)
     assert sql("SELECT count(*) FROM model_usage WHERE step='lead' AND run_id='%s'" % changed["id"]) == "1"
     print("✓ Ephemeral Codex and Claude leads, saved defaults, chat exceptions, stale clients and bounded handoff", flush=True)
@@ -248,9 +247,10 @@ def exercise(h, root):
     for user in (None, h.USER):
         assert cid not in json.dumps(api("state", remote=user))
         assert cid not in json.dumps(api("check-in", remote=user))
-    assert check_in(1)["questions"][0]["id"] == question["id"]
+    assert check_in(1)["asked"] == [item]
     assert not check_in(0, remote=h.USER)["recent"]
-    api(dismiss, {}, remote=h.USER, status=404)
+    given = lambda: {"id": str(uuid.uuid4()), "answers": [{"id": item["ids"][0], "choice": 0}]}
+    api("questions/submit", given(), remote=h.USER, status=404)
 
     # Several turns run at once now; the rest of this fixture checks queueing behind one
     # running DevOps turn, so it runs with a cap of one turn.
@@ -270,20 +270,23 @@ def exercise(h, root):
     assert api("ops")["turns"][-1]["status"] == "queued"
     cli("cancel", queued["id"])
     wait(queued, "cancelled")
-    reply = api(path, request("Which machine?", conversation_id=thread), remote=h.OWNER)
-    assert {r["id"]: r["status"] for r in check_in(0, 2)["active"]} == {rid: "running", reply["id"]: "queued"}
-    assert not api("ops?conversation_id=" + thread)["turns"][0]["question"]
+    reply = api(path, request("Another check", conversation_id=thread), remote=h.OWNER)
+    # A message about something else leaves the question open.
+    assert {r["id"]: r["status"] for r in check_in(1, 2)["active"]} == {rid: "running", reply["id"]: "queued"}
     cli("cancel", rid)
     wait(active, "cancelled")
-    stopped = wait(reply, "blocked")
-    api(dismiss, {})
-    assert check_in(1)["questions"][0]["id"] == stopped["id"]
-    for login in (h.OWNER, None):
-        api(f"runs/{stopped['id']}/set-aside", {}, remote=login)
+    wait(reply)
+    assert "Which dedicated machine should I check?" in logged()[-1]["prompt"]
+    # The owner's answer starts the next turn in that chat.
+    api("questions/submit", given(), remote=h.OWNER)
+    for _ in range(250):
+        woken = api("ops?conversation_id=" + thread)["turns"][-1]
+        if woken["id"] != reply["id"] and woken["status"] not in ("queued", "running"):
+            break
+        time.sleep(.04)
+    assert woken["status"] == "complete" and woken["answers"][0]["items"][0]["answer"] == "Yes", woken
     assert thread not in json.dumps(check_in(0))
-    saved = api("ops?conversation_id=" + thread)["turns"][-1]
-    assert not saved["question"] and saved["answer"] == stopped["answer"] and saved["status"] == "blocked"
-    print("✓ Owner Check in before and after setup, private tray counts, queued reply and exact dismissal", flush=True)
+    print("✓ Owner Check in before and after setup, private tray counts, a queued message and an answer that wakes the chat", flush=True)
     assert not is_paused()
     # Cut before an operation: the request starts over and runs it once.
     interrupted = hold("Hold pause")

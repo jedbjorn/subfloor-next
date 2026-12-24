@@ -135,6 +135,7 @@ export interface AskedGroup {
   count: number; ids: string[]
   /** The first three. */
   questions: string[]
+  role_message?: { from_role: string; kind: MessageKind; subject: string }
   created_ms: number
 }
 /** How a secret reached the agent's context. */

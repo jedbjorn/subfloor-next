@@ -11,7 +11,7 @@ import subprocess
 import time
 import uuid
 
-from questions import ASK, choice, path, response
+from questions import Person, answer, question
 
 
 def exercise(h, project, fresh):
@@ -56,16 +56,14 @@ def exercise(h, project, fresh):
     assert woke == 50, woke
     print(f"✓ {len(rows)} messages on one thread without a person; the sender's 51st wake in an hour waits", flush=True)
 
-    # ---- Questions: a missed one never blocks the next.
-    turn = ask(ASK + " and a date range for a moment, then ask again")
-    missed, later = until(lambda: (lambda q: q if len(q) == 2 else None)(
-        api("state?conversation=" + turn["conversation_id"])["runs"][0].get("questions") or []), "no second question")
-    assert missed["status"] == "expired" and later["status"] == "pending"
-    batch, = api("questions")
-    api(path(batch), response(choice(1), choice(0)))
-    done = wait(turn, "complete")
-    assert [q["status"] for q in done["questions"]] == ["expired", "sent"]
-    print("✓ A missed question, then a second one answered in the same turn", flush=True)
+    # ---- Questions: twelve at once in two calls, and none of them holds the turn.
+    me = Person(h, project)
+    turn = me.ask("Plan the report.", *({"questions": [question(f"Part {n} or not?") for n in part]}
+                                        for part in (range(8), range(8, 12))))
+    assert wait(turn, "complete")["asked"] == {"count": 12, "open": 12}
+    me.send(*[answer(q, 0) for q in me.open()])
+    assert len(me.after(turn)["answers"][0]["items"]) == 12 and not me.open()
+    print("✓ Twelve questions in one list, none of which held the turn", flush=True)
 
     # ---- A reviewed launch with eleven approved specs.
     feature = api(url + "/features", {"title": "Calculator totals", "description": "Correct sums", "status": "next"})

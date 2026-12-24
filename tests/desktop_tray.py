@@ -206,7 +206,6 @@ def launch_trial(env, script, bus, daemon, screen, window, wait_until, hide, mai
     # its test tools relative to the extracted archive.
     with chdir(Path.cwd()):
         import pilot
-        import questions
     pilot.host.port = int(port)
     # The trial's own token: any other local request is refused.
     pilot.host.state = state / "subfloor-next-trial"
@@ -240,11 +239,15 @@ def launch_trial(env, script, bus, daemon, screen, window, wait_until, hide, mai
         api = pilot.host.request
         assert api("state")["projects"] == []
         prompt = "Which dev machine should I check?"
+
+        def settle(row):
+            api("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": q, "choice": 0} for q in row["ids"]]})
+
         ops = api("ops/runs", {"request_id": str(uuid.uuid4()),
                                "prompt": "Prepare a dev machine\nCHECK_IN_QUESTION " + prompt})
-        wait_until(lambda: api("state")["questions"] == 1)
-        row, = api("check-in")["questions"]
-        assert row["id"] == ops["id"] and row["role"] == "OPS" and row["question"] == prompt
+        wait_until(lambda: api("state")["questions"] == 1 and api("status")["running"] == 0)
+        row, = api("check-in")["asked"]
+        assert row["conversation_id"] == ops["conversation_id"] and row["role"] == "OPS" and row["questions"] == [prompt]
         wait_until(lambda: tray_items(bus, daemon, trial, items, "Running 0 · Action needed 1"), timeout=21)
         alert = icon_file(bus, items).read_bytes()
         assert alert != idle and alert != regular_alert
@@ -252,44 +255,46 @@ def launch_trial(env, script, bus, daemon, screen, window, wait_until, hide, mai
         assert target.get_attributes().map_state == X.IsUnmapped
         click(items, "Check in")
         assert window(title) == first
-        check_drawer(screen, first, prompt, wait_until, action="Reply in chat",
+        check_drawer(screen, first, prompt, wait_until,
                      filename="desktop-trial-ops.png")
-        api(f"runs/{ops['id']}/set-aside", {})
+        settle(row)
+        wait_until(lambda: api("status")["running"] == 0)
         assert api("status") == {"running": 0, "action_needed": 0}
-        assert api("check-in")["questions"] == []
+        assert "asked" not in api("check-in")
         hide(target)
-        print("✓ Trial tray opened a stopped DevOps question on an empty server", flush=True)
+        print("✓ Trial tray opened an open DevOps question on an empty server", flush=True)
 
         # A second client starts work while the window is hidden. Wait for
         # the real tray refresh on this server with no forced navigation.
         project = pilot.repository(home.parent / "Trial calculator")
-        turn = api(f"projects/{project['id']}/runs", {"kind": "ask", "prompt": questions.ASK})
-        wait_until(lambda: bool(api("questions")))
-        batch, = api("questions")
-        assert batch["run_id"] == turn["id"] and batch["fields"][0]["question"] == questions.PROMPT
-        wait_until(lambda: tray_items(bus, daemon, trial, items, "Running 1 · Action needed 1"), timeout=21)
+        question = "How should the report open?"
+        layout = "Choose a report layout\nCHECK_IN_QUESTION " + question
+        turn = api(f"projects/{project['id']}/runs", {"kind": "ask", "prompt": layout})
+        wait_until(lambda: "asked" in api("check-in") and api("status")["running"] == 0)
+        batch, = api("check-in")["asked"]
+        assert batch["conversation_id"] == turn["conversation_id"] and batch["questions"] == [question]
+        wait_until(lambda: tray_items(bus, daemon, trial, items, "Running 0 · Action needed 1"), timeout=21)
         assert icon_file(bus, items).read_bytes() == alert
         assert target.get_attributes().map_state == X.IsUnmapped
-        assert api("status") == {"running": 1, "action_needed": 1}
-        check_menu(items, "Subfloor Next Trial", "Running 1 · Action needed 1")
-        assert not any(questions.PROMPT in item or questions.ASK in item for item in items)
+        assert api("status") == {"running": 0, "action_needed": 1}
+        check_menu(items, "Subfloor Next Trial", "Running 0 · Action needed 1")
+        assert not any(question in item or layout in item for item in items)
         capture(items, "Show Subfloor Next Trial", "desktop-trial-question")
         click(items, "Check in")
         assert window(title) == first
         assert main.get_attributes().map_state == X.IsUnmapped
-        check_drawer(screen, first, questions.PROMPT, wait_until)
-        assert api("questions")[0]["status"] == "pending"
+        check_drawer(screen, first, question, wait_until)
+        assert api("check-in")["asked"] == [batch]
         hide(target)
         click(items, "Show Subfloor Next Trial")
         assert window(title) == first
-        api(questions.path(batch), questions.response(questions.choice(0)))
-        answered = pilot.host.wait_for(turn, "complete", project["id"])
-        assert answered["questions"][0]["status"] == "sent"
+        settle(batch)
+        wait_until(lambda: api("status") == {"running": 0, "action_needed": 0})
         hide(target)
         wait_until(lambda: tray_items(bus, daemon, trial, items, "Running 0 · Action needed 0"), timeout=21)
         assert icon_file(bus, items).read_bytes() == idle
         assert target.get_attributes().map_state == X.IsUnmapped
-        print("✓ Hidden trial tray opened the live question in Check in, then cleared on another client's answer", flush=True)
+        print("✓ Hidden trial tray opened the question in Check in, then cleared on another client's answer", flush=True)
         # A second launch hands over to the running client and leaves.
         subprocess.run([*command, "desktop"], env=trial_env, timeout=24, check=True)
         assert window(title) == first

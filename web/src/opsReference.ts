@@ -129,7 +129,7 @@ function thread(wait: MessageWait): WaitAction | undefined {
 
 /**
  * What waits on the owner and what waits on DevOps. On the owner: approvals
- * on GitHub, work kept from GitHub, threads that stopped waking, then every question in Check in
+ * on GitHub, work kept from GitHub, threads that stopped waking, open questions, then the rest of Check in
  * order. On DevOps: a turn a project admin's message woke, and machine
  * requests with no offer yet.
  */
@@ -150,11 +150,19 @@ export function waiting(checkin: CheckIn | undefined, requests: PendingRequest[]
     you.push({ key: 'thread:' + wait.thread_id, title: wait.roles.map(roleName).join(' ↔ ') + (wait.project_name ? ' · ' + wait.project_name : ''),
       detail: stalledLine(wait), state: 'you', label: 'Stopped waking', action: thread(wait) })
   }
+  for (const wait of checkin?.asked ?? []) {
+    const more = wait.count - 1
+    you.push({ key: 'asked:' + wait.ids[0],
+      title: (wait.role === 'OPS' ? 'DevOps' : wait.project_name + ' · ' + wait.role) + (wait.role_message ? ' · ' + sent(wait.role_message) : ' asks'),
+      detail: wait.questions[0] + (more > 0 ? ' And ' + more + ' more.' : ''), state: 'you', label: 'Question for you',
+      action: !wait.conversation_id ? undefined : wait.role === 'OPS' ? { ops: wait.conversation_id }
+        : { chat: wait.conversation_id, project: wait.project_id! } })
+  }
   for (const item of checkin?.questions ?? []) {
     you.push({ key: 'run:' + item.id,
       title: from(item) + (item.role_message ? ' · ' + sent(item.role_message) : ' asks'),
       detail: item.question ?? item.title, state: 'you',
-      label: item.live_question_id ? 'Live question' : item.limit ? 'Usage limit' : item.escalation ? 'Escalated to you' : 'Question for you',
+      label: item.live_question_id ? 'Allow a command?' : item.limit ? 'Usage limit' : item.escalation ? 'Escalated to you' : 'Question for you',
       action: chat(item) })
   }
   for (const item of checkin?.active ?? []) {

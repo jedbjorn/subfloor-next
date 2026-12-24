@@ -397,7 +397,8 @@ elif shell:
     assert builtin_allow == ([] if mode == "auto" else ["Edit", "Write", "Bash"]) + BESIDE, allow_rules
 else:
     assert not builtin_allow, allow_rules
-assert option("--tools") == files + (",AskUserQuestion" if interactive else "")
+# Its own question tool is off in every turn; sf_question asks instead.
+assert option("--tools") == files
 _config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ.get("HOME", "/nonexistent")) / ".claude")
 if _config.is_dir():
     with (_config / "permissions.log").open("a") as _log:
@@ -653,8 +654,12 @@ def without_machines(names):
             return names[:-len(offered)]
     return names
 every_tool = daemon_tools
+sys.dont_write_bytecode = True
+import fixture_questions
+daemon_tools = fixture_questions.without(daemon_tools, prompt, "--resume" not in args)
+can_ask = daemon_tools != every_tool
 # The owner's browser is the very last, in any chat of theirs.
-daemon_tools = every_tool[:-1] if every_tool[-1:] == [BROWSER] else every_tool
+daemon_tools = daemon_tools[:-1] if daemon_tools[-1:] == [BROWSER] else daemon_tools
 mixed = daemon_tools[-1:] == [HELPER]
 daemon_tools = daemon_tools[:-1] if mixed else daemon_tools
 offered_here, daemon_tools = daemon_tools, without_machines(daemon_tools)
@@ -799,30 +804,6 @@ if request.startswith("PROVIDER_FAULT"):
          api_error_type=fault.get("api_error_type"), api_error=fault.get("api_error"))
     print("[claude-code:fault] secret stderr", file=sys.stderr, flush=True)
     sys.exit(1)
-if "Choose report sections" in request:
-    assert interactive
-    fields = [dict(header="Sections", question="Which sections should the report include?",
-                   options=[dict(label="Overview", description="Summarize key findings."),
-                            dict(label="Trends", description="Compare results over time.")], multiSelect=True)]
-    tool = dict(type="tool_use", id="toolu_sections", name="AskUserQuestion", input={"questions":fields})
-    emit("assistant", message={"role":"assistant", "content":[tool]}, user_message_uuid=key,
-         user_message_uuids=[key], parent_tool_use_id=None)
-    request_id = str(uuid.uuid4())
-    control = dict(subtype="can_use_tool", tool_name=tool["name"], display_name=tool["name"],
-                   input=tool["input"], tool_use_id=tool["id"], requires_user_interaction=True)
-    print(json.dumps(dict(type="control_request", request_id=request_id, request=control)), flush=True)
-    event = json.loads(sys.stdin.readline())
-    assert event["type"] == "control_response"
-    response = event["response"]
-    assert response["request_id"] == request_id and response["subtype"] == "success"
-    decision = response["response"]
-    if decision["behavior"] == "allow":
-        answer = decision["updatedInput"]["answers"][fields[0]["question"]]
-        assert answer and decision == dict(behavior="allow", updatedInput=dict(
-            questions=fields, answers={fields[0]["question"]:answer}))
-    else:
-        assert decision["behavior"] == "deny" and "updatedInput" not in decision
-
 perm_note = ""
 if "PERM_STOPPED" in request:
     # Claude Code 2.1.354 in print mode, recorded live: the auto-mode
@@ -928,6 +909,8 @@ if "CONSULT " in request:
     sys.dont_write_bytecode = True
     import fixture_helpers
     lead_extra = fixture_helpers.consult(request, lead_call)
+if "SF_ASK {" in request:
+    lead_extra += fixture_questions.lead(request, prompt, lead_call)
 if "report usage" in request:
     emit("rate_limit_event",rate_limit_info={"status":"allowed_warning","resetInfo":"discard-me",
          "rateLimitType":"five_hour","resetsAt":int(time.time())+3600,"utilization":.94 if "high usage" in request else .22})
@@ -1071,6 +1054,7 @@ if "ROLE_MSG" in prompt:
     sys.dont_write_bytecode = True
     import fixture_messages
     answer = fixture_messages.final(prompt, request, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"))
+answer = fixture_questions.put(answer, prompt, can_ask, lead_call)
 spent = {"input_tokens": 23, "cache_read_input_tokens": 7, "output_tokens": 11, **context_usage}
 print(json.dumps({
     "type": "result", "subtype": "success", "is_error": False, "result": answer,

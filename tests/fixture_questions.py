@@ -1,0 +1,56 @@
+"""A lead asking the person with `sf_question`, for all three harness
+fixtures. `call(tool, args)` returns (ok, text).
+
+The operator request can carry `SF_ASK {"steps": [...]} END`. A step is the
+arguments of one call, or {"await": path} to go on when that file is there.
+With "dev": true only the first editing step of reviewed work asks.
+A final answer with a line `Question for you: ...` asks it that way too, so
+older scripts keep their words."""
+import json
+from pathlib import Path
+import re
+import time
+
+TOOL = "sf_question"
+CHAT = "ask with sf_question and go on: it returns at once"
+STEP = "You can ask the person with sf_question when a choice is theirs."
+NATIVE = ("AskUserQuestion", "native question tool", "Question for you:")
+
+
+def without(names, prompt, fresh, prefix=""):
+    """The offered tools before `sf_question`, which is the very last. It comes
+    exactly with its guidance; a resumed session got that on its first turn."""
+    offered = names[-1:] == [prefix + TOOL]
+    if fresh:
+        assert offered == (CHAT in prompt or STEP in prompt), (names, prompt[:120])
+    return names[:-1] if offered else names
+
+
+def lead(request, prompt, call):
+    if "SF_ASK {" not in request:
+        return ""
+    script = json.loads(request.split("SF_ASK ", 1)[1].split(" END", 1)[0])
+    if script.get("dev") and ("Role DEV" not in prompt[:80] or "One authorized repair." in prompt[:120]):
+        return ""
+    said = []
+    for step in script["steps"]:
+        if "await" in step:
+            until = time.monotonic() + 30
+            while not Path(step["await"]).exists() and time.monotonic() < until:
+                time.sleep(.05)
+            continue
+        ok, text = call(TOOL, step)
+        said.append(("" if ok else "Refused: ") + text)
+    return " Asked: " + " | ".join(said)
+
+
+def put(answer, prompt, offered, call):
+    """Asks the marked line with the tool, and leaves it out of the reply."""
+    found = re.search(r"\n*^Question for you: (.+)$", answer, re.M)
+    reviewed = any(t in prompt for t in (STEP, "\nAssigned unit: ", "\nSprint unit: {", "One authorized repair."))
+    if not found or not offered or reviewed:
+        return answer
+    ok, text = call(TOOL, {"questions": [{"question": found[1], "options": [
+        {"label": "Yes", "recommended": True}, {"label": "No"}]}]})
+    assert ok, text
+    return (answer[:found.start()] + answer[found.end():]).strip() or "I asked you beside the chat."

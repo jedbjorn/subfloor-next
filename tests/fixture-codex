@@ -25,8 +25,12 @@ if sys.argv[1:] == ["features", "list"]:
     sys.exit(0)
 
 
+# Updates that came while the host answered a tool call.
+early = []
+
+
 def receive(method):
-    frame = json.loads(sys.stdin.readline())
+    frame = early.pop(0) if early else json.loads(sys.stdin.readline())
     assert frame["method"] == method, frame
     return frame
 
@@ -37,83 +41,6 @@ def reply(frame, **data):
 
 def emit(method, **params):
     print(json.dumps({"method":method, "params":{"threadId":session, "turnId":turn, **params}}), flush=True)
-
-
-def ask(request, start):
-    def field(key, header, question, first, second):
-        return {"id":key, "header":header, "question":question, "isOther":True, "isSecret":False,
-                "options":[{"label":label,"description":description} for label, description in (first, second)]}
-
-    layout = field("layout", "Layout", "How should the report open?",
-                   ("Summary first", "Lead with the key findings."),
-                   ("Full details", "Start with the individual results."))
-    fields = [layout]
-    if "and a date range" in request:
-        fields.append(field("range", "Date range", "Which period should it cover?",
-                            ("Last week", "Use the previous calendar week."),
-                            ("Last month", "Use the previous calendar month.")))
-    method = "item/tool/requestUserInput"
-    payload = {"threadId":session, "turnId":turn, "questions":fields, "isBlocking":False,
-               "autoResolutionMs":1800 if "for a moment" in request else None}
-
-    def send(key, operation=method, **updates):
-        print(json.dumps({"id":key, "method":operation, "params":{
-            **payload, "itemId":f"item-{key}", **updates}}), flush=True)
-
-    def refused(key):
-        message = json.loads(sys.stdin.readline())
-        assert message["id"] == key and message["error"]["code"] == -32601, message
-
-    if "for a moment" in request:
-        # Both endpoints may use the same RPC number. A server question
-        # can arrive before the client's turn/start response.
-        key = start["id"]
-        send(key)
-        reply(start, turn={"id":turn})
-    else:
-        reply(start, turn={"id":turn})
-        for key, updates in enumerate([
-            {"threadId":str(uuid.uuid4())}, {"turnId":str(uuid.uuid4())},
-            {"questions":[{**layout, "isSecret":True}]}, {"questions":[layout, layout]},
-            {"questions":[{**layout, "approval":True}]}, {"isBlocking":"false"},
-            {"questions":[{**layout, "isOther":False}]},
-            {"questions":[{**layout, "question":"Is ghp_" + "a1B2" * 9 + " the right one?"}]},
-            {"questions":[{**layout, "options":None}]}, {"autoResolutionMs":-1},
-        ], start=200):
-            send(key, **updates)
-            refused(key)
-        send(106, "item/permissions/requestApproval")
-        refused(106)
-        key = 107
-        send(key)
-    if "then disconnect" in request or "then withdraw" in request:
-        time.sleep(1)
-        if "then disconnect" in request:
-            sys.exit(2)
-        print(json.dumps({"method":"serverRequest/resolved",
-                          "params":{"threadId":session,"requestId":key}}), flush=True)
-        return
-    print(json.dumps({"method":"serverRequest/resolved",
-                      "params":{"threadId":str(uuid.uuid4()),"requestId":key}}), flush=True)
-    response = json.loads(sys.stdin.readline())
-    assert response["id"] == key, response
-    answers = response["result"]["answers"]
-    missed = answers.pop("host_receipt", None)
-    if missed:
-        assert not answers and "past decisions" not in str(missed) and "active decisions" in missed["answers"][0], missed
-    if answers:
-        assert set(answers) == {f["id"] for f in fields}
-        for value in answers.values():
-            assert len(value["answers"]) == 1 and value["answers"][0].strip()
-    send(key, itemId="new-item")
-    refused(key)
-    send(108, itemId=f"item-{key}")
-    refused(108)
-    if "then ask again" in request:
-        assert missed
-        send(109, itemId="second", autoResolutionMs=None)
-        response = json.loads(sys.stdin.readline())
-        assert response["id"] == 109 and set(response["result"]["answers"]) == {f["id"] for f in fields}, response
 
 
 unit = Path(__file__).name == "mock codex"
@@ -188,13 +115,10 @@ if not previous:
     # only agents.enabled withholds collaboration tools from them.
     assert launched("features.code_mode_host", False) is True
     assert launched("agents.enabled", True) is not (compacting or isolated)
-    assert launched("tools.experimental_request_user_input.enabled", True) is launched(
-        "features.default_mode_request_user_input", False)
+    # Its own question tool is off in every turn; sf_question asks instead.
+    assert launched("tools.experimental_request_user_input.enabled", True) is False
+    assert launched("features.default_mode_request_user_input", False) is False
 if isolated:
-    if previous:
-        assert "features.default_mode_request_user_input=true" not in sys.argv
-    else:
-        assert "features.default_mode_request_user_input=false" in sys.argv
     assert all(f"features.{name}=false" in sys.argv for name in (
         "shell_tool", "unified_exec", "view_image", "browser_use", "computer_use", "code_mode"))
 assert not set(os.environ).intersection({
@@ -342,6 +266,9 @@ if (home_dir / "posture.log").is_file():
     with (home_dir / "posture.log").open("a") as log:
         log.write(json.dumps({"harness": "codex", "resumed": resumed, "prompt": prompt}) + "\n")
 guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
+sys.dont_write_bytecode = True
+import fixture_questions
+can_ask = resumed
 if not resumed:
     tools = params.get("dynamicTools", []) if previous else params["dynamicTools"]
     if previous and "subfloor_docs" not in [t["name"] for t in tools]:
@@ -352,6 +279,11 @@ if not resumed:
     # Build and Sprint work, reading only for the independent delivery roles.
     records = (["project_records", "update_project_record"] if RECORDS_WRITE in prompt
                else ["project_records"] if RECORDS_READ in prompt else [])
+    names = [t["name"] for t in tools]
+    can_ask = not previous and fixture_questions.without(names, prompt, True) != names
+    if can_ask:
+        assert tools[-1]["type"] == "function" and not tools[-1]["deferLoading"]
+        tools = tools[:-1]
     machines = tools[len(without_machines([t["name"] for t in tools])):]
     assert not machines or not judging
     assert all(t["type"] == "function" and not t["deferLoading"] for t in machines)
@@ -450,10 +382,26 @@ if f"LIMIT_{limit_seat}_CODEX_START" in prompt and not carried:
     print(json.dumps({"id":frame["id"],"error":{"code":-32603,"message":"You've hit your usage limit.",
                       "data":{"codexErrorInfo":"usageLimitExceeded"}}}),flush=True)
     sys.exit(1)
-if not isolated and ("Choose a report layout" in request or "Ask it again if it still matters" in prompt) and "features.default_mode_request_user_input=true" in sys.argv:
-    ask(request, frame)
-else:
-    reply(frame, turn={"id":turn})
+machine_calls = iter(range(200, 1000))
+def machine_call(tool, args, call_id=None, turn_id=None):
+    n = next(machine_calls)
+    print(json.dumps({"id": n, "method": "item/tool/call", "params": {
+        "threadId": session, "turnId": turn_id or turn, "callId": call_id or f"machines-{n}",
+        "namespace": None, "tool": tool, "arguments": args}}), flush=True)
+    frame = json.loads(sys.stdin.readline())
+    # An update to this turn can come first; the loop below reads it.
+    while "method" in frame:
+        early.append(frame)
+        frame = json.loads(sys.stdin.readline())
+    assert frame["id"] == n, frame
+    if "error" in frame:
+        return frame["error"]
+    content = frame["result"]["contentItems"]
+    if len(content) > 1:
+        import fixture_machines
+        return frame["result"]["success"], fixture_machines.told(content)
+    return frame["result"]["success"], content[0]["text"]
+reply(frame, turn={"id":turn})
 if "LEAVE:" in prompt:
     import fixture_leftovers
     fixture_leftovers.leave(prompt)
@@ -531,21 +479,12 @@ if "DECIDE_SUBMIT" in request:
     sys.dont_write_bytecode = True
     import fixture_decisions
     lead_research += fixture_decisions.lead(session, turn, prompt, resumed)
+if "SF_ASK {" in request:
+    lead_research += fixture_questions.lead(request, prompt, machine_call)
 if "MACHINES {" in request or "CONSULT " in request:
     sys.dont_write_bytecode = True
     import fixture_helpers
     import fixture_machines
-    machine_calls = iter(range(200, 1000))
-    def machine_call(tool, args, call_id=None, turn_id=None):
-        n = next(machine_calls)
-        print(json.dumps({"id": n, "method": "item/tool/call", "params": {
-            "threadId": session, "turnId": turn_id or turn, "callId": call_id or f"machines-{n}",
-            "namespace": None, "tool": tool, "arguments": args}}), flush=True)
-        frame = json.loads(sys.stdin.readline())
-        assert frame["id"] == n, frame
-        if "error" in frame:
-            return frame["error"]
-        return frame["result"]["success"], fixture_machines.told(frame["result"]["contentItems"])
     if "CONSULT " in request:
         lead_research += fixture_helpers.consult(request, machine_call)
     else:
@@ -725,7 +664,7 @@ if long_running or "hold for steering" in request:
             "text":"Using key "+" and ".join(vault_echo())})
 updates = []
 deadline = time.monotonic() + (120 if long_running else 4 if "hold for steering" in request else .7)
-while select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))[0]:
+while early or select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))[0]:
     frame = receive("turn/steer")
     params = frame["params"]
     assert params["threadId"] == session and params["expectedTurnId"] == turn
@@ -882,6 +821,7 @@ if "ROLE_MSG" in prompt:
     sys.dont_write_bytecode = True
     import fixture_messages
     answer = fixture_messages.final(prompt, request, Path(os.environ["CODEX_HOME"]))
+answer = fixture_questions.put(answer, prompt, can_ask, machine_call)
 emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
 if updates:
     emit("item/completed",turnId=None,item={"type":"agentMessage","phase":"final_answer","text":"unrelated answer"})
