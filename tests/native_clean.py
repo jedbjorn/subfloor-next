@@ -83,7 +83,7 @@ def plant_repo(repo):
 
 def names(text):
     """The planted things a text names."""
-    return sorted({MARK + part.split("\\")[0].split('"')[0].split()[0].strip(".:/,`*<>)(")
+    return sorted({MARK + part.split("\\")[0].split('"')[0].split()[0].split("/")[0].strip(".:,`*<>)(")
                    for part in str(text).split(MARK)[1:]})
 
 
@@ -108,7 +108,7 @@ def exercise(h, repo):
         assert MARK + thing in seen, (thing, seen)
     print("  Codex on its own reads:", ", ".join(seen), flush=True)
     subprocess.run([h.env["SF_CLAUDE"], "-p", "Hello", "--model", "sonnet"], cwd=repo, env=h.env, timeout=90,
-                   check=True, stdout=subprocess.DEVNULL)
+                   check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     seen = names((claude / "calls").read_text())
     for thing in ("claude-home-file", "claude-home-skill", "claude-memory", "repo-claude-file", "repo-claude-skill"):
         assert MARK + thing in seen, (thing, seen)
@@ -117,8 +117,9 @@ def exercise(h, repo):
 
     # ---- The same CLIs under the app, which writes everything they start with.
     api = h.request
-    pid = api("projects", {"name": "Calculator", "path": str(repo), "verify": "true"})["id"]
-    url = f"projects/{pid}"
+    project = api("projects", {"name": "Calculator", "path": str(repo), "verify": "true"})
+    url = "projects/" + project["id"]
+    api(url, {**project, "mode": "small"})
     rule = api(url + "/rules", {"body": RULE})["id"]
     for provider, model, log in (("codex", "local-test", codex), ("claude", "sonnet", claude)):
         api(url + "/rules", {"id": rule, "body": RULE})

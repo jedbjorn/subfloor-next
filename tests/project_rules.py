@@ -43,10 +43,11 @@ def exercise(h, project, fresh):
         (home / "posture.log").write_text("")
     rows, seen, done, lock = [], {}, threading.Event(), threading.Lock()
 
-    def read():
-        """What the harnesses were given. OpenCode's own folder can go with its step."""
+    def read(step=False):
+        """What the harnesses were given. A step's own OpenCode folder goes with it."""
         with lock:
-            for log in [home / "posture.log" for home in homes] + list(Path(h.state).rglob("posture.log")):
+            for log in (Path(h.state) / "runner-scratch").glob("work-*/data/posture.log") if step else [
+                    *(home / "posture.log" for home in homes), *Path(h.state).rglob("posture.log")]:
                 try:
                     text = log.read_text()
                 except OSError:
@@ -56,8 +57,8 @@ def exercise(h, project, fresh):
                 seen[log] = len(lines)
 
     def watch():
-        while not done.wait(.05):
-            read()
+        while not done.wait(.01):
+            read(step=True)
 
     threading.Thread(target=watch, daemon=True).start()
 
@@ -233,7 +234,8 @@ def exercise(h, project, fresh):
     print("✓ New agent notes stay out of the change and are named; an edit of a tracked file and an asked-for new one are in", flush=True)
 
     # ---- The page.
-    sql(f"INSERT INTO project_rules(project_id,body,proposed) VALUES('{pid}','{CENTS}',true)")
+    sql(f"""INSERT INTO project_rules(project_id,body,proposed,changed_by,changed_via)
+            SELECT '{pid}','{CENTS}',true,login,'ADM' FROM members WHERE project_id='{pid}' AND role='admin'""")
     sql(f"UPDATE projects SET instructions_sorted_at=NULL WHERE id='{pid}'")
     (root / "AGENTS.md").write_text(FILES + "\n")
     ops_admin.git(root, "add", "AGENTS.md")

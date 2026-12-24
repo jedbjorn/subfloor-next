@@ -13,6 +13,13 @@ export async function projectRules(page, browser, url, data, shot) {
     await on.getByRole('button', { name: 'Decisions', exact: true }).first().click()
     await section(on).waitFor()
   }
+  // The dialog closes on the answer; the list follows it.
+  const count = async wanted => {
+    for (let i = 0; await rows().count() !== wanted; i++) {
+      assert(i < 50, `${await rows().count()} rules, not ${wanted}`)
+      await page.waitForTimeout(100)
+    }
+  }
   const looks = async name => {
     for (const [width, height, suffix] of [[1366, 850, ''], [390, 844, '-phone']]) {
       await page.setViewportSize({ width, height })
@@ -60,16 +67,17 @@ export async function projectRules(page, browser, url, data, shot) {
   await rows().first().getByRole('button', { name: /^Remove rule/ }).click()
   await dialog.getByRole('button', { name: 'Remove rule' }).click()
   await dialog.waitFor({ state: 'detached' })
-  assert.equal(await rows().count(), 1)
+  await count(1)
   await section().getByRole('button', { name: 'Add rule' }).click()
   assert(await dialog.getByRole('button', { name: 'Save rule' }).isDisabled())
   await dialog.getByLabel('Rule').fill('Two')
   await dialog.getByRole('button', { name: 'Save rule' }).click()
   await dialog.waitFor({ state: 'detached' })
-  assert.equal(await rows().count(), 2)
+  await count(2)
   await rows().nth(1).getByRole('button', { name: /^Remove rule/ }).click()
   await dialog.getByRole('button', { name: 'Remove rule' }).click()
   await dialog.waitFor({ state: 'detached' })
+  await count(1)
   await rows().first().getByRole('button', { name: /^Edit rule/ }).click()
   await dialog.getByLabel('Rule').fill(data.cents)
   await dialog.getByRole('button', { name: 'Save rule' }).click()
@@ -79,6 +87,7 @@ export async function projectRules(page, browser, url, data, shot) {
   // ---- A member reads them and has no controls.
   const guest = await collaborator(browser, data.path, data.user)
   try {
+    await guest.setViewportSize({ width: 1366, height: 850 })
     await decisions(guest, 'https://subfloor.example.ts.net')
     assert.equal(await rows(guest).count(), 1)
     assert.equal(await section(guest).getByRole('button').count(), 0)
