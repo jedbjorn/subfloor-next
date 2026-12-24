@@ -222,6 +222,20 @@ def exercise(h, project, fresh):
     assert held(on_github()) == [MAIL], held(on_github())
     print("✓ Public: what DEV leaves is refused and waits; one value a person allows passes from then on, the others do not", flush=True)
 
+    # ---- A word listed after REV's approval counts at the push, and is not said to a member
+    api(path + "/merge-settings", {"draft_prs": False})
+    run, log = work({"write": {"src/late.py": "NAME = 'Osprey'\n"}, "answer": "Named it."})
+    h.request(words, {"words": [*listed, {"word": "osprey", "stand_in": None}]})
+    before = git("for-each-ref")
+    refused = opened(run)["refused"]
+    assert len(log) == 1 and places(refused["findings"]) == [("src/late.py", 1, "private word", "example")], refused
+    assert "osprey" not in json.dumps(refused).lower() and refused["reason"] is None and git("for-each-ref") == before
+    error = h.request(words, {"words": [{"word": "example", "stand_in": "sample"}]}, status=400)["error"]
+    assert error == "A stand-in can't hold a word from this list.", error
+    h.request(words, {"words": listed})
+    api(path + "/merge-settings", {"draft_prs": True})
+    print("✓ Public: a word listed after the approval is refused at the push", flush=True)
+
     # ---- A key is refused in a public repository as before
     key = github_key()
     run, log = work({"write": {"docs/key.md": f"{key} and {TAILNET}\n"}, "answer": "Added a key."}, {"answer": "Kept."})
