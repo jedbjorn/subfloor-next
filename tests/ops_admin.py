@@ -15,7 +15,9 @@ answers = Path(os.environ["CODEX_HOME"]) / "ops-answers.json"
 choices = json.loads(answers.read_text()) if answers.exists() else {}
 # What PLN manages follows its request.
 request = request.split("\nActive work. You manage ")[0].rstrip("\n")
-if request in choices:
+# So do the files that came with it.
+if request.split("\n\nFiles the person added")[0] in choices:
+    request = request.split("\n\nFiles the person added")[0]
     assert readonly
     response = choices[request]
     handles = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)

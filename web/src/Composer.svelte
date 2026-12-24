@@ -379,6 +379,8 @@
       opened.draft.text = [opened.draft.text.trim(), words].filter(Boolean).join('\n\n')
       edit('')
     }
+    ask()
+    draft.starter = undefined
     opened.files.from(files)
     quick = { card: next, ...opened }
   }

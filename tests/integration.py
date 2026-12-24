@@ -1621,6 +1621,10 @@ def exercise(root):
         import plan_first
         plan_first.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--attach" in sys.argv or "--attach-ui" in sys.argv:
+        import attach
+        (attach.browse if "--attach-ui" in sys.argv else attach.exercise)(sys.modules[__name__], project, fresh)
+        return
     if "--role-starters" in sys.argv:
         import role_starters
         role_starters.exercise(sys.modules[__name__], project, fresh)
@@ -2248,7 +2252,7 @@ if __name__=="__main__":
     messages_test = "--messages" in sys.argv
     if messages_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role message fixture separately.")
-    launch_form_test = bool(set(sys.argv) & {"--launch-form", "--launch-form-ui", "--role-starters", "--plan-first"})
+    launch_form_test = bool(set(sys.argv) & {"--launch-form", "--launch-form-ui", "--role-starters", "--plan-first", "--attach", "--attach-ui"})
     if launch_form_test and len(sys.argv) != 2:
         sys.exit("Run the disposable launch form fixture separately.")
     role_handoff_test = "--role-handoff-ui" in sys.argv
@@ -2325,7 +2329,7 @@ if __name__=="__main__":
     # An Ask turn has a /tmp of its own. The installed CLIs' profiles and the
     # files they must not reach stay visible outside it, as in a real install.
     with scratch.folder("subfloor-", dir="/var/tmp" if NATIVE else None) as tmp:
-        fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--leftovers" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv or "--ssh-broker" in sys.argv or "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv or member_keys_test
+        fake_opencode = "--opencode" in sys.argv or "--attach" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--leftovers" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv or "--ssh-broker" in sys.argv or "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv or member_keys_test
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or member_keys_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
@@ -2512,6 +2516,9 @@ if __name__=="__main__":
         if "--plan-first" in sys.argv:
             import plan_first
             plan_first.install(sys.modules[__name__])
+        if "--attach" in sys.argv or "--attach-ui" in sys.argv:
+            import attach
+            attach.install(sys.modules[__name__])
         if "--role-starters" in sys.argv:
             import role_starters
             role_starters.install(sys.modules[__name__])

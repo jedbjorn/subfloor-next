@@ -100,7 +100,7 @@ export async function retries(page, url, project) {
 
   // Keep the accepted conversation out of view until an explicit retry.
   await button('New chat').click()
-  await button('Ask a question').click()
+  await page.getByLabel('Workload', { exact: true }).selectOption('question')
   const before = await state()
   await page.route('**/api/state?*', route => route.fulfill({ json: before }))
   await intercept('lost', 'offline', 'ok')

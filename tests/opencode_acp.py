@@ -903,11 +903,13 @@ if frame["method"] == "session/set_config_option":
     frame = None
 
 updates = []
+blocks = []
 prompt = None
 while True:
     frame = frame or receive("session/prompt")
     assert frame["method"] == "session/prompt" and frame["params"]["sessionId"] == session
     text = frame["params"]["prompt"][0]["text"]
+    blocks += frame["params"]["prompt"][1:]
     assert key not in text
     if prompt is None:
         prompt = text
@@ -1139,6 +1141,8 @@ while True:
     else:
         answer = "OpenCode checked the calculator."
     answer += lead_extra + perm_note
+    import fixture_files
+    answer = fixture_files.final(prompt, request, blocks, updates, answer)
     message(answer)
     usage = {"inputTokens": 125, "outputTokens": 9, "totalTokens": 134, "other": key}
     if "cached usage" in request:

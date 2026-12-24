@@ -44,7 +44,7 @@ export async function continuity(page, shot) {
     await button('Feature #2 · Add calculator UI').click()
     await button('Chat with DEV').click()
     await button('Ask').click()
-    await button('Ask a question').click()
+    await page.getByLabel('Workload', { exact: true }).selectOption('question')
     assert.match(await lead.innerText(), /Codex/)
     const first = 'Trace the addition helper from the calculator screen.'
     const second = 'Which arithmetic operation is under test?'

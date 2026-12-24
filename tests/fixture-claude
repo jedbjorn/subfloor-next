@@ -627,10 +627,12 @@ def route_directive(prompt, request):
 
 key,prompt = receive_user()
 pictures = []
+blocks = []
 if isinstance(prompt, list):
+    blocks = prompt[1:]
     pictures = [part["source"]["data"] for part in prompt[1:]]
     assert all(part["type"] == "image" and part["source"]["type"] == "base64"
-               and part["source"]["media_type"] == "image/png" for part in prompt[1:]), prompt[1:]
+               and part["source"]["media_type"] in ("image/png", "image/jpeg", "image/gif", "image/webp") for part in prompt[1:])
     prompt = prompt[0]["text"]
     if "NO_ANSWER" in prompt:
         sys.exit(1)
@@ -952,6 +954,9 @@ if "hold for steering" in request or request.startswith("Long running"):
         previous = key
         key,message = receive_user()
         assert key == event["request_id"]
+        if isinstance(message, list):
+            blocks += message[1:]
+            message = message[0]["text"]
         updates.append(message)
         emit("system",subtype="init",user_message_uuids=[key],**permissions)
         emit("result",subtype="success",num_turns=1,is_error=False,result="private tool answer",
@@ -1067,6 +1072,9 @@ if "LAUNCH_FORM" in request and (readonly or "Task type build." in prompt[:80]):
     sys.dont_write_bytecode = True
     import fixture_launch
     answer = fixture_launch.final(prompt, request, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"), resumed)
+sys.dont_write_bytecode = True
+import fixture_files
+answer = fixture_files.final(prompt, request, blocks, updates, answer)
 if "ROLE_MSG" in prompt:
     sys.dont_write_bytecode = True
     import fixture_messages

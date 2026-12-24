@@ -17,7 +17,7 @@
     {const now = $derived(card.opens === 'now')}
     {const dialog = $derived(typeof card.opens === 'object' && 'ask' in card.opens)}
     <button type="button" class="card qi-host" data-start={card.key} {disabled} onclick={() => choose(card)}
-      aria-haspopup={dialog ? 'dialog' : undefined} aria-pressed={now || dialog ? undefined : chosen === card.key}
+      aria-haspopup={dialog ? 'dialog' : undefined} aria-pressed={chosen === card.key || (now || dialog ? undefined : false)}
       title={(now ? 'Starts right away · ' : '') + models.resolve(role, { workload: card.workload }).label}>
       <QuickIcon name={card.key}/>
       <b>{card.label}</b>
