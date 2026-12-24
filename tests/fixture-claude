@@ -1046,7 +1046,9 @@ elif readonly:
             emit("user", parent_tool_use_id="toolu_helper", message={"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": "toolu_env", "content": [
                     {"type": "text", "text": "password = Example12345678\nKEY=" + value + "\n"}]}]})
-        answer = whole if "repeat context" in request else "Claude inspected the checkout read-only."
+        answer = prompt if "repeat context" in request else "Claude inspected the checkout read-only."
+        if "repeat context" in request:
+            answer = whole
 elif "\nSprint unit: {" in prompt and "DO {" in request and not repairing:
     import fixture_parallel
     answer = fixture_parallel.build(prompt, request, resumed)

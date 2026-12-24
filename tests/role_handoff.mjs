@@ -25,7 +25,8 @@ async function setup(width, height) {
     return route.abort()
   })
   page.on('request', req => {
-    if (req.method() === 'POST') posts.push({ path: new URL(req.url()).pathname, body: req.postDataJSON() })
+    // Opening a draft also lets the last chat close out; that launches nothing.
+    if (req.method() === 'POST' && !req.url().endsWith('/new-chat')) posts.push({ path: new URL(req.url()).pathname, body: req.postDataJSON() })
     if (req.url().includes('/turns?before=')) history.push(req.url())
   })
   return page

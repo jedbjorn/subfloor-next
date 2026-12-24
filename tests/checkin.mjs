@@ -85,7 +85,7 @@ page.on('request', req => {
   if (req.url().endsWith('/api/project-badges')) badgeReads++
   if (req.url().endsWith('/repository')) repositories.push(new URL(req.url()).pathname)
   if (req.url().includes('/api/state?')) states++
-  if (req.method() === 'POST') posts.push({ path: new URL(req.url()).pathname, body: req.postDataJSON() })
+  if (req.method() === 'POST' && !req.url().endsWith('/new-chat')) posts.push({ path: new URL(req.url()).pathname, body: req.postDataJSON() })
 })
 
 try {
