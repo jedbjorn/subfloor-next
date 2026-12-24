@@ -241,7 +241,7 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await button('Sprints').click()
   await working.getByLabel('Sprint concluded').waitFor({ timeout: 15000 })
   assert.doesNotMatch(await working.innerText(), /run limit|Past .* estimate/)
-  assert.equal(await bar.getAttribute('aria-valuenow'), '8')
+  assert.equal(await bar.getAttribute('aria-valuenow'), '9')
   assert.equal(await working.getByRole('link', { name: 'Open report' }).getAttribute('href'), '/api/runs/' + active + '/report')
 
   const current = state.projects.find(p => p.id === project)

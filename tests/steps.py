@@ -1,5 +1,5 @@
 """What a sprint's judging steps can do, from integration.py --posture: planning,
-a report, review, the liberty check and the conclusion each have an Ask's
+a report, review, verification, the liberty check and the conclusion each have an Ask's
 abilities on Codex, Claude Code and OpenCode, in both access modes. They run
 commands and the project's own tests with their build output, and can change
 neither the candidate nor the project. What each step saw: tests/fixture_steps.py."""
@@ -47,7 +47,7 @@ fn adds() {
 }
 """,
 }
-STEPS = ["planning", "report", "review", "conclusion"]
+STEPS = ["planning", "report", "review", "verification", "conclusion"]
 
 
 def running(tag):
@@ -120,7 +120,7 @@ def exercise(h, project, leads):
                 assert not running(f"left-over-{name}-{r['step']}"), at
             assert "+    return a + b" in row["diff"] and "samples/" not in row["diff"], row["diff"]
         assert not any((Path(h.state) / "runner-scratch").glob("work-*/work")), "a step's copy outlived it"
-        print(f"✓ {name}: planning, report, review, conclusion and liberty check ran commands and the tests of a Python, "
+        print(f"✓ {name}: planning, report, review, verification, conclusion and liberty check ran commands and the tests of a Python, "
               "a Node and a Rust sample with their build output. The candidate, the project and the credentials "
               "stayed out of reach, and no process was left", flush=True)
     assert before == [ops_admin.git(root, *args) for args in (["rev-parse", "HEAD"], ["status", "--porcelain"],
