@@ -253,7 +253,7 @@ def exercise(h, project, fresh):
     assert [c["result"] for c in done["delivery"]["rounds"][0]["verified"]["criteria"]] == ["not_verified"]
     assert "mute.txt" in notes()
 
-    # ---- Merging publishes: it waits for the click, through a restart and a moved default branch
+    # ---- Merging deploys to a server: it waits for the click, through a restart and a moved default branch
     request(path + "/merge-settings", {"merge_deploys": True})
     before = len(merged())
     run = sprint(unit("Fifth line", replace={"shared.txt": ["line 5\n", "line 5 of the sprint\n"]}),
@@ -291,10 +291,10 @@ def exercise(h, project, fresh):
     until(lambda: current(run)["status"] == "blocked", 60, "the closed pull request")
     assert current(run)["progress"] == f"#{n} was closed without merging. Reply here to go on with it."
     request(path + "/merge-settings", {"merge_deploys": False})
-    print("✓ Where merging publishes, not even the launch allows it: it waits for the click, also after a restart."
+    print("✓ Where merging deploys to a server, not even the launch allows it: it waits for the click, also after a restart."
           " A file that moved meanwhile is reviewed and used again. A closed one asks.", flush=True)
 
-    # ---- Nobody has said whether merging publishes: started now, it merges by itself. Work that was
+    # ---- Nobody has said whether merging deploys: started now, it merges by itself. Work that was
     #      waiting for that answer when the server was updated goes on. What the person kept, paused,
     #      took back or stopped does not.
     def unsaid(name, **extra):
@@ -347,7 +347,7 @@ def exercise(h, project, fresh):
         request(f"runs/{run['id']}/merges", {"allow": True})
         finished(run, 90)
     assert len(merged()) == before + 5 and "stopped.txt" not in notes()
-    print("✓ While nobody has said whether merging publishes, a sprint merges by itself, also one that waited for the answer"
+    print("✓ While nobody has said whether merging deploys, a sprint merges by itself, also one that waited for the answer"
           " before the update. Kept, paused, taken back and stopped work does not.", flush=True)
 
     # ---- Started while merging was safe, and it deploys by the time it is ready: what holds then

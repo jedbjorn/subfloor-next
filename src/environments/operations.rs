@@ -527,9 +527,9 @@ impl Session<'_> {
         let mut tx = self.begin(None).await?;
         crate::github::merge::save_deploys(&mut tx, id, deploys).await?;
         let receipt = if deploys {
-            "Saved: merging deploys to production here, so a finished pull request waits for your own click."
+            "Saved: merging deploys to a server here, so a finished pull request waits for your own click."
         } else {
-            "Saved: merging does not deploy to production here. Approved pull requests of sprints and mini-sprints merge once their checks pass."
+            "Saved: merging does not deploy to a server here. Approved pull requests of sprints and mini-sprints merge once their checks pass."
         };
         self.commit(tx, receipt).await?;
         crate::github::merge::answered(self.app, id).await;

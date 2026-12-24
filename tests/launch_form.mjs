@@ -59,7 +59,7 @@ export async function launchForm(page, url, data, shot) {
   await page.goto(url + '/?project=' + data.project + '&tab=sprints')
   await page.getByRole('button', { name: 'Start sprint' }).click()
   await deploys.waitFor()
-  assert.match(await deploys.innerText(), /^Does merging to the default branch publish or deploy something\?\s*Yes\s*No$/)
+  assert.match(await deploys.innerText(), /^Does merging to the default branch deploy to a server\? Publishing a release or package does not count\.\s*Yes\s*No$/)
   assert(await form('Start sprint').getByRole('checkbox', { name: /Merge when verified/ }).isChecked())
   await looks('merge-question', form('Start sprint'))
   await page.keyboard.press('Escape')

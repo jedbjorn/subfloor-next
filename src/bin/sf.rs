@@ -144,8 +144,8 @@ enum Action {
         /// After a merge, fast-forward a clean server checkout on the default branch
         #[arg(long, value_parser = ["on", "off"], conflicts_with_all = ["pr", "revoke"])]
         follow_checkout: Option<String>,
-        /// Whether merging deploys this project to production. When on, a
-        /// sprint leaves its pull requests to you unless you say otherwise
+        /// Whether merging deploys this project to a server; publishing a
+        /// release does not count. When on, a sprint leaves its merge to you
         #[arg(long, value_parser = ["on", "off"], conflicts_with_all = ["pr", "revoke", "follow_checkout"])]
         deploys: Option<String>,
     },

@@ -2,7 +2,7 @@ import { api } from './api'
 
 type Settings = {
   github: boolean; follow_checkout: boolean; draft_prs: boolean; can_edit: boolean
-  /** Whether merging deploys. Null: nobody said yet. */
+  /** Whether merging deploys to a server. Null: nobody said yet. */
   merge_deploys: boolean | null
   /** A pull request here waits for the person's click: someone said that merging deploys. */
   merge_waits: boolean
@@ -11,7 +11,7 @@ type Settings = {
 }
 
 // Whether the open project has GitHub connected, and whether a merge moves
-// the server checkout or deploys to production, or work opens its draft PR
+// the server checkout or deploys to a server, or work opens its draft PR
 // before review. Read once per project for the launch form and the chat
 // sprint preview, which read it again when they open.
 class MergeSettings {

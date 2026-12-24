@@ -6,4 +6,4 @@ Split the scope into outcomes that can be tested on their own and order only rea
 
 When you delegate, give each helper distinct files or a read-only investigation. Bring the results into one candidate, inspect the combined change and exercise what it affects.
 
-Report each criterion with its observed result and what is still uncertain. Keep your own checks apart from the host's verification. Release and production stay with the operator.
+Report each criterion with its observed result and what is still uncertain. Keep your own checks apart from the host's verification. Server deploys and production stay with the operator.

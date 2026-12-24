@@ -445,7 +445,7 @@ struct Sprint {
     owner: String,
     role: Option<String>,
     bound: Option<String>,
-    /// Merging deploys here: each pull request needs its own click.
+    /// Merging deploys to a server here: each pull request needs its own click.
     deploys: bool,
 }
 
@@ -519,7 +519,7 @@ pub(crate) async fn sprint_set(
     if input.allow {
         if s.deploys {
             return Err(conflict(
-                "Merging deploys here. Merge the pull request itself once it is ready.",
+                "Merging deploys to a server here. Merge the pull request itself once it is ready.",
             ));
         }
         let bound = s.bound.ok_or_else(|| {
@@ -559,8 +559,9 @@ pub(crate) async fn sprint_set(
 }
 
 /// Whether a finished pull request of project `p` waits for the person's
-/// click: someone said that merging publishes or deploys something. Without
-/// an answer the start of a sprint permits its merge, as after a no.
+/// click: someone said that merging deploys to a server. Publishing a
+/// release does not count. Without an answer the start of a sprint permits its
+/// merge, as after a no.
 pub(crate) const MERGE_WAITS: &str = "(p.merge_deploys IS TRUE)";
 
 /// Record "Merge when verified" for a sprint or a mini-sprint being
@@ -602,7 +603,7 @@ pub(crate) async fn launch_grant(
     Ok(())
 }
 
-/// Save whether merging deploys. When it does, every pull request waits for
+/// Save whether merging deploys to a server. When it does, every pull request waits for
 /// its own click, also under a word given before. Call `answered` once this is committed.
 pub(crate) async fn save_deploys(
     tx: &mut sqlx::PgConnection,
