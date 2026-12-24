@@ -152,12 +152,6 @@ async fn read(
         None
     };
     let (choice, fallback) = usual(&app, saved, row).unzip();
-    // One moment for the list and the chat: a turn that ends between two reads
-    // would leave its row working, with nothing left to refresh it.
-    let mut tx = app.db.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        .execute(&mut *tx)
-        .await?;
     // Each chat carries where its latest turn stands, for the chat list:
     // its status, and whether it waits on the owner (the check_in rule).
     let chats = sqlx::query_as::<_, (Uuid, Value)>(
@@ -174,7 +168,7 @@ async fn read(
     )
     .bind(LOCAL)
     .bind(page.conversation_id)
-    .fetch_all(&mut *tx)
+    .fetch_all(&app.db)
     .await?;
     if let Some(cid) = page.conversation_id
         && !chats.iter().any(|(id, _)| *id == cid)
@@ -207,9 +201,8 @@ async fn read(
     .bind(cid)
     .bind(LOCAL)
     .bind(page.before)
-    .fetch_all(&mut *tx)
+    .fetch_all(&app.db)
     .await?;
-    tx.commit().await?;
     let mut page =
         json!({"choice":choice,"conversations":conversations,"conversation_id":cid,"turns":turns});
     if standard {
