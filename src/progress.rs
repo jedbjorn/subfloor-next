@@ -471,6 +471,10 @@ fn steps(run: &Value, clock: &Value, success: bool, waits: &Waits) -> (Vec<Value
             phases.push(("review", round));
         }
     }
+    // Before the merge the finished work is used on a running copy.
+    if delivery["flow"] == 2 && delivery["part"].is_null() && !apart {
+        phases.push(("verifying", n));
+    }
     if concluded {
         phases.push(("concluding", n));
     }
@@ -493,6 +497,7 @@ fn steps(run: &Value, clock: &Value, success: bool, waits: &Waits) -> (Vec<Value
             "checking" => !receipt.is_null() || run["status"] == "verified",
             "driving" => !receipt["drive"].is_null(),
             "review" => !receipt["reviewer"].is_null() && !receipt["verdict"].is_null(),
+            "verifying" => !receipt["verified"].is_null(),
             "concluding" => !delivery["conclusion"].is_null(),
             _ => false,
         };

@@ -81,6 +81,14 @@ fn checks_question(round: usize, failing: &str) -> String {
     )
 }
 
+/// The same check-in when REV approved and it still fails in use.
+fn verify_question(round: usize, failing: &str) -> String {
+    let failing: String = failing.chars().take(200).collect();
+    format!(
+        "Round {round} was approved, but it still fails when it is used: {failing}. Nothing is merged. Keep repairing or stop?"
+    )
+}
+
 impl Plan {
     /// The zero-based round to repair when the operator said keep going.
     pub(crate) fn resume_after(&self) -> Option<usize> {
@@ -163,7 +171,9 @@ impl Sprint<'_> {
                 )
                 .await;
         }
-        let text = if self.plan.red(attempt) {
+        let text = if self.plan.fell_through(attempt) {
+            verify_question(seen, &self.plan.not_working(attempt))
+        } else if self.plan.red(attempt) {
             checks_question(seen, &objections)
         } else {
             question(seen, &objections, rewrite)

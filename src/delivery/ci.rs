@@ -46,6 +46,10 @@ impl Plan {
         {
             points.push(a.objections());
         }
+        let failed = self.not_working(attempt);
+        if !failed.is_empty() {
+            points.push(format!("failed when it was used: {failed}"));
+        }
         if let Some(ci) = round.ci.as_ref().filter(|c| !c.judged) {
             points.push(format!("failing on GitHub: {}", ci.failing.join(", ")));
         }
@@ -54,8 +58,17 @@ impl Plan {
     }
 
     /// The person ends the repairs of an approved round: its failing checks
-    /// are judged, and the approval stands. False when REV did not approve.
+    /// are judged, and the approval stands. False when REV did not approve or
+    /// it failed when it was used.
     pub(super) fn accept_checks(&mut self) -> bool {
+        if self
+            .rounds
+            .len()
+            .checked_sub(1)
+            .is_some_and(|last| self.fell_through(last))
+        {
+            return false;
+        }
         let Some(round) = self.rounds.last_mut().filter(|r| r.approved()) else {
             return false;
         };

@@ -127,6 +127,7 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
         failed: 'Finishing', stalled: 'Finishing', blocked: 'Finishing', concluded: 'Finishing',
         escalated: 'Finishing', resuming: 'Preparing the repair', limited: 'Paused · usage limit',
         continuing: 'Continuing on another model', liberties: 'Checking liberties',
+        verifying: 'Verifying', merging: 'Merging',
       }[delivery.stage] }
     case 'queued':
       if (delivery.stage === 'continuing') return { status, label: delivery.paused?.choice === 'reset'
@@ -138,7 +139,9 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
       if (delivery.stage === 'stalled' && latest?.verdict === 'stalled') return { status, label: 'REV stalled' }
       if (delivery.plan?.feasible === false) return { status, label: 'PLN found a blocker' }
       if (delivery.stage === 'concluding') return { status, label: 'Conclusion blocked' }
-      return { status, label: delivery.stage === 'changes_requested' ? 'Changes requested' : 'Blocked' }
+      if (delivery.stage === 'changes_requested')
+        return { status, label: latest?.verdict === 'approved' ? 'Verification failed' : 'Changes requested' }
+      return { status, label: 'Blocked' }
     case 'failed':
       if (delivery.stage === 'failed' && latest?.verdict === 'failed') return { status, label: 'REV rejected' }
       return { status, label: latest?.check === 'failed' ? 'Check failed' : 'Failed' }
@@ -159,8 +162,9 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
 export function roundName(rounds: DeliveryRound[], index: number, units = false) {
   const { sync } = rounds[index]
   if (sync?.resolved) return 'Conflicts resolved'
-  if (sync?.conflicts?.length) return 'Conflicts with the default branch'
-  if (sync) return 'Synced with the default branch'
+  const place = sync?.sprint ? 'the sprint branch' : 'the default branch'
+  if (sync?.conflicts?.length) return 'Conflicts with ' + place
+  if (sync) return 'Synced with ' + place
   const repairs = rounds.slice(0, index).filter(r => !r.sync).length
   return repairs ? 'Repair ' + repairs : units ? 'Combined candidate' : 'Original'
 }
@@ -188,6 +192,7 @@ export function stepLead(step: Pick<Step, 'stage' | 'round' | 'unit'>, d?: Deliv
     case 'planning': return pick(d.plan?.planner, d.plan?.route_reason)
     case 'concluding': return pick(d.conclusion?.planner, d.conclusion?.route_reason)
     case 'review': return pick(round?.reviewer, round?.route_reason)
+    case 'verifying': return pick(round?.verified?.lead, round?.verified?.route_reason)
     case 'repair': return round?.developer ? pick(round.developer, round.dev_route_reason) : pick(d.repairer, d.repair_route_reason)
     case 'development': {
       const unit = step.unit ? d.units?.find(u => u.id === step.unit) : undefined

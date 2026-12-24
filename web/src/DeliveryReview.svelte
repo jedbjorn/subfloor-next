@@ -19,6 +19,7 @@
   import Liberties from './Liberties.svelte'
   import CardOutcome from './CardOutcome.svelte'
   import UnitRuns from './UnitRuns.svelte'
+  import Verified from './Verified.svelte'
 
   let { run, delivery, inspect }: { run: Run; delivery: Delivery; inspect: (id: number) => void } = $props()
   let title = $derived(run.kind === 'sprint' ? 'Sprint review' : 'Build review')
@@ -288,6 +289,7 @@
     {#if round.gaps}
       <div><h4>Remaining gaps</h4><p>{round.gaps}</p></div>
     {/if}
+    {#if round.verified}<Verified found={round.verified}/>{/if}
     {#each round.findings ?? [] as finding}
       <div class="finding">
         <h4><span class={finding.severity === 'high' ? 'bad' : finding.severity === 'medium' ? 'warn' : 'dim'}>{finding.severity}</span>

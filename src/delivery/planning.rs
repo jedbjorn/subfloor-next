@@ -290,9 +290,10 @@ While automatic repair is on, each REV request for changes repeats the round. Th
                     ""
                 },
                 &format!(
-                    "Review history: {}\nHost dev evidence: {}",
+                    "Review history: {}\nHost dev evidence: {}{}",
                     crate::full::lean(job.full.as_ref(), json!(history)),
-                    self.evidence(job, candidate, round)
+                    self.evidence(job, candidate, round),
+                    self.verified_note()
                 ),
             )
             .await?;

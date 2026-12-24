@@ -74,6 +74,7 @@ impl Fixture {
             lead_research: None,
             records: None,
             machines: None,
+            verifying: false,
             browser: None,
             commands: Default::default(),
             scope: Vec::new(),

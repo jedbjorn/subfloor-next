@@ -220,7 +220,8 @@ impl Sprint<'_> {
     ) -> Result<String> {
         let (round, previous) = self.plan.rounds.split_last().context("Missing candidate")?;
         let history:Vec<_>=previous.iter().map(|r|json!({
-            "tree":r.tree,"assessment":r.assessment,"check":r.check,"drive_passed":r.drive.as_ref().map(|d|d.passed)
+            "tree":r.tree,"assessment":r.assessment,"check":r.check,"drive_passed":r.drive.as_ref().map(|d|d.passed),
+            "used":r.verified
         })).collect();
         let instructions = if previous.is_empty() {
             String::new()

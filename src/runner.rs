@@ -94,6 +94,9 @@ pub struct Job {
     /// The project's other machines; `broker::offered` decides per
     /// turn.
     pub machines: Option<crate::environments::broker::Grant>,
+    /// The verification of finished work: a step that only reads the
+    /// candidate, and may use the project's machines.
+    pub verifying: bool,
     /// The owner's own browser, in their chats.
     pub browser: Option<crate::operator_browser::Grant>,
     /// Command access (commands.rs) for every turn with a shell.

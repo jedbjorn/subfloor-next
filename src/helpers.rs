@@ -516,6 +516,7 @@ impl Grant {
             lead_research: None,
             records: None,
             machines: None,
+            verifying: false,
             browser: None,
             commands: base.commands,
             scope: Vec::new(),

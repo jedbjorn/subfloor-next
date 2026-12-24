@@ -18,6 +18,7 @@ mod steps;
 pub(crate) mod sync;
 mod thread;
 mod units;
+mod verify;
 pub(crate) mod yolo;
 use escalation::{Escalation, review_rounds};
 use planning::{Conclusion, Specification};
@@ -155,6 +156,9 @@ struct Round {
     /// The default branch made this round, not DEV's own work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sync: Option<sync::Synced>,
+    /// What this tree did on a running copy, once REV approved it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    verified: Option<verify::Verified>,
     #[serde(flatten)]
     assessment: Option<Assessment>,
 }
@@ -965,6 +969,8 @@ impl Sprint<'_> {
             "repair",
             &if let Some(why) = self.plan.conflict(attempt) {
                 why
+            } else if self.plan.fell_through(attempt) {
+                "DEV is fixing what failed in the verification".to_owned()
             } else if self.plan.red(attempt) {
                 "DEV is repairing the checks that failed on GitHub".to_owned()
             } else {
@@ -982,8 +988,9 @@ impl Sprint<'_> {
 {chat}{interactive}{question}
 Agreed requirements: {scope}
 Major findings: {findings}
-{checks}Host dev evidence: {evidence}
+{verification}{checks}Host dev evidence: {evidence}
 "#,
+            verification = self.plan.verification_findings(attempt),
             scope = self.scope(job).await?,
             guidance = include_str!("delivery/developer.md"),
             communication = self.dev_communication(),

@@ -153,6 +153,9 @@ def review(prompt):
     if prompt.startswith("Subfloor. Role REV. Liberty check."):
         import fixture_yolo
         return fixture_yolo.check(prompt)
+    if prompt.startswith("Subfloor. Role DEV. Verification."):
+        import fixture_verify
+        return fixture_verify.verify(prompt)
     scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
     schema = json.loads(prompt.splitlines()[-1])
     tree = schema["tree"]
@@ -328,6 +331,10 @@ def repair(prompt):
         assert "Add the second fee" in prompt
         return "Changed the calculation to include both fees."
     failing = github_checks(prompt)
+    import fixture_verify
+    fixed = fixture_verify.repair(prompt)
+    if fixed:
+        return fixed
     if '"sprint_unit":{' in prompt:
         import fixture_parallel
         return fixture_parallel.repair(prompt, failing)

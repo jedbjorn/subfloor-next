@@ -63,6 +63,7 @@ pub(crate) fn job(kind: &str, provider: &str, research: bool) -> Job {
         lead_research: grant,
         records: None,
         machines: None,
+        verifying: false,
         browser: None,
         commands: Default::default(),
         scope: Vec::new(),

@@ -343,9 +343,20 @@ export interface DeliveryRound {
   /** Checks GitHub reported red for this tree. */
   ci?: { failing: string[]; judged?: boolean }
   /** The default branch moved and made this round. `carried`: REV's approval of that round stands. */
-  sync?: { conflicts?: string[]; both?: string[]; resolved?: boolean; carried?: number }
+  sync?: { conflicts?: string[]; both?: string[]; resolved?: boolean; carried?: number; sprint?: boolean }
+  /** Its verification, once REV approved it. */
+  verified?: Verified
   evidence?: string
   gaps?: string
+}
+
+/** What was seen when the finished work was used on a running copy (`src/delivery/verify.rs`). */
+export interface Verified {
+  lead: Lead
+  route_reason?: string | null
+  machines?: string[]
+  summary: string
+  criteria: { criterion: string; result: 'seen' | 'failed' | 'production' | 'not_verified'; note?: string }[]
 }
 
 export interface Liberty {
@@ -369,7 +380,7 @@ export interface Delivery {
   bot_receipt?: Receipt
   stage: 'planning' | 'development' | 'checking' | 'driving' | 'review' | 'repair' | 'concluding' |
     'approved' | 'changes_requested' | 'blocked' | 'stalled' | 'failed' | 'concluded' | 'escalated' | 'resuming' |
-    'limited' | 'continuing' | 'liberties'
+    'limited' | 'continuing' | 'liberties' | 'verifying' | 'merging'
   /** YOLO: delivered without stopping to ask. */
   yolo?: boolean
   /** What the team decided alone: YOLO liberties, or choices after a missed question. */

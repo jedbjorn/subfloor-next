@@ -5,8 +5,8 @@
 //! takes and gives back a test box.
 //! `windows_desktop` sees and drives a Windows machine's desktop (`desktop`).
 //!
-//! Who: every project role in its chats, an Ask too, and DEV in a sprint. A
-//! planning, review or conclusion step gets none. Where: machines attached to the
+//! Who: every project role in its chats, an Ask too, and DEV in a sprint,
+//! also in its verification. A planning, review or conclusion step gets none. Where: machines attached to the
 //! run's own project. A test box needs this run's lease. Of the others, a
 //! member's work reaches the project's current one, as its checks do, and
 //! an admin's every attached one. This server and production are never
@@ -251,9 +251,9 @@ pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
 
 /// The grant, where this turn has the tools.
 pub(crate) fn offered(job: &Job) -> Option<&Grant> {
-    job.machines
-        .as_ref()
-        .filter(|_| matches!(job.kind.as_str(), "ask" | "build" | "sprint") && !job.bot_pr)
+    job.machines.as_ref().filter(|_| {
+        (matches!(job.kind.as_str(), "ask" | "build" | "sprint") || job.verifying) && !job.bot_pr
+    })
 }
 
 pub(crate) struct Spec {

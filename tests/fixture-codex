@@ -353,7 +353,7 @@ if not resumed:
     records = (["project_records", "update_project_record"] if RECORDS_WRITE in prompt
                else ["project_records"] if RECORDS_READ in prompt else [])
     machines = tools[len(without_machines([t["name"] for t in tools])):]
-    assert not machines or not judging
+    assert not machines or not judging or prompt.startswith("Subfloor. Role DEV. Verification.")
     assert all(t["type"] == "function" and not t["deferLoading"] for t in machines)
     tools = tools[:len(tools) - len(machines)]
     assert [t["name"] for t in tools] == expected + (["subfloor_docs"] if guides else []) + research + records, \

@@ -155,14 +155,6 @@ impl Plan {
         self.stage = "resuming".into();
     }
 
-    #[cfg(test)]
-    pub(super) fn conflicted(&self, attempt: usize) -> bool {
-        self.rounds
-            .get(attempt)
-            .and_then(|r| r.sync.as_ref())
-            .is_some_and(Synced::conflicted)
-    }
-
     /// Whether REV is needed for this round before its check has run.
     pub(super) fn needs_review(&self, attempt: usize) -> bool {
         !self.rounds[attempt]
@@ -200,6 +192,7 @@ impl Plan {
         );
         round.assessment = Some(approved.clone());
         round.reviewer = last.reviewer.clone();
+        round.verified = last.verified.clone();
         round.route_reason = last.route_reason.clone();
         // Checks REV already judged are not a reason to repair again.
         round.ci = last.ci.clone();
@@ -267,6 +260,7 @@ impl Sprint<'_> {
             check: if conflicted { "blocked" } else { "pending" }.into(),
             checks: Vec::new(),
             verification: String::new(),
+            verified: None,
             reviewer: None,
             route_reason: None,
             ci: None,

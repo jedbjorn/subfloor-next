@@ -1,5 +1,6 @@
 //! What an approved delivery means for its Roadmap card. With a passed Live
-//! drive the server ships the card by itself. Without one it asks the person
+//! drive, or every criterion seen working in the verification, the server
+//! ships the card by itself. Without one it asks the person
 //! once, in the chat and in Check in. PLN can say that part of the card is
 //! left; then it stays open and says what. All of it is written with the
 //! ending of the work, so a restart never asks again. Merging is separate.
@@ -23,11 +24,12 @@ pub(super) fn left(text: &str) -> Option<String> {
 }
 
 impl Plan {
-    /// Whether Live drive passed on what was approved. Units side by side
+    /// Whether what was approved was seen working, by Live drive or in the
+    /// verification. Units side by side
     /// each drove their own final candidate, synced with the ones before it.
     async fn driven(&self, tx: &mut Transaction<'_, Postgres>, id: Uuid) -> sqlx::Result<bool> {
-        if self.live_drive.is_none() {
-            return Ok(false);
+        if self.live_drive.is_none() || self.seen_working() {
+            return Ok(self.seen_working());
         }
         if self.parallel {
             return sqlx::query_scalar(

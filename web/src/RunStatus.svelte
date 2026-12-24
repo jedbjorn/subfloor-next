@@ -37,7 +37,7 @@
   // expose their live input window. Read-only PLN and REV never accept input.
   let thinking = $derived(status === 'running' && run?.status === 'running' && !stale && !stopping && !question &&
     (!run.timing || (!run.timing.interrupted && run.timing.ended_ms === null && !!step && step.stage === stage)) &&
-    (stage === 'planning' || stage === 'review' || stage === 'concluding' || step?.kind === 'report' ||
+    (stage === 'planning' || stage === 'review' || stage === 'verifying' || stage === 'concluding' || step?.kind === 'report' ||
       (run.input_open && (!stage || stage === 'development' || stage === 'repair' || stage === 'followup'))))
   let title = $derived.by(() => {
     if (stopping) return 'Stopping…'
