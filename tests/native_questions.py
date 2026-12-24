@@ -9,19 +9,19 @@ import uuid
 # Native fixtures also load through runpy under python -I.
 docs_url = runpy.run_path(str(Path(__file__).with_name("doc_urls.py")))["docs_url"]
 
-TOOL = "request_user_input"
-LAYOUT = {"id":"layout", "header":"Layout", "question":"How should the report open?", "options":[
+# Codex's own tool is off in every turn; the host's asks without holding the turn.
+NATIVE, TOOL = "request_user_input", "sf_question"
+LAYOUT = {"topic":"Layout", "question":"How should the report open?", "options":[
     {"label":"Summary first","description":"Lead with key findings."},
     {"label":"Full details","description":"Start with individual results."},
 ]}
-PERIOD = {"id":"period", "header":"Date range", "question":"Which period should it cover?", "options":[
+PERIOD = {"topic":"Date range", "question":"Which period should it cover?", "options":[
     {"label":"Last week","description":"Use the previous calendar week."},
     {"label":"Last month","description":"Use the previous calendar month."},
 ]}
 
 
 BEFORE = "Use the published figures."
-AFTER = "Include an appendix."
 CUSTOM = "Fiscal year through June"
 FOLLOW = "Remind me of my selections."
 ADVICE = "Keep the original function signature."
@@ -43,7 +43,7 @@ def respond(handler, body, home, command, api):
     def tool(name, key, **params):
         item = {"type":"function_call", "name":name, "call_id":key,
                 "id":"fc_"+key, "arguments":json.dumps(params)}
-        if name == TOOL:
+        if name == NATIVE:
             item["namespace"] = "message_user"
         elif name in ("spawn_agent","wait_agent"):
             item["namespace"] = "collaboration"
@@ -73,16 +73,16 @@ def respond(handler, body, home, command, api):
             return call(TOOL, "format", questions=[LAYOUT, PERIOD])
         if "guide" not in results:
             return call("subfloor_docs", "guide", query="admin#live-drive")
-        if "optional" not in results:
-            return call(TOOL, "optional", questions=[LAYOUT])
-        if AFTER not in inputs:
+        if "native" not in results:
+            return call(NATIVE, "native", questions=[dict(LAYOUT, id="layout", header="Layout")])
+        if CUSTOM not in inputs:
             return wait("after")
-        return finish("The appendix is included.")
+        return finish("The fiscal year is covered.")
 
     if model == "local-parent":
         if CHILD in inputs and "Subfloor. Role DEV." not in inputs:
             if not results:
-                return call(TOOL, "child", questions=[LAYOUT])
+                return call(NATIVE, "child", questions=[dict(LAYOUT, id="layout", header="Layout")])
             return finish("Refunds affect the total.")
         if not results:
             return call("spawn_agent","spawn",task_name="invoice",fork_turns="none",message=CHILD)
@@ -90,15 +90,19 @@ def respond(handler, body, home, command, api):
             return call("wait_agent","wait",timeout_ms=10000)
         return finish("Consultation ended.")
     if model == "local-missed":
-        return call(TOOL, "missed", questions=[LAYOUT]) if not results else finish("Chose the summary myself.")
+        if not results:
+            return call(TOOL, "missed", questions=[LAYOUT])
+        if "call_local" not in results:
+            return reply(handler, command(body, "sed -i 's/a - b/a + b/' calculator.py"))
+        return finish("Chose the summary myself.")
     if model == "local-cancel":
         if not results:
             return call(TOOL, "cancel", questions=[LAYOUT])
-        return finish("Unexpected continuation.")
+        return wait("cancel")
     if model in ("local-helper","local-review"):
-        # An isolated helper or review must never open a live form.
+        # An isolated helper or review must never open a form of its own.
         if "forbidden" not in results:
-            return call(TOOL, "forbidden", questions=[LAYOUT])
+            return call(NATIVE, "forbidden", questions=[dict(LAYOUT, id="layout", header="Layout")])
         if model == "local-helper":
             return finish(ADVICE)
         if "call_local" not in results:
@@ -147,18 +151,20 @@ def exercise(h, root):
         h.await_input(turn, lambda r:any(i["status"]=="accepted" and i["body"]==update for i in r["inputs"]))
         (home/(marker+"-accepted")).touch()
 
+    def waiting(turn):
+        return [q for q in api("questions?project="+project["id"])["questions"]
+                if q["status"] == "open" and q["run_id"] == turn["id"]]
+
     def answer(turn, *values, stage=None):
-        row = h.await_input(turn, lambda r:any(q["status"]=="pending" for q in r["questions"]), 25)
-        q, = api("questions")
-        assert q["run_id"] == turn["id"] and q["stage"] == stage and q["role"] == "DEV"
-        assert all(f["custom"] and not f["multiple"] and f["min"] == f["max"] == 1 for f in q["fields"])
-        if values:
-            assert len(values) == len(q["fields"])
+        """Settles what the turn asked: a choice or the person's own words."""
         if stage:
+            row = h.await_input(turn, lambda r:r["progress"] == "DEV waits for your answer", 40)
+            assert row["delivery"]["stage"] == stage
             assert len(row["delivery"]["rounds"]) == (0 if stage=="development" else 1)
-        data = {"answers":[{"choices":[v],"text":""} if isinstance(v,int)
-                           else {"choices":[],"text":v} for v in values]} if values else {"skip":True}
-        api(f"runs/{turn['id']}/questions/{q['id']}", {"id":str(uuid.uuid4()),**data})
+        rows = waiting(turn)
+        assert len(rows) == len(values), rows
+        api("questions/submit", {"id":str(uuid.uuid4()), "answers":[
+            {"id":q["id"], **({"choice":v} if isinstance(v,int) else {"comment":v})} for q,v in zip(rows,values)]})
 
     def ask(prompt, **extra):
         return api(url+"/runs", {"kind":"ask", "prompt":prompt,
@@ -166,48 +172,47 @@ def exercise(h, root):
 
     first = ask("Draft the annual report.")
     steer(first,"before",BEFORE)
+    h.await_input(first, lambda r:r["input_open"] and (home/"after").exists(), 20)
     answer(first,1,CUSTOM)
-    answer(first)
-    steer(first,"after",AFTER)
+    result = h.await_input(first, lambda r:r["answers"])
+    (home/"after-accepted").touch()
     result = h.wait_for(first,"complete")
-    assert result["answer"] == "The appendix is included."
-    assert [i["body"] for i in result["inputs"]] == [BEFORE,AFTER]
-    assert [q["status"] for q in result["questions"]] == ["sent","skipped"]
+    assert result["answer"] == "The fiscal year is covered." and result["asked"] == {"count":2,"open":0}
+    assert [i["body"] for i in result["inputs"]] == [BEFORE] and [a["place"] for a in result["answers"]] == ["live"]
     cid = first["conversation_id"]
     second = h.wait_for(ask(FOLLOW,conversation_id=cid),"complete")
-    assert second["context_stats"]["resumed"] and not second["questions"]
+    assert second["context_stats"]["resumed"]
     assert h.sql(f"SELECT count(distinct session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
-    start, steered, picked, docs, skipped, again, resumed = calls("local-ask")
+    start, steered, asked, docs, refused, again, resumed = calls("local-ask")
     assert BEFORE in str(steered["input"]) and BEFORE not in str(start["input"])
-    assert json.loads(outputs(picked)["format"]) == {"answers":{
-        "layout":{"answers":["Full details"]},"period":{"answers":[CUSTOM]}}}
+    assert "Asked Q" in str(outputs(asked)["format"]), outputs(asked)
     assert docs_url("help/admin.html#live-drive") in str(outputs(docs)["guide"])
-    assert json.loads(outputs(skipped)["optional"]) == {"answers":{}}
-    assert AFTER in str(again["input"]) and AFTER not in str(skipped["input"])
+    assert "unsupported call" in outputs(refused)["native"], outputs(refused)
+    assert "Full details" in str(again["input"][-1]) and CUSTOM in str(again["input"][-1]), again["input"][-1]
     assert FOLLOW in str(resumed["input"][-1]) and str(resumed["input"]).count(CUSTOM) == 1
-    for body in (steered,picked,docs,skipped,again,resumed):
-        assert body["tools"] == start["tools"]
+    for body in (steered,asked,docs,refused,again,resumed):
+        assert body["tools"] == start["tools"] and NATIVE not in json.dumps(body["tools"])
         assert body["prompt_cache_key"] and body["prompt_cache_key"] == start["prompt_cache_key"]
         assert body["input"][:len(start["input"])] == start["input"]
-    print("✓ Installed Codex used two question IDs, a typed answer, a guide, Skip and two corrections. Session resumed with the same tools and cache key", flush=True)
+    print("✓ Installed Codex asked two questions without waiting, went on and got the answers live. Session resumed with the same tools and cache key", flush=True)
 
     parent = api(url+"/runs", {"kind":"ask","prompt":"Check invoice handling with a helper.",
                               "selection":{"workload":"question",**lead("local-parent")}})
-    done = h.await_input(parent, lambda r:r["questions"] or r["status"]=="complete", 20)
-    assert not done["questions"],done
+    h.wait_for(parent, "complete")
     children = [c for c in calls("local-parent") if "Subfloor. Role DEV." not in str(c["input"])]
     attempted, denied = children
-    assert CHILD in str(attempted["input"]) and "root thread" in outputs(denied)["child"]
+    assert CHILD in str(attempted["input"]) and "unsupported call" in outputs(denied)["child"], outputs(denied)
+    assert not waiting(parent)
     print("✓ Installed Codex refused a native child agent's question", flush=True)
 
     cancel = api(url+"/runs", {"kind":"ask","prompt":"Prepare the report headings.",
                               "selection":{"workload":"question",**lead("local-cancel")}})
-    h.await_input(cancel,lambda r:r["questions"] and r["questions"][0]["status"]=="pending")
+    h.await_input(cancel, lambda r:(home/"cancel").exists() and r["asked"], 20)
     api("runs/"+cancel["id"]+"/cancel",{})
     stopped = h.wait_for(cancel,"cancelled")
-    assert stopped["questions"][0]["status"] == "interrupted" and not api("questions")
-    assert len(calls("local-cancel")) == 1
-    print("✓ Cancelling an installed Codex question stopped the turn before any continuation", flush=True)
+    assert stopped["asked"] == {"count":1,"open":1}
+    api("questions/submit", {"id":str(uuid.uuid4()), "answers":[{"id":waiting(cancel)[0]["id"], "agent":True}]})
+    print("✓ A stopped Codex turn keeps its question open", flush=True)
 
     helper, dev = lead("local-helper"), lead("local-build")
     api(url+"/presets", {"role":"DEV","workload":"quick",**helper})
@@ -218,14 +223,16 @@ def exercise(h, root):
     answer(run, CHANGE, stage="development")
     answer(run, EXTRA, stage="repair")
     done = h.wait_for(run,"verified",timeout=50)
-    assert [q["status"] for q in done["questions"]] == ["sent","sent"]
+    assert done["asked"] == {"count":2,"open":0}
     assert [r["verdict"] for r in done["delivery"]["rounds"]] == ["changes_requested","approved"]
     assert all(r["check"] == "passed" for r in done["delivery"]["rounds"])
     assert "+assert add(-5, 2) == -3" in done["diff"] and not (root/"test_add.py").exists()
-    build, picked, edited, repair, picked_again, tested = calls("local-build")
+    build, asked, edited, picked, repair, asked_again, tested, picked_again = calls("local-build")
+    for call in (asked, asked_again):
+        assert "the host waits for the answer for a while" in str(outputs(call)["format"]), outputs(call)
     for call, value in [(picked,CHANGE),(picked_again,EXTRA)]:
-        assert json.loads(outputs(call)["format"]) == {"answers":{"layout":{"answers":[value]}}}
-    assert ADVICE in str(outputs(picked)["consult"]) and CHANGE not in str(outputs(picked)["consult"])
+        assert value in str(call["input"][-1])
+    assert ADVICE in str(outputs(asked)["consult"])
     helper, denied = calls("local-helper")
     assert CHANGE not in str(helper) and EXTRA not in str(helper)
     review, rejected, inspected, recheck, refused, verified = calls("local-review")
@@ -240,9 +247,12 @@ def exercise(h, root):
     long = "SF_TEST_LONG_CALL" in os.environ
     h.env["SF_QUESTION_WAIT"] = "600" if long else "4"
     h.launch()
-    turn = api(url+"/runs", {"kind":"ask","prompt":"Prepare the monthly report.",
-                            "selection":{"workload":"question",**lead("local-missed")}})
-    done = h.wait_for(turn, "complete", timeout=700 if long else 30)
-    assert [q["status"] for q in done["questions"]] == ["expired"] and "question" not in done
-    assert "active decisions" in outputs(calls("local-missed")[-1])["missed"], outputs(calls("local-missed")[-1])
-    print("✓ A missed question returned the host's receipt to the same session, which decided and finished", flush=True)
+    dev = lead("local-missed")
+    turn = api(url+"/runs", {"kind":"build","prompt":"Prepare the monthly report.",
+              "selection":{"workload":"big",**dev,"expected":dev},"request_id":str(uuid.uuid4()),
+              "reviewer":{"workload":"big",**lead("local-review")},"repairs":0})
+    done = h.wait_for(turn, "blocked", timeout=700 if long else 45)
+    assert done["asked"] == {"count":1,"open":1} and "question" not in done
+    last = str(calls("local-missed")[-1]["input"][-1])
+    assert "Host receipt" in last and "active decisions" in last, last
+    print("✓ A missed question returned the host's receipt to the same session, which decided and finished. It stays open", flush=True)

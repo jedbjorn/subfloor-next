@@ -82,8 +82,9 @@ type Run = {
 | GET `/status` | `{running:number,action_needed:number}` for the operator's active/attention counts, including jobs. |
 | GET `/check-in` | Returns `{questions,active,recent,totals}` for the operator’s latest turns across current memberships. The server owner also receives their private DevOps turns before or after creating a project. Each list has up to 100 entries with run, project and conversation IDs, project name, title, role, kind, status, progress, optional question, update time and cancellation request. For `role=OPS`, `project_id` and `project_name` are absent. Use the `conversation_id` with `/ops`. The totals cover all matches. Recent issues cover the last 24 hours. `merges` lists pull requests whose merge waits on the person: `wait` is `approval` or `blocked` (on GitHub) or `yours` (their word here), then with the sprint's `unit` and `starts`, the units that wait for it. |
 | POST `/runs/{id}/set-aside` | `{}` hides this operator’s stopped question on the named run, including an owner’s OPS turn. Idempotent. It keeps the original message and does not affect a newer question or dispatch work. |
-| GET `/questions` | Lists this operator’s pending live questions with project, conversation and server time. [Answering a live question](#live-questions) keeps the original assignment. |
-| POST `/runs/{id}/questions/{batch}` | Submit one answer group or skip the group, with an idempotency key. |
+| GET `/questions` | This operator's [questions](#questions) from agents. |
+| POST `/questions/submit` | Answers, hands back or defers questions, once per submission ID. |
+| GET `/held`, POST `/runs/{id}/held/{batch}` | Commands that wait for this operator, and the answer to one. |
 | POST `/projects` | Server owner. `{path,name?,mode?,create?,verify?,target_id?,registration?}`. Absolute existing repository path or explicit creation in a missing directory. Defaults to Solo and Local. Returns the project. |
 | POST `/projects/{id}` | Project admin. `{name,mode,verify,environment_revision?,dev?}`. The environment editor handles registered targets. Returns updated project. |
 | POST `/preferences` | Partial `Preferences` changes for the authenticated operator. Omitted values remain saved. Renderer options and app theme are independent. An older client's `history_kib` is ignored: the history budget is a fixed 256 KiB. |
@@ -192,30 +193,26 @@ For a Build or an Ask of any role, on any harness, include `request_id` and one 
 
 The operator's run includes `mixed_helpers:{choices,calls}`. Each call carries `workload,phase,status,provider,model,effort,reason,input_tokens,output_tokens`. Its phase is `lead`, `repair` or `repair2`. Status is `running`, `complete`, `held`, `failed` or `cancelled`. The receipt omits the question and the answer. See [how helpers work](models.md#consult-other-models-during-a-build).
 
-## Live questions
+## Questions
 
-The full conversation carries each run’s question history. Check in and the active conversation summary use `live_question_id` for a pending question. Check in also gives the first prompt and `expires_ms`. Use the live endpoint only while that batch is pending. A stopped lead uses the separate final-question path.
+`GET /api/questions` returns `{questions}`: this operator's open questions, and those settled in the last day. `?project=ID` or `?ops=true` narrows it.
 
 ```ts
-type QuestionField = {
-  header:string, question:string, options:{label:string,description:string}[],
-  multiple:boolean, custom:boolean, min:number, max:number
-}
-type Answer = {choices:number[], text:string}
-type LiveQuestion = {
-  id:string, run_id:string, role:Role, provider:string,
-  stage:string|null, round:number|null, unit:number|null,
-  status:'pending'|'submitted'|'sent'|'skipped'|'expired'|'interrupted',
-  fields:QuestionField[], answers:Answer[]|null,
-  created_ms:number, expires_ms:number, submitted_ms:number|null, sent_ms:number|null
+type Question = {
+  id:string, number:number, project_id?:string, project_name?:string, role:Role, conversation_id?:string, chat?:string,
+  run_id?:string, list:number, position:number, topic:string, question:string, was?:string,
+  options:{label:string,description?:string,recommended?:boolean}[],
+  status:'open'|'answered'|'deferred'|'withdrawn', choice?:number, comment?:string, handed_back?:boolean,
+  reason?:string, missed?:boolean, flag?:{id:string,number:number,resolved:boolean}, delivered?:boolean,
+  created_ms:number, closed_ms?:number
 }
 ```
 
-`GET /api/questions` adds `project_id`, `project_name`, `conversation_id`, `title`, `kind`, `server_ms` and nullable `work_ref`, `feature_ref` and `unit_ref`. The last is `{number,title}` for the active DEV unit. A repair keeps the work reference and clears the unit. Times use Unix milliseconds. Display provider text as plain text. The question group belongs to the active invocation, run owner and membership grant.
+`POST /api/questions/submit` takes `{id,conversation?,answers,defer?}`. `id` is a fresh client UUID; the same submission again changes nothing. An answer is `{id,choice?,comment?}` with a zero-based choice, or `{id,agent:true,comment?}` to hand it back. `defer` is a list of `{id,comment?}`. `conversation` is the chat the operator is in. A question that is settled already returns 409, someone else's 404. The reply has the settled `questions`. A deferred question can still be answered, which resolves its flag. Display the text as plain text.
 
-`POST /api/runs/{id}/questions/{batch}` accepts exactly `{id,answers}` or `{id,skip:true}`. Supply a fresh client UUID for `id`. Provide one answer per field, in order. Use distinct zero-based choice indexes. Include both `choices` and `text`, using an empty list or string for unused input. A custom answer counts toward the field’s selection limit. The server validates available choices, custom input, shape, deadline and current access. The human-readable `cli questions` list and `cli answer` command use one-based choice numbers. `cli questions --json` preserves the API response. See [the CLI example](delivery.md#answer-a-live-question).
+A run carries `asked:{count,open}` for what it asked and `answers:[{id,place,created_ms,items}]` for what was sent back to it. `place` is `live`, `woke` or `read`. `GET /check-in` adds `asked`, one entry for each chat with open questions.
 
-An identical retry may repeat the submission key and original request. The response gives the batch `id` and current `status`. Only a successful provider pipe write counts as sent. Another client may already have answered. Refresh before retrying a conflict. The operator can still cancel a run. Steering waits for a pending exchange to clear. A reply is input to the current assignment and cannot grant permission or start work by itself.
+`GET /api/held` lists stopped commands that wait for this operator while the agent holds. `POST /api/runs/{id}/held/{batch}` takes `{id,answers:[{choices:[n],text:""}]}` with the index of **Allow**, **Deny** or, where offered, **Always allow in this project**, or `{id,skip:true}`.
 
 ## Live steering and reviewed delivery
 

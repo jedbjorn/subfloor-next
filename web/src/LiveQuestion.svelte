@@ -7,6 +7,7 @@
   import QuestionTime from './QuestionTime.svelte'
   import { Button, SectionLabel } from './lib/ui'
 
+  // A stopped command: allow it, deny it, or allow it from now on.
   let { batch, run }: { batch: LiveQuestion; run: Run } = $props()
   // The parent keys the card by the host-issued request ID. Keep the same
   // answers and retry ID through live updates and same-tab navigation.
@@ -19,14 +20,9 @@
     }
     return ws.questionDraft
   })
-  const bytes = new TextEncoder()
   let seconds = $derived(Math.ceil((batch.expires_ms - now()) / 1000))
   let locked = $derived(ws.stale || seconds <= 0 || draft.busy || draft.submitted)
-  let sizes = $derived(draft.answers.map(a => bytes.encode(a.text.trim()).length))
-  let tooLong = $derived(sizes.reduce((a, b) => a + b, 0) > 16384)
-  let counts = $derived(draft.answers.map(a => a.choices.length + Number(!!a.text.trim())))
-  let ready = $derived(!tooLong && batch.fields.every((f, i) =>
-    counts[i] >= f.min && counts[i] <= f.max && sizes[i] <= 4096))
+  let ready = $derived(draft.answers.every(a => a.choices.length))
 
   function change(index: number, answer: QuestionAnswer) {
     draft.answers[index] = answer
@@ -38,7 +34,7 @@
     if (locked || (!skip && !ready) || ws.question?.id !== batch.id || batch.expires_ms <= now()) return
     if (draft.retry?.skip !== skip) draft.retry = { id: crypto.randomUUID(), skip }
     const id = draft.retry.id
-    const body = skip ? { id, skip } : { id, answers: draft.answers.map(a => ({ choices: a.choices, text: a.text.trim() })) }
+    const body = skip ? { id, skip } : { id, answers: draft.answers }
     draft.busy = true
     draft.error = ''
     try {
@@ -55,7 +51,7 @@
   }
 </script>
 
-<section class="live-question" aria-label="Live question">
+<section class="live-question" aria-label="Allow a command?">
   {#if run.work_ref || batch.unit}
     <p class="context small dim">
       {workLabel(run)}{batch.unit ? ' · ' + unitLabel(batch.unit, run.delivery?.units) : ''}
@@ -72,41 +68,24 @@
           </SectionLabel>
         {/if}
         {field.question}
-        {#if field.multiple}
-          <span class={['hint small', { warn: counts[i] > field.max }]}>
-            Choose {field.min}{field.max !== field.min ? '–' + field.max : ''} · {counts[i]} selected
-          </span>
-        {/if}
       </legend>
       {#if options.length}
         <div class="options">
           {#each options as option, j}
             {const selected = $derived(answer.choices.includes(j))}
             <label class={{ selected }}>
-              <input type={field.multiple ? 'checkbox' : 'radio'} name={batch.id + '-' + i}
-                checked={selected} onchange={event => change(i, field.multiple
-                  ? { ...answer, choices: event.currentTarget.checked ? [...answer.choices, j] : answer.choices.filter(x => x !== j) }
-                  : { choices: [j], text: '' })}/>
+              <input type="radio" name={batch.id + '-' + i} checked={selected}
+                onchange={() => change(i, { choices: [j], text: '' })}/>
               <span>{option.label}{#if option.description}<small>{option.description}</small>{/if}</span>
             </label>
           {/each}
         </div>
       {/if}
-      {#if field.custom}
-        {const label = $derived(!options.length ? 'Your answer' : field.multiple ? 'Add your own answer' : 'Or type your own answer')}
-        <input type="text" autocomplete="off" placeholder={label} aria-label={label} value={answer.text}
-          aria-invalid={sizes[i] > 4096}
-          oninput={event => change(i, { choices: field.multiple ? answer.choices : [], text: event.currentTarget.value })}/>
-        {#if sizes[i] > 4096}<p class="bad small" role="alert">Shorten this answer to 4 KiB or less.</p>{/if}
-      {/if}
     </fieldset>
   {/each}
   <footer>
-    <div class="row small dim">
-      <span class="grow">No approvals or secrets here.</span>
-    </div>
-    {#if draft.error || tooLong}
-      <p class="small bad" role="alert">{draft.error || 'Shorten your answers to 16 KiB total.'}</p>
+    {#if draft.error}
+      <p class="small bad" role="alert">{draft.error}</p>
     {/if}
     <div class="row actions">
       <div class="grow">
@@ -133,8 +112,7 @@
   fieldset + fieldset { margin-top: 0 }
   legend { width: 100%; padding: 0; font-size: 15px; font-weight: 600 }
   legend :global(.step) { color: var(--accent); margin-bottom: 4px }
-  .hint, small { display: block; font-weight: 400; margin-top: 2px }
-  .hint:not(.warn), small { color: var(--dim) }
+  small { display: block; font-weight: 400; margin-top: 2px; color: var(--dim) }
   .options { display: grid; gap: 8px; margin-top: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 248px), 1fr)) }
   label {
     display: flex; align-items: center; gap: 10px; cursor: pointer;
@@ -145,7 +123,6 @@
   label.selected { border-color: var(--blue-edge); background: var(--selection) }
   label:focus-within { outline: 2px solid var(--accent); outline-offset: 1px }
   input { scroll-margin-block: 36px 138px }
-  input[type=text] { margin-top: 8px }
   footer {
     position: sticky; bottom: 0; border-top: 1px solid var(--line);
     background: var(--panel); padding: 8px var(--pad) 12px; border-radius: 0 0 12px 12px;
@@ -158,7 +135,6 @@
   @media (max-width: 600px) {
     .live-question { --pad: 12px }
     label { padding-block: 6px }
-    input[type=text] { font-size: 16px }
     .actions :global(.btn) { min-height: 44px }
     .actions :global(.primary) { min-width: 80px }
   }

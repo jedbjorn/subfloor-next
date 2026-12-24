@@ -221,7 +221,7 @@ async fn submission(app: &App, login: &str, s: Submission) -> Api {
     let project: Option<Uuid> =
         sqlx::query_scalar("SELECT project_id FROM questions WHERE id=$1 AND owner_login=$2")
             .bind(ids[0])
-            .bind(&login)
+            .bind(login)
             .fetch_one(&app.db)
             .await?;
     // Flags are written under the project's own edit lock.
@@ -231,7 +231,7 @@ async fn submission(app: &App, login: &str, s: Submission) -> Api {
     };
     let rows = sqlx::query_as::<_, Asked>(ASKED)
         .bind(&ids)
-        .bind(&login)
+        .bind(login)
         .fetch_all(&mut *tx)
         .await?;
     if rows.len() != ids.len() || rows.iter().any(|q| q.project_id != project) {
@@ -279,7 +279,7 @@ async fn submission(app: &App, login: &str, s: Submission) -> Api {
         "SELECT coalesce(jsonb_agg(asked_item(q.*)),'[]') FROM questions q WHERE q.id=ANY($1) AND q.owner_login=$2",
     )
     .bind(&ids)
-    .bind(&login)
+    .bind(login)
     .fetch_one(&app.db)
     .await?;
     Ok(Json(json!({ "questions": states })))

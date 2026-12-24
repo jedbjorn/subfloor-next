@@ -115,6 +115,12 @@ export class Questions {
     store('sf-questions-folded/' + this.scope, this.folded)
   }
 
+  /** The open questions of one chat of this project. */
+  showChat(conversation: string) {
+    const q = this.live.find(q => q.conversation_id === conversation && q.status === 'open')
+    if (q) this.show(q.role, q.id)
+  }
+
   /** The same, from another project's screen. */
   showIn(role: string, project?: string) {
     if (!project || this.scope.endsWith('/' + project)) this.show(role)

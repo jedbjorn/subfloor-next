@@ -251,22 +251,23 @@ export async function progress(page, url, { project, active, old, recent }, shot
   // PLN forecasts have independent origins. Only the local wait clock ticks.
   const choice = { provider: 'codex', workload: 'medium' }
   const question = await page.request.post(target + '/runs', { data: {
-    prompt: 'Choose a report layout for invoices\nPLN_ESTIMATE REV_REPAIR_STEER', kind: 'sprint',
+    prompt: 'Choose a report layout for invoices\nPLN_ESTIMATE REV_REPAIR REV_DELAY SF_ASK ' + JSON.stringify({ dev: true, repair: true, steps: [
+      { questions: [{ question: 'How should the report open?', options: [{ label: 'Summary first' }, { label: 'Full details' }] }] }] }) + ' END', kind: 'sprint',
     selection: choice, planner: choice, reviewer: { provider: 'claude', model: 'sonnet', workload: 'medium' },
   } })
   assert(question.ok())
   const { id } = await question.json()
-  const answer = async stage => {
-    const [batch] = await (await page.request.get(url + '/api/questions')).json()
-    assert.equal(batch.run_id, id)
-    assert.equal(batch.stage, stage)
-    const reply = await page.request.post(url + '/api/runs/' + id + '/questions/' + batch.id,
-      { data: { id: randomUUID(), answers: [{ choices: [0], text: '' }] } })
+  const answer = async () => {
+    const { questions } = await (await page.request.get(url + '/api/questions')).json()
+    const mine = questions.filter(q => q.run_id === id)
+    assert.equal(mine.length, 1)
+    const reply = await page.request.post(url + '/api/questions/submit',
+      { data: { id: randomUUID(), answers: [{ id: mine[0].id, choice: 0 }] } })
     assert(reply.ok())
   }
   const waiting = card('Choose a report layout')
   await waiting.getByText(/Estimate paused/).waitFor({ timeout: 15000 })
-  await answer('development')
+  await answer()
   await waiting.getByText('4 of 8 steps').waitFor()
   await waiting.getByText(/Estimate paused/).waitFor()
   await waiting.getByRole('button', { name: 'Review run' }).click()
@@ -284,16 +285,12 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await fits()
   await viewport(390, 844)
   await shot('phone-progress-question')
-  await answer('repair')
+  await answer()
   await progress.getByText(/Adjusted finish/).waitFor()
   await forecasts.getByText(/Original finish/).first().waitFor()
   await viewport(1440, 960)
   await shot('progress-answer')
   await button('Sprints').click()
-  await waiting.getByRole('button', { name: 'Steer DEV' }).waitFor()
-  const steer = await page.request.post(url + '/api/runs/' + id + '/steer',
-    { data: { id: randomUUID(), body: 'finish now', stage: 'repair', round: 2 } })
-  assert(steer.ok())
   await waiting.getByLabel('Sprint concluded').waitFor({ timeout: 15000 })
   await viewport(320, 740)
   console.log('✓ Pending repair freezes active time, answer adjusts finish and original windows remain visible')

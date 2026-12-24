@@ -337,35 +337,6 @@ async function admin() {
   assert.equal(runs.length, 7)
   console.log('✓ Read-only ADM Ask on a light phone viewport')
 }
-async function liveQuestions() {
-  // Continue the ADM chat. The fixture advertises exactly two choices,
-  // with no free-text override and private values distinct from labels.
-  await send('Choose two chart series for the monthly summary.')
-  const form = log.getByRole('region', { name: 'Live question' })
-  const answer = button('Answer', form)
-  const boxes = form.getByRole('checkbox')
-  await form.getByText('Choose 2 · 0 selected').waitFor()
-  assert.equal(await boxes.count(), 3)
-  assert.equal(await form.getByRole('textbox').count(), 0)
-  await boxes.nth(2).check()
-  assert(await answer.isDisabled())
-  await boxes.nth(0).check()
-  assert(await answer.isEnabled())
-  await boxes.nth(1).check()
-  assert(await answer.isDisabled())
-  await boxes.nth(1).uncheck()
-  await form.getByText('Choose 2 · 2 selected').waitFor()
-  await shot('question')
-  await answer.click()
-  const receipt = log.getByRole('region', { name: 'Question receipt' })
-  await receipt.getByText('Sent to OpenCode').waitFor()
-  await log.getByText('OpenCode checked the calculator.').nth(1).waitFor()
-  assert.equal(runs.length, 8)
-  assert.equal(runs.at(-1).role, 'ADM')
-  assert.match(await receipt.innerText(), /Fees.*Orders/s)
-  assert.doesNotMatch(await log.innerText(), /Credits|series-\d|api_key|toolCallId/)
-  console.log('✓ One OpenCode question on the same ADM chat, exact count, ordered labels and one reply')
-}
 async function importLegacy() {
   await page.goto(url + '&tab=settings&settings=connections')
   const profile = page.getByRole('article', { name: 'OpenCode' })
@@ -385,7 +356,6 @@ async function enabled() {
   await chats()
   await delivery()
   await admin()
-  await liveQuestions()
 }
 try {
   if (mode === 'enabled') await enabled()

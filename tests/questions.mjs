@@ -1,349 +1,184 @@
 import { strict as assert } from 'node:assert'
 
-export async function questions(page, browser, url, { project, other, turn, batch }, shot) {
-  const button = (where, name) => where.getByRole('button', { name, exact: true })
-  const card = where => where.getByRole('region', { name:'Live question' })
-  const receipt = where => where.getByRole('region', { name:'Question receipt' })
-  const message = where => where.getByLabel('Message', { exact:true })
-  const own = where => card(where).getByRole('textbox')
-  const ask = 'Choose a report layout'
-  const first = 'How should the report open?'
-  const second = 'Which period should it cover?'
+// The panel beside the chat: it opens by itself on a desktop and never on a
+// phone, sends a section, pages a long list, carries earlier questions over
+// and answers a put-off one on the Flags page.
+export async function questions(page, browser, url, { project, short, long }, shot) {
   const api = async (path, body) => {
     const response = await fetch(url + '/api/' + path, body && {
-      method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(body),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
     })
     assert(response.ok, path + ' returned ' + response.status)
     return response.json()
   }
-  const state = id => api('state?conversation=' + id)
-  const start = (prompt, settings = {}) => api('projects/' + project + '/runs',{kind:'ask',prompt,...settings})
-  const chat = run => url + '/?conversation=' + run.conversation_id
-  const theme = async (where, name) => {
-    await api('preferences', {theme:name})
+  const kit = where => {
+    const button = (name, scope = where) => scope.getByRole('button', { name, exact: true })
+    const panel = where.getByRole('complementary', { name: /^Questions from DEV, \d+ open$/ })
+    return { button, panel, widget: where.locator('.dock').getByRole('button', { name: /Show the questions$/ }),
+      fold: panel.getByRole('button', { name: /Fold the questions away$/ }), message: where.getByLabel('Message', { exact: true }),
+      card: name => panel.getByRole('region', { name }) }
+  }
+  const { button, panel, widget, fold, message, card } = kit(page)
+  const start = prompt => api('projects/' + project + '/runs', { kind: 'ask', prompt, selection: { provider: 'codex', workload: 'medium' } })
+  const open = async () => (await api('questions?project=' + project)).questions.filter(q => q.status === 'open').length
+  const until = async (what, check) => {
+    for (let n = 0; n < 150; n++) {
+      if (await check()) return
+      await page.waitForTimeout(100)
+    }
+    assert.fail(what)
+  }
+  const theme = async (name, where = page) => {
+    await api('preferences', { theme: name })
     await where.waitForFunction(value => document.documentElement.dataset.theme === value, name)
   }
-  const phone = await browser.newPage({viewport:{width:390,height:844}, hasTouch:true})
+  const fits = async (where, name) => {
+    await where.evaluate(() => document.fonts.ready)
+    const wide = await where.locator('body, main, aside.panel, aside.panel .body, aside.panel .q, aside.panel .foot, .composer')
+      .evaluateAll(rows => rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.className || el.tagName, el.scrollWidth, el.clientWidth]))
+    assert.deepEqual(wide, [], 'overflow in ' + name)
+  }
+  // Let the panel's movement end before a picture.
+  const picture = async name => { await page.waitForTimeout(400); await shot(name) }
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const first = await start(short)
+  await page.goto(url + '/?conversation=' + first.conversation_id)
+  await message.waitFor()
+  await theme('Light')
+
+  // It opens while the agent goes on, and the chat stays usable beside it.
+  await panel.getByRole('heading', { name: 'DEV asks' }).waitFor()
+  await panel.getByText('keeps working').waitFor()
+  assert.equal(await message.isEnabled(), true)
+  await picture('questions-light')
+  const [side, log] = [await panel.boundingBox(), await message.boundingBox()]
+  assert(side.x >= log.x + log.width && side.x + side.width <= 1441, 'right of the chat')
+  await fits(page, '1440')
+  const submit = panel.locator('.submit')
+  assert(await submit.isDisabled())
+  // The keyboard: 2 chooses, Enter goes on, a comment, Enter goes on.
+  await card('Question 1, Layout').getByRole('button', { name: /^1 of 2: Summary first\. Recommended by DEV/ }).focus()
+  await page.keyboard.press('2')
+  assert.equal(await card('Question 1, Layout').getByRole('button', { name: /^2 of 2/ }).getAttribute('aria-pressed'), 'true')
+  await page.keyboard.press('Enter')
+  assert(await card('Question 2, Period').getByRole('button', { name: /^1 of 2/ }).evaluate(el => el === document.activeElement))
+  await card('Question 1, Layout').getByLabel('Comment on question 1').fill('Keep it to one page')
+  assert.equal(await submit.innerText(), 'Submit 1 · defer 2')
+  await button('You decide', card('Question 2, Period')).click()
+  await card('Question 2, Period').getByText('DEV takes this').waitFor()
+  assert.equal(await submit.innerText(), 'Submit 2 · defer 1')
+  assert.equal(await submit.getAttribute('aria-label'), 'Submit 2 answers and defer 1: a low-priority flag each')
+  // Discuss names the question in the message box; the panel stays.
+  await card('Question 3, Currency').getByRole('button', { name: 'Discuss question 3 in the chat' }).click()
+  assert.match(await message.inputValue(), /^About Q\d+ \(Currency\): $/)
+  await message.fill('')
+  // Folding leaves one control just above the message box's left corner.
+  await panel.getByRole('button', { name: /^1 of 3/ }).first().focus()
+  await page.keyboard.press('Escape')
+  await panel.waitFor({ state: 'hidden' })
+  await widget.waitFor()
+  assert.equal(await widget.getAttribute('aria-label'), '3 questions open, 2 not sent. Show the questions')
+  await page.waitForTimeout(400)
+  const [mark, box] = [await widget.boundingBox(), await page.locator('.composer').first().boundingBox()]
+  assert(mark.y + mark.height <= box.y + box.height && mark.x - box.x < 60, JSON.stringify([mark, box]))
+  await picture('questions-folded')
+  // What is not sent stays on this device, and so does the fold.
+  await page.reload()
+  await widget.click()
+  await panel.waitFor()
+  assert.equal(await card('Question 1, Layout').getByLabel('Comment on question 1').inputValue(), 'Keep it to one page')
+  assert.equal(await submit.innerText(), 'Submit 2 · defer 1')
+  await theme('Dark')
+  await picture('questions-dark')
+  await submit.click()
+  await panel.waitFor({ state: 'detached', timeout: 15000 }).catch(() => panel.waitFor({ state: 'hidden' }))
+  const answers = page.getByRole('region', { name: 'Your answers' })
+  await answers.getByText('You answered 2 of 3').waitFor()
+  assert.match(await answers.innerText(), /Full details · Keep it to one page[\s\S]*DEV decides[\s\S]*1 deferred/)
+  assert.equal(await open(), 0)
+  await picture('questions-answered')
+  console.log('✓ The panel opens beside a working agent, folds to its widget, keeps unsent answers and submits a section')
+
+  // The Flags page answers a question that was put off, in place.
+  await page.goto(url + '/?project=' + project + '&tab=Flags')
+  const flag = page.getByRole('article').filter({ hasText: 'Which currency do the totals use?' }).first()
+  await button('Answer', flag).click()
+  await flag.getByRole('button', { name: '3 of 3: Both' }).click()
+  await picture('questions-flag')
+  await button('Send to DEV', flag).click()
+  await until('the flag is resolved', async () => (await api('projects/' + project + '/plan')).flags.every(f => f.resolved))
+  await until('the answer arrived', async () => (await api('questions?project=' + project)).questions.every(q => q.delivered !== false))
+  console.log('✓ A put-off question is answered from its flag, which resolves it')
+
+  // A long list has pages. Next only moves; Submit sends the page.
+  const second = await start(long)
+  await page.goto(url + '/?conversation=' + second.conversation_id)
+  await panel.getByRole('button', { name: 'Questions 1 to 10, 10 open' }).waitFor()
+  await fits(page, 'pages')
+  await card('Question 1, Column 1').getByRole('button', { name: /^1 of 2/ }).click()
+  await panel.getByRole('button', { name: 'Next', exact: true }).click()
+  await card('Question 11, Column 11').waitFor()
+  assert.equal(await open(), 12)
+  await panel.getByRole('button', { name: 'Questions 1 to 10, 10 open, 1 not sent' }).waitFor()
+  await button('Previous page', panel).click()
+  await picture('questions-pages')
+  assert.equal(await submit.innerText(), 'Submit 1 · defer 9')
+  await button('You decide', card('Question 2, Column 2')).click()
+  for (let n = 3; n <= 10; n++) await card(`Question ${n}, Column ${n}`).getByRole('button', { name: /^2 of 2/ }).click()
+  assert.equal(await submit.innerText(), 'Submit')
+  await submit.click()
+  await card('Question 11, Column 11').waitFor()
+  await until('two left', async () => await open() === 2)
+  console.log('✓ A long list goes page by page')
+
+  // A new chat of the role carries them over; another role's does not.
+  await page.getByRole('button', { name: 'New chat', exact: true }).first().click()
+  await panel.getByRole('heading', { name: 'From earlier chats' }).waitFor()
+  assert.equal(await submit.count(), 0)
+  await panel.getByRole('button', { name: /Which rule applies to column 11/ }).click()
+  await picture('questions-earlier')
+  await button('Defer all', panel).click()
+  await panel.getByText('2 deferred').waitFor()
+  await button('Undo', panel).click()
+  await panel.getByRole('button', { name: /Which rule applies to column 12/ }).waitFor()
+  assert.equal(await open(), 2)
+  await page.locator('.rail').getByRole('button', { name: /^PLN\b/ }).click()
+  await panel.waitFor({ state: 'detached' }).catch(() => panel.waitFor({ state: 'hidden' }))
+  assert.equal(await widget.count(), 0)
+  console.log('✓ A new chat of the same role shows what is open from earlier chats')
+
+  // A phone: only the widget until the person opens it, then the whole chat.
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   const issues = []
   phone.on('pageerror', e => issues.push(e.message))
   phone.setDefaultTimeout(7500)
+  const small = kit(phone)
   const snap = async name => {
-    if (!process.env.SF_SCREENSHOTS) return
-    // Let Chromium finish drawing the transient touch highlight.
-    await phone.waitForTimeout(300)
-    await phone.screenshot({path:process.env.SF_SCREENSHOTS + '/' + name + '.png',animations:'disabled'})
+    await phone.waitForTimeout(400)
+    if (process.env.SF_SCREENSHOTS) await phone.screenshot({ path: process.env.SF_SCREENSHOTS + '/' + name + '.png' })
   }
-  const fits = async (where, height) => {
-    await where.evaluate(() => document.fonts.ready)
-    const overflow = await where.locator('body, main, .scroll, .live-question, fieldset, legend, footer, .exchange, dialog article')
-      .evaluateAll(rows => rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.tagName, el.scrollWidth, el.clientWidth]))
-    assert.deepEqual(overflow, [])
-    const actions = card(where).locator('footer')
-    const bounds = await actions.boundingBox()
-    assert(bounds && bounds.y >= 0 && bounds.y + bounds.height <= height + 1, JSON.stringify(bounds))
-    const lines = await actions.locator('.small .grow').evaluate(el => {
-      const range = document.createRange()
-      range.selectNodeContents(el)
-      return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size
-    })
-    assert(lines > 0 && lines <= 3, 'Guidance uses ' + lines + ' lines')
-  }
-  const posts = []
-  async function keyboard(field) {
-    await field.focus()
-    await phone.evaluate(() => {
-      Object.defineProperty(visualViewport,'height',{value:365, configurable:true})
-      visualViewport.dispatchEvent(new Event('resize'))
-    })
-    await phone.waitForFunction(() => document.querySelector('#app').clientHeight === 365)
-    // The resized transcript uses a ResizeObserver to bring the focused
-    // field into view. Check against the actual header and sticky footer.
-    await phone.waitForFunction(() => {
-      const input = document.activeElement
-      const transcript = input.closest('.scroll')
-      const footer = transcript?.querySelector('.live-question footer')
-      if (!input.matches('.live-question input[type=text]') || !footer) return false
-      const box = input.getBoundingClientRect()
-      return box.top >= transcript.getBoundingClientRect().top &&
-        box.bottom <= footer.getBoundingClientRect().top &&
-        document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === input
-    }, null, {timeout: 2000})
-    await fits(phone,365)
-    await phone.evaluate(() => {
-      delete visualViewport.height
-      visualViewport.dispatchEvent(new Event('resize'))
-    })
-    await phone.waitForFunction(() => document.querySelector('#app').clientHeight === 680)
-  }
-  let reads = 0
-  for (const client of [page, phone]) {
-    client.on('request', request => {
-      const path = new URL(request.url()).pathname
-      if (request.method() === 'POST') posts.push({ path, data:request.postDataJSON() })
-      else if (['/api/questions','/api/state','/api/check-in'].includes(path)) reads++
-    })
-  }
-  const check = button(phone,'Check in')
-  const panel = phone.getByRole('dialog',{name:'Check in'})
-  const answer = button(phone,'Answer')
-  const close = async () => {
-    await check.tap()
-    await panel.getByText('No questions waiting.').waitFor()
-    await button(panel,'Close').tap()
-  }
-  try {
-    await page.goto(url + '/?conversation=' + turn.conversation_id)
-    await card(page).getByText(first, {exact:false}).waitFor()
-    await fits(page,850)
-    assert(await button(page,'Steer agent').isHidden())
-    assert(await button(page,'Cancel').isVisible())
-    assert.equal(await page.locator('.current .thinking').count(),0)
-    await shot('question')
-    await phone.goto(url + '/?project=' + other + '&draft=DEV')
-    await message(phone).fill('Keep this export draft for later')
-    await check.tap()
-    await panel.getByText(first).waitFor()
-    assert.equal(await button(panel,'Set aside').count(),0)
-    await panel.getByRole('timer').waitFor()
-    await snap('question-check-in')
-    await button(panel,'Answer in chat').tap()
-    await card(phone).waitFor()
-    assert.equal(new URL(phone.url()).searchParams.get('conversation'),turn.conversation_id)
-    await phone.goBack()
-    await message(phone).waitFor()
-    assert.equal(await message(phone).inputValue(),'Keep this export draft for later')
-    await phone.goForward()
-    await card(phone).waitFor()
-    await phone.reload()
-    await card(phone).getByText(second, {exact:false}).waitFor()
-    await fits(phone,844)
-    assert(await answer.isDisabled())
-    assert.equal(await card(phone).getByRole('radio').count(),4)
-    assert.equal(await card(phone).locator('.help-link').count(),0)
-    const timer = card(phone).getByRole('timer')
-    const before = reads
-    const initial = await timer.innerText()
-    await phone.waitForFunction(value => document.querySelector('.live-question [role=timer]').innerText !== value, initial)
-    assert.equal(reads, before, 'The countdown should use the existing server clock')
-    const summary = card(phone).getByRole('radio',{name:/Summary first/})
-    await summary.tap()
-    assert(await answer.isDisabled())
-    await own(phone).nth(0).fill('Show trends')
-    assert(!await summary.isChecked())
-    await summary.tap()
-    assert.equal(await own(phone).nth(0).inputValue(),'')
-    await card(phone).getByText('Last week',{exact:false}).tap()
-    await own(phone).nth(1).fill('Last quarter')
-    assert.equal(await card(phone).getByRole('radio',{checked:true}).count(),1)
-    await snap('question-phone')
-    await theme(phone,'Light')
-    await phone.setViewportSize({width:320,height:680})
-    await fits(phone,680)
-    await snap('question-small')
-    await own(phone).nth(1).fill('水'.repeat(1366))
-    await card(phone).getByRole('alert').waitFor()
-    assert(await answer.isDisabled())
-    await own(phone).nth(1).fill('Last quarter')
-    await keyboard(own(phone).nth(1))
-    await button(phone,'Back to chats').tap()
-    await phone.locator('.threads .item').filter({ has: phone.getByLabel('Live question', { exact: true }) }).tap()
-    assert.equal(await own(phone).nth(1).inputValue(),'Last quarter')
-    assert(await summary.isChecked())
-    await phone.context().setOffline(true)
-    await phone.getByText(/Showing last known activity/).waitFor()
-    assert(await answer.isDisabled())
-    await phone.context().setOffline(false)
-    await phone.getByText(/Showing last known activity/).waitFor({state:'hidden'})
-    assert(await answer.isEnabled())
-    await fits(page,850)
-    await shot('question-light')
-    assert.deepEqual(posts,[])
-    // First request never arrives. The exact retry succeeds but loses its
-    // HTTP response. Both tabs should settle on one durable exchange.
-    await phone.route('**/api/runs/*/questions/*', async route => {
-      if (posts.length === 2) assert((await route.fetch()).ok())
-      await route.abort('connectionreset')
-    }, {times:2})
-    await answer.tap()
-    await card(phone).getByRole('alert').filter({ hasText:'Retry' }).waitFor()
-    await answer.tap()
-    await receipt(page).getByText('Sent to Codex').waitFor()
-    await receipt(phone).getByText('Last quarter').waitFor()
-    assert.equal(posts.length,2)
-    assert.deepEqual(posts[0],posts[1])
-    assert.equal(posts[0].path,'/api/runs/' + turn.id + '/questions/' + batch)
-    assert.deepEqual(posts[0].data.answers,[{choices:[0],text:''},{choices:[],text:'Last quarter'}])
-    await page.getByText('Investigated in read-only mode.').first().waitFor()
-    await page.reload()
-    await receipt(page).getByText('Summary first').waitFor()
-    assert.equal(await receipt(page).count(),1)
-    assert.doesNotMatch(await receipt(page).innerText(),/Full details|Last month/)
-    assert.equal((await state(turn.conversation_id)).runs.length,1)
-    await close()
-    await phone.setViewportSize({width:390,height:844})
-    await snap('question-receipt')
-    console.log('✓ CLI request, private Check in, touch, reconnect, scoped drafts, UTF-8 bounds and lost-reply retry')
-    // A different client starts work while the desktop has an ordinary
-    // unsent message. Selecting a choice must never dispatch that draft.
-    const saved = 'Use the previous totals and finish now.'
-    await message(page).fill(saved)
-    const another = await start('Long running exports need a clearer summary. ' + ask + '.', {
-      conversation_id:turn.conversation_id,
-    })
-    await card(page).waitFor()
-    const firstOption = card(page).getByRole('radio').first()
-    await firstOption.focus()
-    await page.keyboard.press('Space')
-    await page.keyboard.press('ArrowRight')
-    assert(await card(page).getByRole('radio').nth(1).isChecked())
-    await page.keyboard.press('Tab')
-    assert(await own(page).evaluate(el => document.activeElement === el))
-    await page.keyboard.press('Enter')
-    assert.equal(posts.length,2)
-    for (const role of ['Skip','Answer']) {
-      await page.keyboard.press('Tab')
-      assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()),role)
-    }
-    await page.keyboard.press('Enter')
-    await receipt(page).getByText('Full details').waitFor()
-    await button(page,'Use for this turn').waitFor()
-    assert.equal(await message(page).inputValue(),saved)
-    assert(await button(page,'Steer agent').isDisabled())
-    await button(page,'Use for this turn').click()
-    await button(page,'Steer agent').click()
-    await page.getByLabel('Accepted by Codex').waitFor()
-    await page.locator('.reply .markdown').getByText(/Applied Use the previous totals/).waitFor()
-    assert.equal(posts.length,4)
-    assert.equal(posts[3].path,'/api/runs/' + another.id + '/steer')
-    const continued = (await state(turn.conversation_id)).runs
-    assert.equal(continued.length,2)
-    assert(continued[1].context_stats.resumed)
-    // The receipt's status is a glyph; its words are the accessible name.
-    const log = await page.getByRole('log').evaluate(el => {
-      const copy = el.cloneNode(true)
-      for (const mark of copy.querySelectorAll('[aria-label]')) mark.append(mark.getAttribute('aria-label'))
-      return copy.textContent
-    })
-    assert(log.indexOf('Full details') < log.indexOf('Accepted by Codex'))
-    console.log('✓ Keyboard answer, separate draft, continued steering and chronological transcript on the original turn')
-
-    await phone.setViewportSize({width:320,height:680})
-    await button(phone,'Back to chats').tap()
-    await button(phone,'New chat').tap()
-    await message(phone).fill(ask + ' for monthly totals.')
-    await button(phone,'Send message').tap()
-    await card(phone).waitFor()
-    await fits(phone,680)
-    await snap('question-skip')
-    const skipped = posts.at(-1)
-    assert.equal(skipped.path, '/api/projects/' + project + '/runs')
-    await own(phone).fill('Do not send this draft')
-    await button(phone,'Skip').tap()
-    await receipt(phone).getByText('Skipped').waitFor()
-    assert.deepEqual(Object.keys(posts.at(-1).data).sort(),['id','skip'])
-    assert(posts.at(-1).data.skip)
-    await phone.reload()
-    await receipt(phone).getByText('Skipped').waitFor()
-    assert.doesNotMatch(await phone.getByRole('log').innerText(),/Do not send/)
-    const cancel = await start(ask + ' for the invoice summary.')
-    await phone.goto(chat(cancel))
-    const unsent = 'Compare net and gross totals.'
-    await own(phone).fill(unsent)
-    await button(phone,'Cancel').tap()
-    await receipt(phone).getByText('Interrupted').waitFor()
-    assert.equal(posts.at(-1).path,'/api/runs/' + cancel.id + '/cancel')
-    await phone.getByRole('log').locator('.status.cancelled').waitFor()
-    await receipt(phone).getByText(unsent).waitFor()
-    await phone.evaluate(() => {
-      navigator.clipboard.writeText = async value => { window.copied = value }
-    })
-    await button(phone,'Copy unsent reply').tap()
-    await receipt(phone).getByText('Copied').waitFor()
-    assert.equal(await phone.evaluate(() => window.copied),unsent)
-    assert.equal(await message(phone).inputValue(),'')
-    assert(!JSON.stringify((await state(cancel.conversation_id)).runs).includes(unsent))
-    await phone.reload()
-    await receipt(phone).getByText('Interrupted').waitFor()
-    assert.equal(await button(phone,'Copy unsent reply').count(),0)
-    const beforeExpiry = posts.length
-    const expired = await start(ask + ' and a date range for a moment.')
-    await phone.goto(chat(expired))
-    await receipt(phone).getByText('Expired').waitFor()
-    assert(await answer.isHidden())
-    for (const text of [first, second, 'Summary first', 'Full details', 'Last week', 'Last month']) {
-      assert((await receipt(phone).innerText()).includes(text))
-    }
-    await check.tap()
-    // The agent decided a missed question itself: nothing waits here.
-    assert.equal(await panel.getByText(first).count(),0)
-    assert.equal(await panel.getByRole('timer').count(),0)
-    await phone.keyboard.press('Escape')
-    assert.equal(posts.length,beforeExpiry)
-    console.log('✓ Skip, cancel and a missed question keep the complete batch in the chat without another assignment')
-
-    const feature = await api('projects/' + project + '/features', {
-      title:'Reconcile quarterly invoice totals across all business units, tax rates, currencies and regional reporting groups',
-      status:'next', criteria:'All totals include tax.',
-    })
-    const build = await start(ask + ' for invoices. Include both net and gross balances in all regional totals. REV_REPAIR', {
-      kind:'build', feature_id:feature.id, selection:{provider:'codex',workload:'medium'},
-      reviewer:{provider:'claude',workload:'medium',model:'sonnet'}, repairs:1,
-    })
-    await button(page,'Sprints').click()
-    const mini = page.locator('.board article').filter({ hasText:'for invoices' })
-    await mini.getByLabel('Waiting for your answer').waitFor()
-    await mini.locator('.bar.paused').waitFor()
-    assert(await button(mini,'Steer DEV').isHidden())
-    await button(mini,'Review run').click()
-    await button(page,'Answer in chat').click()
-    const [active] = (await state(build.conversation_id)).runs
-    assert.equal(active.delivery.rounds.length,0)
-    await phone.goto(chat(build))
-    await phone.locator('.chatbar').getByText(/Quick fix #1 · Choose a report layout/).waitFor()
-    await phone.locator('.feature').getByText('Feature #' + feature.number + ' · ' + feature.title).waitFor()
-    await own(phone).fill('Local draft')
-    await keyboard(own(phone))
-    await card(page).getByRole('radio').first().check()
-    await button(page,'Answer').click()
-    await receipt(page).getByText('Sent to Codex').waitFor()
-    await card(page).waitFor({timeout:15000})
-    assert(await button(page,'Answer').isDisabled())
-    const literal = 'Keep <summary> and [dates](?tab=docs) as text.'
-    await own(page).fill(literal)
-    await button(page,'Answer').click()
-    const repair = receipt(page).filter({hasText:'Repair 1'})
-    await repair.getByText(literal).waitFor()
-    assert.equal(await repair.locator('a, summary').count(),0)
-    await button(page,'Review changes').waitFor({timeout:15000})
-    const [result] = (await state(build.conversation_id)).runs
-    assert.equal(result.id,build.id)
-    assert.equal(result.status,'verified')
-    assert.deepEqual(result.delivery.rounds.map(r => r.check),['passed','passed'])
-    assert.deepEqual(result.questions.map(q => q.stage),['development','repair'])
-    assert.equal(posts.length,beforeExpiry + 2)
-    assert.deepEqual(posts.slice(-2).map(p => p.path),result.questions.map(q => '/api/runs/' + build.id + '/questions/' + q.id))
-    console.log('✓ Mini-sprint, paused progress, Review, repair, escaped text and two passing checks on one run')
-    const multi = await start('Choose report sections for the quarterly review.', {
-      selection:{provider:'claude',workload:'question',model:'sonnet'},
-    })
-    await phone.goto(chat(multi))
-    const choices = card(phone).getByRole('checkbox')
-    await choices.nth(0).tap()
-    await choices.nth(1).tap()
-    await own(phone).fill('Next steps')
-    assert.equal(await card(phone).getByRole('checkbox',{checked:true}).count(),2)
-    await fits(phone,680)
-    await snap('question-multiple-small')
-    await phone.setViewportSize({width:390,height:844})
-    await theme(phone,'Dark')
-    await snap('question-multiple')
-    await answer.tap()
-    await receipt(phone).getByText('Sent to Claude Code').waitFor()
-    assert.deepEqual(posts.at(-1).data.answers,[{choices:[0,1],text:'Next steps'}])
-    assert.match(await receipt(phone).innerText(),/Overview.*Trends.*Next steps/s)
-    await phone.getByRole('log').locator('.status.complete').waitFor()
-    assert.equal((await state(multi.conversation_id)).runs.length,1)
-    console.log('✓ Claude Code multiple selections and a custom reply from a phone')
-    assert.deepEqual(issues,[])
-  } finally { await phone.close() }
+  await phone.goto(url + '/?conversation=' + second.conversation_id)
+  await small.widget.waitFor()
+  assert.equal(await small.panel.count(), 0)
+  await fits(phone, 'phone chat')
+  await snap('phone-widget')
+  await small.widget.click()
+  await small.card('Question 11, Column 11').waitFor()
+  await fits(phone, 'phone panel')
+  await snap('phone-questions-dark')
+  await theme('Light', phone)
+  await snap('phone-questions-light')
+  await small.fold.click()
+  await small.widget.waitFor()
+  await small.widget.click()
+  await small.card('Question 11, Column 11').getByRole('button', { name: /^1 of 2/ }).click()
+  await phone.setViewportSize({ width: 320, height: 640 })
+  await fits(phone, '320')
+  await small.panel.locator('.submit').click()
+  await until('none left', async () => await open() === 0)
+  await phone.getByRole('region', { name: 'Your answers' }).last().waitFor()
+  assert.deepEqual(issues, [])
+  await phone.close()
+  console.log('✓ On a phone the widget opens the panel, and nothing else does')
 }

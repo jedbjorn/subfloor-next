@@ -229,7 +229,7 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
         if provider=="claude":
             # REV has the shell, the web, sub-agents and research; no questions or writes.
             assert tools-{"DeferredToolPlaceholder"}=={"Read","Glob","Grep","Bash","WebSearch","WebFetch","Agent",
-                *("mcp__subfloor__"+t for t in ("subfloor_docs","research","research_result","project_records"))},tools
+                *("mcp__subfloor__"+t for t in ("subfloor_docs","research","research_result","project_records","sf_question"))},tools
             outputs = {p["tool_use_id"]:p for m in inspected[key] for p in m["content"] if isinstance(p,dict) and p["type"]=="tool_result"}
             assert "return a + b" in str(outputs["toolu_read0"]) and "+    return a + b" in str(outputs["toolu_read1"])
             assert str(sibling) in str(inspected[key])

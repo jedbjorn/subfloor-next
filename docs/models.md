@@ -87,7 +87,7 @@ A project's own key of the same kind (**Settings → Tokens**) replaces the glob
 
 | Use | Scope |
 | --- | --- |
-| Ask | PLN, DEV, REV and ADM, with a shell and no file edits. Project admins can have ADM run a [dev setup operation](admin.md#give-adm-a-setup-goal). Native session continuation, steering and [live questions](delivery.md#answer-a-live-question) are supported. |
+| Ask | PLN, DEV, REV and ADM, with a shell and no file edits. Project admins can have ADM run a [dev setup operation](admin.md#give-adm-a-setup-goal). Native session continuation, steering and [questions](delivery.md#answer-questions) are supported. |
 | Build and sprint | DEV edits files in the conversation checkout, in one or several work units. The host still runs the saved check. |
 | Review, planning, conclusion and read-only reports | A fresh session on the host's read-only copy of the candidate, with the shell and web of an Ask and [a writable copy for tests](#command-access). |
 | DevOps | No files, shell or web, as on the other harnesses. The host carries out the operation it picks. |
@@ -145,7 +145,7 @@ Open **Settings → General → Chat history** from the selected chat to inspect
 
 Upgrading to 0.3.0 can require a one-time clean handoff for an older session. The role instructions now include how to stop for an operator decision. Later compatible turns reuse the native thread. There is no fixed turn cutoff.
 
-Changing provider or model starts a fresh session. Scope changes such as switching from Ask to Build can also require a fresh session. The handoff includes saved operator prompts, accepted live updates, [live questions](delivery.md#answer-a-live-question) with replies sent to the agent and final answers from answered turns in the chat. The native session files and their tool traces stay in the provider profile on the server. An interrupted or unsuccessful native dispatch may require starting fresh with saved text.
+Changing provider or model starts a fresh session. Scope changes such as switching from Ask to Build can also require a fresh session. The handoff includes saved operator prompts, accepted live updates, [questions](delivery.md#answer-questions) with your answers and final answers from answered turns in the chat. The native session files and their tool traces stay in the provider profile on the server. An interrupted or unsuccessful native dispatch may require starting fresh with saved text.
 
 In a [planned sprint with several DEV units](delivery.md#split-a-larger-build-into-work-units), compatible editing assignments can reuse the same native session. A read-only investigation has its own inspection session. If the primary reaches the reserve during the sprint, a permitted fallback receives a clean handoff, the current spec and the completed units’ findings. Use each unit’s detail to check the actual lead and any accepted correction.
 

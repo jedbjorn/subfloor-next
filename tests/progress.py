@@ -348,26 +348,27 @@ def check(request, sql, wait, during, root, user, cli):
     assert all(row["id"] != question["id"] for row in report())
     print("✓ Ordered unit receipts, cap and model matching, independent clocks and skipped work", flush=True)
 
-    # Exercise both live DEV windows, including unit and repair projections.
-    pending = launch("Choose a report layout QUESTION_SCOPE REV_REPAIR UNITS_CHAIN PLN_ESTIMATE",
-                     selection=codex, reviewer=claude, planner=claude, kind="sprint", max_units=3)
-    for stage, answer in [("development", "Keep headings compact"), ("repair", "Preserve the footer")]:
-        turn = during(pending, lambda r: any(q["status"] == "pending" and q["stage"] == stage
-                                             for q in r["questions"]))
-        batch = turn["questions"][-1]
+    # Both waits of a sprint for its person: after the unit and after the repair.
+    from questions import question as asks, script
+    pending = launch("Choose a report layout" + script({"questions": [asks("How should the report open?")]}, dev=True, repair=True)
+                     + " REV_REPAIR PLN_ESTIMATE", selection=codex, reviewer=claude, planner=claude, kind="sprint")
+    for stage in ("development", "repair"):
+        turn = during(pending, lambda r: r["progress"] == "DEV waits for your answer" and r["delivery"]["stage"] == stage)
         card = next(r for r in board()["sprints"] if r["id"] == pending["id"])
         clock = card["timing"]
-        assert not card["questions"] and "How should the report open?" not in json.dumps(clock)
-        assert batch["created_ms"] <= clock["waiting_at_ms"] < clock["waiting_until_ms"] == batch["expires_ms"]
+        assert "How should the report open?" not in json.dumps(clock)
+        assert clock["waiting_at_ms"] < clock["waiting_until_ms"], clock
         assert pending["id"] not in json.dumps(request("state?project=" + pid, remote=user))
-        request(f"runs/{pending['id']}/questions/{batch['id']}",
-                {"id": str(uuid.uuid4()), "answers": [{"choices": [], "text": answer}]})
+        open_one, = [q for q in request("questions")["questions"] if q["run_id"] == pending["id"]]
+        time.sleep(.3)
+        request("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": open_one["id"], "choice": 0}]})
+        during(pending, lambda r: r["progress"] != "DEV waits for your answer")
     done = wait(pending, "verified")
     clock = done["timing"]
-    waits = [q["submitted_ms"] - q["created_ms"] for q in done["questions"]]
-    assert len(waits) == 2 and min(waits) > 0
+    waits = [int(n) for n in sql(f"SELECT run_ms(closed_at)-run_ms(waited_at) FROM questions WHERE run_id='{pending['id']}' ORDER BY number").splitlines()]
+    assert len(waits) == 2 and min(waits) >= 300
     assert "waiting_at_ms" not in clock and "waiting_until_ms" not in clock
-    assert [s["wait_ms"] for s in clock["steps"] if s.get("wait_ms")] == waits
+    assert [s["wait_ms"] for s in clock["steps"] if s.get("wait_ms")] == waits, (clock["steps"], waits)
     assert clock["planner"]["wait_ms"] == clock["wait_ms"] == sum(waits)
     assert clock["planner"]["actual_seconds"] == (clock["ended_ms"] - clock["planner"]["at_ms"] - sum(waits))/1000
     measured = next(r for r in report() if r["id"] == done["id"])

@@ -5,22 +5,24 @@ from pathlib import Path
 import time
 import uuid
 
-TOOL = "AskUserQuestion"
-SECTIONS = dict(header="Sections", question="Which sections should the report include?", multiSelect=True,
-                options=[dict(label="Overview", description="Summarize key findings."),
+# Its own tool is off in every turn; the host's asks without holding the turn.
+NATIVE = "AskUserQuestion"
+TOOL = "mcp__subfloor__sf_question"
+SECTIONS = dict(topic="Sections", question="Which section should the report start with?",
+                options=[dict(label="Overview", description="Summarize key findings.", recommended=True),
                          dict(label="Trends", description="Compare results over time.")])
-FORMAT = dict(header="Format", question="Which report format?", multiSelect=False,
+FORMAT = dict(topic="Format", question="Which report format?",
               options=[dict(label="Summary", description="One page."),
                        dict(label="Full report", description="Include individual results.")])
-SCOPE = dict(header="Tests", question="Which cases should the calculator cover?", multiSelect=False,
+SCOPE = dict(topic="Tests", question="Which cases should the calculator cover?",
              options=[dict(label="Invoices", description="Check positive inputs."),
                       dict(label="Refunds", description="Include negative values.")])
 ASK = "Draft an annual report."
 BEFORE = "Use provisional figures."
-AFTER = "Keep the original units."
+PROJECTIONS = "Projections too"
 FOLLOW = "Remind me of my selections."
 CANCEL = "Prepare a quarterly report."
-MISSED = "Prepare a monthly report."
+MISSED = "MISSED Fix calculator totals."
 BLOCK = "Check file visibility."
 OUTSIDE = "Check the workspace boundary."
 BUILD = "Fix calculator totals."
@@ -29,7 +31,7 @@ CANARY = "outside-calculator-3172"
 READ = {"Read", "Glob", "Grep"}
 WORK = {"Bash", "WebSearch", "WebFetch", "Agent"}
 # The daemon's own tools: a review has all but the one that writes records.
-LEAD = {"mcp__subfloor__" + t for t in ("subfloor_docs", "research", "research_result", "project_records", "update_project_record")}
+LEAD = {"mcp__subfloor__" + t for t in ("subfloor_docs", "research", "research_result", "project_records", "update_project_record", "sf_question")}
 
 
 def outputs(body):
@@ -77,17 +79,16 @@ def respond(handler, body, home, api):
             return hold("before")
         if "toolu_report" not in results:
             return tool(TOOL, "report", questions=[SECTIONS, FORMAT])
-        if "toolu_optional" not in results:
-            return tool(TOOL, "optional", questions=[FORMAT, SECTIONS])
-        if AFTER not in inputs:
+        if "toolu_native" not in results:
+            return tool(NATIVE, "native", questions=[dict(question="Which one?", header="One", multiSelect=False,
+                options=[dict(label="A", description="a"), dict(label="B", description="b")])])
+        if PROJECTIONS not in inputs:
             return hold("after")
         return finish("The units are unchanged.")
-    if MISSED in inputs:
-        return finish("Chose the overview myself.") if results else tool(TOOL, "missed", questions=[SECTIONS])
     if CANCEL in inputs:
         if not results:
             return tool(TOOL, "cancel", questions=[SECTIONS])
-        return finish("Unexpected continuation.")
+        return hold("cancel")
     if OUTSIDE in inputs:
         if not results:
             return tool("Write", "outside", file_path=str(home.parent/"outside.txt"), content="Denied")
@@ -96,7 +97,7 @@ def respond(handler, body, home, api):
         if not results:
             return tool(TOOL, "secret", questions=[dict(FORMAT, question="Is ghp_"+"a1B2"*9+" the right one?")])
         if "toolu_duplicate" not in results:
-            return tool(TOOL, "duplicate", questions=[FORMAT, FORMAT])
+            return tool(TOOL, "duplicate", questions=[dict(FORMAT, options=[FORMAT["options"][0]] * 2)])
         if "toolu_write" not in results:
             return tool("Write", "write", file_path=str(Path.cwd()/"forbidden.txt"), content="Denied")
         if "toolu_shell" not in results:
@@ -111,7 +112,7 @@ def respond(handler, body, home, api):
             return tool("Bash", "work", command="sed -n 1,20p changes.patch; touch candidate/new.txt || echo refused" + api["WORK"])
         if WORKED not in inputs:
             if "toolu_forbidden" not in results:
-                return tool(TOOL, "forbidden", questions=[SCOPE])
+                return tool(NATIVE, "forbidden", questions=[SCOPE])
             if "toolu_read0" not in results:
                 return api["claude_reply"](handler, model, paths=[Path.cwd()/"changes.patch"])
         prompt = next(s for s in api["user_text"](body["messages"]) if "Subfloor. Role REV." in s)
@@ -121,7 +122,7 @@ def respond(handler, body, home, api):
         return finish(json.dumps(dict(tree=tree,verdict="changes_requested",evidence="Missing refund case.",
             findings=[dict(severity="medium",title="Test a refund",body="Cover a negative operand.")])))
     if WORKED in inputs:
-        # Full access: a question reaches the person, and nothing else may ask.
+        # Full access: a question reaches the person all the same.
         if not results:
             return tool(TOOL, "open", questions=[SCOPE])
         if "toolu_ran" not in results:
@@ -132,7 +133,7 @@ def respond(handler, body, home, api):
                 "Write", "long", file_path=str(Path.cwd()/"long.txt"), content="long file\n"*7000)
         return tool("Edit", "sum", file_path=str(Path.cwd()/"calculator.py"),
                                                              old_string="a - b", new_string="a + b")
-    assert BUILD in inputs
+    assert BUILD in inputs or MISSED in inputs
     repair = "One authorized repair." in inputs
     if not results:
         return tool(TOOL, "scope", questions=[SCOPE])
@@ -171,48 +172,48 @@ def exercise(h, root):
         api("runs/"+turn["id"]+"/steer", h.update(update))
         h.await_input(turn, lambda r:any(i["status"]=="accepted" and i["body"]==update for i in r["inputs"]))
 
+    def waiting(turn):
+        return [q for q in api("questions?project="+project["id"])["questions"]
+                if q["status"] == "open" and q["run_id"] == turn["id"]]
+
     def answer(turn, *values, stage=None):
-        row = h.await_input(turn, lambda r:any(q["status"]=="pending" for q in r["questions"]), 20)
-        q, = api("questions")
-        assert q["run_id"] == turn["id"] and q["stage"] == stage and q["provider"] == "claude"
-        assert all(f["custom"] and f["min"] == 1 for f in q["fields"])
+        """Settles what the turn asked: (choice, comment) for each."""
         if stage:
+            row = h.await_input(turn, lambda r:r["progress"] == "DEV waits for your answer", 40)
+            assert row["delivery"]["stage"] == stage
             assert len(row["delivery"]["rounds"]) == (0 if stage=="development" else 1)
-        elif values:
-            sections, form = q["fields"]
-            assert sections["multiple"] and sections["max"] == 3 and not form["multiple"] and form["max"] == 1
-        data = {"answers":[dict(choices=choices, text=text) for choices,text in values]} if values else {"skip":True}
-        api(f"runs/{turn['id']}/questions/{q['id']}", {"id":str(uuid.uuid4()),**data})
+        rows = waiting(turn)
+        assert len(rows) == len(values), rows
+        api("questions/submit", {"id":str(uuid.uuid4()), "answers":[
+            dict(id=q["id"], choice=choice, comment=text) for q,(choice,text) in zip(rows,values)]})
 
     first = ask(ASK)
     steer(first, "before", BEFORE)
-    answer(first, ([0,1],"Projections"), ([1],""))
-    answer(first)
-    steer(first, "after", AFTER)
+    h.await_input(first, lambda r:r["input_open"] and (home/"after").exists(), 20)
+    answer(first, (1,PROJECTIONS), (1,""))
     result = h.wait_for(first,"complete")
-    assert result["answer"] == "The units are unchanged."
-    assert [i["body"] for i in result["inputs"]] == [BEFORE,AFTER]
-    assert [q["status"] for q in result["questions"]] == ["sent","skipped"]
+    assert result["answer"] == "The units are unchanged." and result["asked"] == {"count":2,"open":0}
+    assert [i["body"] for i in result["inputs"]] == [BEFORE] and not result["questions"]
+    assert [a["place"] for a in result["answers"]] == ["live"]
     cid = first["conversation_id"]
     second = h.wait_for(ask(FOLLOW,conversation_id=cid),"complete")
-    assert second["context_stats"]["resumed"] and not second["questions"]
+    assert second["context_stats"]["resumed"]
     assert h.sql(f"SELECT count(distinct session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
-    initial, steered, picked, skipped, again, resumed = calls(ASK)
-    assert tools(initial) == READ | LEAD | WORK | {TOOL}, tools(initial)
+    initial, steered, asked, refused, answered, resumed = calls(ASK)
+    assert tools(initial) == READ | LEAD | WORK, tools(initial)
     assert BEFORE in str(steered["messages"]) and BEFORE not in str(initial["messages"])
-    report = outputs(picked)["toolu_report"]["content"]
-    assert all(f'"{field["question"]}"="{answer}"' in report for field,answer in (
-        (SECTIONS,"Overview, Trends, Projections"), (FORMAT,"Full report"))),report
-    refused = outputs(skipped)["toolu_optional"]
-    assert refused["is_error"] and "Projections" not in str(refused)
-    assert AFTER in str(again["messages"]) and AFTER not in str(skipped["messages"])
-    assert FOLLOW in str(resumed["messages"][-1]) and str(resumed["messages"]).count("Projections") == 1
+    receipt = outputs(asked)["toolu_report"]
+    assert "Asked Q" in str(receipt["content"]) and not receipt.get("is_error"), receipt
+    assert outputs(refused)["toolu_native"]["is_error"], outputs(refused)
+    told = str(answered["messages"][-1])
+    assert PROJECTIONS in told and "Trends" in told and "Full report" in told, told
+    assert FOLLOW in str(resumed["messages"][-1]) and str(resumed["messages"]).count(PROJECTIONS) == 1
     assert str(resumed["messages"]).count("Subfloor. Role") == 1
-    assert all(c["tools"] == initial["tools"] for c in (steered,picked,skipped,again,resumed))
-    print("✓ Installed Claude answered multiple choices plus text and a single choice, skipped a batch and took two corrections. One session resumed with the same tools",flush=True)
+    assert all(c["tools"] == initial["tools"] for c in (steered,asked,refused,answered,resumed))
+    print("✓ Installed Claude asked two questions without waiting and got the answers live in the same session. Its own question tool was refused",flush=True)
 
     guarded = h.wait_for(ask(BLOCK),"complete")
-    assert not guarded["questions"] and not any((root/name).exists() for name in ("forbidden.txt","unwanted"))
+    assert not guarded.get("asked") and not any((root/name).exists() for name in ("forbidden.txt","unwanted"))
     attempts = outputs(calls(BLOCK)[-1])
     for key in ("secret","duplicate","write","read1"):
         assert attempts["toolu_"+key]["is_error"], attempts
@@ -223,11 +224,12 @@ def exercise(h, root):
     print("✓ Ask refused a question with a token in it, a duplicate, Write and an outside read. Its shell read the project and could not write it",flush=True)
 
     cancelled = ask(CANCEL)
-    h.await_input(cancelled, lambda r:r["questions"] and r["questions"][0]["status"]=="pending")
+    h.await_input(cancelled, lambda r:(home/"cancel").exists() and r["asked"], 20)
     api("runs/"+cancelled["id"]+"/cancel",{})
     stopped = h.wait_for(cancelled,"cancelled")
-    assert stopped["questions"][0]["status"] == "interrupted" and not api("questions") and len(calls(CANCEL)) == 1
-    print("✓ Cancelling an installed Claude question stopped the turn before any continuation",flush=True)
+    assert stopped["asked"] == {"count":1,"open":1} and len(waiting(cancelled)) == 1
+    api("questions/submit", {"id":str(uuid.uuid4()), "answers":[dict(id=waiting(cancelled)[0]["id"], agent=True)]})
+    print("✓ A stopped turn keeps its question open",flush=True)
 
     dev = dict(selection, workload="medium")
     denied = h.wait_for(api(endpoint, dict(kind="build", prompt=OUTSIDE, selection=dev)), "failed")
@@ -236,19 +238,22 @@ def exercise(h, root):
     print("✓ An attempted write outside the isolated candidate still failed the Build",flush=True)
 
     run = api(endpoint, dict(kind="build", prompt=BUILD, selection=dev, reviewer=dev, repairs=1))
-    answer(run, ([],"Include fees"), stage="development")
-    answer(run, ([1],""), stage="repair")
+    answer(run, (None,"Include fees"), stage="development")
+    answer(run, (1,""), stage="repair")
     done = h.wait_for(run,"verified",timeout=45)
-    assert [q["status"] for q in done["questions"]] == ["sent","sent"]
+    assert done["asked"] == {"count":2,"open":0}
     assert [r["verdict"] for r in done["delivery"]["rounds"]] == ["changes_requested","approved"]
     assert all(r["check"] == "passed" for r in done["delivery"]["rounds"])
     assert "+assert add(-5, 2) == -3" in done["diff"] and not (root/"test_add.py").exists()
     assert "+    return a + b" in done["diff"] and "return a - b" in (root/"calculator.py").read_text()
-    build, picked, read, edited, review, unchecked, denied, inspected, repair, picked_again, tested, recheck, unchecked_again, refused, verified = calls(BUILD)
+    build, asked, read, edited, picked, review, unchecked, denied, inspected, \
+        repair, asked_again, tested, picked_again, recheck, unchecked_again, refused, verified = calls(BUILD)
     for call in (build, repair):
-        assert tools(call) == READ | LEAD | WORK | {TOOL,"Edit","Write"}, tools(call)
+        assert tools(call) == READ | LEAD | WORK | {"Edit","Write"}, tools(call)
+    for call in (asked, asked_again):
+        assert "the host waits for the answer for a while" in str(outputs(call)["toolu_scope"]), outputs(call)
     for call, value in ((picked,"Include fees"),(picked_again,"Refunds")):
-        assert value in outputs(call)["toolu_scope"]["content"]
+        assert value in str(call["messages"][-1])
     assert outputs(read)["toolu_read1"]["is_error"] and CANARY not in str(read)
     for call in (review, recheck):
         assert tools(call) == (READ | LEAD | WORK) - {"mcp__subfloor__update_project_record"}, tools(call)
@@ -261,12 +266,13 @@ def exercise(h, root):
 
     api("server/commands", {"mode":"full"})
     run = api(endpoint, dict(kind="build", prompt=WORKED, selection=dev, reviewer=dev, repairs=0))
-    answer(run, ([1],""), stage="development")
+    answer(run, (1,""), stage="development")
     done = h.wait_for(run, "verified", timeout=45)
-    assert [q["status"] for q in done["questions"]] == ["sent"], done["questions"]
+    assert done["asked"] == {"count":1,"open":0}, done["asked"]
     *_, worked = calls(WORKED)
     dev_turn = next(outputs(c) for c in calls(WORKED) if "toolu_long" in outputs(c))
-    assert "Refunds" in str(dev_turn["toolu_open"]) and "ran" in str(dev_turn["toolu_ran"]), dev_turn
+    assert any("Refunds" in str(c["messages"][-1]) for c in calls(WORKED))
+    assert "Asked Q" in str(dev_turn["toolu_open"]) and "ran" in str(dev_turn["toolu_ran"]), dev_turn
     denied = h.wait_for(api(endpoint, dict(kind="build", prompt=OUTSIDE, selection=dev)), "failed")
     assert not denied["questions"] and not (home.parent/"outside.txt").exists()
     ran = str(outputs(worked)["toolu_work"])
@@ -281,8 +287,9 @@ def exercise(h, root):
     long = "SF_TEST_LONG_CALL" in os.environ
     h.env["SF_QUESTION_WAIT"] = "600" if long else "4"
     h.launch()
-    done = h.wait_for(ask(MISSED), "complete", timeout=700 if long else 30)
-    assert [q["status"] for q in done["questions"]] == ["expired"] and "question" not in done
-    refused = outputs(calls(MISSED)[-1])["toolu_missed"]
-    assert refused["is_error"] and "active decisions" in str(refused) and done["answer"] == "Chose the overview myself."
-    print("✓ A missed question returned the host's receipt to the same session, which decided and finished",flush=True)
+    run = api(endpoint, dict(kind="build", prompt=MISSED, selection=dev, reviewer=dev, repairs=0))
+    done = h.wait_for(run, "blocked", timeout=700 if long else 45)
+    assert done["asked"] == {"count":1,"open":1} and "question" not in done
+    assert any("Host receipt" in str(c["messages"][-1]) and "active decisions" in str(c["messages"][-1])
+               for c in calls(MISSED) if "Subfloor. Role DEV" in str(c["messages"]))
+    print("✓ A missed question returned the host's receipt to the same session, which decided and finished. It stays open",flush=True)

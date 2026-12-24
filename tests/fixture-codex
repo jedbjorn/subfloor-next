@@ -267,7 +267,12 @@ if (home_dir / "posture.log").is_file():
         log.write(json.dumps({"harness": "codex", "resumed": resumed, "prompt": prompt}) + "\n")
 guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
 sys.dont_write_bytecode = True
-import fixture_questions
+try:
+    import fixture_questions
+except ImportError:
+    # The Rust tests show the sandbox this file alone; they ask nothing.
+    from types import SimpleNamespace
+    fixture_questions = SimpleNamespace(without=lambda names, *_: names, lead=lambda *_: "", put=lambda answer, *_: answer)
 can_ask = resumed
 if not resumed:
     tools = params.get("dynamicTools", []) if previous else params["dynamicTools"]

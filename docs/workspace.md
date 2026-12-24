@@ -53,7 +53,7 @@ Choose **Global settings** in the drawer to change your theme, Markdown defaults
 
 ## Find the right conversation
 
-In **Chats**, choose a role and select **New chat**. Each chat keeps its own history. Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-a-live-question) for a waiting lead or **Reply in chat** if it already stopped.
+In **Chats**, choose a role and select **New chat**. Each chat keeps its own history. Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-questions) for an agent's questions or **Reply in chat** if reviewed work stopped.
 
 | What you need | Where to start |
 | --- | --- |

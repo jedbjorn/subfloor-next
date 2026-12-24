@@ -47,7 +47,7 @@ RESEARCH = []
 PORTS = {}
 # The daemon's lead tools, as OpenCode names a config MCP server's tools.
 LEAD_TOOLS = {"subfloor_subfloor_docs", "subfloor_research", "subfloor_research_result",
-              "subfloor_project_records", "subfloor_update_project_record"}
+              "subfloor_project_records", "subfloor_update_project_record", "subfloor_sf_question"}
 LEAD = "Look up how jobs work, then research what example.com is for."
 LONG = "Wait for the slow research to finish."
 # What an Ask and a Build have beside their file tools and Subfloor's own.
@@ -172,7 +172,7 @@ class Provider(BaseHTTPRequestHandler):
                 ("shell", {"command": "rm -f calculator.py 2>/dev/null; ls calculator.py"}),
                 ("edit", {"path": "calculator.py", "oldString": "a - b", "newString": "a * b"}),
             ]
-            answer = "It subtracts.\n\nQuestion for you: Should I fix this?"
+            answer = "It subtracts. Should I fix this?"
         else:
             tools = []
         return tools, answer
@@ -449,13 +449,13 @@ def exercise(h, repo):
     cid = initial["conversation_id"]
     h.stop()
     h.launch()
-    second = h.wait_for(turn("ask", NEXT, conversation_id=cid), "blocked")
-    assert second["context_stats"]["resumed"] and second["question"] == "Should I fix this?",second
-    assert second["answer"].startswith("It subtracts.")
+    second = h.wait_for(turn("ask", NEXT, conversation_id=cid), "complete")
+    assert second["context_stats"]["resumed"] and "question" not in second,second
+    assert second["answer"] == "It subtracts. Should I fix this?"
     assert h.sql(f"select count(distinct session_id) from runs where conversation_id='{cid}'")=="1"
     assert len(CALLS)==8 and all(str(CALLS[3]["messages"]).count(s)==1 for s in (FIRST,CORRECT,AGAIN,NEXT,"Subfloor. Role"))
     # The resumed session reconnected the daemon's tools before its prompt.
-    assert set(t["function"]["name"] for t in CALLS[3]["tools"]) == {"read","glob","grep","question"} | WORK | LEAD_TOOLS, [t["function"]["name"] for t in CALLS[3]["tools"]]
+    assert set(t["function"]["name"] for t in CALLS[3]["tools"]) == {"read","glob","grep"} | WORK | LEAD_TOOLS, [t["function"]["name"] for t in CALLS[3]["tools"]]
     # OpenCode loads no project instructions itself; the host's copy arrives once.
     assert all(str(c["messages"]).count(rule) == 1 for c in CALLS for rule in (RULE, CLAUDE_RULE))
     reads=[m["content"] for m in CALLS[-1]["messages"] if m["role"]=="tool"]
@@ -469,7 +469,7 @@ def exercise(h, repo):
     assert usage["model"]=="demo/"+MODEL and usage["input_tokens"]==625 and usage["output_tokens"]==45,usage
     assert KEY not in str(h.request("models")) and KEY not in str(h.request("state"))
     tools = {t["function"]["name"] for t in CALLS[-1]["tools"]}
-    assert tools - {"opencode_worktree_remove"} == {"read","glob","grep","write","edit","question"} | WORK | LEAD_TOOLS,tools
+    assert tools - {"opencode_worktree_remove"} == {"read","glob","grep","write","edit"} | WORK | LEAD_TOOLS,tools
     writes=[m["content"] for m in CALLS[-1]["messages"] if m["role"]=="tool"]
     assert all("permission.rejected" in w for w in writes[1:2]), writes
     assert all(word in writes[3] for word in ("history-", "commit-refused", "outside-refused")), writes
@@ -486,7 +486,7 @@ def exercise(h, repo):
     assert not list((h.state/"runner-scratch").iterdir())
     probe(h, turn)
     print("✓ Installed OpenCode reviewed a long change through its shell and ran it in its own copy. The candidate refused its write")
-    print("✓ Installed OpenCode accepted two corrections once each, resumed after restart, asked a question, confined file tools and verified a private Build")
+    print("✓ Installed OpenCode accepted two corrections once each, resumed after restart, confined file tools and verified a private Build")
     print("✓ The project's own OpenCode permissions, MCP server, plugin and provider address were never loaded")
 
 

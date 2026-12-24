@@ -239,7 +239,7 @@ def inspect_calls(profile, request, delivery, report):
     for i, (start, seen, receipt) in enumerate(zip((rev1,rev2),(seen1,seen2),delivery["rounds"]),1):
         tools = {t["name"] for t in start["tools"]}-{"DeferredToolPlaceholder"}
         assert tools=={"Read","Glob","Grep","Bash","WebSearch","WebFetch","Agent",
-            *("mcp__subfloor__"+t for t in ("subfloor_docs","research","research_result","project_records"))},tools
+            *("mcp__subfloor__"+t for t in ("subfloor_docs","research","research_result","project_records","sf_question"))},tools
         scope = field(prompt_of(start),"Agreed requirements")
         assert scope["assignment"]==REQUEST and scope["spec"]==SPEC and DRAFT in scope["linked_scope"]
         assert scope["accepted_updates_in_order"]==[UPDATE,REPAIR][:i]

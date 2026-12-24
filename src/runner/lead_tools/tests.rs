@@ -114,6 +114,30 @@ async fn each_job_gets_exactly_its_tools_on_every_harness() {
     }
 }
 
+#[tokio::test]
+async fn questions_come_last_for_every_role_and_harness() {
+    for provider in ["codex", "claude", "opencode"] {
+        for kind in [
+            "ask", "build", "sprint", "review", "ops", "snapshot", "research",
+        ] {
+            let mut job = job(kind, provider, true);
+            let id = Uuid::from_u128;
+            job.questions = Some(crate::questions::Grant::new(
+                &app(),
+                "local",
+                Some(id(1)),
+                id(2),
+                id(3),
+                "REV",
+            ));
+            let tools = LeadTools::new(&job);
+            let lead = !matches!(kind, "snapshot" | "research");
+            assert_eq!(tools.handles("sf_question"), lead, "{provider} {kind}");
+            assert_eq!(tools.names().last() == Some(&"sf_question"), lead);
+        }
+    }
+}
+
 #[test]
 fn guide_lookups_are_limited_and_never_replayed() {
     let progress = Progress::quiet();

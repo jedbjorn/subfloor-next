@@ -8,6 +8,7 @@
   import { activeUnit, canSteer, outcome, changedDev, checkLabel, concluded, prerequisites, matchesWork, workLabel, unitLabel } from './delivery'
   import { featureLabel } from './references'
   import { describeLead } from './models.svelte'
+  import { projectQuestions } from './questions.svelte'
   import { workspace as ws } from './workspace.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
   import { sprintStatus, wakeLabel } from './jobs'
@@ -130,12 +131,13 @@
             {const pending = $derived(item.jobs.filter(j => active(j.state)).length)}
             {const state = $derived(result(item))}
             {const waiting = $derived(ws.questionRun === latest.id)}
+            {const asks = $derived(!waiting && active(latest.status) && !!latest.timing?.waiting_at_ms)}
             <Card as="article" class={['assignment', {live: state.status === 'running'}]}
               {@attach correction(delivery?.stage === 'repair' ? delivery.rounds.length : 0)}>
               <button class="card" onclick={() => ws.openThread(item.conversation_id, latest.id)}>
                 <div class="row wrap">
                   <strong class="grow">{workLabel(item)}</strong>
-                  {#if item.question && !waiting && !ws.stale}
+                  {#if (item.question || asks) && !waiting && !ws.stale}
                     <Status state="you" label="Question for you" embedded class={'status ' + state.status}/>
                   {:else if waitsForYou(item) && !ws.stale}
                     <Status state="you" label="Waits for you" embedded class={'status ' + state.status}/>
@@ -212,7 +214,9 @@
                   <RouteSwitch run={item.id} {delivery}/>
                 {/if}
                 {#if delivery && !delivery.bot_pr && active(item.status)}<Hold run={item}/>{/if}
-                {#if waiting}
+                {#if asks}
+                  <button class="link" onclick={() => { projectQuestions.showChat(item.conversation_id); ws.openThread(item.conversation_id) }}>Answer in chat</button>
+                {:else if waiting}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Answer in chat</button>
                 {:else if canSteer(latest)}
                   <button class="link" disabled={ws.stale} onclick={() => ws.openThread(item.conversation_id)}>Steer DEV</button>

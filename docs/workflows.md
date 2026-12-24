@@ -424,22 +424,20 @@ Checks S01 S08 U04 U07 U08 W12 D19
 ![Reply in DevOps](preview/ops-checkin-reply-phone.png)
 ![DevOps and project admin](preview/ops-checkin-project.png)
 
-## Answer a live question
+## Answer an agent's questions
 
-1. Open **Check in → Questions for you → Answer in chat** on your phone or desktop. On Linux you can open **Check in** directly from the [tray](#use-the-linux-tray). The countdown shows how long this agent can wait.
-2. Select one or more answers as indicated, or type your own when offered. For a group, complete every question. **Skip all** returns the whole group unanswered.
-3. Choose **Answer** once. The same lead receives your reply in the current assignment. Check the receipt and the next response. You can steer again when the question clears. Codex, Claude Code and OpenCode use their own question tools.
-4. If time runs out, read the chat before replying. Copy an unsent draft before reloading. A stopped lead needs a new request to continue. OpenCode 2.6.3 also stops on Skip.
-5. For a live question at the terminal, run `./scripts/subfloor cli questions` on the server. Use the displayed IDs with `answer` and the numbered choices.
+1. Open the chat, or **Check in → Questions for you → Answer in chat** on your phone or desktop. On Linux you can open **Check in** directly from the [tray](#use-the-linux-tray).
+2. Choose an answer, add a comment, or both. Use **You decide** to hand a question back and **Defer** to put it off as a low-priority flag.
+3. Choose **Submit**. It sends the section you see and defers what you left open there. You can answer the rest later: nothing expires and no agent sits waiting.
+4. To answer a deferred question, open **Flags** and choose **Answer**.
+5. At the terminal, run `./scripts/subfloor cli questions` on the server, then `answer Q57 2`. See [Answer questions](delivery.md#answer-questions).
 
 Checks U04 U07 U08 U11 W07
 
-![Answer in chat](preview/question.png)
-![Find a waiting lead](preview/question-check-in.png)
-![Multiple selections on a phone](preview/question-multiple.png)
-![OpenCode asks for two chart series](preview/opencode-question.png)
-![A group of questions at phone width](preview/question-phone.png)
-![Sent reply](preview/question-receipt.png)
+![Questions beside the chat](preview/question.png)
+![Folded above the message box](preview/question-folded.png)
+![Questions on a phone](preview/question-phone.png)
+![A deferred question answered from its flag](preview/question-flag.png)
 
 ## Check a pull request and CI
 
