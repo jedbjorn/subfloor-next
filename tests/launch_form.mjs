@@ -142,7 +142,8 @@ export async function launchForm(page, url, data, shot) {
   await deploys.first().waitFor({ state: 'hidden' })
   await second.getByRole('button', { name: 'Cancel', exact: true }).click()
   await second.getByRole('button', { name: /Cancel|Stopping/ }).waitFor({ state: 'hidden', timeout: 20000 })
-  assert.equal((await work()).mini_sprints.find(run => run.prompt.includes('REV_WAIT')).status, 'cancelled')
+  const ended = (await work()).mini_sprints.find(run => run.prompt.includes('REV_WAIT'))
+  assert.equal(ended.status, 'cancelled', `the held mini-sprint ended by itself: ${JSON.stringify(ended)}`)
   console.log('✓ A mini-sprint starts on the person\'s go, without a form, and stops from the same place')
 
   // ---- Sprint from PLN: a new DEV chat, the feature attached, and merging on: it is part of the work.

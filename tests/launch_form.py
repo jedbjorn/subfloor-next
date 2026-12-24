@@ -387,6 +387,15 @@ def exercise(h, project, fresh):
         return row["launch"]["launched"]["id"]
     def allowed(run):
         return api("runs/" + run + "/merges")["allowed"]
+    def stop_held(run):
+        """Cancel work its REV_WAIT review still holds; when it ended by itself, say how."""
+        try:
+            api("runs/" + run + "/cancel", {})
+        except AssertionError as error:
+            raise AssertionError(f"{error}\nThe held mini-sprint ended by itself:\n" + sql(
+                f"""SELECT jsonb_pretty(jsonb_agg(to_jsonb(r)-ARRAY['prompt','diff'] ORDER BY r.created_at))
+                    FROM runs r WHERE '{run}' IN (r.id::text,r.parent_run::text)""") +
+                "\nThe database's log:\n" + (h.state / "postgres.log").read_text(errors="replace")[-6000:]) from None
     for deploys in (True, False):
         sql(f"UPDATE projects SET merge_deploys=NULL WHERE id='{pid}'")
         asks, kept, said = waits(), waits("I merge myself.", options={"merge": False}), waits("Do merge it.", options={"merge": {"said": "merge it"}})
@@ -398,14 +407,32 @@ def exercise(h, project, fresh):
         assert [allowed(r) for r in (asks, kept, said)] == [not deploys, False, not deploys], deploys
         assert sql("SELECT count(*) FROM runs WHERE merge_asks") == "0"
         for run in (asks, kept, said):
-            api("runs/" + run + "/cancel", {})
+            stop_held(run)
+    # Running work looks at its project twice a second. It must not end over an
+    # answer saved at that moment: the trigger holds the save open, longer than
+    # one such look, between the project and the runs whose question it clears.
+    sql(f"UPDATE projects SET merge_deploys=NULL WHERE id='{pid}'")
+    held = waits()
+    until = time.monotonic() + 30
+    while sql(f"SELECT count(*) FROM runs WHERE parent_run='{held}' AND step='review' AND status='running'") != "1":
+        assert time.monotonic() < until, sql(f"SELECT status,progress FROM runs WHERE '{held}' IN (id::text,parent_run::text)")
+        time.sleep(.1)
+    sql("""CREATE FUNCTION slow_answer() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN PERFORM pg_sleep(.7); RETURN NULL; END $$;
+           CREATE TRIGGER slow_answer AFTER UPDATE OF merge_deploys ON projects FOR EACH ROW EXECUTE FUNCTION slow_answer()""")
+    api(path + "/merge-settings", {"merge_deploys": False})
+    sql("DROP TRIGGER slow_answer ON projects; DROP FUNCTION slow_answer()")
+    time.sleep(2)
+    assert allowed(held)
+    stop_held(held)
+    print("✓ Work that runs while an admin answers goes on", flush=True)
     # Null leaves it to the project. A page from before alpha.15 sends nothing
     # for an unticked box: that never merges.
     def sprint(**merge):
         run = api(path + "/runs", {"kind": "build", "role": "DEV", "request_id": str(uuid.uuid4()), "prompt": "Correct it. REV_WAIT",
                                    "reviewer": {"workload": "medium"}, "planner": {"workload": "medium"}, "repairs": 1, **merge})["id"]
         found = allowed(run)
-        api("runs/" + run + "/cancel", {})
+        stop_held(run)
         return found
     assert [sprint(), sprint(merge_approved=None), sprint(merge_approved=False), sprint(merge_approved=True)] == [False, True, False, True]
     print("✓ Until an admin says whether merging deploys, work runs and its merges wait for that one answer", flush=True)

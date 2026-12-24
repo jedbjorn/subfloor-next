@@ -394,6 +394,10 @@ pub(crate) struct Sprint<'a> {
 // Several turns of one project poll at once: a poll shares the project row,
 // and only a publication (which can bump the plan revision) takes it alone,
 // briefly, with its Git confirmation done before its transaction begins.
+// The project comes before the run (PostgreSQL locks in the order written
+// here), as in every edit that changes a project and then its runs: the other
+// way round, an answer or a removed member can deadlock with a poll, and the
+// one PostgreSQL gives up on can be the work.
 macro_rules! current_query {
     ($project:literal) => {
         concat!(
@@ -412,9 +416,9 @@ macro_rules! current_query {
           AND e.named_checks=r.named_checks AND (r.named_checks='[]' OR
               (e.verify,e.packs,e.pack_versions,e.revit_year)=(r.verify,r.packs,r.pack_versions,r.revit_year))
           AND (r.delivery->>'live_drive' IS NULL OR r.delivery->>'live_drive'=p.live_drive)))
-    FOR NO KEY UPDATE OF r ",
+    ",
             $project,
-            " OF p FOR SHARE OF m"
+            " OF p FOR NO KEY UPDATE OF r FOR SHARE OF m"
         )
     };
 }
