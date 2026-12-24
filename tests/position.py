@@ -45,6 +45,7 @@ class Suite:
     def closings(self, cid):
         return json.loads(self.sql(
             f"""SELECT coalesce(json_agg(k ORDER BY k.created_at),'[]') FROM (SELECT cause,status,detail,created_at,
+                    extract(epoch FROM started_at-created_at)::float AS waited,
                     cached_input_tokens AS cached FROM chat_closings WHERE conversation_id='{cid}') k"""))
 
     def closed(self, cid, status="done", count=1, timeout=40):
@@ -90,7 +91,7 @@ def check(h, project, fresh, root):
         before, runs = s.shown(cid), sql("SELECT count(*) FROM runs")
         assert s.press() == {"ok": True}
         row, = s.closed(cid)
-        assert (row["cause"], row["cached"]) == ("new", 9000), row
+        assert (row["cause"], row["cached"]) == ("new", 9000) and row["waited"] < 1.5, row
         assert s.shown(cid) == before and sql("SELECT count(*) FROM runs") == runs, "the closing turn shows"
         # Its title and state are read when the new chat starts.
         sql(f"UPDATE features SET title='Round every total',status='in_progress' WHERE id='{feature['id']}'")

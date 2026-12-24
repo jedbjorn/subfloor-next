@@ -28,14 +28,14 @@ def sessions():
 
 def opened(session):
     """The records tool's calls in one session, in order."""
-    calls = []
+    calls = {}  # By id: the CLI writes a call more than once.
     for file in sessions().glob(f"*/{session}.jsonl"):
         for line in file.read_text().splitlines():
             content = (json.loads(line).get("message") or {}).get("content")
             for part in content if isinstance(content, list) else []:
                 if part.get("type") == "tool_use":
-                    calls.append((part["name"].removeprefix("mcp__subfloor__"), part["input"]))
-    return calls
+                    calls[part["id"]] = (part["name"].removeprefix("mcp__subfloor__"), part["input"])
+    return list(calls.values())
 
 
 def forget(session):
@@ -61,16 +61,16 @@ def seed(trial, url):
     return rounding["number"], spec["number"], flag["number"]
 
 
-def round_trip(trial, pid, model, numbers):
+def round_trip(trial, pid, model, numbers, used):
     selection = {"provider": "claude", "workload": "question", "model": model, "effort": "medium"}
     feature, spec, flag = numbers
     url = f"projects/{pid}"
-    used = []
 
     def turn(prompt, conversation=None):
         run = trial.run(pid, "ask", prompt, selection, conversation)
         used.append(trial.session(run["id"]))
-        if run["status"] != "complete":
+        # Blocked: it ends with a question for the person, which is a fair way to go on.
+        if run["status"] not in ("complete", "blocked"):
             raise ls.Fail(f"{model}: {run['status']} · {ls.failure_message(run)}")
         return run
 
@@ -98,8 +98,6 @@ def round_trip(trial, pid, model, numbers):
           f"\"continue\" took {run['_seconds']} s, start held {run['context_stats'].get('position')}\n"
           f"records opened: {json.dumps([c[1] for c in read])}\nother tools: {[c[0] for c in calls if c[0] != 'project_records']}\n"
           f"answer: {ls.short(re.sub(chr(10), ' ', run['answer']), 700)}", flush=True)
-    for session in set(filter(None, used)):
-        forget(session)
     return bool(got & right) and not any(kind in ("feature", "document", "flag") and number != "None" and (kind, number) not in right
                                          for kind, number in got)
 
@@ -112,8 +110,10 @@ def main():
     parser.add_argument("--timeout", type=int, default=240)
     args = parser.parse_args()
     directory = ls.short_tempdir()
-    trial = ls.Trial(args.root, args.port or ls.free_port(), directory, timeout=args.timeout)
-    good = True
+    trial = ls.Trial(args.root, args.port or ls.free_port(), directory, timeout=args.timeout,
+                     extra_env={"SF_CODEX": "/bin/false", "SF_OPENCODE": "off",  # Claude Code only.
+                                "SF_QUESTION_WAIT": "3"})  # Nobody answers here.
+    good, used = True, []
     try:
         trial.start()
         for model in args.models.split(","):
@@ -121,9 +121,11 @@ def main():
             repo = directory / f"calculator-{len(list(directory.iterdir()))}"
             ls.git_repo(repo, {"calculator.py": ls.CALCULATOR})
             project = trial.api("projects", {"path": str(repo), "verify": "true"})
-            good &= round_trip(trial, project["id"], model, seed(trial, "projects/" + project["id"]))
+            good &= round_trip(trial, project["id"], model, seed(trial, "projects/" + project["id"]), used)
     finally:
         trial.close(ls.Report())
+        for session in set(filter(None, used)):
+            forget(session)
     print("\nThe right records were opened each time." if good else "\nThe wrong records, or none, were opened.")
     return 0 if good else 1
 

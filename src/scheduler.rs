@@ -761,10 +761,12 @@ async fn pass(
 }
 
 /// Wait for a change worth another look: a shared or private change, a
-/// finished turn, or five seconds (memory moves on its own).
+/// finished turn, or five seconds (memory moves on its own). A `wake` is for
+/// the turn queue: only its loop listens, so no other one takes it.
 async fn settle(
     events: &mut tokio::sync::broadcast::Receiver<Change>,
     shutdown: &mut watch::Receiver<bool>,
+    queue: bool,
 ) -> bool {
     let changed = async {
         loop {
@@ -778,7 +780,7 @@ async fn settle(
     tokio::select! {
         _ = shutdown.changed() => false,
         _ = changed => true,
-        _ = WAKE.notified() => true,
+        _ = WAKE.notified(), if queue => true,
         _ = tokio::time::sleep(Duration::from_secs(5)) => true,
     }
 }
@@ -825,7 +827,7 @@ pub async fn worker(app: App, shutdown: watch::Receiver<bool>) {
             eprintln!("Queue unavailable: {e}");
         }
         while tasks.try_join_next().is_some() {}
-        if !settle(&mut events, &mut stop).await {
+        if !settle(&mut events, &mut stop, true).await {
             break;
         }
     }
@@ -843,7 +845,7 @@ async fn checks(app: App, shutdown: watch::Receiver<bool>) {
             Ok(false) => {}
             Err(e) => eprintln!("Could not process the integration queue: {e}"),
         }
-        if !settle(&mut events, &mut stop).await {
+        if !settle(&mut events, &mut stop, false).await {
             break;
         }
     }
@@ -862,7 +864,7 @@ async fn updates(app: App, shutdown: watch::Receiver<bool>) {
             Ok(false) => {}
             Err(_) => eprintln!("Harness update queue unavailable"),
         }
-        if !settle(&mut events, &mut stop).await {
+        if !settle(&mut events, &mut stop, false).await {
             break;
         }
     }
