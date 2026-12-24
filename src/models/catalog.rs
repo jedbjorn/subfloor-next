@@ -490,6 +490,14 @@ async fn saved_codex(app: &App, login: &str) -> Option<Listing> {
     }
 }
 
+/// The last list read, however old. Starts nothing.
+pub(super) fn known(login: &str, provider: &'static str) -> Option<Listing> {
+    let cache = CACHE.lock().unwrap();
+    cache
+        .get(&(login.to_owned(), provider))
+        .map(|e| e.listing.clone())
+}
+
 pub(super) async fn listing(
     app: &App,
     login: &str,

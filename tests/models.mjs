@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel, modelValue, runsOn } from './model_field.mjs'
 
 // Start after Solo onboarding. This test edits preferences without running a CLI.
 export async function models(page, shot) {
@@ -97,17 +97,17 @@ export async function models(page, shot) {
     assert.equal(await page.getByLabel('Workload', { exact: true }).inputValue(), 'quick')
     assert(await button('Send message').isDisabled())
     await button('Use current settings').click()
-    assert.match(await lead.innerText(), /Claude Code.*high/)
-    assert.match(await lead.innerText(), /90% → Codex/)
+    await runsOn(lead, /Claude Code.*high/)
+    await runsOn(lead, /\| Default.*Your preset.*Then owner-model/s)
     await lead.click()
     await provider.selectOption('codex')
     await effort.selectOption('medium')
     await button('Apply to chat').click()
-    assert.match(await lead.innerText(), /Codex.*medium/)
-    assert.doesNotMatch(await lead.innerText(), /90%/)
+    await runsOn(lead, /Codex.*medium/)
+    await runsOn(lead, /medium \| Configured/, /Then/)
     await lead.click()
     await button('Follow preset').click()
-    assert.match(await lead.innerText(), /Claude Code.*high/)
+    await runsOn(lead, /Claude Code.*high/)
     await button('Settings').click()
     await button('Model presets').click()
     await quick.click()
@@ -118,7 +118,7 @@ export async function models(page, shot) {
     await button('Use host defaults').click()
     await page.getByText('Saved', { exact: true }).waitFor()
     await button('Chats').click()
-    assert.match(await lead.innerText(), /Codex/)
+    await runsOn(lead, /Codex/)
     await button('Use current settings').click()
     await page.getByLabel('Workload', { exact: true }).selectOption('question')
     assert.equal(await message.inputValue(), draft)

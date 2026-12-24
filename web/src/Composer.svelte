@@ -29,6 +29,7 @@
   import ModelPicker from './ModelPicker.svelte'
   import StarterCards from './StarterCards.svelte'
   import { starterCard, type StarterKey } from './starters'
+  import { nextLead } from './nextLead.svelte'
   import { compact, fitChat } from './viewport.svelte'
   import { initialSelection, models, providers, type Selection } from './models.svelte'
   import JobWake from './JobWake.svelte'
@@ -77,6 +78,7 @@
   let paused = $derived(build && !pending && ws.project!.dev_paused)
   let assignment = $derived(chatAssignment(draft))
   let review = $derived(build ? assignment.review : undefined)
+  const reviewer = nextLead(() => review && { primary: review.reviewer.expected, fallback: review.reviewer.expected_fallback })
   let changedDraft = $derived(!running && !preview && !pending && !retarget && !!draft.snapshot && draft.snapshot !== assignment.snapshot)
   let card = $derived(ws.thread || running || preview || pending ? undefined : starterCard(ws.role, ws.project!.role === 'admin', draft.starter))
   let blocked = $derived(build && !pending && assignment.blocked)
@@ -547,7 +549,7 @@
             disabled={busy || !!pending || draft.wake} onclick={() => reviewOptions = true}>
             <span id="delivery-choice">
               {#if review}
-                Quality · REV · {providers[review.reviewer.expected.provider]}{review.live_drive ? ' · Live drive' : ''} · {review.repairs ? 'About ' + turnCount(review.repairs, false) : 'Up to 2'} turns
+                Quality · REV · {providers[(reviewer.value?.lead ?? review.reviewer.expected).provider]}{review.live_drive ? ' · Live drive' : ''} · {review.repairs ? 'About ' + turnCount(review.repairs, false) : 'Up to 2'} turns
               {:else}
                 Direct · Review &amp; Live drive
               {/if}

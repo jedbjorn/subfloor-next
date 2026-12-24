@@ -5,6 +5,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 import ops_admin
 
@@ -128,6 +129,15 @@ class Leads:
         return tuple(self.h.sql(f"SELECT provider||'|'||coalesce(model,'')||'|'||coalesce(effort,'')||'|'||model_override "
                                 f"FROM runs WHERE id='{run['id']}'").split("|"))
 
+    def policy(self, role):
+        """What a new chat of the role would send: its first model and the rest behind it."""
+        row = self.roles()["roles"][role]
+        return {"primary": row["lead"], "fallback": row["fallback"]}
+
+    def next(self, *asked):
+        """Which model would run now, without starting anything."""
+        return self.h.request("models/next?leads=" + quote(json.dumps(asked)))
+
     def clear_limits(self):
         self.h.sql("UPDATE rate_windows SET reset_at=1 WHERE login='local'")
 
@@ -249,6 +259,21 @@ def exercise(h, project):
 
     # 6. Before a turn: a full provider is passed over, and so is one signed out since.
     meter = h.fixture_home / "simulated-percent"
+    asked = at.policy("DEV")
+    assert at.next(asked)[0]["lead"] == asked["primary"]
+    turns = sql("SELECT count(*) FROM runs")
+    meter.write_text("100")
+    request("models/refresh", {})
+    by_hand = {"primary": asked["primary"], "fallback": None}
+    shown, picked = at.next(asked, by_hand)
+    first, = shown["passed"]
+    assert (first["model"], first["why"], first["used"]) == (SOL, "full", 100) and first["until"] > time.time(), shown
+    assert 0 < shown["again"] <= first["until"] - time.time() + 2 and shown["stopped"] is None, shown
+    # Picked by hand nothing takes over: that model, with what is wrong.
+    assert picked["lead"] == asked["primary"] and picked["passed"] == [first], picked
+    assert sql("SELECT count(*) FROM runs") == turns
+    done = wait(at.ask("DEV"), "complete")
+    assert {k: done[k] for k in ("provider", "model", "effort")} == shown["lead"], (done, shown)
     meter.write_text("97")
     request("models/refresh", {})
     done = wait(at.ask("DEV"), "complete")
@@ -259,6 +284,13 @@ def exercise(h, project):
     run = at.ask("DEV")
     done = wait(run, "complete", timeout=60)
     assert done["model"] == FLASH and done["provider"] == "opencode", done
+    shown = at.next(asked)[0]
+    assert shown["lead"]["model"] == FLASH, shown
+    assert [(p["model"], p["why"]) for p in shown["passed"]] == [(SOL, "full"), ("opus", "signed_out")], shown
+    # With nobody left it says what the turn would say.
+    only = {**asked, "fallback": {**asked["fallback"], "more": []}}
+    shown = at.next(only)[0]
+    assert shown["lead"] is None and shown["stopped"].startswith("Every default model for this role is at 90%"), shown
     # A saved preset walks its own fallbacks in the same way.
     chain = {"role": "DEV", "workload": "quick", "provider": "codex", "model": SOL, "effort": "high",
              "fallback": {"provider": "claude", "model": "opus", "effort": "high", "allow_unknown": False,
@@ -430,3 +462,15 @@ def screens(h, project):
         else:
             at.connect()
         subprocess.run(["node", "tests/default_leads.mjs", str(h.port), project["id"], phase], check=True)
+    # The first choice at its limit, then every one.
+    meter = h.fixture_home / "simulated-percent"
+    meter.write_text("100")
+    h.request("models/refresh", {})
+    subprocess.run(["node", "tests/default_leads.mjs", str(h.port), project["id"], "limit", str(meter)], check=True)
+    meter.write_text("100")
+    at.connect(keys=())
+    h.request("models/refresh", {})
+    h.sql("INSERT INTO rate_windows(login,provider,bucket,minutes,used,reset_at) "
+          "VALUES('local','claude','five_hour',300,100,extract(epoch FROM now())::bigint+3600) "
+          "ON CONFLICT (login,provider,bucket,minutes) DO UPDATE SET used=100,reset_at=excluded.reset_at,checked_at=now()")
+    subprocess.run(["node", "tests/default_leads.mjs", str(h.port), project["id"], "stopped"], check=True)

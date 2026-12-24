@@ -129,7 +129,8 @@
                 {#if preset?.follow_latest && lead.provider === 'codex'} · Following latest{/if}
               </small>
             {/if}
-            {#if lead.issue && !models.missing(role, workload)}<small class="warn">{lead.issue}</small>{/if}
+            {const broken = $derived(models.missing(role, workload) ? undefined : lead.issue ?? models.issue(lead.provider, lead.model))}
+            {#if broken}<small class="warn">{broken}</small>{/if}
             {#if lead.alternate?.standard}
               <small class="accent" title={'At ' + (ws.data?.reserve ?? 90) + '% usage, or when it is not available'}>Then {behind(lead.alternate).join(' → ')}</small>
             {:else if lead.alternate}

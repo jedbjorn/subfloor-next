@@ -114,7 +114,8 @@ export async function sprintGo(page, url, { project, other, ready, held, first, 
   // No clock bounds the sprint or a step of it.
   assert.doesNotMatch(await preview.innerText(), /without progress/)
   assert.doesNotMatch(await preview.innerText(), /\d (h|min|sec) limit/)
-  assert.match(await preview.innerText(), /PLN.*DEV.*REV.*sonnet/s)
+  await preview.getByText(/^Sonnet .*\| /).waitFor()
+  assert.match(await preview.innerText(), /PLN.*DEV.*REV.*Sonnet/s)
   await button('Customize').click()
   assert.equal(await page.getByPlaceholder('What should change?').inputValue(), readyTitle + '\nUse the calculator for the total.')
   assert(await page.getByRole('checkbox', { name: 'Live drive' }).isChecked())
@@ -124,7 +125,7 @@ export async function sprintGo(page, url, { project, other, ready, held, first, 
   await button('Use current settings').waitFor()
   assert(await send.isDisabled())
   await button('Use current settings').click()
-  assert.match(await preview.innerText(), /gpt-5.4/)
+  await preview.getByText(/^gpt-5\.4 .*\| /).waitFor()
   await post('projects/' + project + '/features', { title: 'Recheck snippets', status: 'next' })
   await button('Use current settings').waitFor()
   await prompt.press('Enter')

@@ -218,6 +218,29 @@ pub async fn provider_probe(
     kind: &str,
     profile: Option<&Path>,
 ) -> (&'static str, Option<i64>) {
+    let found = probe(app, kind, profile).await;
+    // A check that could not be made says nothing about the sign-in.
+    if matches!(kind, "codex" | "claude") && found.0 != "unavailable" {
+        let key = (kind.to_owned(), profile.map(Path::to_owned));
+        let before = SIGNED_IN.lock().unwrap().insert(key, found.0);
+        if before.map_or(found.0 != "connected", |b| b != found.0) {
+            app.changed();
+        }
+    }
+    found
+}
+
+/// The last answer about each CLI's sign-in, by provider and profile.
+type SignIns = HashMap<(String, Option<PathBuf>), &'static str>;
+static SIGNED_IN: LazyLock<Mutex<SignIns>> = LazyLock::new(Mutex::default);
+
+/// What the last check of this sign-in found. Starts nothing.
+pub(crate) fn last_status(kind: &str, profile: Option<&Path>) -> Option<&'static str> {
+    let key = (kind.to_owned(), profile.map(Path::to_owned));
+    SIGNED_IN.lock().unwrap().get(&key).copied()
+}
+
+async fn probe(app: &App, kind: &str, profile: Option<&Path>) -> (&'static str, Option<i64>) {
     let _permit = if matches!(kind, "codex" | "claude") {
         let Ok(permit) = app.harness.try_read() else {
             return ("unavailable", None);

@@ -5,6 +5,7 @@
 mod catalog;
 pub(crate) mod defaults;
 pub(crate) mod named;
+mod next;
 mod presets;
 mod probe;
 pub(crate) mod reserve;
@@ -29,6 +30,7 @@ pub fn routes() -> Router<App> {
             "/api/models/available",
             get(catalog::read).post(catalog::refresh),
         )
+        .route("/api/models/next", get(next::read))
         .route("/api/projects/{id}/presets", post(presets::save))
         .route("/api/projects/{id}/presets/fill", post(presets::fill))
 }
@@ -596,9 +598,8 @@ async fn refresh(State(app): State<App>, Extension(Operator(login)): Extension<O
         .map_err(|_| denied())?;
     let snapshot = presets::families::snapshot(&app.db, &login).await?;
     let receipt = reserve::refresh(&app, &login, home.as_deref(), Some(&snapshot)).await?;
-    if receipt["changed"].as_array().is_some_and(|c| !c.is_empty()) {
-        app.private_changed(&login);
-    }
+    // New readings can move the model the next turn runs on.
+    app.private_changed(&login);
     Ok(Json(json!({"ok":true,"family_refresh":receipt})))
 }
 

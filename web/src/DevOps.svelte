@@ -18,6 +18,8 @@
   import Dialog from './Dialog.svelte'
   import Deferred from './Deferred.svelte'
   import DevOpsChats from './DevOpsChats.svelte'
+  import { nextLead } from './nextLead.svelte'
+  import { modelLine, whyPassed } from './nextModel'
   import DevOpsPicker from './DevOpsPicker.svelte'
   import DevOpsReference from './DevOpsReference.svelte'
   import RunStatus from './RunStatus.svelte'
@@ -50,6 +52,11 @@
   // A default model that is signed out gives way to the next one, and OpenCode has no sign-in.
   let status = $derived(ops.backed || !ops.model || ops.model.provider === 'opencode' ? undefined : accounts?.[provider])
   let login = $derived(status === 'missing' || status === 'disconnected')
+  // What the next turn runs on, as the host says.
+  const answer = nextLead(() => ops.model && { primary: ops.model, fallback: ops.behind ?? null })
+  let next = $derived(answer.value)
+  let line = $derived(!ops.model ? 'No model connected' : !next ? '' : next.lead ? modelLine(next.lead) : 'No model can run now')
+  let why = $derived(next?.passed.map(p => whyPassed(p)) ?? [])
   // The chat list sits beside the chat, the reference beside that when there
   // is room for all three. Narrower, each opens from a control as a drawer.
   const roomy = new MediaQuery('(min-width: 1180px)')
@@ -284,6 +291,8 @@
             : 'Sign in to ' + providers[provider] + ' on the server.'} Keep credentials out of chat.</span>
           <Button onclick={() => connections = true}>Check connections</Button>
         </div>
+      {:else if next?.stopped || !ops.behind && why[0]}
+        <div class="note" role="status">{next?.stopped || why[0]}</div>
       {:else if ops.last?.question}
         <div class="note">Sending starts a new paid DevOps turn.</div>
       {/if}
@@ -305,13 +314,13 @@
         </div>
       </div>
       <button class="model" aria-label="Choose DevOps model" disabled={ops.busy || ops.loading || !!retry}
-        title={ops.model && describeLead(ops.model)} onclick={() => picker = true}>
-        <span class="truncate">{ops.model ? describeLead(ops.model) : 'No model connected'}</span><ChevronDown size={14}/>
+        aria-busy={!line} title={[next?.lead && describeLead(next.lead), ...why].filter(Boolean).join(' · ') || undefined} onclick={() => picker = true}>
+        <span class={['truncate', { waiting: !line }]}>{(line || modelLine(ops.model!)) + (ops.model && next ? ' | ' + (ops.configured ? 'Configured' : 'Default') : '')}</span><ChevronDown size={14}/>
         {#if ops.draft.saving !== undefined}<strong class="accent">Save on send</strong>{/if}
       </button>
     </div>
     {#if picker}
-      <DevOpsPicker current={ops.model} saved={ops.page.choice} own={!ops.page.standard} standard={ops.standard} saving={ops.draft.saving !== undefined}
+      <DevOpsPicker current={ops.model} {next} saved={ops.page.choice} own={!ops.page.standard} standard={ops.standard} saving={ops.draft.saving !== undefined}
         close={() => picker = false} apply={(choice, save) => { ops.choose(choice, save, !choice); picker = false; ops.error = '' }}/>
     {/if}
   {:else if ops.loading}
@@ -387,6 +396,7 @@
   .model { font-size: 12px; min-height: 32px; color: var(--dim); max-width: 100%; padding-inline: 5px }
   .model:hover { color: var(--ink) }
   .model strong { white-space: nowrap }
+  .waiting { visibility: hidden }
   .note { font-size: 13px; margin-bottom: 10px; padding: 8px; background: var(--selection); border-radius: 8px }
   .note .link { white-space: normal; max-width: 100%; overflow-wrap: anywhere }
   @media (max-width: 600px) {

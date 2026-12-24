@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel, modelValue, runsOn } from './model_field.mjs'
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload, mode] = process.argv.slice(2)
 const { project, other, repo, guest } = JSON.parse(payload)
@@ -92,7 +92,7 @@ async function disabled() {
   await button('Use host defaults').click()
   await page.getByText('Saved', { exact: true }).waitFor()
   await button('Chats').click()
-  assert.match(await lead.innerText(), /Codex/)
+  await runsOn(lead, /Codex/)
   assert.equal(await message.inputValue(), 'This should stay a draft')
   assert.deepEqual(runs, [])
   console.log('✓ Disabled server hides OpenCode, blocks stale presets and restores defaults without spending a turn')
@@ -187,7 +187,7 @@ async function presets() {
   await page.goto(origin + '/?project=' + other + '&draft=DEV')
   await field('Workload').selectOption('quick')
   assert.equal(await button('Ask').getAttribute('aria-pressed'), 'true')
-  assert.match(await lead.innerText(), /Codex/)
+  await runsOn(lead, /Codex/)
   assert.deepEqual(runs, [])
   console.log('✓ Manual setup, exact model selection, per-project DEV preset, independent roles and no automatic fallback')
 }
@@ -214,8 +214,8 @@ async function chats() {
   await page.goto(url + '&draft=DEV')
   await field('Workload').selectOption('quick')
   assert.equal(await button('Ask').getAttribute('aria-pressed'), 'true')
-  assert.match(await lead.innerText(), /OpenCode · demo\/office-8107/)
-  assert.match(await lead.innerText(), /high effort/)
+  await runsOn(lead, /OpenCode · demo\/office-8107/)
+  await runsOn(lead, /high effort/)
   await send('Check the calculation and hold for steering')
   await log.getByText(/I’m checking/).waitFor()
   assert.deepEqual(runs[0].selection.expected, { provider: 'opencode', model, effort: 'high' })
@@ -264,7 +264,7 @@ async function chats() {
   assert.equal(runs[3].selection.model, second)
   await lead.click()
   await button('Follow preset').click()
-  assert.match(await lead.innerText(), /8107/)
+  await runsOn(lead, /8107/)
   await shot('switch')
   console.log('✓ Keyboard steering, session resume, private updates, usage and explicit model handoffs in the same chat')
 }

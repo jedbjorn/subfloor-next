@@ -1,6 +1,6 @@
 //! Model routing happens before each new assignment or authorized handoff. Only a selected
 //! preset can authorize a fallback. An in-flight turn is never restarted.
-use super::{Lead, Policy, presets::families, probe};
+use super::{Lead, Policy, next::Known, presets::families, probe};
 use crate::{Api, App, bad, conflict};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
@@ -185,12 +185,72 @@ pub(super) async fn inspect<'a>(
     Ok((cache, tx))
 }
 
+/// Seconds a reading below the reserve counts as current.
+const RECENT: i64 = 300;
+
 #[derive(sqlx::FromRow)]
-struct Reading {
+pub(super) struct Reading {
     bucket: String,
     used: f64,
-    recent: bool,
-    known_reset: bool,
+    /// Seconds since it was read.
+    age: i64,
+    /// When its window starts over, if the provider said so.
+    reset: Option<i64>,
+}
+
+impl Reading {
+    fn recent(&self) -> bool {
+        self.age <= RECENT
+    }
+
+    fn applies(&self, lead: &Lead) -> bool {
+        let model = lead
+            .model
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        match (lead.provider.as_str(), self.bucket.as_str()) {
+            ("codex", "codex") => true,
+            ("codex", bucket) => model.eq_ignore_ascii_case(bucket),
+            ("claude", "seven_day_opus") => model.is_empty() || model.contains("opus"),
+            ("claude", "seven_day_sonnet") => model.is_empty() || model.contains("sonnet"),
+            ("claude", _) => true,
+            _ => false,
+        }
+    }
+}
+
+/// A lead at the reserve: the most used window, and when the last of those
+/// that hold it starts over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Full {
+    pub used: f64,
+    pub until: Option<i64>,
+}
+
+/// `at` is the owner's reserve: the percent of a window that holds new work.
+/// A known reserve lasts to the end of its window.
+pub(super) fn full(lead: &Lead, readings: &[Reading], at: f64) -> Option<Full> {
+    readings
+        .iter()
+        .filter(|w| w.applies(lead) && w.used >= at && (w.reset.is_some() || w.recent()))
+        .map(|w| Full {
+            used: w.used,
+            until: w.reset,
+        })
+        .reduce(|a, b| Full {
+            used: a.used.max(b.used),
+            until: a.until.zip(b.until).map(|(a, b)| a.max(b)),
+        })
+}
+
+/// Seconds until no reading of `lead` is current any more.
+pub(super) fn current_for(lead: &Lead, readings: &[Reading]) -> Option<i64> {
+    readings
+        .iter()
+        .filter(|w| w.applies(lead) && w.recent())
+        .map(|w| RECENT - w.age)
+        .max()
 }
 
 #[derive(Debug, PartialEq)]
@@ -200,36 +260,19 @@ enum Capacity {
     Unknown,
 }
 
-/// `at` is the owner's reserve: the percent of a window that holds new work.
 fn capacity(lead: &Lead, readings: &[Reading], at: f64) -> Capacity {
-    let model = lead
-        .model
-        .as_deref()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let mut result = Capacity::Unknown;
-    for window in readings {
-        let applicable = match (lead.provider.as_str(), window.bucket.as_str()) {
-            ("codex", "codex") => true,
-            ("codex", bucket) => model.eq_ignore_ascii_case(bucket),
-            ("claude", "seven_day_opus") => model.is_empty() || model.contains("opus"),
-            ("claude", "seven_day_sonnet") => model.is_empty() || model.contains("sonnet"),
-            ("claude", _) => true,
-            _ => false,
-        };
-        if !applicable {
-            continue;
-        }
-        // Retain a known reserve to the end of its window. Do not spend on a
-        // stale low reading, or infer any headroom from a missing window.
-        if window.used >= at && (window.known_reset || window.recent) {
-            return Capacity::Reserved;
-        }
-        if window.recent && window.used < at {
-            result = Capacity::Below
-        }
+    if full(lead, readings, at).is_some() {
+        return Capacity::Reserved;
     }
-    result
+    // Do not spend on a stale low reading, or infer any headroom from a
+    // missing window.
+    if readings
+        .iter()
+        .any(|w| w.applies(lead) && w.recent() && w.used < at)
+    {
+        return Capacity::Below;
+    }
+    Capacity::Unknown
 }
 
 async fn check(app: &App, login: &str, home: Option<&Path>, lead: &Lead) -> sqlx::Result<Capacity> {
@@ -241,16 +284,25 @@ async fn check(app: &App, login: &str, home: Option<&Path>, lead: &Lead) -> sqlx
 }
 
 async fn stored(app: &App, login: &str, lead: &Lead) -> sqlx::Result<Capacity> {
-    let readings=sqlx::query_as::<_,Reading>(
-        "SELECT bucket,used,checked_at>=now()-interval '5 minutes' AS recent,
-          reset_at IS NOT NULL AS known_reset FROM rate_windows
-         WHERE login=$1 AND provider=$2 AND (reset_at IS NULL OR reset_at>extract(epoch FROM now()))")
-        .bind(login).bind(&lead.provider).fetch_all(&app.db).await?;
+    let readings = readings(app, login, &lead.provider).await?;
     let at = percent(app).await?;
     Ok(capacity(lead, &readings, f64::from(at)))
 }
 
-async fn percent(app: &App) -> sqlx::Result<i32> {
+/// The stored readings of every window that has not started over since.
+pub(super) async fn readings(app: &App, login: &str, provider: &str) -> sqlx::Result<Vec<Reading>> {
+    sqlx::query_as(
+        "SELECT bucket,used,ceil(extract(epoch FROM now()-checked_at))::bigint AS age,
+                reset_at AS reset FROM rate_windows
+         WHERE login=$1 AND provider=$2 AND (reset_at IS NULL OR reset_at>extract(epoch FROM now()))",
+    )
+    .bind(login)
+    .bind(provider)
+    .fetch_all(&app.db)
+    .await
+}
+
+pub(super) async fn percent(app: &App) -> sqlx::Result<i32> {
     Ok(crate::limits::Limits::read(&app.db).await?.reserve)
 }
 
@@ -283,9 +335,126 @@ pub(crate) async fn maintenance_available(
     Ok(check(app, login, home, lead).await? != Capacity::Reserved || held(app, run).await?)
 }
 
+/// Where a walk down a policy gets its answers.
+pub(super) enum Look<'a> {
+    /// A turn starts: check the sign-in and read usage again.
+    Start(Option<&'a Path>),
+    /// Someone looks at a screen: only what the host already knows.
+    Known(&'a Known),
+}
+
+impl Look<'_> {
+    async fn ready(&self, app: &App, login: &str, lead: &Lead, standard: bool) -> bool {
+        use super::defaults::{reachable, usable};
+        match self {
+            // A saved preset may name a model its CLI does not list.
+            Self::Start(home) if standard => usable(app, login, *home, lead).await,
+            Self::Start(home) => reachable(app, login, *home, lead).await,
+            Self::Known(known) => known.ready(app, login, lead, standard).await,
+        }
+    }
+
+    async fn capacity(&self, app: &App, login: &str, lead: &Lead) -> sqlx::Result<Capacity> {
+        match self {
+            Self::Start(home) => check(app, login, *home, lead).await,
+            Self::Known(known) => Ok(match capacity(lead, known.readings(lead), known.at()) {
+                // The turn itself reads Codex first, which costs no usage.
+                Capacity::Unknown if lead.provider == "codex" => Capacity::Below,
+                capacity => capacity,
+            }),
+        }
+    }
+}
+
+/// Why a walk passes a lead over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Why {
+    Unready,
+    Full,
+    Unread,
+}
+
+/// The first lead of a policy that can run now, and those before it.
+#[derive(Default)]
+pub(super) struct Walk {
+    pub chosen: Option<Lead>,
+    pub passed: Vec<(Lead, Why)>,
+    /// The first choice of a saved preset, kept without a usage reading.
+    kept: bool,
+}
+
+/// The one place that decides which lead runs. One that is signed out or at
+/// the reserve gives way to the next.
+pub(super) async fn walk(
+    app: &App,
+    login: &str,
+    Policy { primary, fallback }: &Policy,
+    look: Look<'_>,
+) -> sqlx::Result<Walk> {
+    let mut walk = Walk::default();
+    for (n, lead) in std::iter::once(primary).chain(fallback.leads()).enumerate() {
+        let why = if !look.ready(app, login, lead, fallback.standard).await {
+            Why::Unready
+        } else {
+            match look.capacity(app, login, lead).await? {
+                Capacity::Reserved => Why::Full,
+                Capacity::Unknown if n > 0 && !unread(lead, fallback) => Why::Unread,
+                capacity => {
+                    walk.kept = capacity == Capacity::Unknown
+                        && n == 0
+                        && !fallback.standard
+                        && lead.provider != "opencode";
+                    walk.chosen = Some(lead.clone());
+                    return Ok(walk);
+                }
+            }
+        };
+        walk.passed.push((lead.clone(), why));
+    }
+    Ok(walk)
+}
+
+/// What a turn says when no lead of its policy can run now.
+pub(super) fn stopped(walk: &Walk, standard: bool, at: i32) -> String {
+    let met = |why| walk.passed.iter().any(|(_, w)| *w == why);
+    if !met(Why::Full) {
+        return if standard {
+            super::defaults::CONNECT.into()
+        } else {
+            format!(
+                "{} No fallback can run now. Check Settings → Connections or choose another model.",
+                passed_over(walk, at).unwrap_or_default()
+            )
+        };
+    }
+    if met(Why::Unread) {
+        return format!(
+            "Primary usage reached {at}% and fallback usage is unknown. Go over, or choose another lead."
+        );
+    }
+    format!(
+        "Every {} is at {at}% usage or more, or not available. Go over, choose another model or wait for a reset.",
+        if standard {
+            "default model for this role"
+        } else {
+            "model of this preset"
+        }
+    )
+}
+
+/// Why the first choice does not run.
+fn passed_over(walk: &Walk, at: i32) -> Option<String> {
+    let (lead, why) = walk.passed.first()?;
+    let name = super::defaults::name(lead);
+    Some(match why {
+        Why::Unready => format!("{name} is not available."),
+        Why::Full => format!("{name} is at {at}% usage or more."),
+        Why::Unread => format!("{name} has no current usage reading."),
+    })
+}
+
 /// The first lead of a preset, or of a role's default row, that can run now
-/// and is below the reserve. One that is signed out or at the reserve gives
-/// way to the next.
+/// and is below the reserve.
 pub async fn choose(
     app: &App,
     login: &str,
@@ -293,88 +462,34 @@ pub async fn choose(
     policy: Policy,
     run: Uuid,
 ) -> sqlx::Result<(Option<Lead>, String)> {
-    use super::defaults::{CONNECT, name, reachable, usable};
     let at = percent(app).await?;
-    let Policy { primary, fallback } = &policy;
-    let mut passed = None;
-    let mut full = None;
-    let mut unknown = false;
-    for (n, lead) in std::iter::once(primary).chain(fallback.leads()).enumerate() {
-        // A saved preset may name a model its CLI does not list.
-        let ready = if fallback.standard {
-            usable(app, login, home, lead).await
+    let standard = policy.fallback.standard;
+    let walk = walk(app, login, &policy, Look::Start(home)).await?;
+    if let Some(lead) = &walk.chosen {
+        let reason = if walk.kept {
+            "Primary usage unavailable. Kept the chosen lead.".into()
         } else {
-            reachable(app, login, home, lead).await
+            passed_over(&walk, at).map_or_else(String::new, |why| {
+                let kind = if standard { "default" } else { "fallback" };
+                format!(
+                    "{why} Using {}, the next {kind}.",
+                    super::defaults::name(lead)
+                )
+            })
         };
-        let why = if ready {
-            match check(app, login, home, lead).await? {
-                Capacity::Reserved => {
-                    full.get_or_insert_with(|| lead.clone());
-                    format!("{} is at {at}% usage or more.", name(lead))
-                }
-                Capacity::Unknown if n > 0 && !unread(lead, fallback) => {
-                    unknown = true;
-                    format!("{} has no current usage reading.", name(lead))
-                }
-                Capacity::Unknown
-                    if n == 0 && !fallback.standard && lead.provider != "opencode" =>
-                {
-                    return Ok((
-                        Some(lead.clone()),
-                        "Primary usage unavailable. Kept the chosen lead.".into(),
-                    ));
-                }
-                _ => {
-                    let reason = passed.map_or_else(String::new, |why| {
-                        let kind = if fallback.standard {
-                            "default"
-                        } else {
-                            "fallback"
-                        };
-                        format!("{why} Using {}, the next {kind}.", name(lead))
-                    });
-                    return Ok((Some(lead.clone()), reason));
-                }
-            }
-        } else {
-            format!("{} is not available.", name(lead))
-        };
-        passed.get_or_insert(why);
+        return Ok((walk.chosen, reason));
     }
-    let Some(full) = full else {
-        let why = if fallback.standard {
-            CONNECT.into()
-        } else {
-            format!(
-                "{} No fallback can run now. Check Settings → Connections or choose another model.",
-                passed.unwrap_or_default()
-            )
-        };
-        return Ok((None, why));
-    };
-    if held(app, run).await? {
-        return Ok((Some(full), over(at)));
+    if let Some((lead, _)) = walk.passed.iter().find(|(_, why)| *why == Why::Full)
+        && held(app, run).await?
+    {
+        return Ok((Some(lead.clone()), over(at)));
     }
-    let what = if unknown {
-        format!(
-            "Primary usage reached {at}% and fallback usage is unknown. Go over, or choose another lead."
-        )
-    } else {
-        format!(
-            "Every {} is at {at}% usage or more, or not available. Go over, choose another model or wait for a reset.",
-            if fallback.standard {
-                "default model for this role"
-            } else {
-                "model of this preset"
-            }
-        )
-    };
-    Ok((None, what))
+    Ok((None, stopped(&walk, standard, at)))
 }
 
 /// Whether a fallback may run without a usage reading: the person allowed
 /// it, or its provider never reports one.
-fn unread(lead: &Lead, fallback: &super::Fallback) -> bool {
+pub(super) fn unread(lead: &Lead, fallback: &super::Fallback) -> bool {
     fallback.allow_unknown || lead.provider == "opencode"
 }
 
@@ -592,11 +707,11 @@ mod tests {
             model: Some("sonnet".into()),
             effort: None,
         };
-        let row = |bucket: &str, used, recent, known_reset| Reading {
+        let row = |bucket: &str, used, recent, known_reset: bool| Reading {
             bucket: bucket.into(),
             used,
-            recent,
-            known_reset,
+            age: if recent { 0 } else { RECENT + 1 },
+            reset: known_reset.then_some(1_900_000_000),
         };
         assert_eq!(
             capacity(&lead, &[row("seven_day_opus", 97., true, true)], 90.),
@@ -617,6 +732,36 @@ mod tests {
     }
 
     #[test]
+    fn a_full_lead_is_free_when_its_last_full_window_starts_over() {
+        let opus = Lead {
+            provider: "claude".into(),
+            model: Some("opus".into()),
+            effort: None,
+        };
+        let row = |bucket: &str, used, age, reset| Reading {
+            bucket: bucket.into(),
+            used,
+            age,
+            reset,
+        };
+        let hours = row("five_hour", 100., 0, Some(500));
+        let week = row("seven_day_opus", 93., 999, Some(900));
+        let other = row("seven_day_sonnet", 100., 0, Some(5000));
+        let low = row("seven_day", 20., 60, Some(7000));
+        let found = full(&opus, &[hours, week, other, low], 90.).unwrap();
+        assert_eq!((found.used, found.until), (100., Some(900)));
+        // Without a stated reset it holds only while the reading is current.
+        let open = row("five_hour", 95., 10, None);
+        assert_eq!(full(&opus, &[open], 90.).unwrap().until, None);
+        assert!(full(&opus, &[row("five_hour", 95., 301, None)], 90.).is_none());
+        let readings = [
+            row("five_hour", 10., 100, None),
+            row("seven_day", 10., 400, None),
+        ];
+        assert_eq!(current_for(&opus, &readings), Some(200));
+    }
+
+    #[test]
     fn the_owner_moves_the_reserve() {
         let lead = Lead {
             provider: "codex".into(),
@@ -626,8 +771,8 @@ mod tests {
         let used = [Reading {
             bucket: "codex".into(),
             used: 92.,
-            recent: true,
-            known_reset: true,
+            age: 0,
+            reset: Some(1_900_000_000),
         }];
         assert_eq!(capacity(&lead, &used, 90.), Capacity::Reserved);
         assert_eq!(capacity(&lead, &used, 95.), Capacity::Below);

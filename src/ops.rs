@@ -99,9 +99,11 @@ struct Previous {
     #[sqlx(flatten)]
     lead: Choice,
     policy: Option<DbJson<Policy>>,
+    /// Picked by hand for this chat.
+    model_override: bool,
 }
 
-const PREVIOUS: &str = "SELECT provider,model,effort,lead_policy AS policy FROM runs
+const PREVIOUS: &str = "SELECT provider,model,effort,lead_policy AS policy,model_override FROM runs
      WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1";
 
 impl Previous {
@@ -180,7 +182,8 @@ async fn read(
         "SELECT to_jsonb(turn) FROM (
             SELECT r.id,r.conversation_id,q.request_id,r.status,r.progress,r.cancel_requested,
                    r.created_at,r.finished_at,r.prompt,r.answer,r.kind,r.provider,r.model,r.effort,
-                   r.lead_policy->'primary' AS lead,r.route_reason,r.skills,r.context_stats,
+                   r.lead_policy->'primary' AS lead,r.lead_policy->'fallback' AS fallback,
+                   r.model_override,r.route_reason,r.skills,r.context_stats,
                    r.resume,run_ms(r.resume_at) AS resume_ms,r.limited,
                    CASE WHEN r.question IS NOT NULL THEN
                        (SELECT question FROM check_in WHERE id=r.id AND owner_login=$2) END AS question,
@@ -286,6 +289,7 @@ async fn submit(
             "The DevOps default changed. Check the lead before sending again.",
         ));
     }
+    let mut kept = false;
     let (cid, current) = if let Some(cid) = turn.conversation_id {
         sqlx::query(
             "UPDATE conversations SET updated_at=now()
@@ -299,6 +303,7 @@ async fn submit(
             .bind(cid)
             .fetch_one(&mut *tx)
             .await?;
+        kept = previous.model_override && turn.choice.is_none() && !turn.standard;
         (cid, Some(previous.split()))
     } else {
         let title: String = prompt.lines().next().unwrap().chars().take(78).collect();
@@ -350,7 +355,7 @@ async fn submit(
         "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,skills,workload,provider,model,effort,model_override,lead_policy)
          VALUES($1,'ask',$2,'','',ARRAY['manage-fleet'],'question',$3,$4,$5,$6,$7) RETURNING id",
     )
-    .bind(cid).bind(prompt).bind(choice.provider).bind(choice.model).bind(choice.effort).bind(custom).bind(policy)
+    .bind(cid).bind(prompt).bind(choice.provider).bind(choice.model).bind(choice.effort).bind(custom || kept).bind(policy)
     .fetch_one(&mut *tx).await?;
     sqlx::query(
         "INSERT INTO ops_requests(request_id,payload_hash,run_id,loopback) VALUES($1,sha256($2),$3,$4)",
@@ -403,6 +408,7 @@ pub(crate) async fn wake(
     let usual = || {
         usual(app, saved.map(|s| s.0), row).unwrap_or_else(|| (Choice::resolve(app, None), None))
     };
+    let mut kept = false;
     let (cid, (choice, fallback)) = match conversation {
         Some(cid) => {
             sqlx::query("UPDATE conversations SET updated_at=now() WHERE id=$1")
@@ -413,6 +419,7 @@ pub(crate) async fn wake(
                 .bind(cid)
                 .fetch_optional(&mut **tx)
                 .await?;
+            kept = previous.as_ref().is_some_and(|p| p.model_override);
             (cid, previous.map_or_else(usual, Previous::split))
         }
         None => {
@@ -427,8 +434,8 @@ pub(crate) async fn wake(
         }
     };
     let id = sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,skills,workload,provider,model,effort,role_message,lead_policy)
-         VALUES($1,'ask',$2,'','',ARRAY['manage-fleet'],'question',$3,$4,$5,$6,$7) RETURNING id",
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,skills,workload,provider,model,effort,role_message,lead_policy,model_override)
+         VALUES($1,'ask',$2,'','',ARRAY['manage-fleet'],'question',$3,$4,$5,$6,$7,$8) RETURNING id",
     )
     .bind(cid)
     .bind(prompt)
@@ -437,6 +444,7 @@ pub(crate) async fn wake(
     .bind(&choice.effort)
     .bind(message)
     .bind(policy(&choice, fallback))
+    .bind(kept)
     .fetch_one(&mut **tx)
     .await?;
     sqlx::query(

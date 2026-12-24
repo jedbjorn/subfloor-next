@@ -41,6 +41,10 @@ export interface Selection {
   effort?: string
   previous?: Lead & { id: string; override: boolean; fallback: Fallback | null }
 }
+/** The person picked the model for this chat or seat, not a preset or the default. */
+export function configured(selection: Selection) {
+  return !!(selection.previous?.override || selection.provider || selection.model || selection.effort)
+}
 export type LeadRequest = Omit<Selection, 'previous'> & { continue_from?: string; expected: Lead; expected_fallback: Fallback | null }
 export interface Limit {
   provider?: Provider; bucket: string; minutes: number | null; used: number | null; reset: number | null
@@ -273,9 +277,10 @@ class ModelSettings {
       // Its levels belong to one model: a manual choice brings its own.
       const effort = previous ? previous.effort : selection.provider ? selection.effort : preset?.effort
       const expected: Lead = { provider, model: model || null, effort: effort || null }
-      return { provider, model: model ?? '', effort: effort || 'default', label: describeLead(expected), expected,
-        alternate: previous ? previous.fallback : manual ? null : this.resolveFallback(preset?.fallback),
-        issue: this.issue(provider, expected.model) }
+      const alternate = previous ? previous.fallback : manual ? null : this.resolveFallback(preset?.fallback)
+      return { provider, model: model ?? '', effort: effort || 'default', label: describeLead(expected), expected, alternate,
+        // With a fallback the next one runs instead, as `select` in src/models.rs allows.
+        issue: alternate && expected.model ? undefined : this.issue(provider, expected.model) }
     }
     // A default model without effort levels runs without one.
     const own = !manual && !this.saved(role, selection.workload) && preset

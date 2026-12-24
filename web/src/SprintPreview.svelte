@@ -1,10 +1,11 @@
 <script lang="ts">
   import { workspace as ws } from './workspace.svelte'
   import type { sprintPreview } from './sprintPreview'
-  import { describeLead, workloads, type LeadRequest } from './models.svelte'
+  import { workloads, type LeadRequest } from './models.svelte'
   import { repairText, turnText, workLabel } from './delivery'
   import { featureLabel, specLabel } from './references'
   import DevSetup from './DevSetup.svelte'
+  import NextLead from './NextLead.svelte'
   import { openFeature } from './planView'
   import { mergeSettings } from './mergeSettings.svelte'
 
@@ -17,9 +18,7 @@
 </script>
 
 {#snippet lead(role: string, route: LeadRequest)}
-  <span><b>{role}</b>{route.provider ? ' · Override' : ''} · {describeLead(route.expected)}
-    {#if route.expected_fallback} · Fallback · {describeLead(route.expected_fallback)}{/if}
-  </span>
+  <span><b>{role}</b> · <NextLead request={route}/></span>
 {/snippet}
 
 <div id="sprint-preview" class="preview small" role="status" aria-label="Sprint preview">

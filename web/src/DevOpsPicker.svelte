@@ -4,11 +4,13 @@
   import LeadFields from './LeadFields.svelte'
   import { choiceIssue } from './leadChoices'
   import { behind, models, describeLead, type Fallback, type Lead, type Provider } from './models.svelte'
+  import NextReason from './NextReason.svelte'
+  import type { Next } from './nextModel'
   import { Button, Checkbox } from './lib/ui'
 
   // `standard` is the role's default, where the server has one.
-  let { current, saved, own, standard, saving, apply, close }: {
-    current?: Lead; saved: Lead | null; own: boolean; standard?: { lead: Lead | null; fallback: Fallback | null }; saving: boolean
+  let { current, next, saved, own, standard, saving, apply, close }: {
+    current?: Lead; next?: Next; saved: Lead | null; own: boolean; standard?: { lead: Lead | null; fallback: Fallback | null }; saving: boolean
     apply: (choice: Lead | undefined, save: boolean) => void; close: () => void
   } = $props()
   let provider = $state<Provider>(untrack(() => current?.provider ?? 'claude'))
@@ -21,6 +23,7 @@
 <Dialog title="DevOps model" {close}>
   <div class="fields">
     <div class="small dim">
+      <NextReason {next}/>
       {#if saved && (own || !standard)}<div>New chats · {describeLead(saved)}</div>{/if}
       {#if standard?.lead}
         <div>Default · {describeLead(standard.lead)}</div>

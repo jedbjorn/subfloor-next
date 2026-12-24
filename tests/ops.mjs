@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert'
 import { unlinkSync, writeFileSync } from 'node:fs'
 import { collaborator } from './sharing.mjs'
 import { openHelp, helpUrl } from './help.mjs'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel, modelValue, runsOn } from './model_field.mjs'
 
 export async function operations(page, browser, url, { repo, guest, head, offline, trust, config }, shot) {
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
@@ -238,7 +238,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await size(320)
   await click('New chat')
   await page.getByText('What does this server need?').waitFor()
-  assert.match(await button('Choose DevOps model').innerText(), /gpt-5.4/)
+  await runsOn(button('Choose DevOps model'), /gpt-5.4/)
   await selectModel('other-model')
   await ops.fill('Check Builder again.')
   await send()
@@ -259,7 +259,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await log.getByLabel(/^cancelled$/i).last().waitFor({ timeout: 15000 })
   await click('New chat')
   await page.getByText('What does this server need?').waitFor()
-  assert.match(await button('Choose DevOps model').innerText(), /gpt-5.4/)
+  await runsOn(button('Choose DevOps model'), /gpt-5.4/)
   // Another client saves a different default while the owner is typing.
   await ops.fill('Preserve this private server draft')
   const other = await api('ops/runs', {

@@ -1,11 +1,11 @@
 // Run via integration.py --default-leads-ui: what a role without a saved preset
 // shows in Settings, the composer, the sprint form and DevOps, and the way back.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
-const [port, project, phase] = process.argv.slice(2)
+const [port, project, phase, meter] = process.argv.slice(2)
 const origin = 'http://127.0.0.1:' + port
 const url = origin + '/?project=' + project
 const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
@@ -22,7 +22,7 @@ async function shots(name) {
   for (const theme of ['Dark', 'Light']) {
     assert((await page.request.post(origin + '/api/preferences', { data: { theme } })).ok())
     await page.waitForFunction(t => document.documentElement.dataset.theme === t, theme)
-    for (const [size, width, height] of [['phone', 390, 844], ['desktop', 1366, 900]]) {
+    for (const [size, width, height] of [['phone', 390, 844], ['desktop', 1366, 900], ['wide', 1920, 1080]]) {
       await page.setViewportSize({ width, height })
       await page.waitForTimeout(250)
       const wide = await page.evaluate(() => [...document.querySelectorAll('body, main, dialog, dialog .body, .page-body, .composer')]
@@ -34,6 +34,10 @@ async function shots(name) {
   }
 }
 const role = name => page.locator('.role').filter({ has: page.getByRole('button', { name: 'Edit ' + name + ' preset' }) })
+/** The line, once the host has said which model runs. */
+async function shows(text, control = lead) {
+  await control.getByText(text, { exact: true }).waitFor().catch(async e => { throw new Error(text + ' is not ' + await control.innerText().catch(() => 'shown'), { cause: e }) })
+}
 const presets = () => page.goto(url + '&tab=settings&settings=presets')
 
 try {
@@ -53,6 +57,81 @@ try {
     assert(await button('Send message').isDisabled())
     await shots('devops')
     console.log('✓ With nothing connected each screen says what to connect')
+  } else if (phase === 'limit') {
+    // Sol is first and at its limit: every place names Opus, and says why.
+    await page.goto(url + '&draft=DEV')
+    await shows('Opus - high | Default')
+    assert.match(await lead.getAttribute('title'), /^Claude Code · opus · high effort · The default · Sol is at its limit until \d/)
+    await shots('limit')
+    await lead.click()
+    await dialog.getByText('Next message · Opus - high', { exact: true }).waitFor()
+    await dialog.getByText(/^Sol is at its limit until \d/).waitFor()
+    await shots('limit-picker')
+    // The person's own pick has no fallback: that model, and what is wrong with it.
+    await page.setViewportSize({ width: 1366, height: 900 })
+    await dialog.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('codex')
+    await dialog.getByRole('combobox', { name: 'Model', exact: true }).selectOption('gpt-6.2-sol')
+    await dialog.getByRole('combobox', { name: 'Reasoning effort' }).selectOption('medium')
+    await button('Apply to chat', dialog).click()
+    await shows('Sol - medium | Configured')
+    await page.locator('.picker').getByText(/^Sol is at its limit until \d/).waitFor()
+    await shots('limit-configured')
+    await lead.click()
+    await button('Use default', dialog).click()
+    await shows('Opus - high | Default')
+    // The turn runs on exactly the model the line named.
+    await page.setViewportSize({ width: 1366, height: 900 })
+    await page.getByLabel('Message', { exact: true }).fill('Which model answers?')
+    const sent = page.waitForResponse(r => r.url().endsWith('/runs') && r.request().method() === 'POST')
+    await button('Send message').click()
+    const { id, conversation_id } = await (await sent).json()
+    let run
+    for (let n = 0; n < 200 && run?.status !== 'complete'; n++) {
+      run = (await (await page.request.get(origin + '/api/state?project=' + project + '&conversation=' + conversation_id)).json()).runs.find(r => r.id === id)
+      await page.waitForTimeout(200)
+    }
+    assert.deepEqual([run.status, run.provider, run.model, run.effort], ['complete', 'claude', 'opus', 'high'])
+    // The running chat follows too, and by itself when the limit is over.
+    await shows('Opus - high | Default')
+    writeFileSync(meter, '10')
+    assert((await page.request.post(origin + '/api/models/refresh', { data: {} })).ok())
+    await shows('Sol - high | Default')
+    writeFileSync(meter, '100')
+    assert((await page.request.post(origin + '/api/models/refresh', { data: {} })).ok())
+    await shows('Opus - high | Default')
+    // The seats of a sprint. Settings keeps the order.
+    await page.goto(url + '&tab=sprints')
+    await button('Start sprint').first().click()
+    await shows('Fable - high | Default', button('Choose PLN model', dialog))
+    await shows('Opus - high | Default', button('Choose DEV model', dialog))
+    await shows('Opus - medium | Default', button('Choose REV model', dialog))
+    await shots('limit-sprint')
+    await presets()
+    await button('Quick fix').click()
+    await role('DEV').getByText('gpt-6.2-sol').waitFor()
+    // DevOps: its own pick and the default.
+    await page.setViewportSize({ width: 1366, height: 900 })
+    await page.goto(origin + '/?ops=1')
+    const model = button('Choose DevOps model')
+    await shows('Opus - medium | Default', model)
+    await model.click()
+    await dialog.getByRole('combobox', { name: 'Provider' }).selectOption('codex')
+    await dialog.getByRole('combobox', { name: 'Model', exact: true }).selectOption('gpt-6.3-astra')
+    await dialog.getByRole('combobox', { name: 'Reasoning effort' }).selectOption('low')
+    await dialog.getByRole('button', { name: /^(Apply|Use)/ }).filter({ hasNotText: 'default' }).first().click()
+    await shows('Astra - low | Configured', model)
+    await page.getByText(/^Astra is at its limit until \d/).waitFor()
+    await shots('limit-devops')
+    console.log('✓ With the first choice at its limit each screen names the model that runs, and the turn runs on it')
+  } else if (phase === 'stopped') {
+    await page.goto(url + '&draft=DEV')
+    await shows('No model can run now | Default')
+    await page.getByText(/^Every default model for this role is at 90% usage or more/).waitFor()
+    await shots('stopped')
+    await lead.click()
+    await dialog.getByText('No model can run now', { exact: true }).waitFor()
+    assert.equal(await dialog.getByText(/is at its limit until/).count(), 2)
+    console.log('✓ With no model able to run the line says so')
   } else {
     // Every role: what runs now and what stands behind it.
     await role('DEV').getByText('gpt-6.2-sol').waitFor()
@@ -92,27 +171,26 @@ try {
 
     // The composer names the model; the picker says what stands behind it.
     await page.goto(url + '&draft=PLN')
-    await page.waitForFunction(() => /fable.*high/s.test(document.querySelector('[aria-label="Choose lead model"]')?.textContent ?? ''))
+    await page.waitForFunction(() => /^Fable - high/.test(document.querySelector('[aria-label="Choose lead model"]')?.innerText ?? ''))
     await lead.click()
     await dialog.getByText('Then gpt-6.3-astra, opus, kimi-k3.1-pro').waitFor()
     await shots('picker')
     await page.keyboard.press('Escape')
     await page.goto(url + '&draft=DEV')
-    await page.waitForFunction(() => /sol.*high/s.test(document.querySelector('[aria-label="Choose lead model"]')?.textContent ?? ''))
+    await page.waitForFunction(() => /^Sol - high/.test(document.querySelector('[aria-label="Choose lead model"]')?.innerText ?? ''))
     await shots('composer')
 
     // A sprint: three seats, each on its own row.
     await page.goto(url + '&tab=sprints')
     await button('Start sprint').first().click()
-    await button('Choose PLN model', dialog).waitFor()
-    assert.match(await button('Choose PLN model', dialog).innerText(), /fable/)
-    assert.match(await button('Choose REV model', dialog).innerText(), /opus/)
+    await shows('Fable - high | Default', button('Choose PLN model', dialog))
+    await shows('Opus - medium | Default', button('Choose REV model', dialog))
     await shots('sprint')
 
     // DevOps has the same.
     await page.goto(origin + '/?ops=1')
     const model = button('Choose DevOps model')
-    await model.getByText(/opus.*medium/).waitFor()
+    await shows('Opus - medium | Default', model)
     await model.click()
     await dialog.getByText(/^Default · .*opus.*medium/).waitFor()
     await dialog.getByText('Then gpt-6.3-astra, kimi-k3.1-pro').waitFor()
@@ -137,7 +215,7 @@ try {
     await dialog.getByText(/^New chats · /).waitFor()
     await dialog.getByRole('checkbox').check()
     await button('Use default', dialog).click()
-    await model.getByText(/opus.*medium/).waitFor()
+    await shows('Opus - medium | Default', model)
     await send('Check on the default again')
     assert((await saved()).standard)
     assert.equal((await saved()).choice.model, 'opus')

@@ -421,8 +421,11 @@ pub(crate) async fn usable(app: &App, login: &str, home: Option<&Path>, lead: &L
         "claude" => "claude",
         _ => return true,
     };
-    let listing = catalog::listing(app, login, provider, false).await;
-    // Signed in but without a list now: the turn itself will tell.
+    listed(&catalog::listing(app, login, provider, false).await, lead)
+}
+
+/// Signed in but without a list now: the turn itself will tell.
+pub(super) fn listed(listing: &catalog::Listing, lead: &Lead) -> bool {
     !listing.usable()
         || lead
             .model
