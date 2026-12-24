@@ -232,7 +232,7 @@ async fn listener(app: &App, login: &str, id: Uuid, unit: Option<i32>) -> Api<Op
         .await?)
 }
 
-/// Pass the person's words to DEV: as the answer to its open question, into
+/// Pass a message on to DEV, marked as not the person's own writing: as the answer to its open question, into
 /// the turn that runs, or as a new turn of a unit that stopped.
 pub(super) async fn tell(
     app: &App,
@@ -251,7 +251,6 @@ pub(super) async fn tell(
     if unit.is_some() && !to.part && to.active != unit {
         return Err(conflict("DEV is not on that unit now."));
     }
-    let me = || Extension(Operator(login.to_owned()));
     if let (Some(ask), Some(fields)) = (to.ask, to.fields) {
         let [field] = fields.0.as_slice() else {
             return Err(conflict(
@@ -274,14 +273,14 @@ pub(super) async fn tell(
             }
         };
         let given = json!({"id":Uuid::new_v4(),"answers":[answer]});
-        let _ =
-            questions::submit(Shared(app.clone()), me(), Path((to.run, ask)), Json(given)).await?;
+        let _ = questions::answer(app, login, to.run, ask, given, true).await?;
         return Ok("DEV has your answer.");
     }
     if to.status == "running" && to.open {
         let update = crate::steering::Update::now(text, to.stage, to.round, to.active);
         let none = axum::http::HeaderMap::new();
-        let _ = crate::steering::send(Shared(app.clone()), me(), Path(to.run), none, Json(update))
+        let me = Extension(Operator(login.to_owned()));
+        let _ = crate::steering::send(Shared(app.clone()), me, Path(to.run), none, Json(update))
             .await?;
         return Ok("DEV gets it in the turn that runs now.");
     }

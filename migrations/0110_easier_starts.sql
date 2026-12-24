@@ -16,6 +16,10 @@ ALTER TABLE handoff_offers
 -- admin says so, and then a sprint merges only on the person's own word.
 ALTER TABLE projects ADD COLUMN merge_deploys boolean NOT NULL DEFAULT false;
 
+-- Another role passed this on to a turn: the person did not write it.
+ALTER TABLE run_inputs ADD COLUMN passed_on boolean NOT NULL DEFAULT false;
+ALTER TABLE run_questions ADD COLUMN passed_on boolean NOT NULL DEFAULT false;
+
 -- A form an agent filled in waits in Check in until the person looks at it.
 ALTER TABLE launch_proposals ADD COLUMN seen_at timestamptz;
 UPDATE launch_proposals SET seen_at=created_at;

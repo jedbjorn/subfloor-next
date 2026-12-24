@@ -18,10 +18,13 @@ pub struct Update {
     stage: Option<String>,
     round: Option<i32>,
     unit: Option<i32>,
+    /// Another role wrote it. A request never carries it.
+    #[serde(skip)]
+    passed_on: bool,
 }
 
 impl Update {
-    /// The person's words for the stage that runs now.
+    /// What a role passes on to the stage that runs now.
     pub(crate) fn now(body: &str, stage: Option<String>, round: i32, unit: Option<i32>) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -29,6 +32,7 @@ impl Update {
             stage,
             round: Some(round),
             unit,
+            passed_on: true,
         }
     }
 }
@@ -107,7 +111,7 @@ pub async fn send(
         ));
     }
     sqlx::query(
-        "INSERT INTO run_inputs(id,run_id,body,stage,round,unit) VALUES($1,$2,$3,$4,$5,$6)",
+        "INSERT INTO run_inputs(id,run_id,body,stage,round,unit,passed_on) VALUES($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(update.id)
     .bind(run)
@@ -115,6 +119,7 @@ pub async fn send(
     .bind(stage)
     .bind(round)
     .bind(unit)
+    .bind(update.passed_on)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
