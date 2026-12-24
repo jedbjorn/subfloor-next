@@ -143,9 +143,9 @@ An optional `request_id` binds an assignment's full submitted options within the
 
 `starter` begins a new Ask with a role's task: `mini-sprint`, `explore-idea`, `follow-up-spec` or `big-feature` for PLN; `investigate-problem` for REV; `add-machine`, `set-up-project` or `admin-work` for ADM and a project admin. It adds a procedure and records to the first instructions and grants nothing. Any other use returns 400.
 
-A reviewer requires a saved check. Reviewed assignments default to automatic repair (`repairs:1`); `0` stops at the first request for changes. Repairs repeat until REV approves, stalls or fails; after the delivery default `review_rounds` (5) without approval the run blocks with a question until `POST /runs/{id}/escalation`. `planner` requires a reviewer. On a Sprint it plans and concludes; on a Build (a mini-sprint) the prompt is the agreed spec, `delivery.agreed` is true and PLN only concludes, saving the spec and docs. Live drive requires a reviewer and a saved scenario; `repairs:0` runs it without automatic repair. `merge_approved` applies to a sprint or mini-sprint: omitted, it is on unless the project's `merge_deploys` is set; `false` leaves the pull requests to the person. `wake_on_jobs` requires an unreviewed Codex Build/Sprint. `yolo` requires a reviewed Build or Sprint: steps decide instead of asking, the round-5 check-in continues automatically (recorded in `escalations` with `auto:true`), and before settling a `liberties` step checks the declared liberties into `delivery.liberties`. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
+A reviewer requires a saved check. Reviewed assignments default to automatic repair (`repairs:1`); `0` stops at the first request for changes. Repairs repeat until REV approves, stalls or fails; after the delivery default `review_rounds` (5) without approval the run blocks with a question until `POST /runs/{id}/escalation`. `planner` requires a reviewer. On a Sprint it plans and concludes; on a Build (a mini-sprint) the prompt is the agreed spec, `delivery.agreed` is true and PLN only concludes, saving the spec and docs. Live drive requires a reviewer and a saved scenario; `repairs:0` runs it without automatic repair. `merge_approved` applies to a sprint or mini-sprint: it is on unless `false`. Where the merge waits for a click (`merge_waits` in the project's `merge-settings`) it allows nothing. `continues`, on a new planned Sprint, is the run of an earlier sprint of yours whose spec was wrong: that one stops and its landed units are kept (`delivery.linked`). `wake_on_jobs` requires an unreviewed Codex Build/Sprint. `yolo` requires a reviewed Build or Sprint: steps decide instead of asking, the round-5 check-in continues automatically (recorded in `escalations` with `auto:true`), and before settling a `liberties` step checks the declared liberties into `delivery.liberties`. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
 
-`max_units` defaults to 1. A higher limit requires a full Team sprint with PLN and REV. The planner can choose one build or a dependency-ordered set of build and report units within the allowance. With GitHub and draft PRs on, build units run side by side, each as a `build` run of its own with its own PR and review cycle, listed in the sprint's `unit_runs`. Otherwise each unit takes one DEV turn in the same isolated candidate, one review cycle covers the combined result and the sprint authorizes at most `max_units + 3 + 2 * repairs` role turns.
+`max_units` defaults to 1. A higher limit requires a full Team sprint with PLN and REV. The planner can choose one build or a dependency-ordered set of build and report units within the allowance. Build units run side by side, each as a `build` run of its own with its own review cycle, listed in the sprint's `unit_runs`. Approved ones land on the sprint's local branch; once all have, the sprint's own run checks, reviews and verifies the whole and opens its one PR. In a sprint from before `flow:2` each unit had its own PR, or without GitHub each unit takes one DEV turn in the same isolated candidate, one review cycle covers the combined result and the sprint authorizes at most `max_units + 3 + 2 * repairs` role turns.
 
 Choose a lead by requesting role-specific workload, compatible overrides and optionally the expected resolved lead/fallback. An existing chat can send `continue_from` with the latest run ID and same workload to keep its selection. A mismatch requires rereading the conversation. Runs without a selection use the role's default models. The provider session identifier stays on the server. Handoff and compaction indicators are per turn. Prompts, accepted live updates and final answers from answered turns can be shared within the fixed 256 KiB history budget. `GET /conversations/{id}/context` and `POST /conversations/{id}/compact` cover [chat compaction](models.md#compact-a-long-chat). Native sessions resume when compatible.
 
@@ -221,7 +221,7 @@ An identical retry may repeat the submission key and original request. The respo
 
 `POST /runs/{id}/steer` takes `{id,body,stage?,round?,unit?}` with a client-generated UUID. For integrated DEV updates, stage is `development` or `repair` and the one-based round identifies the candidate (first build is 1). During a split build, include the current `active_unit` ID as `unit` when an editing turn has input open. Report units are read-only. Omit the unit during repair. From the second repair on, a repair update requires its round. Supply stage and round from the currently open run to reject a stale intent. Exact message retries reuse the ID and body and return their existing status. Each run allows up to 64 updates, with up to 16 KiB per update and 64 KiB total. The initial result is `pending`. Inspect current receipts to verify acceptance. A run that has closed input cannot accept a new update. With `X-Subfloor-References: 1` a unit-specific receipt can include `unit_ref` with `number` and `title`, including on a retry. The CLI writes the unit label to stderr.
 
-`POST /runs/{id}/escalation` takes `{choice,round}` from the run's owner while it waits after `round` review rounds without approval (`delivery.stage:"escalated"`, the question in `question`, details in the last `delivery.escalations` entry). `go` requeues the same run to repair from the saved candidate and asks again 3 rounds later; `stop` ends it as `changes_requested`; `rewrite`, only when the entry has `rewrite:true`, cancels it and returns `{feature_id,round,objections}` for a PLN chat. Nothing expires the wait. A stale round or an answered question returns 409.
+`POST /runs/{id}/escalation` takes `{choice,round}` from the run's owner while it waits after `round` review rounds without approval (`delivery.stage:"escalated"`, the question in `question`, details in the last `delivery.escalations` entry). `go` requeues the same run to repair from the saved candidate and asks again 3 rounds later; `stop` ends it as `changes_requested`; `rewrite`, only when the entry has `rewrite:true`, cancels it and returns `{feature_id,round,objections,sprint}` for a PLN chat. Nothing expires the wait. A stale round or an answered question returns 409.
 
 `POST /runs/{id}/card` takes `{choice:"ship"|"keep"}` from the run's owner while its approved work waits for a word on its Roadmap card; otherwise 409. Runs carry `card:{state:"shipped"|"asked"|"kept"|"left",feature,left?,pull_request?}` once they settled a card; `pull_request` is present while it is open. `GET /check-in` adds `cards` with those still asked, and a plan's feature has `delivered:{left?}` while delivered work leaves it open. It adds `launches` with launch forms that wait to be seen; `POST /runs/{id}/launch-seen {}` marks one seen by its owner.
 
@@ -230,6 +230,8 @@ An identical retry may repeat the submission key and original request. The respo
 `POST /runs/{id}/command` answers a command held for its owner: `{allow,always?}`. With `always`, that exact command is no longer held for them in the project. `GET /projects/{id}/allowed-commands` lists theirs as `[{id,command}]`; `POST /projects/{id}/allowed-commands/{command id}/remove {}` takes one back.
 
 `POST /runs/{id}/hold` takes `{paused,unit?}` from the owner of unfinished reviewed work and returns `{ok,paused}`. A running step finishes and the next one waits; `Run.on_hold` says so. `unit` pauses one unit of a sprint whose units run side by side (`unit_runs[].paused`). Merges already allowed still go through.
+
+`POST /runs/{id}/skip` takes `{unit}` from the owner of a sprint whose units run side by side: it goes on without that unit and what needs it, and returns `{ok,units}`, the units left out.
 
 A step at a usage limit with no usable fallback blocks with `delivery.stage:"limited"`, the line in `question` and `delivery.paused` `{seat,unit?,step,round,lead,provider,reset_at?,choice?}`. `POST /runs/{id}/limit` takes `{choice:"continue",pick:{provider,model,effort?}}`, with the same rules as a route pick for the paused seat, which requeues it on the pick, or `{choice:"wait"}`. Either way it resumes by itself once `reset_at` passes, or tries again with growing gaps when none is known. A run that moves on, or is about to, shows `delivery.stage:"continuing"`. Each round, unit and planner step records `route_reason`, which includes `fallback after limit`, `switched by you` or `switched by planner`. An Ask, unreviewed Build or DevOps request at a limit continues on its fallback, or pauses: `blocked` with `limited:{provider,reset_at}` and `resume_ms`, when it goes on by itself. The same endpoint takes the same choices for it. A new message in the chat or a cancel ends the wait.
 
@@ -253,18 +255,23 @@ type Round = {
   verdict?:'approved'|'changes_requested'|'inconclusive'|'stalled'|'failed',
   findings?:Finding[], flags?:string[], evidence?:string, gaps?:string,
   // The default branch moved and made this round. carried: REV's approval of that round (from 1) stands.
-  sync?:{conflicts?:string[], both?:string[], resolved?:boolean, carried?:number}
+  // sprint: the sprint branch made it, for a unit that shares files with one that landed first.
+  sync?:{conflicts?:string[], both?:string[], resolved?:boolean, carried?:number, sprint?:boolean},
+  // What was seen when the approved tree was used, before its merge.
+  verified?:{lead:Lead, route_reason?:string|null, machines?:string[], summary:string,
+    criteria:{criterion:string, result:'seen'|'failed'|'production'|'not_verified', note?:string}[]}
 }
-// Run.unit_runs, on a sprint whose units run side by side. Its delivery has parallel:true, and
-// merged: the default branch commit with every unit in it. A unit's run has delivery.part.
+// Run.unit_runs, on a sprint whose units run side by side. Its delivery has parallel:true
+// until every unit landed, then branch: the sprint branch, and merged: the commit of its merge.
+// A unit's run has delivery.part. left_out: the person went on without it.
 type UnitRun = {
   unit:number, order:number, title:string, kind:'build'|'report', state:'pending'|'active'|'done'|'stopped',
-  waits?:string, started_ms?:number, ended_ms?:number, run?:string, conversation_id?:string,
+  waits?:string, left_out?:boolean, started_ms?:number, ended_ms?:number, run?:string, conversation_id?:string,
   status?:Run['status'], stage?:Delivery['stage'], progress?:string, question?:string, rounds?:number,
   check?:Round['check'], verdict?:Round['verdict'], seat?:string, lane?:number, lead?:Lead
 }
 type WorkUnit = {
-  id:number, order:number, kind:'build'|'report', title:string, task?:string, requires:number[],
+  id:number, order:number, kind:'build'|'report', title:string, task?:string, verify?:string, requires:number[],
   state:'pending'|'active'|'done'|'stopped', developer?:Lead|null, route_reason?:string|null,
   before?:string|null, after?:string|null, summary?:string|null, resumed?:boolean,
   started_ms?:number|null, ended_ms?:number|null
@@ -272,14 +279,15 @@ type WorkUnit = {
 type Delivery = {
   stage:'planning'|'development'|'checking'|'driving'|'review'|'repair'|'concluding'|
         'approved'|'changes_requested'|'blocked'|'stalled'|'failed'|'concluded'|'escalated'|'resuming'|
-        'limited'|'continuing'|'liberties',
+        'limited'|'continuing'|'liberties'|'verifying'|'merging',
   paused?:LimitPause|null,
   yolo?:boolean, liberties?:{checked:boolean, skipped?:string, checker?:Lead,
     items:{what:string, where?:string, why?:string, by:string, note?:string,
            mark:'confirmed'|'not_found'|'undeclared'|'unchecked'|'host'}[]}|null,
   repairs?:0|1|2, review_rounds?:number, continued_after?:number, escalations?:Escalation[], legacy?:boolean, scope?:string, live_drive?:string|null,
   max_units?:number, active_unit?:number|null, units?:WorkUnit[],
-  parallel?:boolean, merged?:string, part?:{sprint:string, unit:number, of:number},
+  flow?:2, parallel?:boolean, branch?:string, merged?:string,
+  linked?:{run:string, number:number, tip:string, units:{title:string, summary?:string}[]}, part?:{sprint:string, unit:number, of:number},
   reviewer:Lead, fallback:Fallback|null, repairer:Lead|null, repair_route_reason:string|null,
   planner?:Lead|null, planner_fallback?:Fallback|null, rounds:Round[],
   plan?:{planner:Lead, route_reason?:string|null, tree:string, feasible:boolean, spec?:string,

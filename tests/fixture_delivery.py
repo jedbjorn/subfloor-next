@@ -75,6 +75,9 @@ def planner(prompt, tree, scope):
             "reason":"The calculator and local arithmetic check are available." if possible else "A required test target is unavailable."}
         import fixture_units
         fixture_units.plan(request,result)
+        if "PARALLEL " in request:
+            import fixture_parallel
+            fixture_parallel.planned(prompt, scope, result)
         if "PLN_ESTIMATE" in request:
             result["estimate_minutes"]=[2,5]
         if "PLN_BAD_ESTIMATE" in request:
@@ -91,6 +94,10 @@ def planner(prompt, tree, scope):
     if "\nUnits as reviewed: " in prompt:
         import fixture_parallel
         return fixture_parallel.conclude(prompt, tree)
+    if "PARALLEL " in request:
+        import fixture_parallel
+        card = {"left": ""} if '"left":""' in prompt.splitlines()[-1] else {}
+        return json.dumps({**card, **json.loads(fixture_parallel.concluded(prompt, scope, tree))})
     history = json.loads(prompt.split("\nReview history: ")[1].splitlines()[0])
     assert history[-1]["assessment"]["verdict"]=="approved" and history[-1]["tree"]==tree
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
@@ -210,6 +217,9 @@ def review(prompt):
     if scope.get("sprint_unit"):
         import fixture_parallel
         return fixture_parallel.review(prompt, scope, tree, failing)
+    if "PARALLEL " in scope["assignment"]:
+        import fixture_parallel
+        return fixture_parallel.joined(prompt, scope, tree)
     if scope.get("units"):
         import fixture_units
         prompt=fixture_units.review(prompt,scope)
@@ -335,7 +345,7 @@ def repair(prompt):
     fixed = fixture_verify.repair(prompt)
     if fixed:
         return fixed
-    if '"sprint_unit":{' in prompt:
+    if '"sprint_unit":{' in prompt or "PARALLEL " in prompt:
         import fixture_parallel
         return fixture_parallel.repair(prompt, failing)
     if failing:

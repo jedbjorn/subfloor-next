@@ -18,6 +18,42 @@ def plan(request, result):
     return True
 
 
+def planned(prompt, scope, result):
+    """PLN goes on from a sprint with a wrong spec: what it was told and saw."""
+    kept = scope.get("kept_units")
+    assert bool(kept) == ("This sprint goes on from Sprint #" in prompt), prompt[:2000]
+    if kept:
+        files = sorted(p.name for p in Path("candidate").glob("*.txt"))
+        result["reason"] = f"Kept {', '.join(u['title'] for u in kept['units'])}. Files: {' '.join(files)}."
+
+
+def joined(prompt, scope, tree):
+    """REV on the whole sprint, once every unit is on its branch."""
+    request = scope["assignment"]
+    if any(u["kind"] == "build" for u in scope["units"]):
+        assert "REV approved every unit on its own already" in prompt
+    assert bool(scope.get("kept_units")) == ("kept_units were finished under an earlier spec" in prompt)
+    for path in Path("candidate").glob("*.txt"):
+        assert "<<<<<<<" not in path.read_text(), path
+    gap = "Add the joining note." if "JOIN_REPAIR" in request and not Path("candidate/joined.txt").exists() else ""
+    evidence = "The units fit together."
+    if "Synced with the default branch" in prompt:
+        evidence += " Looked at the sync."
+    return json.dumps({"tree": tree, "verdict": "changes_requested" if gap else "approved", "evidence": evidence,
+                       "gaps": gap, "findings": [{"severity": "medium", "title": "Note missing", "body": gap}] if gap else []})
+
+
+def concluded(prompt, scope, tree):
+    """PLN closes a sprint with one branch: what is merged, seen and left out."""
+    assert "Units as reviewed" not in prompt
+    names = sorted(p.name for p in Path("candidate").glob("*.txt"))
+    number = re.search(r"merged as pull request #(\d+)", prompt)
+    left = [u["title"] for u in scope["units"] if u.get("left_out")]
+    text = (f"Merged: {'#' + number[1] if number else 'nowhere'}. Verified: {'Verified on a running copy: ' in prompt}. "
+            f"Left out: {', '.join(left) or 'nothing'}. Files: {' '.join(names)}.")
+    return json.dumps({"tree": tree, "summary": text, "docs": "# Notes\n\nThe notes are text files next to the calculator."})
+
+
 def note(prompt):
     for lead in ("\nSprint unit: ", '"sprint_unit":'):
         if lead in prompt:
@@ -86,6 +122,9 @@ def repair(prompt, failing):
     if failing:
         Path("ci_ok.txt").write_text("repaired\n")
         told.append("Repaired the check.")
+    if "Add the joining note." in prompt:
+        Path("joined.txt").write_text("joined\n")
+        told.append("Added the joining note.")
     if "Add the missing note." in prompt:
         Path(f"note-{note(prompt)['unit']}.txt").write_text("noted\n")
         told.append("Added the note.")
