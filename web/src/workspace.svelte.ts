@@ -10,6 +10,7 @@ import { compact } from './viewport.svelte'
 import type { Launch, Policy } from './deliveryDefaults'
 import type { SprintCommand } from './sprintGo'
 import { moveAttachments } from './attach.svelte'
+import { used } from './projectOrder'
 
 export const tabs = ['Chats', 'Sprints', 'Roadmap', 'Docs', 'Flags', 'Decisions', 'Admin', 'Settings'] as const
 export type Tab = typeof tabs[number]
@@ -498,6 +499,7 @@ class Workspace {
 
   async send(key: string, assignment: Assignment | Submission, { fromPreview = false } = {}) {
     const project = this.project!.id
+    used(this.data!.user, project)
     // On the first chat in a project a live receipt can populate the
     // background conversation while the operator is still outside Chats.
     const dedicated = fromPreview || assignment.spec_review || assignment.stream_split

@@ -2,6 +2,7 @@
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import Settings2 from '@lucide/svelte/icons/settings-2'
   import Server from '@lucide/svelte/icons/server'
+  import Star from '@lucide/svelte/icons/star'
   import MessagesSquare from '@lucide/svelte/icons/messages-square'
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import Mail from '@lucide/svelte/icons/mail'
@@ -9,10 +10,12 @@
   import Search from '@lucide/svelte/icons/search'
   import Telescope from '@lucide/svelte/icons/telescope'
   import X from '@lucide/svelte/icons/x'
+  import { tick, untrack } from 'svelte'
   import type { Project } from './api'
   import { devopsLabel, highest, levelLabels, projectSettingsLabel } from './attention'
   import { attention } from './attention.svelte'
   import Badge from './Badge.svelte'
+  import { ordered, starredProjects, storeStarred } from './projectOrder'
   import { matches } from './search'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
@@ -26,9 +29,16 @@
 
   let query = $state('')
   let input = $state<HTMLInputElement>()
-  let projects = $derived((ws.data?.projects ?? []).filter(p =>
-    matches(query, p.name, p.path, p.shared ? 'Shared' : 'Personal')))
   let user = $derived(ws.data?.user)
+  let starred = $derived(starredProjects(user ?? ''))
+  // Worked out on opening and when a star changes, so rows hold still under the pointer.
+  let places = $derived.by(() => {
+    const who = user ?? '', stars = starred
+    return untrack(() => new Map(ordered(who, ws.data?.projects ?? [], stars).map((p, place) => [p.id, place])))
+  })
+  let projects = $derived((ws.data?.projects ?? []).filter(p =>
+    matches(query, p.name, p.path, p.shared ? 'Shared' : 'Personal'))
+    .sort((a, b) => (places.get(a.id) ?? places.size) - (places.get(b.id) ?? places.size)))
   let levels = $derived(attention.levels)
   // Activity from a reconnecting workspace may be out of date.
   let statusError = $derived(!!user && (ws.stale || attention.failed))
@@ -40,6 +50,15 @@
   function switchTo(project: Project) {
     close()
     if (!selected(project)) ws.switchProject(project.id)
+  }
+
+  async function star(project: string, event: MouseEvent) {
+    const button = event.currentTarget as HTMLElement, held = button === document.activeElement
+    starred = starred.includes(project) ? starred.filter(id => id !== project) : [...starred, project]
+    storeStarred(user!, starred)
+    // Moving the row drops the focus. Only the keyboard follows it there.
+    await tick()
+    if (held) button.focus({ preventScroll: event.detail > 0 })
   }
 
   function goGlobal() {
@@ -96,23 +115,28 @@
       {/if}
       <div class="list" aria-busy={attention.loading}>
         {#each projects as p (p.id)}
-          <button class="project" aria-current={selected(p) ? 'true' : undefined} onclick={() => switchTo(p)}>
-            <FolderGit2 size={20} class={selected(p) ? 'accent' : 'dim'}/>
-            <span class="grow project-text">
-              <span class="project-name">{p.name}</span>
-              <small class="truncate dim" title={p.path}>{p.shared ? 'Shared' : 'Personal'} · {p.path}</small>
-            </span>
-            {#if !ws.stale}
-              {const activity = $derived(levels.activity[p.id] ?? 'none')}
-              {const tokens = $derived(levels.projectSettings[p.id] ?? 'none')}
-              {#if tokens !== 'none' && highest(tokens, activity) === tokens && tokens !== activity}
-                <Badge kind="settings" level={tokens} label={projectSettingsLabel(p.id, levels)}/>
-              {:else if activity !== 'none'}
-                <Badge kind="project" level={activity}
-                  label={activity === 'amber' ? 'Needs attention' : activity === 'blue' ? 'Running' : 'Finished'}/>
+          {const on = $derived(starred.includes(p.id))}
+          <div class="item">
+            <button class="project" aria-current={selected(p) ? 'true' : undefined} onclick={() => switchTo(p)}>
+              <FolderGit2 size={20} class={selected(p) ? 'accent' : 'dim'}/>
+              <span class="grow project-text">
+                <span class="project-name">{p.name}</span>
+                <small class="truncate dim" title={p.path}>{p.shared ? 'Shared' : 'Personal'} · {p.path}</small>
+              </span>
+              {#if !ws.stale}
+                {const activity = $derived(levels.activity[p.id] ?? 'none')}
+                {const tokens = $derived(levels.projectSettings[p.id] ?? 'none')}
+                {#if tokens !== 'none' && highest(tokens, activity) === tokens && tokens !== activity}
+                  <Badge kind="settings" level={tokens} label={projectSettingsLabel(p.id, levels)}/>
+                {:else if activity !== 'none'}
+                  <Badge kind="project" level={activity}
+                    label={activity === 'amber' ? 'Needs attention' : activity === 'blue' ? 'Running' : 'Finished'}/>
+                {/if}
               {/if}
-            {/if}
-          </button>
+            </button>
+            <button class="icon star" aria-pressed={on} aria-label={'Star ' + p.name} title={on ? 'Unstar' : 'Star'}
+              onclick={e => star(p.id, e)}><Star size={16} fill={on ? 'currentColor' : 'none'}/></button>
+          </div>
         {:else}
           <p class="small dim empty-list">{query.trim() ? 'No matching projects.' : 'No projects available.'}</p>
         {/each}
@@ -166,7 +190,13 @@
   .search input::-webkit-search-cancel-button { display: none }
   .search button { position: absolute; right: 2px; width: 29px; height: calc(100% - 4px) }
   .list { display: grid; gap: 4px }
-  .project { padding-block: 11px; min-height: 56px }
+  .item { position: relative; min-width: 0 }
+  .project { padding-block: 11px; padding-inline-end: 46px; min-height: 56px }
+  .item:hover .project { color: var(--ink) }
+  .star { position: absolute; right: 6px; top: calc(50% - 17px); opacity: 0 }
+  .item:hover .star, .item:focus-within .star, .star[aria-pressed=true] { opacity: 1 }
+  .item .star[aria-pressed=true] { color: var(--accent) }
+  @media (hover: none) { .star { opacity: 1 } }
   .project-text { display: grid; gap: 3px }
   .project-name { font-weight: 560; line-height: 1.4; overflow-wrap: anywhere }
   .project small { display: block; font-size: 11px }
