@@ -3,7 +3,7 @@
     windows_subsystem = "windows"
 )]
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod downloads;
 #[cfg(target_os = "linux")]
 #[path = "../../src/login.rs"]
@@ -203,6 +203,8 @@ async fn monitor(
     reload.notified().await;
     let mut connect = true;
     let mut local_page = Some("index.html");
+    // A Mac has no server of its own: a first start that reaches none asks for one.
+    let mut offer = cfg!(target_os = "macos") && connections.unchosen();
     loop {
         let selected = connections.active();
         if selected != server {
@@ -224,6 +226,9 @@ async fn monitor(
             matches!(status, StatusProbe::Available(_)),
             Ordering::Relaxed,
         );
+        if std::mem::take(&mut offer) && matches!(status, StatusProbe::Unavailable) {
+            connections.choose.notify_one();
+        }
         let delay = match status {
             StatusProbe::Available(status) => {
                 if let Some(tray) = &mut tray {
@@ -290,10 +295,14 @@ fn setup(
         .title(title)
         .inner_size(1280.0, 820.0)
         .min_inner_size(720.0, 480.0);
-    // On Linux the only authorized saves have their own WebKit destination
-    // handler. Never let Wry fall back to writing in the launch directory.
-    #[cfg(target_os = "linux")]
+    // On Linux and macOS the only authorized saves have their own WebKit
+    // destination handler. Never let Wry fall back to writing anywhere else.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let window = window.on_download(|_, _| false);
+    // Tauri's file-drop handler takes drags away from the page on macOS:
+    // dropping files on a message and dragging roadmap cards need them.
+    #[cfg(target_os = "macos")]
+    let window = window.disable_drag_drop_handler();
     let window = window
         .on_navigation(move |url| {
             if documentation_url(url) {
@@ -319,7 +328,7 @@ fn setup(
         })
         .build()?;
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     downloads::install(&window, connections.clone())?;
 
     tauri::async_runtime::spawn(connections.clone().serve_picker(app.handle().clone()));
@@ -363,7 +372,8 @@ fn build_tray(
         .icon(idle.clone())
         .tooltip(title)
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        // A menu bar icon opens its menu; a panel icon shows the window.
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "show" => show_main(app),
             "check-in" => {
@@ -397,7 +407,9 @@ fn build_tray(
                 ..
             } = event
             {
-                show_main(tray.app_handle());
+                if !cfg!(target_os = "macos") {
+                    show_main(tray.app_handle());
+                }
             }
         })
         .build(app)?;
@@ -471,6 +483,13 @@ fn main() {
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
+                // A hidden full screen window leaves its empty space on screen:
+                // hide the whole app there.
+                #[cfg(target_os = "macos")]
+                if window.is_fullscreen().unwrap_or_default() && app.hide().is_ok() {
+                    api.prevent_close();
+                    return;
+                }
                 if app.tray_by_id(tray_id).is_some() && window.hide().is_ok() {
                     api.prevent_close();
                 } else {
