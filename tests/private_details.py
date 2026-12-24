@@ -86,7 +86,9 @@ def exercise(h, project, fresh):
     h.request(words, remote=h.USER, status=403)
     h.request(words, {"words": []}, remote=h.USER, status=403)
     error = h.request(words, {"words": [{"word": "heron", "stand_in": "a Heron"}]}, status=400)["error"]
-    assert error == "A stand-in can't hold a word from this list.", error
+    assert error == "“Write instead” can't contain a word from this list.", error
+    error = h.request(words, {"words": [{"word": "server", "stand_in": None}]}, status=400)["error"]
+    assert error == "That word is too common: Subfloor uses it in its own examples.", error
     assert h.request(words) == {"words": []}
     browser("words")
     assert h.request(words) == {"words": listed}, h.request(words)
@@ -231,7 +233,7 @@ def exercise(h, project, fresh):
     assert len(log) == 1 and places(refused["findings"]) == [("src/late.py", 1, "private word", "example")], refused
     assert "osprey" not in json.dumps(refused).lower() and refused["reason"] is None and git("for-each-ref") == before
     error = h.request(words, {"words": [{"word": "example", "stand_in": "sample"}]}, status=400)["error"]
-    assert error == "A stand-in can't hold a word from this list.", error
+    assert error == "That word is too common: Subfloor uses it in its own examples.", error
     h.request(words, {"words": listed})
     api(path + "/merge-settings", {"draft_prs": True})
     print("✓ Public: a word listed after the approval is refused at the push", flush=True)

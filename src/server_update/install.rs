@@ -37,8 +37,10 @@ pub struct Install {
     pub root: PathBuf,
     pub kind: Kind,
     pub version: Release,
-    /// A clone's short revision at startup.
+    /// A clone's revision at startup, twelve characters.
     pub revision: Option<String>,
+    /// The same as Git shortens it here, for people.
+    pub short: Option<String>,
 }
 
 static INSTALL: OnceLock<Option<Install>> = OnceLock::new();
@@ -86,9 +88,13 @@ pub fn detect() -> Option<&'static Install> {
         .get_or_init(|| {
             let exe = std::env::current_exe().ok()?;
             let (root, kind) = locate(&exe)?;
-            let (version, revision) = match kind {
-                Kind::Archive => (recorded(&root).unwrap_or_else(crate_version), None),
-                Kind::Clone => (crate_version(), revision_at(&root)),
+            let (version, revision, short) = match kind {
+                Kind::Archive => (recorded(&root).unwrap_or_else(crate_version), None, None),
+                Kind::Clone => (
+                    crate_version(),
+                    revision_at(&root, "--short=12"),
+                    revision_at(&root, "--short"),
+                ),
             };
             if kind == Kind::Clone && revision.is_none() {
                 return None;
@@ -98,6 +104,7 @@ pub fn detect() -> Option<&'static Install> {
                 kind,
                 version,
                 revision,
+                short,
             })
         })
         .as_ref()
@@ -108,11 +115,11 @@ pub fn short_revision(s: &str) -> bool {
     (7..=40).contains(&s.len()) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn revision_at(root: &Path) -> Option<String> {
+fn revision_at(root: &Path, length: &str) -> Option<String> {
     let out = std::process::Command::new("git")
         .args(["-C"])
         .arg(root)
-        .args(["rev-parse", "--short=12", "HEAD"])
+        .args(["rev-parse", length, "HEAD"])
         .env_clear()
         .envs(git_env())
         .stdin(Stdio::null())

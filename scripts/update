@@ -437,7 +437,7 @@ else
     git merge --ff-only --quiet '@{upstream}' 8>&- ||
         { restore_build; finish failed 1 "Could not fast-forward $branch. Nothing changed."; }
     new_rev=$(git rev-parse --short=12 HEAD)
-    new_label="$(source scripts/env; echo "$SF_VERSION") (${new_rev:0:7})"
+    new_label="$(source scripts/env; echo "$SF_VERSION") ($(git rev-parse --short HEAD))"
     say "Building $new_label while the server keeps running…"
     shape=--host-only
     if "$had_desktop"; then shape=--desktop; fi

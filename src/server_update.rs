@@ -357,8 +357,8 @@ async fn row(app: &App) -> sqlx::Result<Row> {
 
 /// The running version as the owner reads it.
 fn label(install: &Install) -> String {
-    match &install.revision {
-        Some(rev) => format!("{} ({})", install.version, &rev[..rev.len().min(7)]),
+    match &install.short {
+        Some(short) => format!("{} ({short})", install.version),
         None => install.version.to_string(),
     }
 }
@@ -417,7 +417,8 @@ async fn snapshot(app: &App) -> Api {
     };
     let available = usable.filter(|i| newer(i, &row)).map(|i| match i.kind {
         Kind::Archive => json!({"version": row.available}),
-        Kind::Clone => json!({"revision": row.available.as_deref().map(|r| &r[..r.len().min(7)]),
+        // As long as the running one is shown.
+        Kind::Clone => json!({"revision": row.available.as_deref().zip(i.short.as_deref()).map(|(r, s)| &r[..r.len().min(s.len())]),
                               "commits": row.commits}),
     });
     let problem = if usable.is_none() {

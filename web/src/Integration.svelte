@@ -138,7 +138,7 @@
     {#if latest.current && latest.commit === data.commit}
       <section class="block operator">
         <div>
-          <strong>Operator record · <code>{latest.commit.slice(0, 12)}</code></strong>
+          <strong>Operator record · <code>{latest.commit.slice(0, 10)}</code></strong>
           <p>You handle deployment.</p>
         </div>
         <div class="row wrap">

@@ -91,12 +91,16 @@ pub(crate) async fn save(
     let held = |text: &str| !check.find(text, &mut StandIns::default()).is_empty();
     // Those the server makes itself count too.
     let own = "you@example.com my-server.example.ts.net my-tailnet /home/you";
-    if held(own)
-        || words
-            .iter()
-            .any(|w| held(w.stand_in.as_deref().unwrap_or("example")))
+    if held(own) {
+        return Err(bad(
+            "That word is too common: Subfloor uses it in its own examples.",
+        ));
+    }
+    if words
+        .iter()
+        .any(|w| held(w.stand_in.as_deref().unwrap_or("example")))
     {
-        return Err(bad("A stand-in can't hold a word from this list."));
+        return Err(bad("“Write instead” can't contain a word from this list."));
     }
     let mut tx = app.db.begin().await?;
     let repository: Option<String> =

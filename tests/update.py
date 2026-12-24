@@ -249,17 +249,19 @@ def clone_suite(scratch, port):
     git = lambda *args: subprocess.run([*GIT, "-C", str(tree), *args], check=True, capture_output=True)
     branch = subprocess.check_output(["git", "-C", str(tree), "symbolic-ref", "--short", "HEAD"], text=True).strip()
     head = lambda: subprocess.check_output(["git", "-C", str(tree), "rev-parse", "HEAD"], text=True).strip()
+    # As Git shortens it: how long that is depends on the size of the repository.
+    short = lambda: subprocess.check_output(["git", "-C", str(tree), "rev-parse", "--short", "HEAD"], text=True).strip()
     install.start()
     try:
         project, decision = install.seed(install.state.parent)
         before = install.update_state()
         assert before["running"]["kind"] == "clone" and before["supported"], before
         old = before["running"]["revision"]
-        assert old == head()[:12] and before["running"]["label"] == f"{VERSION} ({old[:7]})"
+        assert old == head()[:12] and before["running"]["label"] == f"{VERSION} ({short()})"
 
         # Nothing newer: the check and the command say so and change nothing.
         code, lines = install.run("update", "--check")
-        assert code == 0 and last(lines) == "Already up to date." and f"Running: {VERSION} ({old[:7]})" in lines, lines
+        assert code == 0 and last(lines) == "Already up to date." and f"Running: {VERSION} ({short()})" in lines, lines
         checked = install.request("server-update", {"action": "check"})
         assert checked["checked_at"] and checked["available"] is None and checked["problem"] is None, checked
         code, lines = install.run("update", "--yes")
@@ -337,7 +339,7 @@ def clone_suite(scratch, port):
             if waiting.poll() is None:
                 waiting.kill()
         lines = output.splitlines()
-        assert waiting.returncode == 0 and last(lines) == f"Updated to {VERSION} ({new[:7]}).", lines
+        assert waiting.returncode == 0 and last(lines) == f"Updated to {VERSION} ({short()}).", lines
         after = install.update_state()
         assert after["running"]["revision"] == new and after["running"]["kind"] == "clone", after
         assert install.pid() != server and (install.state / "proxy-port").read_text() == proxy
@@ -351,7 +353,7 @@ def clone_suite(scratch, port):
         # The kept build is a stored copy: nothing in it can start a second server.
         assert not os.access(kept / "previous/subfloord", os.X_OK)
         assert not (kept / "database.new").exists() and not (kept / "previous.new").exists()
-        outcome_once(install, f"Updated to {VERSION} ({new[:7]}).")
+        outcome_once(install, f"Updated to {VERSION} ({short()}).")
         assert install.update_state()["available"] is None
         print("✓ Clone: when idle, fast-forward, real build, restart on the same ports and pairing, data kept, migration applied", flush=True)
         return tree / "target/debug/subfloord"
