@@ -132,15 +132,14 @@ export async function launchForm(page, url, data, shot) {
   assert.equal((await started.locator('.seats li').allInnerTexts()).map(t => t.slice(0, 3)).join(' '), 'DEV REV PLN')
   const reviewed = (await work()).mini_sprints.find(run => run.prompt.startsWith('Round invoice totals to cents.'))
   assert(reviewed?.delivery && reviewed.conversation_id !== chats.mini && !reviewed.feature_id, JSON.stringify(reviewed))
-  // It runs while its merge waits for the one answer, asked on its card.
-  await deploys.waitFor()
-  await looks('merge-question-card')
-  await deploys.getByRole('button', { name: 'No' }).click()
-  await deploys.waitFor({ state: 'hidden' })
   await tell(say.stop)
   const second = started.nth(1)
   await second.getByRole('button', { name: 'Cancel', exact: true }).waitFor()
+  // It runs while its merge waits for the one answer, asked on its card.
+  await second.getByRole('group', { name: 'Merging', exact: true }).waitFor()
   await looks('started-mini-sprint')
+  await second.getByRole('button', { name: 'No', exact: true }).click()
+  await deploys.first().waitFor({ state: 'hidden' })
   await second.getByRole('button', { name: 'Cancel', exact: true }).click()
   await second.getByRole('button', { name: /Cancel|Stopping/ }).waitFor({ state: 'hidden', timeout: 20000 })
   assert.equal((await work()).mini_sprints.find(run => run.prompt.includes('REV_WAIT')).status, 'cancelled')
@@ -256,7 +255,7 @@ export async function launchForm(page, url, data, shot) {
   await merge.and(page.locator(':not(:checked)')).waitFor()
   // An untouched switch leaves it to the project; a changed one is the person's word.
   let sent
-  await page.route('**/api/projects/*/runs', route => { sent = route.request().postDataJSON(); return route.abort() })
+  await page.route('**/api/projects/*/runs', route => { sent = route.request().postDataJSON(); return route.fulfill({ status: 400, json: { error: 'Refused by the test.' } }) })
   await sprint.getByLabel('Scope').fill('Print the invoice as a PDF.')
   await sprint.getByLabel('Acceptance criteria').fill('The PDF lists the total.')
   await sprint.getByRole('button', { name: 'Start sprint' }).click()

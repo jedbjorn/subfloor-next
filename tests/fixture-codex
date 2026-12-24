@@ -802,10 +802,10 @@ if readonly:
     elif "Show me a long job log" in request:
         def job(*args):
             return json.loads(subprocess.check_output(["sc","job",args[0],"--json",*args[1:]],text=True))
-        number = str(job("start","--label","Long log","--","sh","-ec","seq 1 20000")["id"])
+        number = str(job("start","--label","Long log","--","sh","-ec","seq -f 'line %g of a long log' 1 20000")["id"])
         while job("status",number)["state"] in ("queued","running"):
             time.sleep(.1)
-        place = re.search(r"The whole text is in (\S+):", job("tail",number)["log"]).group(1)
+        place = re.search(r"The whole text is in (\S+):", job("tail",number,"--lines","1000")["log"]).group(1)
         lines = Path(place).read_text().splitlines()
         answer = f"{place} has {len(lines)} lines, the last is {lines[-1]}."
     elif "Plan a calculator correction" in request:

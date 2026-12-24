@@ -104,7 +104,7 @@ def run(h, url):
     sql(f"DELETE FROM outputs WHERE run_id='{asked['id']}'")
     # Its job's long log is where the shortened one says.
     read = ask("Show me a long job log")["answer"]
-    assert read.startswith("/tmp/.subfloor-outputs/full/job-") and read.endswith("has 20000 lines, the last is 20000."), read
+    assert read.startswith("/tmp/.subfloor-outputs/full/job-") and read.endswith("has 20000 lines, the last is line 20000 of a long log."), read
     print("✓ An Ask without a checkout keeps what it could not hand over, and finds its whole job log", flush=True)
 
     video = files["video"]
