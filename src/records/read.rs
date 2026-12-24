@@ -395,30 +395,23 @@ pub(super) async fn numbered(g: &Grant, kind: &str, numbers: &[i32]) -> sqlx::Re
     Ok(rows)
 }
 
-/// The same with the list's heading. Nothing when it is empty.
+/// The same under the list's name.
 pub(super) async fn brief(
     g: &Grant,
     kind: &str,
     status: Option<&str>,
     limit: i64,
-) -> sqlx::Result<String> {
+) -> sqlx::Result<super::Brief> {
     let (_, label, _) = LISTS.iter().find(|(k, ..)| *k == kind).expect("a list");
     let (rows, total) = first(g, kind, status, limit).await?;
-    if rows.is_empty() {
-        return Ok(String::new());
-    }
-    let mut out = match status {
-        Some(status) => format!("{label}, {}", status.replace('_', " ")),
-        None => (*label).to_owned(),
-    };
-    if total > rows.len() as i64 {
-        out.push_str(&format!(" ({} of {total})", rows.len()));
-    }
-    out.push_str(":\n");
-    for row in rows {
-        out.push_str(&format!("- {row}\n"));
-    }
-    Ok(out)
+    Ok(super::Brief {
+        heading: match status {
+            Some(status) => format!("{label}, {}", status.replace('_', " ")),
+            None => (*label).to_owned(),
+        },
+        rows,
+        total,
+    })
 }
 
 /// One feature with everything linked to it and what was delivered for it.
@@ -438,15 +431,29 @@ pub(super) async fn on_feature(g: &Grant, id: Uuid) -> sqlx::Result<String> {
         Err(Missing::Page(_)) => String::new(),
         Err(Missing::Db(e)) => return Err(e),
     };
-    let (_, _, sql) = LISTS.iter().find(|(k, ..)| *k == "report").expect("a list");
-    let (rows, _) = lines(g, sql, &[], None, None, None).await?;
-    let named = format!(" · Feature #{number} · ");
-    let mut heading = "Delivered:\n";
-    for row in rows.iter().filter(|row| row.contains(&named)) {
-        out.push_str(&format!("{heading}- {row}\n"));
-        heading = "";
-    }
+    out += &delivered(g, id).await?.text();
     Ok(out)
+}
+
+/// What was delivered for one feature.
+pub(super) async fn delivered(g: &Grant, id: Uuid) -> sqlx::Result<super::Brief> {
+    let number = sqlx::query_scalar::<_, i32>(
+        "SELECT number FROM feature_numbers WHERE project_id=$1 AND feature_id=$2",
+    )
+    .bind(g.project)
+    .bind(id)
+    .fetch_optional(&g.app.db)
+    .await?
+    .unwrap_or_default();
+    let (_, _, sql) = LISTS.iter().find(|(k, ..)| *k == "report").expect("a list");
+    let (mut rows, _) = lines(g, sql, &[], None, None, None).await?;
+    let named = format!(" · Feature #{number} · ");
+    rows.retain(|row| row.contains(&named));
+    Ok(super::Brief {
+        heading: "Delivered".into(),
+        total: rows.len() as i64,
+        rows,
+    })
 }
 
 /// Rows in pages of at most [`PAGE`] items and [`BODY_PAGE`] bytes.
@@ -601,7 +608,7 @@ async fn stream(g: &Grant, n: i32, page: usize) -> Found {
     )
     .await?;
     if !flags.is_empty() {
-        out.push_str(&format!("Open flags. {}\n{flags}", crate::flags::CHECK));
+        out.push_str(&format!("Open flags:\n{flags}"));
     }
     let decisions = related(
         g,

@@ -159,7 +159,7 @@ pub(crate) fn guidance(role: &str) -> String {
     let (kind, rule) = match role {
         "PLN" => (
             Kind::Mini,
-            "You start new work once the person and you agree on its spec. Kinds: mini-sprint (one piece of work: DEV builds it, REV reviews, you conclude it and write its docs) and, in a Team project, sprint (planned again in detail, built in units). The request of either is the agreed spec, whole. It is saved with the project, so leave private talk out. If the scope looks too large or too hard for one launch, say so and propose the best approach first; the person decides.",
+            "You start new work once the person and you agree on its spec. Kinds: mini-sprint (one piece of work: DEV builds it, REV reviews, you conclude it and write its docs) and, in a Team project, sprint (planned again in detail, built in units). The request of either is the agreed spec, whole. It is saved with the project, so leave private talk out.",
         ),
         "DEV" => (
             Kind::Quick,
@@ -182,11 +182,21 @@ pub(crate) fn guidance(role: &str) -> String {
 /// What this turn can start: the kinds, the switches, the person's sprint
 /// default and the open features. Empty when the role can open nothing, and
 /// when the native session this turn resumes was last told the same.
-pub(crate) async fn now(app: &App, run: Uuid, session: Option<Uuid>) -> anyhow::Result<String> {
-    let line = line(app, run).await?;
-    if line.is_empty() {
-        return Ok(line);
+pub(crate) async fn now(
+    app: &App,
+    run: Uuid,
+    session: Option<Uuid>,
+    new_chat: bool,
+) -> anyhow::Result<(String, Vec<String>)> {
+    let (starts, features) = line(app, run).await?;
+    if starts.is_empty() {
+        return Ok(Default::default());
     }
+    let mut line = starts.clone();
+    if !features.is_empty() {
+        line += &format!(" Open features: {}.", features.join("; "));
+    }
+    line.push('\n');
     // One row for each turn that was told. A resumed session reads the line
     // again only when it changed, so a long chat does not repeat it.
     let told = sqlx::query_scalar::<_, bool>(
@@ -202,16 +212,21 @@ pub(crate) async fn now(app: &App, run: Uuid, session: Option<Uuid>) -> anyhow::
     .bind(&line)
     .fetch_optional(&app.db)
     .await?;
-    Ok(if told.is_some() { line } else { String::new() })
+    Ok(match told {
+        Some(_) if new_chat => (starts + "\n", features),
+        Some(_) => (line, Vec::new()),
+        None => Default::default(),
+    })
 }
 
-async fn line(app: &App, run: Uuid) -> anyhow::Result<String> {
+/// What this turn can start, and the open features by number and title.
+async fn line(app: &App, run: Uuid) -> anyhow::Result<(String, Vec<String>)> {
     let Some(facts) = Facts::load(&app.db, run).await? else {
-        return Ok(String::new());
+        return Ok(Default::default());
     };
     let allowed = kinds(&facts.role, facts.team);
     if allowed.is_empty() {
-        return Ok(String::new());
+        return Ok(Default::default());
     }
     let list = |items: Vec<&str>| items.join(", ");
     let mut line = format!(
@@ -259,24 +274,20 @@ async fn line(app: &App, run: Uuid) -> anyhow::Result<String> {
     .bind(FEATURES)
     .fetch_all(&app.db)
     .await?;
-    if let Some((_, _, total)) = features.first() {
-        let names: Vec<_> = features
-            .iter()
-            .map(|(number, title, _)| {
-                let cut: String = title.chars().take(48).collect();
-                let more = if cut.len() < title.len() { "…" } else { "" };
-                format!("#{number} {cut}{more}")
-            })
-            .collect();
-        line += &format!(" Open features: {}", names.join("; "));
-        let more = total - features.len() as i64;
-        if more > 0 {
-            line += &format!("; {more} more on the roadmap");
-        }
-        line.push('.');
+    let total = features.first().map_or(0, |f| f.2);
+    let more = total - features.len() as i64;
+    let mut names: Vec<_> = features
+        .iter()
+        .map(|(number, title, _)| {
+            let cut: String = title.chars().take(48).collect();
+            let more = if cut.len() < title.len() { "…" } else { "" };
+            format!("#{number} {cut}{more}")
+        })
+        .collect();
+    if more > 0 {
+        names.push(format!("{more} more on the roadmap"));
     }
-    line.push('\n');
-    Ok(line)
+    Ok((line, names))
 }
 
 /// What the host knows about the turn that proposes.

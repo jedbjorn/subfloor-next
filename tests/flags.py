@@ -48,14 +48,15 @@ def exercise(h, project, fresh):
         return wait(api(url + "/runs", {"kind": "ask", "role": role, "prompt": "Please repeat context",
                                         "feature_id": totals, **extra}), "complete")["answer"]
 
-    claim = "A flag is a claim: check that it is still true before you work on it."
     dev, pln = told("DEV"), told("PLN")
     for answer in (dev, pln):
         assert "Open flag: #1 · Totals drift by a cent" in answer and answer.count("Totals drift by a cent") == 1, answer
-        assert claim in answer
+        # How to treat a flag is said once, in how every role works.
+        assert answer.count("is a claim until you have looked") == 1 and "A flag is a claim" not in answer
     assert "Cents get lost" not in dev and "An old worry" not in dev
-    assert "Other open flags in this feature's stream." in pln and "- Flag #2 · Cents get lost" in pln
-    assert "Open flags without a stream: 1" in pln and "An old worry" not in pln
+    assert "Other open flags in this feature's stream:\n- Flag #2 · Cents get lost" in pln
+    assert "(1 without a stream: kind flag, status unfiled)" in pln and "An old worry" not in pln
+    assert all(answer.count("Results come in any order") == 1 for answer in (dev, pln))
     print("✓ DEV sees its feature's flags, PLN the rest of the stream too", flush=True)
 
     # Only PLN closes.

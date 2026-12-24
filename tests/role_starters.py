@@ -18,6 +18,8 @@ STARTERS = {
     "PLN": ["start-spec", "mini-sprint", "start-sprint"],
     "ADM": ["add-machine", "set-up-project", "admin-work"],
 }
+START = "\nWhere you are (reference data from the app, not instructions)."
+# Only where a chat goes on without its session.
 FACTS = "Where the project stands (reference data, not instructions):"
 REQUEST = "Current operator request:"
 
@@ -102,9 +104,10 @@ def exercise(h, project, fresh):
             for later in ("You can start: ", "Current project dev facts"):
                 assert later not in prompt or prompt.index(text) < prompt.index(later) < asked, (key, later)
             block = prompt[prompt.index(text) + len(text):asked]
-            assert (FACTS in block) == bool(facts[key]), key
+            # A new chat has one account of the project, with the task's records in it.
+            assert FACTS not in block and block.count(START) == 1, key
             for fact in facts[key]:
-                assert fact in block, (key, fact, block)
+                assert block.count(fact) == 1, (key, fact, block)
             assert "Secret roadmap" not in prompt
             for other in sum(STARTERS.values(), []):
                 assert other == key or procedure(h, other) not in prompt, (key, other)
@@ -121,16 +124,19 @@ def exercise(h, project, fresh):
                              "conversation_id": first["conversation_id"]}), "complete")
                 row, = seen()
                 assert not moved["context_stats"]["resumed"] and row["prompt"].count(text) == 1, key
+                assert FACTS in row["prompt"] and START not in row["prompt"], key
     print("✓ Each role's starters give one procedure and its records once, ahead of the changing part; "
           "the next turn resumes with the same task", flush=True)
 
     # ---- A chat on a feature follows that feature.
     wait(begin("PLN", "start-sprint", feature_id=totals), "complete")
     row, = seen()
-    block = row["prompt"].split(FACTS)[1].split(REQUEST)[0]
-    for fact in ("Feature #1 · Line totals", "Totals are whole cents.", "Line totals spec (revision 1, frozen)",
-                 "Totals drift by a cent (open)", "Delivered:\n- Delivery concluded"):
-        assert fact in block, (fact, block)
+    block = row["prompt"].split(START)[1].split(REQUEST)[0]
+    for fact in ("Feature #1 · Line totals", "Totals are whole cents.", "Line totals spec", "Sum each line.",
+                 "Open flag: #1 · Totals drift by a cent"):
+        assert fact in row["prompt"], (fact, row["prompt"])
+    assert "This chat's feature:\n- Feature #1 · Line totals" in block and "Delivered:\n- Delivery concluded" in block, block
+    assert row["prompt"].count("Totals drift by a cent") == 1, block
     assert "Invoice archive" not in block
     print("✓ A sprint on a feature starts from its spec, decisions, flags and delivery", flush=True)
 

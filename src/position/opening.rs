@@ -24,6 +24,14 @@ pub(crate) struct Opening<'a> {
     pub conversation: Uuid,
     /// This turn's own work, as its line names it.
     pub own: Option<&'a str>,
+    pub feature: Option<Uuid>,
+    /// What the turn was told of its feature.
+    pub scope: &'a str,
+    /// PLN on a feature, which plans with the flags of its stream.
+    pub plans: bool,
+    pub starter: Option<&'static crate::starters::Starter>,
+    /// By number and title, for a turn that can start work on one.
+    pub open_features: Vec<String>,
 }
 
 /// The new chat's start and what it holds: "note", "waiting" (the note comes
@@ -71,7 +79,7 @@ async fn written(app: &App, new: &Opening<'_>) -> sqlx::Result<(String, &'static
             None => {}
         }
     }
-    out += &look::facts(&grant, new.conversation, new.own).await?;
+    out += &look::facts(&grant, new, &out).await?;
     out += OPEN;
     Ok((crate::vault::scrub::scrub_owned(out), holds))
 }

@@ -130,7 +130,7 @@ def check(h, project, fresh, root):
     text = s.ask("repeat context")["answer"]
     start = text.split("Where you are (", 1)[1].split("Current operator request:", 1)[0]
     for line in ("Work under way:\n- Quick fix #", "Last finished:\n- Quick fix #", "Questions still open for the person:\n- ADM in",
-                 "Which currency comes first?", f"Open high-priority flags:\n- Flag #{g} · Negative cents",
+                 "Which currency comes first?", f"Flags that wait for the person or are high priority:\n- Flag #{g} · Negative cents",
                  f"Features in progress:\n- Feature #{f} · Round every total"):
         assert line in start, (line, start)
     assert start.count("\n") < 40 and len(start) < 6000, len(start)

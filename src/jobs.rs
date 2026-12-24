@@ -630,7 +630,9 @@ async fn context(
     let records = crate::records::guidance(&a.kind, &a.provider);
     if !records.is_empty() {
         instructions += records;
-        let list = crate::skills::available(app, a.project_id, &a.owner_login, &a.role).await?;
+        let mut list = crate::skills::available(app, a.project_id, &a.owner_login, &a.role).await?;
+        // Those this turn has in full are no offer.
+        list.retain(|(name, _)| !skills.contains(name));
         if !list.is_empty() {
             skill_list = format!(
                 "Skills you can load with project_records (kind skill, name) when the task calls for one:\n{}",
@@ -647,14 +649,6 @@ async fn context(
     // The skills an agent may load change when a project skill does. A new
     // session reads the list; a resumed one lists them with project_records.
     instructions += &skill_list;
-    // PLN meets the flags of a stream before it writes the next spec there.
-    // They change with every flag, so they stay out of the fingerprint too.
-    if a.role == "PLN"
-        && a.kind == "ask"
-        && let Some(feature) = a.feature_id
-    {
-        instructions += &crate::flags::for_planner(&app.db, a.project_id, feature).await?;
-    }
     if a.messaging(plan.is_some()) {
         instructions += &crate::messages::guidance(&a.role);
         dynamic += &crate::messages::inbox(app, a.id).await?;
@@ -713,6 +707,20 @@ async fn context(
         )
         .await?
     };
+    // A new chat starts with where the last one stopped and what is going on:
+    // one account of the project, with the records its starter and its feature
+    // bring (`crate::position`).
+    let new_chat = a.interactive()
+        && !a.sprint_go
+        && !plan.is_some_and(|p| p.multi())
+        && history.session.is_none()
+        && history.stats["turns"].as_u64().unwrap_or(0) == 0;
+    // PLN meets the flags of a stream before it writes the next spec there.
+    // They change with every flag, so they stay out of the fingerprint.
+    let plans = a.feature_id.filter(|_| a.role == "PLN" && a.kind == "ask");
+    if let Some(feature) = plans.filter(|_| !new_chat && history.session.is_none()) {
+        instructions += &crate::flags::for_planner(&app.db, a.project_id, feature).await?;
+    }
     // A starter is read like the role's procedures: with a new session, and
     // again after a compaction. Any other resumed turn has it already.
     if let Some(starter) = starter.filter(|_| !history.skills_loaded) {
@@ -725,12 +733,15 @@ async fn context(
             feature: a.feature_id,
             check: &a.verify,
         };
-        procedures += &starter.context(app, reader).await?;
+        procedures += &starter.context(app, reader, !new_chat).await?;
     }
     let native = cut.is_some() && history.session.is_some();
     let docs = docs.filter(|_| !native);
+    let mut open_features = Vec::new();
     if a.messaging(plan.is_some()) {
-        dynamic += &crate::launch::now(app, a.id, history.session).await?;
+        let (line, features) = crate::launch::now(app, a.id, history.session, new_chat).await?;
+        dynamic += &line;
+        open_features = features;
     }
     // Before a role plans, it knows what teammates already have in hand.
     if a.kind == "ask" && matches!(a.role.as_str(), "PLN" | "ADM") {
@@ -739,24 +750,26 @@ async fn context(
     if history.compacted {
         dynamic += crate::compaction::REGROUND;
     }
-    // A new chat starts with where the last one stopped and what is going on.
     let mut position = None;
-    if a.interactive() && !a.sprint_go && !plan.is_some_and(|p| p.multi()) {
-        if history.session.is_none() && history.stats["turns"].as_u64().unwrap_or(0) == 0 {
-            let new = crate::position::Opening {
-                project: a.project_id,
-                login: &a.owner_login,
-                role: &a.role,
-                run: a.id,
-                conversation: a.conversation_id,
-                own: a.work_label.as_deref(),
-            };
-            let (text, holds) = crate::position::start(app, &new).await;
-            dynamic += &text;
-            position = Some(holds);
-        } else if !native {
-            dynamic += &crate::position::late(app, a.id).await;
-        }
+    if new_chat {
+        let new = crate::position::Opening {
+            project: a.project_id,
+            login: &a.owner_login,
+            role: &a.role,
+            run: a.id,
+            conversation: a.conversation_id,
+            own: a.work_label.as_deref(),
+            feature: a.feature_id,
+            scope: a.feature_context.as_deref().unwrap_or_default(),
+            plans: plans.is_some(),
+            starter,
+            open_features,
+        };
+        let (text, holds) = crate::position::start(app, &new).await;
+        dynamic += &text;
+        position = Some(holds);
+    } else if a.interactive() && !a.sprint_go && !plan.is_some_and(|p| p.multi()) && !native {
+        dynamic += &crate::position::late(app, a.id).await;
     }
     if history.session.is_none()
         && matches!(a.role.as_str(), "REV" | "PLN")

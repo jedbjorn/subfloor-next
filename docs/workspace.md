@@ -53,7 +53,7 @@ Choose **Global settings** in the drawer to change your theme, Markdown defaults
 
 ## Pick up where you left off
 
-Start a new chat whenever you like and write **continue**. Your last chat with that role leaves a short note of what was in hand, by record number. The new chat reads it with each record's current title and state, the work under way, what just finished, the questions still open for you and urgent flags. It opens the records your message needs.
+Start a new chat whenever you like and write **continue**. Your last chat with that role leaves a short note of what was in hand, by record number. The new chat reads it with each record's current title and state, the work under way, what just finished, the questions still open for you and the flags that wait for you or are urgent. It opens the records your message needs.
 
 The note is only a pointer. What is worth keeping belongs in the project's records. A chat still at work leaves its note when it is done, and the new chat gets it then. Without a note, such as at your provider's limit, a new chat starts with the project's facts alone. Only you, with that role, get the note.
 

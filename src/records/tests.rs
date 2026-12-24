@@ -842,7 +842,7 @@ async fn flags_live_in_streams_and_pln_closes(c: Case) {
     );
     let r = read(&dev, json!({"kind": "stream", "number": 1})).await;
     assert!(
-        r.text.contains("Open flags. A flag is a claim")
+        r.text.contains("Open flags:\n")
             && r.text.contains("- Flag #1 ·")
             && !r.text.contains("Flag #2"),
         "{r:?}"
@@ -942,7 +942,7 @@ async fn flags_live_in_streams_and_pln_closes(c: Case) {
     let text = crate::flags::on_feature(&mut tx, p, feature).await.unwrap();
     drop(tx);
     assert!(
-        text.starts_with("Open flag: #1 · Totals drift by a cent\nA flag is a claim"),
+        text.starts_with("Open flag: #1 · Totals drift by a cent\n"),
         "{text}"
     );
     // Shipping a feature shows what is still open on it, once.

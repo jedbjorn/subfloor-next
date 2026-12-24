@@ -81,7 +81,9 @@ def exercise(h, project, fresh):
     line = next(l for l in said["prompt"].splitlines() if l.startswith(NOW))
     assert line.startswith(NOW + "quick-fix, mini-sprint. Options: repair, wake."), line
     assert "live_drive" not in line and "merge" not in line, line
-    assert "Open features: #1 Line totals; #3 Show tax." in line and "Old tax rates" not in line, line
+    # A new chat has the open features where it reads how things stand.
+    assert "Open features" not in line and "Old tax rates" not in said["prompt"], line
+    assert "Other open features: #1 Line totals; #3 Show tax." in said["prompt"], said["prompt"]
     # The proposal started nothing.
     assert count() == runs + 1 and count("kind<>'ask'") == 0
     print("✓ DEV's reply opens a quick fix: block stripped, values saved, nothing launched", flush=True)

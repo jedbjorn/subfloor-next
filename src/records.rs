@@ -150,13 +150,38 @@ pub(crate) fn guidance(kind: &str, provider: &str) -> &'static str {
     }
 }
 
+/// Some lines of one record list under their heading, and how many there are.
+pub(crate) struct Brief {
+    pub heading: String,
+    pub rows: Vec<String>,
+    pub total: i64,
+}
+
+impl Brief {
+    /// Nothing when it is empty.
+    pub(crate) fn text(&self) -> String {
+        if self.rows.is_empty() {
+            return String::new();
+        }
+        let mut out = self.heading.clone();
+        if self.total > self.rows.len() as i64 {
+            out += &format!(" ({} of {})", self.rows.len(), self.total);
+        }
+        out += ":\n";
+        for row in &self.rows {
+            out += &format!("- {row}\n");
+        }
+        out
+    }
+}
+
 /// The start of one record list, as this person reads it (src/starters.rs).
 pub(crate) async fn brief(
     g: &Grant,
     kind: &str,
     status: Option<&str>,
     limit: i64,
-) -> sqlx::Result<String> {
+) -> sqlx::Result<Brief> {
     read::brief(g, kind, status, limit).await
 }
 
@@ -174,6 +199,11 @@ pub(crate) async fn lines(
 /// numbers this project does not have.
 pub(crate) async fn numbered(g: &Grant, kind: &str, numbers: &[i32]) -> sqlx::Result<Vec<String>> {
     read::numbered(g, kind, numbers).await
+}
+
+/// What was delivered for one feature.
+pub(crate) async fn delivered(g: &Grant, feature: Uuid) -> sqlx::Result<Brief> {
+    read::delivered(g, feature).await
 }
 
 /// One feature, its linked records and its deliveries, as this person reads it.

@@ -9,9 +9,6 @@ use uuid::Uuid;
 
 /// Lines of one list. The rest are counted, never dropped in silence.
 const LINES: i64 = 20;
-/// Beside a list of flags an agent may act on.
-pub(crate) const CHECK: &str =
-    "A flag is a claim: check that it is still true before you work on it.";
 
 /// A feature's open flags in its chats' scope. That text decides whether a
 /// session can resume, so it holds nothing that changes by itself.
@@ -30,14 +27,36 @@ pub(crate) async fn on_feature(
     .bind(LINES)
     .fetch_all(&mut **tx)
     .await?;
-    Ok(list(rows, "Read the feature for", CHECK))
+    Ok(list(rows, "Read the feature for"))
 }
 
-/// What PLN reads when it starts on a feature: the other open flags of that
-/// feature's stream, and how many have no stream yet.
+/// What PLN reads when it starts on a feature, wherever its chat goes on
+/// without its session. A new chat has the same in `position::look`.
 pub(crate) async fn for_planner(db: &PgPool, project: Uuid, feature: Uuid) -> sqlx::Result<String> {
+    let (rows, total) = beside(db, project, feature).await?;
+    let mut out = String::new();
+    if !rows.is_empty() {
+        out += &format!("\n{BESIDE}:\n");
+        let rows = rows.into_iter().map(|row| (format!("- {row}"), total));
+        out += &list(rows.collect(), "Read the stream for");
+    }
+    let unfiled = unfiled(db, project).await?;
+    if unfiled > 0 {
+        out += &format!("Open flags without a stream: {unfiled} (kind flag, status unfiled).\n");
+    }
+    Ok(out)
+}
+
+pub(crate) const BESIDE: &str = "Other open flags in this feature's stream";
+
+/// The other open flags of a feature's stream, and how many there are.
+pub(crate) async fn beside(
+    db: &PgPool,
+    project: Uuid,
+    feature: Uuid,
+) -> sqlx::Result<(Vec<String>, i64)> {
     let rows = sqlx::query_as::<_, (String, i64)>(
-        "SELECT '- Flag #'||n.number||' · '||t.title||flag_marks(t)
+        "SELECT 'Flag #'||n.number||' · '||t.title||flag_marks(t)
                 ||coalesce(' · Feature #'||fn.number||' · '||f.title,''),count(*) OVER()
          FROM flags t JOIN flag_numbers n ON n.flag_id=t.id JOIN flag_streams s ON s.flag_id=t.id
          LEFT JOIN features f ON f.id=t.feature_id LEFT JOIN feature_numbers fn ON fn.feature_id=f.id
@@ -50,24 +69,19 @@ pub(crate) async fn for_planner(db: &PgPool, project: Uuid, feature: Uuid) -> sq
     .bind(LINES)
     .fetch_all(db)
     .await?;
-    let mut out = String::new();
-    if !rows.is_empty() {
-        out += "\nOther open flags in this feature's stream. Take what fits into the next spec here:\n";
-        out += &list(rows, "Read the stream for", CHECK);
-    }
-    let unfiled = sqlx::query_scalar::<_, i64>(
+    let total = rows.first().map_or(0, |r| r.1);
+    Ok((rows.into_iter().map(|r| r.0).collect(), total))
+}
+
+/// How many open flags have no stream yet.
+pub(crate) async fn unfiled(db: &PgPool, project: Uuid) -> sqlx::Result<i64> {
+    sqlx::query_scalar::<_, i64>(
         "SELECT count(*) FROM flags t JOIN flag_streams s ON s.flag_id=t.id
          WHERE t.project_id=$1 AND NOT t.resolved AND s.stream_id IS NULL",
     )
     .bind(project)
     .fetch_one(db)
-    .await?;
-    if unfiled > 0 {
-        out += &format!(
-            "Open flags without a stream: {unfiled} (kind flag, status unfiled). File the ones that belong here.\n"
-        );
-    }
-    Ok(out)
+    .await
 }
 
 /// The open flags of a feature that was just marked shipped.
@@ -97,7 +111,7 @@ pub(crate) async fn left_on(
     ))
 }
 
-fn list(rows: Vec<(String, i64)>, more: &str, cue: &str) -> String {
+fn list(rows: Vec<(String, i64)>, more: &str) -> String {
     let Some(total) = rows.first().map(|r| r.1) else {
         return String::new();
     };
@@ -106,5 +120,5 @@ fn list(rows: Vec<(String, i64)>, more: &str, cue: &str) -> String {
     if left > 0 {
         out += &format!("{more} {left} more open flags.\n");
     }
-    out + cue + "\n"
+    out
 }
