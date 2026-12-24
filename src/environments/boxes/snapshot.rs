@@ -443,6 +443,10 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
         .await
         .map_err(|_| bad("Check Tailscale on the server."))?;
     transport::tagged(&status, &a.address).map_err(bad)?;
+    // Before the VM's power is read: a check that goes on after its page was
+    // closed runs the VM itself, and nobody should shut it down then.
+    let _claim = lease::Claim::take(a.machine)
+        .ok_or_else(|| conflict("The host is already checking this box."))?;
     match provider.state(&domain).await {
         Outcome::Done(Power::Off) => {}
         Outcome::Done(_) => return Err(conflict(SHUT_DOWN)),
@@ -456,8 +460,6 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
         .unwrap_or(0)
         + 1;
     let fresh = Owned::fresh(generation);
-    let _claim = lease::Claim::take(a.machine)
-        .ok_or_else(|| conflict("The host is already checking this box."))?;
     {
         let _gate = exclusion::gate().await;
         if exclusion::checking(a.machine) {
