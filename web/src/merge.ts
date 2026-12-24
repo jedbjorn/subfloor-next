@@ -22,15 +22,26 @@ export type MergeView = {
 
 export type Wait = 'checks_running' | 'checks_failed' | 'approval' | 'blocked' | 'rule' | 'behind' | 'conflicted'
   | 'head_moved' | 'github' | 'closed' | 'binding' | 'authority' | 'approval_changed' | 'refused' | 'review'
+  | 'overlaps' | 'answered'
 export type Checkout = 'updated' | 'current' | 'dirty' | 'other_branch' | 'diverged' | 'filters' | 'off' | 'unavailable'
+
+/** Waits that a word given for a whole sprint does not end. */
+const held = { overlaps: 'the default branch changed the same files', answered: 'your answer came after the review' }
+
+/** Why an allowed merge still needs the click on the pull request itself. */
+export function heldMerge(view: MergeView): string | undefined {
+  if (view.merge || view.grant?.kind === 'pr') return
+  return view.wait === 'overlaps' || view.wait === 'answered' ? held[view.wait] : undefined
+}
 
 /** An approved pull request that waits for the person's own word. */
 export function yourMerge(pr: { state: string; merge?: MergeView | null } | undefined) {
-  return pr?.state === 'open' && !!pr.merge && !pr.merge.grant && !pr.merge.merge
+  return pr?.state === 'open' && !!pr.merge && (!pr.merge.grant || !!heldMerge(pr.merge)) && !pr.merge.merge
 }
 
 /** What a merge in Check in waits for. */
-export function mergeWords({ wait, starts }: Pick<MergeWait, 'wait' | 'starts'>) {
+export function mergeWords({ wait, starts, why }: Pick<MergeWait, 'wait' | 'starts' | 'why'>) {
+  if (why) return 'Look before you merge: ' + held[why]
   if (wait === 'blocked') return 'Blocked on GitHub'
   if (wait === 'approval') return 'Needs your approval on GitHub'
   return 'Ready to merge' + (starts?.length ? ' · starts ' + (starts.length > 1 ? 'units ' : 'unit ') + starts.join(', ') : '')
@@ -53,6 +64,11 @@ export function waitLine(view: MergeView): Line | undefined {
   const named = view.reason ? ' · ' + view.reason : ''
   switch (view.wait) {
     case null: return view.grant ? { state: 'waiting', label: 'Merge when ready' } : undefined
+    case 'overlaps':
+    case 'answered': {
+      const why = heldMerge(view)
+      return why ? { state: 'you', label: 'Merge it yourself: ' + why } : { state: 'waiting', label: 'Merge when ready' }
+    }
     case 'review': return { state: 'waiting', label: 'Waiting for REV' }
     case 'checks_running': return { state: 'waiting', label: 'Waiting for checks' }
     case 'checks_failed': return { state: 'waiting', label: 'Checks failed · waiting for green' }
@@ -108,6 +124,7 @@ export function mergeChip(view: MergeView | undefined): Line | undefined {
   if (view.merge?.state === 'merging') return { state: 'working', label: 'Merging' }
   if (!view.grant) return
   if (view.wait === 'approval' || view.wait === 'blocked') return { state: 'you', label: 'Approve on GitHub' }
+  if (heldMerge(view)) return { state: 'you', label: 'Waits for you' }
   if (view.wait === 'head_moved') return { state: 'warning', label: 'Head changed' }
   return { state: 'waiting', label: 'Merge when ready' }
 }

@@ -124,7 +124,7 @@ pub(super) async fn hold(app: &App, login: &str, id: Uuid, unit: Option<i32>, on
             .bind(on),
         Some(_) if !side_by_side => return Err(conflict(IN_TURN)),
         Some(unit) => sqlx::query(
-            "UPDATE work_items SET on_hold=$2 WHERE run_id=$1 AND unit=$3 AND state<>'done'",
+            "UPDATE work_items SET on_hold=$2 WHERE run_id=$1 AND unit=$3 AND state<>'done' AND landed IS NULL",
         )
         .bind(id)
         .bind(on)
@@ -152,7 +152,7 @@ pub(super) async fn skip(app: &App, login: &str, id: Uuid, unit: i32) -> Api<Vec
         ));
     }
     let rows = sqlx::query_as::<_, (i32, Vec<i32>, bool, bool, Option<Uuid>, bool)>(
-        "SELECT w.unit,w.requires,w.state='done',w.kind='build',w.unit_run,
+        "SELECT w.unit,w.requires,w.state='done' OR w.landed IS NOT NULL,w.kind='build',w.unit_run,
             coalesce(s.delivery->>'flow','')='2'
          FROM work_items w JOIN runs s ON s.id=w.run_id WHERE w.run_id=$1 ORDER BY w.unit FOR UPDATE OF w",
     )
@@ -176,7 +176,7 @@ pub(super) async fn skip(app: &App, login: &str, id: Uuid, unit: i32) -> Api<Vec
     }
     sqlx::query(
         "UPDATE work_items SET skipped=true,waits='Left out',state='done',ended_ms=coalesce(ended_ms,run_ms(clock_timestamp()))
-         WHERE run_id=$1 AND unit=ANY($2) AND state<>'done'",
+         WHERE run_id=$1 AND unit=ANY($2) AND state<>'done' AND landed IS NULL",
     )
     .bind(id)
     .bind(&out)

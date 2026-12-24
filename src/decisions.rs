@@ -131,7 +131,8 @@ pub(crate) struct Message {
 /// The person's own messages in the chat of `run`, newest first: what they
 /// sent, live updates and answers to questions. A turn the host or another
 /// role started, a message or an answer a role passed on, a launch form a role
-/// filled in and generated reviews carry other words and are left out.
+/// filled in, what stands in for a message without words and generated reviews
+/// carry other words and are left out.
 pub(crate) async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message>> {
     type Row = (
         String,
@@ -152,7 +153,7 @@ pub(crate) async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message
          SELECT source,id,body,before,answers,m.run,(SELECT delivery IS NULL AND sprint_run IS NULL FROM runs WHERE runs.id=m.run)
          FROM (
             SELECT 'prompt' AS source,id,prompt AS body,before,NULL::jsonb AS answers,created_at,id AS run FROM own
-            WHERE role_message IS NULL AND job_parent IS NULL
+            WHERE role_message IS NULL AND job_parent IS NULL AND NOT unspoken
               AND NOT EXISTS(SELECT FROM run_requests q WHERE q.run_id=own.id AND q.sprint_go)
               AND NOT EXISTS(SELECT FROM spec_reviews s WHERE s.run_id=own.id)
               AND NOT EXISTS(SELECT FROM stream_splits s WHERE s.run_id=own.id)
@@ -160,7 +161,7 @@ pub(crate) async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message
               AND NOT EXISTS(SELECT FROM question_answers a WHERE a.run_id=own.id AND a.place='woke')
             UNION ALL SELECT 'input',i.id,i.body,NULL,NULL,i.created_at,i.run_id
             FROM run_inputs i JOIN runs r ON r.id=i.run_id
-            WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1) AND NOT i.passed_on
+            WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1) AND NOT i.passed_on AND NOT i.unspoken
               AND NOT EXISTS(SELECT FROM question_answers a WHERE a.id=i.id)
             UNION ALL SELECT 'question',q.id,concat_ws(E'\n',q.options->q.choice->>'label',nullif(q.comment,'')),q.body,NULL,
                 q.closed_at,coalesce(a.run_id,a.asked_run)

@@ -9,7 +9,10 @@ use super::{
     broker::{Read, Reply, Repository, Write},
     compare, sync, watch,
 };
-use crate::{Api, App, auth::Operator, bad, conflict, denied, missing, vault::scrub};
+use crate::{
+    Api, App, auth::Operator, bad, conflict, delivery::sync::Follow as Stands, denied, missing,
+    vault::scrub,
+};
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -83,6 +86,10 @@ pub(crate) enum Wait {
     Refused,
     /// REV has not approved what is at the head.
     Review,
+    /// The default branch changed the same files, and the work cannot follow.
+    Overlaps,
+    /// The person answered one of its questions after REV approved.
+    Answered,
 }
 
 impl Wait {
@@ -103,6 +110,8 @@ impl Wait {
             Wait::ApprovalChanged => "approval_changed",
             Wait::Refused => "refused",
             Wait::Review => "review",
+            Wait::Overlaps => "overlaps",
+            Wait::Answered => "answered",
         }
     }
 
@@ -809,6 +818,14 @@ async fn grants(db: &PgPool, row: &Row) -> sqlx::Result<Vec<Grant>> {
     .await
 }
 
+/// Whether the person answered a question of this work that no step read.
+async fn unread(db: &PgPool, run: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT unread_answer($1)")
+        .bind(run)
+        .fetch_one(db)
+        .await
+}
+
 /// Record what this pull request waits on. Waits GitHub alone ends are
 /// looked at again on a timer; the rest wait for the watcher.
 async fn wait(
@@ -1049,6 +1066,12 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
         crate::conductor::parallel::wake();
         return Ok(wait(app, &row, Some(Wait::Behind), None).await?);
     }
+    // A word given for the whole sprint does not cover what the person said
+    // since: REV sees it first (`conductor::merging`).
+    if grant.standing && unread(&app.db, row.run).await? {
+        crate::conductor::parallel::wake();
+        return Ok(wait(app, &row, Some(Wait::Answered), None).await?);
+    }
     let checks =
         (row.ci_head.as_deref() == Some(pr.head.as_str())).then_some(row.ci_state.as_str());
     let policy = row.policy(grant);
@@ -1070,8 +1093,14 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
         // Someone else's merge may have changed the same files since REV and
         // the verification saw this.
         match crate::conductor::merging::up_to_date(app, row.run, gate == Err(Wait::Behind)).await {
-            Ok(false) => {}
-            Ok(true) => return Ok(wait(app, &row, Some(Wait::Behind), None).await?),
+            Ok(Stands::Clean) => {}
+            Ok(Stands::Back) => return Ok(wait(app, &row, Some(Wait::Behind), None).await?),
+            // Nobody looked at the two together, so only the person's own
+            // click on this pull request merges it.
+            Ok(Stands::Stuck) if grant.standing && gate.is_ok() => {
+                return Ok(wait(app, &row, Some(Wait::Overlaps), None).await?);
+            }
+            Ok(Stands::Stuck) => {}
             Err(error) => {
                 eprintln!("Merge: {}#{} waits: {error:#}", row.repository, row.number);
                 return Ok(wait(app, &row, Some(Wait::Github), None).await?);
@@ -1119,7 +1148,9 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
     let still: Option<Uuid> = sqlx::query_scalar(
         "SELECT g.id FROM merge_grants g JOIN pull_requests p ON p.id=$2 JOIN projects j ON j.id=p.project_id
          WHERE g.id=$1 AND g.revoked_at IS NULL AND (g.pr_id=p.id
-           OR (g.sprint_run_id=granting_sprint(p.run_id) AND j.merge_deploys IS NOT TRUE)) FOR SHARE OF g,j",
+           OR (g.sprint_run_id=granting_sprint(p.run_id) AND j.merge_deploys IS NOT TRUE
+               AND NOT unread_answer(p.run_id)))
+           AND EXISTS(SELECT FROM runs r WHERE r.id=p.run_id AND git_handoff(r,p.project_id,true)) FOR SHARE OF g,j",
     )
     .bind(grant.id)
     .bind(row.id)
@@ -1127,7 +1158,8 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
     .await?;
     if still.is_none() {
         tx.rollback().await?;
-        return Ok(());
+        // Something changed just now: the next pass says what.
+        return Ok(wait(app, &row, Some(Wait::Github), None).await?);
     }
     sqlx::query(
         "INSERT INTO merges(pull_request,project_id,grant_id,head_sha,tree,ci,state)
@@ -1524,7 +1556,7 @@ pub(crate) async fn waiting_on(db: &PgPool, login: &str) -> sqlx::Result<Value> 
                 'url','https://github.com/'||p.repository||'/pull/'||p.number,
                 'conversation_id',c.id,'since',run_ms(coalesce(p.merge_checked_at,r.finished_at,p.updated_at)))
                 ||CASE WHEN p.merge_wait IN ('approval','blocked') THEN jsonb_build_object('wait',p.merge_wait)
-                  ELSE jsonb_build_object('wait','yours','unit',u.unit,'starts',(
+                  ELSE jsonb_build_object('wait','yours','why',CASE WHEN p.merge_wait IN ('overlaps','answered') THEN p.merge_wait END,'unit',u.unit,'starts',(
                     SELECT coalesce(jsonb_agg(n.unit ORDER BY n.position),'[]') FROM work_items n
                     WHERE n.run_id=u.run_id AND n.state='pending' AND u.unit=ANY(n.requires))) END
                 ORDER BY coalesce(p.merge_checked_at,r.finished_at,p.updated_at) DESC),'[]')
@@ -1533,7 +1565,9 @@ pub(crate) async fn waiting_on(db: &PgPool, login: &str) -> sqlx::Result<Value> 
          JOIN members m ON m.project_id=p.project_id AND m.login=$1
          LEFT JOIN work_items u ON u.unit_run=r.id
          -- Finished work, or an earlier sprint's approved unit, that nobody allowed to merge yet.
-         WHERE (p.merge_wait IN ('approval','blocked') OR ((r.status='running' AND NOT r.cancel_requested
+         WHERE (p.merge_wait IN ('approval','blocked')
+                OR (p.merge_wait IN ('overlaps','answered') AND NOT EXISTS(SELECT FROM merge_word(p) g WHERE g.pr_id=p.id))
+                OR ((r.status='running' AND NOT r.cancel_requested
                   AND r.delivery->>'stage'='merging' OR r.status='verified'
                 AND EXISTS(SELECT FROM runs s WHERE s.id=u.run_id AND s.status IN ('running','blocked') AND NOT s.cancel_requested))
                 AND NOT EXISTS(SELECT FROM merge_word(p))))

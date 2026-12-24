@@ -149,6 +149,23 @@ def check(h, project, fresh, root):
     assert sql(f"SELECT closed_at IS NULL FROM conversations WHERE id='{old['conversation_id']}'") == "t"
     print("✓ The answer to a question from before the update reaches its chat, also when it was closed", flush=True)
 
+    # One with more choices than a question has now keeps them in its text.
+    move = Path("migrations/0113_carry_questions.sql").read_text().split("UPDATE run_questions")[0]
+    many = me.ask("MANY", {}, selection=codex)
+    wait(many, "complete")
+    labels = ["North", "South", "East", "West", "Centre"]
+    fields = json.dumps([{"header": "Region", "question": "Which region?", "options": [{"label": x, "description": ""} for x in labels]}])
+    sql(f"""UPDATE runs SET status='blocked' WHERE id='{many['id']}';
+        INSERT INTO run_questions(run_id,conversation_id,grant_id,role,provider,invocation,session_key,request_key,fields,expires_at)
+        VALUES('{many['id']}','{many['conversation_id']}',gen_random_uuid(),'DEV','codex',gen_random_uuid(),'','','{fields}',now()+interval '5 minutes');
+        {move}
+        UPDATE run_questions SET status='interrupted',closed_at=clock_timestamp() WHERE run_id='{many['id']}';
+        UPDATE runs SET status='complete' WHERE id='{many['id']}'""")
+    kept, = [q for q in me.open() if q["run_id"] == many["id"]]
+    assert kept["question"] == "Which region?\n\n" + "\n".join("- " + x for x in labels) and not kept["options"], kept
+    sql(f"DELETE FROM questions WHERE id='{kept['id']}'")
+    print("✓ A question from before the update with more than four choices lists them in its text", flush=True)
+
     # Open questions belong to the work: a new chat of the role knows them,
     # another role only sees that it waits, and the answer goes to the chat the person is in.
     first = turn

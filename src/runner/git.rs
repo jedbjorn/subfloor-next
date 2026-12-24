@@ -144,6 +144,15 @@ const NOTES: [&str; 10] = [
 ];
 /// New files of those names that the task itself asked for, one path a line.
 const KEEP: &str = ".subfloor-outputs/keep";
+/// The same from the host, in the worktree's own Git folder: what it brought
+/// in with a tree, so work that was agreed elsewhere is never left out here.
+const BROUGHT: &str = "subfloor-keep";
+
+/// Where this worktree has its `BROUGHT`.
+async fn brought(path: &Path) -> Result<std::path::PathBuf> {
+    let admin = query(path, &["rev-parse", "--absolute-git-dir"]).await?;
+    Ok(Path::new(&admin).join(BROUGHT))
+}
 
 /// Whether `list` names this path or a folder it lies in.
 fn kept(list: &str, path: &str) -> bool {
@@ -611,6 +620,12 @@ pub(super) async fn sync(path: &Path, before: Option<&str>, tip: &str, tree: &st
     query(&path, &["read-tree", "--reset", "-u", tree]).await?;
     query(&path, &["update-ref", BASE, tip]).await?;
     query(&path, &["reset", "--quiet", "--mixed", tip]).await?;
+    let mut list = git(&path);
+    list.args(["diff", "--name-only", "-z", "--no-renames"])
+        .args(["--diff-filter=A", tip, tree, "--"])
+        .args(NOTES);
+    let names = process::output(&mut list, 4 << 20).await?;
+    fs::write(brought(&path).await?, names).await?;
     Ok(())
 }
 
@@ -784,10 +799,14 @@ impl Checkout {
         let keep = fs::read_to_string(self.path.join(KEEP))
             .await
             .unwrap_or_default();
+        let host = fs::read_to_string(brought(&self.path).await?)
+            .await
+            .unwrap_or_default();
+        let host: std::collections::HashSet<_> = host.split('\0').collect();
         let notes: Vec<String> = process::output(&mut list, 4 << 20)
             .await?
             .split('\0')
-            .filter(|path| !path.is_empty() && !kept(&keep, path))
+            .filter(|path| !path.is_empty() && !host.contains(path) && !kept(&keep, path))
             .map(str::to_owned)
             .collect();
         if !notes.is_empty() {

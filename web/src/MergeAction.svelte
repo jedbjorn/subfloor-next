@@ -4,7 +4,7 @@
   import { api, message } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { pullRequests } from './pullRequests.svelte'
-  import type { MergeView } from './merge'
+  import { heldMerge, type MergeView } from './merge'
   import type { PullWatch } from './prWatch'
 
   // "Merge when ready" for a PR the server opened, and taking it back until
@@ -18,7 +18,7 @@
   let mine = $derived(merge?.grant?.kind === 'pr')
   let busy = $state(false)
   let error = $state('')
-  let show = $derived(!!watch && watch.state === 'open' && !!merge && !merge.merge && (!merge.grant || mine))
+  let show = $derived(!!watch && watch.state === 'open' && !!merge && !merge.merge && (!merge.grant || mine || !!heldMerge(merge)))
 
   async function act(revoke: boolean) {
     if (busy || !watch || !ws.project) return
@@ -38,7 +38,7 @@
 </script>
 
 {#if show}
-  {#if merge?.grant}
+  {#if mine}
     <button class="link" disabled={busy || ws.stale} onclick={() => act(true)}>{busy ? 'Cancelling…' : 'Cancel merge'}</button>
   {:else if compact}
     <button class="link" disabled={busy || ws.stale} onclick={() => act(false)}><GitMerge size={13}/>{busy ? 'Saving…' : 'Merge when ready'}</button>

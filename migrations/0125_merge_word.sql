@@ -26,3 +26,18 @@ CREATE OR REPLACE FUNCTION merge_view(pr uuid) RETURNS jsonb LANGUAGE sql STABLE
     JOIN runs r ON r.id = p.run_id JOIN conversations c ON c.id = r.conversation_id
     WHERE p.id = pr
 $$;
+
+-- An answer of the person to a question of this work that no step of it has
+-- read yet.
+CREATE FUNCTION unread_answer(run uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT EXISTS(SELECT FROM question_answers a
+        WHERE a.asked_run = run AND a.delivered_at IS NULL AND a.run_id IS NULL)
+$$;
+
+-- Two waits that a word given for a whole sprint does not end: the default
+-- branch changed the same files and the work cannot follow it, and an answer
+-- that came after the review.
+ALTER TABLE pull_requests DROP CONSTRAINT pull_requests_merge_wait_check,
+    ADD CONSTRAINT pull_requests_merge_wait_check CHECK (merge_wait IN ('checks_running',
+        'checks_failed','approval','blocked','rule','behind','conflicted','head_moved','github',
+        'closed','binding','authority','approval_changed','refused','review','overlaps','answered'));

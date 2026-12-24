@@ -197,6 +197,8 @@ export type MergeWait = {
   wait: 'approval' | 'blocked' | 'yours'
   /** `yours`: the sprint's unit it holds, and the units that start after it. */
   unit?: number; starts?: number[]
+  /** `yours`: why a merge allowed for the whole sprint still waits. */
+  why?: 'overlaps' | 'answered' | null
 }
 
 export interface Output {

@@ -76,9 +76,18 @@ impl Sprint<'_> {
             .execute(&mut *tx)
             .await?;
         crate::github::draft::again(&mut *tx, self.id).await?;
+        // Approved again as it was (`sync::answered`), nothing is pushed that
+        // would bring its merge up.
+        sqlx::query(
+            "UPDATE pull_requests SET merge_next_at=now() WHERE run_id=$1 AND state='open'",
+        )
+        .bind(self.id)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         self.app.private_changed(self.login);
         crate::github::draft::wake();
+        crate::github::merge::wake();
         crate::conductor::parallel::wake();
         Ok(())
     }

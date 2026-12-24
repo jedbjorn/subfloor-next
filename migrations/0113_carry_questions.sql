@@ -1,9 +1,12 @@
 -- Questions that were open before `sf_question` move to it. They have no
--- choices when the agent gave none: the person writes the answer.
+-- choices when the agent gave none, or more than four, which its text then
+-- lists: the person writes the answer.
 INSERT INTO questions(project_id,owner_login,role,conversation_id,run_id,feature_id,position,topic,body,options,created_at,changed_at)
 SELECT c.project_id,c.owner_login,c.role,c.id,r.id,r.feature_id,
     row_number() OVER (PARTITION BY c.id ORDER BY q.created_at,f.n),
-    coalesce(f.item->>'header',''),f.item->>'question',
+    coalesce(f.item->>'header',''),f.item->>'question'
+        ||CASE WHEN jsonb_array_length(f.item->'options')>4 THEN E'\n'||(SELECT string_agg(E'\n- '||(o->>'label'),'' ORDER BY n)
+            FROM jsonb_array_elements(f.item->'options') WITH ORDINALITY x(o,n)) ELSE '' END,
     CASE WHEN jsonb_array_length(f.item->'options')>4 THEN '[]' ELSE coalesce(f.item->'options','[]') END,q.created_at,now()
 FROM run_questions q JOIN runs r ON r.id=q.run_id JOIN conversations c ON c.id=r.conversation_id
 CROSS JOIN LATERAL jsonb_array_elements(q.fields) WITH ORDINALITY f(item,n)

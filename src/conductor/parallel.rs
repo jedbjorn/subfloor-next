@@ -20,6 +20,7 @@ use super::landing;
 use crate::{
     App,
     delivery::Plan,
+    delivery::sync::Follow,
     github::{broker::Repository, sync, watch as pulls},
     runner,
 };
@@ -306,6 +307,15 @@ pub(super) fn merging(wait: Option<&str>) -> &'static str {
         Some("head_moved" | "approval_changed") => "waits: it changed since the review",
         Some("binding" | "authority") => "waits: the merge permission ended",
         _ => "is merging",
+    }
+}
+
+/// Why a merge that was allowed needs the person's own click after all.
+pub(super) fn yours(wait: &str) -> Option<&'static str> {
+    match wait {
+        "overlaps" => Some("the default branch changed the same files since the review"),
+        "answered" => Some("your answer came after the review"),
+        _ => None,
     }
 }
 
@@ -703,14 +713,14 @@ async fn look(
         .unwrap_or_else(|error| {
             // GitHub's own check of the merge still stands before any merge.
             eprintln!("Could not sync unit {run} with the default branch: {error:#}");
-            false
+            Follow::Clean
         });
     sqlx::query("UPDATE work_items SET seen_at=$2::timestamptz WHERE id=$1")
         .bind(item)
         .bind(seen)
         .execute(&app.db)
         .await?;
-    if queued {
+    if queued == Follow::Back {
         wake();
         return Ok(());
     }

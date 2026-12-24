@@ -806,6 +806,7 @@ impl Sprint<'_> {
         if let Err(e) = crate::github::draft::again(&self.app.db, self.id).await {
             eprintln!("Draft pull request of {} not queued: {e}", self.id);
         }
+        crate::questions::reviewed(self.app, self.id).await?;
         let mut candidate = self.saved_candidate(attempt).await?;
         if self.restarted || self.carry.is_some() {
             runner::confirm_delivery(job, &candidate).await?;
@@ -971,6 +972,16 @@ impl Sprint<'_> {
         if self.carry.is_some() {
             let note = self.carry_note(&lead, true);
             job.prompt += &note;
+        }
+        if self.plan.part.is_some() {
+            let said = self.updates().await?;
+            if !said.is_empty() {
+                let said: Vec<_> = said.into_iter().map(|(body, _)| body).collect();
+                job.prompt += &format!(
+                    "\nWhat the person answered since the sprint was planned. Follow it: {}\n",
+                    json!(said)
+                );
+            }
         }
         job.prompt += self.restart_note();
         self.begin(job, "DEV", None, "develop", 0, reason.as_deref())

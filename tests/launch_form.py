@@ -9,6 +9,8 @@ from pathlib import Path
 import time
 import uuid
 
+import attach
+
 GUIDE = "Kinds: quick-fix (you build it, in one turn)"
 PLANS = "You start new work once the person and you agree on its spec."
 NOW = "You can start: "
@@ -312,6 +314,17 @@ def exercise(h, project, fresh):
     own = finished(run, expect="verified", timeout=60)
     assert own["launch"]["said"] == "Go ahead, finish now", own["launch"]
     api("runs/" + own["launch"]["launched"]["id"] + "/cancel", {})
+    # Nor do the host's words for a message without any.
+    run = quick(steered, "Long running")
+    sql(f"UPDATE runs SET unspoken=true WHERE id='{run['id']}'")
+    api("runs/" + run["id"] + "/steer", {"id": str(uuid.uuid4()), "body": "finish now"})
+    assert "launch" not in finished(run, expect="verified", timeout=60)
+    run = quick(steered, "See the attached files")
+    shot = attach.put(h, path + "/files?name=note.txt", b"A note.")
+    api("runs/" + run["id"] + "/steer", {"id": str(uuid.uuid4()), "body": "", "files": [shot["id"]]})
+    api("runs/" + run["id"] + "/steer", {"id": str(uuid.uuid4()), "body": "finish now"})
+    held = finished(run, expect="verified", timeout=60)
+    assert "launch" not in held and sql(f"SELECT bool_or(unspoken) FROM run_inputs WHERE run_id='{run['id']}'") == "t", held["answer"]
     print("✓ A go that PLN passed on to DEV starts nothing; the person's own does", flush=True)
 
     # PLN's: DEV, REV, then PLN concludes and saves the spec and the docs. No card.

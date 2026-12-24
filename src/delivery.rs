@@ -699,7 +699,10 @@ impl Sprint<'_> {
 
     async fn updates(&self) -> Result<Vec<(String, bool)>> {
         let updates = sqlx::query_as::<_, (String,bool)>(
-            "SELECT body,coalesce(stage='repair',false) FROM operator_updates WHERE run_id=$1 ORDER BY created_at,position",
+            // A unit is held to what the person told its sprint's planner too.
+            "SELECT body,coalesce(stage='repair',false) FROM operator_updates
+             WHERE run_id=$1 OR (decision AND run_id=(SELECT sprint_run FROM runs WHERE id=$1 AND sprint_item IS NOT NULL))
+             ORDER BY created_at,position",
         )
         .bind(self.id)
         .fetch_all(&self.app.db)

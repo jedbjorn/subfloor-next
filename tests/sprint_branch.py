@@ -328,6 +328,92 @@ def exercise(h, project, fresh):
     assert len(merged()) == before + 2
     print("✓ A sprint started while merging was safe waits for the click once merging deploys.", flush=True)
 
+    # ---- PLN asked while it planned, and the person answers late. Units that start after that read
+    #      it, and after REV's approval REV looks again. A new instruction file the task asked for
+    #      goes all the way.
+    def answered(run, words):
+        """A question of the sprint's planner, and its answer."""
+        qid = sql(f"""INSERT INTO questions(project_id,owner_login,role,conversation_id,run_id,position,topic,body,options)
+            SELECT c.project_id,c.owner_login,c.role,c.id,r.id,1+(SELECT count(*) FROM questions WHERE run_id=r.id),'Colour','Which colour?','[]'
+            FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id='{run["id"]}' RETURNING id""").splitlines()[0]
+        request("questions/submit", {"id": str(uuid.uuid4()), "conversation": run["conversation_id"], "defer": [],
+                                     "answers": [{"id": qid, "choice": None, "comment": words}]})
+        return qid
+
+    def told(home, *marks):
+        lines = (Path(h.env[home]) / "posture.log").read_text().splitlines()
+        return [p for p in (json.loads(line)["prompt"] for line in lines) if all(m in p for m in marks)]
+
+    for home in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+        (Path(h.env[home]) / "posture.log").touch()
+    before = len(merged())
+    run = sprint(unit("Guide note", "HOLD:g1", write={"guide.txt": "g\n", "docs/CLAUDE.md": "Asked for.\n",
+                                                     ".subfloor-outputs/keep": "docs/CLAUDE.md\n"}),
+                 unit("Look around", "Say what is there.", requires=[1], kind="report"),
+                 unit("Colour note", requires=[1, 2], needs=["docs/CLAUDE.md"], write={"colour.txt": "c\n"}),
+                 says="VERIFY_STAY:colours")
+    until(lambda: started("g1"), what="unit 1 at work")
+    answered(run, "Use blue everywhere.")
+    let("g1")
+    until(lambda: started("colours"), 90, "the verification")
+    first, last = (unit_run(run, n) for n in (1, 3))
+    since = "What the person answered since the sprint was planned."
+    assert told("CODEX_HOME", since, "Use blue everywhere.", "Colour note\n"), "DEV of the later unit"
+    assert len(told("CLAUDE_CONFIG_DIR", "Use blue everywhere.", "accepted_updates_in_order")) == 3, "REV of both units and of the whole"
+    # Landed is done, whatever its row says yet.
+    sql(f"UPDATE work_items SET state='active' WHERE run_id='{run['id']}' AND unit=1")
+    request("runs/" + run["id"] + "/skip", {"unit": 1}, status=409)
+    sql(f"UPDATE work_items SET state='done' WHERE run_id='{run['id']}' AND unit=1")
+    request(path + "/merge-settings", {"merge_deploys": True})
+    let("colours")
+    stage(run, "merging")
+    n = until(lambda: watch(run), what="its pull request")["number"]
+    qid = answered(run, "Green after all.")
+    until(lambda: len(current(run)["delivery"]["rounds"]) == 2, what="REV's second look")
+    request(path + "/merge-settings", {"merge_deploys": False})
+    done = finished(run, 90)
+    again = done["delivery"]["rounds"][1]
+    assert again["sync"] == {"answered": True} and again["verdict"] == "approved", again
+    order = steps(run)
+    assert order.count("review") == 2 and order.count("verify") == 1, order
+    seen = told("CLAUDE_CONFIG_DIR", "The person answered a question after your approval")
+    assert len(seen) == 1 and "Green after all." in seen[0], len(seen)
+    assert sql(f"SELECT place FROM question_answers WHERE '{qid}'=ANY(questions)") == "read"
+    assert merged()[before:] == [n] and git("show", "main:docs/CLAUDE.md") == "Asked for."
+    time.sleep(1)
+    assert sql(f"SELECT count(*) FROM runs WHERE conversation_id='{run['conversation_id']}' AND parent_run IS NULL") == "1"
+    print("✓ A late answer to the planner reaches the units that start after it and REV, also once the work was approved."
+          " An instruction file the task asked for is merged with the rest.", flush=True)
+
+    # ---- The same file moved, and the work cannot be taken up again: nobody saw the two together,
+    #      so the word for the whole sprint does not merge it. The click on the pull request does.
+    before = len(merged())
+    run = sprint(unit("Third line", replace={"shared.txt": ["line 3\n", "line 3 of the sprint\n"]}),
+                 unit("Other line", write={"other-line.txt": "o\n"}), says="VERIFY_STAY:third")
+    until(lambda: started("third"), 90, "the verification")
+    request(path + "/merge-settings", {"merge_deploys": True})
+    let("third")
+    stage(run, "merging")
+    n = until(lambda: watch(run), what="its pull request")["number"]
+    until(lambda: watch(run)["checks"]["state"] == "green", what="green")
+    commit("shared.txt", git("show", "main:shared.txt").replace("line 7", "line seven") + "\n")
+    request(path, {**project, "mode": "small", "verify": project["verify"] + "\ntrue"})
+    request(path + "/merge-settings", {"merge_deploys": False})
+    until(lambda: watch(run)["merge"]["wait"] == "overlaps", what="the merge that waits")
+    until(lambda: current(run)["progress"] == f"#{n} waits for you to merge it: the default branch changed the same files since the review",
+          what="why it waits")
+    mine, = [m for m in request("check-in")["merges"] if m["number"] == n]
+    assert mine["wait"] == "yours" and mine["why"] == "overlaps", mine
+    browse("overlaps", run)
+    time.sleep(1)
+    assert len(merged()) == before and current(run)["delivery"]["stage"] == "merging"
+    allow(n)
+    until(lambda: merged()[before:] == [n], what="the click merges it")
+    until(lambda: "line 3 of the sprint" in (shared := git("show", "main:shared.txt")) and "line seven" in shared, what="both on main")
+    until(lambda: current(run)["status"] != "running", 60, "the end")
+    request(path, {**project, "mode": "small"})
+    print("✓ Work that cannot follow a default branch with the same files waits for the click on its pull request.", flush=True)
+
     # ---- A stuck unit does not hold the others, and the sprint can go on without it
     run = sprint(unit("Asking note", ask="Shall I use capitals?", write={"asking.txt": "a\n"}),
                  unit("Free note", write={"free.txt": "f\n"}),

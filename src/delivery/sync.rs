@@ -37,6 +37,9 @@ pub(crate) struct Synced {
     /// It came from the sprint's own branch, not from the default branch.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sprint: bool,
+    /// Nothing came in: the person answered a question after the approval.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    answered: bool,
 }
 
 impl Moved {
@@ -96,7 +99,7 @@ impl Synced {
 
     /// Merged without a file changed on both sides.
     fn apart(&self) -> bool {
-        self.both.is_empty() && self.conflicts.is_empty()
+        self.both.is_empty() && self.conflicts.is_empty() && !self.answered
     }
 
     /// The round DEV's resolution makes.
@@ -110,7 +113,9 @@ impl Synced {
     /// What REV is told about this round.
     fn review(&self) -> String {
         let place = self.place();
-        if self.resolved {
+        if self.answered {
+            "The person answered a question after your approval, and nothing else changed. Their answer is in accepted_updates_in_order. Judge whether the work still fits what they said.".into()
+        } else if self.resolved {
             format!(
                 "Synced with {place}: DEV resolved conflicts in {}. Check that both sides are kept.",
                 names(&self.conflicts)
@@ -240,6 +245,7 @@ impl Sprint<'_> {
             )
         });
         let mut synced = moved.synced;
+        let answered = synced.answered;
         if candidate.tree != moved.tree && synced.apart() {
             // Ignore rules that came in leave files out: REV looks.
             synced.both.push(".gitignore".into());
@@ -260,7 +266,8 @@ impl Sprint<'_> {
             check: if conflicted { "blocked" } else { "pending" }.into(),
             checks: Vec::new(),
             verification: String::new(),
-            verified: None,
+            // The same files: what was seen working still is.
+            verified: synced.answered.then(|| last.verified.clone()).flatten(),
             reviewer: None,
             route_reason: None,
             ci: None,
@@ -272,6 +279,8 @@ impl Sprint<'_> {
             "checking",
             &if conflicted {
                 format!("Conflicts with {place}. DEV resolves them.")
+            } else if answered {
+                ANSWERED.into()
             } else {
                 format!("Synced with {place}")
             },
@@ -310,43 +319,95 @@ pub(super) async fn requeue(
 
 pub(super) const KEPT: &str = "Synced with the default branch. REV's approval stands.";
 
+const ANSWERED: &str = "You answered after the approval. REV looks again.";
+
+/// How approved work stands to a default branch that moved.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Follow {
+    /// It stands as it is.
+    Clean,
+    /// Queued to bring the default branch in.
+    Back,
+    /// Both sides changed the same files, and the work cannot be taken up
+    /// again: only the person can say that it is merged like this.
+    Stuck,
+}
+
 /// The default branch is at `base` now. Queue the unit's work again when its
-/// approved pull request has to follow; false when it stands as it is.
-/// `always`: also when nothing overlaps, because the units of one sprint are
-/// built without sight of each other.
+/// approved pull request has to follow. `always`: also when nothing overlaps,
+/// because the units of one sprint are built without sight of each other.
 pub(crate) async fn follow(
     app: &App,
     id: Uuid,
     repo: &Path,
     base: &str,
     always: bool,
-) -> Result<bool> {
-    let open = format!("SELECT r.delivery,r.worktree,c.owner_login {}", ci::OPEN);
-    let found = sqlx::query_as::<_, (Json<Plan>, String, String)>(&open)
+) -> Result<Follow> {
+    let Json(plan) = sqlx::query_scalar::<_, Json<Plan>>("SELECT delivery FROM runs WHERE id=$1")
         .bind(id)
-        .fetch_optional(&app.db)
+        .fetch_one(&app.db)
         .await?;
-    let Some((Json(plan), worktree, _)) = found else {
-        return Ok(false);
-    };
     let Some(round) = plan.rounds.last().filter(|r| r.base != base) else {
-        return Ok(false);
+        return Ok(Follow::Clean);
     };
     let Some(merge) = runner::merged_onto(repo, &round.base, &round.tree, base).await? else {
-        return Ok(false);
+        return Ok(Follow::Clean);
     };
     let synced = Synced {
         conflicts: merge.conflicts,
         both: merge.both,
         ..Synced::default()
     };
-    if (synced.apart() && !always)
-        || (synced.conflicted() && plan.repairs == 0)
-        || !runner::worktree_is(Path::new(&worktree), &round.tree).await
-    {
+    let apart = synced.apart();
+    if apart && !always {
+        return Ok(Follow::Clean);
+    }
+    let able = !synced.conflicted() || plan.repairs > 0;
+    let moved = Moved::new(base, merge.tree, synced);
+    let line = "The default branch moved. Queued to sync.";
+    Ok(
+        if able && take_up(app, id, &round.tree, moved, line).await? {
+            Follow::Back
+        } else if apart {
+            Follow::Clean
+        } else {
+            Follow::Stuck
+        },
+    )
+}
+
+/// The person answered a question of work that waits for its merge: REV looks
+/// at it again with the answer. False when it cannot be taken up again.
+pub(crate) async fn answered(app: &App, id: Uuid) -> Result<bool> {
+    let Json(plan) = sqlx::query_scalar::<_, Json<Plan>>("SELECT delivery FROM runs WHERE id=$1")
+        .bind(id)
+        .fetch_one(&app.db)
+        .await?;
+    let Some(round) = plan.rounds.last().filter(|_| plan.merging()) else {
+        return Ok(false);
+    };
+    let synced = Synced {
+        answered: true,
+        ..Synced::default()
+    };
+    let moved = Moved::new(&round.base, round.tree.clone(), synced);
+    take_up(app, id, &round.tree, moved, ANSWERED).await
+}
+
+/// Queue approved work again with `moved` as its next step, where its
+/// approval of `tree` still stands and its worktree holds just that.
+async fn take_up(app: &App, id: Uuid, tree: &str, moved: Moved, line: &str) -> Result<bool> {
+    let open = format!("SELECT r.delivery,r.worktree,c.owner_login {}", ci::OPEN);
+    let found = sqlx::query_as::<_, (Json<Plan>, String, String)>(&open)
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?;
+    let Some((_, worktree, _)) = found else {
+        return Ok(false);
+    };
+    if !runner::worktree_is(Path::new(&worktree), tree).await {
         return Ok(false);
     }
-    let tree = round.tree.clone();
     let mut tx = app.db.begin().await?;
     let still = sqlx::query_as::<_, (Json<Plan>, String, String)>(&format!(
         "{open} FOR UPDATE OF r,q FOR SHARE OF c,m"
@@ -359,14 +420,8 @@ pub(crate) async fn follow(
     else {
         return Ok(false);
     };
-    plan.follow_on(Moved::new(base, merge.tree, synced));
-    requeue(
-        &mut tx,
-        id,
-        &plan,
-        "The default branch moved. Queued to sync.",
-    )
-    .await?;
+    plan.follow_on(moved);
+    requeue(&mut tx, id, &plan, line).await?;
     card::take_back(&mut tx, id, &plan).await?;
     tx.commit().await?;
     app.changed();

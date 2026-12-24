@@ -79,6 +79,7 @@ def build(prompt, request, resumed):
         for path in work.get("without", []):
             assert not Path(path).exists(), path
         for path, text in work.get("write", {}).items():
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text(text)
         for path, (old, new) in work.get("replace", {}).items():
             text = Path(path).read_text()

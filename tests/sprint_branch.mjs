@@ -17,6 +17,7 @@ const words = {
   concluded: { board: ['Sprint concluded'], review: ['Used the finished work.', 'Seen working'] },
   failing: { board: ['Nothing is merged. Keep repairing or stop?'], review: ['The note is missing when the app is opened.', 'Failed'] },
   waits: { board: ['Merging', 'Waits for you to merge', 'Merge when ready'], review: ['Merge when ready', 'Seen working'] },
+  overlaps: { board: ['Merging', 'waits for you to merge it', 'Merge when ready'], review: ['waits for you to merge it', 'Waits for you', 'Merge when ready'] },
   stuck: { board: ['Question for you', 'Go on without it'], review: ['Go on without it'] },
 }[name]
 try {

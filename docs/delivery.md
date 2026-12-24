@@ -157,7 +157,7 @@ Sprints that were running when this arrived finish the way they started: one PR 
 
 REV judges the code. Then DEV uses the finished work the way you would, on a [throwaway test machine](admin.md#use-test-boxes) when the project has one and otherwise in its own workspace, and says for each requirement what it saw: **Seen working**, **Failed**, **Only in production** or **Not verified**. The review shows it. PLN names a way to verify each unit when it plans; "only testable in production" is a valid answer.
 
-What failed goes back to DEV and counts as a review round. Nothing that failed is merged. What could not be tried is named and holds nothing up. If the default branch moved in the same files before the merge, the work is reviewed and verified again.
+What failed goes back to DEV and counts as a review round. Nothing that failed is merged. What could not be tried is named and holds nothing up. If the default branch moved in the same files before the merge, the work is reviewed and verified again. Where it cannot be, for example because the dev settings changed, only your click on the pull request merges it.
 
 Then the PR [merges](#merge-a-pull-request-subfloor-opened), and PLN concludes on what is merged. A mini-sprint goes the same way with one unit.
 
@@ -237,7 +237,7 @@ The control at the panel's left edge folds it away. Folded, the number of open q
 
 Nothing expires. Your open questions follow you into the next chat with the same role under **From earlier chats**, and **Check in** shows them for every role. An answer reaches the agent live while it works, or wakes the chat, also one you closed. If you started another chat with that role, it goes to the chat you are in.
 
-In a sprint or mini-sprint, DEV finishes what does not depend on the answer, then waits up to ten minutes at the end of its step. If you miss it, the agent decides from your active decisions, then superseded and obsolete ones, and the work goes on. Reviewed work lists that under **Liberties taken**. The question stays open, and your later answer counts as a correction.
+In a sprint or mini-sprint, DEV finishes what does not depend on the answer, then waits up to ten minutes at the end of its step. If you miss it, the agent decides from your active decisions, then superseded and obsolete ones, and the work goes on. Reviewed work lists that under **Liberties taken**. The question stays open, and your later answer counts as a correction. In a sprint it also reaches the units. If the finished work still waits for its merge, REV looks at it again with your answer first.
 
 A planner, a reviewer and a YOLO sprint do not wait. A step that needs a sign-in from you still stops and stays in **Check in**.
 

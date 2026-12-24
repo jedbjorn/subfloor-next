@@ -12,7 +12,7 @@
 //! Commands that wait for Allow or Deny are not questions (`held`).
 mod answers;
 mod person;
-pub(crate) use answers::{after_step, read, wake_soon, worker};
+pub(crate) use answers::{after_step, read, reviewed, wake_soon, worker};
 pub(crate) use person::pass_on;
 pub use person::routes;
 

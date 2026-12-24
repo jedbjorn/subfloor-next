@@ -257,7 +257,8 @@ type Round = {
   findings?:Finding[], flags?:string[], evidence?:string, gaps?:string,
   // The default branch moved and made this round. carried: REV's approval of that round (from 1) stands.
   // sprint: the sprint branch made it, for a unit that shares files with one that landed first.
-  sync?:{conflicts?:string[], both?:string[], resolved?:boolean, carried?:number, sprint?:boolean},
+  // answered: nothing came in, the person answered a question after the approval and REV looks again.
+  sync?:{conflicts?:string[], both?:string[], resolved?:boolean, carried?:number, sprint?:boolean, answered?:boolean},
   // What was seen when the approved tree was used, before its merge.
   verified?:{lead:Lead, route_reason?:string|null, machines?:string[], summary:string,
     criteria:{criterion:string, result:'seen'|'failed'|'production'|'not_verified', note?:string}[]}

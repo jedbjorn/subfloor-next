@@ -2,7 +2,11 @@
 //! waits on, and move it on once GitHub merged or closed its pull request.
 //! Before the host merges, `up_to_date` compares it with the default branch.
 use super::parallel;
-use crate::{App, delivery::Plan, runner};
+use crate::{
+    App,
+    delivery::{Plan, sync::Follow},
+    runner,
+};
 use anyhow::{Context, Result};
 use sqlx::types::Json;
 use std::path::Path;
@@ -19,6 +23,9 @@ struct Waiting {
     merged: bool,
     merge_sha: Option<String>,
     granted: bool,
+    /// The person answered one of its questions after the approval, and did
+    /// not ask for this very merge.
+    answered: bool,
     connected: bool,
     note: Option<String>,
 }
@@ -31,6 +38,9 @@ impl Waiting {
                 .clone()
                 .unwrap_or("Opening the pull request".into()),
             Some(number) if self.granted => {
+                if let Some(why) = self.merge_wait.as_deref().and_then(parallel::yours) {
+                    return format!("#{number} waits for you to merge it: {why}");
+                }
                 format!(
                     "#{number} {}",
                     parallel::merging(self.merge_wait.as_deref())
@@ -48,6 +58,8 @@ pub(super) async fn look(app: &App) -> Result<()> {
             coalesce(p.state='merged' OR m.state='merged',false) AS merged,
             coalesce(m.merge_sha,p.head_sha) AS merge_sha,
             EXISTS(SELECT FROM merge_word(p)) AS granted,
+            p.state='open' AND m.id IS NULL AND unread_answer(r.id)
+                AND NOT EXISTS(SELECT FROM merge_word(p) g WHERE g.pr_id=p.id) AS answered,
             EXISTS(SELECT FROM github_projects b WHERE b.project_id=c.project_id AND b.repository<>'') AS connected,d.note
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          LEFT JOIN pull_requests p ON p.run_id=r.id LEFT JOIN merges m ON m.pull_request=p.id
@@ -88,6 +100,9 @@ async fn tend(app: &App, work: &Waiting) -> Result<()> {
             work.number.unwrap_or_default()
         );
         ended(app, work, &line, "blocked", Plan::not_merged).await?;
+        return Ok(());
+    }
+    if work.answered && crate::delivery::sync::answered(app, work.id).await? {
         return Ok(());
     }
     let line = work.line();
@@ -142,19 +157,19 @@ async fn ended(
 /// Before the host merges this run's pull request: whether it still is what
 /// was reviewed and verified. A default branch that moved in the same files
 /// is brought in first, and the work is judged again; where GitHub wants the
-/// branch current (`behind`), also without that. True when it went back.
-pub(crate) async fn up_to_date(app: &App, run: Uuid, behind: bool) -> Result<bool> {
+/// branch current (`behind`), also without that.
+pub(crate) async fn up_to_date(app: &App, run: Uuid, behind: bool) -> Result<Follow> {
     let Json(plan) = sqlx::query_scalar::<_, Json<Plan>>("SELECT delivery FROM runs WHERE id=$1")
         .bind(run)
         .fetch_one(&app.db)
         .await?;
     let Some((base, _)) = plan.approved_tree().filter(|_| plan.one_branch()) else {
-        return Ok(false);
+        return Ok(Follow::Clean);
     };
     let project = parallel::project(app, run).await?;
     let tip = parallel::default_branch(app, &project, base, &[]).await?;
     if tip == base || runner::follow::ancestor(Path::new(&project.path), &tip, base).await? {
-        return Ok(false);
+        return Ok(Follow::Clean);
     }
     crate::delivery::sync::follow(app, run, Path::new(&project.path), &tip, behind).await
 }

@@ -92,11 +92,20 @@ mod tests {
         let unit = home.path().join("unit");
         crate::runner::place(&repo, &unit, &first).await.unwrap();
         std::fs::write(unit.join("b.txt"), "two\n").unwrap();
+        // An instruction file the task asked for is work like any other.
+        std::fs::write(unit.join("CLAUDE.md"), "Asked for.\n").unwrap();
+        std::fs::create_dir(unit.join(".subfloor-outputs")).unwrap();
+        std::fs::write(unit.join(".subfloor-outputs/keep"), "CLAUDE.md\n").unwrap();
         let made = git::task_tree(&unit, true).await.unwrap();
         let tip = commit(&repo, &first, &made, "Unit 1").await.unwrap();
         keep(&repo, Uuid::nil(), &tip).await.unwrap();
         show(&own, &base, &tip).await.unwrap();
         assert_eq!(std::fs::read_to_string(own.join("b.txt")).unwrap(), "two\n");
+        assert_eq!(git::task_tree(&own, true).await.unwrap(), made);
+        // A note of an agent's own there still stays out.
+        std::fs::write(own.join("AGENTS.md"), "Mine.\n").unwrap();
+        assert_eq!(git::task_tree(&own, true).await.unwrap(), made);
+        std::fs::remove_file(own.join("AGENTS.md")).unwrap();
         assert_eq!(
             crate::runner::base_revision(&repo, &own).await.unwrap(),
             base

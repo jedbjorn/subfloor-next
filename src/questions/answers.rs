@@ -315,6 +315,20 @@ pub(crate) async fn read(app: &App, run: Uuid) -> sqlx::Result<String> {
         .collect())
 }
 
+/// REV judges this work with every answer given until now (its scope lists
+/// them), so none of them waits for a turn any more.
+pub(crate) async fn reviewed(app: &App, run: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE question_answers SET run_id=$1,place='read',delivered_at=now(),
+            stage=(SELECT delivery->>'stage' FROM runs WHERE id=$1)
+         WHERE asked_run=$1 AND delivered_at IS NULL AND run_id IS NULL",
+    )
+    .bind(run)
+    .execute(&app.db)
+    .await
+    .map(drop)
+}
+
 /// What a missed question tells reviewed work.
 fn receipt(questions: &str) -> String {
     format!(
