@@ -1,7 +1,7 @@
 // Run via integration.py --default-leads-ui: what a role without a saved preset
 // shows in Settings, the composer, the sprint form and DevOps, and the way back.
 import { strict as assert } from 'node:assert'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
@@ -57,6 +57,26 @@ try {
     assert(await button('Send message').isDisabled())
     await shots('devops')
     console.log('✓ With nothing connected each screen says what to connect')
+  } else if (phase === 'before') {
+    await page.goto(url + '&draft=DEV')
+    await shows('Sol - high | Default')
+  } else if (phase === 'elsewhere') {
+    // Sol was used up outside Subfloor. The reading is held, so both screens
+    // open on what is known, then follow by themselves. Nothing is sent.
+    const held = meter + '/fixture-reading-held'
+    writeFileSync(held, '')
+    const posts = []
+    const other = await browser.newPage()
+    for (const screen of [page, other]) {
+      screen.on('request', r => { if (r.method() === 'POST') posts.push(r.url()) })
+      await screen.goto(url + '&draft=DEV')
+      await shows('Sol - high | Default', button('Choose lead model', screen))
+    }
+    rmSync(held)
+    for (const screen of [page, other]) await shows('Opus - high | Default', button('Choose lead model', screen))
+    assert.match(await lead.getAttribute('title'), /Sol is at its limit until \d/)
+    assert.deepEqual(posts.filter(u => /runs|refresh/.test(u)), [])
+    console.log('✓ A limit reached outside Subfloor shows on two open screens by itself, after one reading')
   } else if (phase === 'limit') {
     // Sol is first and at its limit: every place names Opus, and says why.
     await page.goto(url + '&draft=DEV')

@@ -53,7 +53,7 @@
   let status = $derived(ops.backed || !ops.model || ops.model.provider === 'opencode' ? undefined : accounts?.[provider])
   let login = $derived(status === 'missing' || status === 'disconnected')
   // What the next turn runs on, as the host says.
-  const answer = nextLead(() => ops.model && { primary: ops.model, fallback: ops.behind ?? null })
+  const answer = nextLead(() => ops.model && { primary: ops.model, fallback: ops.behind ?? null }, () => ops.chat)
   let next = $derived(answer.value)
   let line = $derived(!ops.model ? 'No model connected' : !next ? '' : next.lead ? modelLine(next.lead) : 'No model can run now')
   let why = $derived(next?.passed.map(p => whyPassed(p)) ?? [])

@@ -532,7 +532,20 @@ if json.loads(first or "{}").get("request", {}).get("subtype") == "initialize":
     print(json.dumps({"type": "control_response", "response": {
         "subtype": "success", "request_id": request["request_id"], "pending_permission_requests": [],
         "response": {"models": listed, "account": account, "claude_code_version": "2.1.353", "pid": 1}}}), flush=True)
-    assert sys.stdin.readline() == "", "listing must not send a message"
+    more = sys.stdin.readline()
+    if more:
+        # The plan's usage on the same connection, as Claude Code 2.1.357 answers it. Each read is logged.
+        asked = json.loads(more)
+        assert asked["type"] == "control_request" and asked["request"] == {"subtype": "get_usage", "skip_behaviors": True}, asked
+        with (config / "fixture-usage-reads").open("a") as log:
+            log.write("read\n")
+        limits = config / "fixture-usage.json"
+        print(json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": asked["request_id"],
+              "response": {"session": {"model_usage": {}}, "subscription_type": "max" if limits.is_file() else None,
+                           "rate_limits_available": limits.is_file(), "behaviors": None,
+                           "rate_limits": json.loads(limits.read_text()) if limits.is_file() else None}}}), flush=True)
+        more = sys.stdin.readline()
+    assert more == "", "listing must not send a message"
     sys.exit(0)
 if json.loads(first or "{}").get("request", {}).get("subtype") == "get_usage":
     # What the session used before this turn, as Claude Code 2.1.357 says it.

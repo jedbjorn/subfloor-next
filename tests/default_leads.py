@@ -21,6 +21,7 @@ ROWS = {
 CONNECT = ("Sign in to Claude Code or Codex in Settings → Connections, or add an "
            "Ollama Cloud, DeepSeek or OpenRouter key in Settings → Vault.")
 OLLAMA = "Fixture Ollama Cloud"
+OLD = 3  # Seconds after which opening a chat reads the usage again.
 
 CLAUDE_OPS = r'''
 if prompt.startswith("Subfloor. Role OPS."):
@@ -134,9 +135,26 @@ class Leads:
         row = self.roles()["roles"][role]
         return {"primary": row["lead"], "fallback": row["fallback"]}
 
-    def next(self, *asked):
-        """Which model would run now, without starting anything."""
-        return self.h.request("models/next?leads=" + quote(json.dumps(asked)))
+    def next(self, *asked, opened=False, **who):
+        """Which model would run now, without a turn. `opened`: as a page asks when someone opens a chat."""
+        return self.h.request("models/next?leads=" + quote(json.dumps(asked)) + "&fresh=true" * opened, **who)
+
+    def reads(self, name="codex"):
+        """How often a CLI was asked for its usage."""
+        log = self.h.fixture_home / "fixture-readings" if name == "codex" else \
+            Path(self.h.env["CLAUDE_CONFIG_DIR"]) / "fixture-usage-reads"
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    def age(self):
+        """Every reading, and the last try, is old."""
+        time.sleep(OLD + .2)
+        self.h.sql("UPDATE rate_windows SET checked_at=now()-interval '10 minutes'")
+
+    def until(self, what, found):
+        end = time.monotonic() + 15
+        while not found():
+            assert time.monotonic() < end, what
+            time.sleep(.1)
 
     def clear_limits(self):
         self.h.sql("UPDATE rate_windows SET reset_at=1 WHERE login='local'")
@@ -308,6 +326,92 @@ def exercise(h, project):
     at.connect()
     print("✓ Before a turn starts a provider at the reserve or signed out gives way to the next default", flush=True)
 
+    # 6b. A limit reached outside Subfloor shows after a chat is opened, without a turn.
+    held, fails = h.fixture_home / "fixture-reading-held", h.fixture_home / "fixture-reading-fails"
+    now = lambda role="DEV", **how: at.next(at.policy(role), **how)[0]
+    turns = lambda: sql("SELECT count(*) FROM runs")
+    assert now()["lead"]["model"] == SOL
+    at.age()
+    meter.write_text("100")
+    held.touch()
+    reads, before = at.reads(), turns()
+    # Two screens at once: neither waits, and Codex is asked once.
+    start = time.monotonic()
+    assert [now(opened=True)["lead"]["model"] for _ in range(2)] == [SOL, SOL]
+    assert time.monotonic() - start < 3
+    at.until("no reading started", lambda: at.reads() == reads + 1)
+    assert turns() == before
+    # Sent meanwhile: the turn takes the reading that is under way.
+    start = time.monotonic()
+    run = at.ask("DEV")
+    assert time.monotonic() - start < 3
+    time.sleep(1)
+    assert at.reads() == reads + 1
+    held.unlink()
+    done = wait(run, "complete")
+    assert done["model"] == "opus" and at.reads() == reads + 1, (done["model"], at.reads(), reads)
+    shown = now()
+    assert shown["lead"]["model"] == "opus" and shown["passed"][0]["why"] == "full", shown
+    # A failed reading leaves what is known, and is not tried again and again.
+    at.age()
+    meter.write_text("10")
+    fails.touch()
+    reads = at.reads()
+    now(opened=True)
+    at.until("no reading started", lambda: at.reads() == reads + 1)
+    time.sleep(1)
+    assert now(opened=True)["lead"]["model"] == "opus"
+    for _ in range(OLD + 1):
+        now()
+        time.sleep(1)
+    assert at.reads() == reads + 1 and now()["lead"]["model"] == "opus"
+    fails.unlink()
+    now(opened=True)
+    at.until("the limit is over", lambda: now()["lead"]["model"] == SOL)
+    # A recent reading is not taken again.
+    reads = at.reads()
+    now(opened=True)
+    time.sleep(.5)
+    assert at.reads() == reads
+    # Claude Code tells its plan the same way, the weekly limit of one model too.
+    usage = claude_home / "fixture-usage.json"
+    until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
+    def plan(hours, fable):
+        usage.write_text(json.dumps({"five_hour": {"utilization": hours, "resets_at": until}, "seven_day": None,
+                                     "model_scoped": [{"display_name": "Fable", "utilization": fable, "resets_at": until}]}))
+    before = turns()
+    for hours, fable, pln, rev in ((5, 100, ASTRA, "opus"), (100, 5, ASTRA, KIMI), (5, 5, "fable", "opus")):
+        at.age()
+        plan(hours, fable)
+        reads = at.reads("claude")
+        now("PLN", opened=True)
+        at.until((hours, fable), lambda: (now("PLN")["lead"]["model"], now("REV")["lead"]["model"]) == (pln, rev))
+        assert at.reads("claude") == reads + 1
+    # Signed out there is nothing to read. An API key has no plan, and keeps what is known.
+    at.connect(claude=False)
+    at.age()
+    now("REV", opened=True)
+    time.sleep(1)
+    assert at.reads("claude") == reads + 1
+    at.connect()
+    usage.unlink()
+    at.age()
+    now("REV", opened=True)
+    at.until("no reading started", lambda: at.reads("claude") == reads + 2)
+    assert now("REV")["lead"]["model"] == "opus" and turns() == before
+    # Another person's chat never reads this one's accounts.
+    at.age()
+    reads, asked = (at.reads(), at.reads("claude")), at.policy("DEV")
+    at.next(asked, opened=True, remote=h.USER)
+    time.sleep(1.5)
+    assert (at.reads(), at.reads("claude")) == reads
+    assert sql("SELECT count(*) FROM rate_windows WHERE login<>'local' AND provider='claude'") == "0"
+    meter.unlink()
+    request("models/refresh", {})
+    at.clear_limits()
+    at.connect()
+    print("✓ Opening a chat reads old usage again: once for all screens, never in the way, and only one's own", flush=True)
+
     # 7. During work, in chat: a limit moves the turn on at once.
     done = wait(at.ask("DEV", "LIMIT_TURN Fix addition.", selection={"workload": "quick", "provider": "claude", "model": "opus"}),
                 "blocked", timeout=60)
@@ -462,9 +566,17 @@ def screens(h, project):
         else:
             at.connect()
         subprocess.run(["node", "tests/default_leads.mjs", str(h.port), project["id"], phase], check=True)
-    # The first choice at its limit, then every one.
+    # A limit reached outside Subfloor, then the first choice at its limit, then every one.
+    turns = h.sql("SELECT count(*) FROM runs WHERE prompt<>''")
     meter = h.fixture_home / "simulated-percent"
+    meter.write_text("10")
+    h.request("models/refresh", {})
+    subprocess.run(["node", "tests/default_leads.mjs", str(h.port), project["id"], "before"], check=True)
+    at.age()
     meter.write_text("100")
+    reads = at.reads()
+    subprocess.run(["node", "tests/default_leads.mjs", str(h.port), project["id"], "elsewhere", str(h.fixture_home)], check=True)
+    assert at.reads() == reads + 1 and h.sql("SELECT count(*) FROM runs WHERE prompt<>''") == turns, at.reads()
     h.request("models/refresh", {})
     subprocess.run(["node", "tests/default_leads.mjs", str(h.port), project["id"], "limit", str(meter)], check=True)
     meter.write_text("100")

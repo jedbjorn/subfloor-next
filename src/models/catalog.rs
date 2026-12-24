@@ -6,7 +6,7 @@
 //! asked for a refresh.
 use super::{claude_effort, model_id, reserve};
 use crate::{Api, App, auth::Operator, bad, runner::process};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
     extract::{Extension, State},
@@ -340,6 +340,27 @@ const REQUEST_ID: &str = "subfloor-models";
 // consultation. The CLI answers initialize without a model request. Input
 // closes before any user message, so no turn or session starts.
 async fn initialize(cli: &Path, home: Option<&Path>) -> Result<Value> {
+    control(cli, home, None).await
+}
+
+const USAGE_ID: &str = "subfloor-usage";
+
+/// The plan's usage windows, as Claude Code itself reads them for `/usage`:
+/// after `initialize`, `get_usage` on the same connection. No message is sent,
+/// so no turn starts. A CLI that does not know the request refuses it.
+pub(super) async fn usage(cli: &Path, home: Option<&Path>) -> Result<Value> {
+    let ask = json!({"type":"control_request","request_id":USAGE_ID,
+        "request":{"subtype":"get_usage","skip_behaviors":true}});
+    let reply = control(cli, home, Some(ask)).await?;
+    ensure!(
+        reply["response"]["subtype"] == "success",
+        "Claude Code gave no usage"
+    );
+    Ok(reply["response"]["response"].clone())
+}
+
+/// The answer to `initialize`, or to the one request that follows it.
+async fn control(cli: &Path, home: Option<&Path>, mut then: Option<Value>) -> Result<Value> {
     let cwd = process::scratch()?;
     let runtime = process::scratch()?;
     let mut cmd = process::provider(cli, cwd.path(), "CLAUDE_CONFIG_DIR", home)?;
@@ -377,15 +398,23 @@ async fn initialize(cli: &Path, home: Option<&Path>) -> Result<Value> {
         let Ok(frame) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        if frame["type"] == "control_response" {
+        if frame["type"] != "control_response" {
+            continue;
+        }
+        let Some(next) = then.take() else {
             reply = Some(frame);
             break;
-        }
+        };
+        ensure!(
+            !matches!(parse_claude(&frame), Read::SignedOut),
+            "Claude Code is signed out"
+        );
+        input.write_all(format!("{next}\n").as_bytes()).await?;
     }
     drop(input);
     drop(group);
     let _ = child.wait().await;
-    reply.context("Claude Code closed without answering initialize")
+    reply.context("Claude Code closed without answering")
 }
 
 fn executable(cli: &Path) -> Option<PathBuf> {
@@ -437,7 +466,7 @@ async fn read_codex(app: &App, login: &str, home: Option<&Path>) -> Read {
     if !crate::harness_updates::ready(app, "codex").await {
         return Read::NotReady;
     }
-    let Ok((cache, mut tx)) = reserve::inspect(app, login, home, true).await else {
+    let Ok((cache, mut tx)) = reserve::inspect(app, login, home).await else {
         return Read::Failed;
     };
     if cache["signed_in"] == false {

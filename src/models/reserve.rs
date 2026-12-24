@@ -1,7 +1,7 @@
 //! Model routing happens before each new assignment or authorized handoff. Only a selected
 //! preset can authorize a fallback. An in-flight turn is never restarted.
-use super::{Lead, Policy, next::Known, presets::families, probe};
-use crate::{Api, App, bad, conflict};
+use super::{Lead, Policy, fresh, next::Known, presets::families, probe};
+use crate::{Api, App, bad, conflict, connections};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
 use std::{
@@ -124,13 +124,69 @@ pub fn claude(frame: &Value) -> Option<Value> {
     (!rows.is_empty()).then_some(Value::Array(rows))
 }
 
+/// Claude models that can have a weekly window of their own.
+const FAMILIES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
+
+/// The windows in a `get_usage` answer, in the same rows: the plan's own two
+/// and the weekly ones of single models. Percentages here are 0 to 100.
+fn claude_usage(reply: &Value) -> Vec<Value> {
+    let limits = &reply["rate_limits"];
+    let row = |bucket: &str, window: &Value| {
+        let used = window["utilization"]
+            .as_f64()
+            .filter(|n| (0.0..=100.0).contains(n))?;
+        let reset = window["resets_at"].as_str().and_then(connections::rfc3339);
+        let minutes = if bucket == "five_hour" { 300 } else { 10080 };
+        Some(json!({"bucket":bucket,"minutes":minutes,"used":used,"reset":reset}))
+    };
+    let own = [
+        "five_hour",
+        "seven_day",
+        "seven_day_opus",
+        "seven_day_sonnet",
+    ]
+    .into_iter()
+    .filter_map(|bucket| row(bucket, &limits[bucket]));
+    let scoped = limits["model_scoped"].as_array().into_iter().flatten();
+    own.chain(scoped.filter_map(|window| {
+        let name = window["display_name"].as_str()?.to_ascii_lowercase();
+        let family = FAMILIES.into_iter().find(|f| *f == name)?;
+        row(&format!("seven_day_{family}"), window)
+    }))
+    .collect()
+}
+
+/// Read this login's Claude Code windows again, without a turn. False when
+/// it gave none, as for an API key. The stored ones stay then.
+pub(super) async fn read_claude(app: &App, login: &str, home: Option<&Path>) -> Api<bool> {
+    let busy = || conflict("A CLI update is running. Retry after it finishes.");
+    let _cli = app.harness.try_read().map_err(|_| busy())?;
+    if !crate::harness_updates::ready(app, "claude").await {
+        return Err(busy());
+    }
+    let time = std::time::Duration::from_secs(20);
+    let reply = tokio::time::timeout(time, super::catalog::usage(&app.cfg.claude, home))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| conflict("Couldn’t read Claude Code. Previous readings are unchanged."))?;
+    let windows = claude_usage(&reply);
+    if windows.is_empty() {
+        return Ok(false);
+    }
+    let mut tx = app.db.begin().await?;
+    store(&mut tx, login, "claude", &Value::Array(windows)).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 pub(super) async fn refresh(
     app: &App,
     login: &str,
     home: Option<&Path>,
     enrollment: Option<&families::Snapshot>,
 ) -> Api<Value> {
-    let (cache, mut tx) = inspect(app, login, home, false).await?;
+    let (cache, mut tx) = inspect(app, login, home).await?;
     // Reserve checks need only quota windows. Only an explicit refresh
     // supplies a snapshot and may update the catalog and opted-in presets.
     let receipt = if let Some(snapshot) = enrollment {
@@ -151,13 +207,11 @@ pub(crate) async fn read_again(app: &App, login: &str) {
 }
 
 /// One bounded Codex probe under the harness permit. Quota windows are
-/// stored in the returned transaction. A model list waits for a running
-/// probe instead of failing, since it serves a form rather than a dispatch.
+/// stored in the returned transaction. It waits for a probe that is running.
 pub(super) async fn inspect<'a>(
     app: &'a App,
     login: &str,
     home: Option<&Path>,
-    wait: bool,
 ) -> Api<(Value, Transaction<'a, Postgres>)> {
     let _cli = app
         .harness
@@ -169,15 +223,11 @@ pub(super) async fn inspect<'a>(
         ));
     }
     static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let _permit = if wait {
-        tokio::time::timeout(std::time::Duration::from_secs(12), PROBES.acquire())
-            .await
-            .ok()
-            .and_then(Result::ok)
-    } else {
-        PROBES.try_acquire().ok()
-    }
-    .ok_or_else(|| conflict("A Codex refresh is already running."))?;
+    let _permit = tokio::time::timeout(std::time::Duration::from_secs(12), PROBES.acquire())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| conflict("A Codex refresh is already running."))?;
     let cache=probe::inspect(&app.cfg.codex,home).await.map_err(|_|bad(
         "Couldn’t read Codex. Check your CLI login on this server. Previous readings are unchanged."))?;
     let mut tx = app.db.begin().await?;
@@ -212,9 +262,11 @@ impl Reading {
         match (lead.provider.as_str(), self.bucket.as_str()) {
             ("codex", "codex") => true,
             ("codex", bucket) => model.eq_ignore_ascii_case(bucket),
-            ("claude", "seven_day_opus") => model.is_empty() || model.contains("opus"),
-            ("claude", "seven_day_sonnet") => model.is_empty() || model.contains("sonnet"),
-            ("claude", _) => true,
+            // A weekly window of one family, as `seven_day_opus`.
+            ("claude", bucket) => bucket
+                .strip_prefix("seven_day_")
+                .filter(|name| FAMILIES.contains(name))
+                .is_none_or(|family| model.is_empty() || model.contains(family)),
             _ => false,
         }
     }
@@ -242,6 +294,24 @@ pub(super) fn full(lead: &Lead, readings: &[Reading], at: f64) -> Option<Full> {
             used: a.used.max(b.used),
             until: a.until.zip(b.until).map(|(a, b)| a.max(b)),
         })
+}
+
+/// Whether any window of this provider was read in the last `seconds`.
+pub(super) async fn read_within(
+    app: &App,
+    login: &str,
+    provider: &str,
+    seconds: f64,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM rate_windows WHERE login=$1 AND provider=$2
+             AND checked_at>now()-make_interval(secs=>$3))",
+    )
+    .bind(login)
+    .bind(provider)
+    .bind(seconds)
+    .fetch_one(&app.db)
+    .await
 }
 
 /// Seconds until no reading of `lead` is current any more.
@@ -276,7 +346,9 @@ fn capacity(lead: &Lead, readings: &[Reading], at: f64) -> Capacity {
 }
 
 async fn check(app: &App, login: &str, home: Option<&Path>, lead: &Lead) -> sqlx::Result<Capacity> {
-    if lead.provider == "codex" {
+    // Someone just opened a chat: use the reading that is under way.
+    let joined = fresh::joined(login, &lead.provider).await;
+    if lead.provider == "codex" && !joined {
         // A failed probe never erases a known active reserve.
         let _ = refresh(app, login, home, None).await;
     }
@@ -759,6 +831,42 @@ mod tests {
             row("seven_day", 10., 400, None),
         ];
         assert_eq!(current_for(&opus, &readings), Some(200));
+    }
+
+    // The shape @anthropic-ai/claude-agent-sdk 0.3.357 declares for Claude Code 2.1.357.
+    #[test]
+    fn a_usage_answer_gives_the_plan_and_single_model_windows() {
+        let at = "2026-12-24T14:00:00.000Z";
+        let reply = json!({"session":{"model_usage":{}},"subscription_type":"max","rate_limits_available":true,
+            "rate_limits":{"five_hour":{"utilization":100,"utilization_precise":99.9,"resets_at":at},
+                "seven_day":{"utilization":41,"resets_at":null},"seven_day_opus":null,
+                "seven_day_oauth_apps":{"utilization":5,"resets_at":at},
+                "seven_day_sonnet":{"utilization":null,"resets_at":at},
+                "model_scoped":[{"display_name":"Fable","utilization":96,"resets_at":at},
+                    {"display_name":"Something new","utilization":99,"resets_at":at}],
+                "extra_usage":{"is_enabled":false,"utilization":null}}});
+        assert_eq!(
+            Value::Array(claude_usage(&reply)),
+            json!([{"bucket":"five_hour","minutes":300,"used":100.0,"reset":1798120800},
+                {"bucket":"seven_day","minutes":10080,"used":41.0,"reset":null},
+                {"bucket":"seven_day_fable","minutes":10080,"used":96.0,"reset":1798120800}])
+        );
+        // Signed in with an API key: no plan, so no windows.
+        let none = json!({"rate_limits_available":false,"rate_limits":null});
+        assert!(claude_usage(&none).is_empty());
+        let week = [Reading {
+            bucket: "seven_day_fable".into(),
+            used: 96.,
+            age: 0,
+            reset: Some(1_798_120_800),
+        }];
+        let lead = |model: &str| Lead {
+            provider: "claude".into(),
+            model: Some(model.into()),
+            effort: None,
+        };
+        assert!(full(&lead("fable"), &week, 90.).is_some());
+        assert!(full(&lead("opus"), &week, 90.).is_none());
     }
 
     #[test]

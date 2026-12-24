@@ -4,6 +4,7 @@
 //! The catalog lists each harness's models for the lead pickers.
 mod catalog;
 pub(crate) mod defaults;
+mod fresh;
 pub(crate) mod named;
 mod next;
 mod presets;

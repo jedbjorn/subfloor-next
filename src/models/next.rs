@@ -2,8 +2,9 @@
 //! The walk is the one a starting turn takes (`reserve::walk`), over what
 //! the host already knows: it starts nothing, holds nothing and asks no
 //! provider. A turn that starts reads again and may find something newer.
+//! Opening a chat has old readings taken again in the background (`fresh`).
 use super::{
-    Lead, Policy, catalog, defaults,
+    Lead, Policy, catalog, defaults, fresh,
     reserve::{self, Look, Reading, Why},
 };
 use crate::{Api, App, auth::Operator, bad, connections, denied, harness_updates};
@@ -177,6 +178,9 @@ async fn choose(app: &App, login: &str, known: &Known, asked: Asked) -> Api<Choi
 pub(super) struct Question {
     /// A JSON list of `Asked`.
     leads: String,
+    /// Someone just opened this: take old readings again.
+    #[serde(default)]
+    fresh: bool,
 }
 
 pub(super) async fn read(
@@ -192,6 +196,15 @@ pub(super) async fn read(
             .any(|a| a.fallback.as_ref().is_some_and(|f| f.more.len() > 16))
     {
         return Err(bad("Ask about fewer models at once."));
+    }
+    let named: Vec<&Lead> = asked
+        .iter()
+        .flat_map(|a| std::iter::once(&a.primary).chain(a.fallback.iter().flat_map(|f| f.leads())))
+        .collect();
+    for provider in ["codex", "claude"] {
+        if question.fresh && named.iter().any(|lead| lead.provider == provider) {
+            fresh::want(&app, &login, provider).await?;
+        }
     }
     let known = Known::read(&app, &login).await?;
     let mut answers = Vec::new();

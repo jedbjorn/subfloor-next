@@ -2469,6 +2469,8 @@ if __name__=="__main__":
             opencode.configure(sys.modules[__name__])
         if "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv:
             env["SF_DEFAULT_LEADS"]="roles"
+            import default_leads
+            env["SF_USAGE_AGE"]=str(default_leads.OLD)  # When a usage reading is old.
         if member_keys_test:
             import member_keys
             member_keys.install(sys.modules[__name__])

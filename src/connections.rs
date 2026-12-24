@@ -332,7 +332,7 @@ fn claude_expiry(stdout: &[u8]) -> Option<i64> {
         .then_some(secs)
 }
 
-fn rfc3339(text: &str) -> Option<i64> {
+pub(crate) fn rfc3339(text: &str) -> Option<i64> {
     let b = text.as_bytes();
     let digits = |from: usize, len: usize| -> Option<i64> {
         let part = b.get(from..from + len)?;

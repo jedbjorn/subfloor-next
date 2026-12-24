@@ -10,12 +10,14 @@ const keyOf = (asked: Asked) => JSON.stringify([asked.primary.provider, asked.pr
 
 // The host decides which model runs. This keeps its answers for what is on
 // screen: all in one read, again with each workspace refresh, and once more
-// when a limit starts over.
+// when a limit starts over. What someone opens asks for `fresh`: the host then
+// takes readings older than a few minutes again, and the workspace hears of it.
 class NextLeads {
   private answers = $state.raw<Record<string, Next>>({})
   private failed = $state(false)
   private shown = new Map<string, { asked: Asked; count: number }>()
   private queued = false
+  private fresh = false
   private version = 0
   private timer?: ReturnType<typeof setTimeout>
 
@@ -25,7 +27,16 @@ class NextLeads {
       (!asked.fallback || this.failed ? { lead: asked.primary, passed: [], stopped: null, again: null } : undefined)
   }
 
-  show(asked: Asked) {
+  constructor() {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || !this.shown.size) return
+      this.fresh = true
+      this.ask()
+    })
+  }
+
+  show(asked: Asked, opened: boolean) {
+    if (opened) this.fresh = true
     const key = keyOf(asked)
     const row = this.shown.get(key) ?? { asked, count: 0 }
     row.count++
@@ -47,9 +58,11 @@ class NextLeads {
     const rows = [...this.shown]
     if (!rows.length) return
     const version = ++this.version
+    const fresh = this.fresh ? '&fresh=true' : ''
+    this.fresh = false
     clearTimeout(this.timer)
     try {
-      const next = await api<Next[]>('/models/next?leads=' + encodeURIComponent(JSON.stringify(rows.map(([, row]) => row.asked))), undefined, AbortSignal.timeout(15_000))
+      const next = await api<Next[]>('/models/next?leads=' + encodeURIComponent(JSON.stringify(rows.map(([, row]) => row.asked))) + fresh, undefined, AbortSignal.timeout(15_000))
       if (version !== this.version) return
       this.answers = { ...this.answers, ...Object.fromEntries(rows.map(([key], i) => [key, next[i]])) }
       this.failed = false
@@ -63,19 +76,23 @@ class NextLeads {
 }
 const leads = new NextLeads()
 
-/** The host's answer for what a component shows. Call while it is set up. */
-export function nextLeads(asked: () => (Asked | undefined)[]) {
+/** The host's answer for what a component shows. Call while it is set up. `chat`: another one was opened. */
+export function nextLeads(asked: () => (Asked | undefined)[], chat = () => ws.route.conversation ?? ws.route.draft) {
   // The same question asks again only when the workspace was read again.
   const key = $derived(JSON.stringify(asked().filter(a => a)))
+  let seen = ''
   $effect(() => {
     void ws.receivedAt
-    const stop = (JSON.parse(key) as Asked[]).map(one => leads.show(one))
+    const now = key + chat()
+    const opened = now !== seen
+    seen = now
+    const stop = (JSON.parse(key) as Asked[]).map(one => leads.show(one, opened))
     return () => stop.forEach(end => end())
   })
   return { get all() { return asked().map(one => one && leads.answer(one)) } }
 }
 
-export function nextLead(asked: () => Asked | undefined) {
-  const next = nextLeads(() => [asked()])
+export function nextLead(asked: () => Asked | undefined, chat?: () => string | undefined) {
+  const next = nextLeads(() => [asked()], chat)
   return { get value() { return next.all[0] } }
 }
