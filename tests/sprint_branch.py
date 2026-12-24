@@ -82,6 +82,10 @@ def exercise(h, project, fresh):
             return row["status"] == "verified" and row
         return until(ended, timeout, "the end of " + run["id"])
 
+    def said(row):
+        """PLN's summary of a concluded sprint."""
+        return row["delivery"]["conclusion"]["summary"]
+
     def stage(run, name, timeout=60):
         def there():
             row = current(run)
@@ -160,8 +164,8 @@ def exercise(h, project, fresh):
     done = finished(run)
     record = done["delivery"]
     assert record["stage"] == "concluded" and "merged" not in record and len(record["rounds"]) == 1, record
-    assert "Merged: nowhere. Verified: True. Left out: nothing. Files: one.txt shared.txt three.txt two.txt." in done["answer"], done["answer"]
-    assert steps(run) == ["plan", "check", "review", "verify", "conclude"], steps(run)
+    assert "Merged: nowhere. Verified: True. Left out: nothing. Files: one.txt shared.txt three.txt two.txt." in said(done), said(done)
+    assert steps(run) == ["plan", "sync", "check", "review", "verify", "conclude"], steps(run)
     results = [(c["criterion"], c["result"]) for c in record["rounds"][0]["verified"]["criteria"]]
     assert results == [("It does what was asked", "seen"), ("Note two", "production")], results
     assert not calls.exists() and merge.git(repo, "rev-parse", "HEAD") == base
@@ -182,9 +186,9 @@ def exercise(h, project, fresh):
         unit("Eighth line", "HOLD:b2", replace={"shared.txt": ["line 8\n", "line 8 of unit 2\n"]}),
         unit("Second line again", "HOLD:b3", replace={"shared.txt": ["line 2\n", "line 2 of unit 3\n"]}),
         says="VERIFY_STAY:used")
-    until(lambda: all(started(n) for n in ("b1", "b2", "b3")), what="three at once")
+    until(lambda: started("b1") and started("b2") and "run" in units(run)[3], what="two at once, the third in the queue")
     let("b1")
-    until(lambda: units(run)[1]["state"] == "done", what="unit 1 on the branch")
+    until(lambda: (u := units(run)) and u[1]["state"] == "done", what="unit 1 on the branch")
     let("b2")
     until(lambda: units(run)[2]["state"] == "done", what="unit 2 on the branch")
     let("b3")
@@ -204,7 +208,7 @@ def exercise(h, project, fresh):
     let("used")
     done = finished(run)
     n, = merged()
-    assert done["delivery"]["merged"] == git("rev-parse", "main") and f"Merged: #{n}." in done["answer"], done["answer"]
+    assert done["delivery"]["merged"] == git("rev-parse", "main") and f"Merged: #{n}." in said(done), said(done)
     order = steps(run)
     assert order.index("verify") < order.index("conclude") and order.count("review") == 1 and order[-1] == "conclude", order
     pull, = pulls()
@@ -236,6 +240,7 @@ def exercise(h, project, fresh):
     browse("failing", run)
     request("runs/" + run["id"] + "/escalation", {"choice": "stop", "round": 5})
     time.sleep(1)
+    assert current(run)["progress"] == "You stopped after round 5. It still fails when it is used.", current(run)["progress"]
     assert len(merged()) == before + 1 and "bad.txt" not in notes()
     print("✓ Work that fails when it is used goes back to DEV. Nothing of it is merged, and after five rounds the person is asked.", flush=True)
 
@@ -263,7 +268,7 @@ def exercise(h, project, fresh):
     time.sleep(1.5)
     assert len(merged()) == before and current(run)["delivery"]["stage"] == "merging"
     # Someone changes the same file: judged and used again before the merge.
-    commit("shared.txt", git("show", "main:shared.txt").replace("line 6", "line six") + "\n")
+    commit("shared.txt", git("show", "main:shared.txt").replace("line 9", "line nine") + "\n")
     commit("outside.txt", "o\n")
     allow(n)
     done = finished(run, 120)
@@ -271,7 +276,7 @@ def exercise(h, project, fresh):
     assert len(rounds) == 2 and rounds[-1]["sync"]["both"] == ["shared.txt"] and rounds[-1]["verified"], rounds
     assert steps(run).count("verify") == 2 and merged()[before:] == [n]
     shared = git("show", "main:shared.txt")
-    assert "line 5 of the sprint" in shared and "line six" in shared, shared
+    assert "line 5 of the sprint" in shared and "line nine" in shared, shared
     # Closed on GitHub instead: the person decides what now.
     run = sprint(unit("Closed note", write={"closed.txt": "c\n"}), unit("Closed other", write={"closed2.txt": "c\n"}))
     stage(run, "merging")
@@ -290,17 +295,17 @@ def exercise(h, project, fresh):
     run = sprint(unit("Asking note", ask="Shall I use capitals?", write={"asking.txt": "a\n"}),
                  unit("Free note", write={"free.txt": "f\n"}),
                  unit("After asking", requires=[1], write={"after.txt": "x\n"}))
-    until(lambda: units(run)[2]["state"] == "done" and units(run)[1].get("question"), what="the others done, one stuck")
+    until(lambda: (u := units(run)) and u[2]["state"] == "done" and u[1].get("question"), what="the others done, one stuck")
     browse("stuck", run)
     assert request("runs/" + run["id"] + "/skip", {"unit": 1})["units"] == [1, 3]
     done = finished(run)
-    assert "Left out: Asking note, After asking." in done["answer"] and "free.txt" in notes() and "asking.txt" not in notes()
+    assert "Left out: Asking note, After asking." in said(done) and "free.txt" in notes() and "asking.txt" not in notes()
     request("runs/" + run["id"] + "/skip", {"unit": 2}, status=409)
     print("✓ A stuck unit holds up no other. Without it and what needs it, the sprint ends and says so.", flush=True)
 
     # ---- The spec was wrong: a new sprint keeps the finished units
     old = sprint(unit("Kept note", write={"kept.txt": "k\n"}), unit("Wrong note", "HOLD:wrong", write={"wrong.txt": "w\n"}))
-    until(lambda: units(old)[1]["state"] == "done" and started("wrong"), what="one done, one running")
+    until(lambda: (u := units(old)) and u[1]["state"] == "done" and started("wrong"), what="one done, one running")
     stuck = unit_run(old, 2)
     number = current(old)["work_ref"]["number"]
     request(path + "/runs", {"prompt": "Fix", "kind": "build", "selection": codex, "continues": old["id"]}, status=400)

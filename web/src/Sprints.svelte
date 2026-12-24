@@ -204,7 +204,7 @@
               {/if}
               <footer class="row wrap">
                 <button class="link" onclick={() => ws.openThread(item.conversation_id, latest.id)}>Review run</button>
-                {#if item.git_handoff}<MergeAction runId={item.id} compact/>{/if}
+                {#if item.git_handoff || delivery?.stage === 'merging'}<MergeAction runId={item.id} compact/>{/if}
                 {#if mergeSettings.github && delivery && item.kind === 'sprint' && (active(item.status) || pullRequests.byRun[item.id]?.state === 'open')}
                   <SprintMerges run={item.id}/>
                 {/if}

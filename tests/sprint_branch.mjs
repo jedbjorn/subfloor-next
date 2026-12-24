@@ -13,9 +13,9 @@ const browser = await chromium.launch({ executablePath, args: ['--disable-dev-sh
 const issues = []
 // What each view has to say, on the board and in the review.
 const words = {
-  verifying: { board: ['Verifying', '3 of 3 units landed'], review: ['Verifying'] },
+  verifying: { board: ['Verifying', 'Unit 3'], review: ['Verifying'] },
   concluded: { board: ['Sprint concluded'], review: ['Used the finished work.', 'Seen working'] },
-  failing: { board: ['Waiting for you'], review: ['The note is missing when the app is opened.', 'Failed'] },
+  failing: { board: ['Nothing is merged. Keep repairing or stop?'], review: ['The note is missing when the app is opened.', 'Failed'] },
   waits: { board: ['Merging', 'Waits for you to merge', 'Merge when ready'], review: ['Merge when ready', 'Seen working'] },
   stuck: { board: ['Question for you', 'Go on without it'], review: ['Go on without it'] },
 }[name]
@@ -33,7 +33,11 @@ try {
     for (const [part, at] of [['board', '&tab=sprints'], ['review', '&review=' + run]]) {
       await page.goto(origin + '/?project=' + project + at)
       await page.locator('[data-theme=' + theme + ']').first().waitFor()
-      for (const text of words[part]) await page.getByText(text).first().waitFor()
+      // A status in a row is a mark with its words as the accessible name.
+      for (const text of words[part]) await page.getByText(text).or(page.getByLabel(text)).first().waitFor({ state: 'attached' }).catch(async e => {
+        if (process.env.SF_SCREENSHOTS) await page.screenshot({ path: `${process.env.SF_SCREENSHOTS}/missing.png` })
+        throw new Error(`${name} ${part} does not say “${text}”: ${e.message}`)
+      })
       if (part === 'review' && name !== 'verifying' && name !== 'stuck')
         await page.locator('.verified').first().scrollIntoViewIfNeeded()
       const wide = await page.locator('.unit-runs li, .assignment, .verified li').evaluateAll(rows =>

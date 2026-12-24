@@ -345,9 +345,13 @@ pub(crate) async fn answer(
             sqlx::query("UPDATE runs SET delivery=$2,question=NULL,progress=$3 WHERE id=$1")
                 .bind(id)
                 .bind(Json(&plan))
-                .bind(format!(
-                    "You stopped after round {round} of review. REV still requests changes."
-                ))
+                .bind(if plan.fell_through(round.saturating_sub(1)) {
+                    format!("You stopped after round {round}. It still fails when it is used.")
+                } else {
+                    format!(
+                        "You stopped after round {round} of review. REV still requests changes."
+                    )
+                })
                 .execute(&mut *tx)
                 .await?;
             json!({"ok":true})

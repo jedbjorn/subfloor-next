@@ -188,6 +188,8 @@ impl Sprint<'_> {
         let Some(linked) = &self.plan.linked else {
             return Ok(());
         };
+        // The sprint's first step: this makes its worktree.
+        runner::planned_checkout(job).await?;
         runner::branch::take_up(&job.worktree, &linked.tip)
             .await
             .with_context(|| format!("Sprint #{} could not be taken up", linked.number))

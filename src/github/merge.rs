@@ -1426,26 +1426,27 @@ async fn tick(app: &App, stop: &tokio::sync::watch::Receiver<bool>) -> sqlx::Res
     Ok(next.unwrap_or(f64::MAX))
 }
 
-/// Pull requests whose merge waits on the person: approval on GitHub. For
+/// Pull requests whose merge waits on the person: their word, or approval on GitHub. For
 /// Check in, for the people who may merge them.
 pub(crate) async fn waiting_on(db: &PgPool, login: &str) -> sqlx::Result<Value> {
     sqlx::query_scalar(
         "SELECT coalesce(jsonb_agg(jsonb_build_object('run_id',p.run_id,'project_id',p.project_id,
                 'project_name',pj.name,'number',p.number,'repository',p.repository,
                 'url','https://github.com/'||p.repository||'/pull/'||p.number,
-                'conversation_id',c.id,'since',run_ms(coalesce(p.merge_checked_at,r.finished_at)))
+                'conversation_id',c.id,'since',run_ms(coalesce(p.merge_checked_at,r.finished_at,p.updated_at)))
                 ||CASE WHEN p.merge_wait IN ('approval','blocked') THEN jsonb_build_object('wait',p.merge_wait)
                   ELSE jsonb_build_object('wait','yours','unit',u.unit,'starts',(
                     SELECT coalesce(jsonb_agg(n.unit ORDER BY n.position),'[]') FROM work_items n
                     WHERE n.run_id=u.run_id AND n.state='pending' AND u.unit=ANY(n.requires))) END
-                ORDER BY coalesce(p.merge_checked_at,r.finished_at) DESC),'[]')
+                ORDER BY coalesce(p.merge_checked_at,r.finished_at,p.updated_at) DESC),'[]')
          FROM pull_requests p JOIN projects pj ON pj.id=p.project_id
          JOIN runs r ON r.id=p.run_id JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=p.project_id AND m.login=$1
          LEFT JOIN work_items u ON u.unit_run=r.id
-         -- An approved unit nobody allowed to merge yet: its sprint waits.
-         WHERE (p.merge_wait IN ('approval','blocked') OR (r.status='verified'
-                AND EXISTS(SELECT FROM runs s WHERE s.id=u.run_id AND s.status IN ('running','blocked') AND NOT s.cancel_requested)
+         -- Finished work, or an earlier sprint's approved unit, that nobody allowed to merge yet.
+         WHERE (p.merge_wait IN ('approval','blocked') OR ((r.status='running' AND NOT r.cancel_requested
+                  AND r.delivery->>'stage'='merging' OR r.status='verified'
+                AND EXISTS(SELECT FROM runs s WHERE s.id=u.run_id AND s.status IN ('running','blocked') AND NOT s.cancel_requested))
                 AND NOT EXISTS(SELECT FROM merge_grants g WHERE g.revoked_at IS NULL AND g.project_id=p.project_id
                     AND (g.pr_id=p.id OR g.sprint_run_id=granting_sprint(r.id)))))
            AND p.state='open'

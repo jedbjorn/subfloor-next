@@ -52,9 +52,11 @@
       <Button href={'/api/runs/' + run.id + '/patch'} download><Download size={14}/> Download patch</Button>
     {/if}
     {#if run.delivery}<PRChip runId={run.id}/>{/if}
-    {#if approved}
+    {#if approved || run.delivery?.stage === 'merging'}
       <MergeChip runId={run.id}/>
       <MergeAction runId={run.id} compact/>
+    {/if}
+    {#if approved}
       <Button aria-haspopup="dialog" onclick={() => handoff = run.id}><GitBranch size={14}/> Git handoff</Button>
     {/if}
   </div>
