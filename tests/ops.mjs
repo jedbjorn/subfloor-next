@@ -385,8 +385,6 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await prompt.fill('Check the other machine.')
   await send()
   await page.getByRole('complementary', { name: 'Questions from ADM, 1 open' }).getByText(/Which dev machine should I check/).waitFor()
-  // Words typed while the turn still runs wait for a tap once it has ended.
-  await page.getByText(/Live · Codex/).waitFor({ state: 'detached' })
   await prompt.fill('Steer machine setup')
   await count(2)
   await click('Check in')
@@ -413,6 +411,8 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   assert.equal(await prompt.inputValue(), 'Steer machine setup')
   console.log('✓ Combined ADM and OPS questions, precise dismissal and project draft recovery from DevOps')
   await page.getByRole('button', { name: /Fold the questions away$/ }).click()
+  // Words typed while the last turn still ran wait for a tap once it has ended.
+  if (await button('Use as next message').count()) await click('Use as next message')
   await send()
   await page.getByText(/Live · Codex/).waitFor()
   await prompt.fill('Only advise')

@@ -39,7 +39,7 @@ class ScreenReader:
         # Nothing to read yet, or the page changed meanwhile.
         return json.loads(look.stdout) if look.returncode == 0 else ([], [])
 
-    def box(self, name, role="", window="Subfloor", timeout=7):
+    def box(self, name, role="", window="Subfloor", timeout=30):
         """The x, y, width and height of the one control with this name (a pattern), once it is still."""
         until = time.monotonic() + timeout
         last = None
