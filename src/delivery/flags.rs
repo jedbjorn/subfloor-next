@@ -82,11 +82,11 @@ pub(crate) async fn to_settle(app: &App, run: Uuid) -> Result<(String, &'static 
 pub(crate) async fn settle(
     tx: &mut Transaction<'_, Postgres>,
     run: Uuid,
-    settled: &[Value],
+    settled: &Value,
 ) -> Result<()> {
-    if settled.is_empty() {
+    let Some(settled) = settled.as_array().filter(|s| !s.is_empty()) else {
         return Ok(());
-    }
+    };
     let (project, _) = planner_records::scope(tx, run, "PLN").await?;
     let mut any = false;
     for item in settled {

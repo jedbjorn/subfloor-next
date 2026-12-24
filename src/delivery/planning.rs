@@ -64,7 +64,7 @@ struct Narrative {
     left: Option<String>,
     /// What PLN settles of the open flags it was shown (`flags`).
     #[serde(default)]
-    flags: Vec<Value>,
+    flags: Value,
 }
 pub(super) struct Publication {
     planner: Lead,

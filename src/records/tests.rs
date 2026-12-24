@@ -901,18 +901,19 @@ async fn a_sprint_settles_its_flags(c: Case) {
         number("Raised here").await,
         number("Odd order").await,
     );
-    let answer = [
-        json!({"number": drift, "closed": "Sums in cents now"}),
-        json!({"number": raised, "stream": 2}),
-        json!({"number": odd, "stream": 99}),
-        json!({"number": 77, "closed": "not here"}),
-        json!("nonsense"),
-        json!({"number": odd}),
-    ];
+    let answer = json!([
+        {"number": drift, "closed": "Sums in cents now"},
+        {"number": raised, "stream": 2},
+        {"number": odd, "stream": 99},
+        {"number": 77, "closed": "not here"},
+        "nonsense",
+        {"number": odd},
+    ]);
     let mut tx = c.app.db.begin().await.unwrap();
     settle(&mut tx, g.run, &answer).await.unwrap();
+    settle(&mut tx, g.run, &json!("none")).await.unwrap();
     // The step runs again after a restart: nothing is written twice.
-    settle(&mut tx, g.run, &answer[..1]).await.unwrap();
+    settle(&mut tx, g.run, &json!([answer[0]])).await.unwrap();
     tx.commit().await.unwrap();
     let rows: Vec<(String, bool, String, Option<String>)> = sqlx::query_as(
         "SELECT f.title,f.resolved,f.body,s.name FROM flags f JOIN flag_streams l ON l.flag_id=f.id
