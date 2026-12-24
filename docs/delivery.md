@@ -349,7 +349,7 @@ The push uses the project's vault `github` token when there is one, otherwise th
 
 For other ways, choose **Download bundle** for an approved independent review. A sprint with PLN also needs to have concluded. The server checks its approval record, reconstructs the recorded candidate from the saved patch and its base, checks the complete tree ID, and creates a single commit whose parent is that base. A newer edit in the conversation stays out of the bundle. You can still inspect an earlier round or download an ordinary patch separately.
 
-The Linux desktop saves bundles in `Downloads/Subfloor/`. If a download fails, try the host CLI with a new filename. Run `./scripts/subfloor cli bundle RUN_ID --output NEW_FILENAME` from the extracted release on the server.
+The desktop app saves bundles in `Downloads/Subfloor/`. If a download fails, try the host CLI with a new filename. Run `./scripts/subfloor cli bundle RUN_ID --output NEW_FILENAME` from the extracted release on the server.
 
 The bundle needs a local copy of the original base commit. It contains one ref named `refs/heads/subfloor-reviewed`. It names [the agents that made it](#who-made-a-commit), with `Subfloor Next` as committer. It is unsigned. Keep this file private like the repository itself. Downloading leaves the host’s source repository and worktree unchanged.
 

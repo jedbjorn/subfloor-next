@@ -4,11 +4,19 @@ The [operator checklist](requirements.md) tracks the requests and the [feature g
 
 ## Linux pilot
 
-This build targets Linux. The operator will test a couple of small projects in daily use. Native clients for macOS and Windows are a later decision.
+The server targets Linux. The operator will test a couple of small projects in daily use. The [Mac client](#mac-client) connects to it; a Windows client is a later decision.
 
 Start one project on Local. Ask ADM to find and prove a check, then run a small Quality change. Try the second project with its usual dev target and only the add-ons it needs. In both, compare the selected target, observed capabilities and actual development check. Switch projects during a run and check that each keeps its own settings and receipts.
 
 The runner tests below use disposable fixtures. Record real machine results separately as they become available. A short note with the project, attempted action, expected result and actual receipt is enough. Leave credentials and unredacted logs out of feedback.
+
+## Mac client
+
+The app was built on macOS 26 on Apple silicon with `scripts/release/build-mac`, installed from the `.dmg` into Applications and started there. The first start showed the server chooser and the menu bar icon, a second launch showed the same window, and an Apple event quit it. The server was two disposable Linux hosts behind reverse tunnels, not a tailnet address.
+
+The test login may not click through System Events, so nothing was clicked or typed by hand. A temporary build, which is not in the repository, ran scripts in the app's own pages and performed its menu items. With it, the app chose and switched servers, opened a project, sent a message to a scripted lead and showed a deck and Markdown. It saved outputs, a sent file, a patch, Markdown and CSV exports, kept both copies of a repeated name and refused other origins, routes, types and missing files. Copy, cut, paste and undo worked from the Edit menu. The menu bar menu opened with its counts and dot; close, full screen close, reopen, all three ways to quit, an outside link and a paused server behaved as described in [the desktop guide](../desktop/README.md#mac).
+
+Not tried: real clicks and keystrokes, so also a click on a download link, the Dock icon and the menu's key equivalents; the Gatekeeper and Downloads prompts; dropping files; signing in with the Tailscale app, which that Mac does not have; a paired `https` server; and any macOS before 26.
 
 ## Linux test results
 

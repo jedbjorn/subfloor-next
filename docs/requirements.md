@@ -2,7 +2,7 @@
 
 The conversation defines the scope. Later decisions replace earlier proposals. Each row says where to look and what would demonstrate the result.
 
-**The first release targets Linux.** The operator will use a couple of small projects to judge the daily workflow, dev environments and add-ons. Native macOS and Windows clients come later. A remote runner is a place to test a project, independent of the client that starts the work.
+**The first release targets Linux.** The operator will use a couple of small projects to judge the daily workflow, dev environments and add-ons. A [Mac client](../desktop/README.md#mac) connects to the Linux server; a native Windows client comes later. A remote runner is a place to test a project, independent of the client that starts the work.
 
 - **Available** means the named path exists in this build. The [verification report](verification.md) distinguishes installed software, automated fixtures and real deployments.
 - **Partial** means an identifiable part works and the rest is called out.
@@ -37,7 +37,7 @@ An available feature can still depend on a trusted Linux host, an installed harn
 | U03 | Available | Restore light mode alongside dark and system themes. | Settings → General → Appearance | Save an app theme, reload and switch projects. Markdown has independent style choices. |
 | U04 | Available | Offer a Linux launcher, tray and single desktop window. | scripts/subfloor setup or desktop | Setup adds one application entry per computer. Close to hide, restore on second launch, check in, reload, switch servers and quit. An amber dot signals pending action. |
 | U05 | Available | Use the same workspace in a browser. | Server root URL | Open the same project on a second authorized client. A change refreshes the other client. |
-| U06 | Later | Ship native desktop clients for macOS and Windows. | After the Linux pilot | Start with the Linux host and tray, browser and CLI in U04 and U05. Decide when to take on native client packaging, installer tests and signing after using Next for real work. |
+| U06 | Partial | Ship native desktop clients for macOS and Windows. | Mac: `scripts/release/build-mac`, then Subfloor.app | A Mac app for Apple silicon connects to a Linux server: server chooser, menu bar icon, downloads and the usual Mac menu. It is ad-hoc signed, built from source and updated by hand. The Windows client, Developer ID signing and published Mac downloads remain. |
 | U07 | Available | Make a phone useful for quick checks and replies. | Chats → conversation, Sprints, Docs, More | Inspect status, read previews and a full spec, steer the lead and return to the inbox on a narrow screen. |
 | U08 | Available | Show when an agent needs an answer. | Header → Check in → Questions for you | Answer in chat opens a waiting lead. Reply in chat opens a stopped assignment. Check questions across this server, including owner-only OPS before the first project. You can set aside a stopped question or inspect recent issues and current work. A courtesy question leaves the badge alone. See R05 for external alerts. |
 | U09 | Available | Identify agents by role shortname. | Chats → DEV, ADM, PLN, REV | Two chats with the same role use separate topics. No extra shell names or roster setup. |
