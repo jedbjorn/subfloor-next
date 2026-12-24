@@ -328,6 +328,9 @@ pub async fn state(
     .bind(&login)
     .fetch_one(db)
     .await?;
+    // Finished work that waits for their merge is a question too, as in Check in.
+    let merges = crate::github::merge::waiting_on(&app.db, &login).await?;
+    let questions = questions + merges.as_array().map_or(0, |list| list.len() as i64);
     let opencode = crate::connections::opencode(&app, &login).await;
     let update_result = if login == LOCAL {
         crate::server_update::result(&app).await?

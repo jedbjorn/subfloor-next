@@ -3,6 +3,7 @@
   import { yourMerge } from './merge'
   import { describeLead } from './models.svelte'
   import { pullRequests } from './pullRequests.svelte'
+  import { projectQuestions } from './questions.svelte'
   import { unitRunState } from './statusMap'
   import { workspace as ws } from './workspace.svelte'
   import { ProgressLine, RoleCode, Status } from './lib/ui'
@@ -34,26 +35,33 @@
       {const now = $derived(unitRunState(unit, unit.status === 'verified' && yourMerge(unit.run ? pullRequests.byRun[unit.run] : undefined)))}
       <li data-unit={unit.unit} class={{ quiet: unit.state === 'done' }}>
         <div class="row name">
-          <Status state={now.state} label={now.label} size="dense" decorative live={unit.status === 'running'}/>
+          <Status state={now.state} label={now.label} size="dense" decorative={!unit.question} live={unit.status === 'running'}/>
           {#if unit.conversation_id && unit.run}
             <button class="link grow" onclick={() => ws.openThread(unit.conversation_id!, unit.run!)}>Unit {unit.unit} · {unit.title}</button>
           {:else}
             <strong class="grow">Unit {unit.unit} · {unit.title}</strong>
           {/if}
         </div>
-        <small class="row wrap">
-          {#if unit.seat}<RoleCode code={unit.seat + (unit.lane ?? '')} live/>{/if}
-          <span>{now.label}</span>
-        </small>
+        {#if unit.seat || !unit.question}
+          <small class="row wrap">
+            {#if unit.seat}<RoleCode code={unit.seat + (unit.lane ?? '')} live/>{/if}
+            {#if !unit.question}<span>{now.label}</span>{/if}
+          </small>
+        {/if}
         {#if unit.lead && unit.state !== 'pending'}
           <small class="truncate" title={describeLead(unit.lead)}>{describeLead(unit.lead)}</small>
         {/if}
         {#if unit.run}<PRChip runId={unit.run}/>{/if}
         {#if merge?.grant && unit.run && unit.state !== 'done'}<MergeChip runId={unit.run}/>
-        {:else if unit.waits}<small class="waits">{unit.waits}</small>{/if}
+        {:else if unit.waits && !unit.question}<small class="waits">{unit.waits}</small>{/if}
         {#if unit.question}<p class="small">{unit.question}</p>{/if}
         {#if unit.run && unit.status === 'verified'}<MergeAction runId={unit.run} compact/>{/if}
-        {#if building && (unit.state === 'stopped' || unit.status === 'blocked')}<SkipUnit run={run.id} unit={unit.unit}/>{/if}
+        <div class="row wrap ways">
+          {#if unit.question && unit.conversation_id}
+            <button class="link" onclick={() => { projectQuestions.showChat(unit.conversation_id!); ws.openThread(unit.conversation_id!) }}>Answer</button>
+          {/if}
+          {#if building && (unit.state === 'stopped' || unit.status === 'blocked')}<SkipUnit run={run.id} unit={unit.unit}/>{/if}
+        </div>
       </li>
     {/each}
   </ul>
@@ -71,5 +79,7 @@
   .quiet .link, .quiet strong { font-weight: 500; color: var(--soft) }
   small, p { font-size: 11.5px; color: var(--dim) }
   .waits, p { color: var(--ink) }
-  @media (max-width: 600px) { .name .link { min-height: 36px } }
+  .ways { gap: 4px 14px }
+  .ways:empty { display: none }
+  @media (max-width: 600px) { .name .link, .ways .link { min-height: 36px } }
 </style>

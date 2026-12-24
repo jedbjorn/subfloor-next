@@ -1,4 +1,5 @@
-import { api } from './api'
+import { api, type Run } from './api'
+import { needsPerson } from './merge'
 import type { PullWatch } from './prWatch'
 import { workspace as ws } from './workspace.svelte'
 
@@ -40,6 +41,11 @@ class PullRequests {
         this.notes = result.notes
       })
       .catch(() => {})
+  }
+
+  /** Finished work of this run that waits for the person to merge or approve it, not for CI or a queue. */
+  waits(run: Pick<Run, 'id' | 'status' | 'cancel_requested' | 'delivery'>) {
+    return run.status === 'running' && !run.cancel_requested && run.delivery?.stage === 'merging' && needsPerson(this.byRun[run.id])
   }
 
   /** Show a merge change at once, before the next read. */

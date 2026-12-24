@@ -4,8 +4,9 @@
 
   // Pause merges on a running sprint, or allow them again: whether its
   // PR merges without a click once it is approved and verified. Shown to whoever may change it.
+  // Once the PR itself waits, merging it is one button, on the PR.
   type State = { allowed: boolean; can_change: boolean }
-  let { run }: { run: string } = $props()
+  let { run, merging = false }: { run: string; merging?: boolean } = $props()
   let data = $state.raw<State>()
   let busy = $state(false)
   let error = $state('')
@@ -34,7 +35,7 @@
   }
 </script>
 
-{#if data?.can_change}
+{#if data?.can_change && (data.allowed || !merging)}
   <button class="link" disabled={busy || ws.stale} onclick={() => set(!data!.allowed)}
     title={data.allowed ? 'The finished PR merges when its checks pass' : 'The finished PR waits for you'}>
     {data.allowed ? 'Pause merges' : 'Allow merges'}

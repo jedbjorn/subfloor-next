@@ -16,8 +16,8 @@ const words = {
   verifying: { board: ['Verifying', 'Unit 3'], review: ['Verifying'] },
   concluded: { board: ['Sprint concluded'], review: ['Used the finished work.', 'Seen working'] },
   failing: { board: ['Nothing is merged. Keep repairing or stop?'], review: ['The note is missing when the app is opened.', 'Failed'] },
-  waits: { board: ['Merging', 'Waits for you to merge', 'Merge when ready'], review: ['Merge when ready', 'Seen working'] },
-  overlaps: { board: ['Merging', 'waits for you to merge it', 'Merge when ready'], review: ['waits for you to merge it', 'Waits for you', 'Merge when ready'] },
+  waits: { board: ['Ready to merge', 'Waits for you to merge', 'Merge when ready'], review: ['Merge when ready', 'Seen working'] },
+  overlaps: { board: ['Ready to merge', 'waits for you to merge it', 'Merge when ready'], review: ['waits for you to merge it', 'Waits for you', 'Merge when ready'] },
   stuck: { board: ['Question for you', 'Go on without it'], review: ['Go on without it'] },
 }[name]
 try {
@@ -39,6 +39,17 @@ try {
         if (process.env.SF_SCREENSHOTS) await page.screenshot({ path: `${process.env.SF_SCREENSHOTS}/missing.png` })
         throw new Error(`${name} ${part} does not say “${text}”: ${e.message}`)
       })
+      if (part === 'board' && (name === 'waits' || name === 'overlaps')) {
+        // It stands where the person looks for it, with one button, and the header counts it as Check in does.
+        const card = page.locator('.board section').filter({ has: page.getByRole('heading', { name: /^Needs attention/ }) }).locator('.assignment').filter({ hasText: 'Waits for you to merge' })
+          .or(page.locator('.board .assignment').filter({ hasText: 'waits for you to merge it' }))
+        await card.getByRole('button', { name: 'Merge when ready' }).waitFor()
+        assert.equal(await card.getByRole('button', { name: 'Allow merges' }).count(), 0)
+        const state = await (await page.request.get(origin + '/api/state?project=' + project)).json()
+        const waiting = await (await page.request.get(origin + '/api/check-in')).json()
+        assert(waiting.merges.length)
+        assert.equal(state.questions, waiting.totals.questions + waiting.merges.length)
+      }
       if (part === 'review' && name !== 'verifying' && name !== 'stuck')
         await page.locator('.verified').first().scrollIntoViewIfNeeded()
       const wide = await page.locator('.unit-runs li, .assignment, .verified li').evaluateAll(rows =>
@@ -46,6 +57,14 @@ try {
       assert.deepEqual(wide, [], part + theme + suffix)
       if (process.env.SF_SCREENSHOTS)
         await page.screenshot({ path: `${process.env.SF_SCREENSHOTS}/sprint-${name}-${part}-${theme.toLowerCase()}${suffix}.png`, animations: 'disabled' })
+    }
+    if ((name === 'waits' || name === 'overlaps') && width > 860) {
+      const { sprints } = await (await page.request.get(origin + '/api/state?project=' + project)).json()
+      await page.goto(origin + '/?project=' + project + '&conversation=' + sprints.find(s => s.id === run).conversation_id)
+      await page.locator('.item[aria-current=true]').getByLabel('Ready to merge').waitFor()
+      await page.getByRole('log').getByText(name === 'waits' ? /Waits for you to merge #\d+/ : /#\d+ waits for you to merge it: /).waitFor()
+      if (process.env.SF_SCREENSHOTS)
+        await page.screenshot({ path: `${process.env.SF_SCREENSHOTS}/sprint-${name}-chat-${theme.toLowerCase()}.png`, animations: 'disabled' })
     }
     if (name === 'concluded') {
       await page.goto(origin + '/api/runs/' + run + '/report')

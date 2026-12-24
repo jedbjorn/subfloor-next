@@ -62,10 +62,14 @@
       s.delivery?.units?.map(unit => unitLabel(unit.id, s.delivery?.units)).join(' '))))
   /** Nothing moves until the person merges, answers or goes on with a unit. */
   function waitsForYou(item: Run) {
+    if (pullRequests.waits(item)) return true
     const open = active(item.status) ? (item.unit_runs ?? []).filter(u => u.state === 'active' || u.state === 'stopped') : []
     return !!open.length && open.every(u => ['you', 'blocked'].includes(
       unitRunState(u, yourMerge(u.run ? pullRequests.byRun[u.run] : undefined)).state))
   }
+  /** What a sprint reports beside what its units say themselves, right below. */
+  const beyondUnits = (line: string) =>
+    line.split(' · ').filter(part => !/^(\d+ of \d+ units landed|Unit \d+ waits for your answer)$/.test(part)).join(' · ')
   const columns: { title: keyof typeof columnStates; statuses: RunState[] }[] = [
     { title: 'Queued', statuses: ['queued'] },
     { title: 'Running', statuses: ['running'] },
@@ -74,7 +78,9 @@
   ]
 
   function column(statuses: RunState[]) {
-    const list = sprints.filter(s => statuses.includes(result(s).status))
+    // Running work that only the person can move on stands where they look for it.
+    const place = (s: Run) => { const { status } = result(s); return status === 'running' && !ws.stale && waitsForYou(s) ? 'blocked' : status }
+    const list = sprints.filter(s => statuses.includes(place(s)))
     return statuses.includes('queued') ? list.sort((a,b) =>
       ((a.job_followup ?? a).timing?.ahead ?? 0) - ((b.job_followup ?? b).timing?.ahead ?? 0)) : list
   }
@@ -127,7 +133,7 @@
             {const summary = $derived(item.question || latest.input_open && latest.live_message ||
               (latest.status === 'verified' && round?.evidence) ||
               (delivery && ['changes_requested', 'stalled', 'failed'].includes(delivery.stage) && round?.gaps) ||
-              latest.progress)}
+              (item.unit_runs?.length ? beyondUnits(latest.progress) : latest.progress))}
             {const pending = $derived(item.jobs.filter(j => active(j.state)).length)}
             {const state = $derived(result(item))}
             {const waiting = $derived(ws.questionRun === latest.id)}
@@ -140,7 +146,7 @@
                   {#if (item.question || asks) && !waiting && !ws.stale}
                     <Status state="you" label="Question for you" embedded class={'status ' + state.status}/>
                   {:else if waitsForYou(item) && !ws.stale}
-                    <Status state="you" label="Waits for you" embedded class={'status ' + state.status}/>
+                    <Status state="you" label={pullRequests.waits(item) ? 'Ready to merge' : 'Waits for you'} embedded class={'status ' + state.status}/>
                   {:else if item.on_hold && active(item.status) && !latest.cancel_requested && !ws.stale}
                     <Status state="waiting" label="Paused" embedded class={'status ' + state.status}/>
                   {:else}
@@ -208,7 +214,7 @@
                 <button class="link" onclick={() => ws.openThread(item.conversation_id, latest.id)}>Review run</button>
                 {#if item.git_handoff || delivery?.stage === 'merging'}<MergeAction runId={item.id} compact/>{/if}
                 {#if mergeSettings.github && delivery && item.kind === 'sprint' && (active(item.status) || pullRequests.byRun[item.id]?.state === 'open')}
-                  <SprintMerges run={item.id}/>
+                  <SprintMerges run={item.id} merging={delivery.stage === 'merging'}/>
                 {/if}
                 {#if delivery && !delivery.bot_pr && !item.job_followup && (active(item.status) || delivery.stage === 'limited')}
                   <RouteSwitch run={item.id} {delivery}/>

@@ -20,7 +20,8 @@
   import Composer from './Composer.svelte'
   import QuestionPanel from './QuestionPanel.svelte'
   import { projectQuestions } from './questions.svelte'
-  import { split, type Question } from './questions'
+  import type { Question } from './questions'
+  import { pullRequests } from './pullRequests.svelte'
   import Deferred from './Deferred.svelte'
   import RunStatus from './RunStatus.svelte'
   import { Button, QuickIcon, RoleCode, SectionLabel, Segmented, Status } from './lib/ui'
@@ -56,9 +57,17 @@
   let current = $derived(reviewable.find(r => r.id === ws.route.review))
   let query = $state('')
   let composer = $state<ReturnType<typeof Composer>>()
-  let asked = $derived(split(projectQuestions.live, ws.role, ws.thread?.id))
-  let panelOut = $derived(!inbox && !current && !unavailable && projectQuestions.out(ws.role) &&
-    [...asked.here, ...asked.earlier].some(q => q.status === 'open'))
+  // The panel says itself when it goes: a moment after the last answer, or once Undo is over.
+  let shown = $state(false)
+  let panelOut = $derived(shown && !inbox && !current && !unavailable)
+  // A sprint or build that is done but for the person's click counts as waiting for them, like a question.
+  let merging = $derived([...ws.data!.sprints, ...ws.data!.mini_sprints].filter(r => r.delivery?.stage === 'merging'))
+  $effect(() => {
+    ws.receivedAt
+    if (merging.length) pullRequests.refresh()
+  })
+  const waiting = (t: { id: string; question?: string | null; live_question_id?: string | null; open_questions?: number | null }) =>
+    questionLabel(t) ?? (merging.some(r => r.conversation_id === t.id && pullRequests.waits(r)) ? 'Ready to merge' : undefined)
   function openAsker(q: Question) {
     if (compact.current) projectQuestions.fold(ws.role)
     ws.openThread(q.conversation_id!)
@@ -132,7 +141,7 @@
             {const live = $derived(list.some(t => active(t.status)))}
             <button class={['role', { live }]} aria-pressed={ws.role === role} onclick={() => open(role, list[0]?.id)}>
               <Icon size={15}/>{role}
-              {#if !ws.stale && list.some(questionLabel)}<Status state="you" label="Question for you" size="dense" embedded/>
+              {#if !ws.stale && list.some(waiting)}<Status state="you" label={list.some(questionLabel) ? 'Question for you' : 'Ready to merge'} size="dense" embedded/>
               {:else if live}<Status state="working" label="Active" size="dense" embedded/>{/if}
             </button>
             {@render seatRows(roster(role))}
@@ -178,8 +187,8 @@
                 <span class="row head">
                   {#if began}<QuickIcon name={began.key} size={18}/>{/if}
                   <span class="grow">{t.work_ref ? workLabel(t) : t.title}</span>
-                  {#if questionLabel(t) && !ws.stale}
-                    <Status state="you" label={questionLabel(t)} embedded class={'status ' + t.status}/>
+                  {#if waiting(t) && !ws.stale}
+                    <Status state="you" label={waiting(t)} embedded class={'status ' + t.status}/>
                   {:else}
                     <RunStatus status={t.status} paused={t.paused} embedded/>
                   {/if}
@@ -264,7 +273,7 @@
       </section>
       {#if !current && !unavailable}
         {#key ws.project!.id + '/' + (ws.thread?.id ?? ws.role)}
-          <QuestionPanel questions={projectQuestions} role={ws.role} conversation={ws.thread?.id}
+          <QuestionPanel bind:shown questions={projectQuestions} role={ws.role} conversation={ws.thread?.id}
             code={ws.thread && seatLabel(ws.project!, ws.thread.role, ws.thread.lane)} working={active(ws.runs.at(-1)?.status)}
             discuss={q => composer?.discuss(q)} move={text => composer?.move(text)} openChat={openAsker}/>
         {/key}

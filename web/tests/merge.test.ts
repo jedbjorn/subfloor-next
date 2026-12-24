@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { grantedBy, mergeChip, mergeCommand, mergedLine, waitLine, type MergeView, mergeWords, yourMerge } from '../src/merge.ts'
-import { unitRunState } from '../src/statusMap.ts'
+import { grantedBy, mergeChip, mergeCommand, mergedLine, waitLine, type MergeView, mergeWords, needsPerson, yourMerge } from '../src/merge.ts'
+import { runState, unitRunState } from '../src/statusMap.ts'
 import type { UnitRun } from '../src/api.ts'
 
 const grant = { id: 'g', kind: 'pr' as const, by: 'local', by_owner: true, via: 'button' as const, at: 1 }
@@ -81,4 +81,16 @@ test('units side by side read by what they do or wait for', () => {
     [{ state: 'done', status: 'verified' }, false, 'done', 'Done'],
   ]
   for (const [patch, yours, state, label] of cases) assert.deepEqual(unitRunState(unit(patch), yours), { state, label })
+})
+
+test('a finished pull request is yours until you said merge; CI and a queue are not', () => {
+  const pr = (merge: MergeView | null) => ({ state: 'open', merge })
+  assert.equal(needsPerson(pr(view({ grant: null }))), true)
+  assert.equal(needsPerson(pr(view({ wait: 'approval' }))), true)
+  assert.equal(needsPerson(pr(view({ wait: 'blocked' }))), true)
+  assert.equal(needsPerson(pr(view({ wait: 'checks_running' }))), false)
+  assert.equal(needsPerson(pr(view({}))), false)
+  assert.equal(needsPerson({ state: 'closed', merge: view({ grant: null }) }), false)
+  assert.equal(runState('running', { stage: 'merging', merge: true }), 'you')
+  assert.equal(runState('running', { stage: 'merging' }), 'waiting')
 })

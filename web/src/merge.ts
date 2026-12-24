@@ -39,6 +39,11 @@ export function yourMerge(pr: { state: string; merge?: MergeView | null } | unde
   return pr?.state === 'open' && !!pr.merge && (!pr.merge.grant || !!heldMerge(pr.merge)) && !pr.merge.merge
 }
 
+/** A finished pull request that goes no further without the person: their word, or their approval on GitHub. */
+export function needsPerson(pr: { state: string; merge?: MergeView | null } | undefined) {
+  return yourMerge(pr) || (pr?.state === 'open' && !!pr.merge && !pr.merge.merge && (pr.merge.wait === 'approval' || pr.merge.wait === 'blocked'))
+}
+
 /** What a merge in Check in waits for. */
 export function mergeWords({ wait, starts, why }: Pick<MergeWait, 'wait' | 'starts' | 'why'>) {
   if (why) return 'Look before you merge: ' + held[why]

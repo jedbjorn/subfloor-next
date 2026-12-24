@@ -3,6 +3,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { Status } from './lib/ui'
   import { runState } from './statusMap'
+  import { pullRequests } from './pullRequests.svelte'
   import Thinking from './Thinking.svelte'
 
   // A run's status in the status language. In a row it is a glyph or a sign
@@ -26,6 +27,8 @@
   let stale = $derived(ws.stale && active(status))
   let stopping = $derived(active(status) && !!run?.cancel_requested)
   let question = $derived(status === 'running' && !!run && ws.questionRun === run.id)
+  // Done and approved: only the person's click is missing.
+  let merge = $derived(status === 'running' && !!run && 'delivery' in run && pullRequests.waits(run))
   let waiting = $derived(status === 'running' && !!run && (run.status !== 'running' || stage === 'jobs'))
   // A review check-in or a reviewed step at a usage limit waits on the
   // operator, which is not a failure. A single turn goes on by itself.
@@ -43,6 +46,8 @@
     if (stopping) return 'Stopping…'
     if (question) return ws.question?.status === 'submitted' ? 'Sending reply…' : 'Waiting for your answer'
     if (waiting) return 'Waiting for jobs'
+    // The host's own line says which one, and why.
+    if (merge) return run!.progress
     if (label && !held) return label
     if (held) return 'Paused · usage limit'
     if (limited) return 'Usage limit'
@@ -54,9 +59,10 @@
     if ('kind' in run && run.kind === 'ask' && run.input_open) return ws.role + ' investigating'
   })
   let words = $derived((stale && run ? 'Last known · ' : '') + (title ?? status[0].toUpperCase() + status.slice(1)))
-  let state = $derived(runState(status, { stage, stale, stopping, question, checkin, held, jobs: waiting, past }))
+  let state = $derived(runState(status, { stage, stale, stopping, question, merge, checkin, held, jobs: waiting, past }))
+  // The line where the agent asked says it already.
   let progress = $derived(prominent && !question && run?.progress && run.progress.toLowerCase() !== status &&
-    run.progress !== title ? run.progress : '')
+    run.progress !== title && !(run.progress === 'Asking you a question' && 'asked' in run && run.asked) ? run.progress : '')
 </script>
 
 {#if prominent}

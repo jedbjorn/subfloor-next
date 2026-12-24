@@ -42,7 +42,9 @@ try {
         const says = async (n, ...words) => { for (const w of words) await unit(n).getByText(w, { exact: false }).first().waitFor() }
         await says(1, 'Import the rates', 'Done')
         await says(2, 'Ready to merge', 'PR #' + pull, 'Waits for you to merge #' + pull)
-        await says(3, 'Question for you', 'Which currency is the default?')
+        await says(3, 'Which currency is the default?')
+        await unit(3).getByLabel('Question for you').waitFor()
+        await unit(3).getByRole('button', { name: 'Answer', exact: true }).waitFor()
         await says(4, 'Not started', 'Starts when you merge #' + pull)
       }
       await list.scrollIntoViewIfNeeded()
