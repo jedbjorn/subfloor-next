@@ -219,6 +219,10 @@ python3 -c 'import socket; socket.create_connection(("127.0.0.1", 22), 2)' && ex
     flags = f"SELECT count(*) FROM flags WHERE project_id='{pid}' AND title='The old check fails without any change'"
     assert sql(flags) == "1"
     again = run(prompt="REV_UNRELATED", reviewer=reviewer)
+    # Both runs show the flag, and neither says that the check passed.
+    for shown in (judged, again):
+        assert [(f["id"], f["title"]) for f in shown["delivery_flags"]] == [(only["flags"][0], only["unrelated"]["title"])]
+    assert again["progress"] == "REV approved this candidate. The failed check is not from this change."
     assert again["git_handoff"] and again["delivery"]["rounds"][0]["flags"] == only["flags"] and sql(flags) == "1"
     # The judgment is part of what was approved: without it the failed check counts.
     assert sql(f"""BEGIN;

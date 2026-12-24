@@ -38,3 +38,8 @@ BEGIN
     handoff := replace(handoff,latest,'last_round @> ''{"has_patch":true,"verdict":"approved"}'' AND check_sound(last_round)');
     EXECUTE replace(handoff,earlier,'rounds->(kept-1) @> ''{"verdict":"approved"}'' AND check_sound(rounds->(kept-1))');
 END $$;
+
+-- A test that fails without anyone's doing is met by more than one run: each
+-- names the one flag for it.
+ALTER TABLE delivery_flags DROP CONSTRAINT delivery_flags_flag_id_key;
+CREATE INDEX delivery_flags_flag_id ON delivery_flags (flag_id);

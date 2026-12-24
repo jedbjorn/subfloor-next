@@ -260,6 +260,8 @@ impl Plan {
                 "verified",
                 if self.rounds[attempt].kept() {
                     sync::KEPT
+                } else if self.rounds[attempt].unrelated().is_some() {
+                    "REV approved this candidate. The failed check is not from this change."
                 } else {
                     "Dev verification passed and REV approved this candidate."
                 },

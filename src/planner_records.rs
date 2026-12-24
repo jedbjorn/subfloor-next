@@ -50,6 +50,12 @@ pub(crate) async fn criteria(app: &crate::App, run: Uuid, text: &str) -> Result<
     Ok(())
 }
 
+/// One issue under the same title, however it is spaced or capitalized.
+fn title_key(title: &str) -> String {
+    let words: Vec<_> = title.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
 pub(crate) async fn flags(
     tx: &mut Tx<'_>,
     run: Uuid,
@@ -72,11 +78,7 @@ pub(crate) async fn flags(
     for (title, body) in items {
         // REV reuses the issue title across rounds. Keep the first published
         // details and any subsequent human edits, including resolution.
-        let key = title
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase();
+        let key = title_key(title);
         let id = if let Some(id) = known.get(&key) {
             *id
         } else {
@@ -120,19 +122,29 @@ pub(crate) async fn failing(tx: &mut Tx<'_>, run: Uuid, title: &str, why: &str) 
     .bind(title.trim())
     .fetch_optional(&mut **tx)
     .await?;
-    if let Some(id) = open {
-        return Ok(id);
-    }
-    let id = sqlx::query_scalar(
-        "INSERT INTO flags(project_id,feature_id,title,body) VALUES($1,$2,$3,$4) RETURNING id",
+    let id = if let Some(id) = open {
+        id
+    } else {
+        let id = sqlx::query_scalar(
+            "INSERT INTO flags(project_id,feature_id,title,body) VALUES($1,$2,$3,$4) RETURNING id",
+        )
+        .bind(project)
+        .bind(feature)
+        .bind(title.trim())
+        .bind(why.trim())
+        .fetch_one(&mut **tx)
+        .await?;
+        changed(tx, project).await?;
+        id
+    };
+    sqlx::query(
+        "INSERT INTO delivery_flags(run_id,title_key,flag_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
     )
-    .bind(project)
-    .bind(feature)
-    .bind(title.trim())
-    .bind(why.trim())
-    .fetch_one(&mut **tx)
+    .bind(run)
+    .bind(title_key(title))
+    .bind(id)
+    .execute(&mut **tx)
     .await?;
-    changed(tx, project).await?;
     Ok(id)
 }
 

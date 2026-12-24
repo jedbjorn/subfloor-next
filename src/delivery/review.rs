@@ -48,6 +48,15 @@ struct Unrelated {
 }
 
 impl Assessment {
+    /// This approval on a round whose own check passed: what REV said about
+    /// the failure before is not said of this one.
+    pub(super) fn carried(&self) -> Self {
+        Self {
+            unrelated: None,
+            ..self.clone()
+        }
+    }
+
     pub(super) fn missing(reason: &str) -> Self {
         Self {
             verdict: Verdict::Inconclusive,

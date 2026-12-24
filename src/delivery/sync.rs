@@ -195,7 +195,7 @@ impl Plan {
                 .and_then(|s| s.carried)
                 .unwrap_or(attempt),
         );
-        round.assessment = Some(approved.clone());
+        round.assessment = Some(approved.carried());
         round.reviewer = last.reviewer.clone();
         round.verified = last.verified.clone();
         round.route_reason = last.route_reason.clone();
@@ -490,6 +490,12 @@ mod tests {
             assert!(!other.carry_approval(1));
             assert!(other.rounds[1].assessment.is_none());
         }
+        // REV approved past a failed check; the same check passed on this round.
+        let mut judged = round("failed", Some("approved"), Value::Null);
+        judged["unrelated"] = json!({"title":"Old","why":"Red before."});
+        let mut kept = plan(json!([judged, round("passed", None, json!({}))]));
+        assert!(kept.carry_approval(1) && kept.rounds[0].unrelated().is_some());
+        assert!(json!(kept.rounds[1])["unrelated"].is_null());
         let refused = round("passed", Some("changes_requested"), Value::Null);
         assert!(!plan(json!([refused, round("passed", None, json!({}))])).carry_approval(1));
     }
