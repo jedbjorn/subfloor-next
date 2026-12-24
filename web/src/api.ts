@@ -9,6 +9,7 @@ import type { ResearchReceipt } from './research'
 import type { DecisionFiling, DecisionSubmission, RecordWrite } from './records'
 import type { Options } from './converter/options'
 import type { LaunchProposal } from './launchOptions'
+import type { AnswerCard } from './questions'
 
 export type Role = 'DEV' | 'ADM' | 'PLN' | 'REV'
 export type Kind = 'ask' | 'build' | 'sprint'
@@ -59,6 +60,8 @@ export interface Thread extends WorkRefs {
   running_id?: string
   live_question_id?: string
   question?: string
+  /** Questions its agent has open with the person. */
+  open_questions?: number
   title: string
   updated_at: string
   role: Role
@@ -119,8 +122,20 @@ export type CheckGroup = 'questions' | 'active' | 'recent'
 export type CheckIn = Record<CheckGroup, CheckItem[]> & {
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
   exposures?: Exposure[]; refusals?: Refusal[]; decisions?: WaitingDecision[]; cards?: WaitingCard[]
+  /** Open questions, by the chat that asked. */
+  asked?: AskedGroup[]
   /** Launch forms an agent filled in that the person has not seen. */
   launches?: WaitingLaunch[]
+}
+/** What one chat has open with the person. */
+export interface AskedGroup {
+  project_id?: string; project_name?: string; role: Role | 'OPS'
+  /** Missing once the chat is deleted. */
+  conversation_id?: string; title?: string
+  count: number; ids: string[]
+  /** The first three. */
+  questions: string[]
+  created_ms: number
 }
 /** How a secret reached the agent's context. */
 export type ExposureDirection = 'file' | 'command' | 'person' | 'model' | 'host'
@@ -475,7 +490,11 @@ export interface Run extends WorkRefs {
   input_open: boolean
   live_message: string
   inputs: LiveInput[]
+  /** Commands that waited for the person, and questions from before `sf_question`. */
   questions?: LiveQuestion[]
+  /** What the person sent back to its questions, and what it asked itself. */
+  answers?: AnswerCard[]
+  asked?: { count: number; open: number }
   jobs: JobSummary[]
   wake_on_jobs: boolean
   job_wake: 'off' | 'pending' | 'queued' | 'skipped'
@@ -594,6 +613,8 @@ export interface RoleDefaults {
 export interface State {
   server_ms: number
   questions: number
+  /** Changes with any of the person's questions (`/questions`). */
+  questions_mark?: string
   mini_sprints: Run[]
   projects: Project[]
   invitations: Invitation[]

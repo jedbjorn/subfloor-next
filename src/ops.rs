@@ -155,7 +155,8 @@ async fn read(
     let chats = sqlx::query_as::<_, (Uuid, Value)>(
         "SELECT id,to_jsonb(chat) FROM (
             SELECT c.id,c.role,c.title,c.updated_at,l.status,
-                   coalesce(l.question IS NOT NULL AND NOT l.question_set_aside,false) AS question
+                   coalesce(l.question IS NOT NULL AND NOT l.question_set_aside,false) AS question,
+                   (SELECT nullif(count(*),0) FROM questions q WHERE q.conversation_id=c.id AND q.status='open') AS open_questions
             FROM conversations c LEFT JOIN LATERAL (
                 SELECT r.status,r.question,r.question_set_aside FROM runs r
                 WHERE r.conversation_id=c.id ORDER BY r.created_at DESC,r.id DESC LIMIT 1) l ON true
@@ -184,7 +185,8 @@ async fn read(
                    r.resume,run_ms(r.resume_at) AS resume_ms,r.limited,
                    CASE WHEN r.question IS NOT NULL THEN
                        (SELECT question FROM check_in WHERE id=r.id AND owner_login=$2) END AS question,
-                   role_message_items(r.id,$2) AS role_messages
+                   role_message_items(r.id,$2) AS role_messages,
+                   answer_items(r.id) AS answers,asked_items(r.id) AS asked
             FROM runs r JOIN ops_requests q ON q.run_id=r.id
             JOIN conversations c ON c.id=r.conversation_id
             WHERE c.id=$1 AND c.owner_login=$2 AND c.role='OPS' AND c.project_id IS NULL

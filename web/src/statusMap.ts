@@ -78,9 +78,10 @@ export function activityState(level: Level): StatusState | undefined {
 /** A machine, a device or the server's own link. Offline is amber, never red. */
 export const linkState = (online: boolean): StatusState => online ? 'connected' : 'offline'
 
-/** A conversation: a question for the owner outranks whatever the run is doing. */
-export function questionLabel(thread: { question?: string | null; live_question_id?: string | null }) {
-  return thread.live_question_id ? 'Live question' : thread.question ? 'Question for you' : undefined
+/** A conversation: what waits for the owner outranks whatever the run is doing. */
+export function questionLabel(thread: { question?: string | null; live_question_id?: string | null; open_questions?: number | null }) {
+  return thread.live_question_id ? 'Allow a command?' : thread.question ? 'Question for you'
+    : thread.open_questions ? thread.open_questions + (thread.open_questions === 1 ? ' question open' : ' questions open') : undefined
 }
 
 /**
@@ -88,10 +89,10 @@ export function questionLabel(thread: { question?: string | null; live_question_
  * owner is the sign. A turn that failed is history here, so the plain cross:
  * Check in carries the issue while it is new.
  */
-export function chatState(chat: { status?: RunStatus | null; question?: boolean }, stale = false):
+export function chatState(chat: { status?: RunStatus | null; question?: boolean; open_questions?: number | null }, stale = false):
   { state: StatusState; label: string } | undefined {
   if (!chat.status) return undefined
-  if (chat.question) return { state: 'you', label: 'Question for you' }
+  if (chat.question || chat.open_questions) return { state: 'you', label: 'Question for you' }
   const state = runState(chat.status, { stale, past: true })
   const words = { queued: 'Queued', running: 'Working', complete: 'Done', verified: 'Done', cancelled: 'Cancelled',
     failed: 'Failed', blocked: 'Stopped' }[chat.status]

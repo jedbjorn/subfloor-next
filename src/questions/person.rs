@@ -37,7 +37,8 @@ struct Whose {
 }
 
 /// Open questions, the ones put off whose flag is still open, and what was
-/// settled in the last day, so a list keeps its shape while it is worked on.
+/// settled in the last day or beside an open one, so a list keeps its shape
+/// while it is worked on.
 async fn list(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
@@ -46,13 +47,13 @@ async fn list(
     let everywhere = scope.project.is_none() && !scope.ops;
     let items: Value = sqlx::query_scalar(
         "SELECT coalesce(jsonb_agg(item ORDER BY created_at,position),'[]') FROM (
-            SELECT asked_item(q.*)||jsonb_strip_nulls(jsonb_build_object('project_name',(SELECT name FROM projects WHERE id=q.project_id),
-                'live',(SELECT true FROM runs r WHERE r.id=q.run_id AND r.status IN ('queued','running')))) AS item,q.created_at,q.position
+            SELECT asked_item(q.*)||jsonb_strip_nulls(jsonb_build_object('project_name',(SELECT name FROM projects WHERE id=q.project_id))) AS item,q.created_at,q.position
             FROM questions q
             WHERE q.owner_login=$1 AND ($3 OR q.project_id IS NOT DISTINCT FROM $2)
               AND (EXISTS(SELECT FROM members m WHERE m.project_id=q.project_id AND m.login=$1)
                    OR (q.project_id IS NULL AND $1='local'))
               AND (q.status='open' OR (NOT $3 AND (q.closed_at>now()-interval '1 day'
+                   OR EXISTS(SELECT FROM questions o WHERE o.conversation_id=q.conversation_id AND o.list=q.list AND o.status='open')
                    OR (q.status='deferred' AND (q.project_id IS NULL
                        OR EXISTS(SELECT FROM flags f WHERE f.id=q.flag_id AND NOT f.resolved))))))
             ORDER BY q.status='open' DESC,q.changed_at DESC LIMIT 500) t",

@@ -42,7 +42,7 @@
     draft.busy = true
     draft.error = ''
     try {
-      await api('/runs/' + batch.run_id + '/questions/' + batch.id, body, AbortSignal.timeout(15000))
+      await api('/runs/' + batch.run_id + '/held/' + batch.id, body, AbortSignal.timeout(15000))
       // Only a refreshed transcript can show that the provider was sent
       // this reply. A lost HTTP response may still yield a receipt there.
       draft.submitted = true

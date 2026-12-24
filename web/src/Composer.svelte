@@ -34,6 +34,9 @@
   import JobWake from './JobWake.svelte'
   import ChatStatus from './ChatStatus.svelte'
   import { Button, Segmented } from './lib/ui'
+  import QuestionDock from './QuestionDock.svelte'
+  import { projectQuestions } from './questions.svelte'
+  import type { Question } from './questions'
 
   let sprint = $state<{ feature?: Feature; drive?: boolean; pin?: Partial<Record<'DEV'|'REV'|'PLN', Selection>> }>()
   let reviewOptions = $state(!!devSetup.paused?.review)
@@ -186,6 +189,26 @@
     if (ws.role === 'ADM') ask()
     edit(body)
     input.focus()
+  }
+
+  // From the question panel. The words name the question for the agent and stay
+  // the person's to edit.
+  function put(text: string) {
+    if (busy || pending) return
+    if (compact.current) projectQuestions.fold(ws.role)
+    edit(text)
+    void tick().then(() => {
+      input.focus()
+      input.setSelectionRange(text.length, text.length)
+    })
+  }
+  export function discuss(q: Question) {
+    const about = 'About Q' + q.number + (q.topic ? ' (' + q.topic + ')' : '') + ': '
+    if (!draft.prompt.includes('About Q' + q.number)) put(about + draft.prompt)
+    else put(draft.prompt)
+  }
+  export function move(text: string) {
+    put((draft.prompt.trim() ? draft.prompt.trimEnd() + '\n' : '') + text)
   }
 
   function moveDraft() {
@@ -402,6 +425,7 @@
   </div>
 {/if}
 
+{#if !ws.question}<QuestionDock questions={projectQuestions} role={ws.role} conversation={ws.thread?.id}/>{/if}
 <div class="composer" hidden={!!ws.question}>
   <div class="inner">
     {#if ws.thread}<ChatStatus cid={ws.thread.id} version={ws.data} newChat={() => ws.newChat(ws.role)}/>{/if}

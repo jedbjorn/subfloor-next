@@ -9,6 +9,10 @@
   import { workspace as ws } from './workspace.svelte'
   import { featureFor, openFeature, scopeIds } from './planView'
   import { message, timestamp } from './api'
+  import MessageReply from '@lucide/svelte/icons/message-square-reply'
+  import QuestionIcon from '@lucide/svelte/icons/message-circle-question-mark'
+  import FlagAnswer from './FlagAnswer.svelte'
+  import { projectQuestions } from './questions.svelte'
   import { priorities, type Flag, type Priority } from './planning'
   import { groupByStream, groupLabel, labelled } from './streamGroups'
   import { Button, Card, Field, GroupLabel, Picker, Segmented } from './lib/ui'
@@ -30,6 +34,9 @@
     items.filter(f => f.resolved === resolved).sort((a, b) => rank.indexOf(a.priority) - rank.indexOf(b.priority) || b.number - a.number),
     ws.plan.streams, f => streamOf.get(f.feature_id ?? '')))
   let named = $derived(labelled(groups, ws.route.stream))
+  // A question that was put off: answered here, in place.
+  let answering = $state('')
+  let asked = $derived(new Map(projectQuestions.items.filter(q => q.flag && q.status !== 'open').map(q => [q.flag!.id, q])))
   const close = () => ws.navigate({ flag: undefined, feature: undefined })
   $effect(() => {
     const id = flagId
@@ -80,12 +87,14 @@
       {/if}
       {#each group.items as flag (flag.id)}
         {const feature = $derived(featureFor(flag.feature_id))}
+        {const question = $derived(flag.resolved ? undefined : asked.get(flag.id))}
         <Card as="article" pad>
           <div class="row">
-            <FlagIcon size={16} class={flag.resolved ? 'dim' : 'warn'}/>
+            {#if question}<QuestionIcon size={16} class="dim"/>{:else}<FlagIcon size={16} class={flag.resolved ? 'dim' : 'warn'}/>{/if}
             <button class="grow name" onclick={() => ws.navigate({ flag: flag.id })}>{reference(flag, 'Flag')}</button>
           </div>
-          {#if flag.body}<Markdown text={flag.body}/>{/if}
+          {#if question && (answering === flag.id || question.status === 'answered')}<FlagAnswer q={question} close={() => answering = ''}/>
+          {:else if flag.body}<Markdown text={flag.body}/>{/if}
           <div class="row wrap small dim">
             {#if flag.priority !== 'medium'}<strong class={flag.priority}>{priorities[flag.priority]}</strong>{/if}
             <time title={timestamp(flag.updated_at,true)}>{timestamp(flag.updated_at)}</time>
@@ -94,6 +103,11 @@
             <span class="grow"></span>
             <span class="row">
               <button class="link" onclick={() => ws.navigate({ flag: flag.id })}>Edit</button>
+              {#if question?.status === 'deferred'}
+                <Button size="sm" aria-expanded={answering === flag.id} onclick={() => answering = answering === flag.id ? '' : flag.id}>
+                  {#if answering === flag.id}Not now{:else}<MessageReply size={14}/> Answer{/if}
+                </Button>
+              {/if}
               <Button size="sm" disabled={busy} onclick={() => save(flag)}>
                 {#if flag.resolved}<RotateCcw size={14}/> Reopen{:else}<Check size={14}/> Resolve{/if}
               </Button>

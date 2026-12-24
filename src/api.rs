@@ -312,12 +312,15 @@ pub async fn state(
     };
     let sprints = turns(db, cid, pid, &login, Some("sprint"), None, None).await?;
     let minis = turns(db, cid, pid, &login, Some("build"), None, None).await?;
-    let (now, questions) = sqlx::query_as::<_, (i64, i64)>(
+    let (now, questions, mark) = sqlx::query_as::<_, (i64, i64, String)>(
         "SELECT run_ms(clock_timestamp()),count(*)+(SELECT count(*) FROM pending_questions WHERE owner_login=$1)
              +(SELECT count(*) FROM waiting_questions WHERE owner_login=$1)
              +(SELECT count(*) FROM waiting_decisions WHERE login=$1)
              +(SELECT count(*) FROM waiting_cards WHERE login=$1)
-             +(SELECT count(*) FROM waiting_launches WHERE login=$1)
+             +(SELECT count(*) FROM waiting_launches WHERE login=$1),
+             -- Changes with any of their questions, so a client reads those only then.
+             concat((SELECT max(changed_at) FROM questions WHERE owner_login=$1),' ',
+                 (SELECT count(*) FROM question_answers WHERE owner_login=$1 AND delivered_at IS NULL))
          FROM check_in WHERE owner_login=$1 AND question IS NOT NULL",
     )
     .bind(&login)
@@ -337,7 +340,7 @@ pub async fn state(
         "preferences":prefs,"presets":presets,"delivery_defaults":delivery_defaults,"opencode":opencode,
         "role_defaults":crate::models::defaults::shown(&app, &login),
         "runs":runs,"linked_run":linked_run,"sprints":sprints,
-        "mini_sprints":minis,"server_ms":now,"questions":questions}),
+        "mini_sprints":minis,"server_ms":now,"questions":questions,"questions_mark":mark}),
     ))
 }
 

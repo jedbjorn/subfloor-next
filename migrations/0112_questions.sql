@@ -41,7 +41,7 @@ CREATE TABLE questions (
     CHECK ((status='open')=(closed_at IS NULL))
 );
 CREATE INDEX questions_open ON questions(owner_login,project_id) WHERE status='open';
-CREATE INDEX questions_changed ON questions(owner_login,project_id,changed_at);
+CREATE INDEX questions_changed ON questions(owner_login,changed_at);
 CREATE INDEX questions_chat ON questions(conversation_id,position);
 CREATE INDEX questions_run ON questions(run_id);
 CREATE INDEX questions_flag ON questions(flag_id) WHERE flag_id IS NOT NULL;
@@ -68,7 +68,7 @@ CREATE TABLE question_answers (
     delivered_at timestamptz,
     retry_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX question_answers_due ON question_answers(created_at) WHERE delivered_at IS NULL;
+CREATE INDEX question_answers_due ON question_answers(owner_login,created_at) WHERE delivered_at IS NULL;
 CREATE INDEX question_answers_submission ON question_answers(submission);
 CREATE INDEX question_answers_run ON question_answers(run_id);
 CREATE INDEX question_answers_asked ON question_answers(asked_run) WHERE delivered_at IS NULL;
