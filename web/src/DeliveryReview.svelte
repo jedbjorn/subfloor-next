@@ -57,7 +57,11 @@
       <a href={'https://github.com/' + source.repository + '/pull/' + source.number} target="_blank" rel="noopener noreferrer">
         Dependabot {botLabel(source)} <ExternalLink size={13}/>
       </a>
-      <p>Locked <code>{source.from}</code> → <code>{source.to}</code></p>
+      {#if source.from}
+        <p>Locked <code>{source.from}</code> → <code>{source.to}</code></p>
+      {:else if source.files?.length}
+        <p>{source.files.length === 1 ? '1 file' : source.files.length + ' files'} changed</p>
+      {/if}
       {#if current?.tree && current.tree !== source.tree && run.status !== 'verified'}
         <p class="warn">The local repair differs from the original PR.</p>
       {/if}

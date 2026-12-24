@@ -24,30 +24,32 @@ case "$2" in
         git ls-files --others --exclude-standard > others
         test ! -s others
         printf '%s\0' "$tree"
-        read_blob() {
-            entry=$(git ls-tree -l "$base" -- "$1")
-            # Paths are the two fixed root names below.
-            set -- $entry "$2"
-            test "$#" -eq 6 && test "$1" = 100644 && test "$2" = blob && test "$4" -le "$6" || exit 1
-            git cat-file blob "$3" > record
-            test "$(git hash-object --no-filters record)" = "$3"
-            cat record
+        # The two npm files are told as versions where they are small text.
+        for name in "$3" "$4"; do
+            if test "$(git cat-file -t "$base:$name" 2>/dev/null)" = blob &&
+                test "$(git cat-file -s "$base:$name")" -le 524288; then
+                git cat-file blob "$base:$name" | tr -d '\0'
+            fi
             printf '\0'
-        }
-        read_blob package.json "$3"
-        read_blob package-lock.json "$4"
+        done
+        git ls-tree -r -t -z "$base"
         ;;
     prove)
-        # Input is exactly two prevalidated files. Only Git reads their
-        # contents, as raw blob data. No repository attributes apply.
-        dd iflag=fullblock bs="$6" count=1 of=manifest status=none
-        cat > lock
-        test "$(git hash-object --no-filters -w manifest)" = "$4"
-        test "$(git hash-object --no-filters -w lock)" = "$5"
-        git update-index --cacheinfo 100644 "$4" package.json
-        git update-index --cacheinfo 100644 "$5" package-lock.json
-        test "$(git write-tree)" = "$3"
-        git ls-tree -z "$3"
+        # Input is the content of the changed files, one after another. Only
+        # Git reads it, as raw blob data. No repository attributes apply.
+        want=$3
+        shift 3
+        while test "$#" -gt 0; do
+            if test "$1" = 0; then
+                printf '0 %040d\t%s\0' 0 "$4" | git update-index -z --index-info
+            else
+                head -c "$3" > record
+                test "$(git hash-object --no-filters -w record)" = "$2"
+                git update-index --add --cacheinfo "$1" "$2" "$4"
+            fi
+            shift 4
+        done
+        test "$(git write-tree)" = "$want"
         ;;
     *) exit 1 ;;
 esac

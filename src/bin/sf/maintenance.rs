@@ -29,7 +29,7 @@ pub(super) enum Command {
         project: Option<Uuid>,
         /// Authorize at most one new reviewed Build on this project. Includes
         /// one possible repair and Live drive if configured. Never retries
-        /// previous attempts. Skips projects with open Dependabot PRs
+        /// previous attempts. Skips alerts whose package an open PR updates
         #[arg(long, requires = "project")]
         pickup: bool,
         /// Reuse on retry to avoid spending this authorization twice

@@ -4,6 +4,7 @@ from pathlib import Path
 import base64
 import json
 import os
+import subprocess
 import time
 import uuid
 
@@ -42,6 +43,16 @@ def write_files(repo, patch):
     git(repo, "add", "package.json", "package-lock.json")
 
 
+OTHER = ["requirements.txt", ".github/workflows/ci.yml"]
+
+
+def write_other(repo, version):
+    (repo / OTHER[0]).write_text(f"requests=={version}.0\n")
+    (repo / OTHER[1]).parent.mkdir(parents=True, exist_ok=True)
+    (repo / OTHER[1]).write_text(f"steps:\n  - uses: actions/checkout@v{version}\n")
+    git(repo, "add", *OTHER)
+
+
 def setup(h, project):
     events.setup(h, project)
     dev.settings(h, project, verify=CHECK)
@@ -61,29 +72,40 @@ class Pull:
         self.alerts = [bot.alert(REPO)]
         repo = h.repo
         write_files(repo, 7)
+        write_other(repo, 4)
         git(repo, "commit", "-qm", "Base npm files")
         self.base = git(repo, "rev-parse", "HEAD").decode()
         write_files(repo, 8)
         self.tree = git(repo, "write-tree").decode()
         self.head = git(repo, "commit-tree", self.tree, "-p", self.base, "-m", "Bot").decode()
-        entries = []
-        for line in git(repo, "ls-tree", "-l", self.tree).decode().splitlines():
-            mode, kind, oid, size, path = line.split()
-            entries.append({"mode": mode, "type": kind, "sha": oid, "size": int(size), "path": path})
-            if path in ("package.json", "package-lock.json"):
-                blob = (repo / path).read_bytes()
-                name = f"git/blobs/{oid}"
-                self.routes[name] = {"url": URL+name, "sha": oid, "size": len(blob),
-                                     "encoding": "base64", "content": base64.b64encode(blob).decode()}
+        self.serve(self.tree)
         git(repo, "restore", "--source=HEAD", "--staged", "--worktree", "--", "package.json", "package-lock.json")
         self.pr = bot.pull(REPO, head=self.head, base=self.base) | {"id": 1234, "draft": False, "merged": False}
         self.pr["base"]["ref"] = "main"
         for branch in ("base", "head"):
             self.pr[branch]["repo"]["id"] = events.IDENTITY["id"]
         self.routes["pulls/42"] = self.pr
-        path = f"git/trees/{self.tree}"
-        self.routes[path] = {"url": URL+path, "sha": self.tree, "tree": entries, "truncated": False}
         self.add_commit(self.head, self.tree, [self.base])
+
+    def serve(self, tree):
+        """The folder listings of a tree, and the content that is not in the base."""
+        repo, entries = self.h.repo, []
+        known = git(repo, "ls-tree", "-r", "-t", self.base).decode()
+        for line in git(repo, "ls-tree", "-l", tree).decode().splitlines():
+            mode, kind, oid, size, path = line.split()
+            entries.append({"mode": mode, "type": kind, "sha": oid, "path": path}
+                           | ({"size": int(size)} if kind == "blob" else {}))
+            if oid in known:
+                continue
+            if kind == "tree":
+                self.serve(oid)
+                continue
+            blob = subprocess.check_output(["git", "-C", repo, "cat-file", "blob", oid])
+            name = f"git/blobs/{oid}"
+            self.routes[name] = {"url": URL+name, "sha": oid, "size": len(blob),
+                                 "encoding": "base64", "content": base64.b64encode(blob).decode()}
+        path = f"git/trees/{tree}"
+        self.routes[path] = {"url": URL+path, "sha": tree, "tree": entries, "truncated": False}
 
     def add_commit(self, sha, tree, parents):
         info = {"sha": sha, "parents": [{"sha": parent} for parent in parents]}
@@ -392,6 +414,51 @@ def drift(h, p):
     print("✓ Advisory stays informative, Required CI and PR drift withhold integration alerts", flush=True)
 
 
+def other(h, p):
+    """Not npm: a Python requirement and a workflow in one update, in folders,
+    with a file it no longer needs. A change to a link waits for a person."""
+    repo, before = h.repo, (p.tree, p.head, p.pr["head"]["ref"], p.item()["run_id"])
+
+    def commit(ref, *link):
+        p.tree = git(repo, "write-tree").decode()
+        if link:
+            entry = git(repo, "hash-object", "-w", "--stdin", data=b"calculator.py").decode()
+            git(repo, "update-index", "--add", "--cacheinfo", "120000", entry, "link")
+            p.tree = git(repo, "write-tree").decode()
+        p.head = git(repo, "commit-tree", p.tree, "-p", p.base, "-m", "Bot " + ref).decode()
+        git(repo, "reset", "-q", "--hard", p.base)
+        p.pr["head"] |= {"sha": p.head, "ref": "dependabot/" + ref}
+        p.serve(p.tree)
+        p.add_commit(p.head, p.tree, [p.base])
+        p.save()
+        p.call("sync")
+
+    write_other(repo, 5)
+    commit("pip/multi-1", "link")
+    p.call("verify_pr", item=p.item()["id"])
+    assert "Review it yourself" in p.item()["hold"] and p.item()["run_id"] == before[3], p.item()
+    write_other(repo, 5)
+    commit("pip/requests-5.0")
+    dev.settings(h, p.project, verify=SANDBOX + """test "$PIP_NO_INDEX" = 1
+grep -q 'requests==5.0' requirements.txt
+grep -q 'checkout@v5' .github/workflows/ci.yml""", named=[])
+    run = p.verify()
+    assert run["work_ref"]["title"] == "Dependabot PR #42 · requests-5.0 (pip)", run["work_ref"]
+    assert "It changes .github/workflows/ci.yml, requirements.txt." in run["prompt"], run["prompt"]
+    source, (round_,) = run["delivery"]["bot_pr"], run["delivery"]["rounds"]
+    assert source["files"] == sorted(OTHER) and source["ecosystem"] == "pip" and not source["from"], source
+    assert round_["tree"] == p.tree and round_["verdict"] == "approved", round_
+    assert p.item()["state"] == "integration" and p.item()["bot_pr"]["ecosystem"] == "pip", p.item()
+    # Nothing of it reached the project's own files.
+    assert (repo / OTHER[0]).read_text() == "requests==4.0\n" and not git(repo, "status", "--porcelain")
+    p.tree, p.head, ref, _ = before
+    p.pr["head"] |= {"sha": p.head, "ref": ref}
+    p.save()
+    dev.settings(h, p.project, verify=CHECK, named=NAMED)
+    p.call("sync")
+    print("✓ An update of other files and ecosystems is checked the same way; a link waits for a person", flush=True)
+
+
 def repair(h, p):
     dev.settings(h, p.project, verify=CHECK, named=NAMED, drive=SANDBOX + "python3 -B -c 'from calculator import add; print(add(2, 3)); assert add(2, 3) == 5'")
     p.call("set", mode="drive")
@@ -503,7 +570,7 @@ def automatic(h, p):
     row, packet = events.alert(h, 23, when=events.fresh_time())
     p.alerts = [row]
     p.save()
-    assert "overlap" in post(packet)
+    assert "may already update this package" in post(packet)
     change_head()
     p.alerts = "unavailable"
     packet = pull()
@@ -531,6 +598,7 @@ def exercise(h, project, fresh):
     queue(h, p)
     exact(h, p)
     drift(h, p)
+    other(h, p)
     repair(h, p)
     run = automatic(h, p)
     assert p.item()["state"] == "integration" and p.item()["bot_pr"]["receipt"]["ci"] == "complete"

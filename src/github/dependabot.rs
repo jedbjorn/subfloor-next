@@ -4,7 +4,7 @@ use super::broker::{Read, Repository, identifies, sha};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -140,6 +140,91 @@ fn project(repo: &str, page: &Value, alerts: bool) -> Result<Vec<Finding>> {
     Ok(results)
 }
 
+/// Which packages one Dependabot PR updates. It names a single update in its
+/// branch and several in its description, one line each. Read in memory while
+/// a scan runs; none of the text is kept.
+struct Update {
+    branch: String,
+    names: Option<HashSet<String>>,
+}
+
+fn plain(name: &str) -> String {
+    name.trim_start_matches('@')
+        .to_lowercase()
+        .replace(['/', '_', ':'], "-")
+}
+
+impl Update {
+    fn read(row: &Value) -> Self {
+        let branch = plain(row["head"]["ref"].as_str().unwrap_or_default());
+        let body = row["body"].as_str().unwrap_or_default();
+        let names: HashSet<_> = body
+            .lines()
+            .filter_map(|line| {
+                let (name, rest) = line.trim().strip_prefix("Updates `")?.split_once('`')?;
+                rest.starts_with(" from ").then(|| plain(name))
+            })
+            .collect();
+        // GitHub cuts a long description: a missing name then says nothing.
+        let whole = !names.is_empty() && !body.contains("escription has been truncated");
+        Self {
+            branch: format!("-{}", branch.replace("npm-and-yarn", "npm")),
+            names: whole.then_some(names),
+        }
+    }
+
+    /// Whether it updates `package`, also when it does not say.
+    fn covers(&self, package: &str) -> bool {
+        let package = plain(package);
+        let versioned = |name: &str| {
+            self.branch.match_indices(name).any(|(at, _)| {
+                self.branch[at + name.len()..]
+                    .trim_start_matches('v')
+                    .starts_with(|c: char| c.is_ascii_digit())
+            })
+        };
+        if versioned(&format!("-{package}-")) {
+            return true;
+        }
+        if let Some(names) = &self.names {
+            return names.contains(&package);
+        }
+        // A group's branch ends in a hash, a joint update's says "and".
+        let last = self.branch.rsplit('-').next().unwrap_or_default();
+        let hash = last.len() == 10 && last.bytes().all(|b| b.is_ascii_hexdigit());
+        hash || self.branch.contains("-and-") || !versioned("-")
+    }
+}
+
+/// Each open alert that an open Dependabot PR already updates, with the PRs.
+fn covered(alerts: &[Finding], pulls: &[Finding], page: &Value) -> BTreeMap<i32, Vec<i32>> {
+    let updates: Vec<_> = page
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| pulls.iter().any(|p| row["number"] == p.number))
+        .map(|row| {
+            (
+                row["number"].as_i64().unwrap_or_default() as i32,
+                Update::read(row),
+            )
+        })
+        .collect();
+    alerts
+        .iter()
+        .filter_map(|alert| {
+            let package = alert.package.as_deref()?;
+            let mut by: Vec<_> = updates
+                .iter()
+                .filter(|(_, update)| update.covers(package))
+                .map(|(number, _)| *number)
+                .collect();
+            by.sort_unstable();
+            (!by.is_empty()).then_some((alert.number, by))
+        })
+        .collect()
+}
+
 pub(crate) struct Expected<'a> {
     pub revision: Uuid,
     pub repository: i64,
@@ -172,6 +257,21 @@ pub(crate) struct Scan {
     pub alerts: Option<Vec<Finding>>,
     pub pulls: Option<Vec<Finding>>,
     pub matched: bool,
+    /// By alert number, the open PRs that already update its package.
+    pub covered: BTreeMap<i32, Vec<i32>>,
+}
+
+impl Scan {
+    /// The open PRs that already update this alert's package.
+    pub(crate) fn covering(&self, alert: i32) -> Vec<Finding> {
+        let by = self.covered.get(&alert).map_or(&[][..], Vec::as_slice);
+        self.pulls
+            .iter()
+            .flatten()
+            .filter(|p| by.contains(&p.number))
+            .cloned()
+            .collect()
+    }
 }
 
 pub(crate) async fn scan(repo: &Repository<'_>, expected: Option<Expected<'_>>) -> Result<Scan> {
@@ -184,23 +284,29 @@ pub(crate) async fn scan(repo: &Repository<'_>, expected: Option<Expected<'_>>) 
         repo.get(Read::OpenPulls(revision))
     );
     let mut matched = false;
-    let mut source = |page: Result<Value>, alerts: bool| {
-        let data = page.ok()?;
-        let mut findings = project(repo.name, &data, alerts).ok()?;
+    let mut source = |page: &Result<Value>, alerts: bool| {
+        let data = page.as_ref().ok()?;
+        let mut findings = project(repo.name, data, alerts).ok()?;
         if !alerts {
             findings.sort_by_key(|i| i.number);
         }
         if let Some(e) = &expected
             && e.pull.is_none() == alerts
         {
-            matched = e.matches(&data, &findings);
+            matched = e.matches(data, &findings);
         }
         Some(findings)
     };
+    let (open, drafts) = (source(&alerts, true), source(&pulls, false));
+    let covered = match (&open, &drafts, &pulls) {
+        (Some(alerts), Some(found), Ok(page)) => covered(alerts, found, page),
+        _ => BTreeMap::new(),
+    };
     let scan = Scan {
-        alerts: source(alerts, true),
-        pulls: source(pulls, false),
+        alerts: open,
+        pulls: drafts,
         matched,
+        covered,
     };
     if let Some(e) = &expected {
         // A transfer or replacement of owner/name during the reads invalidates both.
@@ -252,6 +358,44 @@ mod tests {
                 .version
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_pull_request_covers_only_the_packages_it_updates() {
+        let update = |branch: &str, body: &str| {
+            Update::read(&json!({"head":{"ref":format!("dependabot/{branch}")},"body":body}))
+        };
+        for (branch, package, covers) in [
+            ("npm_and_yarn/minimist-1.2.8", "minimist", true),
+            ("npm_and_yarn/ui/minimist-1.2.8", "minimist", true),
+            ("npm_and_yarn/minimist-1.2.8", "mini", false),
+            ("npm_and_yarn/minimist-1.2.8", "left-pad", false),
+            ("npm_and_yarn/types/node-20.1.0", "@types/node", true),
+            ("npm_and_yarn/base-64-1.0.0", "base-64", true),
+            ("pip/api/Flask_Login-0.6.3", "flask-login", true),
+            ("maven/org.example-core-2.1.0", "org.example:core", true),
+            (
+                "github_actions/actions/checkout-v5",
+                "actions/checkout",
+                true,
+            ),
+            // Nothing says what these update, so they may update anything.
+            ("npm_and_yarn/tools-0a1b2c3d4e", "minimist", true),
+            ("npm_and_yarn/foo-and-bar-1.2.3", "foo", true),
+            ("", "minimist", true),
+        ] {
+            assert_eq!(
+                update(branch, "").covers(package),
+                covers,
+                "{branch} {package}"
+            );
+        }
+        let body = "Bumps the tools group with 2 updates.\n\nUpdates `Foo` from 1.0.0 to 1.1.0\n\
+                    Updates `@scope/bar` from 2.0.0 to 2.0.1\nPRIVATE";
+        let group = update("npm_and_yarn/tools-0a1b2c3d4e", body);
+        assert!(group.covers("foo") && group.covers("@scope/bar") && !group.covers("minimist"));
+        let cut = format!("{body}\n\n_Description has been truncated_");
+        assert!(update("npm_and_yarn/tools-0a1b2c3d4e", &cut).covers("minimist"));
     }
 
     #[test]

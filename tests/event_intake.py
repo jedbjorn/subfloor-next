@@ -215,7 +215,7 @@ def exercise(h, project, fresh):
     assert policy()["last"]["source"] == "pr" and policy()["last"]["number"] == pr["number"]
     assert policy()["last"]["package"] is None and policy()["last"]["work_ref"] is None
     post(envelope(h, pr_payload | {"pull_request": pr | {"user": {"id": 123}}}, "pull_request"), status=400)
-    assert "overlap" in post(packet)["reason"]
+    assert "may already update this package" in post(packet)["reason"]
     for n, changed in enumerate(({"id": 123}, {"head": pr["head"] | {"sha": "c"*40}},
                                  {"user": bot.pull(REPO, bot=False)["user"]}), 45):
         pull = pr | {"number": n, "url": pr["url"].replace("/42", f"/{n}")}

@@ -165,7 +165,8 @@ async function settings() {
   await shot('mode-phone')
   await act(button('Save mode', dialog), 'set')
   await pickup.waitFor()
-  assert(await pickup.isDisabled())
+  assert(await pickup.isEnabled())
+  await alert.getByText('Waits for PR #42, which may already update this package').waitFor()
   await shot('phone')
   await page.setViewportSize({width:320,height:710})
   await shot()
@@ -191,11 +192,15 @@ async function settings() {
   await sync()
   await button('Prepare fix', alert).click()
   await overlap.check()
-  upstream(alerts, [])
+  // The bot pushed to that pull request meanwhile.
+  upstream(alerts, pulls.map(p => ({ ...p, head: { ...p.head, sha: 'd'.repeat(40) } })))
   await act(confirm, 'prepare', 409)
   await page.getByRole('alert').getByText(/changed/).waitFor()
-  assert(await pickup.isEnabled())
   assert.equal(reads(), 10)
+  // One on another package holds nothing back.
+  upstream(alerts, pulls.map(p => ({ ...p, head: { ...p.head, ref: 'dependabot/npm_and_yarn/left-pad-1.3.0' } })))
+  await sync()
+  assert.equal(await alert.getByText(/Waits for PR/).count(), 0)
   console.log('✓ Explicit lead and effort, target requirements, overlap check, incomplete results, changed PR refusal')
 }
 async function prepare() {
@@ -223,7 +228,7 @@ async function prepare() {
   await button('Git handoff').waitFor()
   await page.goBack()
   await alert.getByText('Ready for integration').waitFor()
-  assert.equal(reads(), 14)
+  assert.equal(reads(), 16)
   console.log('✓ One reviewed Build, private evidence with Git handoff, explicit integration step')
 }
 async function pickupOne() {
@@ -252,7 +257,7 @@ async function pickupOne() {
   await pickup.click()
   await act(button('Sync and pick up one', dialog), 'pickup')
   await calc.getByText(/No new fix/).waitFor()
-  assert.equal(reads(), 20)
+  assert.equal(reads(), 22)
   upstream('partial', [])
   await sync()
   await picked.getByText('Recheck before integration').waitFor()
@@ -278,7 +283,7 @@ async function pickupOne() {
   const ids = posts.filter(p => p.operation).map(p => p.request_id)
   assert(ids.every(id => /^[\da-f-]{36}$/.test(id)))
   assert.equal(new Set(ids).size, ids.length)
-  assert.equal(reads(), 24)
+  assert.equal(reads(), 26)
   console.log('✓ No automatic retry after a lost response, search, filters and live invalidation on disconnect')
 }
 try {

@@ -108,9 +108,16 @@ def exercise(h, project, fresh):
     assert not item(42, "pr")["can_prepare"]
     call("prepare", status=409, item=item(42, "pr")["id"])
     call("prepare", status=409, item=item(project_id=other)["id"])
-    bot.scenario(h, repo, [alert, twin], [])
+    assert item()["covered_by"] == [42] and item(42, "pr")["covered_by"] is None
+    bot.scenario(h, repo, [alert, twin], [bot.pull(repo, head="c"*40)])
     call("prepare", status=409, item=item()["id"])
-    assert not runs() and item(42, "pr")["state"] == "closed"
+    assert not runs() and item(42, "pr")["state"] == "open"
+    # Only a pull request on the same package holds it back.
+    other_package = bot.pull(repo, 44, ref="npm_and_yarn/left-pad-1.3.0")
+    bot.scenario(h, repo, [alert, twin], [other_package])
+    call("sync")
+    assert item()["covered_by"] == [] and item(42, "pr")["state"] == "closed"
+    assert "left-pad" not in json.dumps(board())
     packet = form("prepare", item=item()["id"])
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(lambda _: ask(endpoint, packet), range(2)))
@@ -179,7 +186,7 @@ def exercise(h, project, fresh):
     def queue(n):
         block = ask(url+"/runs", {"kind":"ask","prompt":"Long running maintenance blocker"})
         h.await_input(block)
-        bot.scenario(h, repo, [bot.alert(repo,n,package=f"dep-{n}")], [])
+        bot.scenario(h, repo, [bot.alert(repo,n,package=f"dep-{n}")], [other_package])
         call("pickup")
         i = item(n)
         assert i["state"] == "queued"
@@ -292,6 +299,22 @@ def exercise(h, project, fresh):
     ask("server/turns", {"turns": None})
     print("✓ Every project queues its own fix, one at a time each", flush=True)
 
+    # A pull request that opens on the same package while the fix is queued
+    # stops it. One on another package never does.
+    block, i = queue(24)
+    waiting = [bot.alert(repo, 24, package="dep-24")]
+    bot.scenario(h, repo, waiting, [other_package, bot.pull(repo, 45, ref="npm_and_yarn/dep-24-2.0.0")])
+    unblock(block, i)
+    call("sync")
+    assert item(24)["covered_by"] == [45] and item(24)["state"] == "blocked"
+    block, i = queue(25)
+    bot.scenario(h, repo, [bot.alert(repo, 25, package="dep-25")],
+                 [other_package, bot.pull(repo, 46, ref="pip/unrelated-2.0.0")])
+    ask(f"runs/{block['id']}/cancel", {})
+    assert wait(i)["delivery"]["rounds"][0]["verdict"] == "approved"
+    print("✓ A queued fix stops for a new PR on its own package only", flush=True)
+
+    before = runs()
     meter = Path(h.env["CODEX_HOME"]) / "simulated-percent"
     assert meter.parent == h.state.parent / "fixture-codex-home"
     meter.write_text("90")
@@ -303,7 +326,7 @@ def exercise(h, project, fresh):
     assert h.sql(f"SELECT count(*) FROM model_usage WHERE run_id='{result['id']}'") == "0"
     meter.write_text("89")
     call("pickup")
-    assert runs() == 13
+    assert runs() == before + 1
     # The disposable reviewer requests one repair and reports a second
     # window at 96%. The repair must stop without switching the lead.
     bot.scenario(h, repo, [bot.alert(repo, 13, package="REV_REPAIR_REV_RESERVE")], [])
