@@ -30,10 +30,12 @@ SELECT jsonb_build_object(
         'live_drive',CASE WHEN r.delivery->>'live_drive' IS NOT NULL THEN true END,
         'repairs',r.delivery->'repairs',
         'units',r.delivery->'units','max_units',r.delivery->'max_units',
-        -- Units side by side: what REV approved in each one's pull request.
-        'parts',CASE WHEN r.delivery->>'parallel'='true' THEN (
+        -- Units with runs of their own: what REV approved in each. `flow` marks
+        -- a sprint with one branch, whose rounds here are about the whole.
+        'flow',r.delivery->'flow','linked',r.delivery#>'{linked,number}','kept',r.delivery#>'{linked,units}',
+        'parts',CASE WHEN r.delivery->>'parallel'='true' OR r.delivery->>'branch' IS NOT NULL THEN (
             SELECT jsonb_agg(jsonb_build_object('unit',i.unit,'title',i.title,'kind',i.kind,'task',i.task,
-                'requires',i.requires,'summary',i.summary,'number',q.number,'repository',q.repository,
+                'requires',i.requires,'summary',i.summary,'left_out',i.skipped,'number',q.number,'repository',q.repository,
                 'rounds',jsonb_array_length(u.delivery->'rounds'),'last',u.delivery#>'{rounds,-1}',
                 'liberties',u.delivery->'liberties','yolo',u.delivery->'yolo') ORDER BY i.position)
             FROM work_items i LEFT JOIN runs u ON u.id=i.unit_run LEFT JOIN pull_requests q ON q.run_id=u.id

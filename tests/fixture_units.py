@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import time
 
 ALIAS = "Restore accurate totals in the calculator"
@@ -118,6 +119,26 @@ def deliver(prompt, item, readonly, resumed):
     else:
         assert BUILD in prompt and "Model switch from codex" in prompt
         assert "private tool" not in prompt and "private reasoning" not in prompt
+    Path("test_total.py").write_text("from calculator import add\nassert add(1.25, 0.75) == 2\n")
+    return "Added a fractional-input regression check in test_total.py."
+
+
+def apart(request):
+    """What a unit does that is a run of its own, on the sprint branch. None for other work."""
+    task, _, whole = request.partition("\n\nThe sprint's request, for context:\n")
+    if "UNITS_" not in whole and ALIAS not in whole:
+        return None
+    source = Path("calculator.py")
+    if "Restore accurate totals" in task:
+        source.write_text(source.read_text().replace("a - b", "a + b"))
+        return BUILD
+    assert "a + b" in source.read_text()
+    extra = re.search(r"Add extra check (\d+) in", task)
+    if extra:
+        n = extra[1]
+        Path(f"test_extra_{n}.py").write_text(f"from calculator import add\nassert add({n}, 1) == {n}+1\n")
+        return f"Added extra check {n}."
+    assert "Cover fractional inputs" in task
     Path("test_total.py").write_text("from calculator import add\nassert add(1.25, 0.75) == 2\n")
     return "Added a fractional-input regression check in test_total.py."
 

@@ -678,7 +678,7 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
 
-if not isolated and not readonly and "\nSprint unit: {" in prompt and "DO {" in request:
+if not isolated and not readonly and "\nSprint unit: {" in prompt and ("DO {" in request or " in Sprint #" in request):
     sys.dont_write_bytecode = True
     import fixture_parallel
     answer = fixture_parallel.build(prompt, request, resumed)

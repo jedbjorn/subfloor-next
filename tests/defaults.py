@@ -258,7 +258,8 @@ def exercise(h, project, fresh):
                    dict(max_units=1), dict(live_drive=False), dict(wake_on_jobs=True)):
         api(runs, {**shortcut, **change}, status=400)
     api(runs, {**shortcut, "reviewer": route("big", "stale")}, status=409)
-    sprint = wait(api(runs, shortcut), "verified")
+    # Two units one after the other, each reviewed, then the whole.
+    sprint = wait(api(runs, shortcut), "verified", timeout=90)
     delivery = sprint["delivery"]
     assert delivery["planner"] == custom["expected"] and delivery["reviewer"] == big["expected"]
     assert delivery["stage"] == "concluded" and delivery["max_units"] == 3 and delivery["repairs"] == 1
@@ -268,15 +269,15 @@ def exercise(h, project, fresh):
     reopen()
     args = ["sprint", pid, "1", "--request-id", key()]
     launch = cli(*args)
-    automatic = wait(launch, "verified")["delivery"]
+    automatic = wait(launch, "verified", timeout=90)["delivery"]
     assert automatic["planner"] == pln["expected"] and automatic["rounds"][0]["drive"]["passed"]
     assert automatic["max_units"] == 3 and automatic["repairs"] == 1 and automatic["stage"] == "concluded"
     reopen()
-    opt_out = wait(cli("sprint", pid, "1", "--no-live-drive"), "verified")["delivery"]
+    opt_out = wait(cli("sprint", pid, "1", "--no-live-drive"), "verified", timeout=90)["delivery"]
     assert opt_out["max_units"] == 3 and not opt_out["live_drive"]
     assert preferences()["sprint"] == SPRINT
     api(save, edit(preferences(), sprint=dict(SPRINT, live_drive=False, repairs=0)))
-    added = wait(cli("sprint", pid, "1", "--live-drive"), "verified")["delivery"]
+    added = wait(cli("sprint", pid, "1", "--live-drive"), "verified", timeout=90)["delivery"]
     assert added["repairs"] == 0 and added["rounds"][0]["drive"]["passed"]
     assert preferences()["sprint"]["repairs"] == 0
     reject_cli("sprint", pid, "/sprint #1 without live drive", "--live-drive")

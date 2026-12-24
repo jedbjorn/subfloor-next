@@ -74,8 +74,11 @@ def check_named(h, url, body):
 
 
 def check_work_units(h, url, body):
+    # Units one after another. sprint_branch.py reads the report of a sprint with one branch.
+    h.earlier_flow()
     row = h.request(url + "/runs", {**body, "max_units": 4, "live_drive": False,
                                     "prompt": "UNITS_CHAIN PLN_ESTIMATE REV_REPAIR"})
+    h.earlier_flow(False)
     run = h.wait_for(row, "verified")
     units = sorted(run["delivery"]["units"], key=lambda u: u["order"])
     assert [u["id"] for u in units] == [2, 3, 1]

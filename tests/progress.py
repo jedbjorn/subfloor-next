@@ -1,5 +1,6 @@
 """Private, clock-controlled progress projections in the disposable integration DB."""
 import json
+import sys
 import time
 import uuid
 
@@ -280,6 +281,8 @@ def check(request, sql, wait, during, root, user, cli):
     assert blocked["timing"]["steps"][0]["state"] == "stopped"
     print("✓ Question preset Build, reviewed mini, full repair, post-plan ETA, timing, stall and failure", flush=True)
 
+    # Units one after another: sprints from before the sprint branch.
+    sys.modules["__main__"].earlier_flow()
     # Dispatch knows only the authorized cap. A plan choosing fewer turns
     # still belongs to that cohort. Never borrow the single-DEV history.
     chain = wait(sprint("UNITS_CHAIN TIMING_COLD PLN_ESTIMATE", max_units=4), "verified")

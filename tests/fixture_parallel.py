@@ -68,7 +68,8 @@ def build(prompt, request, resumed):
         assert 1 <= unit["unit"] <= unit["of"]
         for result in unit["prior_unit_results"]:
             assert result["summary"], result
-    done = "Went on with the work."
+    import fixture_units
+    done = fixture_units.apart(request) or "Went on with the work."
     if "DO {" in request:
         work, _ = json.JSONDecoder().raw_decode(request[request.index("DO {") + 3:])
         for path in work.get("needs", []):

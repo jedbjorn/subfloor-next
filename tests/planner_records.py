@@ -63,8 +63,8 @@ def exercise(h, project):
     shared = plan()
     assert len(shared["docs"]) == 3 and not shared["runs"]
     assert all("body" not in d and d["frozen"] == (d["id"] == spec_id) for d in shared["docs"])
-    # Approved without a Live drive: the card waits for the person.
-    assert shared["features"][0]["status"] == "next" and shared["features"][0]["delivered"] == {}
+    # The verification saw it working: the card shipped by itself.
+    assert shared["features"][0]["status"] == "shipped" and shared["features"][0]["delivered"]
     resolved, = shared["flags"]
     assert resolved["id"] == flag["id"] and resolved["resolved"] and resolved["title"] == "Human resolution"
     assert flag["number"] == resolved["number"] == 1

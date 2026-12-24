@@ -38,12 +38,16 @@ def exercise(h, project):
         request(url + "/features", {k: item[k] for k in ("id", "revision", "title", "summary", "criteria", "stream_id",
                                                         "blockers", "decisions")} | {"status": status})
 
+    def unseen(prompt, extra):
+        """Without a Live drive nothing here is seen working either."""
+        return prompt if extra.get("live_drive") else prompt + " VERIFY_MUTE"
+
     def sprint(key, prompt="Add totals", **extra):
-        return request(runs, {"kind": "sprint", "prompt": prompt, "selection": codex, "reviewer": codex,
+        return request(runs, {"kind": "sprint", "prompt": unseen(prompt, extra), "selection": codex, "reviewer": codex,
                               "planner": claude, "feature_id": key, **extra})
 
     def mini(key, prompt="Add totals", **extra):
-        return request(runs, {"kind": "build", "prompt": prompt, "selection": codex, "reviewer": codex,
+        return request(runs, {"kind": "build", "prompt": unseen(prompt, extra), "selection": codex, "reviewer": codex,
                               "repairs": 1, "feature_id": key, **extra})
 
     def current(run):
@@ -92,7 +96,7 @@ def exercise(h, project):
     assert item["run_id"] == run["id"] and item["card"]["feature"]["title"] == "Asked once", item
     assert request("state")["questions"] == quiet + 1
     record = report(run)
-    assert "Card left open · No Live drive" in record
+    assert "Card left open · Not verified" in record
     assert "cards" not in request("check-in", remote=h.USER)
     answer(run, "ship", remote=h.USER, status=409)
     answer(run, "maybe", status=400)

@@ -172,6 +172,8 @@ def exercise(h, project, fresh):
 
     # Exercise mixed fresh handoffs and a resumed DEV unit in execution
     # order 2,3,1. REV and PLN receive only this assignment's own reference.
+    # In one run: a sprint from before the sprint branch.
+    h.earlier_flow()
     before = len(prompts())
     codex = {"provider": "codex", "workload": "big", "model": "standard"}
     claude = {"provider": "claude", "workload": "big", "model": "sonnet"}
@@ -179,6 +181,7 @@ def exercise(h, project, fresh):
             "selection": codex, "planner": claude, "reviewer": codex, "max_units": 3,
             "feature_id": original["id"], "request_id": key(), "repairs": 1}
     sprint = labelled(body)
+    h.earlier_flow(False)
     assert sprint["work_ref"] == {"id": sprint["id"], "number": 9, "label": "Sprint", "title": "Private operator request"}
     def active(number):
         return h.await_input(sprint, lambda r: r["input_open"] and r["delivery"].get("active_unit") == number)

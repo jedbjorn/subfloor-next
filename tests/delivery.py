@@ -187,8 +187,7 @@ def exercise(h, project):
     assert [(i["stage"],i["provider"],i["status"]) for i in result["inputs"]]==[
         ("development","codex","accepted"),("repair","codex","accepted")]
     # DEV repaired in its own conversation, and the chat goes on there. Another model reads the history.
-    goes_on = wait(request(runs,{"kind":"ask","prompt":"require resume","selection":body["selection"],
-                                    "conversation_id":repair["conversation_id"]}),"complete")
+    goes_on = verify("require resume",conversation_id=repair["conversation_id"],reviewer=None)
     assert goes_on["context_stats"]["resumed"]
     continuation = wait(request(runs,{"kind":"ask","prompt":"require fresh. repeat context","selection":claude,
                                        "conversation_id":repair["conversation_id"]}),"complete")

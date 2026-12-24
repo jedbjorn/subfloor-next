@@ -91,7 +91,8 @@ def wait_for(result, expected, project=None, timeout=30):
                 assert item["status"] == expected, item
                 return item
         time.sleep(0.15)
-    raise AssertionError(f"Run {result} did not reach {expected}")
+    stood = [(r["status"], r["progress"]) for r in found["runs"] if r["id"] == result["id"]]
+    raise AssertionError(f"Run {result} did not reach {expected}: {stood}")
 
 
 def ask_after(project_id, rounds):

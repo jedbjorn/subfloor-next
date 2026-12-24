@@ -168,6 +168,9 @@ def exercise(h, project, fresh):
     assert steps(run) == ["plan", "sync", "check", "review", "verify", "conclude"], steps(run)
     results = [(c["criterion"], c["result"]) for c in record["rounds"][0]["verified"]["criteria"]]
     assert results == [("It does what was asked", "seen"), ("Note two", "production")], results
+    # Its report lists every unit and what was seen.
+    report = request("runs/" + run["id"] + "/report", raw=True)[1].decode()
+    assert all(title in report for title in ("Note one", "Note two", "Note three", "Seen working", "Only in production")), report
     assert not calls.exists() and merge.git(repo, "rev-parse", "HEAD") == base
     tip = sql(f"SELECT sprint_branch FROM runs WHERE id='{run['id']}'")
     assert merge.git(repo, "log", "--reverse", "--format=%s", f"{base}..{tip}").splitlines()[0] == "Unit 1 · Note one"

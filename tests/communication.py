@@ -164,8 +164,10 @@ def exercise(h, project, fresh):
     decision_label = f"Decision #{ruling['number']} · Store money in cents"
     start = len(prompts())
     goal = "Correct addition. UNITS_CHAIN REV_REPAIR\n$subfloor-docs delivery#split-a-larger-build-into-work-units"
+    h.earlier_flow()  # Its units in one run, one prompt after another.
     full = turn(goal, "verified", "sprint", feature_id=feature,
                 selection=policy, planner=other, reviewer=policy, max_units=3, repairs=1)
+    h.earlier_flow(False)
     plan, report, edit, delta, review1, repair, review2, conclusion = prompts()[start:]
     for text, role in ((plan, "PLN"), (report, "DEV"), (edit, "DEV"), (review1, "REV"),
                        (repair, "DEV"), (review2, "REV"), (conclusion, "PLN")):
