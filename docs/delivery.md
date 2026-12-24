@@ -4,7 +4,7 @@ Subfloor keeps ordinary chat lightweight. **Sprints** is the shared workspace's 
 
 ## Delivery defaults
 
-In **Settings → Model presets → Delivery defaults**, choose how you want work delivered in this project. The server remembers the choice for your account across devices.
+In **Settings → Model presets → Delivery defaults**, choose how you want work delivered in this project. The server remembers the choice for your account across devices. Set it once for all projects under **Global settings → Defaults**. Each workload, the sprint and the review rounds say where they come from, and **Use global default** gives a project's own back. See [defaults for every project](workspace.md#set-defaults-for-every-project).
 
 Start in **Solo** with an Ask, then use a **Direct** Quick fix on a small, well-understood change. Set up a reliable dev check with ADM and switch quick or medium work to **Quality** once it passes reliably. For larger features with saved acceptance criteria, try a Team sprint with one DEV unit. Add **Live drive** when your dev target has a working scenario for the behavior you want to observe.
 
@@ -319,7 +319,7 @@ Slow CI never holds up a review. Approved work ends as approved while checks sti
 
 If a push doesn't work, the review goes on and the chip says why: **Draft PR waiting · GitHub didn't answer** is tried again by itself; **Draft PR held · possible secret found** or **private details found** waits for you in Check in. A restart continues with the same commit and PR.
 
-For a public repository or paid CI minutes, a project admin can turn off **Open a draft PR before review** under **Settings → GitHub**. Then nothing leaves before the approval, and failed checks are yours to act on.
+For a public repository or paid CI minutes, a project admin can turn off **Open a draft PR before review** under **Settings → GitHub**, and the server owner for every project under **Global settings → Defaults**. The project's own choice wins. Then nothing leaves before the approval, and failed checks are yours to act on.
 
 ### Take an approved result into Git
 
