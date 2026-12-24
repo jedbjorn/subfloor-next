@@ -396,7 +396,7 @@ def check(h, project, fresh):
                         "--plan-provider", "claude", "--review-provider", "codex"), "verified")
     assert sprint["git_handoff"] and sprint["delivery"]["conclusion"]
     assert sprint["delivery"]["rounds"][0]["drive"]["passed"]
-    assert [r["provider"] for r in request("models")["recent"][:4]] == ["claude", "codex", "opencode", "claude"]
+    assert [r["provider"] for r in request("models")["recent"][:5]] == ["claude", "opencode", "codex", "opencode", "claude"]
     print("✓ Verified private Build, independent REV, DEV repair, Live drive and single-unit Team sprint", flush=True)
 
     # An Ask hands over files, before its chat has a checkout and after.

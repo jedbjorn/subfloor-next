@@ -55,6 +55,8 @@ pub(super) struct Work {
     pub approved: bool,
     /// The work goes on, and this round is with REV or was.
     pub in_review: bool,
+    /// Approved work that waits for its merge before it ends.
+    pub merging: bool,
     /// The project opens pull requests before review.
     pub early: bool,
     pub revision: Option<i64>,
@@ -72,6 +74,7 @@ pub(super) async fn load(app: &App, run: Uuid) -> sqlx::Result<Option<Work>> {
                 git_handoff(r,p.id,true) AS approved,
                 r.status IN ('queued','running') AND NOT r.cancel_requested
                   AND r.delivery#>>'{rounds,-1,check}' IN ('passed','failed') AS in_review,
+                r.delivery->>'stage'='merging' AS merging,
                 p.draft_prs AND r.delivery->>'maintenance_base' IS NULL AS early,
                 g.revision,g.repository,
                 (SELECT w.work_ref->>'title' FROM work_references w
@@ -850,6 +853,7 @@ mod tests {
             approved: false,
             in_review: true,
             early: true,
+            merging: false,
             revision: None,
             repository: None,
             title: title.map(str::to_owned),

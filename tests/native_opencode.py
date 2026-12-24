@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -30,6 +31,9 @@ REVIEWED = "Correct the sum and have it reviewed."
 CALLS = []
 # The requests of hidden closing turns (src/position): a new chat starts one beside its own.
 CLOSINGS = []
+# What a new chat is told about the project's other work. Its titles are other
+# scripts' requests, so no script reads it.
+PLACE = re.compile(rb'Where you are \((?:[^"\\]|\\.)*?(?=Current operator request:)')
 CLOSES = "The person opened a new chat, which starts"
 EFFORTS = []
 # Made-up keys. The upstream must see exactly these and never a run token.
@@ -332,7 +336,7 @@ class Provider(BaseHTTPRequestHandler):
         SEEN.append({"path": self.path, "headers": headers})
         assert b"sfp_" not in raw and not any("sfp_" in v for v in headers.values()), "a run token reached the upstream"
         assert b"sfr_" not in raw and not any("sfr_" in v for v in headers.values()), "a research token leaked"
-        data = json.loads(raw)
+        data = json.loads(PLACE.sub(b"", raw))
         if self.path == "/chat/completions":
             assert headers.get("authorization") == "Bearer " + DEEPSEEK
             return self.research(data)

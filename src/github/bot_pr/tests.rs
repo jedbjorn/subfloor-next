@@ -322,6 +322,7 @@ fn job(root: &Path) -> Job {
         lead_research: None,
         records: None,
         machines: None,
+        verifying: false,
         browser: None,
         questions: None,
         commands: Default::default(),

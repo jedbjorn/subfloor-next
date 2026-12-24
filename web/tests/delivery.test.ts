@@ -117,6 +117,13 @@ test('turn counts are exact without repair and typical with it, and each live DE
   assert.equal(liveRound({ ...approved, stage: 'repair', rounds: [...approved.rounds, ...approved.rounds] }), 3)
 })
 
+test('an approved candidate that fails in use is named as that', () => {
+  const used = (result: 'failed' | 'production'): Delivery => ({ ...approved, stage: 'changes_requested', rounds: [{ ...approved.rounds[0],
+    verified: { lead: reviewer, summary: 's', criteria: [{ criterion: 'Shows', result }] } }] })
+  assert.equal(result('blocked', used('failed')).label, 'Verification failed')
+  assert.equal(result('blocked', used('production')).label, 'Changes requested')
+})
+
 test('only an explicit reviewer verdict can be labeled a stall or rejection', () => {
   const last = approved.rounds[0]
   assert.equal(result('blocked', { ...approved, stage: 'stalled', rounds: [{ ...last, verdict: 'stalled' }] }).label, 'REV stalled')

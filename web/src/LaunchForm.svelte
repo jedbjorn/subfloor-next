@@ -88,7 +88,7 @@
       maxUnits: (offer?.units ?? defaults.sprint?.max_units ?? 1) as LaunchValues['maxUnits'],
       wake: proposed(offer, 'wake') ?? false,
       // Set only by the person, in their words or here, or turned off by the role.
-      merge: offer?.grants?.merge ? true : offer?.options?.merge === false ? false : undefined,
+      merge: proposed(offer, 'merge'),
       // A switch a proposal carries starts as the host left it; the rest start off.
       more: Object.fromEntries((Object.keys(launchKinds) as LaunchKind[]).flatMap(k => otherSwitches(k, offer))
         .map(s => [s.key, proposed(offer, s.key) ?? false])),
@@ -108,10 +108,11 @@
   let others = $derived(otherSwitches(v.kind, offer, review))
   let lead = $derived(models.resolve('DEV', v.selection))
   let wake = $derived(!review && v.wake)
-  // Merging is part of a sprint, unless merging deploys here or nobody said yet.
+  // Merging is part of a sprint, unless the merge waits for a click here.
   let merges = $derived(review && mergeSettings.github)
-  let merge = $derived(v.merge ?? mergeSettings.merge_deploys === false)
+  let merge = $derived(!mergeSettings.merge_waits && (v.merge ?? true))
   let units = $derived(planning ? v.maxUnits : 1)
+  let goesOn = $derived(planning && !target.conversation ? offer?.continues : undefined)
 
   function setKind(kind: LaunchKind) {
     v.kind = kind
@@ -218,10 +219,12 @@
       max_units: units > 1 ? units : undefined,
       live_drive: review && v.drive,
       repairs: review ? v.repairs : undefined,
+      // Where it waits for a click anyway, nothing was chosen: an answer that merging is safe can still release it.
       merge_approved: review ? v.merge ?? null : undefined,
       expected_environment_revision: project.environment_revision,
       expected_plan_revision: linked ? project.plan_revision : undefined,
       proposal: from?.run,
+      continues: goesOn?.id,
       ...switchFields(v.kind, v.more, offer, review),
     }
   }
@@ -274,6 +277,9 @@
       {#each granted as grant (grant.key)}
         <p class="granted small">{grant.label} is on: you said “{grant.said}”.</p>
       {/each}
+      {#if goesOn}
+        <p class="small">{#if goesOn.stops}Stops Sprint #{goesOn.number} and keeps{:else}Goes on from Sprint #{goesOn.number}. Keeps{/if} its finished {goesOn.units.length === 1 ? 'unit' : 'units'}: {goesOn.units.join(', ')}.</p>
+      {/if}
       {#if offer?.notes?.length && !pending}
         <ul class="notes small" aria-label="Changed by the host">
           {#each offer.notes as note}<li>{note}</li>{/each}
@@ -322,12 +328,12 @@
           title={!hasCheck || !hasDrive ? 'Set up dev environment for Live drive' : undefined}
           onchange={e => setDrive(e.currentTarget.checked)}>Live drive{#if !hasCheck || !hasDrive} <span class="dim">· not set up</span>{/if}</Checkbox>
       {/if}
-      {#if merges && mergeSettings.asks && v.merge === undefined}
+      {#if merges && mergeSettings.asks}
         <MergeQuestion/>
+      {:else if merges && mergeSettings.merge_waits}
+        <span class="dim small hint">The finished PR waits for you to merge it.</span>
       {:else if merges}
-        <Checkbox checked={merge} onchange={e => v.merge = e.currentTarget.checked}>Merge approved units <span class="dim">· {merge ? 'each approved PR merges when its checks pass'
-          : mergeSettings.merge_deploys === null && v.merge === undefined ? 'waits until an admin says whether merging deploys' : 'the pull requests wait for you'}</span></Checkbox>
-        {#if mergeSettings.merge_deploys}<span class="dim small hint">Merging deploys this project to production.</span>{/if}
+        <Checkbox checked={merge} onchange={e => v.merge = e.currentTarget.checked}>Merge when verified <span class="dim">· {merge ? 'one PR, merged when its checks pass' : 'the PR waits for you'}</span></Checkbox>
       {/if}
       {#each others.filter(s => !s.more) as option (option.key)}{@render other(option)}{/each}
       {#if setup}<DevSetup drive={hasCheck} {pause}/>{/if}

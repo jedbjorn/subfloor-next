@@ -56,7 +56,7 @@ def exercise(h, project, fresh):
     assert "Cents get lost" not in dev and "An old worry" not in dev
     assert "Other open flags in this feature's stream:\n- Flag #3 · " in pln and "- Flag #2 · Cents get lost" in pln
     assert "(1 without a stream: kind flag, status unfiled)" in pln and "An old worry" not in pln
-    assert all(answer.count("Results come in any order") == 1 for answer in (dev, pln))
+    assert "Results come in any order" not in dev and pln.count("Results come in any order") == 1
     print("✓ DEV sees its feature's flags, PLN the rest of the stream too", flush=True)
 
     # Only PLN closes.

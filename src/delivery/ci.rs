@@ -46,6 +46,10 @@ impl Plan {
         {
             points.push(a.objections());
         }
+        let failed = self.not_working(attempt);
+        if !failed.is_empty() {
+            points.push(format!("failed when it was used: {failed}"));
+        }
         if let Some(ci) = round.ci.as_ref().filter(|c| !c.judged) {
             points.push(format!("failing on GitHub: {}", ci.failing.join(", ")));
         }
@@ -54,8 +58,17 @@ impl Plan {
     }
 
     /// The person ends the repairs of an approved round: its failing checks
-    /// are judged, and the approval stands. False when REV did not approve.
+    /// are judged, and the approval stands. False when REV did not approve or
+    /// it failed when it was used.
     pub(super) fn accept_checks(&mut self) -> bool {
+        if self
+            .rounds
+            .len()
+            .checked_sub(1)
+            .is_some_and(|last| self.fell_through(last))
+        {
+            return false;
+        }
         let Some(round) = self.rounds.last_mut().filter(|r| r.approved()) else {
             return false;
         };
@@ -179,7 +192,7 @@ pub(super) const OPEN: &str = "FROM runs r
          JOIN members m ON m.project_id=p.id AND m.login=c.owner_login
          JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
          JOIN pull_requests q ON q.run_id=r.id
-         WHERE r.id=$1 AND r.conducted AND p.draft_prs AND r.delivery->>'maintenance_base' IS NULL
+         WHERE r.id=$1 AND r.conducted AND (p.draft_prs OR r.delivery->>'stage'='merging') AND r.delivery->>'maintenance_base' IS NULL
            AND git_handoff(r,p.id,true)
            AND q.state='open' AND q.approved_tree=r.delivery#>>'{rounds,-1,tree}'
            AND q.pushed_tree=q.approved_tree

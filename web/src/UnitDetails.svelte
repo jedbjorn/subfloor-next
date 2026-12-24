@@ -18,6 +18,7 @@
     <div>
       <h4>PLN assignment</h4>
       <p>{unit.task}</p>
+      {#if unit.verify}<p class="dim small">Verified by · {unit.verify}</p>{/if}
     </div>
   {/if}
   {#if unit.summary}

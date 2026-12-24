@@ -3,7 +3,8 @@
 //! and to declare each choice as a liberty; the host stores them per step.
 //! Before the work settles, one cheap read-only step on the project's Quick
 //! fix REV preset checks the declared liberties against the final diff, and
-//! the person sees one "Liberties taken" section.
+//! the person sees one "Liberties taken" section. A sprint with one branch
+//! checks what its units declared together with its own, once.
 //!
 //! Reviewed work without YOLO uses the same block for the choices a step made
 //! after the person missed its question (`questions::after_step`). No check runs
@@ -205,7 +206,7 @@ impl Plan {
 
     /// The check is the last step before YOLO work settles or concludes.
     pub(crate) fn liberty_due(&self) -> bool {
-        self.yolo && self.liberties.is_none() && !self.rounds.is_empty()
+        self.yolo && self.liberties.is_none() && !self.rounds.is_empty() && !self.lands()
     }
 
     /// Liberties the host took for the person: review check-ins continued.
@@ -234,20 +235,34 @@ impl Plan {
     }
 }
 
-/// Every liberty the steps of this work declared, in step order.
+/// Every liberty the steps of this work declared, in step order, with those
+/// of the units that landed on its branch.
 async fn declared<'e>(db: impl sqlx::PgExecutor<'e>, run: Uuid) -> sqlx::Result<Vec<Item>> {
-    let rows = sqlx::query_as::<_, (String, Option<i32>, Option<i32>, Json<Vec<Liberty>>)>(
-        "SELECT s.step,s.step_round,w.unit,s.liberties FROM runs s
+    type Row = (
+        String,
+        Option<i32>,
+        Option<i32>,
+        Option<i32>,
+        Json<Vec<Liberty>>,
+    );
+    let rows = sqlx::query_as::<_, Row>(
+        "SELECT s.step,s.step_round,w.unit,l.unit,s.liberties FROM runs s
          LEFT JOIN work_items w ON w.id=s.item_id
-         WHERE s.parent_run=$1 AND s.liberties IS NOT NULL ORDER BY s.created_at,s.id",
+         LEFT JOIN work_items l ON l.run_id=$1 AND l.unit_run=s.parent_run AND l.landed IS NOT NULL
+         WHERE s.parent_run IN (SELECT $1 UNION ALL
+               SELECT unit_run FROM work_items WHERE run_id=$1 AND landed IS NOT NULL)
+           AND s.liberties IS NOT NULL ORDER BY s.created_at,s.id",
     )
     .bind(run)
     .fetch_all(db)
     .await?;
     Ok(rows
         .into_iter()
-        .flat_map(|(step, round, unit, list)| {
-            let by = step_label(&step, round, unit);
+        .flat_map(|(step, round, unit, landed, list)| {
+            let mut by = step_label(&step, round, unit);
+            if let Some(unit) = landed {
+                by = format!("Unit {unit} · {by}");
+            }
             list.0.into_iter().map(move |l| Item {
                 what: l.what,
                 place: l.place,

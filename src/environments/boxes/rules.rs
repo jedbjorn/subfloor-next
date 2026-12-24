@@ -16,8 +16,8 @@ pub fn lane(login: &str) -> i16 {
     if login == crate::auth::LOCAL { 0 } else { 2 }
 }
 
-/// Every project role, in its own chat and in a sprint's DEV work. Planning,
-/// review and conclusion steps never take.
+/// Every project role, in its own chat and in a sprint's DEV work and
+/// verification. Planning, review and conclusion steps never take.
 pub fn may_take(role: &str, kind: &str) -> bool {
     matches!(role, "ADM" | "PLN" | "REV" | "DEV") && matches!(kind, "ask" | "build" | "sprint")
 }

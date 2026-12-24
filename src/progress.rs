@@ -168,7 +168,7 @@ fn timed(query: &str) -> String {
         "WITH measured AS (
             SELECT t.* FROM timed_deliveries t
             -- Units side by side wait for merges, which measure people.
-            WHERE t.delivery->>'parallel' IS NULL AND NOT EXISTS (
+            WHERE t.delivery->>'parallel' IS NULL AND t.delivery->>'branch' IS NULL AND NOT EXISTS (
               SELECT FROM jsonb_array_elements(t.delivery->'units') AS units(item)
               WHERE item->>'state' IS DISTINCT FROM 'done'
                  OR ((t.milestones->>'development1')::bigint >= run_ms(t.started_at)
@@ -471,6 +471,10 @@ fn steps(run: &Value, clock: &Value, success: bool, waits: &Waits) -> (Vec<Value
             phases.push(("review", round));
         }
     }
+    // Before the merge the finished work is used on a running copy.
+    if delivery["flow"] == 2 && delivery["part"].is_null() && !apart {
+        phases.push(("verifying", n));
+    }
     if concluded {
         phases.push(("concluding", n));
     }
@@ -493,6 +497,7 @@ fn steps(run: &Value, clock: &Value, success: bool, waits: &Waits) -> (Vec<Value
             "checking" => !receipt.is_null() || run["status"] == "verified",
             "driving" => !receipt["drive"].is_null(),
             "review" => !receipt["reviewer"].is_null() && !receipt["verdict"].is_null(),
+            "verifying" => !receipt["verified"].is_null(),
             "concluding" => !delivery["conclusion"].is_null(),
             _ => false,
         };
@@ -558,7 +563,10 @@ fn unit_steps(
     waits: &Waits,
 ) {
     let units = ordered_units(&run["delivery"]);
-    if units.is_empty() || run["delivery"]["parallel"] == true {
+    if units.is_empty()
+        || run["delivery"]["parallel"] == true
+        || !run["delivery"]["branch"].is_null()
+    {
         return;
     }
     let Some(dev) = steps.iter().position(|s| s["stage"] == "development") else {
@@ -662,7 +670,7 @@ pub(crate) fn project(mut run: Value) -> Value {
         return run;
     }
     let delivery = &run["delivery"];
-    let history = if delivery["parallel"] == true {
+    let history = if delivery["parallel"] == true || !delivery["branch"].is_null() {
         &Value::Null
     } else {
         &clock["forecast"]

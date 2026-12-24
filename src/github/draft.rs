@@ -40,8 +40,9 @@ pub(crate) fn wake() {
 }
 
 /// Bring this run's pull request up to date soon: its round went to review,
-/// or REV approved it. Nothing happens for a project without GitHub, with
-/// early drafts turned off, or for maintenance, whose PR exists already.
+/// or REV approved it. Nothing happens for a project without GitHub or for
+/// maintenance, whose PR exists already. With early drafts turned off it
+/// opens once the work waits for its merge.
 /// In a transaction, call `wake` after it commits.
 pub(crate) async fn again<'e>(db: impl PgExecutor<'e>, run: Uuid) -> sqlx::Result<()> {
     keep(db, run, true).await?;
@@ -60,8 +61,10 @@ async fn keep<'e>(db: impl PgExecutor<'e>, run: Uuid, due: bool) -> sqlx::Result
          SELECT r.id,p.id,CASE WHEN $2 THEN now() END FROM runs r
          JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id
          JOIN github_projects g ON g.project_id=p.id AND g.repository<>''
-         WHERE r.id=$1 AND p.draft_prs AND r.kind IN ('build','sprint')
+         WHERE r.id=$1 AND (p.draft_prs OR r.delivery->>'stage'='merging') AND r.kind IN ('build','sprint')
            AND r.delivery->>'maintenance_base' IS NULL
+           -- It lands on its sprint's branch (`conductor::landing`).
+           AND r.delivery#>>'{part,local}' IS DISTINCT FROM 'true'
          ON CONFLICT (run_id) DO UPDATE SET turn=draft_pulls.turn+1,failures=0,
             next_at=CASE WHEN $2 THEN now() END,note=CASE WHEN $2 THEN draft_pulls.note END",
     )
@@ -156,13 +159,15 @@ async fn process(app: &App, run: Uuid, turn: i64) -> anyhow::Result<()> {
             ended(app, run, turn, Some(note), None).await?;
         }
         (Err(Stop::Failed { note, .. }), _) => {
-            let failures: i32 = sqlx::query_scalar(
-                "UPDATE draft_pulls SET failures=failures+1 WHERE run_id=$1 RETURNING failures",
+            let (failures, merging): (i32, bool) = sqlx::query_as(
+                "UPDATE draft_pulls d SET failures=d.failures+1 FROM runs r WHERE d.run_id=$1 AND r.id=d.run_id
+                 RETURNING d.failures,coalesce(r.delivery->>'stage'='merging',false)",
             )
             .bind(run)
             .fetch_one(&app.db)
             .await?;
-            let next = (failures < TRIES).then(|| {
+            // Finished work waits for this pull request: it never gives up.
+            let next = (merging || failures < TRIES).then(|| {
                 let doubled = RETRY.0 * 2f64.powi(failures.clamp(1, 8) - 1);
                 watch::secs(doubled.min(RETRY.1))
             });
@@ -175,13 +180,17 @@ async fn process(app: &App, run: Uuid, turn: i64) -> anyhow::Result<()> {
 }
 
 /// Whether this round belongs on GitHub now. Without early drafts only an
-/// approved tree does, and only where a pull request is already open.
+/// approved tree does: of work that waits for its merge, or where a pull
+/// request is already open.
 async fn wanted(app: &App, work: &open::Work) -> sqlx::Result<bool> {
     if work.repository.is_none() {
         return Ok(false);
     }
     if work.early {
         return Ok(work.approved || work.in_review);
+    }
+    if work.merging {
+        return Ok(work.approved);
     }
     Ok(work.approved
         && sqlx::query_scalar("SELECT EXISTS(SELECT FROM pull_requests WHERE run_id=$1)")

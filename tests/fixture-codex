@@ -362,7 +362,7 @@ if not resumed:
         assert tools[-1]["type"] == "function" and not tools[-1]["deferLoading"]
         tools = tools[:-1]
     machines = tools[len(without_machines([t["name"] for t in tools])):]
-    assert not machines or not judging
+    assert not machines or not judging or prompt.startswith("Subfloor. Role DEV. Verification.")
     assert all(t["type"] == "function" and not t["deferLoading"] for t in machines)
     tools = tools[:len(tools) - len(machines)]
     assert [t["name"] for t in tools] == expected + (["subfloor_docs"] if guides else []) + research + records, \
@@ -553,10 +553,11 @@ if readonly and ("ASK_JOB" in request or request.startswith("Check the backgroun
     sys.dont_write_bytecode = True
     import fixture_jobs
     lead_research += fixture_jobs.ask(request)
-if mixed or "MIXED-FORGE" in request:
+# The tools stay with the thread: a resumed one names none.
+if mixed or "MIXED-FORGE" in request or resumed and "MIXED-SERIES" in request:
     sys.dont_write_bytecode = True
     import fixture_helpers
-    fixture_helpers.lead(params, session, turn, prompt, request, mixed)
+    fixture_helpers.lead(params, session, turn, prompt, request, mixed, resumed and "MIXED-SERIES" in request)
 aside = None
 if prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:")):
     sys.dont_write_bytecode = True
@@ -645,7 +646,8 @@ if "\nAssigned unit: " in prompt:
 
 if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
     import fixture_delivery
-    assert readonly == reviewing and not resumed
+    # DEV repairs in its own conversation; REV and PLN always start fresh.
+    assert readonly == reviewing and resumed == ("\nContinue this conversation: " in prompt)
     if pr_repair or "Dependabot PR #" in prompt:
         assert "Dependabot PR #" in prompt and (reviewing or pr_repair)
         command = "test ! -w . && " + ("test ! -s .git && cat package.json" if pr_repair else "cat changes.patch")
@@ -680,10 +682,13 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
 
-if not isolated and not readonly and "\nSprint unit: {" in prompt and "DO {" in request:
+if not isolated and not readonly and "\nSprint unit: {" in prompt and ("DO {" in request or " in Sprint #" in request):
     sys.dont_write_bytecode = True
     import fixture_parallel
     answer = fixture_parallel.build(prompt, request, resumed)
+    if "YOLO_" in prompt:
+        import fixture_yolo
+        answer = fixture_yolo.dev(prompt, answer)
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)

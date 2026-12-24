@@ -281,7 +281,7 @@ Checks W26 W24
 
 1. In a chat, say what you want done. For example, tell DEV **the invoice total comes out one short, fix it**. Settle the details in a message or two.
 2. The role's reply opens the launch form over the chat, filled in: **Quick fix** from DEV, **Sprint** from PLN, the scope, who runs it and the options you discussed. One line says what will happen. Anything the server changed is listed under it.
-3. Check it and press **Enter**, or choose the Start button. Nothing runs before that. **YOLO** is on only if you asked for it in your own message; the form quotes your words. **Merge approved units** is on unless [merging deploys](delivery.md#merge-a-pull-request-subfloor-opened); untick it to merge the pull requests yourself.
+3. Check it and press **Enter**, or choose the Start button. Nothing runs before that. **YOLO** is on only if you asked for it in your own message; the form quotes your words. **Merge when verified** is on unless [merging deploys](delivery.md#merge-a-pull-request-subfloor-opened); untick it to merge the pull request yourself.
 4. **Escape** keeps the proposal on the reply as a card with **Open**. A later proposal replaces it. A form does not open over a message you are typing; use **Open** on the card.
 
 A form from a Build or a turn you did not watch waits in **Check in**. A [mini-sprint](#start-a-role-on-a-task) has no form.
@@ -296,7 +296,7 @@ Checks W24 W05 W17 Q05
 
 1. In a Team project with a saved dev check, use the number on a Roadmap card with acceptance criteria. The number stays with the feature when you move it.
 2. In an idle chat, type **sprint. feature 42. go** with your number. **/sprint #42** works too. Add **with live drive** or **without live drive** for a one-off exception. The composer shows the feature, target, role presets, repair allowance and maximum turns. **Customize** lets you change this assignment.
-3. Send once. The sprint opens in a new DEV chat. With GitHub connected its approved PR merges once checks pass, unless [merging deploys](delivery.md#merge-a-pull-request-subfloor-opened) or nobody has said yet; choose **Pause merges** on the sprint card to keep it for yourself. It takes the scope from the feature, including linked decisions and specs. The original conversation stays separate. If the title matches several cards, choose the number first. A running agent still receives live steering.
+3. Send once. The sprint opens in a new DEV chat. With GitHub connected its PR merges once it is approved, verified and its checks pass, unless [merging deploys](delivery.md#merge-a-pull-request-subfloor-opened) or nobody has said yet; choose **Pause merges** on the sprint card to keep it for yourself. It takes the scope from the feature, including linked decisions and specs. The original conversation stays separate. If the title matches several cards, choose the number first. A running agent still receives live steering.
 
 Checks W21 W22 W06 W07 Q05
 

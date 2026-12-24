@@ -64,6 +64,7 @@ fn job(kind: &str, provider: &str, grant: Option<Grant>) -> Job {
         lead_research: grant,
         records: None,
         machines: None,
+        verifying: false,
         browser: None,
         questions: None,
         commands: Default::default(),

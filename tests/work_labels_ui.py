@@ -21,6 +21,7 @@ def exercise(h, project, fresh):
     h.wait_for(second, "verified")
     reader = {"provider": "claude", "workload": "big", "model": "sonnet"}
     lead = {"provider": "codex", "workload": "big", "model": "standard"}
+    h.earlier_flow()  # Its units in one run, one prompt after another.
     sprint = start("sprint", "Add both invoice amounts\nUNITS_CHAIN REV_REPAIR REV_LOW",
                    feature_id=launch["id"], planner=reader, reviewer=lead, selection=lead, max_units=3, repairs=1)
     result = h.wait_for(sprint, "verified")

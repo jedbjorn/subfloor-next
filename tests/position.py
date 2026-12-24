@@ -138,7 +138,7 @@ def check(h, project, fresh, root):
     h.wait_for(held, "cancelled")
     # The role that asked has its own questions with every message, and once.
     text = s.ask("repeat context", role="ADM")["answer"]
-    assert text.count("Which currency comes first?") == 1 and "Still open with the person" in text, text
+    assert text.count("- Q1") == 1 and "Still open with the person" in text, text
     print("✓ Live facts: work under way and finished, open questions, urgent flags and features", flush=True)
 
     # 4. A chat still at work closes out when it is done. The new one starts

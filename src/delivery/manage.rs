@@ -1,5 +1,5 @@
 //! Managing work that runs: pause and resume it or one of its units, change
-//! what starts first, tell DEV something. The person does it on its
+//! what starts first, go on without a unit, tell DEV something. The person does it on its
 //! card; the planner on the person's word in its chat (`routes`). A pause
 //! never cuts a turn off, and nothing here changes the spec or allows a merge.
 use super::Plan;
@@ -31,6 +31,10 @@ pub(super) enum Act {
         sprint: i32,
         units: Vec<i32>,
     },
+    Skip {
+        sprint: i32,
+        unit: i32,
+    },
     Tell {
         sprint: i32,
         #[serde(default)]
@@ -45,6 +49,7 @@ impl Act {
             Self::Pause { sprint, .. }
             | Self::Resume { sprint, .. }
             | Self::Order { sprint, .. }
+            | Self::Skip { sprint, .. }
             | Self::Tell { sprint, .. } => *sprint,
         }
     }
@@ -67,6 +72,23 @@ pub(crate) async fn set_hold(
 ) -> Api {
     hold(&app, &login, id, wish.unit, wish.paused).await?;
     Ok(Json(json!({"ok":true,"paused":wish.paused})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Skip {
+    unit: i32,
+}
+
+/// "Go on without it" on a unit that is stuck.
+pub(crate) async fn set_skip(
+    Shared(app): Shared<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Json(wish): Json<Skip>,
+) -> Api {
+    let out = skip(&app, &login, id, wish.unit).await?;
+    Ok(Json(json!({"ok":true,"units":out})))
 }
 
 /// The person's unfinished work, its row held.
@@ -118,6 +140,86 @@ pub(super) async fn hold(app: &App, login: &str, id: Uuid, unit: Option<i32>, on
     crate::conductor::parallel::wake();
     crate::scheduler::wake();
     Ok(())
+}
+
+/// Go on without a unit and what needs it: the sprint no longer waits for
+/// them, and its report says they were left out. Returns those units.
+pub(super) async fn skip(app: &App, login: &str, id: Uuid, unit: i32) -> Api<Vec<i32>> {
+    let mut tx = app.db.begin().await?;
+    if mine(&mut tx, login, id).await? != Some(true) {
+        return Err(conflict(
+            "Only a sprint whose units run side by side can go on without one.",
+        ));
+    }
+    let rows = sqlx::query_as::<_, (i32, Vec<i32>, bool, bool, Option<Uuid>, bool)>(
+        "SELECT w.unit,w.requires,w.state='done',w.kind='build',w.unit_run,
+            coalesce(s.delivery->>'flow','')='2'
+         FROM work_items w JOIN runs s ON s.id=w.run_id WHERE w.run_id=$1 ORDER BY w.unit FOR UPDATE OF w",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !rows.iter().any(|r| r.0 == unit && !r.2) {
+        return Err(conflict("That unit is done or not in this sprint."));
+    }
+    if rows.iter().any(|r| !r.5) {
+        return Err(conflict(
+            "This sprint has a pull request per unit. Cancel it to leave the rest out.",
+        ));
+    }
+    let needs: Vec<_> = rows.iter().map(|r| (r.0, r.1.as_slice())).collect();
+    let out = with_what_needs(&needs, unit);
+    if !rows.iter().any(|r| r.3 && !out.contains(&r.0)) {
+        return Err(conflict(
+            "That leaves nothing to build. Cancel the sprint instead.",
+        ));
+    }
+    sqlx::query(
+        "UPDATE work_items SET skipped=true,waits='Left out',state='done',ended_ms=coalesce(ended_ms,run_ms(clock_timestamp()))
+         WHERE run_id=$1 AND unit=ANY($2) AND state<>'done'",
+    )
+    .bind(id)
+    .bind(&out)
+    .execute(&mut *tx)
+    .await?;
+    let runs: Vec<Uuid> = rows
+        .iter()
+        .filter(|r| out.contains(&r.0) && !r.2)
+        .filter_map(|r| r.4)
+        .collect();
+    let stopping: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE runs SET cancel_requested=true,question=NULL,
+            status=CASE status WHEN 'running' THEN 'running' ELSE 'cancelled' END,
+            progress=CASE status WHEN 'running' THEN 'Stopping…' ELSE 'Left out of the sprint' END,
+            finished_at=CASE status WHEN 'running' THEN finished_at ELSE now() END
+         WHERE id=ANY($1) AND status IN ('queued','running','blocked') AND NOT cancel_requested
+         RETURNING id",
+    )
+    .bind(&runs)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    for run in stopping {
+        crate::scheduler::interrupt(run);
+    }
+    app.changed();
+    app.private_changed(login);
+    crate::conductor::parallel::wake();
+    crate::scheduler::wake();
+    Ok(out)
+}
+
+/// A unit with every unit that builds on it, directly or not.
+fn with_what_needs(units: &[(i32, &[i32])], unit: i32) -> Vec<i32> {
+    let mut out = vec![unit];
+    while let Some((next, _)) = units
+        .iter()
+        .find(|(u, needs)| !out.contains(u) && needs.iter().any(|n| out.contains(n)))
+    {
+        out.push(*next);
+    }
+    out.sort_unstable();
+    out
 }
 
 /// Put `first` before the other units that have not started, as far as what
@@ -325,6 +427,13 @@ mod tests {
         assert_eq!(arrange(&waiting, &[4, 2]), [1, 2, 3, 4]);
         assert_eq!(arrange(&waiting, &[4, 3, 2, 1]), [3, 4, 1, 2]);
         assert_eq!(arrange(&waiting, &[]), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn leaving_a_unit_out_takes_what_builds_on_it() {
+        let units: [(i32, &[i32]); 5] = [(1, &[]), (2, &[1]), (3, &[]), (4, &[3, 2]), (5, &[3])];
+        assert_eq!(with_what_needs(&units, 1), [1, 2, 4]);
+        assert_eq!(with_what_needs(&units, 5), [5]);
     }
 
     #[test]

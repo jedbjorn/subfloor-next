@@ -436,12 +436,15 @@ struct Sprint {
     owner: String,
     role: Option<String>,
     bound: Option<String>,
+    /// Merging deploys here: each pull request needs its own click.
+    deploys: bool,
 }
 
 async fn sprint(db: &mut sqlx::PgConnection, run: Uuid, login: &str) -> Api<Sprint> {
     let found = sqlx::query_as::<_, Sprint>(
-        "SELECT c.project_id AS project,c.owner_login AS owner,m.role,g.repository AS bound
-         FROM runs r JOIN conversations c ON c.id=r.conversation_id
+        "SELECT c.project_id AS project,c.owner_login AS owner,m.role,g.repository AS bound,
+            coalesce(p.merge_deploys,false) AS deploys
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id
          LEFT JOIN members m ON m.project_id=c.project_id AND m.login=$2
          LEFT JOIN github_projects g ON g.project_id=c.project_id AND g.repository<>''
          WHERE r.id=$1 AND (r.kind='sprint' OR r.delivery->>'agreed'='true') FOR SHARE OF r",
@@ -459,11 +462,13 @@ async fn sprint(db: &mut sqlx::PgConnection, run: Uuid, login: &str) -> Api<Spri
 
 async fn sprint_view(db: &PgPool, run: Uuid, can: bool) -> sqlx::Result<Value> {
     sqlx::query_scalar(
-        "SELECT jsonb_build_object('allowed',g.id IS NOT NULL,'can_change',$2,
+        "SELECT jsonb_build_object('allowed',g.id IS NOT NULL,'can_change',$2 AND p.merge_deploys IS NOT TRUE,
             'grant',CASE WHEN g.id IS NOT NULL THEN jsonb_build_object('by',g.granted_by,
                 'at',run_ms(g.granted_at),'via',g.via) END)
-         FROM (SELECT 1) one LEFT JOIN merge_grants g
-           ON g.sprint_run_id=$1 AND g.kind='sprint' AND g.revoked_at IS NULL",
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id
+         LEFT JOIN merge_grants g ON g.sprint_run_id=r.id AND g.kind='sprint' AND g.revoked_at IS NULL
+            AND p.merge_deploys IS NOT TRUE
+         WHERE r.id=$1",
     )
     .bind(run)
     .bind(can)
@@ -471,7 +476,8 @@ async fn sprint_view(db: &PgPool, run: Uuid, can: bool) -> sqlx::Result<Value> {
     .await
 }
 
-/// Whether this sprint's approved pull requests merge without a click.
+/// Whether this sprint's pull request merges without a click. Where merging
+/// deploys it never does, and nobody can change that here.
 pub(crate) async fn sprint_show(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
@@ -502,6 +508,11 @@ pub(crate) async fn sprint_set(
         return Err(denied());
     }
     if input.allow {
+        if s.deploys {
+            return Err(conflict(
+                "Merging deploys here. Merge the pull request itself once it is ready.",
+            ));
+        }
         let bound = s.bound.ok_or_else(|| {
             conflict("Connect this project to GitHub under Settings → GitHub first.")
         })?;
@@ -543,13 +554,19 @@ pub(crate) async fn sprint_set(
     Ok(Json(sprint_view(&app.db, run, true).await?))
 }
 
-/// Record "Merge approved units" for a sprint or a mini-sprint being
+/// Whether a finished pull request of project `p` waits for the person's
+/// click: merging publishes or deploys something, or nobody has said yet.
+/// Only a clear no lets the start of a sprint permit its merge. This is the
+/// one reading of the setting; everything else asks here.
+pub(crate) const MERGE_WAITS: &str = "(p.merge_deploys IS DISTINCT FROM false)";
+
+/// Record "Merge when verified" for a sprint or a mini-sprint being
 /// launched, in the launch transaction. Only the operator's own launch
-/// reaches this. It is on unless they turned it off (`wish`), and off unless
-/// they turned it on where merging deploys. While nobody has said whether it
-/// does, the run notes that its merges wait for the answer. Without a GitHub
-/// connection there is nothing to merge and nothing is recorded: "Allow
-/// merges" on the sprint grants it after connecting.
+/// reaches this. Where merging deploys no launch grants it: the pull request
+/// waits for their click. While nobody has said whether it does, the run
+/// notes that its merge waits for the answer. A no of their own (`wish`)
+/// stands. Without a GitHub connection there is nothing to merge and nothing
+/// is recorded: "Allow merges" on the sprint grants it after connecting.
 pub(crate) async fn launch_grant(
     tx: &mut sqlx::PgConnection,
     project: Uuid,
@@ -567,9 +584,10 @@ pub(crate) async fn launch_grant(
     let Some((bound, deploys)) = bound else {
         return Ok(());
     };
-    match wish.or(deploys.map(|deploys| !deploys)) {
-        Some(true) => {}
-        Some(false) => return Ok(()),
+    match deploys {
+        _ if wish == Some(false) => return Ok(()),
+        Some(false) => {}
+        Some(true) => return Ok(()),
         None => {
             sqlx::query("UPDATE runs SET merge_asks=true WHERE id=$1")
                 .bind(run)
@@ -592,7 +610,8 @@ pub(crate) async fn launch_grant(
 }
 
 /// Save whether merging deploys. Work whose merges waited for the answer may
-/// merge when it does not, as its owner's launch, and else waits for a click.
+/// merge when it does not, as its owner's launch. When it does, every pull
+/// request waits for its own click, also under a word given before.
 /// Call `answered` once this is committed.
 pub(crate) async fn save_deploys(
     tx: &mut sqlx::PgConnection,
@@ -620,6 +639,13 @@ pub(crate) async fn save_deploys(
         .execute(&mut *tx)
         .await?;
     }
+    // Look again at what waits: the answer may change what counts.
+    sqlx::query(
+        "UPDATE pull_requests SET merge_next_at=now() WHERE project_id=$1 AND state='open'",
+    )
+    .bind(project)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "UPDATE runs r SET merge_asks=false FROM conversations c
          WHERE r.merge_asks AND c.id=r.conversation_id AND c.project_id=$1",
@@ -652,11 +678,11 @@ pub(crate) async fn settings(
     Extension(Operator(login)): Extension<Operator>,
     Path(project): Path<Uuid>,
 ) -> Api {
-    let (mut settings, path): (Value, String) = sqlx::query_as(
-        "SELECT jsonb_build_object('follow_checkout',p.follow_checkout,'draft_prs',p.draft_prs,'merge_deploys',p.merge_deploys,'can_edit',m.role='admin',
+    let (mut settings, path): (Value, String) = sqlx::query_as(&format!(
+        "SELECT jsonb_build_object('follow_checkout',p.follow_checkout,'draft_prs',p.draft_prs,'merge_deploys',p.merge_deploys,'merge_waits',{MERGE_WAITS},'can_edit',m.role='admin',
             'github',EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>'')),p.path
          FROM projects p JOIN members m ON m.project_id=p.id WHERE p.id=$1 AND m.login=$2",
-    )
+    ))
     .bind(project)
     .bind(&login)
     .fetch_one(&app.db)
@@ -704,6 +730,7 @@ pub(crate) async fn configure(
 #[derive(sqlx::FromRow)]
 struct Row {
     id: Uuid,
+    run: Uuid,
     project_id: Uuid,
     repository: String,
     number: i32,
@@ -739,7 +766,7 @@ impl Row {
 
 async fn load(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Row>> {
     sqlx::query_as(
-        "SELECT p.id,p.project_id,p.repository,p.number,p.branch,p.head_sha,p.approved_tree,
+        "SELECT p.id,p.run_id AS run,p.project_id,p.repository,p.number,p.branch,p.head_sha,p.approved_tree,
             p.ci_state,p.ci_head,g.repository AS bound,g.revision,coalesce(g.ci,'off') AS ci,
             coalesce(r.delivery#>>'{rounds,-1,ci,judged}'='true',false) AS judged,
             c.owner_login AS owner,
@@ -772,12 +799,10 @@ struct Grant {
 /// The live grants covering this pull request, with their givers' roles now.
 async fn grants(db: &PgPool, row: &Row) -> sqlx::Result<Vec<Grant>> {
     sqlx::query_as(
-        "SELECT g.id,g.pr_id IS NULL AS standing,g.repository,g.granted_by,m.role FROM merge_grants g
-         JOIN pull_requests p ON p.id=$1
+        "SELECT g.id,g.pr_id IS NULL AS standing,g.repository,g.granted_by,m.role
+         FROM pull_requests p CROSS JOIN LATERAL merge_word(p) g
          LEFT JOIN members m ON m.project_id=g.project_id AND m.login=g.granted_by
-         WHERE g.revoked_at IS NULL AND g.project_id=p.project_id
-           AND (g.pr_id=p.id OR g.sprint_run_id=granting_sprint(p.run_id))
-         ORDER BY g.kind='pr' DESC,g.granted_at",
+         WHERE p.id=$1 ORDER BY g.kind='pr' DESC,g.granted_at",
     )
     .bind(row.id)
     .fetch_all(db)
@@ -1040,7 +1065,20 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
             Err(w) => return Ok(wait(app, &row, Some(w), None).await?),
         }
     }
-    if let Err(w) = mergeable_gate(pr.mergeable.as_deref()) {
+    let gate = mergeable_gate(pr.mergeable.as_deref());
+    if matches!(gate, Ok(()) | Err(Wait::Behind | Wait::Conflicted)) {
+        // Someone else's merge may have changed the same files since REV and
+        // the verification saw this.
+        match crate::conductor::merging::up_to_date(app, row.run, gate == Err(Wait::Behind)).await {
+            Ok(false) => {}
+            Ok(true) => return Ok(wait(app, &row, Some(Wait::Behind), None).await?),
+            Err(error) => {
+                eprintln!("Merge: {}#{} waits: {error:#}", row.repository, row.number);
+                return Ok(wait(app, &row, Some(Wait::Github), None).await?);
+            }
+        }
+    }
+    if let Err(w) = gate {
         return Ok(wait(app, &row, Some(w), None).await?);
     }
     if pr.draft {
@@ -1074,13 +1112,14 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
             return Ok(wait(app, &row, Some(Wait::Github), None).await?);
         }
     };
-    // Decide: the grant must still be live while the merge is recorded as
-    // started. A revocation either lands first or sees this row.
+    // Decide: the grant must still count while the merge is recorded as
+    // started. A revocation, or the answer that merging deploys, either lands
+    // first or sees this row.
     let mut tx = app.db.begin().await?;
     let still: Option<Uuid> = sqlx::query_scalar(
-        "SELECT g.id FROM merge_grants g JOIN pull_requests p ON p.id=$2
-         WHERE g.id=$1 AND g.revoked_at IS NULL
-           AND (g.pr_id=p.id OR g.sprint_run_id=granting_sprint(p.run_id)) FOR SHARE OF g",
+        "SELECT g.id FROM merge_grants g JOIN pull_requests p ON p.id=$2 JOIN projects j ON j.id=p.project_id
+         WHERE g.id=$1 AND g.revoked_at IS NULL AND (g.pr_id=p.id
+           OR (g.sprint_run_id=granting_sprint(p.run_id) AND j.merge_deploys IS NOT TRUE)) FOR SHARE OF g,j",
     )
     .bind(grant.id)
     .bind(row.id)
@@ -1478,26 +1517,27 @@ async fn tick(app: &App, stop: &tokio::sync::watch::Receiver<bool>) -> sqlx::Res
     Ok(next.unwrap_or(f64::MAX))
 }
 
-/// Pull requests whose merge waits on the person: approval on GitHub. For
+/// Pull requests whose merge waits on the person: their word, or approval on GitHub. For
 /// Check in, for the people who may merge them.
 pub(crate) async fn waiting_on(db: &PgPool, login: &str) -> sqlx::Result<Value> {
     sqlx::query_scalar(
         "SELECT coalesce(jsonb_agg(jsonb_build_object('run_id',p.run_id,'project_id',p.project_id,
                 'project_name',pj.name,'number',p.number,'repository',p.repository,
                 'url','https://github.com/'||p.repository||'/pull/'||p.number,
-                'conversation_id',c.id,'since',run_ms(coalesce(p.merge_checked_at,r.finished_at)))
+                'conversation_id',c.id,'since',run_ms(coalesce(p.merge_checked_at,r.finished_at,p.updated_at)))
                 ||CASE WHEN p.merge_wait IN ('approval','blocked') THEN jsonb_build_object('wait',p.merge_wait)
                   ELSE jsonb_build_object('wait','yours','unit',u.unit,'starts',(
                     SELECT coalesce(jsonb_agg(n.unit ORDER BY n.position),'[]') FROM work_items n
                     WHERE n.run_id=u.run_id AND n.state='pending' AND u.unit=ANY(n.requires))) END
-                ORDER BY coalesce(p.merge_checked_at,r.finished_at) DESC),'[]')
+                ORDER BY coalesce(p.merge_checked_at,r.finished_at,p.updated_at) DESC),'[]')
          FROM pull_requests p JOIN projects pj ON pj.id=p.project_id
          JOIN runs r ON r.id=p.run_id JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=p.project_id AND m.login=$1
          LEFT JOIN work_items u ON u.unit_run=r.id
-         -- An approved unit nobody allowed to merge yet: its sprint waits.
-         WHERE (p.merge_wait IN ('approval','blocked') OR (r.status='verified'
-                AND EXISTS(SELECT FROM runs s WHERE s.id=u.run_id AND s.status IN ('running','blocked') AND NOT s.cancel_requested)
+         -- Finished work, or an earlier sprint's approved unit, that nobody allowed to merge yet.
+         WHERE (p.merge_wait IN ('approval','blocked') OR ((r.status='running' AND NOT r.cancel_requested
+                  AND r.delivery->>'stage'='merging' OR r.status='verified'
+                AND EXISTS(SELECT FROM runs s WHERE s.id=u.run_id AND s.status IN ('running','blocked') AND NOT s.cancel_requested))
                 AND NOT EXISTS(SELECT FROM merge_grants g WHERE g.revoked_at IS NULL AND g.project_id=p.project_id
                     AND (g.pr_id=p.id OR g.sprint_run_id=granting_sprint(r.id)))))
            AND p.state='open'

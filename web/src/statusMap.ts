@@ -2,7 +2,7 @@
 // language (lib/ui/status). Screens ask here which state to draw; none of
 // them picks a glyph or a colour itself.
 import { mostSerious, type StatusState } from './lib/ui/status/states.ts'
-import type { JobSummary, ProjectBadge, Status as RunStatus, UnitRun } from './api'
+import type { JobSummary, ProjectBadge, Status as RunStatus, UnitRun, Verified } from './api'
 import type { Level } from './attention'
 
 /** What a run row knows beyond its status. */
@@ -39,7 +39,7 @@ export function runState(status: RunStatus, view: RunView = {}): StatusState {
   if (status === 'running' && view.jobs) return 'waiting'
   switch (status) {
     case 'queued': return 'waiting'
-    case 'running': return view.stage === 'review' ? 'review' : view.stage === 'repair' ? 'returned' : 'working'
+    case 'running': return view.stage === 'merging' ? 'waiting' : view.stage === 'review' ? 'review' : view.stage === 'repair' ? 'returned' : 'working'
     case 'complete':
     case 'verified': return 'done'
     case 'cancelled': return 'stopped'
@@ -57,6 +57,12 @@ export const jobStates: Record<JobSummary['state'], StatusState> = {
 /** A saved check, a named check or a component test. */
 export const checkStates: Record<'passed' | 'failed' | 'blocked' | 'pending' | 'running' | 'skipped', StatusState> = {
   passed: 'done', failed: 'failed', blocked: 'blocked', pending: 'waiting', running: 'working', skipped: 'stopped',
+}
+
+/** What a verification saw of one criterion. */
+export const seenStates: Record<Verified['criteria'][number]['result'], [StatusState, string]> = {
+  seen: ['done', 'Seen working'], failed: ['failed', 'Failed'],
+  production: ['waiting', 'Only in production'], not_verified: ['stopped', 'Not verified'],
 }
 
 /** A project's activity badge in the drawer. Finished work does not ask for the eye. */
@@ -106,6 +112,7 @@ export function unitStatus(label: string): StatusState {
 
 /** A unit that runs side by side with others; `yours`: its merge waits for the person. */
 export function unitRunState(unit: UnitRun, yours = false): { state: StatusState; label: string } {
+  if (unit.left_out) return { state: 'stopped', label: 'Left out' }
   if (unit.question) return { state: 'you', label: 'Question for you' }
   if (unit.state === 'done') return { state: 'done', label: 'Done' }
   if (unit.state === 'pending') return { state: 'waiting', label: 'Not started' }

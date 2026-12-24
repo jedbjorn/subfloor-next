@@ -1018,6 +1018,9 @@ while True:
         else:
             Path("calculator.py").write_text("def add(a, b):\n    return a + b\n")
             answer = fixture_units.BUILD
+    elif "edit" in allowed and "\nSprint unit: {" in prompt and " in Sprint #" in request:
+        import fixture_parallel
+        answer = fixture_parallel.build(prompt, request, resumed)
     elif "edit" in allowed:
         if prompt.startswith("Subfloor. Role DEV. One authorized repair."):
             assert "missing addition regression test" in prompt

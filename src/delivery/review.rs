@@ -220,7 +220,8 @@ impl Sprint<'_> {
     ) -> Result<String> {
         let (round, previous) = self.plan.rounds.split_last().context("Missing candidate")?;
         let history:Vec<_>=previous.iter().map(|r|json!({
-            "tree":r.tree,"assessment":r.assessment,"check":r.check,"drive_passed":r.drive.as_ref().map(|d|d.passed)
+            "tree":r.tree,"assessment":r.assessment,"check":r.check,"drive_passed":r.drive.as_ref().map(|d|d.passed),
+            "used":r.verified
         })).collect();
         let instructions = if previous.is_empty() {
             String::new()
@@ -263,7 +264,7 @@ Assess each agreed requirement against the changes from base {base}, the code in
 {source}
 {instructions}
 {sync}{allowance} A failing check or required interaction precludes approval. Missing essential evidence is inconclusive, or stalled with the reason.
-{drive_guidance}{unit_guidance}Agreed requirements: {scope}
+{drive_guidance}{unit_guidance}{linked}Agreed requirements: {scope}
 Candidate patches: {changes}
 Host dev evidence: {evidence}
 {checks}Return one JSON object. Copy the tree, choose one verdict (approved, changes_requested, stalled, failed or inconclusive), give evidence and reasons, and state blocking gaps (empty for approval). {guide}
@@ -273,11 +274,14 @@ Host dev evidence: {evidence}
             } else {
                 ""
             },
-            unit_guidance = if self.plan.multi() {
+            unit_guidance = if self.plan.joined() {
+                branch::JOINED
+            } else if self.plan.multi() {
                 "Judge the integrated work against the whole assignment. An investigation report is a private observation: verify it in the checkout and never copy it into shared project material.\n"
             } else {
                 ""
             },
+            linked = self.plan.linked_review(),
             guidance = concat!(
                 include_str!("reviewer.md"),
                 "\n",

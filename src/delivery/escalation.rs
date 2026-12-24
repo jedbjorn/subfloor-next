@@ -81,6 +81,14 @@ fn checks_question(round: usize, failing: &str) -> String {
     )
 }
 
+/// The same check-in when REV approved and it still fails in use.
+fn verify_question(round: usize, failing: &str) -> String {
+    let failing: String = failing.chars().take(200).collect();
+    format!(
+        "Round {round} was approved, but it still fails when it is used: {failing}. Nothing is merged. Keep repairing or stop?"
+    )
+}
+
 impl Plan {
     /// The zero-based round to repair when the operator said keep going.
     pub(crate) fn resume_after(&self) -> Option<usize> {
@@ -163,7 +171,9 @@ impl Sprint<'_> {
                 )
                 .await;
         }
-        let text = if self.plan.red(attempt) {
+        let text = if self.plan.fell_through(attempt) {
+            verify_question(seen, &self.plan.not_working(attempt))
+        } else if self.plan.red(attempt) {
             checks_question(seen, &objections)
         } else {
             question(seen, &objections, rewrite)
@@ -335,9 +345,13 @@ pub(crate) async fn answer(
             sqlx::query("UPDATE runs SET delivery=$2,question=NULL,progress=$3 WHERE id=$1")
                 .bind(id)
                 .bind(Json(&plan))
-                .bind(format!(
-                    "You stopped after round {round} of review. REV still requests changes."
-                ))
+                .bind(if plan.fell_through(round.saturating_sub(1)) {
+                    format!("You stopped after round {round}. It still fails when it is used.")
+                } else {
+                    format!(
+                        "You stopped after round {round} of review. REV still requests changes."
+                    )
+                })
                 .execute(&mut *tx)
                 .await?;
             json!({"ok":true})
@@ -349,6 +363,14 @@ pub(crate) async fn answer(
                 open.choice = Some("rewrite".into());
             }
             rewritten = plan.part().map(|p| p.sprint);
+            let number: Option<i32> = if kind == "sprint" || rewritten.is_some() {
+                sqlx::query_scalar("SELECT number FROM work_labels WHERE run_id=$1")
+                    .bind(rewritten.unwrap_or(id))
+                    .fetch_optional(&mut *tx)
+                    .await?
+            } else {
+                None
+            };
             sqlx::query(
                 "UPDATE runs SET delivery=$2,question=NULL,status='cancelled',cancel_requested=true,
                     progress='Cancelled to rewrite the spec' WHERE id=$1",
@@ -358,7 +380,7 @@ pub(crate) async fn answer(
             .execute(&mut *tx)
             .await?;
             json!({"ok":true,"feature_id":feature,"conversation_id":conversation,
-                "round":round,"objections":objections})
+                "round":round,"objections":objections,"sprint":number})
         }
         _ => return Err(crate::bad("Choose keep going or stop.")),
     };

@@ -179,6 +179,8 @@ async fn configure(
     tx.commit().await?;
     // A changed connection lets parked pull requests be read again.
     watch::wake();
+    // Without one, finished work that waited for its merge concludes.
+    crate::conductor::parallel::wake();
     app.changed();
     Ok(Json(json!(saved)))
 }

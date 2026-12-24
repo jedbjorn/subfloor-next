@@ -196,6 +196,12 @@ fn a_turn_reaches_only_its_projects_machines() {
                 job.kind = kind.into();
                 assert!(offered(&job).is_none(), "{kind}");
             }
+            // The verification of finished work reads the candidate like REV
+            // and tries it on a machine.
+            job.kind = "review".into();
+            job.verifying = true;
+            assert!(offered(&job).is_some());
+            job.verifying = false;
             job.kind = "build".into();
             job.bot_pr = true;
             assert!(offered(&job).is_none());

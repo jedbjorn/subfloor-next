@@ -15,7 +15,7 @@ export type LaunchValues = {
   chosen: { DEV: boolean; REV: boolean; PLN: boolean }
   review: boolean; plan: boolean; drive: boolean; repairs: RepairLimit; maxUnits: UnitLimit
   wake: boolean
-  /** Merge approved units. Unset, the project decides. */
+  /** Merge when verified. Unset, the project decides. */
   merge?: boolean
   /** Other switches, by key (`launchOptions.ts`). */
   more: Record<string, boolean>

@@ -89,7 +89,10 @@ def exercise(h, project):
     # 1. A server restart during unit two of three: unit two runs again in
     # the same worktree with its edits, unit one is not run again, no usage
     # is recorded twice, and the sprint finishes.
+    # A sprint from before the sprint branch: its units share one worktree.
+    h.earlier_flow()
     work = sprint("Add the two invoice amounts UNITS_TRAILING UNITS_SECOND_HOLD")
+    h.earlier_flow(False)
     first = unit(work, 2)
     assert usage(first) == "plan,unit1", usage(first)
     assert steps(work) == "plan:complete:0,unit:1:complete:0,unit:2:running:0", steps(work)

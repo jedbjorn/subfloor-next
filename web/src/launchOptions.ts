@@ -31,6 +31,8 @@ export interface LaunchProposal {
   /** Models the person named for a seat. */
   models?: Partial<Record<Seat, Lead>>
   units?: number
+  /** The sprint this one goes on from, and the finished units it keeps. */
+  continues?: { id: string; number: number; units: string[]; stops: boolean }
   /** Plain switches the role set. */
   options?: Record<string, boolean>
   /** Switches only the person can grant, each with the person's own words. */
@@ -77,7 +79,7 @@ export interface LaunchSwitch {
 
 export const launchSwitches: LaunchSwitch[] = [
   { key: 'live_drive', field: 'live_drive', label: 'Live drive', kinds: ['mini-sprint', 'sprint'] },
-  { key: 'merge', field: 'merge_approved', label: 'Merge approved units', kinds: ['mini-sprint', 'sprint'] },
+  { key: 'merge', field: 'merge_approved', label: 'Merge when verified', kinds: ['mini-sprint', 'sprint'] },
   { key: 'repair', field: 'repairs', label: 'Automatic repair', kinds: ['mini-sprint', 'sprint'], more: true },
   { key: 'wake', field: 'wake_on_jobs', label: 'Wake DEV when jobs finish', kinds: ['quick-fix', 'sprint'], more: true },
   { key: 'yolo', field: 'yolo', label: 'YOLO', kinds: ['mini-sprint', 'sprint'], grant: true, review: true,

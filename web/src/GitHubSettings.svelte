@@ -88,11 +88,11 @@
           <p class="dim small">CI starts right away. The PR says “Not reviewed” until REV approves.</p>
           {#if mergeSettings.merge_deploys === null}
           <MergeQuestion/>
-          <p class="dim small">Until an admin answers, sprints leave their pull requests for you to merge.</p>
+          <p class="dim small">Until an admin answers, a sprint leaves its finished PR for you to merge.</p>
           {:else}
           <Checkbox bind:checked={mergeSettings.merge_deploys} disabled={busy || ws.stale || !mergeSettings.can_edit}
             onchange={e => set('merge_deploys', e.currentTarget.checked)}>Merging deploys to production</Checkbox>
-          <p class="dim small">{mergeSettings.merge_deploys ? 'A sprint leaves its pull requests for you to merge.' : 'A sprint merges each approved PR once its checks pass.'}</p>
+          <p class="dim small">{mergeSettings.merge_deploys ? 'A sprint leaves its finished PR for you to merge.' : 'A sprint merges its verified PR once its checks pass.'}</p>
           {/if}
         {/if}
       {:else if settings.can_bind}

@@ -362,6 +362,7 @@ async fn job(app: &App, chat: &Chat) -> Result<Job> {
     );
     let mut job = Job {
         closing: true,
+        verifying: false,
         bot_pr: false,
         mixed: chat.helpers.clone().map(|choices| crate::helpers::Grant {
             app: app.clone(),

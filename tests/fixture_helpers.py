@@ -85,7 +85,7 @@ def consult(request, call):
     return " Consulted twice."
 
 
-def lead(params, session, turn, prompt, request, mixed):
+def lead(params, session, turn, prompt, request, mixed, kept=False):
     """Codex's own calls of the tool, past what `consult` covers."""
     assert not any(val in prompt for val in ("private-question", "private-reply"))
     repairing = prompt.startswith("Subfloor. Role DEV. One authorized repair.")
@@ -93,6 +93,9 @@ def lead(params, session, turn, prompt, request, mixed):
         tool = next(t for t in params["dynamicTools"] if t["name"] == "consult_helper")
         workloads = tool["inputSchema"]["properties"]["workload"]["enum"]
         assert "consult_helper asks another model for advice" in prompt or repairing
+    elif kept:
+        assert repairing and "dynamicTools" not in params
+        workloads, mixed = ["quick", "medium"], True
     else:
         workloads = ["quick"]
         assert "consult_helper" not in prompt

@@ -12,6 +12,7 @@ mod approval;
 pub(crate) mod baseline;
 pub(crate) mod bot_pr;
 pub(crate) mod boxes;
+pub(crate) mod branch;
 pub(crate) mod bundle;
 pub(crate) mod checks;
 mod claude;
@@ -98,6 +99,9 @@ pub struct Job {
     /// The project's other machines; `broker::offered` decides per
     /// turn.
     pub machines: Option<crate::environments::broker::Grant>,
+    /// The verification of finished work: a step that only reads the
+    /// candidate, and may use the project's machines.
+    pub verifying: bool,
     /// The owner's own browser, in their chats.
     pub browser: Option<crate::operator_browser::Grant>,
     /// Questions to the person; `questions::offered` decides per turn.

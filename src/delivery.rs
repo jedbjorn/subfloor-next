@@ -3,19 +3,24 @@
 //! (`steps`, driven by `crate::conductor`): a step cut off by a restart runs
 //! again from the worktree, and a step whose results are recorded never does.
 mod bot_pr;
+pub(crate) mod branch;
 pub(crate) mod card;
 pub(crate) mod ci;
 pub(crate) mod escalation;
 pub(crate) mod flags;
 pub(crate) mod limits;
+pub(crate) mod linked;
 pub(crate) mod manage;
+mod merge;
 pub(crate) mod parallel;
 mod planning;
 mod review;
 pub(crate) mod routes;
 mod steps;
 pub(crate) mod sync;
+mod thread;
 mod units;
+mod verify;
 pub(crate) mod yolo;
 use escalation::{Escalation, review_rounds};
 use planning::{Conclusion, Specification};
@@ -77,8 +82,21 @@ pub(crate) struct Plan {
     #[serde(default)]
     units: Vec<units::Unit>,
     active_unit: Option<usize>,
-    /// Units that build run side by side, each with its own pull request.
-    /// A sprint without it, or from before it, goes unit by unit.
+    /// `branch::FLOW`: the units land on one branch, and the whole goes to
+    /// GitHub in one pull request. Work from before it has none and ends as
+    /// it was started.
+    #[serde(default, skip_serializing_if = "zero")]
+    flow: u8,
+    /// The sprint branch with every unit on it, once this record holds their
+    /// joined work as its own candidate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
+    /// The stopped sprint this one goes on from (`linked`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    linked: Option<linked::Linked>,
+    /// Units that build run side by side: each on the sprint branch, or in
+    /// earlier work with its own pull request. Without it the work goes unit
+    /// by unit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     parallel: bool,
     /// The default branch with every unit in it, for PLN to conclude on.
@@ -143,6 +161,9 @@ struct Round {
     /// The default branch made this round, not DEV's own work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sync: Option<sync::Synced>,
+    /// What this tree did on a running copy, once REV approved it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    verified: Option<verify::Verified>,
     #[serde(flatten)]
     assessment: Option<Assessment>,
 }
@@ -152,6 +173,9 @@ pub(crate) const MAX_UNITS: u8 = 10;
 
 fn one() -> u8 {
     1
+}
+fn zero(n: &u8) -> bool {
+    *n == 0
 }
 fn legacy() -> bool {
     true
@@ -308,6 +332,13 @@ pub(crate) async fn plan(
         max_units,
         units: Vec::new(),
         active_unit: None,
+        flow: if planner.is_some() || (quick && mini) {
+            branch::FLOW
+        } else {
+            0
+        },
+        branch: None,
+        linked: None,
         parallel: false,
         merged: None,
         part: None,
@@ -454,7 +485,7 @@ impl Sprint<'_> {
                 self.id,
                 &self.plan.units,
                 self.plan.rounds.len(),
-                self.plan.parallel,
+                self.plan.parallel || self.plan.joined(),
             )
             .await?;
         }
@@ -537,7 +568,9 @@ impl Sprint<'_> {
         self.plan.stage = stage.into();
         self.plan.ending = None;
         // YOLO work that ended before its check still shows what it took.
-        if self.plan.yolo && self.plan.liberties.is_none() {
+        // Those of a unit that lands are on its sprint's list.
+        let listed = status == "verified" && self.plan.lands();
+        if self.plan.yolo && self.plan.liberties.is_none() && !listed {
             self.plan.liberties = Some(
                 self.unchecked_report(if self.plan.parallel {
                     "Each unit's own liberties were checked with it."
@@ -546,7 +579,7 @@ impl Sprint<'_> {
                 })
                 .await?,
             );
-        } else if !self.plan.yolo {
+        } else if !self.plan.yolo && !listed {
             self.plan.liberties = yolo::decided(&self.app.db, self.id).await?;
         }
         // Confirm the approved tree before the transaction: the project row
@@ -568,10 +601,9 @@ impl Sprint<'_> {
             );
             card::settle(&mut tx, self.id, &self.plan).await?;
         }
-        // Preserve the DEV session only when it represents the complete
-        // approved conversation. A fresh repair sees a bounded assignment, so
-        // its session cannot stand in for the owning chat on the next turn.
-        let resume = status == "verified" && self.plan.rounds.len() == 1;
+        // The chat goes on in DEV's conversation where that holds all of the
+        // approved work (`thread`).
+        let resume = status == "verified";
         // The DEV step that made the candidate ended before this one: its
         // session is on its own row.
         let (session, compacted) = match candidate.session {
@@ -594,7 +626,7 @@ impl Sprint<'_> {
         .execute(&mut *tx)
         .await?;
         self.sync_units(&mut tx).await?;
-        if status == "verified" && self.plan.multi() {
+        if status == "verified" && self.plan.multi() && !self.plan.joined() {
             crate::conductor::items::approve(
                 &mut tx,
                 self.id,
@@ -631,24 +663,6 @@ impl Sprint<'_> {
         tx.commit().await?;
         crate::github::draft::wake();
         Ok(())
-    }
-
-    /// The session of the DEV turn that made the first candidate, when it
-    /// holds the whole conversation: a single delivery's development, or
-    /// the last unit when it builds and no unit started from a fresh handoff.
-    async fn dev_session(&self) -> Result<(Option<Uuid>, bool)> {
-        if self.plan.multi() && !self.plan.whole_thread() {
-            return Ok((None, false));
-        }
-        let row = sqlx::query_as::<_, (Uuid, bool)>(
-            "SELECT session_id,native_compacted FROM runs WHERE parent_run=$1
-               AND step IN ('develop','unit') AND session_id IS NOT NULL
-             ORDER BY created_at DESC,id DESC LIMIT 1",
-        )
-        .bind(self.id)
-        .fetch_optional(&self.app.db)
-        .await?;
-        Ok(row.map_or((None, false), |(s, c)| (Some(s), c)))
     }
 
     async fn choose(
@@ -744,8 +758,11 @@ impl Sprint<'_> {
             "linked_scope": self.scope,"project_decisions":self.plan.decisions,
             "spec": lean(json!({"spec":self.plan.spec()}))["spec"],
             "units":lean(json!(self.plan.review_units()))});
+        if let Some(kept) = self.plan.kept_units() {
+            scope["kept_units"] = lean(kept);
+        }
         if let Some(part) = &self.plan.part {
-            scope["sprint_unit"] = lean(part.describe());
+            scope["sprint_unit"] = lean(part.judged());
         }
         Ok(scope.to_string())
     }
@@ -767,7 +784,7 @@ impl Sprint<'_> {
         models::record(self.app, self.id, &result.telemetry, step, route).await?;
         let session = result.session.context("Missing provider session.")?;
         ensure!(
-            !self.sessions.contains(&session),
+            job.session == Some(session) || !self.sessions.contains(&session),
             "A handoff did not start a fresh provider session."
         );
         self.sessions.push(session);
@@ -999,8 +1016,10 @@ impl Sprint<'_> {
         self.plan.repair_route_reason = reason.clone();
         self.save(
             "repair",
-            &if self.plan.conflicted(attempt) {
-                "DEV is resolving the conflicts with the default branch".to_owned()
+            &if let Some(why) = self.plan.conflict(attempt) {
+                why
+            } else if self.plan.fell_through(attempt) {
+                "DEV is fixing what failed in the verification".to_owned()
             } else if self.plan.red(attempt) {
                 "DEV is repairing the checks that failed on GitHub".to_owned()
             } else {
@@ -1018,8 +1037,9 @@ impl Sprint<'_> {
 {chat}{interactive}{question}
 Agreed requirements: {scope}
 Major findings: {findings}
-{checks}Host dev evidence: {evidence}
+{verification}{checks}Host dev evidence: {evidence}
 "#,
+            verification = self.plan.verification_findings(attempt),
             scope = self.scope(job).await?,
             guidance = include_str!("delivery/developer.md"),
             communication = self.dev_communication(),
@@ -1063,7 +1083,8 @@ Major findings: {findings}
         }
         self.begin(job, "DEV", None, "repair", attempt, reason.as_deref())
             .await?;
-        let mut result = self.develop(job, stop).await?;
+        job.session = self.dev_thread(&lead).await?;
+        let mut result = self.develop_on(job, stop).await?;
         self.record(
             job,
             if attempt == 0 { "repair" } else { "repair2" },

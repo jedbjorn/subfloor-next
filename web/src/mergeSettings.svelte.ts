@@ -4,6 +4,8 @@ type Settings = {
   github: boolean; follow_checkout: boolean; draft_prs: boolean; can_edit: boolean
   /** Whether merging deploys. Null: nobody said yet. */
   merge_deploys: boolean | null
+  /** A pull request here waits for the person's click: merging deploys, or nobody said yet. */
+  merge_waits: boolean
   /** The default branch, while that is asked. */
   branch?: string | null
 }
@@ -17,6 +19,7 @@ class MergeSettings {
   follow_checkout = $state(true)
   draft_prs = $state(true)
   merge_deploys = $state<boolean | null>(null)
+  merge_waits = $state(true)
   branch = $state<string | null>()
   can_edit = $state(false)
   private project?: string

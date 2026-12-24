@@ -180,7 +180,7 @@ def exercise(root, project, request, update, sql):
     assert delivery["stage"]=="concluded" and delivery["plan"]["spec"]==SPEC
     assert request(url+"/runs",body,remote=MEMBER)==started
     assert sql(f"SELECT string_agg(step,',' ORDER BY recorded_at) FROM model_usage WHERE run_id='{rid}'") == (
-        "plan,lead,review,repair,recheck,conclusion")
+        "plan,lead,review,repair,recheck,verification,conclusion")
     before, after = delivery["rounds"]
     assert before["tree"]!=after["tree"] and before["base"]==after["base"]
     assert before["verdict"]=="changes_requested" and after["verdict"]=="approved"

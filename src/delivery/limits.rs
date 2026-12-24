@@ -23,7 +23,7 @@ pub(crate) struct Step {
     pub(crate) seat: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) unit: Option<usize>,
-    /// plan, develop, unit, review, repair or conclude
+    /// plan, develop, unit, review, repair, verify or conclude
     pub(crate) step: String,
     /// The zero-based review round the step belongs to.
     pub(crate) round: usize,
@@ -677,7 +677,7 @@ async fn opencode_listed(app: &App, login: &str, run: Uuid, lead: &Lead) -> Api<
 pub(super) fn stage_seat(stage: &str) -> Option<&'static str> {
     match stage {
         "planning" | "concluding" => Some("PLN"),
-        "development" | "repair" => Some("DEV"),
+        "development" | "repair" | "verifying" => Some("DEV"),
         "review" => Some("REV"),
         _ => None,
     }

@@ -15,9 +15,9 @@
     busy = choice
     error = ''
     try {
-      const reply = await api<{ feature_id?: string; round?: number; objections?: string }>(
+      const reply = await api<{ feature_id?: string; round?: number; objections?: string; sprint?: number | null }>(
         '/runs/' + run + '/escalation', { choice, round: escalation.round }, AbortSignal.timeout(15000))
-      if (choice === 'rewrite' && reply.feature_id) rewriteDraft(reply.feature_id, escalation.round, reply.objections ?? '')
+      if (choice === 'rewrite' && reply.feature_id) rewriteDraft(reply.feature_id, escalation.round, reply.objections ?? '', reply.sprint)
     } catch (e) {
       error = message(e)
     } finally {

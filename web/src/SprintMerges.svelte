@@ -3,7 +3,7 @@
   import { workspace as ws } from './workspace.svelte'
 
   // Pause merges on a running sprint, or allow them again: whether its
-  // approved PRs merge without a click. Shown to whoever may change it.
+  // PR merges without a click once it is approved and verified. Shown to whoever may change it.
   type State = { allowed: boolean; can_change: boolean }
   let { run }: { run: string } = $props()
   let data = $state.raw<State>()
@@ -36,7 +36,7 @@
 
 {#if data?.can_change}
   <button class="link" disabled={busy || ws.stale} onclick={() => set(!data!.allowed)}
-    title={data.allowed ? 'Approved PRs merge when their checks pass' : 'Approved PRs wait for you'}>
+    title={data.allowed ? 'The finished PR merges when its checks pass' : 'The finished PR waits for you'}>
     {data.allowed ? 'Pause merges' : 'Allow merges'}
   </button>
   {#if error}<span class="alert small" role="alert">{error}</span>{/if}

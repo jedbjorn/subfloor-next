@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shlex
 import shutil
@@ -30,6 +31,9 @@ SECOND = "Keep the original rounding for invoice 735."
 NEXT = "Repeat my currency."
 RESUMED = "Include the currency symbol for invoice 735."
 JOB = "Exercise the offline command helper."
+# What a new chat is told about the project's other work. Its titles are other
+# scripts' requests, so no script reads it.
+PLACE = re.compile(rb'Where you are \((?:[^"\\]|\\.)*?(?=Current operator request:)')
 ASKED = "Start a long command and leave the files alone."
 
 
@@ -215,7 +219,8 @@ def wrapper(provider, executable, home, *args):
             if self.path.split("?")[0] not in ("/v1/messages","/v1/responses"):
                 self.send_error(404)
                 return
-            raw=self.rfile.read(int(self.headers["Content-Length"]))
+            raw=PLACE.sub(b"",self.rfile.read(int(self.headers["Content-Length"])))
+            self.headers.replace_header("Content-Length",str(len(raw)))
             data=json.loads(raw)
             self.rfile=io.BytesIO(raw)
             inputs=data["messages" if claude else "input"]

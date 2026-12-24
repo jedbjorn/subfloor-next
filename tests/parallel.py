@@ -1,6 +1,7 @@
 """Units of a sprint side by side, run via integration.py --parallel.
 
-Each unit that builds has its own chat, worktree, branch and draft pull
+These are sprints from before one sprint had one branch (sprint_branch.py):
+work that ran during that update ends the way it was started. Each unit that builds has its own chat, worktree, branch and draft pull
 request. git_push.py's file:// repository and the gh fixture stand in for
 GitHub; fixture_parallel.py is the models. Held turns (HOLD:name) show what
 runs at the same time."""
@@ -134,6 +135,7 @@ def exercise(h, project, fresh):
         subprocess.run(["node", "tests/parallel.mjs", str(h.port), json.dumps(
             {"project": project["id"], "run": run["id"], "name": name, "pull": pull})], check=True)
 
+    h.earlier_flow()
     # The default branch starts working: the calculator is right already.
     if merge.git(repo, "symbolic-ref", "--short", "HEAD") != "main":
         merge.git(repo, "branch", "-m", "main")
@@ -289,40 +291,31 @@ def exercise(h, project, fresh):
         return int(sql(f"SELECT count(*) FROM runs WHERE parent_run='{part['id']}' AND step='review'"))
 
     heads = {n: [head(part)] for n, part in ((2, second), (3, eighth))}
-    # A sibling is merged and nothing overlaps: synced, checked, still approved.
+    # A sibling is merged and nothing overlaps: nothing to do, so no CI run.
     allow(numbers[1])
-    for n, part in ((2, second), (3, eighth)):
-        row = settled(part, 2)
-        last = row["delivery"]["rounds"][-1]
-        assert last["sync"] == {"carried": 1} and last["verdict"] == "approved" and last["check"] == "passed", last
-        assert last["base"] == git("rev-parse", "main") and reviews(part) == 1
-        assert row["progress"] == "Synced with the default branch. REV's approval stands.", row["progress"]
-        heads[n].append(head(part))
-        assert git("show", "-s", "--format=%P", heads[n][1]).split() == [heads[n][0], last["base"]]
-        assert git_push.git("-C", row["worktree"], "rev-parse", "HEAD") == last["base"]
-        assert "sync-first.txt" in git("ls-tree", "--name-only", heads[n][1]).split()
-        waits(run, n, f"Waits for you to merge #{numbers[n]}")
-    # Someone else's commit that touches none of its files: nothing to do.
+    until(lambda: units(run)[1]["state"] == "done", what="unit 1 merged")
+    # Nor for someone else's commit that touches none of its files.
     commit("outside.txt", "o\n")
     seen = f"SELECT min(seen_at)>clock_timestamp()-interval '1 second' FROM work_items WHERE run_id='{run['id']}' AND unit>1"
     time.sleep(1.5)
     until(lambda: sql(seen) == "t", 60, "a look at the default branch")
-    assert all(len(current(p)["delivery"]["rounds"]) == 2 for p in (second, eighth))
+    assert all(len(current(p)["delivery"]["rounds"]) == 1 for p in (second, eighth))
+    assert all(heads[n] == [head(part)] for n, part in ((2, second), (3, eighth)))
     # The same file, another place: REV looks at it again.
     commit("shared.txt", git("show", "main:shared.txt").replace("line 5", "line five") + "\n")
     for n, part in ((2, second), (3, eighth)):
-        last = settled(part, 3)["delivery"]["rounds"][-1]
+        last = settled(part, 2)["delivery"]["rounds"][-1]
         assert last["sync"] == {"both": ["shared.txt"]} and "Looked at the sync." in last["evidence"], last
         assert reviews(part) == 2
         heads[n].append(head(part))
     # The same line: DEV resolves it, and REV looks. Not a review round.
     commit("shared.txt", git("show", "main:shared.txt").replace("line 2", "line two") + "\n")
-    row = settled(second, 5)
+    row = settled(second, 4)
     conflict, last = row["delivery"]["rounds"][-2:]
     assert conflict["sync"]["conflicts"] == ["shared.txt"] and conflict["check"] == "blocked", conflict
     assert last["sync"]["resolved"] and "Resolved the conflict in shared.txt." in row["answer"], last
     assert "Looked at the sync." in last["evidence"] and len(own_rounds(second)) == 1
-    settled(eighth, 4)
+    settled(eighth, 3)
     for n, part in ((2, second), (3, eighth)):
         heads[n].append(head(part))
     assert sql(f"SELECT count(*) FROM branch_commits WHERE tree='{conflict['tree']}'") == "0", "markers never leave"
@@ -340,7 +333,7 @@ def exercise(h, project, fresh):
     for n, part in ((2, second), (3, eighth)):
         for earlier in heads[n]:
             git("merge-base", "--is-ancestor", earlier, head(part))
-    print("✓ The default branch moves: a clean sync keeps the approval, a file both sides changed goes to REV,"
+    print("✓ The default branch moves: other files change nothing, a file both sides changed goes to REV,"
           " a conflict to DEV, and none counts as a round. The branch only grows.", flush=True)
 
     # ---- Reports beside builds; REV's findings; an empty sprint grant stays its own
@@ -504,7 +497,7 @@ def exercise(h, project, fresh):
     finished(rates)
     allow(number(rates))
     until(lambda: units(run)[1]["state"] == "done", what="unit 1 merged")
-    settled(totals, 2)
+    settled(totals, 1)
     waits(run, 4, f"Starts when you merge #{number(totals)}")
     waits(run, 3, "Waits for your answer")
     browse("waits", run, number(totals))

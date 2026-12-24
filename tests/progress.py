@@ -228,7 +228,7 @@ def check(request, sql, wait, during, root, user, cli):
         return launch(prompt, kind="sprint", selection=claude, reviewer=codex, planner=claude, **extra)
 
     full = wait(sprint("TIMING_COLD PLN_ESTIMATE REV_REPAIR"), "verified")
-    assert phases(full) == ["planning","development","checking","review","repair","checking","review","concluding"]
+    assert phases(full) == ["planning","development","checking","review","repair","checking","review","verifying","concluding"]
     timing = full["timing"]
     assert timing["planner"]["at_ms"] == timing["steps"][1]["started_ms"] > timing["started_ms"]
     assert timing["planner"]["actual_seconds"] == (timing["ended_ms"] - timing["planner"]["at_ms"])/1000
@@ -238,7 +238,7 @@ def check(request, sql, wait, during, root, user, cli):
     for step in timing["steps"]:
         assert step["state"] == "done" and prior == step["started_ms"] <= step["ended_ms"]
         prior = step["ended_ms"]
-    assert [s["round"] for s in timing["steps"]] == [1,1,1,1,2,2,2,2]
+    assert [s["round"] for s in timing["steps"]] == [1,1,1,1,2,2,2,2,2]
     assert prior == timing["ended_ms"]
     assert full["id"] not in json.dumps(board()["mini_sprints"])
     sparse = wait(sprint("TIMING_SPARSE PLN_IMPOSSIBLE"), "blocked")
@@ -273,7 +273,7 @@ def check(request, sql, wait, during, root, user, cli):
              WHERE prompt='Prior handoff'""")
     for marker, expected in (("REV_STALL","blocked"),("REV_FAIL","failed")):
         row = wait(sprint(marker + " TIMING_MIXED PLN_ESTIMATE", repairs=1), expected)
-        assert [s["state"] for s in row["timing"]["steps"]] == ["done"]*3+["stopped","pending"]
+        assert [s["state"] for s in row["timing"]["steps"]] == ["done"]*3+["stopped","pending","pending"]
         assert row["timing"]["planner"] and row["timing"]["planner"]["result"] is None
         assert row["timing"]["initial"]["mixed_routes"] and row["timing"]["initial"]["result"] is None
         assert row["id"] not in json.dumps(report())
@@ -282,6 +282,8 @@ def check(request, sql, wait, during, root, user, cli):
     assert blocked["timing"]["steps"][0]["state"] == "stopped"
     print("✓ Question preset Build, reviewed mini, full repair, post-plan ETA, timing, stall and failure", flush=True)
 
+    # Units one after another: sprints from before the sprint branch.
+    sys.modules["__main__"].earlier_flow()
     # Dispatch knows only the authorized cap. A plan choosing fewer turns
     # still belongs to that cohort. Never borrow the single-DEV history.
     chain = wait(sprint("UNITS_CHAIN TIMING_COLD PLN_ESTIMATE", max_units=4), "verified")

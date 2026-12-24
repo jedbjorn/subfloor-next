@@ -154,19 +154,19 @@ export async function launchForm(page, url, data, shot) {
     'PLN plans, DEV builds up to 3 units, REV reviews and PLN reports, in a new DEV chat.')
   assert.equal(await sprint.getByLabel('DEV work units').inputValue(), '3')
   assert.match(await sprint.locator('.linked summary').innerText(), /Linked scope · Feature #2 · Tax line/)
-  assert(await sprint.getByRole('checkbox', { name: /Merge approved units/ }).isChecked())
+  assert(await sprint.getByRole('checkbox', { name: /Merge when verified/ }).isChecked())
   assert.match(await sprint.locator('.from').innerText(), /Filled in by\s*PLN/)
   assert.equal(await sprint.locator('.seat').count(), 3)
   await looks('role-sprint', sprint)
-  await sprint.getByRole('checkbox', { name: /Merge approved units/ }).uncheck()
-  await sprint.getByText('the pull requests wait for you').waitFor()
+  await sprint.getByRole('checkbox', { name: /Merge when verified/ }).uncheck()
+  await sprint.getByText('the PR waits for you').waitFor()
   await page.keyboard.press('Escape')
   await card.waitFor()
   // A later proposal replaces the one left unanswered.
   await tell(say.again)
   await sprint.waitFor()
   assert.equal(await sprint.getByLabel('DEV work units').inputValue(), '2')
-  assert(await sprint.getByRole('checkbox', { name: /Merge approved units/ }).isChecked())
+  assert(await sprint.getByRole('checkbox', { name: /Merge when verified/ }).isChecked())
   await sprint.getByRole('button', { name: 'Cancel', exact: true }).click()
   assert.equal(await card.count(), 1)
   assert.match(await card.innerText(), /^Sprint · Add a tax line to each invoice\./)
@@ -187,7 +187,7 @@ export async function launchForm(page, url, data, shot) {
   await open(chats.forged)
   await tell(say.forged)
   await sprint.waitFor()
-  const merge = sprint.getByRole('checkbox', { name: /Merge approved units/ })
+  const merge = sprint.getByRole('checkbox', { name: /Merge when verified/ })
   assert(await merge.isChecked())
   assert(!await sprint.getByRole('checkbox', { name: 'YOLO' }).isChecked())
   assert.equal(await sprint.locator('.granted').count(), 0)
@@ -217,7 +217,7 @@ export async function launchForm(page, url, data, shot) {
   await quick.waitFor()
   assert.equal(await quick.locator('.summary').innerText(), 'DEV builds it, in a new DEV chat.')
   assert.equal(await quick.getByLabel('Scope').inputValue(), 'Print the invoice as a PDF.')
-  assert.equal(await quick.getByRole('checkbox', { name: /Merge approved units/ }).count(), 0)
+  assert.equal(await quick.getByRole('checkbox', { name: /Merge when verified/ }).count(), 0)
   await quick.getByRole('button', { name: 'Cancel', exact: true }).click()
   assert.equal(await launched(), 4)
   console.log('✓ Start sprint opens the same form; its kinds switch in place and nothing starts on Cancel')
@@ -242,7 +242,7 @@ export async function launchForm(page, url, data, shot) {
   assert.equal(await launched(), 4)
   console.log('✓ A form nobody watched waits in Check in until the person looks at it')
 
-  // ---- Where merging deploys, a sprint leaves its pull requests to the person,
+  // ---- Where merging deploys, a sprint leaves its pull request to the person,
   // also in a page that was open before someone said so.
   await page.goto(url + '/?project=' + data.project + '&tab=sprints')
   await page.getByRole('button', { name: 'Start sprint' }).click()
@@ -252,8 +252,9 @@ export async function launchForm(page, url, data, shot) {
   await post('projects/' + data.project + '/merge-settings', { merge_deploys: true })
   await page.getByRole('button', { name: 'Start sprint' }).click()
   await sprint.waitFor()
-  await merge.and(page.locator(':not(:checked)')).waitFor()
-  // An untouched switch leaves it to the project; a changed one is the person's word.
+  await sprint.getByText('The finished PR waits for you to merge it.').waitFor()
+  assert.equal(await merge.count(), 0)
+  // An untouched form leaves it to the project.
   let sent
   await page.route('**/api/projects/*/runs', route => { sent = route.request().postDataJSON(); return route.fulfill({ status: 400, json: { error: 'Refused by the test.' } }) })
   await sprint.getByLabel('Scope').fill('Print the invoice as a PDF.')
@@ -263,5 +264,5 @@ export async function launchForm(page, url, data, shot) {
   assert.equal(sent.merge_approved, null)
   await page.unroute('**/api/projects/*/runs')
   await page.keyboard.press('Escape')
-  console.log('✓ A project whose merges deploy starts sprints with merging off')
+  console.log('✓ Where merging deploys, the form says the PR waits for a click')
 }

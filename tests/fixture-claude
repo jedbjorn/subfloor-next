@@ -691,7 +691,7 @@ daemon_tools = daemon_tools[:-1] if daemon_tools[-1:] == [BROWSER] else daemon_t
 mixed = daemon_tools[-1:] == [HELPER]
 daemon_tools = daemon_tools[:-1] if mixed else daemon_tools
 offered_here, daemon_tools = daemon_tools, without_machines(daemon_tools)
-assert daemon_tools == offered_here or not judging
+assert daemon_tools == offered_here or not judging or prompt.startswith("Subfloor. Role DEV. Verification.")
 if "--resume" in args:
     tail = daemon_tools[1:]
     # Both records tools, or reading only in a delivery's turns.
@@ -1053,7 +1053,7 @@ elif readonly:
         answer = prompt if "repeat context" in request else "Claude inspected the checkout read-only."
         if "repeat context" in request:
             answer = whole
-elif "\nSprint unit: {" in prompt and "DO {" in request and not repairing:
+elif "\nSprint unit: {" in prompt and ("DO {" in request or " in Sprint #" in request) and not repairing:
     import fixture_parallel
     answer = fixture_parallel.build(prompt, request, resumed)
 elif Path("analytics.py").is_file():

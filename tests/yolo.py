@@ -95,7 +95,7 @@ def exercise(h, project):
     assert done["delivery"]["stage"] == "concluded"
     assert sql(f"SELECT restarts FROM runs WHERE parent_run='{work['id']}' AND step='liberties'") == "1"
     assert marks(done) == [("confirmed", "PLN planning"), ("confirmed", "DEV development")], marks(done)
-    assert steps(done).endswith("review:complete,liberties:complete,conclude:complete"), steps(done)
+    assert steps(done).endswith("review:complete,verify:complete,liberties:complete,settle:complete,conclude:complete"), steps(done)
     usage = sql(f"SELECT count(*) FROM model_usage WHERE run_id='{work['id']}' AND step='liberties'")
     assert usage == "1"
     if screenshots:

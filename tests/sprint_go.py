@@ -234,7 +234,7 @@ def exercise(h, project, fresh):
     assert not delivery["live_drive"] and result["request_id"] == req["request_id"]
     rid = result["id"]
     assert sql(f"SELECT string_agg(step,',' ORDER BY recorded_at) FROM model_usage WHERE run_id='{rid}'") == (
-        "plan,lead,review,repair,recheck,conclusion")
+        "plan,lead,review,repair,recheck,verification,conclusion")
     assert len(api("state?conversation=" + receipt["conversation_id"])["runs"]) == 1
     assert api("state?conversation=" + busy["conversation_id"])["runs"] == original
     assert not api(plan, remote=h.USER)["runs"]
@@ -244,25 +244,27 @@ def exercise(h, project, fresh):
     assert api(runs, req) == receipt
     print("✓ Ask and steering preserved, one checked sprint, pinned team, review, repair, conclusion and report", flush=True)
 
-    edit(1, summary="Keep the operands in order.")
+    # The verification saw it working, so its card shipped.
+    assert feature(1)["status"] == "shipped"
+    edit(1, summary="Keep the operands in order.", status="next")
     request_id = key()
     args = ["sprint", pid, wording, "--live-drive", "--request-id", request_id]
     second = h.cli(*args)
     assert second["conversation_id"] != receipt["conversation_id"]
     completed = wait(second, "verified")
     assert completed["delivery"]["stage"] == "concluded" and completed["delivery"]["rounds"][0]["drive"]["passed"]
-    assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{second['id']}'") == "4"
+    assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{second['id']}'") == "5"
     assert h.cli(*args) == second
     reject_cli("sprint", pid, "#1", "--request-id", request_id)
     assert api(runs, req) == receipt
     assert api("state?conversation=" + receipt["conversation_id"])["runs"][0]["git_handoff"]
     assert api(f"runs/{rid}/report", raw=True)[1] == report
     assert "a - b" in (Path(project["path"]) / "calculator.py").read_text()
-    print("✓ CLI Live drive, four turns, exact retries, previous approval and untouched checkout", flush=True)
+    print("✓ CLI Live drive, five turns, exact retries, previous approval and untouched checkout", flush=True)
 
     # A preset or a model named for one seat. The others keep the saved presets.
     api(path + "/presets", {"role": "DEV", "workload": "quick", "provider": "codex", "model": "small", "effort": "low"})
-    if feature(1)["status"] == "shipped":  # by the Live drive above
+    if feature(1)["status"] == "shipped":  # by the verification above
         edit(1, status="next")
     reject_cli("sprint", pid, "#1", "--rev", "huge")
     third = wait(h.cli("sprint", pid, "#1", "--dev", "quick", "--rev", "claude opus", "--no-live-drive"), "verified")

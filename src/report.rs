@@ -97,7 +97,8 @@ pub async fn open(
 
 /// REV approved the whole candidate, or each unit that had its own.
 fn reviewed(delivery: &Value, rounds: &[Value]) -> bool {
-    if !delivery["parts"].is_null() {
+    let one_branch = delivery["flow"].is_u64();
+    if !delivery["parts"].is_null() && !one_branch {
         return items(&delivery["parts"]).iter().all(|p| {
             p["kind"] == "report"
                 || (p["last"]["verdict"] == "approved" && p["last"]["check"] == "passed")
@@ -107,8 +108,10 @@ fn reviewed(delivery: &Value, rounds: &[Value]) -> bool {
         return false;
     };
     last["verdict"] == "approved"
-        && unit_chain(delivery, &rounds[0]["tree"])
-        && previous.iter().all(|r| r["verdict"] == "changes_requested")
+        && (!delivery["parts"].is_null() || unit_chain(delivery, &rounds[0]["tree"]))
+        // Approved work also goes back: it failed when it was used, a check
+        // failed on GitHub or the default branch moved.
+        && (one_branch || previous.iter().all(|r| r["verdict"] == "changes_requested"))
         && last["check"] == "passed"
         && !last["reviewer"].is_null()
         && ["base", "tree", "evidence"]
@@ -303,8 +306,8 @@ fn work_units(html: &mut String, delivery: &Value, clock: &Value) {
     *html += "</section>";
 }
 
-/// The units of a sprint that ran side by side, each as REV approved it.
-fn parts(html: &mut String, parts: &[Value]) {
+/// The totals of a sprint whose units each had a pull request.
+fn part_totals(html: &mut String, parts: &[Value]) {
     let built = parts.iter().filter(|p| p["kind"] != "report");
     let count = built.clone().count();
     let reviews: u64 = built.filter_map(|p| p["rounds"].as_u64()).sum();
@@ -312,13 +315,25 @@ fn parts(html: &mut String, parts: &[Value]) {
         r#"<dl><div><dt>Units</dt><dd>{}</dd></div>
 <div><dt>Pull requests</dt><dd>{}</dd></div>
 <div><dt>Reviews</dt><dd>{reviews}</dd></div>
-<div><dt>Repairs</dt><dd>{}</dd></div></dl></section>
-<section class="units"><h2>DEV work units</h2>"#,
+<div><dt>Repairs</dt><dd>{}</dd></div></dl></section>"#,
         parts.len(),
         parts.iter().filter(|p| p["number"].is_u64()).count(),
         reviews.saturating_sub(count as u64)
     );
-    for part in parts {
+}
+
+/// The units of a sprint that ran side by side, each as REV approved it.
+fn parts(html: &mut String, delivery: &Value) {
+    *html += r#"<section class="units"><h2>DEV work units</h2>"#;
+    for kept in items(&delivery["kept"]) {
+        *html += &format!(
+            r#"<div class="unit"><h3>{}</h3><div class="note">Kept from Sprint #{}</div><p><b>DEV summary</b> · {}</p></div>"#,
+            escaped_label(&kept["title"]),
+            delivery["linked"].as_u64().unwrap_or_default(),
+            escape(&kept["summary"])
+        );
+    }
+    for part in items(&delivery["parts"]) {
         let last = &part["last"];
         let mut about = vec![
             if part["kind"] == "report" {
@@ -328,6 +343,9 @@ fn parts(html: &mut String, parts: &[Value]) {
             }
             .to_owned(),
         ];
+        if part["left_out"] == true {
+            about.push("Left out on your word".into());
+        }
         if let Some(number) = part["number"].as_u64() {
             about.push(format!("{}#{number}", escape(&part["repository"])));
         }
@@ -526,6 +544,27 @@ fn document(label: &str, title: &Value, body: &Value) -> String {
     format!("<h3>{label}</h3><p>{body}</p>")
 }
 
+/// What was seen when the approved work was used, before its merge.
+fn verified(html: &mut String, verified: &Value) {
+    if !verified.is_object() {
+        return;
+    }
+    *html += &format!("<p><b>Verified</b> · {}</p>", escape(&verified["summary"]));
+    for item in items(&verified["criteria"]) {
+        let result = match text(&item["result"]) {
+            "seen" => "Seen working",
+            "failed" => "Failed",
+            "production" => "Only in production",
+            _ => "Not verified",
+        };
+        *html += &format!("<p><b>{result}</b> · {}", escape(&item["criterion"]));
+        if !text(&item["note"]).is_empty() {
+            *html += &format!("<br><span class='note'>{}</span>", escape(&item["note"]));
+        }
+        *html += "</p>";
+    }
+}
+
 /// What the delivery meant for its Roadmap card when it ended. The report does
 /// not change with the card; the chat and Review show how it stands now.
 fn card(html: &mut String, card: &Value) {
@@ -534,7 +573,7 @@ fn card(html: &mut String, card: &Value) {
     } else if card["left"].is_string() {
         format!("Card left open · Left: {}", escape(&card["left"]))
     } else if card.is_object() {
-        "Card left open · No Live drive".to_owned()
+        "Card left open · Not verified".to_owned()
     } else {
         return;
     };
@@ -596,7 +635,7 @@ impl Report<'_> {
             escaped_label(&r["project"]),
             escape(&r["closed"]),
             escape(&d["conclusion"]["summary"]),
-            if d["parts"].is_null() {
+            if d["parts"].is_null() || d["flow"].is_u64() {
                 format!("round {}", rounds.len())
             } else {
                 "each unit in its own pull request".to_owned()
@@ -609,8 +648,9 @@ impl Report<'_> {
         if r["later"] == true {
             html += "<p class='notice'>Later work in this conversation may have changed the worktree.</p>";
         }
-        if !d["parts"].is_null() {
-            parts(&mut html, items(&d["parts"]));
+        if !d["parts"].is_null() && !d["flow"].is_u64() {
+            part_totals(&mut html, items(&d["parts"]));
+            parts(&mut html, d);
             self.records(&mut html);
             html += r##"<footer><span>Private sprint report</span><a href="#top">Back to top ↑</a></footer>
 </main></body></html>"##;
@@ -638,7 +678,11 @@ impl Report<'_> {
         for (i, round) in rounds.iter().enumerate().rev() {
             self.round(&mut html, round, i + 1, count);
         }
-        work_units(&mut html, d, &r["timing"]);
+        if d["parts"].is_null() {
+            work_units(&mut html, d, &r["timing"]);
+        } else {
+            parts(&mut html, d);
+        }
         liberties(&mut html, d);
         self.records(&mut html);
         html += r#"<section class="logs"><h2>Verification logs</h2>"#;
@@ -661,15 +705,20 @@ impl Report<'_> {
     }
 
     fn round(&self, html: &mut String, round: &Value, n: usize, count: usize) {
-        let approved = n == count;
-        let status = if approved {
-            "REV approved"
-        } else {
-            "REV requested changes"
+        let last = n == count;
+        let failed = items(&round["verified"]["criteria"])
+            .iter()
+            .any(|c| c["result"] == "failed");
+        let (status, tone) = match text(&round["verdict"]) {
+            "approved" if failed => ("Failed when used", "fix"),
+            "approved" => ("REV approved", "pass"),
+            "changes_requested" => ("REV requested changes", "fix"),
+            _ => ("Not reviewed", "fix"),
         };
-        let tone = if approved { "pass" } else { "fix" };
         let kind = if n == 1 {
             "Original candidate"
+        } else if round["sync"].is_object() {
+            "The default branch moved"
         } else {
             "Repair"
         };
@@ -704,6 +753,7 @@ impl Report<'_> {
                 escape(&round["gaps"])
             );
         }
+        verified(html, &round["verified"]);
         let drive = &round["drive"];
         if !drive.is_null() {
             for proof in items(&drive["proofs"]) {
@@ -739,8 +789,13 @@ impl Report<'_> {
                 *html += &self.link("flags", "flag", key, &format!("{label} · {state}"));
             }
         }
-        if !approved {
-            *html += &format!(r##"<a href="#round-{}">Review after repair ↑</a>"##, n + 1);
+        if !last {
+            let next = if round["verdict"] == "changes_requested" {
+                "Review after repair"
+            } else {
+                "Next round"
+            };
+            *html += &format!(r##"<a href="#round-{}">{next} ↑</a>"##, n + 1);
         }
         *html += &format!(
             r#"</div><div class="note"><b>DEV</b> {} &nbsp; <b>REV</b> {}<br>

@@ -14,7 +14,7 @@ export interface Forecast {
 
 const phases = {
   planning: 'PLN plan', development: 'DEV build', checking: 'Check', driving: 'Live drive',
-  review: 'REV review', repair: 'DEV repair', concluding: 'PLN conclusion',
+  review: 'REV review', verifying: 'Verification', repair: 'DEV repair', concluding: 'PLN conclusion',
   jobs: 'Background jobs', followup: 'Follow-up',
 }
 
