@@ -208,7 +208,7 @@ def sql(stmt):
 
 def launch():
     global daemon
-    if diagnostics_test or vault_test or git_push_test or boundary_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or member_keys_test or "--testbox" in sys.argv:
+    if diagnostics_test or vault_test or git_push_test or boundary_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or member_keys_test or {"--testbox","--testbox-ui"} & set(sys.argv):
         with (state.parent / ("diagnostics.log" if diagnostics_test else "daemon.log")).open("ab") as log:
             daemon = subprocess.Popen(["scripts/subfloor","serve"], env=env, stdout=log, stderr=log)
     else:
