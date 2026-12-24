@@ -373,7 +373,10 @@ mode = option("--permission-mode")
 tools = option("--tools").split(",")
 shell = "Bash" in tools
 investigating = shell and "Edit" not in tools
-readonly = investigating or (not shell and mode != "acceptEdits")
+# A chat's hidden closing turn (src/position): its session and tools, on a
+# read-only host, with nothing allowed and nothing saved.
+closing = "--no-session-persistence" in args and "--resume" in args
+readonly = closing or investigating or (not shell and mode != "acceptEdits")
 judging = reviewing and shell
 assert not investigating or not os.access("candidate" if judging else ".", os.W_OK), "an Ask in a writable checkout"
 allow_rules = (json.loads(option("--settings")).get("permissions") or {}).get("allow", [])
@@ -381,7 +384,11 @@ builtin_allow = [r for r in allow_rules if not r.startswith("mcp__")]
 # Beside the shell: the web and sub-agents, which answer within the turn.
 BESIDE = ["WebSearch", "WebFetch", "Agent"]
 assert (os.environ.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS") == "1") is shell
-if investigating:
+if closing:
+    assert mode == "dontAsk" and option("--max-turns") == "4" and not builtin_allow, args
+    files = ("Read,Glob,Grep" + ("" if investigating or "Edit" not in tools else ",Edit,Write")
+             + (",Bash,WebSearch,WebFetch,Agent" if shell else ""))
+elif investigating:
     files = "Read,Glob,Grep,Bash,WebSearch,WebFetch,Agent"
 elif readonly:
     assert mode == ("manual" if interactive else "dontAsk")
@@ -389,7 +396,9 @@ elif readonly:
 else:
     assert not (snapshot or reviewing)
     files = "Read,Glob,Grep,Edit,Write" + (",Bash,WebSearch,WebFetch,Agent" if shell else "")
-if investigating:
+if closing:
+    pass
+elif investigating:
     assert mode in ("auto", "manual" if interactive else "dontAsk")
     assert builtin_allow == ([] if mode == "auto" else ["Bash"]) + BESIDE, allow_rules
 elif shell:
@@ -399,7 +408,7 @@ else:
     assert not builtin_allow, allow_rules
 assert option("--tools") == files + (",AskUserQuestion" if interactive else "")
 _config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ.get("HOME", "/nonexistent")) / ".claude")
-if _config.is_dir():
+if _config.is_dir() and not closing:
     with (_config / "permissions.log").open("a") as _log:
         _log.write(json.dumps({"harness": "claude", "mode": mode, "tools": option("--tools"),
                                "allow": builtin_allow}) + "\n")
@@ -677,7 +686,22 @@ lead_names = [f"mcp__{LEAD}__{t}" for t in every_tool]
 lead_listed = [{"name": LEAD, "status": "connected", "source": "sdk"}] if daemon_tools else []
 advice = prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:"))
 small = prompt.startswith(("Subfloor. Summarize the output of ", "Subfloor. Describe "))
-assert ("--no-session-persistence" in args) is (snapshot and (guides or small))
+assert ("--no-session-persistence" in args) is (closing or snapshot and (guides or small))
+if closing:
+    sys.dont_write_bytecode = True
+    import fixture_position
+    session = option("--resume")
+    emit("system", subtype="init", user_message_uuids=[key], tools=[], mcp_servers=lead_listed)
+    answer = fixture_position.closing("claude", _config, session, prompt, lead_call, every_tool)
+    if answer is None:
+        emit("rate_limit_event", rate_limit_info={"status": "rejected", "rateLimitType": "five_hour",
+                                                  "resetsAt": int(time.time()) + 3600})
+    emit("result", subtype="success", is_error=answer is None, num_turns=1, result=answer or "It broke.",
+         user_message_uuids=[key], usage={"input_tokens": 23, "cache_read_input_tokens": 9000,
+                                          "cache_creation_input_tokens": 40, "output_tokens": 60},
+         modelUsage={"claude-fixture": {"inputTokens": 23, "outputTokens": 60, "cacheReadInputTokens": 9000,
+                                        "cacheCreationInputTokens": 40}})
+    sys.exit(answer is None)
 if small:
     assert snapshot and option("--max-turns") == "1"
 
@@ -1060,6 +1084,12 @@ else:
 if updates:
     answer += " Applied " + " / ".join(updates)
 answer += lead_extra + perm_note
+if "NOTE {" in request:
+    import fixture_position
+    fixture_position.remember(request, _config, session)
+if request.strip() in ("continue", "LATE_TOOL"):
+    import fixture_position
+    answer = fixture_position.goes_on(prompt, request, lead_call) or fixture_position.late(request, lead_call) or answer
 if "CHECK_IN_QUESTION" in request:
     import checkin
     answer = checkin.final(prompt, request, resumed, answer)
