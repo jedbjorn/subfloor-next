@@ -25,7 +25,7 @@
 </script>
 
 <Card as="section" pad aria-label="Server defaults" class="panel server-defaults">
-  <SectionLabel as="h2">All projects</SectionLabel>
+  <SectionLabel as="h2">For everyone</SectionLabel>
   <div class="row wrap">
     <Checkbox class="grow" checked={defaults.draft_prs} disabled={busy || ws.stale}
       onchange={e => set({ draft_prs: e.currentTarget.checked })}>Open a draft PR before review</Checkbox>

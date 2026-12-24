@@ -216,6 +216,7 @@
   .mono { font-size: 13px; margin-right: 6px }
   .lead { font-size: 13px; display: grid; gap: 3px; overflow-wrap: anywhere }
   .buttons { gap: 14px }
+  .buttons :global(.source) { min-width: 64px; justify-content: flex-end }
   .reset { margin-right: auto }
   .follow p { margin-left: 24px }
   @media (max-width: 720px) {

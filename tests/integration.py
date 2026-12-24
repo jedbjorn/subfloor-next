@@ -1633,6 +1633,10 @@ def exercise(root):
         import global_defaults
         global_defaults.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--global-defaults-ui" in sys.argv:
+        import global_defaults_ui
+        global_defaults_ui.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--defaults-ui" in sys.argv:
         import defaults_ui
         defaults_ui.exercise(sys.modules[__name__], project, fresh)

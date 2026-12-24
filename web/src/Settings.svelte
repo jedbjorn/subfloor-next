@@ -139,11 +139,13 @@
     {#if section === 'presets'}
       <PresetEditor/>
     {:else if section === 'defaults'}
-      <PresetEditor global/>
-      {#if ws.data!.is_owner}
-        <ServerDefaults/>
-        <CommandsDefault/>
-      {/if}
+      <div class="defaults">
+        <PresetEditor global/>
+        {#if ws.data!.is_owner}
+          <ServerDefaults/>
+          <CommandsDefault/>
+        {/if}
+      </div>
     {:else if section === 'github' && ws.project?.role === 'admin'}
       {#await import('./GitHubSettings.svelte')}
         <p class="dim" role="status">Opening GitHub settings…</p>
@@ -242,6 +244,8 @@
 {/if}
 
 <style>
+  .defaults { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section-gap) }
+  .defaults :global(.panel) { padding: var(--panel-padding) }
   .panels { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); align-items: start; gap: var(--section-gap) }
   .preferences { display: grid; gap: var(--section-gap); min-width: 0 }
   .personal { grid-template-columns: repeat(2, minmax(0, 1fr)) }
