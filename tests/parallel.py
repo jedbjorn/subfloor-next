@@ -461,7 +461,7 @@ def exercise(h, project, fresh):
     request("runs/" + run["id"] + "/cancel", {})
     h.wait_for(run, "cancelled")
     # A mini-sprint and a quick fix are its to manage in the same way.
-    mini = request(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "Fix addition. HOLD:mini", "selection": codex,
+    mini = request(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "Fix addition.\n\nHOLD:mini", "selection": codex,
                                     "reviewer": codex, "planner": codex})
     no = current(mini)["work_ref"]["number"]
     assert pln({"do": "pause", "sprint": no}) == f"Mini-sprint #{no} {paused}"

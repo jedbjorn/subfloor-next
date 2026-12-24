@@ -182,7 +182,7 @@ try {
   await size(390,844)
   await open(solo)
   await ask.click()
-  assert.deepEqual(await roles.allTextContents(), ['PLN','ADM'])
+  assert.deepEqual(await roles.allTextContents(), ['PLN','REV','ADM'])
   await pick('ADM')
   await input.fill('How can we verify the CSV?')
   await size(320,680)

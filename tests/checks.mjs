@@ -187,6 +187,7 @@ async function reviewChecks() {
   const earlier = page.locator('summary').filter({ hasText: 'Round 1 · Changes requested' })
   await earlier.click()
   await verifyResults(round(1), false)
+  await round(1).getByText('Regression tests failed before this change too.').waitFor()
   await round(2).evaluate(el => el.scrollIntoView({ block: 'start' }))
   await shot('checks-build')
   console.log('✓ Legacy results stay unchanged. Real failure and skipped steps survive misleading log text and a successful repair.')
