@@ -186,6 +186,17 @@ pub(super) async fn refresh(
     home: Option<&Path>,
     enrollment: Option<&families::Snapshot>,
 ) -> Api<Value> {
+    // A refresh someone asked for waits for a background reading, but a
+    // second one beside it is refused at once.
+    static ASKED: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _asked = match enrollment {
+        Some(_) => Some(
+            ASKED
+                .try_acquire()
+                .map_err(|_| conflict("A Codex refresh is already running."))?,
+        ),
+        None => None,
+    };
     let (cache, mut tx) = inspect(app, login, home).await?;
     // Reserve checks need only quota windows. Only an explicit refresh
     // supplies a snapshot and may update the catalog and opted-in presets.
