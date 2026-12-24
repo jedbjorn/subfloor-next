@@ -42,7 +42,7 @@ def check(previous, candidate, root):
     home = root / "home"
     home.mkdir(mode=0o700)
     env = pilot.trial_environment(home)
-    prior_env = dict(env, SF_CODEX=str(previous_codex(root / "previous-tools")))
+    prior_env = dict(env, SF_CODEX=str(previous_codex(root / "previous-tools", old.name)))
     state = home / ".local/state/subfloor-next-trial"
     backup = root / "stopped-copy"
     with trial(old, prior_env):

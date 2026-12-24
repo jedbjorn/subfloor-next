@@ -2463,7 +2463,7 @@ if __name__=="__main__":
         env["CLAUDE_CONFIG_DIR"]=os.environ["CLAUDE_CONFIG_DIR"]=str(claude_config)
         if "--reviewed-upgrade" in sys.argv:
             from upgrade_review import previous_codex
-            env["SF_CODEX"] = str(previous_codex(Path(tmp) / "previous-tools"))
+            env["SF_CODEX"] = str(previous_codex(Path(tmp) / "previous-tools", Path.cwd().name))
         if "--progress-ui" in sys.argv:
             # The synthetic repair is 333s into its run, inside one step's limit.
             env["SF_TIMEOUT"]="420"

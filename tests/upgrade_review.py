@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -26,13 +27,17 @@ def unpack(archive, dest):
     return root
 
 
-def previous_codex(folder):
-    """Keep earlier tool shapes local to the old side of an upgrade."""
+def previous_codex(folder, release):
+    """Keep earlier tool shapes local to the old side of an upgrade.
+
+    Releases from 0.4.0-alpha.16 on speak to Codex as this one does."""
     folder.mkdir(mode=0o700)
     tools = Path(__file__).resolve().parent
     for module in tools.glob("fixture_*.py"):
         shutil.copy2(module, folder)
-    return shutil.copy2(tools / "fixture-codex", folder / "upgrade-previous-codex")
+    alpha = re.search(r"-0\.4\.0-alpha\.(\d+)-", release)
+    name = "upgrade-previous-codex" if alpha and int(alpha[1]) < 16 else "fixture-codex"
+    return shutil.copy2(tools / "fixture-codex", folder / name)
 
 
 def exercise(h, project):
