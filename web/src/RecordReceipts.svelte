@@ -29,6 +29,7 @@
   function open(write: RecordWrite) {
     if (write.kind === 'document') openDoc(write.id)
     else if (write.kind === 'flag') ws.navigate({ tab: 'Flags', flag: write.id, stream: undefined })
+    else if (write.kind === 'rule') ws.navigate({ tab: 'Decisions' })
     else if (write.kind === 'decision') ws.navigate({ tab: 'Decisions', decision: write.id })
     else ws.navigate({ tab: 'Roadmap', feature: write.id, stream: undefined })
   }

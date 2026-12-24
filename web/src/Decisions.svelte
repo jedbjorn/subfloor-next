@@ -17,6 +17,8 @@
   import DecisionFiling from './DecisionFiling.svelte'
   import { decisionDetails } from './records'
   import Markdown from './Markdown.svelte'
+  import InstructionFiles from './InstructionFiles.svelte'
+  import Rules from './Rules.svelte'
 
   let admin = $derived(ws.project!.role === 'admin')
   let query = $state('')
@@ -168,6 +170,8 @@
   {#snippet actions()}
     <Button variant="primary" onclick={() => edit()}><Plus size={16}/> {admin ? 'New decision' : 'Propose decision'}</Button>
   {/snippet}
+  <InstructionFiles/>
+  <Rules/>
   <p class="page-note">
     {ws.project!.name} · {admin ? 'Your decisions take effect immediately.' : 'An admin must accept your proposals.'}
   </p>

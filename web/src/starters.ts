@@ -7,7 +7,7 @@ import type { Role } from './api'
 import type { Workload } from './models.svelte'
 
 export type StarterKey = 'mini-sprint' | 'quick-fix' | 'question' | 'explore-idea' | 'follow-up-spec' | 'big-feature'
-  | 'investigate-problem' | 'add-machine' | 'set-up-project' | 'admin-work'
+  | 'investigate-problem' | 'add-machine' | 'set-up-project' | 'admin-work' | 'read-instructions'
 export interface StarterCard {
   key: StarterKey
   label: string
@@ -56,11 +56,17 @@ const cards: Record<Role, StarterCard[]> = {
   ],
 }
 
+// Offered where it applies (InstructionFiles.svelte), never on the New chat screen.
+const elsewhere: StarterCard[] = [
+  { key: 'read-instructions', label: 'Instruction files', line: 'Bring over what matters.', workload: 'medium', admin: true,
+    opening: 'Go through this project’s own instruction files once and put what still holds where every shell finds it.' },
+]
+
 export function starterCards(role: Role, admin: boolean) {
   return cards[role].filter(card => admin || !card.admin)
 }
 
 /** The chosen card, while this person can still have it. */
 export function starterCard(role: Role, admin: boolean, key?: string) {
-  return starterCards(role, admin).find(card => card.key === key)
+  return [...starterCards(role, admin), ...role === 'ADM' && admin ? elsewhere : []].find(card => card.key === key)
 }
