@@ -771,6 +771,10 @@ def exercise(h, project, other):
         scenario(h, final)
         assert request(target, args(data=request(target)))["receipt"]["ready"]
     print("✓ Reviewed and planned Team sprints both bind only the final approved tree.", flush=True)
+    # Reconnecting dropped the earlier receipts.
+    scenario(h, approved)
+    verified = h.cli("pr", run["id"], "--check", "42")
+    assert verified["receipt"]["ready"]
     before = log.read_text()
     h.stop()
     h.launch()
