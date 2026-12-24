@@ -124,6 +124,7 @@ const NOBODY: &[&str] = &[
     "docker",
     "ec2-user",
     "fedora",
+    "fixture",
     "foo",
     "git",
     "gitpod",
@@ -291,12 +292,17 @@ fn nowhere(name: &str) -> bool {
 
 fn made_up_tailnet(name: &str) -> bool {
     made_up(name)
+        || name.len() == 1
         || name.contains("tailnet")
         || [
+            "another",
             "bar",
             "domain",
+            "evil",
             "foo",
             "name",
+            "other",
+            "tail0000",
             "tail1234",
             "tail12345",
             "test",
@@ -358,8 +364,10 @@ fn tailnet(ip: IpAddr) -> bool {
             o[0] == 100
                 && (64..128).contains(&o[1])
                 && o[1..3] != [64, 0]
+                && o[1..3] != [127, 255]
                 && o != [100, 100, 100, 100]
-                && o != [100, 127, 255, 255]
+                && o != [100, 101, 102, 103]
+                && !(o[2] <= 1 && o[3] <= 9)
         }
         IpAddr::V6(v6) => {
             let s = v6.segments();
