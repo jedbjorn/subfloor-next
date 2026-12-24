@@ -10,7 +10,12 @@ use super::{
     broker::{Read, Reply, Repository, Write},
     credential, push, watch,
 };
-use crate::{Api, App, auth::Operator, conflict, missing};
+use crate::{
+    Api, App,
+    attribution::{self, Credits},
+    auth::Operator,
+    conflict, missing,
+};
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -297,6 +302,8 @@ struct Commit {
     head_sha: String,
     made_at: i64,
     message: String,
+    /// None for a commit from before shells signed theirs.
+    author: Option<String>,
     pushed: bool,
 }
 
@@ -358,7 +365,7 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
     };
     let current = pull(app, work.run).await?;
     let commits: Vec<Commit> = sqlx::query_as(
-        "SELECT repository,branch,base_sha,parent_sha,second_parent,tree,head_sha,made_at,message,pushed_at IS NOT NULL AS pushed
+        "SELECT repository,branch,base_sha,parent_sha,second_parent,tree,head_sha,made_at,message,author,pushed_at IS NOT NULL AS pushed
          FROM branch_commits WHERE run_id=$1 ORDER BY position",
     )
     .bind(work.run)
@@ -418,13 +425,23 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
         message: reason,
         note: "the secret check can't run",
     })?;
+    let credits = credits(app, work.run, &checker).await?;
     let title = title(work, &checker);
     let summary = summary(&work.answer, &checker);
     let sent = match there {
         Ok(sent) => sent,
         Err(token) => {
             send(
-                app, work, &repo, &checker, &commits, last, &title, &summary, token,
+                app,
+                work,
+                &repo,
+                &checker,
+                &commits,
+                last,
+                &title,
+                &summary,
+                credits.as_ref(),
+                token,
             )
             .await?
         }
@@ -434,7 +451,7 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
         ("pull request text", work.answer.as_str()),
     ];
     boundary::sent(&app.db, work.run, &checker, &texts).await?;
-    let text = section(&summary, work, reviewed);
+    let text = section(&summary, work, reviewed, credits.as_ref());
     let (number, described) = match current {
         Some(p) => {
             if p.head_sha != sent.head {
@@ -454,6 +471,27 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
     mark(app, work.run).await?;
     app.private_changed(&work.owner);
     told
+}
+
+/// Whose work this run carries, under addresses that may be posted. None
+/// when no address may: the commits then name the server alone.
+async fn credits(app: &App, run: Uuid, checker: &Checker) -> sqlx::Result<Option<Credits>> {
+    let held = |who: &str| !checker.text("commit author", who).is_empty();
+    let credits = attribution::of(&app.db, run).await?;
+    Ok(credits.and_then(|c| c.fitting(held)))
+}
+
+/// The commit on the default branch: the merging account is its author, so
+/// its message names who made the work.
+pub(super) async fn squashed(app: &App, run: Uuid, checker: &Checker) -> sqlx::Result<String> {
+    let summary = match load(app, run).await? {
+        Some(work) => summary(&work.answer, checker),
+        None => String::new(),
+    };
+    Ok(match credits(app, run, checker).await? {
+        Some(credits) => credits.sign(&summary),
+        None => summary,
+    })
 }
 
 struct Sent {
@@ -476,6 +514,7 @@ async fn send(
     last: Option<&Commit>,
     title: &str,
     summary: &str,
+    credits: Option<&Credits>,
     token: credential::Token,
 ) -> Result<Sent, Stop> {
     // The repository answers and is the bound one before anything is pushed.
@@ -497,6 +536,7 @@ async fn send(
                 c.second_parent.as_deref(),
                 c.made_at,
                 &c.message,
+                c.author.as_deref(),
             )
         })
         .collect();
@@ -520,21 +560,43 @@ async fn send(
         true => c.second_parent.as_deref(),
         false => (c.base_sha != work.base).then_some(work.base.as_str()),
     });
-    let (parent, when, message) = match last {
+    let signed = |title: &str, body: &str| {
+        let body = credits.map_or_else(|| body.to_owned(), |c| c.sign(body));
+        format!("{title}\n\n{body}")
+    };
+    let author = credits.map_or_else(
+        || format!("{} <{}>", attribution::NAME, attribution::EMAIL),
+        Credits::author,
+    );
+    let may_go = |c: &Commit| {
+        checker.redact(&c.message) == c.message
+            && (c.author.iter()).all(|who| checker.text("commit author", who).is_empty())
+    };
+    let (parent, when, message, author) = match last {
         // The same commit again: a push that failed, or a restart after it.
-        Some(c) if c.is(work) && c.pushed => (c.parent_sha.clone(), c.made_at, c.message.clone()),
-        // Not sent yet: what may not go is taken out first.
-        Some(c) if c.is(work) => (c.parent_sha.clone(), c.made_at, checker.redact(&c.message)),
+        Some(c) if c.is(work) && (c.pushed || may_go(c)) => (
+            c.parent_sha.clone(),
+            c.made_at,
+            c.message.clone(),
+            c.author.clone(),
+        ),
+        // Never sent, and a word nobody may post came since: made anew.
+        Some(c) if c.is(work) => {
+            let (title, body) = c.message.split_once("\n\n").unwrap_or((&c.message, ""));
+            let message = signed(&checker.redact(title), &checker.redact(body));
+            (c.parent_sha.clone(), c.made_at, message, Some(author))
+        }
         Some(c) => (
             c.head_sha.clone(),
             now,
             if second.is_some() {
-                format!("{title}\n\nSynced with the default branch.")
+                signed(title, "Synced with the default branch.")
             } else {
-                format!("{title}\n\nReview round {}.", work.round)
+                signed(title, &format!("Review round {}.", work.round))
             },
+            Some(author),
         ),
-        None => (work.base.clone(), now, format!("{title}\n\n{summary}")),
+        None => (work.base.clone(), now, signed(title, summary), Some(author)),
     };
     let mut send = push::Send {
         approved: push::Approved {
@@ -547,6 +609,7 @@ async fn send(
         repository: repo.name,
         branch: &branch,
         message: &message,
+        author: author.as_deref(),
         parent: &parent,
         second,
         earlier: &earlier,
@@ -577,9 +640,9 @@ async fn send(
     let head = checked.commit;
     sqlx::query(
         "INSERT INTO branch_commits(run_id,position,project_id,repository,branch,base_sha,parent_sha,
-            tree,head_sha,made_at,message,second_parent)
+            tree,head_sha,made_at,message,second_parent,author)
          SELECT $1,(SELECT coalesce(max(position),0)+1 FROM branch_commits WHERE run_id=$1),
-            $2,$3,$4,$5,$6,$7,$8,$9,$10,$11
+            $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12
          WHERE NOT EXISTS(SELECT FROM branch_commits WHERE run_id=$1 AND head_sha=$8)",
     )
     .bind(work.run)
@@ -593,6 +656,7 @@ async fn send(
     .bind(when)
     .bind(&message)
     .bind(second)
+    .bind(&author)
     .execute(&app.db)
     .await?;
     let pushed = send.push(&head, &token.value).await;
@@ -738,7 +802,7 @@ const OPENS: &str = "<!-- subfloor -->";
 const CLOSES: &str = "<!-- /subfloor -->";
 
 /// The host's part of a PR's text. What people write around it stays.
-fn section(summary: &str, work: &Work, reviewed: bool) -> String {
+fn section(summary: &str, work: &Work, reviewed: bool, credits: Option<&Credits>) -> String {
     let summary = summary.replace(OPENS, "").replace(CLOSES, "");
     let (tree, base) = (&work.tree[..12], &work.base[..12]);
     let (note, what) = if reviewed {
@@ -749,9 +813,11 @@ fn section(summary: &str, work: &Work, reviewed: bool) -> String {
             "Unreviewed tree",
         )
     };
-    format!(
-        "{OPENS}\n{note}{summary}\n\n---\n{what} `{tree}` on base `{base}`. Opened by Subfloor Next.\n{CLOSES}"
-    )
+    let made = credits.map_or_else(
+        || format!("Opened by {}.", attribution::NAME),
+        |c| c.line(reviewed),
+    );
+    format!("{OPENS}\n{note}{summary}\n\n---\n{made} {what} `{tree}` on base `{base}`.\n{CLOSES}")
 }
 
 /// The PR's text with the host's part replaced. None when a person took that
@@ -861,13 +927,14 @@ fn title(work: &Work, checker: &Checker) -> String {
     }
 }
 
-/// The developer's summary, scrubbed and bounded for a commit and a PR body.
+/// The developer's summary, scrubbed and bounded for a commit and a PR body,
+/// without what a harness says of itself.
 fn summary(answer: &str, checker: &Checker) -> String {
     crate::vault::detect::seen(
         crate::vault::detect::At::new("GitHub post", crate::vault::detect::Direction::Model),
         answer,
     );
-    let text = checker.redact(answer.trim()).replace('\0', "");
+    let text = attribution::clean(&checker.redact(answer.trim())).replace('\0', "");
     let mut out = text[..text.floor_char_boundary(16 * 1024)].to_owned();
     if text.len() > out.len() {
         out.push_str("\n\n[Summary shortened]");
@@ -965,9 +1032,9 @@ mod tests {
     #[test]
     fn the_text_says_not_reviewed_until_it_is_and_keeps_what_people_wrote() {
         let work = work(None, "x");
-        let draft = section("Adds two numbers.", &work, false);
+        let draft = section("Adds two numbers.", &work, false, None);
         assert!(draft.contains("Not reviewed yet") && draft.contains("Unreviewed tree `bbbb"));
-        let done = section("Adds two numbers.", &work, true);
+        let done = section("Adds two numbers.", &work, true, None);
         assert!(!done.contains("Not reviewed") && done.contains("Approved tree `bbbb"));
         let edited = format!("Fixes #3\n{draft}\ncc the team");
         let after = spliced(&edited, &done, true).unwrap();
@@ -984,7 +1051,7 @@ mod tests {
                 .ends_with("\n\nMine")
         );
         // An agent's summary cannot end the host's part early.
-        let sly = section(&format!("a {CLOSES} b {OPENS}"), &work, false);
+        let sly = section(&format!("a {CLOSES} b {OPENS}"), &work, false, None);
         assert_eq!(sly.matches(CLOSES).count(), 1);
         assert_eq!(sly.matches(OPENS).count(), 1);
     }

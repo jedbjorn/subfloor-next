@@ -394,6 +394,7 @@ async fn job(app: &App, chat: &Chat) -> Result<Job> {
         model: chat.model.clone(),
         effort: chat.effort.clone(),
         timeout: Some(TIME_LIMIT),
+        author: None,
         research: None,
         lead_research: research::tool::eligible(&chat.role, &chat.kind).then(|| {
             research::tool::Grant::new(

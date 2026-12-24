@@ -85,6 +85,7 @@ pub(crate) enum Write<'a> {
         number: i32,
         sha: &'a str,
         title: &'a str,
+        message: &'a str,
     },
     /// Delete a host `sf/` branch after its merge. Never another ref.
     DeleteRef { branch: &'a str },
@@ -200,17 +201,24 @@ fn write_request(write: &Write<'_>) -> Result<(&'static str, Target, Option<Valu
                 200,
             )
         }
-        Write::Merge { number, sha, title } => {
+        Write::Merge {
+            number,
+            sha,
+            title,
+            message,
+        } => {
             ensure!(number > 0 && matches!(sha.len(), 40 | 64));
             ensure!(sha.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')));
             ensure!(
                 !title.trim().is_empty() && title.len() <= 256 && !title.contains(char::is_control)
             );
+            ensure!(message.len() <= 65_000);
             (
                 "PUT",
                 Target::Repo(format!("pulls/{number}/merge")),
                 Some(serde_json::json!({
                     "sha": sha, "merge_method": "squash", "commit_title": title,
+                    "commit_message": message,
                 })),
                 200,
             )
@@ -244,7 +252,9 @@ fn texts<'a>(write: &Write<'a>) -> Vec<(&'static str, &'a str)> {
             ("pull request body", body),
         ],
         Write::UpdatePull { body, .. } => vec![("pull request body", body)],
-        Write::Merge { title, .. } => vec![("merge message", title)],
+        Write::Merge { title, message, .. } => {
+            vec![("merge message", title), ("merge message", message)]
+        }
         Write::MarkReady { .. } | Write::DeleteRef { .. } => Vec::new(),
     }
 }
@@ -399,7 +409,7 @@ impl Repository<'_> {
             .filter(|f| f.stand_in.is_none())
             .collect();
         ensure!(found.is_empty(), super::boundary::refused(&found));
-        for field in ["title", "body", "commit_title"] {
+        for field in ["title", "body", "commit_title", "commit_message"] {
             if let Some(Value::String(text)) = body.as_mut().and_then(|b| b.get_mut(field)) {
                 *text = checker.redact(text);
             }
@@ -973,6 +983,7 @@ mod tests {
             number: 7,
             sha: &sha,
             title: "Fix add (#7)",
+            message: "Adds.",
         })
         .unwrap();
         assert_eq!(
@@ -981,7 +992,7 @@ mod tests {
         );
         assert_eq!(
             body.unwrap(),
-            serde_json::json!({"sha": sha, "merge_method": "squash", "commit_title": "Fix add (#7)"})
+            serde_json::json!({"sha": sha, "merge_method": "squash", "commit_title": "Fix add (#7)", "commit_message": "Adds."})
         );
         for (number, sha, title) in [
             (0, "c".repeat(40), "t"),
@@ -994,6 +1005,7 @@ mod tests {
                 number,
                 sha: &sha,
                 title,
+                message: "",
             };
             assert!(write_request(&merge).is_err(), "{number} {sha} {title}");
         }

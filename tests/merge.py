@@ -271,6 +271,9 @@ def exercise(h, project, fresh):
     merge_sha = done["merge"]["sha"]
     assert main_tip() == merge_sha
     assert git_push.git("--git-dir", str(remote), "log", "-1", "--format=%s", merge_sha) == f"Fix addition (#{number})"
+    # GitHub is the author of a squash merge, so its message names the shell.
+    trailers = git_push.git("--git-dir", str(remote), "log", "-1", "--format=%(trailers:key=Co-authored-by,valueonly)", merge_sha)
+    assert trailers.strip() == "DEV 1 <dev1-calculator@subfloornext.local>", trailers
     assert git_push.git("--git-dir", str(remote), "rev-parse", merge_sha + "^{tree}") == \
         first["delivery"]["rounds"][-1]["tree"]
     assert git_push.git("--git-dir", str(remote), "rev-parse", merge_sha + "^") == base

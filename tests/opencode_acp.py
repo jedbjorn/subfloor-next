@@ -709,6 +709,8 @@ def probe(request):
     except OSError:
         reached = "closed"
     (DATA / "probe-token").write_text(token)
+    who = subprocess.run([config["shell"], "-c", "cd / && git var GIT_AUTHOR_IDENT"], capture_output=True, text=True).stdout
+    (DATA / "probe-git").write_text(who.rsplit(" ", 2)[0])
     conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
     body = json.dumps({"model": model.split("/", 1)[1], "stream": True,
                        "messages": [{"role": "user", "content": "probe"}]})

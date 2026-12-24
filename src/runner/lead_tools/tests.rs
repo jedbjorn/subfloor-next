@@ -72,6 +72,7 @@ pub(crate) fn job(kind: &str, provider: &str, research: bool) -> Job {
         full: None,
         pictures: Vec::new(),
         rules: None,
+        author: None,
     }
 }
 

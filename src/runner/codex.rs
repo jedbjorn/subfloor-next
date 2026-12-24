@@ -177,6 +177,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     cmd.env("XDG_RUNTIME_DIR", runtime.path())
         .env("TMPDIR", scratch.path())
         .args(["app-server", "--listen", "stdio://"]);
+    crate::attribution::commits(&mut cmd, scratch.path(), job)?;
     if view.is_some() {
         process::caches(&mut cmd, scratch.path());
     }

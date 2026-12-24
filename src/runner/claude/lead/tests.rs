@@ -52,7 +52,8 @@ async fn the_server_carries_exactly_the_jobs_tools() {
     let settings: Value = serde_json::from_str(&full.settings(&[])).unwrap();
     assert_eq!(
         settings,
-        json!({"disableAllHooks":true,"autoMemoryEnabled":false,"permissions":{"allow":full.names()}})
+        json!({"disableAllHooks":true,"autoMemoryEnabled":false,
+            "attribution":{"commit":"","pr":"","sessionUrl":false},"permissions":{"allow":full.names()}})
     );
     let web: Value = serde_json::from_str(&full.settings(&["WebSearch", "Agent"])).unwrap();
     assert_eq!(
@@ -67,7 +68,7 @@ async fn the_server_carries_exactly_the_jobs_tools() {
     assert_eq!(none.servers(), json!([]));
     assert_eq!(
         none.settings(&[]),
-        r#"{"autoMemoryEnabled":false,"disableAllHooks":true}"#
+        r#"{"attribution":{"commit":"","pr":"","sessionUrl":false},"autoMemoryEnabled":false,"disableAllHooks":true}"#
     );
 
     let init = |tools: Value, servers: Value| json!({"tools":tools,"mcp_servers":servers});

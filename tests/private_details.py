@@ -88,7 +88,7 @@ def exercise(h, project, fresh):
     error = h.request(words, {"words": [{"word": "heron", "stand_in": "a Heron"}]}, status=400)["error"]
     assert error == "“Write instead” can't contain a word from this list.", error
     error = h.request(words, {"words": [{"word": "server", "stand_in": None}]}, status=400)["error"]
-    assert error == "That word is too common: Subfloor uses it in its own examples.", error
+    assert error == "That word is too common: Subfloor uses it in its own names and examples.", error
     assert h.request(words) == {"words": []}
     browser("words")
     assert h.request(words) == {"words": listed}, h.request(words)
@@ -144,9 +144,14 @@ def exercise(h, project, fresh):
 
     h.sql("UPDATE github_projects SET private_at=NULL")  # As ten minutes later.
 
-    # ---- Text and prose: replaced by the host, before REV
+    # ---- Text and prose: replaced by the host, before REV. The project's
+    # name is in every address of its shells, and what a tool says of itself
+    # never leaves.
+    h.request(path, {**project, "name": f"{WORD} tools"})
+    signature = ("\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n"
+                 "Co-Authored-By: Claude <noreply@anthropic.com>")
     run, log = work({"write": {"docs/notes.md": text},
-                     "answer": f"Fixed for {MAIL}; tried on casey@{HOST} in /home/wrenlark/.cache."},
+                     "answer": f"Fixed for {MAIL}; tried on casey@{HOST} in /home/wrenlark/.cache.{signature}"},
                     prompt=f"Correct addition for {WORD} GITHUB_BOUNDARY")
     assert [entry["told"] for entry in log] == [False], log
     want = ("# Notes\n\nAsk you@example.com, or run `ssh you2@my-server-2`.\n"
@@ -161,6 +166,12 @@ def exercise(h, project, fresh):
     assert pull["title"] == "Correct addition for the project GITHUB_BOUNDARY", pull["title"]
     for sent in (pull["body"], git("log", "-1", "--format=%B", head)):
         assert "Fixed for you@example.com; tried on you2@my-server in /home/you/.cache." in sent, sent
+        assert "Claude" not in sent and "Generated with" not in sent, sent
+    dev = "DEV 1 <dev1-the-project-tools@subfloornext.local>"
+    said = git("log", "-1", "--format=%an <%ae>%n%(trailers)", head).splitlines()
+    assert said == [dev, "Co-authored-by: " + dev], said
+    assert "Made by DEV 1, reviewed by REV 1 in Subfloor Next." in pull["body"], pull["body"]
+    h.request(path, project)
     assert not held(on_github()), held(on_github())
     found = state["replaced"]["findings"]
     assert {"docs/notes.md", "pull request title", "pull request text"} == {f["place"] for f in found}, found
@@ -233,7 +244,7 @@ def exercise(h, project, fresh):
     assert len(log) == 1 and places(refused["findings"]) == [("src/late.py", 1, "private word", "example")], refused
     assert "osprey" not in json.dumps(refused).lower() and refused["reason"] is None and git("for-each-ref") == before
     error = h.request(words, {"words": [{"word": "example", "stand_in": "sample"}]}, status=400)["error"]
-    assert error == "That word is too common: Subfloor uses it in its own examples.", error
+    assert error == "That word is too common: Subfloor uses it in its own names and examples.", error
     h.request(words, {"words": listed})
     api(path + "/merge-settings", {"draft_prs": True})
     print("✓ Public: a word listed after the approval is refused at the push", flush=True)

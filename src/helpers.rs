@@ -578,6 +578,7 @@ impl Grant {
             full: None,
             pictures: Vec::new(),
             rules: base.rules.as_ref().map(crate::rules::Rules::advice),
+            author: None,
             timeout: base.timeout,
         };
         let (progress, _) = mpsc::channel(1);

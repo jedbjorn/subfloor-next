@@ -92,9 +92,10 @@ def exercise(h, project):
     assert git(clone, "show", "reviewed:new name.txt") == b"rename me"
     assert not git(clone, "ls-tree", "reviewed", "old name.txt", "deleted.bin")
     date = int(datetime.fromisoformat(reviewed["finished_at"]).timestamp())
-    actor = f"Subfloor Next <subfloor@localhost> {date} +0000"
+    dev = "DEV 1 <dev1-calculator@subfloornext.local>"
     assert git(clone, "cat-file", "commit", commit).decode() == (
-        f"tree {receipt['tree']}\nparent {base}\nauthor {actor}\ncommitter {actor}\n\nReviewed changes")
+        f"tree {receipt['tree']}\nparent {base}\nauthor {dev} {date} +0000\n"
+        f"committer Subfloor Next <server@subfloornext.local> {date} +0000\n\nReviewed changes\n\nCo-authored-by: {dev}")
     assert request(url(reviewed), raw=True)[1] == bundle
     print("✓ Private one-commit bundle with exact base, approved tree, binary, symlink, rename and mode", flush=True)
 

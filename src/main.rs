@@ -2,6 +2,7 @@ mod acceptance;
 mod admin;
 mod api;
 mod attention;
+mod attribution;
 mod auth;
 mod background;
 mod blocks;

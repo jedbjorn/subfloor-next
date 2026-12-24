@@ -13,9 +13,9 @@ const BASE: &str = "refs/worktree/subfloor-base";
 /// Who makes the commits of the host's own.
 pub(super) const AUTHOR: [&str; 4] = [
     "-c",
-    "user.name=Subfloor",
+    "user.name=Subfloor Next",
     "-c",
-    "user.email=subfloor@localhost",
+    "user.email=server@subfloornext.local",
 ];
 
 pub(super) fn git(path: &Path) -> Command {
@@ -62,22 +62,10 @@ pub(super) async fn initialize(dir: &Path) -> Result<()> {
         &["init", "--quiet", "--template=", "--initial-branch=main"],
     )
     .await?;
-    query(
-        dir,
-        &[
-            "-c",
-            "user.name=Subfloor",
-            "-c",
-            "user.email=subfloor@localhost",
-            "commit",
-            "--quiet",
-            "--allow-empty",
-            "--no-gpg-sign",
-            "-m",
-            "Initialize project",
-        ],
-    )
-    .await?;
+    let mut first = AUTHOR.to_vec();
+    first.extend(["commit", "--quiet", "--allow-empty", "--no-gpg-sign"]);
+    first.extend(["-m", "Initialize project"]);
+    query(dir, &first).await?;
     Ok(())
 }
 

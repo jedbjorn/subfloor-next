@@ -118,6 +118,8 @@ pub struct Job {
     pub pictures: Vec<String>,
     /// The project's absolute rules, for PLN, DEV and REV (rules.rs).
     pub rules: Option<crate::rules::Rules>,
+    /// Who its own Git commits are by, as `Name <address>` (attribution.rs).
+    pub author: Option<String>,
 }
 
 impl Job {

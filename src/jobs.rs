@@ -1100,6 +1100,7 @@ async fn execute(
         full: a.files(app),
         pictures: Vec::new(),
         rules: None,
+        author: crate::attribution::turn(&app.db, step.map_or(id, |s| s.id)).await?,
         timeout: None,
     };
     // The one place a turn or a conducted step gets its command access.
