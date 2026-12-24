@@ -5,9 +5,12 @@
 use super::{exclusion, lease};
 use crate::{
     Api, App, bad, conflict,
-    runner::boxes::{
-        self as transport, Outcome as Ran, Target,
-        hypervisor::{Domain, Hypervisor, Outcome, Owned, Power, Provider, Snapshot},
+    runner::{
+        boxes::{
+            self as transport, Outcome as Ran, Target,
+            hypervisor::{Domain, Hypervisor, Outcome, Owned, Power, Provider, Snapshot},
+        },
+        client::Fault,
     },
 };
 use serde_json::{Value, json};
@@ -92,8 +95,8 @@ pub enum Stop {
     Unknown(&'static str),
     /// The hypervisor said no.
     Refused(&'static str),
-    /// The box booted but did not answer in time.
-    NoAnswer,
+    /// The box booted but the host could not run a command there in time.
+    Unreached(Fault),
 }
 
 impl Stop {
@@ -101,13 +104,15 @@ impl Stop {
         match self {
             Self::Unknown(_) => "unknown",
             Self::Refused(_) => "reset_failed",
-            Self::NoAnswer => "no_answer",
+            Self::Unreached(Fault::Client) => "no_client",
+            Self::Unreached(Fault::Refused) => "not_let_in",
+            Self::Unreached(Fault::NoAnswer) => "no_answer",
         }
     }
     fn operation(&self) -> &'static str {
         match self {
             Self::Unknown(op) | Self::Refused(op) => op,
-            Self::NoAnswer => "start",
+            Self::Unreached(_) => "start",
         }
     }
 }
@@ -236,16 +241,25 @@ pub async fn boot(
         Outcome::Unknown => return Ok(Err(Stop::Unknown("start"))),
     }
     power(app, vm.machine, Power::Running).await?;
-    if answer(target, boot_wait()).await {
-        Ok(Ok(()))
-    } else {
-        Ok(Err(Stop::NoAnswer))
+    Ok(answer(target, boot_wait()).await.map_err(Stop::Unreached))
+}
+
+/// How long the same fault may go on before more waiting is no use: a box
+/// that is still starting can refuse for a moment, a program on this server
+/// that does not start will not get better.
+fn patience(fault: Fault, wait: Duration) -> Duration {
+    match fault {
+        Fault::Client => Duration::from_secs(3),
+        Fault::Refused => Duration::from_secs(30),
+        Fault::NoAnswer => wait,
     }
 }
 
 /// Poll the tailnet and then the box itself until it runs a command.
-pub async fn answer(target: &Target, wait: Duration) -> bool {
+pub async fn answer(target: &Target, wait: Duration) -> Result<(), Fault> {
     let until = tokio::time::Instant::now() + wait;
+    let mut fault = Fault::NoAnswer;
+    let mut since = tokio::time::Instant::now();
     loop {
         let online = match transport::status().await {
             Ok(status) => transport::device(&status, &target.address).is_ok(),
@@ -254,12 +268,17 @@ pub async fn answer(target: &Target, wait: Duration) -> bool {
         if online
             && let Ok(ran) =
                 transport::exec(target, "true", vec![], 1024, Duration::from_secs(20)).await
-            && ran.outcome == Ran::Exited(0)
         {
-            return true;
+            if ran.outcome == Ran::Exited(0) {
+                return Ok(());
+            }
+            if ran.fault() != fault {
+                fault = ran.fault();
+                since = tokio::time::Instant::now();
+            }
         }
-        if tokio::time::Instant::now() >= until {
-            return false;
+        if since.elapsed() >= patience(fault, wait) || tokio::time::Instant::now() >= until {
+            return Err(fault);
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
@@ -381,7 +400,7 @@ fn adoption_stop(stop: Stop) -> crate::ApiError {
     match stop {
         Stop::Unknown(_) => conflict(RESET_UNKNOWN),
         Stop::Refused(_) => conflict(RESET_REFUSED),
-        Stop::NoAnswer => bad(NO_ANSWER),
+        Stop::Unreached(fault) => bad(lease::unreached(fault, NO_ANSWER)),
     }
 }
 
@@ -549,12 +568,9 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
 /// The adoption health check: the box answers as its account, has
 /// passwordless sudo and room to work, and holds no saved credentials.
 async fn health(target: &Target) -> Api<transport::Fingerprint> {
-    if !answer(target, boot_wait()).await {
-        return Err(bad(NO_ANSWER));
-    }
-    let fingerprint = transport::fingerprint(target)
-        .await
-        .map_err(|_| bad(NO_ANSWER))?;
+    let unreached = |fault| bad(lease::unreached(fault, NO_ANSWER));
+    answer(target, boot_wait()).await.map_err(unreached)?;
+    let fingerprint = transport::fingerprint(target).await.map_err(unreached)?;
     if fingerprint.get("limit").is_some_and(|l| l.contains("sudo")) {
         return Err(bad(SUDO));
     }
@@ -586,6 +602,8 @@ mod tests {
         assert_eq!(Stop::Unknown("revert").reason(), "unknown");
         assert_eq!(Stop::Unknown("revert").operation(), "revert");
         assert_eq!(Stop::Refused("destroy").reason(), "reset_failed");
-        assert_eq!(Stop::NoAnswer.reason(), "no_answer");
+        let reasons = [Fault::Client, Fault::Refused, Fault::NoAnswer]
+            .map(|fault| Stop::Unreached(fault).reason());
+        assert_eq!(reasons, ["no_client", "not_let_in", "no_answer"]);
     }
 }

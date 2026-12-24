@@ -22,6 +22,10 @@ if "-G" in options:
 home = HERE / alias
 with (HERE / "ssh.log").open("a") as log:
     log.write(json.dumps([alias, command]) + "\n")
+if (home / ".unknown").exists():
+    print("No ED25519 host key is known for " + alias + " and you have requested strict checking.\n"
+          "Host key verification failed.", file=sys.stderr)
+    sys.exit(255)
 if (home / ".silent").exists():
     sys.exit(255)
 assert len(command) == 1, command

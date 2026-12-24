@@ -291,6 +291,11 @@ pub fn configure_disk(state: &Path) {
     let _ = STATE.set(state.to_owned());
 }
 
+/// The server's state directory, once the server has set it.
+pub(crate) fn state() -> Option<&'static Path> {
+    STATE.get().map(PathBuf::as_path)
+}
+
 /// The largest file a command may write: what the disk has free, less a
 /// gigabyte the server and its database need to go on.
 pub(crate) fn file_room(cwd: &Path) -> libc::rlim_t {

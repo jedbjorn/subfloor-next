@@ -3,7 +3,7 @@
 mod config;
 pub(crate) use config::trusted_targets;
 
-use super::{ALIVE, Machine, process, program};
+use super::{ALIVE, Machine, process, program, unreached};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -203,13 +203,14 @@ impl Target {
         // The inventory probe can outlive a cancellation or a grant.
         authorize.await?;
         let mut cmd = self.ssh(state, machine, true)?;
-        let (status, out, _) = timeout(
+        let (status, out, err) = timeout(
             Duration::from_secs(15),
             process::execute(&mut cmd, &data, |p| process::capture(p, 1024)),
         )
         .await
         .context("Dev runner installation timed out. Check the SSH connection and retry.")?
         .context("Check SSH access to the dedicated dev account and retry.")?;
+        unreached(status, &err);
         let receipt: Value = serde_json::from_slice(&out.bytes).unwrap_or_default();
         if out.truncated || !status.success() {
             bail!(match receipt["blocked"].as_str() {

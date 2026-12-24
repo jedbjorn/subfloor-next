@@ -5,7 +5,7 @@ use crate::{
     auth::{LOCAL, LocalConnection, Operator},
     bad, conflict, denied,
     login::{program, terminal},
-    runner::process,
+    runner::{client, process},
 };
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -464,8 +464,7 @@ fn identity(info: &Value) -> Device {
 }
 
 pub(crate) async fn tailscale(args: &[&str]) -> Result<Value> {
-    let binary = program("SF_TAILSCALE", "/usr/bin/tailscale");
-    let mut cmd = process::command(&binary, Path::new("/"));
+    let mut cmd = client::tailscale();
     let data = timeout(
         Duration::from_secs(5),
         process::output(cmd.args(args), 4 * 1024 * 1024),

@@ -166,7 +166,9 @@ fn box_items(reasons: &[String]) -> Vec<Item> {
             area: "server",
             source: match reason.as_str() {
                 "credentials" => "test-box-credentials",
-                "unknown" | "reset_failed" | "no_answer" => "test-box-reset",
+                "unknown" | "reset_failed" | "no_answer" | "no_client" | "not_let_in" => {
+                    "test-box-reset"
+                }
                 _ => "test-box-changes",
             },
             level: Level::Red,

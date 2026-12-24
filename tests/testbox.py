@@ -1,6 +1,7 @@
 """Only run via integration.py --testbox (or --testbox-ui), with its disposable
 host and database. A fake Tailscale runs box commands inside a temp folder
 acting as the box root. No real device, VM or network is touched."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -51,12 +52,16 @@ LIVE = os.environ.get("SF_TESTBOX_LIVE")
 
 def install(h):
     """Before the daemon starts: the fake tailnet and one clean box."""
-    if LIVE:
-        h.env.update(SF_VIRSH="/usr/bin/virsh", SF_TAILSCALE="/usr/bin/tailscale")
-        return
     folder = h.state.parent / "testbox"
     folder.mkdir(parents=True)
     script = folder / "tailscale"
+    if LIVE:
+        # The real programs. `broken_client` takes the home folder away.
+        script.write_text(f"#!/bin/sh\n[ -e '{folder}/no-ssh' ] && unset HOME XDG_CONFIG_HOME\n"
+                          "exec /usr/bin/tailscale \"$@\"\n")
+        script.chmod(0o700)
+        h.env.update(SF_VIRSH="/usr/bin/virsh", SF_TAILSCALE=str(script))
+        return
     script.write_text((h.ROOT / "tests/testbox_transport.py").read_text()
                       .replace("@FIXTURE_DEV@", str(h.ROOT / "tests/fixture-dev")))
     script.chmod(0o700)
@@ -166,6 +171,21 @@ class Box:
                           f"ORDER BY id) FROM box_events WHERE machine_id='{self.machine}'")
 
 
+NO_CLIENT = "The server could not start its connection to the test box. The server log has the reason."
+
+
+@contextlib.contextmanager
+def broken_client(h):
+    """The server's own Tailscale client fails: it cannot find `ssh`, and the
+    real one has no home folder."""
+    marker = h.state.parent / "testbox/no-ssh"
+    marker.touch()
+    try:
+        yield
+    finally:
+        marker.unlink()
+
+
 def exercise(h, project, fresh):
     if LIVE:
         import live_testbox
@@ -199,8 +219,19 @@ def exercise(h, project, fresh):
         "The device must carry tag:sf-test."
     assert api(f"machines/{machine}/test-box", {"revision": 1, "reset": "snapshots"}, status=400)["error"] == \
         "Pick a snapshot from the list."
+    # A connection that fails here or is refused there is not a box that did
+    # not answer. The reason is in the server log only.
+    with broken_client(h):
+        assert api(f"machines/{machine}/test-box", {"revision": 1}, status=400)["error"] == NO_CLIENT
+    assert api(f"machines/{machine}/test-box", {"revision": 1, "account": "nosuch"}, status=400)["error"] == \
+        "The test box refused the connection. Check its Tailscale SSH rule and account."
+    log = (h.state.parent / "daemon.log").read_text()
+    assert "could not start: no system 'ssh' command found" in log, log[-2000:]
+    assert "was refused: tailscale: tailnet policy does not permit" in log, log[-2000:]
     api(f"machines/{machine}/test-box", {"revision": 1})
     box = Box(h, machine, pid, other)
+    keys = h.state / "tailscale-home/.config/tailscale/ssh_known_hosts"
+    assert keys.is_file() and keys.parent.stat().st_mode & 0o077 == 0, "Tailscale's client has its own home"
     assert box.owner()["box"]["state"] == "idle" and box.owner()["box"]["mode"] == "rolling"
     assert "box" not in next(m for m in api("machines")["machines"] if m["id"] == prod)
     print("✓ Owner marks a tag:sf-test device as a rolling test box; production, tag:sf-dev and libvirt-kind requests refused",
@@ -345,4 +376,9 @@ def paused(box):
     assert box.record("blocked")["take"]["error"] == "This test box is paused."
     box.finished(blocked)
     box.h.sql(f"UPDATE machine_maintenance SET paused=false WHERE machine_id='{box.machine}'")
-    print("✓ Pause stops new takes", flush=True)
+    with broken_client(box.h):
+        blocked = box.start("blocked")
+        assert box.record("blocked")["take"]["error"] == NO_CLIENT
+        box.finished(blocked)
+    assert box.owner()["box"]["state"] == "idle"
+    print("✓ Pause stops new takes; a take the server cannot connect for says so", flush=True)

@@ -7,8 +7,11 @@ use super::{
     snapshot::{self, Stop, Vm},
 };
 use crate::{
-    App,
-    runner::boxes::{self as transport, Fingerprint, Outcome, Target},
+    Api, App, conflict,
+    runner::{
+        boxes::{self as transport, Fingerprint, Outcome, Target},
+        client::Fault,
+    },
 };
 use serde_json::{Value, json};
 use std::{
@@ -21,6 +24,20 @@ use uuid::Uuid;
 
 pub const NO_ANSWER: &str = "The test box did not answer. Try again later.";
 pub const NEEDS_LOOK: &str = "This test box needs a look. Ask the owner.";
+pub const NO_CLIENT: &str =
+    "The server could not start its connection to the test box. The server log has the reason.";
+pub const NOT_LET_IN: &str =
+    "The test box refused the connection. Check its Tailscale SSH rule and account.";
+
+/// What people and agents read when a box could not be used. `silent` is for
+/// a box that did not answer at all.
+pub fn unreached(fault: Fault, silent: &'static str) -> &'static str {
+    match fault {
+        Fault::Client => NO_CLIENT,
+        Fault::Refused => NOT_LET_IN,
+        Fault::NoAnswer => silent,
+    }
+}
 
 static WAKE: Notify = Notify::const_new();
 static BUSY: LazyLock<Mutex<HashSet<Uuid>>> = LazyLock::new(Mutex::default);
@@ -28,6 +45,18 @@ static BUSY: LazyLock<Mutex<HashSet<Uuid>>> = LazyLock::new(Mutex::default);
 /// Ask the driver to look at leases and queues now.
 pub fn poke() {
     WAKE.notify_one();
+}
+
+/// Host work on a box runs to its end, also when whoever asked for it has
+/// gone: a closed page or a stopped turn must not leave a VM halfway.
+pub async fn whole<T: Send + 'static>(
+    work: impl Future<Output = Api<T>> + Send + 'static,
+) -> Api<T> {
+    tokio::spawn(work).await.unwrap_or_else(|_| {
+        Err(conflict(
+            "The host could not finish this. Check the test box.",
+        ))
+    })
 }
 
 /// Exclusive host work on one box in this process. Released on drop.
@@ -396,8 +425,11 @@ async fn prepare(app: &App, claim: &Claim) -> anyhow::Result<()> {
     // The pack layer goes on before the reference is taken; what it puts
     // under /opt/subfloor is the host's, never the holder's leftover.
     pack_layer(app, &w).await?;
-    let Ok(fingerprint) = transport::fingerprint(&w.target).await else {
-        return Ok(refuse(app, machine, &w, NO_ANSWER).await?);
+    let fingerprint = match transport::fingerprint(&w.target).await {
+        Ok(fingerprint) => fingerprint,
+        Err(fault) => {
+            return Ok(refuse(app, machine, &w, unreached(fault, NO_ANSWER)).await?);
+        }
     };
     let credentials = transport::credentials(&fingerprint);
     if !credentials.is_empty() {
@@ -448,12 +480,12 @@ async fn prepare_snapshot(app: &App, machine: Uuid, w: &Work) -> anyhow::Result<
         Err(stop) => Some(stop),
         Ok(()) => match snapshot::boot(app, &vm, &w.target, lease).await? {
             Ok(()) => None,
-            // A box that never answers goes back to its image, off.
-            Err(Stop::NoAnswer) => Some(
+            // A box the host cannot work on goes back to its image, off.
+            Err(Stop::Unreached(fault)) => Some(
                 snapshot::reset(app, &vm, &image, lease)
                     .await?
                     .err()
-                    .unwrap_or(Stop::NoAnswer),
+                    .unwrap_or(Stop::Unreached(fault)),
             ),
             Err(stop) => Some(stop),
         },

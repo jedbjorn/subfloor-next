@@ -151,6 +151,19 @@ def agent(request):
     elif scenario == "live":
         record["take"] = sc("take", "fresh", "--why", "live snapshot check", "--for", "30m", "--wait", "840")
         record["run"] = sc("run", "--timeout", "60", "--", "uname", "-s")
+        record["code"] = sc("run", "--", "sh", "-c", "echo out; echo err >&2; exit 3", status=3)
+        record["put"] = sc("put")
+        record["git"] = sc("run", "--", "sh", "-c", "cd ~/work/* && git rev-parse --short=12 HEAD && "
+                           "git status --porcelain && test -f calculator.py && echo checkout")
+        sc("run", "--", "sh", "-c", "echo dependencies > ~/live-deps")
+        record["ready"] = sc("save", "ready")
+        record["after"] = sc("run", "--", "sh", "-c", "cat ~/live-deps; ls ~/work 2>/dev/null; true")
         record["release"] = sc("release")
+        record["again"] = sc("take", "--why", "start from Ready", "--for", "30m", "--wait", "840")
+        record["on ready"] = sc("run", "--", "cat", "live-deps")
+        record["second"] = sc("release")
+        record["fresh"] = sc("take", "fresh", "--why", "start from Fresh", "--for", "30m", "--wait", "840")
+        record["on fresh"] = sc("run", "--", "sh", "-c", "test ! -e ~/live-deps && test ! -e ~/work && echo clean")
+        record["third"] = sc("release")
         save("live")
 

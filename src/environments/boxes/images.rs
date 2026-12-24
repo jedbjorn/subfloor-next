@@ -96,7 +96,7 @@ pub(super) async fn save(caller: &Caller, image: &str) -> Api<Value> {
     let _ = transport::tidy(&target, caller.project).await;
     let fingerprint = transport::fingerprint(&target)
         .await
-        .map_err(|_| conflict(lease::NO_ANSWER))?;
+        .map_err(|fault| conflict(lease::unreached(fault, lease::NO_ANSWER)))?;
     let found = transport::credentials(&fingerprint);
     if !found.is_empty() {
         let found: Vec<_> = found
@@ -293,9 +293,9 @@ async fn image(app: &App, vm: &Vm, w: &Work, ready: bool) -> sqlx::Result<Writte
     }
     match snapshot::boot(app, vm, &w.target, lease).await? {
         Ok(()) => {}
-        Err(Stop::NoAnswer) => {
+        Err(stop @ Stop::Unreached(_)) => {
             let Some(fresh) = snapshot::image(app, vm.machine, "fresh").await? else {
-                return Ok(Written::Stopped(Stop::NoAnswer));
+                return Ok(Written::Stopped(stop));
             };
             if let Err(stop) = snapshot::reset(app, vm, &fresh, lease).await? {
                 return Ok(Written::Stopped(stop));
@@ -330,7 +330,10 @@ async fn resume(app: &App, vm: &Vm, w: &Work, why: &'static str) -> sqlx::Result
         Outcome::Done(Power::Off) => snapshot::boot(app, vm, &w.target, Some(w.lease))
             .await?
             .err(),
-        _ => (!snapshot::answer(&w.target, snapshot::boot_wait()).await).then_some(Stop::NoAnswer),
+        _ => snapshot::answer(&w.target, snapshot::boot_wait())
+            .await
+            .err()
+            .map(Stop::Unreached),
     };
     Ok(stop.map_or(Written::Kept(why), Written::Stopped))
 }

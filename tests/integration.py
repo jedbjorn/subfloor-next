@@ -49,8 +49,8 @@ def owner_headers():
     return {"authorization": "Bearer " + (state / "owner/token").read_text().strip()}
 
 
-def request(path, data=None, *, status=200, remote=None, headers=None, raw=False, method=None):
-    conn = http.client.HTTPConnection("127.0.0.1", proxy_port() if remote else port, timeout=5)
+def request(path, data=None, *, status=200, remote=None, headers=None, raw=False, method=None, timeout=5):
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port() if remote else port, timeout=timeout)
     hdr = {"content-type": "application/json"}
     if remote:
         # Serve always names the visiting device.
@@ -208,7 +208,7 @@ def sql(stmt):
 
 def launch():
     global daemon
-    if diagnostics_test or vault_test or git_push_test or boundary_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or member_keys_test:
+    if diagnostics_test or vault_test or git_push_test or boundary_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or member_keys_test or "--testbox" in sys.argv:
         with (state.parent / ("diagnostics.log" if diagnostics_test else "daemon.log")).open("ab") as log:
             daemon = subprocess.Popen(["scripts/subfloor","serve"], env=env, stdout=log, stderr=log)
     else:

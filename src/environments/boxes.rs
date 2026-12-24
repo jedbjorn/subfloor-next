@@ -857,6 +857,7 @@ impl Caller {
         .await;
         let (state, code) = match ran.as_ref().map(|r| &r.outcome) {
             Ok(Outcome::Exited(code)) => ("exited", Some(*code)),
+            Ok(Outcome::NotStarted(_)) => ("refused", None),
             Ok(Outcome::Uncertain) => ("lost", None),
             Ok(Outcome::TimedOut) => ("stopped", None),
             Err(_) => ("unanswered", None),
@@ -885,6 +886,9 @@ impl Caller {
             json!({"stdout":scrub(ran.stdout),"stderr":scrub(stderr),"truncated":ran.truncated});
         let mut reply = match ran.outcome {
             Outcome::Exited(code) => json!({"state":"exited","exit_code":code}),
+            Outcome::NotStarted(fault) => {
+                return Err(conflict(lease::unreached(fault, lease::NO_ANSWER)));
+            }
             Outcome::Uncertain => {
                 self.uncertain(machine, "uncertain").await?;
                 json!({"state":"uncertain","message":
@@ -917,6 +921,7 @@ impl Caller {
             Outcome::Exited(_) => Err(conflict(
                 "The checkout could not be unpacked on the box. Check that git is installed there.",
             )),
+            Outcome::NotStarted(fault) => Err(conflict(lease::unreached(fault, lease::NO_ANSWER))),
             _ => {
                 self.uncertain(machine, "uncertain").await?;
                 Ok(json!({"state":"uncertain","message":
@@ -952,9 +957,13 @@ impl Caller {
             return Err(conflict("This run does not hold a test box."));
         }
         self.app.changed();
-        let released = lease::release(&self.app, &claim, true)
-            .await
-            .map_err(|_| conflict(lease::NO_ANSWER))?;
+        let app = self.app.clone();
+        let released = lease::whole(async move {
+            lease::release(&app, &claim, true)
+                .await
+                .map_err(|_| conflict(lease::NO_ANSWER))
+        })
+        .await?;
         Ok(match released {
             lease::Released::Clean => json!({"state":"released","result":"clean"}),
             lease::Released::Returned(changes) => json!({"state":"cleanup","changes":changes,
@@ -997,6 +1006,8 @@ fn fixed(message: &str) -> &'static str {
     const KNOWN: &[&str] = &[
         lease::NO_ANSWER,
         lease::NEEDS_LOOK,
+        lease::NO_CLIENT,
+        lease::NOT_LET_IN,
         "Check Tailscale on the server.",
         "Connect the server to Tailscale first.",
         "The test box is not on the tailnet.",

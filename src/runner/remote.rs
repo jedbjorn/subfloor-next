@@ -16,7 +16,10 @@
 //!
 //! Output goes to an unlinked file, so a long build costs no memory and
 //! nothing on disk can be read around the scrubber.
-use super::process::ProcessGroup;
+use super::{
+    client::Fault,
+    process::{self, ProcessGroup},
+};
 use crate::vault::scrub;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -48,8 +51,8 @@ const MARGIN: u64 = 16 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum End {
     Exited(i32),
-    /// The machine never answered, so it was never sent the command.
-    NotStarted,
+    /// The connection never came about, so the command was never sent.
+    NotStarted(Fault),
     /// The connection ended first: its effect is unknown.
     Lost,
     Stopped,
@@ -277,17 +280,29 @@ pub(crate) async fn run(
     ensure!(!script.contains('\0'), "NUL in a command");
     let mark = format!("SF-{}", uuid::Uuid::new_v4().simple());
     // OpenSSH joins its arguments with spaces; this is one.
-    let mut child = cmd
+    let mut child = match cmd
         .arg(line(platform, &mark))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        // The client's own messages name the address and account.
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .context("Cannot start the SSH client")?;
+    {
+        Ok(child) => child,
+        Err(e) => {
+            Fault::Client.log(&e.to_string());
+            log.finish();
+            return Ok(End::NotStarted(Fault::Client));
+        }
+    };
     let _group = ProcessGroup(child.id().context("missing child PID")? as i32);
     let mut stdin = child.stdin.take().context("no stdin")?;
     let mut stdout = child.stdout.take().context("no stdout")?;
+    // The client's own messages name the address and account: for the server
+    // log only, and only when the connection never came about.
+    let said = tokio::spawn(process::capture(
+        child.stderr.take().context("no stderr")?,
+        4096,
+    ));
     let input = format!("{}\n{mark}\n", script.trim_end_matches('\n'));
     let mut reader = Reader {
         log,
@@ -296,6 +311,7 @@ pub(crate) async fn run(
         started: false,
         code: None,
     };
+    let mut quiet = true;
     let work = async {
         let mut sent = false;
         let mut buf = vec![0; 64 * 1024];
@@ -304,6 +320,7 @@ pub(crate) async fn run(
             if n == 0 {
                 break;
             }
+            quiet = false;
             reader.push(&buf[..n]);
             if reader.started && !sent {
                 sent = true;
@@ -323,7 +340,17 @@ pub(crate) async fn run(
     reader.finish();
     log.finish();
     if !reader.started {
-        return Ok(End::NotStarted);
+        let Some(Ok(Ok(status))) = ended else {
+            return Ok(End::NotStarted(Fault::NoAnswer));
+        };
+        let said = match tokio::time::timeout(Duration::from_secs(1), said).await {
+            Ok(Ok(Ok(said))) => String::from_utf8_lossy(&said.bytes).into_owned(),
+            _ => String::new(),
+        };
+        // PowerShell too ends with 1, which on a test box is Tailscale's.
+        let fault = Fault::read(status, quiet && platform != "windows", &said);
+        fault.log(&said);
+        return Ok(End::NotStarted(fault));
     }
     Ok(match (ended, reader.code) {
         (None, _) => End::Stopped,

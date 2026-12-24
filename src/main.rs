@@ -451,7 +451,6 @@ async fn daemon() -> Result<()> {
     server_update::install::detect();
     runner::opencode::settle(&mut cfg);
     runner::configure_quiet(cfg.timeout);
-    runner::process::configure_disk(&cfg.state);
     ensure!(
         cfg.owner.trim() == cfg.owner && !cfg.owner.is_empty(),
         "set a valid operator"
@@ -468,6 +467,7 @@ async fn daemon() -> Result<()> {
         .mode(0o700)
         .create(&cfg.state)?;
     cfg.state = cfg.state.canonicalize()?;
+    runner::process::configure_disk(&cfg.state);
     use std::os::unix::fs::PermissionsExt;
     ensure!(
         cfg.state.metadata()?.permissions().mode() & 0o077 == 0,

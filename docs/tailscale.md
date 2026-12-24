@@ -54,6 +54,8 @@ Tagging changes access immediately. Review [device tags](https://tailscale.com/d
 
 A test box is reached with Tailscale SSH as its box account, not with keys. On the box run `tailscale up --ssh --advertise-tags=tag:sf-test` and create `sf-test` with passwordless sudo and no password. The policy above already covers it.
 
+The server connects with `tailscale ssh`, without your `~/.ssh` settings or keys. Tailscale vouches for the box's host key; its client keeps the list in `$SF_STATE/tailscale-home`.
+
 ## 2. Connect people to the server
 
 ### Pair the host and use official sign-in
