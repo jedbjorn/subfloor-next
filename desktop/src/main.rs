@@ -483,14 +483,25 @@ fn main() {
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
-                // A hidden full screen window leaves its empty space on screen:
-                // hide the whole app there.
-                #[cfg(target_os = "macos")]
-                if window.is_fullscreen().unwrap_or_default() && app.hide().is_ok() {
-                    api.prevent_close();
+                if app.tray_by_id(tray_id).is_none() {
+                    app.exit(0);
                     return;
                 }
-                if app.tray_by_id(tray_id).is_some() && window.hide().is_ok() {
+                // Hiding a full screen window leaves its empty space on screen:
+                // leave full screen first, and hide once macOS has animated that.
+                #[cfg(target_os = "macos")]
+                if window.is_fullscreen().unwrap_or_default()
+                    && window.set_fullscreen(false).is_ok()
+                {
+                    api.prevent_close();
+                    let window = window.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        let _ = window.hide();
+                    });
+                    return;
+                }
+                if window.hide().is_ok() {
                     api.prevent_close();
                 } else {
                     app.exit(0);

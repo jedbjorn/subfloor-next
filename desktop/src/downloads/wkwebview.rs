@@ -168,9 +168,11 @@ impl Downloads {
             });
         let destination = request.as_ref().and_then(|request| {
             let url = response.URL().and_then(|url| url.absoluteString());
-            let status = response
-                .downcast_ref::<NSHTTPURLResponse>()
-                .map_or(0, |response| response.statusCode());
+            // WebKit answers a blob without HTTP, so with no status to check.
+            let status = response.downcast_ref::<NSHTTPURLResponse>().map_or_else(
+                || 200 * isize::from(request.save.url.scheme() == "blob"),
+                |response| response.statusCode(),
+            );
             let mime = response.MIMEType();
             request
                 .save
