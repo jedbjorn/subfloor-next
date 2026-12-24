@@ -163,6 +163,78 @@ def box(args):
     return code
 
 
+RELEASE_HELP = """\
+.subfloor/release.json in the repository says how a release is made. It comes from the released
+commit, so commit and merge it first:
+
+{
+  "tag": "v{version}",
+  "build": [{"name": "Build", "run": "./scripts/build && ./scripts/package"}],
+  "files": ["dist/app-{version}-*.tar.gz"],
+  "test": [{"name": "Package", "run": "./scripts/test-package \\"$RELEASE_FILES\\""},
+           {"name": "All suites", "run": "./scripts/test-all", "on": "test box"}]
+}
+
+- build: shell commands, in order, in one fresh copy of the commit without .git. They run in a
+  sandbox on the server with network: no project secrets, an empty home folder, /tmp of 256 MB.
+- files: what gets published. * stands for part of a name.
+- test: the same sandbox with the built files in $RELEASE_FILES, or "on": "test box" for tests that
+  need a whole machine. There the commit is a Git checkout.
+- Every step has RELEASE_VERSION, RELEASE_TAG, RELEASE_COMMIT and SOURCE_DATE_EPOCH.
+
+The server does the rest: it looks for secrets, adds SHA256SUMS with a signature, tags the commit,
+publishes on GitHub and compares what GitHub serves. Raise the version in the project first and merge
+that. A failed release goes on with sc release continue; when the code has to change, merge the fix and
+start the same version again. Nothing is public before every step before it passed."""
+
+
+def release(args):
+    """Releases on GitHub: the server builds, checks, signs and publishes."""
+    if args.action == "help":
+        print(RELEASE_HELP)
+        return 0
+    if not AGENT:
+        raise SystemExit("sc release works inside an agent turn only. See Settings, Releases.")
+    if args.action == "start":
+        notes = args.notes
+        if notes == "-":
+            notes = sys.stdin.read()
+        elif len(notes) < 4096 and "\n" not in notes and Path(notes).is_file():
+            notes = Path(notes).read_text(encoding="utf-8")
+        body = {"version":args.version, "notes":notes, "after_merge":args.after_merge, "deploys":args.deploys}
+        if args.commit:
+            body["commit"] = args.commit
+        if args.prerelease:
+            body["prerelease"] = True
+    else:
+        body = {} if args.action == "list" else {"version":args.version}
+    verb = {"wait":"status"}.get(args.action, args.action)
+    until = time.monotonic() + getattr(args, "seconds", 0)
+    while True:
+        result = agent("release_" + verb, body)
+        if "error" in result:
+            raise SystemExit(result["error"])
+        live = result.get("status") in ("waiting", "running")
+        if args.action != "wait" or not live or time.monotonic() >= until:
+            break
+        time.sleep(min(2, max(0, until - time.monotonic())))
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    elif args.action == "log":
+        print("\n".join(clean(result["log"]).splitlines()[-args.lines:]))
+    else:
+        for r in result.get("releases", [result]):
+            print(" · ".join(clean(x) for x in (r["version"], r["line"], r.get("url")) if x))
+            if args.action != "list":
+                for f in r["findings"]:
+                    print(f'  {clean(f["place"])}: {f["kind"] or "a vault value"}')
+        if not result.get("releases", [result]):
+            print("No releases yet.")
+    if args.action == "wait":
+        return 124 if live else 0 if result["status"] == "published" else 3 if result["status"] == "held" else 1
+    return 0
+
+
 def question(args):
     """The sf_question tool for a shell: the same arguments as JSON."""
     if not AGENT:
@@ -285,6 +357,34 @@ def main():
             p.add_argument("--note", help="one line for the owner about changes you left on purpose")
         if action == "extend":
             p.add_argument("minutes", type=lease_minutes)
+    releases = tools.add_parser("release", help="publish this project on GitHub (agent turns only)")
+    verbs = releases.add_subparsers(required=True, dest="action")
+    for action, help_text in (("help", "how a project says how it is built, tested and packaged"),
+                              ("start", "build, test, sign and publish a version from the default branch"),
+                              ("list", "the latest releases"),
+                              ("status", "where a release stands"),
+                              ("wait", "wait until it is published, failed or waits for a person"),
+                              ("log", "the end of its log"),
+                              ("continue", "let a failed release go on where it stopped"),
+                              ("stop", "stop it and take back its draft; never one that is published")):
+        p = verbs.add_parser(action, help=help_text, description=help_text)
+        p.add_argument("--json", action="store_true", help="machine-readable output")
+        if action == "start":
+            p.add_argument("version", help="such as 1.4.0; with a - it is a pre-release")
+            p.add_argument("--notes", required=True, help="what changed for its users: a Markdown file, - for stdin, or text")
+            where = p.add_mutually_exclusive_group()
+            where.add_argument("--after-merge", action="store_true",
+                               help="wait until this sprint or build is merged, and release that")
+            where.add_argument("--commit", help="a commit on the default branch instead of its newest")
+            p.add_argument("--prerelease", action="store_true", help="mark it as a pre-release")
+            p.add_argument("--deploys", action="store_true",
+                           help="publishing deploys to a server, so a person does that last step")
+        elif action not in ("help", "list"):
+            p.add_argument("version", nargs="?", help="default: the latest")
+        if action == "wait":
+            p.add_argument("--for", type=int, default=1800, dest="seconds", help="maximum wait in seconds")
+        if action == "log":
+            p.add_argument("--lines", "-n", type=int, default=60)
     ask = tools.add_parser("question", help="ask the person questions, as sf_question does (agent turns only)",
                            description='Ask with JSON such as {"questions":[{"topic":"Data","question":"Which database?",'
                                        '"options":[{"label":"SQLite","recommended":true},{"label":"Postgres"}]}]}. '
@@ -299,6 +399,8 @@ def main():
             raise SystemExit("This is not valid JSON: " + str(exc))
     if args.tool == "box":
         return box(args)
+    if args.tool == "release":
+        return release(args)
     if args.tool == "media":
         sys.dont_write_bytecode = True
         import sc_media

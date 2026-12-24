@@ -16,11 +16,18 @@ const KEY_PAGES: &[(&str, &str)] = &[
     // https://docs.ollama.com/api/authentication
     ("ollama-cloud", "https://ollama.com/settings/keys"),
     // https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens
-    // The page can prefill permissions. We do not: the permissions this app
-    // needs are not written down, and these tokens cannot read check runs.
+    // Its parameters choose the permissions the app's own calls need
+    // (`github::broker`, and the push): code, releases and tags, pull requests,
+    // commit statuses, Dependabot alerts, the log of a failed check, and
+    // commits that change workflows. These tokens cannot read check runs.
     (
         "github",
-        "https://github.com/settings/personal-access-tokens/new",
+        "https://github.com/settings/personal-access-tokens/new?actions=read&\
+         contents=write&\
+         pull_requests=write&\
+         statuses=read&\
+         vulnerability_alerts=read&\
+         workflows=write",
     ),
     // https://api-dashboard.search.brave.com/documentation/quickstart
     ("brave", "https://api-dashboard.search.brave.com/app/keys"),

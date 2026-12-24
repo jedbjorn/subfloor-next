@@ -429,6 +429,22 @@ struct Found<'a> {
 }
 
 impl Known {
+    /// Whether this detail is one of this server's own, not only a home
+    /// folder or an address as anyone could have written it.
+    pub(super) fn ours(&self, hit: &Hit) -> bool {
+        match hit.kind {
+            HOME => hit
+                .value
+                .strip_prefix("home/")
+                .is_some_and(|name| self.accounts.contains(name)),
+            ADDRESS => self
+                .addresses
+                .iter()
+                .any(|ip| hit.value.ends_with(&ip.to_string())),
+            _ => true,
+        }
+    }
+
     /// Every private detail in `text`, in its order and never overlapping.
     pub(super) fn find(&self, text: &str, names: &mut StandIns) -> Vec<Hit> {
         // Same length, so ranges in one are ranges in the other.

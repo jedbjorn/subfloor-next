@@ -18,7 +18,7 @@ use axum::{
     extract::{Extension, State},
     routing::get,
 };
-use install::{CloneProblem, Install, Kind};
+use install::{Install, Kind};
 use release::Pick;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -50,9 +50,11 @@ fn problem_message(code: &str) -> &'static str {
         "invalid" => "The release list could not be read. The installed version keeps working.",
         "platform" => "A newer release has no download for this platform.",
         "branch" => {
-            "This checkout is not on a branch that tracks an upstream, so it cannot update itself."
+            "This checkout has no remote to get a release from, so it cannot update itself."
         }
-        "diverged" => "This checkout has commits its upstream lacks, so it cannot update itself.",
+        "diverged" => {
+            "This checkout has commits of its own, so it cannot update itself. Update it with Git."
+        }
         _ => "Updates could not be checked. The installed version keeps working.",
     }
 }
@@ -72,11 +74,11 @@ const OUTCOMES: [(&str, &str); 16] = [
     ),
     (
         "diverged",
-        "The checkout has commits its upstream lacks, so it was not updated. Nothing changed.",
+        "The checkout has commits of its own, so it was not updated. Nothing changed.",
     ),
     (
         "branch",
-        "The checkout is not on a branch that tracks an upstream. Nothing changed.",
+        "The checkout has no remote to get a release from. Nothing changed.",
     ),
     (
         "checksum",
@@ -245,34 +247,38 @@ fn supported(app: &App) -> Option<&'static Install> {
     install::detect().filter(|_| local_database(app))
 }
 
-/// Ask the release list (archives) or the upstream (clones) once.
+/// Ask the release list once. A clone also asks Git what the newest release
+/// has that it lacks.
 async fn check(app: &App) -> sqlx::Result<()> {
     let _one = CHECKING.lock().await;
     let Some(install) = supported(app) else {
         return Ok(());
     };
-    let (problem, available, commits): (Option<&str>, Option<String>, Option<i32>) =
-        match install.kind {
-            Kind::Archive => {
-                let list = match crate::components::fetch::Upstream::for_updates() {
-                    Ok(upstream) => release::releases(&upstream, release::arch()).await,
-                    Err(_) => Err(crate::components::fetch::Problem::Unreachable),
-                };
-                match list.map(|l| release::pick(&l, &install.version, None)) {
-                    Ok(Pick::Newer(v)) => (None, Some(v.to_string()), None),
-                    Ok(Pick::Platform(_)) => (Some("platform"), None, None),
-                    Ok(_) => (None, None, None),
-                    Err(p) => (Some(p.code()), None, None),
-                }
-            }
-            Kind::Clone => match install::clone_check(&install.root).await {
-                Ok((revision, n)) if n > 0 => (None, Some(revision), Some(n.min(99_999) as i32)),
+    let (problem, available, commits): (Option<&str>, Option<String>, Option<i32>) = match install
+        .kind
+    {
+        Kind::Archive => {
+            let list = match crate::components::fetch::Upstream::for_updates() {
+                Ok(upstream) => release::releases(&upstream, release::arch()).await,
+                Err(_) => Err(crate::components::fetch::Problem::Unreachable),
+            };
+            match list.map(|l| release::pick(&l, &install.version, None)) {
+                Ok(Pick::Newer(v)) => (None, Some(v.to_string()), None),
+                Ok(Pick::Platform(_)) => (Some("platform"), None, None),
                 Ok(_) => (None, None, None),
-                Err(CloneProblem::Branch) => (Some("branch"), None, None),
-                Err(CloneProblem::Diverged) => (Some("diverged"), None, None),
-                Err(CloneProblem::Unreachable) => (Some("unreachable"), None, None),
-            },
-        };
+                Err(p) => (Some(p.code()), None, None),
+            }
+        }
+        Kind::Clone => match release::clone_update(&install.root, &install.version, None).await {
+            Ok((_, Some(t))) => (
+                None,
+                Some(t.version.to_string()),
+                Some(t.commits.min(99_999) as i32),
+            ),
+            Ok(_) => (None, None, None),
+            Err(p) => (Some(p.code()), None, None),
+        },
+    };
     sqlx::query("UPDATE server_update SET checked_at=now(),problem=$1,available=$2,commits=$3")
         .bind(problem)
         .bind(available)
@@ -287,7 +293,8 @@ async fn check(app: &App) -> sqlx::Result<()> {
 const FIRST_CHECK: Duration = Duration::from_secs(600);
 
 pub async fn worker(app: App, mut stop: watch::Receiver<bool>) {
-    let started = Instant::now();
+    let since = Instant::now();
+    started();
     let status = folder(&app).join("status.json");
     loop {
         // While an update runs, every open page hears its result at once.
@@ -297,7 +304,7 @@ pub async fn worker(app: App, mut stop: watch::Receiver<bool>) {
             _ = stop.changed() => return,
         }
         ingest(&app).await;
-        if started.elapsed() < FIRST_CHECK {
+        if since.elapsed() < FIRST_CHECK {
             continue;
         }
         let due = sqlx::query_scalar::<_, bool>(
@@ -326,6 +333,7 @@ pub async fn idle(app: &App) -> sqlx::Result<bool> {
         "SELECT NOT ((SELECT busy FROM harness_work)
             OR EXISTS(SELECT FROM research_runs WHERE status IN ('queued','running'))
             OR EXISTS(SELECT FROM box_leases)
+            OR EXISTS(SELECT FROM releases WHERE status='running')
             OR EXISTS(SELECT FROM harness_updates WHERE state IN ('requested','running')))",
     )
     .fetch_one(&app.db)
@@ -368,14 +376,26 @@ fn newer(install: &Install, row: &Row) -> bool {
     let Some(available) = row.available.as_deref() else {
         return false;
     };
-    match install.kind {
-        Kind::Archive => Release::parse(available).is_some_and(|v| v > install.version),
-        Kind::Clone => {
-            row.commits.is_some_and(|n| n > 0)
-                && install::short_revision(available)
-                && install.revision.as_deref() != Some(available)
-        }
-    }
+    let Some(version) = Release::parse(available) else {
+        return false;
+    };
+    // A clone built between a version's first commit and its tag: the same
+    // version, and only a check by this very server can say so.
+    let behind = install.kind == Kind::Clone
+        && version == install.version
+        && row.commits.is_some()
+        && row.checked_at.is_some_and(|at| at >= started());
+    version > install.version || behind
+}
+
+/// When this server started, in epoch seconds.
+fn started() -> f64 {
+    static STARTED: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| {
+        std::time::SystemTime::UNIX_EPOCH
+            .elapsed()
+            .map_or(0.0, |d| d.as_secs_f64())
+    });
+    *STARTED
 }
 
 /// The result of the last update, until the owner closes it.
@@ -415,12 +435,9 @@ async fn snapshot(app: &App) -> Api {
         None => json!({"version": env!("CARGO_PKG_VERSION"), "revision": null, "kind": null,
                        "label": env!("CARGO_PKG_VERSION")}),
     };
-    let available = usable.filter(|i| newer(i, &row)).map(|i| match i.kind {
-        Kind::Archive => json!({"version": row.available}),
-        // As long as the running one is shown.
-        Kind::Clone => json!({"revision": row.available.as_deref().zip(i.short.as_deref()).map(|(r, s)| &r[..r.len().min(s.len())]),
-                              "commits": row.commits}),
-    });
+    let available = usable
+        .filter(|i| newer(i, &row))
+        .map(|_| json!({"version": row.available}));
     let problem = if usable.is_none() {
         Some(UNSUPPORTED)
     } else {
@@ -628,8 +645,7 @@ pub async fn picture(app: &App) -> Value {
     let available = usable
         .zip(row.as_ref())
         .filter(|(i, row)| newer(i, row))
-        .and_then(|(_, row)| row.available.as_deref())
-        .map(|v| v[..v.len().min(12)].to_owned());
+        .and_then(|(_, row)| row.available.clone());
     json!({
         "running": running(),
         "can_update_itself": usable.is_some(),

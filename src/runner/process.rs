@@ -67,7 +67,7 @@ impl<R: AsyncRead + Unpin> Events<R> {
     }
 }
 
-pub(crate) use super::scratch::create as scratch;
+pub(crate) use super::scratch::{RELEASES, create as scratch, release as release_scratch};
 
 // Providers use their existing CLI login. Never forward DB, API key or
 // deployment environment variables, or an SSH agent, to either installation.

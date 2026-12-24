@@ -553,6 +553,10 @@ if readonly and ("ASK_JOB" in request or request.startswith("Check the backgroun
     sys.dont_write_bytecode = True
     import fixture_jobs
     lead_research += fixture_jobs.ask(request)
+if "RELEASE_SC " in request:
+    sys.dont_write_bytecode = True
+    import fixture_jobs
+    lead_research += fixture_jobs.release(request)
 # The tools stay with the thread: a resumed one names none.
 if mixed or "MIXED-FORGE" in request or resumed and "MIXED-SERIES" in request:
     sys.dont_write_bytecode = True

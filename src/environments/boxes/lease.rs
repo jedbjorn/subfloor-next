@@ -3,6 +3,7 @@
 //! the cleanup check. One driver per server; restart resumes host work.
 use super::{
     exclusion, images,
+    release::ALIVE,
     rules::{self, Ending, Phase, Settle},
     snapshot::{self, Stop, Vm},
 };
@@ -133,11 +134,11 @@ async fn tick(app: &App) -> sqlx::Result<()> {
     let now: f64 = sqlx::query_scalar("SELECT extract(epoch FROM clock_timestamp())::float8")
         .fetch_one(&app.db)
         .await?;
-    let leases = sqlx::query_as::<_, (Uuid, String, bool, f64, f64)>(
-        "SELECT l.machine_id,l.phase,coalesce(r.status='running' AND NOT r.cancel_requested,false),
-            extract(epoch FROM l.heartbeat_until)::float8,extract(epoch FROM l.until)::float8
-         FROM box_leases l LEFT JOIN runs r ON r.id=l.run_id",
-    )
+    let leases = sqlx::query_as::<_, (Uuid, String, bool, f64, f64)>(&format!(
+        "SELECT x.machine_id,x.phase,coalesce(r.status='running' AND NOT r.cancel_requested,{ALIVE}),
+            extract(epoch FROM x.heartbeat_until)::float8,extract(epoch FROM x.until)::float8
+         FROM box_leases x LEFT JOIN runs r ON r.id=x.run_id",
+    ))
     .fetch_all(&app.db)
     .await?;
     for (machine, phase, run_alive, heartbeat_until, until) in leases {
@@ -162,11 +163,12 @@ async fn tick(app: &App) -> sqlx::Result<()> {
             }
         }
     }
-    let dropped = sqlx::query_as::<_, (Uuid, Option<Uuid>, Uuid)>(
-        "DELETE FROM box_queue q WHERE q.seen_until<clock_timestamp() OR (q.run_id IS NOT NULL
-            AND NOT EXISTS(SELECT FROM runs r WHERE r.id=q.run_id AND r.status='running' AND NOT r.cancel_requested))
-         RETURNING q.machine_id,q.run_id,q.request_key",
-    )
+    let dropped = sqlx::query_as::<_, (Uuid, Option<Uuid>, Uuid)>(&format!(
+        "DELETE FROM box_queue x WHERE x.seen_until<clock_timestamp() OR (x.run_id IS NOT NULL
+            AND NOT EXISTS(SELECT FROM runs r WHERE r.id=x.run_id AND r.status='running' AND NOT r.cancel_requested))
+            OR (x.release_id IS NOT NULL AND NOT {ALIVE})
+         RETURNING x.machine_id,x.run_id,x.request_key",
+    ))
     .fetch_all(&app.db)
     .await?;
     for (machine, run, key) in &dropped {
@@ -229,9 +231,9 @@ async fn promote(app: &App, queued: Uuid, machine: Uuid) -> sqlx::Result<()> {
         return Ok(());
     }
     let machine = sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO box_leases(machine_id,holder_kind,run_id,project_id,login,role,image,why,phase,
+        "INSERT INTO box_leases(machine_id,holder_kind,run_id,release_id,project_id,login,role,image,why,phase,
             until,heartbeat_until,request_key)
-         SELECT machine_id,holder_kind,run_id,project_id,login,role,image,why,'preparing',
+         SELECT machine_id,holder_kind,run_id,release_id,project_id,login,role,image,why,'preparing',
             now()+make_interval(mins=>minutes),now()+make_interval(secs=>$2),request_key
          FROM box_queue WHERE id=$1 ON CONFLICT DO NOTHING RETURNING machine_id",
     )
@@ -340,13 +342,13 @@ pub(super) async fn work(app: &App, machine: Uuid, phase: &str) -> sqlx::Result<
         bool,
         bool,
     );
-    let row = sqlx::query_as::<_, Row>(
-        "SELECT l.id,l.run_id,l.project_id,coalesce(r.status='running' AND NOT r.cancel_requested,false),
-            b.account,m.address,l.before,l.residue IS NOT NULL,l.note,l.ending,l.uncertain,b.reset='snapshots',
-            coalesce(l.image='ready',false),l.saving IS NOT NULL
-         FROM box_leases l JOIN test_boxes b USING (machine_id) JOIN dev_machines m ON m.id=l.machine_id
-         LEFT JOIN runs r ON r.id=l.run_id WHERE l.machine_id=$1 AND l.phase=$2",
-    )
+    let row = sqlx::query_as::<_, Row>(&format!(
+        "SELECT x.id,x.run_id,x.project_id,coalesce(r.status='running' AND NOT r.cancel_requested,{ALIVE}),
+            b.account,m.address,x.before,x.residue IS NOT NULL,x.note,x.ending,x.uncertain,b.reset='snapshots',
+            coalesce(x.image='ready',false),x.saving IS NOT NULL
+         FROM box_leases x JOIN test_boxes b USING (machine_id) JOIN dev_machines m ON m.id=x.machine_id
+         LEFT JOIN runs r ON r.id=x.run_id WHERE x.machine_id=$1 AND x.phase=$2",
+    ))
     .bind(machine)
     .bind(phase)
     .fetch_optional(&app.db)

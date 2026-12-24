@@ -394,6 +394,49 @@ impl Checker {
             .collect()
     }
 
+    /// Findings in a built file: every secret, and the private details that
+    /// are this server's own. What other people wrote in the libraries it was
+    /// built from is theirs. Each detail comes with its value, for the caller
+    /// to look up in the project's published files.
+    pub(crate) fn built(&self, place: &str, text: &str) -> Vec<(Finding, Option<String>)> {
+        let mut out: Vec<(Finding, Option<String>)> = detect::boundary(&self.needles, text, place)
+            .into_iter()
+            .map(|(kind, range)| {
+                let (what, digest) = match kind {
+                    Kind::Vault { entry, .. } => (What::Vault(entry), None),
+                    Kind::Shape(kind) => (
+                        What::Key(kind),
+                        Some(detect::allow_digest(&self.repository, &text[range.clone()])),
+                    ),
+                };
+                let found = Match {
+                    what,
+                    range,
+                    digest,
+                };
+                (finding(place.to_owned(), None, None, &found), None)
+            })
+            .collect();
+        if let Some(known) = &self.private {
+            for hit in known.find(text, &mut StandIns::default()) {
+                if !known.ours(&hit) {
+                    continue;
+                }
+                let found = Match {
+                    what: What::Detail(hit.kind, hit.stand_in),
+                    range: hit.range,
+                    digest: Some(detect::allow_digest(&self.repository, &hit.value)),
+                };
+                out.push((
+                    finding(place.to_owned(), None, None, &found),
+                    Some(hit.value),
+                ));
+            }
+        }
+        out.retain(|(f, _)| f.digest.as_ref().is_none_or(|d| !self.allowed.contains(d)));
+        out
+    }
+
     /// This check for text beside `known`, which GitHub already shows: a
     /// private detail in there is left alone.
     pub(crate) fn beside(&self, known: &str) -> Self {
@@ -746,7 +789,7 @@ async fn allow_replaced(app: &App, login: &str, run: Uuid, choice: &str) -> Api 
 }
 
 /// Allow one value in one repository.
-async fn remember<'e>(
+pub(crate) async fn remember<'e>(
     db: impl sqlx::PgExecutor<'e>,
     repository: &str,
     digest: &str,
@@ -816,7 +859,7 @@ struct Refusal {
 
 /// The short handle Allow takes: enough to tell the findings of one refusal
 /// apart.
-fn key(finding: &Finding) -> Option<&str> {
+pub(crate) fn key(finding: &Finding) -> Option<&str> {
     finding.digest.as_deref().map(|d| &d[..16])
 }
 

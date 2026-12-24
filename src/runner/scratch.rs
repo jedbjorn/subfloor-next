@@ -13,6 +13,10 @@ use std::{
     sync::OnceLock,
 };
 
+/// Built releases and what they are built in. No harness sees this folder:
+/// what gets signed comes from the project's steps alone.
+pub(crate) const RELEASES: &str = "releases";
+
 struct Directory {
     path: PathBuf,
     file: File,
@@ -23,6 +27,7 @@ struct Roots {
     state: PathBuf,
     runner: Directory,
     drive: Directory,
+    releases: Directory,
 }
 static ROOTS: OnceLock<Roots> = OnceLock::new();
 
@@ -39,9 +44,11 @@ pub(crate) fn recover(state: &Path) -> Result<()> {
         state: state.to_owned(),
         runner: Directory::open(state, "runner-scratch", "work-")?,
         drive: Directory::open(state, "drive-workspaces", "candidate-")?,
+        releases: Directory::open(state, RELEASES, "build-")?,
     };
     roots.runner.sweep()?;
     roots.drive.sweep()?;
+    roots.releases.sweep()?;
     ensure!(
         ROOTS.set(roots).is_ok(),
         "Runner scratch already initialized"
@@ -181,6 +188,15 @@ impl Scratch {
 }
 
 pub(crate) fn create() -> Result<Scratch> {
+    create_in(|roots| &roots.runner)
+}
+
+/// For a release: hidden from every harness.
+pub(crate) fn release() -> Result<Scratch> {
+    create_in(|roots| &roots.releases)
+}
+
+fn create_in(folder: fn(&'static Roots) -> &'static Directory) -> Result<Scratch> {
     // Unit tests run without a daemon or shared state directory.
     #[cfg(test)]
     if ROOTS.get().is_none() {
@@ -192,11 +208,7 @@ pub(crate) fn create() -> Result<Scratch> {
             guard,
         });
     }
-    ROOTS
-        .get()
-        .context("Runner scratch unavailable")?
-        .runner
-        .create()
+    folder(ROOTS.get().context("Runner scratch unavailable")?).create()
 }
 
 pub(super) fn drive() -> Result<Scratch> {

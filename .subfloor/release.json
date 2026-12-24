@@ -1,0 +1,16 @@
+{
+  "tag": "v{version}",
+  "build": [
+    {"name": "Build and package", "run": "scripts/release/build"},
+    {"name": "Check the package", "run": "scripts/release/test-package"}
+  ],
+  "files": [
+    "dist/subfloor-next-{version}-linux-*.tar.gz",
+    "dist/subfloor-next-{version}-linux-*.tar.gz.sha256",
+    "docs/feature-guide.html"
+  ],
+  "test": [
+    {"name": "Upgrade", "run": "scripts/release/test-upgrade", "on": "test box"},
+    {"name": "All suites", "run": "scripts/release/test-all", "on": "test box"}
+  ]
+}

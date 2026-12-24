@@ -14,7 +14,7 @@
     supported: boolean
     checked_at: number | null
     problem: string | null
-    available: { version?: string; revision?: string; commits?: number } | null
+    available: { version: string } | null
     note: string | null
     notice: boolean
     idle: boolean
@@ -112,9 +112,7 @@
   })
 
   let checked = $derived(data?.checked_at ? new Date(data.checked_at * 1000).toISOString() : '')
-  let newer = $derived(data?.available?.version ? 'Version ' + data.available.version + ' is available.'
-    : data?.available?.commits === 1 ? '1 new commit (' + data.available.revision + ') is available.'
-    : data?.available ? data.available.commits + ' new commits (' + data.available.revision + ') are available.' : '')
+  let newer = $derived(data?.available ? 'Version ' + data.available.version + ' is available.' : '')
 </script>
 
 <!-- The one place this card shows a status line: the state and its words. -->

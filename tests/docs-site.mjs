@@ -132,7 +132,7 @@ assert.deepEqual(built('mark.svg'), readFileSync(new URL('web/public/mark.svg', 
 for (const name of assets) {
   if (!/\.(?:html|css|js|svg)$/.test(name)) continue
   const text = built(name).toString()
-  assert(!/\bshared\/design\b|\/home\/|file:\/\//.test(text), name + ' refers to a private or local path')
+  assert(!/\bshared\/design\b|\/home\/(?!you\b)|file:\/\//.test(text), name + ' refers to a private or local path')
 }
 // The page leads with the team's memory; the old line about a team of agents is gone everywhere.
 assert(!/team of coding agents/i.test(built('index.html').toString()))

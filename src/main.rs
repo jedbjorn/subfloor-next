@@ -51,6 +51,7 @@ mod project_guidance;
 mod questions;
 mod records;
 mod relay;
+mod releases;
 mod report;
 mod research;
 mod resume;
@@ -311,6 +312,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(compaction::routes())
         .merge(position::routes())
         .merge(background::routes())
+        .merge(releases::routes())
         .merge(components::routes())
         .merge(connections::routes())
         .merge(diagnostics::routes())
@@ -580,6 +582,7 @@ async fn daemon() -> Result<()> {
     environments::broker::recover(&app).await?;
     diagnostics::expire(&app).await?;
     background::recover(&app).await?;
+    releases::recover(&app).await?;
     resume::alive(&app.db, false).await?;
     harness_updates::recover(&app).await?;
     maintenance::events::recover(&app).await?;
@@ -606,6 +609,7 @@ async fn daemon() -> Result<()> {
     models::defaults::refresh(&app, auth::LOCAL);
     let worker = tokio::spawn(scheduler::worker(app.clone(), stop.clone()));
     let checks = tokio::spawn(background::worker(app.clone(), stop.clone()));
+    let releases = tokio::spawn(releases::worker(app.clone(), stop.clone()));
     tokio::spawn(research::worker(app.clone(), stop.clone()));
     tokio::spawn(server_update::worker(app.clone(), stop.clone()));
     tokio::spawn(github::watch::worker(app.clone(), stop.clone()));
@@ -625,6 +629,9 @@ async fn daemon() -> Result<()> {
             diagnostics::expire(&app).await?;
             app.markdown.maintain(&app.db).await?;
             background::expire(&app).await?;
+            if let Err(e) = releases::expire(&app).await {
+                eprintln!("Could not clear old releases: {e}");
+            }
             if let Err(e) = full::expire(&app).await {
                 eprintln!("Could not clear old long texts: {e}");
             }
@@ -667,7 +674,7 @@ async fn daemon() -> Result<()> {
     research::egress::shutdown();
     app.markdown.clear();
     let _ = tokio::time::timeout(Duration::from_secs(15), async {
-        tokio::join!(worker, checks)
+        tokio::join!(worker, checks, releases)
     })
     .await;
     // Not a crash. After a lost database this cannot be said, nor is it so.

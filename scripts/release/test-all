@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Build this checkout for tests and run every suite of tests/suites.txt.
+
+Usage: scripts/release/test-all [--jobs N] [--no-build] [SUITE ...]
+
+Suites run side by side; the timing-sensitive ones run one at a time at the end.
+Name suites to run only those, such as: scripts/release/test-all vault "report --report-ui"
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+from run_side_by_side import ROOT, finish, run, width
+
+
+def listed():
+    """The suites of tests/suites.txt: (side by side, alone)."""
+    parts = ([], [])
+    alone = False
+    for line in (ROOT / "tests/suites.txt").read_text().splitlines():
+        line = line.split("#")[0].strip()
+        if line == "[alone]":
+            alone = True
+        elif line:
+            parts[alone].append(line)
+    return parts
+
+
+def command(suite):
+    if suite == "pilot":
+        return [sys.executable, "-B", "tests/pilot.py"]
+    flags = [] if suite == "default" else ["--" + suite.split()[0], *suite.split()[1:]]
+    # An unknown flag would run the default suite and pass.
+    known = "".join(p.read_text() for p in (ROOT / "tests").glob("*.py"))
+    for flag in flags:
+        if not re.search(rf"[\"']{flag}[\"']", known):
+            sys.exit(f"Issue: tests/integration.py does not know {flag}.")
+    return [sys.executable, "-B", "tests/integration.py", *flags]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--jobs", type=int, default=width(), help="suites side by side (default: what this machine carries)")
+    parser.add_argument("--no-build", action="store_true", help="use the builds that are there")
+    parser.add_argument("suites", nargs="*", metavar="SUITE")
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    together, alone = listed()
+    if args.suites:
+        together, alone = [s for s in args.suites if s not in alone], [s for s in args.suites if s in alone]
+    parts = [{s.replace(" --", "+"): command(s) for s in part} for part in (together, alone)]
+    if not args.no_build:
+        env = {**os.environ, "CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", str(max(1, (os.cpu_count() or 1) // 2)))}
+        for build in (["scripts/build", "--host-only"],
+                      ["cargo", "build", "--release", "--locked", "--manifest-path", "desktop/Cargo.toml",
+                       "--features", "custom-protocol"]):
+            if subprocess.run(build, env=env).returncode:
+                sys.exit("The build failed.")
+    logs = ROOT / "target/suites"
+    print(f"{len(together)} suites, {args.jobs} side by side, then {len(alone)} alone. Logs: {logs}", flush=True)
+    failed = run(parts[0], logs, max(1, args.jobs)) + run(parts[1], logs, 1)
+    return finish(failed, logs, len(together) + len(alone))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -92,6 +92,7 @@
         aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
       <NavItem pressed={ws.route.settings === 'tokens'} onclick={() => ws.navigate({ settings: 'tokens', preset: undefined })}
         aria-describedby={areas.tokens === 'none' ? undefined : 'settings-tokens-status'}>Tokens{@render flag('tokens')}</NavItem>
+      <NavItem pressed={ws.route.settings === 'releases'} onclick={() => ws.navigate({ settings: 'releases', preset: undefined })}>Releases</NavItem>
     </Tabs>
   </div>
 {/snippet}
@@ -154,6 +155,14 @@
       <ServerTurns/>
       <ServerLimits/>
       <DecisionSettings addKey={() => { vaultAdd = 'typesafe'; globalSection = 'vault' }}/>
+    {:else if section === 'releases' && ws.project}
+      {#await import('./ReleaseSettings.svelte')}
+        <p class="dim" role="status">Opening releases…</p>
+      {:then releases}
+        {#key ws.project.id}<releases.default/>{/key}
+      {:catch}
+        <p class="alert" role="alert">Couldn’t open releases. Reload this page to try again.</p>
+      {/await}
     {:else if section === 'tokens' && ws.project}
       {#key ws.project.id}<Vault project={ws.project.id} rotate={ws.route.rotate}/>{/key}
     {:else}

@@ -470,6 +470,7 @@ fn masks(profile: Option<&Path>) -> Masks {
                 "pg",
                 // What people added to their chats: a turn has its own copies.
                 crate::files::FOLDER,
+                super::scratch::RELEASES,
             ]
             .map(|d| server.join(d)),
         );

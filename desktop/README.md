@@ -69,7 +69,7 @@ cargo test --locked --features custom-protocol
 cargo run --locked --features custom-protocol
 ```
 
-From a source checkout, return to the repository root and use `scripts/build` followed by `scripts/package-linux` to create the full Linux archive. The following optional example uses the Tauri CLI to build a standalone client for Debian.
+From a source checkout, return to the repository root and use `scripts/release/build` to create the full Linux archive. The following optional example uses the Tauri CLI to build a standalone client for Debian.
 
 ```sh
 cd desktop

@@ -1,0 +1,400 @@
+"""An agent's request becomes a published release, run via integration.py --releases.
+
+git_push.py's file:// repository and the gh fixture stand in for GitHub
+(github_pr.py, releasing): they refuse to move a tag, to change a published
+release or to publish before the tag is there. The checksums and the signature
+are checked with the tools a person has, sha256sum and ssh-keygen."""
+import json
+import secrets
+import subprocess
+import time
+from pathlib import Path
+
+import git_push
+import pr_watch
+import testbox
+
+REPO = git_push.REPO
+PLAN = {
+    "build": [{"name": "Package", "run": "sh release/build.sh"}],
+    "files": ["dist/calculator-{version}-*.tar.gz", "dist/calculator-{version}.txt"],
+    "test": [{"name": "Unpack", "run": "sh release/test.sh"}],
+}
+BUILD = """set -eu
+test "$RELEASE_TAG" = "v$RELEASE_VERSION"
+test -z "$(env | grep -iE 'token|secret|ssh|SF_' || true)"
+test ! -s .git
+echo "building $RELEASE_VERSION from $RELEASE_COMMIT"
+mkdir -p dist/calculator
+cp calculator.py dist/calculator/
+printf '%s' "$RELEASE_VERSION" > dist/calculator/VERSION
+tar -czf "dist/calculator-$RELEASE_VERSION-linux.tar.gz" --mtime="@$SOURCE_DATE_EPOCH" -C dist calculator
+echo "Calculator $RELEASE_VERSION" > "dist/calculator-$RELEASE_VERSION.txt"
+"""
+TEST = """set -eu
+cd "$(mktemp -d)"
+tar -xzf "$RELEASE_FILES/calculator-$RELEASE_VERSION-linux.tar.gz"
+test "$(cat calculator/VERSION)" = "$RELEASE_VERSION"
+if ( echo x >> "$RELEASE_FILES/calculator-$RELEASE_VERSION.txt" ) 2>/dev/null; then exit 9; fi
+echo "tested $RELEASE_VERSION"
+"""
+
+
+def install(h):
+    root = h.state.parent
+    (root / "releases.json").write_text(json.dumps({"releases": [], "assets": [], "faults": {}}))
+    pr_watch.install(h)
+    testbox.install(h)
+
+
+def exercise(h, project, fresh):
+    root, repo, sql = h.state.parent, h.repo, h.sql
+    remote = git_push.remote_root(h) / f"{REPO}.git"
+    store = root / "releases.json"
+    path = "projects/" + project["id"]
+    token = (root / "gh-login-token").read_text()
+    seen = []
+
+    def api(*args, **kwargs):
+        result = h.request(*args, **kwargs)
+        seen.append(json.dumps(result))
+        return result
+
+    def git(*args):
+        return git_push.git("--git-dir", str(remote), *args)
+
+    def github():
+        return json.loads(store.read_text())
+
+    def fault(**faults):
+        state = github()
+        state["faults"] = faults
+        store.write_text(json.dumps(state))
+
+    def commit(files, message):
+        """The project's work as someone merged it on GitHub: the checkout here does not have it yet."""
+        work = root / "work"
+        if not work.exists():
+            git_push.git("clone", "-q", str(remote), str(work))
+        git_push.git("-C", str(work), "pull", "-q", "--ff-only", "origin", "main")
+        for name, text in files.items():
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
+            (work / name).write_text(text)
+        git_push.git("-C", str(work), "add", "-A")
+        git_push.git("-C", str(work), "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", message)
+        git_push.git("-C", str(work), "push", "-q", "origin", "HEAD:refs/heads/main")
+        return git("rev-parse", "refs/heads/main")
+
+    def agent(*calls, kind="ask", **extra):
+        """One turn of an agent that runs these sc release commands."""
+        prompt = "RELEASE_SC " + json.dumps(calls)
+        run = h.wait_for(h.request(path + "/runs", {"prompt": prompt, "kind": kind,
+                         "selection": {"provider": "codex", "workload": "question"}, **extra}), "complete", timeout=90)
+        said = json.loads(run["answer"].split("RELEASE_SAID ", 1)[1].split(" RELEASE_END", 1)[0])
+        seen.append(json.dumps(said))
+        return said
+
+    def releases():
+        return api(path + "/releases")
+
+    def last():
+        return releases()["releases"][0]
+
+    def until(check, what, timeout=60):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            found = check()
+            if found:
+                return found
+            time.sleep(0.1)
+        row = last()
+        print(json.dumps(row), api("releases/" + row["id"])["log"][-3000:])
+        print("\n".join((root / "daemon.log").read_text(errors="replace").splitlines()[-25:]), flush=True)
+        raise AssertionError("timed out waiting for " + what)
+
+    def reaches(status, timeout=60):
+        return until(lambda: (r := last())["status"] == status and r, status, timeout)
+
+    def look(name, version, line=None, buttons=(), settings=(), press=None):
+        """The line on the chat page and Settings → Releases in a browser (releases.mjs)."""
+        subprocess.run(["node", "tests/releases.mjs", str(h.port), json.dumps({"project": project["id"], "name": name,
+            "version": version, "line": line, "buttons": buttons, "settings": settings, "press": press})], check=True)
+
+    def published(version):
+        """Everything a person can check about it, with their own tools."""
+        state = github()
+        release = next(r for r in state["releases"] if r["tag_name"] == "v" + version)
+        assert release["draft"] is False
+        folder = root / "downloads" / version
+        folder.mkdir(parents=True)
+        for asset in state["assets"]:
+            if asset["release"] == release["id"]:
+                (folder / asset["name"]).write_bytes((root / "release-files" / str(asset["id"])).read_bytes())
+        names = sorted(p.name for p in folder.iterdir())
+        assert names == state["published_with"], (names, state["published_with"])
+        subprocess.run(["sha256sum", "--strict", "-c", "SHA256SUMS"], cwd=folder, check=True, stdout=subprocess.PIPE)
+        listed = {line.split("  ")[1] for line in (folder / "SHA256SUMS").read_text().splitlines()}
+        assert listed == set(names) - {"SHA256SUMS", "SHA256SUMS.sig", "allowed_signers"}
+
+        def verify(text):
+            return subprocess.run(["ssh-keygen", "-Y", "verify", "-f", "allowed_signers", "-I", REPO, "-n", "file",
+                                   "-s", "SHA256SUMS.sig"], cwd=folder, input=text, capture_output=True)
+        good = verify((folder / "SHA256SUMS").read_bytes())
+        assert good.returncode == 0 and releases()["key"]["fingerprint"].encode() in good.stdout, good
+        assert releases()["key"]["line"] in (folder / "allowed_signers").read_text()
+        assert verify((folder / "SHA256SUMS").read_bytes().replace(b"calculator", b"calculatos")).returncode != 0
+        return release, folder
+
+    base = git_push.git("-C", str(repo), "rev-parse", "HEAD")
+    branch = git_push.git("-C", str(repo), "symbolic-ref", "--short", "HEAD")
+    git("fetch", "-q", str(repo), base + ":refs/heads/main")
+    git_push.git("-C", str(repo), "remote", "add", "origin", "https://github.com/" + REPO + ".git")
+    git_push.expect(h, token)
+
+    # Without GitHub there is nothing to release to.
+    [[code, said]] = agent(["start", "1.0.0", "--notes", "First."])
+    assert code == 1 and "not connected to GitHub" in said, said
+    current = h.request(path + "/github")
+    h.request(path + "/github", {"revision": current["revision"], "repository": REPO, "ci": "off", "required": []})
+    assert releases()["steps"] is None and releases()["key"] is None
+
+    # What a project still has to do comes back as one sentence.
+    [[code, _], [waited, why]] = agent(["start", "1.0.0", "--notes", "First."], ["wait", "--for", "60"])
+    assert code == 0 and waited == 1 and "There is no .subfloor/release.json in main" in why, why
+    assert api("state?project=" + project["id"])["release"]["line"] == why.split(" · ", 1)[1]
+    commit({".subfloor/release.json": json.dumps({**PLAN, "deploy": "now"})}, "Release file")
+    [[code, said], [waited, why]] = agent(["continue"], ["wait", "--for", "60"])
+    assert waited == 1 and "unknown field `deploy`" in why, why
+    print("✓ Without GitHub, a release file or a right one, the agent and the person read the same one sentence.", flush=True)
+
+    # The whole way, from a request in a chat.
+    tip = commit({".subfloor/release.json": json.dumps(PLAN), "release/build.sh": BUILD, "release/test.sh": TEST}, "Release steps")
+    notes = "## Better addition\n\nIt adds now."
+    [[code, said], [waited, done], [_, log], [again, refused]] = agent(
+        ["start", "1.0.0", "--notes", notes + "\n\nCo-Authored-By: Claude <noreply@anthropic.com>"],
+        ["wait", "--for", "90"], ["log"], ["start", "1.0.0", "--notes", notes])
+    assert code == 0 and waited == 0 and "Published" in done, (said, done, log)
+    assert "building 1.0.0 from " + tip in log and "tested 1.0.0" in log, log
+    assert again == 1 and "published already" in refused, refused
+    release, folder = published("1.0.0")
+    assert release["body"].startswith(notes + "\n\n---\n") and release["prerelease"] is False, release["body"]
+    assert git("rev-parse", "refs/tags/v1.0.0") == tip and release["target_commitish"] == tip
+    assert git_push.git("-C", str(repo), "rev-parse", "HEAD") == base, "the checkout is left alone"
+    row = last()
+    assert row["url"] == release["html_url"] and row["can"] == dict.fromkeys(row["can"], False), row
+    assert {f["name"] for f in row["files"]} == {p.name for p in folder.iterdir()}
+    assert api("state?project=" + project["id"])["release"] is None
+    assert not (h.state / "releases" / row["id"] / "files").exists(), "the built files are gone from the server"
+    print("✓ An agent's request became a published release: its commit tagged, its files whole, checksums and signature valid.", flush=True)
+
+    # The key stays here: it is in no list of the vault, and nothing shows it.
+    first = releases()["key"]
+    assert first["fingerprint"].startswith("SHA256:") and sql("SELECT count(*) FROM vault_signing_keys WHERE sealed IS NOT NULL") == "1"
+    assert api("vault")["entries"] == [] and api("vault?project=" + project["id"])["entries"] == []
+    key = sql("SELECT id FROM vault_signing_keys")
+    for action in ("reveal", "delete", "rotate"):
+        h.request(f"vault/entries/{key}/{action}", {"version": 1, "value": "x" * 40}, status=(400, 404)[1] if action != "rotate" else 404)
+
+    # Every step that can break off goes on without a second build, and never shows half a release.
+    def builds():
+        row = last()
+        return api("releases/" + row["id"])["log"].count("building ")
+    fault(draft="lost", upload=[None, "cut"], publish="lost", tag=403)
+    [[_, said], [waited, why]] = agent(["start", "1.1.0", "--notes", "Second."], ["wait", "--for", "60"])
+    assert waited == 1, why
+    ways = [why]
+    for _ in range(6):
+        assert all(r["draft"] for r in github()["releases"] if r["tag_name"] == "v1.1.0"), "shown too early"
+        [[_, said], [waited, why]] = agent(["continue"], ["wait", "--for", "60"])
+        if waited == 0:
+            break
+        ways.append(why)
+    assert waited == 0 and builds() == 1, (ways, builds())
+    assert any("gh auth refresh" in w and "make the tag" in w for w in ways), ways
+    published("1.1.0")
+    assert len([r for r in github()["releases"] if r["tag_name"] == "v1.1.0"]) == 1
+    print("✓ A lost answer, half a file and a missing right: it goes on where it stopped, with one build and one draft.", flush=True)
+
+    # Cleaning up leaves nothing behind; a tag that is there is never moved.
+    fault(publish=403)
+    agent(["start", "1.2.0", "--notes", "Third."], ["wait", "--for", "60"])
+    failed = reaches("failed")
+    assert failed["can"]["clean_up"] and failed["can"]["continue"] and git("rev-parse", "refs/tags/v1.2.0")
+    api(f"releases/{failed['id']}/stop", {}, remote=h.USER, status=403)
+    api(f"releases/{failed['id']}/stop", {})
+    reaches("cancelled")
+    assert not [r for r in github()["releases"] if r["tag_name"] == "v1.2.0"] and "v1.2.0" not in git("tag").split()
+    git("tag", "v1.2.0", base)
+    [[_, _], [waited, why]] = agent(["start", "1.2.0", "--notes", "Third."], ["wait", "--for", "60"])
+    assert waited == 1 and "a tag never moves" in why and git("rev-parse", "refs/tags/v1.2.0") == base, why
+    assert not [r for r in github()["releases"] if r["tag_name"] == "v1.2.0"]
+    (root / "read-only").touch()
+    [[_, _], [waited, why]] = agent(["start", "1.2.1", "--notes", "Third."], ["wait", "--for", "60"])
+    (root / "read-only").unlink()
+    assert waited == 1 and "right to write Contents" in why, why
+    print("✓ Clean up takes back the draft and its own tag; a tag that is there stays where it is; a read-only connection is named.", flush=True)
+
+    # GitHub made the draft but asked to wait: that outlives a restart, and a stop leaves nothing behind.
+    fault(draft={"after": 600})
+    agent(["start", "1.2.1", "--notes", "Third."])
+    until(lambda: last()["line"] == "Waiting for GitHub", "the wait")
+    assert [r for r in github()["releases"] if r["tag_name"] == "v1.2.1"]
+    h.crash()
+    h.launch()
+    row = last()
+    assert row["status"] == "waiting" and row["line"] == "Waiting for GitHub" and row["can"]["stop"], row
+    api(f"releases/{row['id']}/stop", {})
+    reaches("cancelled")
+    assert not [r for r in github()["releases"] if r["tag_name"] == "v1.2.1"], "a draft was left on GitHub"
+    # What someone left in the project's Git folder in place of the commit counts for nothing.
+    git_push.git("-C", str(repo), "update-ref", "refs/replace/" + tip, base)
+    # Away for a moment, late, or asking to wait: it goes on by itself, with one build.
+    fault(list=502, draft="lost", upload=[None, "late", "cut"], tag="late", publish={"after": 3}, download="broken")
+    [[_, _], [waited, why]] = agent(["start", "1.2.1", "--notes", "Third."], ["wait", "--for", "80"])
+    assert waited == 0 and builds() == 1 and not github()["faults"], (why, github()["faults"])
+    published("1.2.1")
+    # Not for ever, and never for what waiting does not change.
+    fault(draft=502)
+    sql("CREATE FUNCTION often() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.tries=99; RETURN NEW; END $$;"
+        "CREATE TRIGGER often BEFORE INSERT OR UPDATE ON releases FOR EACH ROW EXECUTE FUNCTION often()")
+    [[_, _], [waited, why]] = agent(["start", "1.2.2", "--notes", "Third."], ["wait", "--for", "60"])
+    sql("DROP TRIGGER often ON releases")
+    assert waited == 1 and why.endswith("GitHub did not answer. Try again later."), why
+    api(f"releases/{last()['id']}/stop", {})
+    reaches("cancelled")
+    git_push.git("-C", str(repo), "update-ref", "-d", "refs/replace/" + tip)
+    # No run sees what is built and signed, so none can put another file there.
+    assert (h.state / "releases" / last()["id"] / "log").exists()
+    assert agent(["look", str(h.state / "releases")]) == [[0, ""]]
+    # A setting of the connection changes during a long step, and a stop comes as the last file arrives.
+    commit({"release/build.sh": BUILD + "\nsleep 3\n"}, "Longer")
+    fault(assets=[None, "pause"])
+    agent(["start", "1.2.2", "--notes", "Third."])
+    until(lambda: "building 1.2.2" in api("releases/" + last()["id"])["log"], "the build")
+    current = h.request(path + "/github")
+    h.request(path + "/github", {"revision": current["revision"], "repository": REPO, "ci": "advisory", "required": []})
+    until(lambda: (root / "release-paused").exists(), "the last file")
+    api(f"releases/{last()['id']}/stop", {})
+    (root / "release-paused").unlink()
+    reaches("cancelled")
+    assert "v1.2.2" not in git("tag").split() and not [r for r in github()["releases"] if r["tag_name"] == "v1.2.2"]
+    commit({"release/build.sh": BUILD}, "Short again")
+    print("✓ While GitHub is away it waits and goes on by itself; a stop leaves nothing there; a new setting ends no release.", flush=True)
+
+    # Where publishing deploys, everything is ready and the person publishes.
+    assert api(path + "/releases", {"deploys": True})["deploys"] is True
+    [[_, _], [waited, why], [asked, no]] = agent(
+        ["start", "1.3.0-beta.1", "--notes", "Fourth."], ["wait", "--for", "60"], ["continue"])
+    assert waited == 3 and "deploys to a server" in why and asked == 1, (why, no)
+    held = last()
+    draft = next(r for r in github()["releases"] if r["tag_name"] == "v1.3.0-beta.1")
+    assert draft["draft"] and "v1.3.0-beta.1" not in git("tag").split()
+    assert held["can"]["publish"]
+    look("held", "1.3.0-beta.1", "deploys to a server", ["Publish", "Stop"],
+         ["Publishing deploys to a server", "waits for an admin to publish it", "Unpack", first["fingerprint"]], press="Publish")
+    reaches("published")
+    assert published("1.3.0-beta.1")[0]["prerelease"] is True
+    api(path + "/releases", {"deploys": False})
+    print("✓ Where publishing deploys, the draft waits without a tag until a person publishes it.", flush=True)
+
+    # Nothing secret leaves in a file, also inside an archive in an archive.
+    stash = "vaulted-" + secrets.token_hex(12)
+    api("vault/entries", {"name": "Deploy notes", "kind": "custom", "value": stash})
+    [[code, said]] = agent(["start", "1.4.0", "--notes", "Now with " + stash])
+    assert code == 1 and "vault value" in said, said
+    leak = BUILD.replace("tar -czf", "echo '" + stash[:12] + "''" + stash[12:] + "' > inner.txt; tar -czf dist/calculator/inner.tgz inner.txt\ntar -czf")
+    commit({"release/build.sh": leak}, "Leak")
+    [[_, _], [waited, why]] = agent(["start", "1.4.0", "--notes", "Fifth."], ["wait", "--for", "60"])
+    assert waited == 1 and "vault value" in why and "inner.txt" in why, why
+    row = last()
+    assert row["step"] == "files" and row["findings"][0]["name"] == "Deploy notes" and not row["can"]["continue"], row
+    assert not [r for r in github()["releases"] if r["tag_name"] == "v1.4.0"]
+    look("leak", "1.4.0", "Not sent to GitHub", ["Clean up"], ["inner.txt", "Deploy notes"])
+    # The repair is merged and the same version starts again.
+    commit({"release/build.sh": BUILD}, "No leak")
+    [[_, _], [waited, why]] = agent(["start", "1.4.0", "--notes", "Fifth."], ["wait", "--for", "60"])
+    assert waited == 0, why
+    published("1.4.0")
+    print("✓ A vault value in the notes or two archives deep stops a release before GitHub sees anything.", flush=True)
+
+    # Stopped while it builds, and carried on after the server went away.
+    slow = BUILD + "\nwhile [ ! -e /tmp/never ]; do echo waiting; sleep 0.2; done\n"
+    commit({"release/build.sh": slow}, "Slow")
+    agent(["start", "1.5.0", "--notes", "Sixth."])
+    until(lambda: "waiting" in api("releases/" + last()["id"])["log"], "the build")
+    assert last()["line"] == "Building · Package"
+    look("building", "1.5.0", "Building · Package", ["Stop"], ["1.4.0", "From .subfloor/release.json"])
+    [[code, said]] = agent(["start", "1.6.0", "--notes", "Too soon."])
+    assert code == 1 and "1.5.0 is under way" in said, said
+    h.crash()
+    h.launch()
+    until(lambda: api("releases/" + last()["id"])["log"].count("building ") == 2, "the second build")
+    agent(["stop"])
+    reaches("cancelled")
+    state = github()
+    state["faults"] = {"tag": "hang"}
+    store.write_text(json.dumps(state))
+    commit({"release/build.sh": BUILD}, "Fast")
+    agent(["start", "1.5.0", "--notes", "Sixth."])
+    until(lambda: (root / "release-held").exists(), "the tag")
+    api(f"releases/{last()['id']}/stop", {}, status=409)
+    h.crash()
+    h.launch()
+    reaches("published")
+    assert git("rev-parse", "refs/tags/v1.5.0") == git("rev-parse", "refs/heads/main")
+    published("1.5.0")
+    # The server went away between the last comparison and saying so.
+    h.crash()
+    sql("UPDATE releases SET status='running',step='done' WHERE version='1.5.0' AND status='published'")
+    h.launch()
+    reaches("published")
+    print("✓ A stopped build ends; a server that went away while it built or tagged goes on by itself.", flush=True)
+
+    # Tests on a machine of their own, in the queue every agent uses.
+    machine = api(path + "/environments", {"action": "register", "machine": {
+        "name": "Test box", "kind": "tailscale", "address": testbox.BOX, "platform": "linux"}})["id"]
+    api(f"machines/{machine}/test-box", {"revision": 1})
+    onbox = {**PLAN, "test": [*PLAN["test"], {"name": "Install", "on": "test box", "run":
+             "git log -1 --format=%H; sh release/test.sh; test \"$(git rev-parse HEAD)\" = \"$RELEASE_COMMIT\"; echo on $USER"}]}
+    # A real box has its files to itself. This one's are the test's own, so they can be written.
+    tip = commit({".subfloor/release.json": json.dumps(onbox), "release/test.sh": TEST.replace("exit 9", "true")}, "Test on a box")
+    agent(["start", "1.6.0", "--notes", "Seventh."], ["wait", "--for", "90"])
+    row = reaches("published")
+    assert tip in api("releases/" + row["id"])["log"] and "on sf-test" in api("releases/" + row["id"])["log"]
+    until(lambda: sql("SELECT count(*) FROM box_leases") == "0", "the box to be handed back")
+    box = next(m for m in api("machines")["machines"] if m["id"] == machine)["box"]
+    assert box["state"] == "idle", box
+    assert not (root / "testbox/boxes" / testbox.BOX / "home/sf-test/work").exists()
+    print("✓ Tests that need a machine ran on a test box with the commit and the files, and gave it back clean.", flush=True)
+
+    # Released after a merge: the pull request of this chat, from its merge commit.
+    commit({".subfloor/release.json": json.dumps(PLAN)}, "Back")
+    git_push.git("-C", str(repo), "pull", "-q", "--ff-only", str(remote), "main")
+    h.request(path + "/merge-settings", {"draft_prs": False, "merge_deploys": False})
+    turn = {"kind": "build", "selection": {"provider": "codex", "workload": "medium"},
+            "reviewer": {"provider": "claude", "model": "sonnet", "workload": "medium"}}
+    [[code, said]] = agent(["start", "2.0.0", "--notes", "Eighth.", "--after-merge"])
+    assert code == 1 and "No open pull request" in said, said
+    # The turn that makes the change asks; a person opens its pull request only later.
+    asks = "Correct addition\nRELEASE_SC " + json.dumps([["start", "2.0.0", "--notes", "Eighth.", "--after-merge"]])
+    built = h.wait_for(h.request(path + "/runs", {"prompt": asks, **turn}), "verified")
+    time.sleep(1)
+    assert last()["version"] == "2.0.0" and last()["line"] == "Waiting for the merge", last()
+    (root / "watch.json").write_text(json.dumps({"7": {"steps": [{"checks": [{"name": "Tests", "status": "completed",
+        "conclusion": "success"}], "mergeable": "clean", "title": "Correct addition"}], "at": 0}}))
+    pull = api("runs/" + built["id"] + "/github/open", {})["pull_request"]
+    time.sleep(1)
+    assert last()["line"] == "Waiting for the merge", last()
+    api(f"{path}/pull-requests/{pull['number']}/merge", {})
+    reaches("published", 90)
+    assert git("rev-parse", "refs/tags/v2.0.0") == git("rev-parse", "refs/heads/main")
+    published("2.0.0")
+    print("✓ A release after the merge waits for it and takes its merge commit.", flush=True)
+
+    # The key stays the same from release to release until the vault gets a new one.
+    assert releases()["key"] == first
+    assert sql("SELECT count(DISTINCT signing_key) FROM releases WHERE status='published'") == "1"
+    said = "".join(seen) + (root / "daemon.log").read_text(errors="replace")
+    assert token not in said and stash not in said
+    assert branch == git_push.git("-C", str(repo), "symbolic-ref", "--short", "HEAD")
+    print("✓ One signing key for all of them. No token and no vault value in any answer or log.", flush=True)
