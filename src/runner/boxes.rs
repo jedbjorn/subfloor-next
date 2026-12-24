@@ -1,7 +1,11 @@
 //! The host's only way onto a test box: Tailscale SSH as the box account,
 //! to a device picked from the live tagged list. No keys, no typed address
-//! and no known_hosts. Agents reach this through the lease owner only.
-use super::process::{self, ProcessGroup};
+//! and none of the person's SSH settings: Tailscale vouches for the host
+//! keys. Agents reach this through the lease owner only.
+use super::{
+    client::{self, Fault},
+    process::{self, ProcessGroup},
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
@@ -28,13 +32,9 @@ pub struct Target {
     pub account: String,
 }
 
-fn tailscale() -> std::path::PathBuf {
-    super::dev::program("SF_TAILSCALE", "/usr/bin/tailscale")
-}
-
 /// The live tailnet view. The same program `tagged_devices` reads.
 pub async fn status() -> Result<Value> {
-    let mut cmd = process::command(&tailscale(), Path::new("/"));
+    let mut cmd = client::tailscale();
     cmd.args(["status", "--json"]);
     let text = timeout(
         Duration::from_secs(5),
@@ -106,6 +106,8 @@ pub fn agent_command(argv: &[String]) -> String {
 pub enum Outcome {
     /// The host saw the command finish with this status.
     Exited(i32),
+    /// The connection never came about: the command did not run.
+    NotStarted(Fault),
     /// The connection ended before the host saw the command finish.
     Uncertain,
     /// The host stopped waiting. A command from `exec` may still be running.
@@ -118,6 +120,16 @@ pub struct Ran {
     pub stdout: String,
     pub stderr: String,
     pub truncated: bool,
+}
+
+impl Ran {
+    /// Why this is no answer from the box.
+    pub fn fault(&self) -> Fault {
+        match self.outcome {
+            Outcome::NotStarted(fault) => fault,
+            _ => Fault::NoAnswer,
+        }
+    }
 }
 
 struct Captured {
@@ -154,20 +166,37 @@ fn marker() -> String {
     format!("SFEXIT-{}", uuid::Uuid::new_v4().simple())
 }
 
-/// Find the host's completion line and remove it from what the agent sees.
-fn finish(stderr: Captured, mark: &str) -> (Option<i32>, String) {
+/// What the host's two marker lines say, and the error output without them.
+struct Finished {
+    /// The box began the command.
+    started: bool,
+    code: Option<i32>,
+    text: String,
+}
+
+fn finish(stderr: Captured, mark: &str) -> Finished {
     let tail = String::from_utf8_lossy(&stderr.tail);
     let code = tail.lines().rev().find_map(|line| {
         line.strip_prefix(mark)
             .and_then(|rest| rest.trim().parse::<i32>().ok())
     });
     let mut text = String::from_utf8_lossy(&stderr.head).into_owned();
+    // Whatever a login script prints first is not the command's.
+    let start = format!("{mark} start\n");
+    let begun = text.find(&start);
+    if let Some(at) = begun {
+        text.drain(..at + start.len());
+    }
     if let Some(at) = text.rfind(&format!("\n{mark} ")) {
         text.truncate(at);
     } else if text.starts_with(&format!("{mark} ")) {
         text.clear();
     }
-    (code, text)
+    Finished {
+        started: begun.is_some() || code.is_some(),
+        code,
+        text,
+    }
 }
 
 /// Run one host-built command line on the box as its account. Nothing from
@@ -220,14 +249,19 @@ enum Input {
 }
 
 /// The Tailscale SSH client for one box, still without a remote command.
+/// `tailscale ssh` hands what follows the name to OpenSSH. That finds the
+/// account's own `~/.ssh` whatever HOME says, so it is told to leave the
+/// settings and keys there alone: Tailscale's sign-in needs neither.
 pub fn connect(target: &Target) -> Result<tokio::process::Command> {
     ensure!(
         valid_account(&target.account) && valid_address(&target.address),
         "invalid test box target"
     );
-    let mut cmd = process::command(&tailscale(), Path::new("/"));
+    let mut cmd = client::tailscale();
     cmd.arg("ssh")
-        .arg(format!("{}@{}", target.account, target.address));
+        .arg(format!("{}@{}", target.account, target.address))
+        .args(["-F", "none", "-T", "-oBatchMode=yes", "-oIdentityFile=none"])
+        .args(super::dev::ALIVE);
     Ok(cmd)
 }
 
@@ -239,13 +273,24 @@ async fn run_on(
     wait: Duration,
 ) -> Result<Ran> {
     let mark = marker();
-    let line = format!("{remote}; printf '\\n%s %s\\n' {mark} \"$?\" >&2");
+    let line = format!("echo {mark} start >&2; {remote}; printf '\\n%s %s\\n' {mark} \"$?\" >&2");
     let mut cmd = connect(target)?;
     cmd.arg(line)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cmd.spawn().context("Cannot start tailscale ssh")?;
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            Fault::Client.log(&e.to_string());
+            return Ok(Ran {
+                outcome: Outcome::NotStarted(Fault::Client),
+                stdout: String::new(),
+                stderr: String::new(),
+                truncated: false,
+            });
+        }
+    };
     let _group = ProcessGroup(child.id().context("missing child PID")? as i32);
     let mut stdin = child.stdin.take().context("no stdin")?;
     let stdout = child.stdout.take().context("no stdout")?;
@@ -281,11 +326,26 @@ async fn run_on(
             truncated: false,
         });
     };
-    let (out, err, _status) = result?;
+    let (out, err, status) = result?;
     let truncated = out.truncated || err.truncated;
-    let (code, stderr) = finish(err, &mark);
+    let ended = finish(err, &mark);
+    let mut stderr = ended.text;
+    let outcome = match ended.code {
+        Some(code) => Outcome::Exited(code),
+        None if ended.started => Outcome::Uncertain,
+        None => {
+            let fault = Fault::read(status, out.head.is_empty(), &stderr);
+            fault.log(&stderr);
+            stderr.clear();
+            match fault {
+                // A line that went dead can have lost the box's first word.
+                Fault::NoAnswer => Outcome::Uncertain,
+                fault => Outcome::NotStarted(fault),
+            }
+        }
+    };
     Ok(Ran {
-        outcome: code.map_or(Outcome::Uncertain, Outcome::Exited),
+        outcome,
         stdout: String::from_utf8_lossy(&out.head).into_owned(),
         stderr,
         truncated,
@@ -482,7 +542,7 @@ pub fn parse(text: &str) -> Option<Fingerprint> {
 
 /// Fingerprint the box. Bounded in size and time; a missing end line means
 /// the outcome is unknown and the caller must not treat the box as clean.
-pub async fn fingerprint(target: &Target) -> Result<Fingerprint> {
+pub async fn fingerprint(target: &Target) -> Result<Fingerprint, Fault> {
     let ran = exec(
         target,
         "sh -s",
@@ -490,12 +550,12 @@ pub async fn fingerprint(target: &Target) -> Result<Fingerprint> {
         8 * 1024 * 1024,
         Duration::from_secs(180),
     )
-    .await?;
-    ensure!(
-        ran.outcome == Outcome::Exited(0) && !ran.truncated,
-        "fingerprint incomplete"
-    );
-    parse(&ran.stdout).context("fingerprint incomplete")
+    .await
+    .map_err(|_| Fault::NoAnswer)?;
+    if ran.outcome != Outcome::Exited(0) || ran.truncated {
+        return Err(ran.fault());
+    }
+    parse(&ran.stdout).ok_or(Fault::NoAnswer)
 }
 
 /// Credential locations found on the box. Paths only, never contents.
@@ -749,13 +809,19 @@ mod tests {
             tail: b"warning\n\nSFEXIT-abc 7\n".to_vec(),
             truncated: false,
         };
-        assert_eq!(finish(err, mark), (Some(7), "warning\n".to_owned()));
-        let lost = Captured {
-            head: b"partial".to_vec(),
-            tail: b"partial".to_vec(),
+        let ended = finish(err, mark);
+        assert_eq!((ended.code, ended.text.as_str()), (Some(7), "warning\n"));
+        let lost = |text: &[u8]| Captured {
+            head: text.to_vec(),
+            tail: text.to_vec(),
             truncated: false,
         };
-        assert_eq!(finish(lost, mark).0, None);
+        let never = finish(lost(b"partial"), mark);
+        assert!(!never.started && never.code.is_none());
+        let begun = finish(lost(b"profile noise\nSFEXIT-abc start\npartial"), mark);
+        assert!(begun.started && begun.code.is_none() && begun.text == "partial");
+        let quiet = finish(lost(b"SFEXIT-abc start\n\nSFEXIT-abc 0\n"), mark);
+        assert_eq!((quiet.code, quiet.text.as_str()), (Some(0), ""));
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {

@@ -57,6 +57,7 @@ def exercise(h, project, fresh):
     box = Snap(h, machine, pid, other)
     adopt(box)
     take_and_release(box)
+    no_client(box)
     dead_holder(box)
     ready_not_built(box)
     exclusion(box)
@@ -98,6 +99,17 @@ def adopt(box):
     assert box.domain()["state"] == "running"
     box.virsh("destroy", "--domain", DOMAIN)
     api(url, {**base, "snapshot": "clean"}, remote=h.USER, status=403)
+    # The box is fine and the server cannot connect: said as such, VM off.
+    with testbox.broken_client(h):
+        assert api(url, {**base, "snapshot": "clean"}, status=400, timeout=60)["error"] == testbox.NO_CLIENT
+        assert box.domain()["state"] == "shut off"
+        # The page is closed while the VM is up: the host finishes all the same.
+        try:
+            api(url, {**base, "snapshot": "clean"}, timeout=1)
+            raise AssertionError("the check cannot be this fast")
+        except TimeoutError:
+            assert box.domain()["state"] == "running"
+        box.until(lambda: box.domain()["state"] == "shut off", "the VM to go off again")
     (box.home / "left-from-before").touch()
     api(url, {**base, "snapshot": "clean"})
     view = box.owner()["box"]
@@ -116,6 +128,19 @@ def adopt(box):
                status=409)["error"] == "Stop using it as a test box first."
     print("✓ Owner adopts a listed offline snapshot as Fresh 1 after health and census; bad picks refused",
           flush=True)
+
+
+def no_client(box):
+    with testbox.broken_client(box.h):
+        run = box.start("snapblocked")
+        assert box.record("snapblocked", timeout=60)["take"]["error"] == NEEDS_LOOK
+        box.finished(run)
+    view = box.owner()["box"]
+    assert view["state"] == "needs_look" and view["look"]["reason"] == "no_client", view
+    assert box.domain()["state"] == "shut off" and len(box.reset_items()) == 1
+    box.h.request(f"machines/{box.machine}/test-box/reset", {"revision": view["revision"]})
+    assert box.owner()["box"]["state"] == "idle"
+    print("✓ A take the server cannot connect for leaves the VM off on its image and names the reason", flush=True)
 
 
 def take_and_release(box):

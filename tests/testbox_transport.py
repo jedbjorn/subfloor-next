@@ -22,15 +22,34 @@ if args == ["status", "--json"]:
     sys.exit(0)
 if args[:1] != ["ssh"]:
     os.execv(FIXTURE_DEV, [FIXTURE_DEV, *args])
-assert len(args) == 3 and "@" in args[1] and not args[2].startswith("-"), args
+# As the real client: it keeps the tailnet's host keys in the home folder and
+# does not start without one. The server's own folder, never the person's.
+config = os.environ.get("XDG_CONFIG_HOME") or (os.environ.get("HOME") and os.environ["HOME"] + "/.config")
+if not config:
+    sys.exit("neither $XDG_CONFIG_HOME nor $HOME are defined")
+assert Path(config).parent.name == "tailscale-home", config
+keys = Path(config) / "tailscale/ssh_known_hosts"
+keys.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+keys.write_text("")
+if (HERE / "no-ssh").exists():
+    sys.exit("no system 'ssh' command found: exec: \"ssh\": executable file not found in $PATH")
+# What follows the name goes to OpenSSH: none of the person's settings or keys.
+options, command = args[2:-1], args[-1]
+assert options == ["-F", "none", "-T", "-oBatchMode=yes", "-oIdentityFile=none",
+                   "-oServerAliveInterval=15", "-oServerAliveCountMax=4"], args
+assert "@" in args[1] and not command.startswith("-"), args
 user, host = args[1].split("@", 1)
 root = HERE / "boxes" / host
 if not root.is_dir() or (OFFLINE / host).exists():
     print("ssh: no route to " + host, file=sys.stderr)
     sys.exit(255)
-with (HERE / "ssh.log").open("a") as log:
-    log.write(json.dumps([user, host, args[2]]) + "\n")
 home = root / "home" / user
+if not home.is_dir():
+    print(f'tailscale: tailnet policy does not permit you to SSH as user "{user}"\n'
+          "Connection closed by UNKNOWN port 65535", file=sys.stderr)
+    sys.exit(255)
+with (HERE / "ssh.log").open("a") as log:
+    log.write(json.dumps([user, host, command]) + "\n")
 env = {"HOME": str(home), "USER": user, "SF_BOX_ROOT": str(root), "LANG": "C.UTF-8",
        "PATH": f"{root}/fakebin:/usr/bin:/bin"}
 drop = root / ".drop"
@@ -38,11 +57,11 @@ if drop.exists():
     # The connection dies while the command runs: it ran once, the host
     # never sees it finish.
     drop.unlink()
-    proc = subprocess.run(["/bin/sh", "-c", args[2]], cwd=home, env=env, stdin=sys.stdin,
+    proc = subprocess.run(["/bin/sh", "-c", command], cwd=home, env=env, stdin=sys.stdin,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     sys.stdout.buffer.write(proc.stdout[: len(proc.stdout) // 2])
     print("Connection to " + host + " closed by remote host.", file=sys.stderr)
     sys.exit(255)
 os.chdir(home)
 # A session of its own, as on a real box: ending the client only closes its input.
-os.execve("/usr/bin/setsid", ["setsid", "--wait", "/bin/sh", "-c", args[2]], env)
+os.execve("/usr/bin/setsid", ["setsid", "--wait", "/bin/sh", "-c", command], env)

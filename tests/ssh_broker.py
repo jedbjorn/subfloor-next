@@ -167,6 +167,13 @@ def check(h, project, fresh):
     print("✓ Another project's machine, this server, an unknown or free-form name, production, an untagged device "
           "and an alias that leads elsewhere are refused before any connection", flush=True)
 
+    # ---- A machine whose host key is unknown did answer: the client said no.
+    (hosts / "silent-ssh/.unknown").touch()
+    turn, answers = go([run("Silent", "touch reached")])
+    (hosts / "silent-ssh/.unknown").unlink()
+    assert answers == [[False, "Silent refused the connection. The command did not run."]], answers
+    assert [(r[0], r[4]) for r in rows(turn)] == [("Silent", "refused")], rows(turn)
+
     # ---- Calls from another turn, repeated calls, and another turn's id.
     old = int(sql("SELECT max(id) FROM machine_commands"))
     turn, answers = go([run("Builder", "echo x >> forged", forge=True),
@@ -366,8 +373,23 @@ def check(h, project, fresh):
     assert json.loads(answers[7][1]) == {"state": "released", "result": "clean"}, answers[7]
     assert answers[8] == answers[0], answers[8]
     assert testbox.BOX not in json.dumps(answers)
+    # The box is fine; the server's own Tailscale client is not.
+    turn = start([{"tool": "test_box", "args": {"action": "take", "why": "try it"}}, {"mark": "held"},
+                  {"await": "broken"}, run("Test box", "touch reached"), {"mark": "tried"}, {"await": "mended"},
+                  {"tool": "test_box", "args": {"action": "release"}}])
+    until = time.monotonic() + 30
+    while not (out / "held").exists() and time.monotonic() < until:
+        time.sleep(.05)
+    with testbox.broken_client(h):
+        (out / "broken").touch()
+        while not (out / "tried").exists() and time.monotonic() < until:
+            time.sleep(.05)
+    (out / "mended").touch()
+    answers = seen(3)
+    assert answers[1] == [False, "The server could not start its connection to Test box. The command did not run."], answers
+    assert json.loads(answers[2][1]) == {"state": "released", "result": "clean"}, answers
     print("✓ A Claude Code build takes a test box, works there, sends its checkout and gives it back clean; "
-          "without the lease the box is refused", flush=True)
+          "without the lease the box is refused, and a connection the server cannot start is named", flush=True)
 
     # A snapshot box: the same tool keeps its images.
     vm = api(f"projects/{pid}/environments", {"action": "register", "machine": {

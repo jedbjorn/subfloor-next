@@ -17,6 +17,7 @@ pub(crate) mod bundle;
 pub(crate) mod checks;
 mod claude;
 pub(crate) use claude::REQUIRED as CLAUDE_REQUIRED;
+pub(crate) mod client;
 mod codex;
 pub(crate) mod confine;
 pub(crate) mod context;

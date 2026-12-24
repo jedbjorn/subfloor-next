@@ -59,16 +59,17 @@ pub(crate) async fn register(app: &App, id: Uuid, revision: i64, reg: Registrati
             let (Some(vm), Some(picked)) = (reg.vm.as_deref(), reg.snapshot.as_deref()) else {
                 return Err(bad(snapshot::PICK_SNAPSHOT));
             };
-            return snapshot::adopt(
-                app,
-                snapshot::Adoption {
+            let (app, vm, picked) = (app.clone(), vm.to_owned(), picked.to_owned());
+            return lease::whole(async move {
+                let adoption = snapshot::Adoption {
                     machine: id,
                     address,
                     account: reg.account,
-                    domain: vm,
-                    snapshot: picked,
-                },
-            )
+                    domain: &vm,
+                    snapshot: &picked,
+                };
+                snapshot::adopt(&app, adoption).await
+            })
             .await;
         }
         _ => return Err(bad("Choose snapshots or rolling.")),
@@ -84,9 +85,9 @@ pub(crate) async fn register(app: &App, id: Uuid, revision: i64, reg: Registrati
         address,
         account: reg.account.clone(),
     };
-    let fingerprint = transport::fingerprint(&target).await.map_err(|_| {
-        bad("The test box did not answer. Check its Tailscale SSH rule and account.")
-    })?;
+    let fingerprint = transport::fingerprint(&target)
+        .await
+        .map_err(|fault| bad(lease::unreached(fault, snapshot::NO_ANSWER)))?;
     if !transport::credentials(&fingerprint).is_empty() {
         return Err(conflict(snapshot::CREDENTIALS));
     }
@@ -162,7 +163,7 @@ pub(crate) async fn accept(app: &App, id: Uuid, revision: i64) -> Api<()> {
     let _claim = lease::Claim::take(id).ok_or_else(|| conflict(BUSY))?;
     let fingerprint = transport::fingerprint(&Target { address, account })
         .await
-        .map_err(|_| conflict(lease::NO_ANSWER))?;
+        .map_err(|fault| conflict(lease::unreached(fault, lease::NO_ANSWER)))?;
     if !transport::credentials(&fingerprint).is_empty() {
         return Err(conflict(snapshot::CREDENTIALS));
     }
@@ -233,7 +234,17 @@ pub(crate) async fn qualifies(app: &App, id: Uuid) -> Api<bool> {
 /// Reset a snapshot box to its Fresh image and leave the VM off. The owner
 /// route offers this for a box that needs a look; DevOps may also reset an
 /// idle one.
-pub(crate) async fn reset(app: &App, id: Uuid, revision: i64, states: &[&str]) -> Api<()> {
+pub(crate) async fn reset(
+    app: &App,
+    id: Uuid,
+    revision: i64,
+    states: &'static [&'static str],
+) -> Api<()> {
+    let app = app.clone();
+    lease::whole(async move { to_fresh(&app, id, revision, states).await }).await
+}
+
+async fn to_fresh(app: &App, id: Uuid, revision: i64, states: &[&str]) -> Api<()> {
     unheld(app, id, revision, states).await?;
     let _claim = lease::Claim::take(id).ok_or_else(|| conflict(BUSY))?;
     {
@@ -291,6 +302,11 @@ pub(crate) enum Power {
 /// Start, stop or restart a snapshot box's VM while no run holds it. The
 /// next take resets the box to its image anyway, so nothing on it is kept.
 pub(crate) async fn power(app: &App, id: Uuid, revision: i64, want: Power) -> Api<&'static str> {
+    let app = app.clone();
+    lease::whole(async move { switch(&app, id, revision, want).await }).await
+}
+
+async fn switch(app: &App, id: Uuid, revision: i64, want: Power) -> Api<&'static str> {
     let (account, address) = unheld(app, id, revision, &["idle", "needs_look"]).await?;
     let _claim = lease::Claim::take(id).ok_or_else(|| conflict(BUSY))?;
     {
@@ -330,9 +346,10 @@ pub(crate) async fn power(app: &App, id: Uuid, revision: i64, want: Power) -> Ap
         } else {
             "started and answers"
         }),
-        Err(snapshot::Stop::NoAnswer) => Err(conflict(
+        Err(snapshot::Stop::Unreached(fault)) => Err(conflict(lease::unreached(
+            fault,
             "The VM started but the box did not answer in time. Check its Tailscale SSH rule.",
-        )),
+        ))),
         Err(stop) => {
             snapshot::blocked(app, id, &stop).await?;
             Err(conflict("The VM did not confirm it started. Check the VM."))
@@ -370,7 +387,7 @@ pub(crate) async fn census(app: &App, id: Uuid) -> Api<String> {
     let _claim = lease::Claim::take(id).ok_or_else(|| conflict(BUSY))?;
     let fingerprint = transport::fingerprint(&Target { address, account })
         .await
-        .map_err(|_| conflict(lease::NO_ANSWER))?;
+        .map_err(|fault| conflict(lease::unreached(fault, lease::NO_ANSWER)))?;
     let os = fingerprint
         .get("os")
         .map(|s| s.iter().cloned().collect::<Vec<_>>().join(" "))

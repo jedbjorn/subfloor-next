@@ -21,6 +21,7 @@ use crate::{
     research::tool::{Pending, Reply},
     runner::{
         Job,
+        client::Fault,
         dev::Machine,
         remote::{self, End, Log},
     },
@@ -587,11 +588,12 @@ async fn run(
         };
         let how = remote::run(cmd, &target.machine.platform, &script, &started.log, stop)
             .await
-            .unwrap_or(End::NotStarted);
+            .unwrap_or(End::NotStarted(Fault::NoAnswer));
         started.log.finish();
         let (kind, code) = match how {
             End::Exited(code) => ("exited", Some(code)),
-            End::NotStarted => ("unanswered", None),
+            End::NotStarted(Fault::NoAnswer) => ("unanswered", None),
+            End::NotStarted(_) => ("refused", None),
             End::Lost => ("lost", None),
             End::Stopped => ("stopped", None),
         };
@@ -682,7 +684,8 @@ async fn answer(grant: &Grant, started: &Started, from: Option<u64>, wait: u64) 
     let ending = ended.borrow().clone();
     let (id, name) = (started.id, &started.name);
     let mut ok = true;
-    let answered = matches!(ending, Some(Ending::Ran { how, .. }) if how != End::NotStarted);
+    let answered =
+        matches!(ending, Some(Ending::Ran { how, .. }) if !matches!(how, End::NotStarted(_)));
     let mut text = match ending {
         None => format!(
             "Command {id} is still running on {name}. {OUTPUT} waits for it, reads more or stops it."
@@ -695,9 +698,19 @@ async fn answer(grant: &Grant, started: &Started, from: Option<u64>, wait: u64) 
                 format!("Command {id} was stopped: this run may no longer use {name}.")
             }
             End::Stopped => format!("Command {id} on {name} was stopped."),
-            End::NotStarted => {
+            End::NotStarted(fault) => {
                 ok = false;
-                format!("{name} did not answer. The command did not run.")
+                match fault {
+                    Fault::Client => format!(
+                        "The server could not start its connection to {name}. The command did not run."
+                    ),
+                    Fault::Refused => {
+                        format!("{name} refused the connection. The command did not run.")
+                    }
+                    Fault::NoAnswer => {
+                        format!("{name} did not answer. The command did not run.")
+                    }
+                }
             }
             End::Lost => {
                 ok = false;

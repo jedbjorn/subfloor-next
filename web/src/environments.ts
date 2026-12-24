@@ -74,13 +74,16 @@ export function boxState(box: TestBox) {
 
 const cleanupWords = { clean: 'Last cleanup passed', left: 'Last run left changes', credentials: 'Saved credentials found',
   unreachable: 'Could not check after the last run', accepted: 'Accepted as normal', reset: 'Reset to its image',
-  unknown: 'Reset outcome unknown', reset_failed: 'Reset refused', no_answer: 'No answer after a reset' } as const
+  unknown: 'Reset outcome unknown', reset_failed: 'Reset refused', no_answer: 'No answer after a reset',
+  no_client: 'Could not connect after a reset', not_let_in: 'Connection refused after a reset' } as const
 export const lookWords = { changes: 'Box left changes after a run.', credentials: 'Box has saved credentials.',
   unreachable: 'The host could not check the box after a run.', unknown: 'The host could not confirm the last reset.',
-  reset_failed: 'The last reset was refused.', no_answer: 'The box did not answer after a reset.' } as const
+  reset_failed: 'The last reset was refused.', no_answer: 'The box did not answer after a reset.',
+  no_client: 'The server could not start its connection to the box. The server log has the reason.',
+  not_let_in: 'The box refused the connection after a reset. Check its Tailscale SSH rule and account.' } as const
 export const powerWords = { off: 'Off', running: 'On', paused: 'Paused', unknown: 'Power unknown' } as const
 /** Reasons a snapshot box waits for the owner's Reset now. */
-export const resetReasons = ['unknown', 'reset_failed', 'no_answer'] as const
+export const resetReasons = ['unknown', 'reset_failed', 'no_answer', 'no_client', 'not_let_in'] as const
 
 export function ago(seconds: number, now: number) {
   const minutes = Math.max(0, Math.round((now / 1000 - seconds) / 60))

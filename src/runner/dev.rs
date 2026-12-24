@@ -4,7 +4,7 @@
 mod enroll;
 pub(crate) use enroll::{Target, trusted_targets};
 
-use super::{check_dev, checks, drive, git::Checkout, process};
+use super::{check_dev, checks, client::Fault, drive, git::Checkout, process};
 use crate::{Api, bad};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -255,7 +255,15 @@ pub(super) fn program(var: &str, default: &str) -> PathBuf {
 
 /// Ends a connection whose machine went silent for a minute, as when it lost
 /// its network: nothing else would tell the host.
-const ALIVE: [&str; 2] = ["-oServerAliveInterval=15", "-oServerAliveCountMax=4"];
+pub(super) const ALIVE: [&str; 2] = ["-oServerAliveInterval=15", "-oServerAliveCountMax=4"];
+
+/// Log why the SSH client itself failed. Anything but 255 is the runner's.
+fn unreached(status: std::process::ExitStatus, err: &process::Capture) {
+    if status.code() == Some(255) {
+        let said = String::from_utf8_lossy(&err.bytes);
+        Fault::read(status, true, &said).log(&said);
+    }
+}
 
 /// The one refusal for an address outside the tailnet.
 pub const NOT_TAILNET: &str = "Use the machine’s Tailscale name or tailnet IP.";
@@ -520,8 +528,9 @@ impl Machine {
                 Some(t) => t.ssh(state, self, false)?,
                 None => self.manual_ssh(state).await?,
             };
-            let (status, out, _) =
+            let (status, out, err) =
                 process::execute(&mut cmd, &data, |p| process::capture(p, limit)).await?;
+            unreached(status, &err);
             if !status.success()
                 && let Some(t) = target.filter(|t| t.install)
                 && serde_json::from_slice::<Value>(&out.bytes)

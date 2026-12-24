@@ -167,7 +167,7 @@ async fn a_machine_that_does_not_answer_never_ran_it() {
     let end = run(cmd, "linux", "true", &log, std::future::pending())
         .await
         .unwrap();
-    assert_eq!(end, End::NotStarted);
+    assert_eq!(end, End::NotStarted(Fault::Client));
     // Answers, then goes away with the command.
     let mut cmd = client("/bin/sh");
     cmd.arg("echo \"${0##* } start\"; read -r l; echo half");
