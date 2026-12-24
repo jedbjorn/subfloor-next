@@ -5,11 +5,12 @@
   import Plus from '@lucide/svelte/icons/plus'
   import KeyRound from '@lucide/svelte/icons/key-round'
   import Dialog from './Dialog.svelte'
-  import { api, message } from './api'
+  import KeyLink from './KeyLink.svelte'
+  import { api, message, type KeyPage } from './api'
   import { attention } from './attention.svelte'
   import { workspace as ws } from './workspace.svelte'
 
-  type Kind = { kind: string; label: string; scope: 'global' | 'project' | 'both'; integrated: boolean; revealable: boolean; ai: boolean }
+  type Kind = { kind: string; label: string; scope: 'global' | 'project' | 'both'; integrated: boolean; revealable: boolean; ai: boolean; key_page: KeyPage | null }
   type Entry = {
     id: string; name: string; kind: string; project_id: string | null; alias: string | null; base_url: string | null
     models: string[]; hint: string | null; note: string; expires_at: string | null; version: number
@@ -17,6 +18,7 @@
     /** Days after each rotation to remind; `rotate_due` once that has passed. */
     rotate_days: number | null; rotate_due: boolean
     check_status: 'ok' | 'rejected' | 'unreachable' | 'unsupported' | null; checked_at: string | null
+    key_page: KeyPage | null
   }
   type Listing = {
     state: 'empty' | 'ready' | 'locked'; lock: 'missing' | 'not_private' | 'different_key' | null; message: string | null
@@ -90,7 +92,7 @@
       attention.refresh(true)
     } catch (e) { error = message(e) } finally { delete testing[entry.id] }
   }
-  const REMIND = { 0: 'Never', 30: 'Every 30 days', 90: 'Every 90 days', 180: 'Every 180 days', 365: 'Every year' }
+  const REMIND = { 0: 'Never', 7: 'Every 7 days', 30: 'Every 30 days', 90: 'Every 90 days', 180: 'Every 180 days', 365: 'Every year' }
   function label(kind: string) { return data?.kinds.find(k => k.kind === kind)?.label ?? kind }
   function days(entry: Entry) {
     return entry.expires_at === null ? null : Math.ceil((Date.parse(entry.expires_at) - Date.now()) / 86_400_000)
@@ -244,7 +246,7 @@
             <p>{label(entry.kind)}{entry.alias ? ' · ' + entry.alias : ''} · {entry.integrated ? 'Integrated' : 'Stash'}{entry.hint ? ' · ••' + entry.hint : ''}</p>
             {#if entry.note}<small>{entry.note}</small>{/if}
             {#if revealed[entry.id] !== undefined}<code class="secret" aria-label="Revealed value">{revealed[entry.id]}</code>{/if}
-            {#if reminder?.id === entry.id}<small class="warn" role="status">Old key ••{reminder.hint}: delete it at the provider.</small>{/if}
+            {#if reminder?.id === entry.id}<small class="warn" role="status">Old key ••{reminder.hint}: delete it at {#if entry.key_page}<KeyLink page={entry.key_page} inline>the provider</KeyLink>{:else}the provider{/if}.</small>{/if}
           </div>
           <div class="row wrap">
             {const status = $derived(combine(
@@ -303,7 +305,10 @@
             <Field label="Base URL"><input bind:value={form.base_url} required type="url" placeholder="https://…/v1"/></Field>
           </div>
         {/if}
-        <Field label="Value"><input bind:value={form.value} type="password" required autocomplete="new-password" spellcheck="false"/></Field>
+        <div class="key">
+          <Field label="Value"><input bind:value={form.value} type="password" required autocomplete="new-password" spellcheck="false"/></Field>
+          {#if chosen?.key_page}<KeyLink page={chosen.key_page}>Get a key at {chosen.key_page.at}</KeyLink>{/if}
+        </div>
         {#if chosen?.ai && !project}
           <Field label="Models"><input bind:value={form.models} placeholder="Optional, comma separated"/></Field>
         {/if}
@@ -313,9 +318,12 @@
         </div>
         {@render remind()}
       {:else if dialog.mode === 'rotate'}
-        <Field label="New value">
-          <input bind:value={form.value} type="password" required autocomplete="new-password" spellcheck="false" data-focus/>
-        </Field>
+        <div class="key">
+          <Field label="New value">
+            <input bind:value={form.value} type="password" required autocomplete="new-password" spellcheck="false" data-focus/>
+          </Field>
+          {#if dialog.entry.key_page}<KeyLink page={dialog.entry.key_page}>New key at {dialog.entry.key_page.at}</KeyLink>{/if}
+        </div>
         {@render remind()}
       {:else if dialog.mode === 'delete'}
         <p>Delete <strong>{dialog.entry.name}</strong>? The stored value is gone for good.</p>
@@ -346,6 +354,8 @@
   :global(.vault.empty) p + p { margin-top: 6px; color: var(--dim) }
   .secret { display: block; margin-top: 8px; font-size: 12px; color: var(--accent); white-space: pre-wrap; word-break: break-all }
   .state { display: inline-flex }
+  .key { display: grid; gap: 6px; justify-items: start }
+  .key > :global(.field) { width: 100% }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
   @media (max-width: 630px) { article > .grow { flex-basis: max-content } .pair { grid-template-columns: minmax(0,1fr) } }
 </style>

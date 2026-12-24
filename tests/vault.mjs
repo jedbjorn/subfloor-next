@@ -44,6 +44,10 @@ async function settle() {
     await Promise.all(pending)
   }
 }
+// The provider's own page, in a new tab that knows nothing of this one.
+async function keyLink(link, url = 'https://platform.openai.com/api-keys') {
+  assert.deepEqual(await link.evaluate(a => [a.href, a.target, a.rel]), [url, '_blank', 'noopener noreferrer'])
+}
 const shot = async (page, name) => {
   if (process.env.SF_SCREENSHOTS) await page.screenshot({ path: process.env.SF_SCREENSHOTS + '/vault-' + name + '.png', animations: 'disabled' })
 }
@@ -93,6 +97,8 @@ try {
   let form = dialog('Add token')
   await form.getByLabel('Kind').selectOption('custom')
   await form.getByLabel('Name').fill('Deploy notes')
+  // An "Other" value has no provider page; a known kind links to its own.
+  assert.equal(await form.getByRole('link').count(), 0)
   const value = form.getByLabel('Value')
   assert.equal(await value.getAttribute('type'), 'password')
   await value.fill(STASH)
@@ -139,6 +145,8 @@ try {
   await button('Add token').click()
   form = dialog('Add token')
   await form.getByLabel('Kind').selectOption('openai')
+  await keyLink(form.getByRole('link', { name: 'Get a key at OpenAI' }))
+  await shot(page, 'add-openai')
   const soon = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10)
   await form.getByLabel('Expires').fill(soon)
   await form.getByLabel('Value').fill(OPENAI)
@@ -155,9 +163,13 @@ try {
   await shot(page, 'test-rejected')
   await button('Rotate OpenAI').click()
   form = dialog('Rotate OpenAI')
+  await keyLink(form.getByRole('link', { name: 'New key at OpenAI' }))
+  assert((await form.getByLabel('Remind me to rotate it').locator('option').allTextContents()).includes('Every 7 days'))
+  await shot(page, 'rotate-openai')
   await form.getByLabel('New value').fill(OPENAI_NEW)
   await form.getByRole('button', { name: 'Rotate', exact: true }).click()
   await row('OpenAI').getByText('Old key ••9e7c: delete it at the provider.').waitFor()
+  await keyLink(row('OpenAI').getByRole('link', { name: 'the provider' }))
   assert.match(await row('OpenAI').innerText(), /••2d4f/)
   await clean(page)
   assert.equal(await chip.count(), 0)

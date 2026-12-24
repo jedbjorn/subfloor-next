@@ -833,7 +833,7 @@ async fn status(
     }
     let opencode = opencode(&app, &login).await;
     Ok(Json(
-        json!({"local":local,"codex":codex,"claude":claude,"claude_expires":claude_expires,"opencode":opencode,"github":github,"serve":serve}),
+        json!({"local":local,"codex":codex,"claude":claude,"claude_expires":claude_expires,"opencode":opencode,"key_pages":crate::vault::key_pages::ai(),"github":github,"serve":serve}),
     ))
 }
 

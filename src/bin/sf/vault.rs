@@ -165,6 +165,13 @@ fn read_value() -> Result<Zeroizing<String>> {
     Ok(value)
 }
 
+/// Where to get a key, for a person typing at a terminal. Never opened here.
+fn hint(page: &Value) {
+    if let Some(url) = page["url"].as_str() {
+        eprintln!("Get a key: {url}");
+    }
+}
+
 fn listing(project: Option<Uuid>, base: &str) -> String {
     match project {
         Some(id) => format!("{base}/vault?project={id}"),
@@ -227,6 +234,16 @@ impl Command {
                 expires,
                 remind,
             } => {
+                if std::io::stdin().is_terminal() {
+                    let list = request(client.get(listing(project, base)))
+                        .await?
+                        .json::<Value>()
+                        .await?;
+                    let mut kinds = list["kinds"].as_array().into_iter().flatten();
+                    if let Some(known) = kinds.find(|k| k["kind"] == kind.as_str()) {
+                        hint(&known["key_page"]);
+                    }
+                }
                 let value = read_value()?;
                 let body = json!({"name":name,"kind":kind,"project_id":project,"note":note,
                     "alias":alias,"base_url":base_url,"models":models,"expires_at":expires,
@@ -243,6 +260,9 @@ impl Command {
                 remind,
             } => {
                 let found = find(client, base, project, &entry).await?;
+                if std::io::stdin().is_terminal() {
+                    hint(&found["key_page"]);
+                }
                 let value = read_value()?;
                 let body = json!({"version":found["version"],"value":value.as_str(),
                     "rotate_days":remind});
@@ -258,7 +278,9 @@ impl Command {
                 .json()
                 .await?;
                 if let Some(old) = receipt["previous_hint"].as_str() {
-                    eprintln!("Old key ••{old}: delete it at the provider.");
+                    let page = found["key_page"]["url"].as_str();
+                    let at = page.map(|url| format!(": {url}")).unwrap_or(".".into());
+                    eprintln!("Old key ••{old}: delete it at the provider{at}");
                 }
                 if let Some(fields) = receipt.as_object_mut() {
                     fields.remove("previous_hint");

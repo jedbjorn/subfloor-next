@@ -421,6 +421,7 @@ pub(crate) fn kinds(owner: bool) -> serde_json::Value {
                     "kind": p.kind, "label": p.label, "scope": p.scope,
                     "integrated": p.integrated, "revealable": p.revealable,
                     "consumer": p.consumer, "ai": p.ai.is_some(),
+                    "key_page": super::key_pages::key_page(p.kind),
                 })
             })
             .collect(),

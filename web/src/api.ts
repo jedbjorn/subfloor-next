@@ -147,6 +147,8 @@ export interface AskedGroup {
 }
 /** How a secret reached the agent's context. */
 export type ExposureDirection = 'file' | 'command' | 'person' | 'model' | 'host'
+/** Where a person makes, replaces and deletes a provider's key. Null without one. */
+export type KeyPage = { at: string; url: string }
 /** One place a secret was seen. Never the value. */
 export type ExposurePlace = {
   at: number; surface: string; detail?: string; direction: ExposureDirection
@@ -156,6 +158,7 @@ export type ExposurePlace = {
 export type Exposure = {
   id: string; kind: 'vault' | 'shape'; rule?: string
   entry_id?: string; entry_name?: string; entry_exists?: boolean; entry_project?: string
+  key_page?: KeyPage | null
   project_id?: string; project_name?: string
   count: number; first_seen: string; last_seen: string
   status: 'open' | 'handled'; handled_by?: string; handled_at?: string

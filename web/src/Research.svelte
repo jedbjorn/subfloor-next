@@ -2,11 +2,12 @@
   import { Button, Card, Field, Status } from './lib/ui'
   import { onMount } from 'svelte'
   import Globe from '@lucide/svelte/icons/globe'
-  import { api, message } from './api'
+  import KeyLink from './KeyLink.svelte'
+  import { api, message, type KeyPage } from './api'
   import { attention } from './attention.svelte'
   import { workspace as ws } from './workspace.svelte'
 
-  type Option = { id: 'native' | 'ollama' | 'brave' | 'tavily'; label: string; key: 'present' | 'missing' | 'rejected' | null }
+  type Option = { id: 'native' | 'ollama' | 'brave' | 'tavily'; label: string; key: 'present' | 'missing' | 'rejected' | null; key_page: KeyPage | null }
   type Settings = { backend: Option['id']; revision: number; options: Option[]; ready: boolean; message?: string }
 
   /** Opens the Vault add form for a client's kind. */
@@ -121,6 +122,7 @@
         {#each missing as option (option.id)}
           <li class="row">
             <span class="grow">{option.label}</span>
+            {#if option.key_page}<KeyLink page={option.key_page}>Get a key</KeyLink>{/if}
             <Button size="sm" aria-label={'Add ' + option.label + ' key'} onclick={() => addKey(kinds[option.id])}>Add key</Button>
           </li>
         {/each}

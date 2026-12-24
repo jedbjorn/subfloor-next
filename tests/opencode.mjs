@@ -201,6 +201,7 @@ async function unavailable() {
     await row.getByLabel('Unavailable').waitFor()
     await row.getByText('No AI provider key in Vault.').waitFor()
     assert.doesNotMatch(await row.innerText(), /demo|Import/)
+    assert.deepEqual(await row.getByRole('link').allInnerTexts(), ['OpenAI', 'Anthropic', 'DeepSeek', 'Ollama Cloud'])
     await member.goto(remote + '&draft=DEV')
     await button('Choose lead model', member).click()
     const option = member.locator('option[value="opencode"]')

@@ -8,7 +8,8 @@
   import Deferred from './Deferred.svelte'
   import Dialog from './Dialog.svelte'
   import HelpLink from './HelpLink.svelte'
-  import { api, message, type OpenCodeProfile } from './api'
+  import KeyLink from './KeyLink.svelte'
+  import { api, message, type KeyPage, type OpenCodeProfile } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { attention } from './attention.svelte'
 
@@ -32,7 +33,7 @@
     port: number | null
     address: string | null
   }
-  type Accounts = { local: boolean; serve: Serve | null; codex: State; claude: State; claude_expires?: number | null; opencode?: OpenCodeProfile | null; github: State | null }
+  type Accounts = { local: boolean; serve: Serve | null; codex: State; claude: State; claude_expires?: number | null; opencode?: OpenCodeProfile | null; key_pages: KeyPage[]; github: State | null }
   let accounts = $state.raw<Accounts>()
   let serve = $derived(accounts?.serve)
   let busy = $state(false)
@@ -145,6 +146,9 @@
             <p>
               {#if profile.providers?.length}Keys in Vault · {profile.providers.join(' · ')}{:else}No AI provider key in Vault.{/if}
             </p>
+            {#if !profile.providers?.length && accounts.key_pages.length}
+              <p class="row wrap dim">Get a key at {#each accounts.key_pages as page (page.url)}<KeyLink {page}>{page.at}</KeyLink>{/each}</p>
+            {/if}
             {#if profile.models.length}
               <code>{profile.models.join(' · ')}</code>
             {:else if profile.providers?.length}

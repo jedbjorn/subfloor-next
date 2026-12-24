@@ -89,7 +89,8 @@ def exercise(h, project, fake, key):
         return [d["number"] for d in api("check-in").get("decisions", [])]
 
     # Off until the owner turns it on, and only the owner can.
-    assert api("server/decisions") == {"jev": False, "key": "missing"}
+    page = {"at": "TypeSafe", "url": "https://console.typesafe.ai/keys"}
+    assert api("server/decisions") == {"jev": False, "key": "missing", "key_page": page}
     api("server/decisions", {"jev": True}, remote=h.USER, status=403)
     api("server/decisions", remote=h.USER, status=403)
     row, text = one("Let's keep invoices in euros from now on.", "Invoices are in euros\n\nAll customers pay in euros.",
@@ -101,7 +102,7 @@ def exercise(h, project, fake, key):
     receipt, = row["records"]
     assert receipt["action"] == "asked" and receipt["decision"]["waiting"] and receipt["decision"]["words"] == "keep invoices in euros"
     assert waiting() == [first] and status(first) == "proposed"
-    assert api("server/decisions", {"jev": True}) == {"jev": True, "key": "missing"}
+    assert api("server/decisions", {"jev": True}) == {"jev": True, "key": "missing", "key_page": page}
     # A role's offer that repeats the person's line leaves it theirs in this chat.
     sql(f"INSERT INTO handoff_offers(run_id,role,what) VALUES('{row['id']}','PLN','Ship to EU countries only.')")
     _, text = one("Ship to EU countries only.", "Ship to the EU only")

@@ -157,7 +157,8 @@ impl Status {
             .into_iter()
             .map(|b| {
                 let key = b.vault_kind().map(|_| self.key(b));
-                json!({"id": b.id(), "label": b.label(), "key": key})
+                let page = b.vault_kind().map(crate::vault::key_pages::key_page);
+                json!({"id": b.id(), "label": b.label(), "key": key, "key_page": page})
             })
             .collect();
         let message = self.not_ready();

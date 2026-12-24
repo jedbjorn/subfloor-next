@@ -302,6 +302,7 @@ async fn list(
         let p = entry["kind"].as_str().and_then(providers::find);
         entry["integrated"] = json!(p.is_some_and(|p| p.integrated));
         entry["revealable"] = json!(p.is_some_and(|p| p.revealable));
+        entry["key_page"] = json!(p.map(|p| super::key_pages::key_page(p.kind)));
         if state == VaultState::Locked {
             entry["locked"] = json!(true);
         }
