@@ -159,8 +159,12 @@ pub(crate) async fn show(
     if view["pull_request"].is_null() && !refused.is_null() {
         view["refused"] = refused;
     }
-    // The same for private details the host replaced.
-    let replaced = boundary::shown(&app.db, &login, run).await?;
+    with_replaced(&app, &login, run, view).await
+}
+
+/// The answer, with the private details the host replaced, if any.
+async fn with_replaced(app: &App, login: &str, run: Uuid, mut view: Value) -> Api {
+    let replaced = boundary::shown(&app.db, login, run).await?;
     if !replaced.is_null() {
         view["replaced"] = replaced;
     }
@@ -218,10 +222,11 @@ pub(crate) async fn open(
             Err(Stop::Failed { message, .. }) => return Err(conflict(&message)),
             Err(Stop::Refused(findings)) => {
                 refuse(&app, &start, findings).await?;
-                return Ok(Json(json!({
+                let view = json!({
                     "pull_request": null, "repository": start.repository, "blocked": null,
                     "watch": null, "refused": boundary::view(&app.db, &login, run).await?,
-                })));
+                });
+                return with_replaced(&app, &login, run, view).await;
             }
         }
         app.private_changed(&login);
@@ -238,9 +243,8 @@ pub(crate) async fn open(
     }
     let pull = stored(&app, run).await?.ok_or_else(missing)?;
     let watch = watch::view(&app.db, run).await?;
-    Ok(Json(
-        json!({"pull_request": pull, "repository": start.repository, "blocked": null, "watch": watch}),
-    ))
+    let view = json!({"pull_request": pull, "repository": start.repository, "blocked": null, "watch": watch});
+    with_replaced(&app, &login, run, view).await
 }
 
 /// Keep what the secret check found for a person to decide.

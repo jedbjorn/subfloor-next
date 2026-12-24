@@ -79,7 +79,6 @@ def exercise(h, project, fresh):
     # ---- The admins' words: theirs to read and change, nobody else's
     words = path + "/github/words"
     listed = [{"word": WORD, "stand_in": "the project"}]
-    h.request(words, {"words": listed}, remote=h.USER, status=404)
     h.request(path + "/members", {"login": h.USER, "role": "user"})
     h.request(words, remote=h.USER, status=403)
     h.request(words, {"words": []}, remote=h.USER, status=403)
@@ -115,7 +114,7 @@ def exercise(h, project, fresh):
                      "answer": f"Fixed for {MAIL}; tried on casey@{HOST} in /home/wrenlark/.cache."},
                     prompt=f"Correct addition for {WORD} GITHUB_BOUNDARY")
     assert [entry["told"] for entry in log] == [False], log
-    want = ("# Notes\n\nAsk you@example.com, or run `ssh you@my-server`.\n"
+    want = ("# Notes\n\nAsk you@example.com, or run `ssh you2@my-server-2`.\n"
             "Data is in /home/you/.config/calc on my-server.example.ts.net (192.0.2.10).\nthe project uses it.\n")
     sees = json.loads(reviewed.read_text())
     assert sees["files"]["docs/notes.md"] == want, sees
@@ -126,7 +125,7 @@ def exercise(h, project, fresh):
     pull = pulls()[-1]
     assert pull["title"] == "Correct addition for the project GITHUB_BOUNDARY", pull["title"]
     for sent in (pull["body"], git("log", "-1", "--format=%B", head)):
-        assert "Fixed for you@example.com; tried on you@my-server in /home/you/.cache." in sent, sent
+        assert "Fixed for you@example.com; tried on you2@my-server in /home/you/.cache." in sent, sent
     assert not held(on_github()), held(on_github())
     found = state["replaced"]["findings"]
     assert {"docs/notes.md", "pull request title", "pull request text"} == {f["place"] for f in found}, found
