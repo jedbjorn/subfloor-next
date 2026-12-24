@@ -140,9 +140,11 @@ def exercise(h, project, fresh):
         assert ("Whose work it is. You diagnose" in text) == (role == "REV"), role
         assert ("Recipe 811." in text) == ("only-review" in turn["skills"]) == (role == "REV"), role
         offered = text.partition("Skills you can load with project_records")[2]
-        assert f"\n- {own[role]}: " in offered, (role, offered[:600])
-        assert ("\n- review-change: " in offered) == ("\n- only-review: " in offered) == (role == "REV"), role
-        assert ("\n- plan-feature: " in offered) == (role == "PLN"), role
+        # In full or in the list, never both.
+        given = lambda name: (f"\n{name}\n" in text) + (f"\n- {name}: " in offered)
+        assert given(own[role]) == 1, (role, offered[:600])
+        assert given("review-change") == given("only-review") == (role == "REV"), role
+        assert given("plan-feature") == (role == "PLN"), role
     # A person can still name it to another role.
     assert "only-review" in ask("Look around. $only-review", CODEX, role="DEV")["skills"]
     prompts()

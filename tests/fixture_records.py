@@ -57,7 +57,9 @@ def lead(session, turn, request, prompt):
         return " Flags done."
     # The tools come with their guidance and the skills this chat may load.
     assert WRITE in prompt, "records guidance missing"
-    assert "Skills you can load with project_records" in prompt and "\n- plan-feature: " in prompt
+    # Its own procedure comes in full, so the list leaves that one out.
+    assert "Skills you can load with project_records" in prompt and "\n- write-project-doc: " in prompt
+    assert "\nplan-feature\n" in prompt and "\n- plan-feature: " not in prompt
     assert "\n- configure-dev: " not in prompt
     spec, doc = numbers["spec"], numbers["doc"]
     # A frozen spec and a doc, by number, with their bodies.

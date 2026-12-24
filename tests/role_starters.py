@@ -132,7 +132,7 @@ def exercise(h, project, fresh):
     wait(begin("PLN", "start-sprint", feature_id=totals), "complete")
     row, = seen()
     block = row["prompt"].split(START)[1].split(REQUEST)[0]
-    for fact in ("Feature #1 · Line totals", "Totals are whole cents.", "Line totals spec", "Sum each line.",
+    for fact in ("Feature #1 · Line totals", "Totals are whole cents.", "Line totals spec",
                  "Open flag: #1 · Totals drift by a cent"):
         assert fact in row["prompt"], (fact, row["prompt"])
     assert "This chat's feature:\n- Feature #1 · Line totals" in block and "Delivered:\n- Delivery concluded" in block, block

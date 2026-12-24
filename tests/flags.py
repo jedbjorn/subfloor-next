@@ -54,7 +54,7 @@ def exercise(h, project, fresh):
         # How to treat a flag is said once, in how every role works.
         assert answer.count("is a claim until you have looked") == 1 and "A flag is a claim" not in answer
     assert "Cents get lost" not in dev and "An old worry" not in dev
-    assert "Other open flags in this feature's stream:\n- Flag #2 · Cents get lost" in pln
+    assert "Other open flags in this feature's stream:\n- Flag #3 · " in pln and "- Flag #2 · Cents get lost" in pln
     assert "(1 without a stream: kind flag, status unfiled)" in pln and "An old worry" not in pln
     assert all(answer.count("Results come in any order") == 1 for answer in (dev, pln))
     print("✓ DEV sees its feature's flags, PLN the rest of the stream too", flush=True)

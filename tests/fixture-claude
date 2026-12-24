@@ -713,7 +713,8 @@ if closing:
     emit("system", subtype="init", user_message_uuids=[key], cwd=str(Path.cwd()), permissionMode=mode,
          tools=["Task" if t == "Agent" else t for t in tools] + lead_names, mcp_servers=lead_listed,
          additional_directories=[])
-    answer = fixture_position.closing("claude", _config, session, prompt, lead_call, every_tool)
+    given = Path(option("--append-system-prompt-file")).read_text() if "--append-system-prompt-file" in args else ""
+    answer = fixture_position.closing("claude", _config, session, prompt, lead_call, every_tool, given)
     if answer is None:
         emit("rate_limit_event", rate_limit_info={"status": "rejected", "rateLimitType": "five_hour",
                                                   "resetsAt": int(time.time()) + 3600})
@@ -1127,7 +1128,7 @@ if "CHECK_IN_QUESTION" in request:
 if "LAUNCH_FORM" in request and (readonly or "Task type build." in prompt[:80]):
     sys.dont_write_bytecode = True
     import fixture_launch
-    answer = fixture_launch.final(prompt, request, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"), resumed)
+    answer = fixture_launch.final(whole, request, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"), resumed)
 if "SHOW FILES" in prompt or "show-files" in prompt or any("SHOW FILES" in u or "show-files" in u for u in updates):
     sys.dont_write_bytecode = True
     import fixture_files

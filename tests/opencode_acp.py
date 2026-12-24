@@ -922,7 +922,8 @@ while True:
         # The project rules: OpenCode reads this file into its system text.
         given = [Path(name).read_text() for name in config.get("instructions", [])]
         with (DATA / "posture.log").open("a") as log:
-            log.write(json.dumps({"harness": "opencode", "resumed": resumed, "prompt": whole, "rules": "".join(given)}) + "\n")
+            log.write(json.dumps({"harness": "opencode", "resumed": resumed, "prompt": whole, "rules": "".join(given),
+                                  "id": str(uuid.uuid4()), "closing": closing}) + "\n")
         request = prompt.rsplit("Current operator request:\n", 1)[-1]
         if "require resume" in request:
             assert resumed
@@ -939,7 +940,7 @@ while True:
     if prompt.startswith(fixture_position.TASK):
         assert closing and resumed, DATA
         answer = fixture_position.closing("opencode", DATA, session, prompt, lead_call,
-                                          [n.removeprefix("subfloor_") for n in lead_names])
+                                          [n.removeprefix("subfloor_") for n in lead_names], "".join(given))
         if answer is None:
             send(id=frame["id"], error={"code": -32603, "message": "Internal error: rate limited " + key, "data": {
                 "service": "session", "errorName": "provider.rate-limit", "status": 429, "retryAfterMs": 3600000}})

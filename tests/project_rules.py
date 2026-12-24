@@ -42,6 +42,7 @@ def exercise(h, project, fresh):
     for home in homes:
         (home / "posture.log").write_text("")
     rows, seen, done, lock = [], {}, threading.Event(), threading.Lock()
+    known, closed = set(), []
 
     def read(step=False):
         """What the harnesses were given. A step's own OpenCode folder goes with it."""
@@ -53,7 +54,11 @@ def exercise(h, project, fresh):
                 except OSError:
                     continue
                 lines = text[:text.rfind("\n") + 1].splitlines()
-                rows.extend(json.loads(line) for line in lines[seen.get(log, 0):])
+                for row in map(json.loads, lines[seen.get(log, 0):]):
+                    # A chat's closing turn runs on a copy of its OpenCode folder.
+                    if row.get("id") not in known:
+                        known.update(filter(None, [row.get("id")]))
+                        (closed if row.get("closing") else rows).append(row)
                 seen[log] = len(lines)
 
     def watch():
@@ -167,6 +172,30 @@ def exercise(h, project, fresh):
         given()
         follow("And now?")
         assert HEAD not in given()[0]["prompt"], "the running turn had been told"
+    # A chat that closes out has the rules as they are in its system text. Its one task
+    # says nothing of a change (the stand-ins check that), so the chat still hears of it.
+    for home in homes:
+        (home / "fixture-closings").unlink(missing_ok=True)
+    for selection in ALL:
+        api(url + "/rules", {"id": cents, "body": CENTS})
+        first = ask("What is here?", selection)
+        api(url + "/rules", {"id": cents, "body": EUROS})
+        closed.clear()
+        api(url + "/new-chat", {"role": "DEV"})
+        until = time.monotonic() + 40
+        while sql(f"SELECT status FROM chat_closings WHERE conversation_id='{first['conversation_id']}'") != "done":
+            assert time.monotonic() < until
+            time.sleep(.05)
+        if selection is not OPENCODE:
+            home = homes[selection is CLAUDE]
+            closed.extend(json.loads(line) for line in (home / "fixture-closings").read_text().splitlines()[-1:])
+        assert EUROS in closed[-1]["rules"] and MAIL in closed[-1]["rules"], (selection, closed)
+        given()
+        ask("And now?", selection, conversation_id=first["conversation_id"])
+        row, = given()
+        assert row["resumed"] and row["prompt"].count(EUROS) == 1, (selection, row["prompt"])
+        api(url + "/rules", {"id": cents, "body": CENTS})
+    print("✓ A closing turn has the rules in its system text, and the chat is still told of a change", flush=True)
     # A removed rule goes the same way.
     chat = ask("What is here?")
     api(f"{url}/rules/{cents}/remove", {})

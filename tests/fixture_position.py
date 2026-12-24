@@ -32,7 +32,7 @@ def remember(request, place, session):
         (Path(place) / f"fixture-note-{session}").write_text(found.group(1))
 
 
-def closing(harness, place, session, prompt, call, tools):
+def closing(harness, place, session, prompt, call, tools, rules):
     """The note, or None when this closing turn fails."""
     assert prompt.startswith(TASK) and "Current operator request" not in prompt, prompt
     # The host is read-only, whatever the chat may do.
@@ -48,7 +48,7 @@ def closing(harness, place, session, prompt, call, tools):
     kept = Path(place) / f"fixture-note-{session}"
     known = json.loads(kept.read_text()) if kept.exists() else {}
     with (Path(place) / "fixture-closings").open("a") as log:
-        log.write(json.dumps({"harness": harness, "session": session, "tools": tools}) + "\n")
+        log.write(json.dumps({"harness": harness, "session": session, "tools": tools, "rules": rules}) + "\n")
     time.sleep(known.get("wait", 0))
     return None if known.get("fail") else known.get("note", "Nothing.")
 

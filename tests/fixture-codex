@@ -314,7 +314,7 @@ if closing:
     reply(frame, turn={"id": turn})
     import fixture_position
     told = fixture_position.closing("codex", os.environ["CODEX_HOME"], chat, frame["params"]["input"][0]["text"],
-                                    lead_caller(session, turn), ["project_records"])
+                                    lead_caller(session, turn), ["project_records"], params.get("developerInstructions", ""))
     if told is None:
         emit("turn/completed", turn={"id": turn, "status": "failed", "error": {
             "message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded"}})
@@ -957,7 +957,7 @@ if "CHECK_IN_QUESTION" in request:
 if "LAUNCH_FORM" in request and (readonly or "Task type build." in prompt[:80]):
     sys.dont_write_bytecode = True
     import fixture_launch
-    answer = fixture_launch.final(prompt, request, Path(os.environ["CODEX_HOME"]), resumed)
+    answer = fixture_launch.final(whole, request, Path(os.environ["CODEX_HOME"]), resumed)
 if "YOLO_" in request and not readonly:
     import fixture_yolo
     answer = fixture_yolo.dev(prompt, answer)
