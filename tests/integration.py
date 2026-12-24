@@ -69,6 +69,18 @@ def request(path, data=None, *, status=200, remote=None, headers=None, raw=False
     return json.loads(body)
 
 
+def earlier_flow(on=True):
+    """Launches from here on are sprints from before one sprint had one branch.
+    They end the way they started: units one after another, or a pull request each."""
+    if not on:
+        sql("DROP TRIGGER earlier_flow ON runs; DROP FUNCTION earlier_flow()")
+        return
+    sql("""CREATE FUNCTION earlier_flow() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN NEW.delivery := NEW.delivery - 'flow'; RETURN NEW; END $$;
+           CREATE TRIGGER earlier_flow BEFORE INSERT ON runs FOR EACH ROW
+           WHEN (NEW.delivery IS NOT NULL) EXECUTE FUNCTION earlier_flow()""")
+
+
 def wait_for(result, expected, project=None, timeout=30):
     until = time.monotonic() + timeout
     while time.monotonic() < until:

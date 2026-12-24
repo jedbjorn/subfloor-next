@@ -752,7 +752,7 @@ impl Sprint<'_> {
             scope["kept_units"] = lean(kept);
         }
         if let Some(part) = &self.plan.part {
-            scope["sprint_unit"] = lean(part.describe());
+            scope["sprint_unit"] = lean(part.judged());
         }
         Ok(scope.to_string())
     }

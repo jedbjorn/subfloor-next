@@ -1,4 +1,5 @@
-"""Private, bounded planned work units in one disposable calculator checkout."""
+"""Private, bounded planned work units in one disposable calculator checkout,
+one after another: sprints from before the sprint branch (sprint_branch.py)."""
 from pathlib import Path
 import uuid
 import time
@@ -11,6 +12,7 @@ def exercise(h, project):
     runs = url+"/runs"
     team = {**project, "mode":"small"}
     request(url,team)
+    h.earlier_flow()
     codex = {"provider":"codex","workload":"big","model":"standard"}
     claude = {"provider":"claude","workload":"medium","model":"sonnet","effort":"high"}
     body = {"kind":"sprint","selection":claude,"reviewer":codex,"planner":claude,"max_units":3}

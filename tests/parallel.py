@@ -135,12 +135,7 @@ def exercise(h, project, fresh):
         subprocess.run(["node", "tests/parallel.mjs", str(h.port), json.dumps(
             {"project": project["id"], "run": run["id"], "name": name, "pull": pull})], check=True)
 
-    # Every launch here is one from before the sprint branch.
-    sql("""CREATE FUNCTION test_earlier_flow() RETURNS trigger LANGUAGE plpgsql AS
-           $$ BEGIN NEW.delivery := NEW.delivery - 'flow'; RETURN NEW; END $$;
-           CREATE TRIGGER test_earlier_flow BEFORE INSERT ON runs FOR EACH ROW
-           WHEN (NEW.delivery IS NOT NULL) EXECUTE FUNCTION test_earlier_flow()""")
-
+    h.earlier_flow()
     # The default branch starts working: the calculator is right already.
     if merge.git(repo, "symbolic-ref", "--short", "HEAD") != "main":
         merge.git(repo, "branch", "-m", "main")

@@ -151,7 +151,7 @@ A unit that is stuck or waits for you holds up only the units that need it. **Go
 
 With every unit on the branch, the whole gets one check, one review of how the units fit, one draft PR and one full CI run.
 
-Sprints that were running when this arrived finish the way they started, with one PR per unit.
+Sprints that were running when this arrived finish the way they started: one PR per unit, or without GitHub one unit after another.
 
 #### Verified before the merge
 

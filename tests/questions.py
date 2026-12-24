@@ -202,6 +202,8 @@ def check(h, project, fresh, root):
                                      "criteria": "Both lines count."})
     expected_feature = {key: feature[key] for key in ("id", "number", "title")}
     for multi in (False, True):
+        if multi:  # Units in one run: a sprint from before the sprint branch.
+            h.earlier_flow()
         options = {"kind": "sprint", "planner": claude, "max_units": 3} if multi else {"kind": "build"}
         turn = start(ASK + " QUESTION_SCOPE REV_REPAIR" + (" UNITS_CHAIN" if multi else ""),
                      selection=codex, reviewer=claude, feature_id=feature["id"], **options)
@@ -230,4 +232,6 @@ def check(h, project, fresh, root):
         assert usage(turn) == ("plan,unit2,unit3,unit1,review,repair,recheck,conclusion" if multi
                                else "lead,review,repair,recheck")
         assert "test_add.py" in done["diff"] and "a - b" in (root/"calculator.py").read_text()
+        if multi:
+            h.earlier_flow(False)
     print("✓ ADM, PLN, REV, reviewed Build and dependent DEV units with scoped repair and recheck", flush=True)

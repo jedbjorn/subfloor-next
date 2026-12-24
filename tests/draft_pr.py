@@ -317,9 +317,9 @@ def exercise(h, project, fresh):
     assert current(run)["status"] == "verified"
     print("✓ Repairs of a check count toward the usual check-in; Stop keeps the approved result.", flush=True)
 
-    # ---- A planned sprint: a late red repairs without concluding again
+    # ---- A planned sprint waits for its CI before the merge: a red check goes back first
     ci({"1": [job("Tests", None)], "2": [job("Tests")]})
-    # A Live drive ships its card, which goes back while the work goes on.
+    # A Live drive ships its card.
     target = next(e for e in request(path + "/environments")["environments"] if e["id"] == project["machine_id"])
     request(path + "/environments", {"action": "configure", "id": target["id"], "revision": target["settings_revision"],
                                      "activate": True, "packs": [], "verify": target["verify"], "live_drive": "echo The result shows"})
@@ -331,29 +331,21 @@ def exercise(h, project, fresh):
     until(lambda: (w := watch(run)) and w["checks"]["total"], timeout=60, what="the sprint's draft")
     browser("board", r"PR #\d+ · Not reviewed · CI 0/1$")
     release("sprint")
-    run = h.wait_for(run, "verified", timeout=60)
-    pull = reviewed(run)
-    documents = sql("SELECT count(*) FROM documents")
-    concluded = current(run)["delivery"]["conclusion"]
-    assert current(run)["delivery"]["stage"] == "concluded" and card() == "shipped"
-    assert current(run)["card"]["pull_request"]["number"] == pull["number"]
-    # The sprint may merge, and CI is Off here: it still waits for the running
-    # check, and the red one is repaired first.
+    until(lambda: current(run)["delivery"]["stage"] == "merging", timeout=60, what="the wait for its merge")
+    # CI is Off here: it still waits for the running check.
     until(lambda: watch(run)["merge"]["wait"] == "checks_running", what="the merge waits for the running check")
-    report(head_of(pull), [job("Tests", "timed_out")])
-    until(lambda: card() == "in_progress", what="the card back in progress")
-    assert not (root / "merge-calls.log").exists() and git("rev-parse", "main") == base
+    assert current(run)["status"] == "running" and not current(run)["delivery"]["conclusion"] and card() == "in_progress"
     request("runs/" + run["id"] + "/merges", {"allow": False})
-    until(lambda: len(rounds(run)) == 2, what="the sprint's repair round")
-    run = h.wait_for(run, "verified", timeout=60)
-    assert card() == "shipped"
-    assert [w["detail"] for w in run["records"]] == ["from in_progress to shipped", "from shipped to in_progress",
-                                                    "from in_progress to shipped"], run["records"]
-    after = current(run)["delivery"]
-    assert after["stage"] == "concluded" and after["conclusion"] == concluded
-    assert sql("SELECT count(*) FROM documents") == documents
-    assert len(commits(reviewed(run))) == 2 and current(run)["git_handoff"]
-    print("✓ A concluded sprint waits for a running check, repairs a late red one and keeps its conclusion. Its card goes back until it is approved again.", flush=True)
+    report(head_of(pull_of(run)), [job("Tests", "timed_out")])
+    until(lambda: len(rounds(run)) == 2, timeout=60, what="the sprint's repair round")
+    until(lambda: current(run)["delivery"]["stage"] == "merging", timeout=60, what="the wait after the repair")
+    assert not (root / "merge-calls.log").exists() and git("rev-parse", "main") == base and card() == "in_progress"
+    assert len(commits(pull_of(run))) == 2 and rounds(run)[1]["verified"]
+    # sprint_branch.py merges and concludes one. Here the default branch stays as it is.
+    request("runs/" + run["id"] + "/cancel", {})
+    h.wait_for(run, "cancelled")
+    assert card() == "in_progress"
+    print("✓ A planned sprint waits for its running check, repairs a red one and is verified again. It concludes and ships its card only after the merge.", flush=True)
 
     # ---- The secret check refuses the push: the review goes on
     ci({"1": [job("Tests")]})

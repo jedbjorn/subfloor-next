@@ -150,7 +150,7 @@ def exercise(h, project, fresh):
     run = wait(mini(), "verified", timeout=90)
     assert run["delivery"]["agreed"] is True and run["delivery"]["stage"] == "concluded"
     assert run["delivery"]["conclusion"]["summary"].startswith("The calculator now adds both inputs.")
-    assert steps(run) == "lead,review,conclusion", steps(run)
+    assert steps(run) == "lead,review,verification,conclusion", steps(run)
     assert count("documents") == documents + 2 and count("delivery_documents", f"run_id='{run['id']}'") == 1
     frozen = sql(f"SELECT s.body FROM delivery_documents d JOIN documents s ON s.id=d.spec_id WHERE d.run_id='{run['id']}' AND s.frozen")
     assert frozen == "Add both inputs", frozen

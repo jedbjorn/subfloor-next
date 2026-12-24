@@ -41,6 +41,22 @@ impl Part {
         }
         unit
     }
+
+    /// The same for REV: DEV's account of what it built is no evidence, an
+    /// investigation is (as in `Plan::review_units`).
+    pub(super) fn judged(&self) -> Value {
+        let mut unit = self.describe();
+        for result in unit["prior_unit_results"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            if let Some(built) = result.as_object_mut().filter(|r| r["kind"] == "build") {
+                built.remove("summary");
+            }
+        }
+        unit
+    }
 }
 
 impl Plan {
@@ -349,5 +365,17 @@ mod tests {
         let said = part.part().unwrap().describe();
         assert_eq!((&said["unit"], &said["of"]), (&json!(2), &json!(2)));
         assert_eq!(said["prior_unit_results"][0]["summary"], "found it");
+        assert_eq!(part.part().unwrap().judged(), said);
+        let later = sprint(
+            json!([
+                unit(1, "build", "done", &[]),
+                unit(2, "build", "pending", &[1])
+            ]),
+            json!({}),
+        );
+        let later = later.for_unit(Uuid::nil(), 2).unwrap();
+        let judged = later.part().unwrap().judged();
+        assert_eq!(judged["prior_unit_results"][0]["title"], json!("U1"));
+        assert!(judged["prior_unit_results"][0].get("summary").is_none());
     }
 }

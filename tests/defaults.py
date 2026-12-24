@@ -262,7 +262,7 @@ def exercise(h, project, fresh):
     delivery = sprint["delivery"]
     assert delivery["planner"] == custom["expected"] and delivery["reviewer"] == big["expected"]
     assert delivery["stage"] == "concluded" and delivery["max_units"] == 3 and delivery["repairs"] == 1
-    assert delivery["rounds"][0]["drive"]["passed"] and steps(sprint) == "plan,unit2,unit3,unit1,review,conclusion"
+    assert delivery["rounds"][0]["drive"]["passed"] and steps(sprint) == "plan,unit2,review,verification,conclusion"
     assert sprint["conversation_id"] != source["conversation_id"]
     assert len(api("state?conversation=" + source["conversation_id"])["runs"]) == 1
     reopen()

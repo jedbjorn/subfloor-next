@@ -192,5 +192,5 @@ def cli_retries(h, pid):
     assert h.sql("SELECT count(*) FROM runs WHERE prompt='CLI retry with queue background'") == "1"
     assert h.sql(f"SELECT count(*) FROM background_jobs WHERE source_run='{rid}'") == "1"
     assert h.sql(f"SELECT count(*) FROM delivery_documents WHERE run_id='{rid}'") == "1"
-    assert h.sql(f"SELECT string_agg(step,',' ORDER BY recorded_at) FROM model_usage WHERE run_id='{rid}'") == "plan,lead,review,conclusion"
+    assert h.sql(f"SELECT string_agg(step,',' ORDER BY recorded_at) FROM model_usage WHERE run_id='{rid}'") == "plan,lead,review,verification,conclusion"
     print("✓ Lost full sprint CLI response, one PLN/DEV/drive/REV handoff, one job, conflicting options rejected", flush=True)
