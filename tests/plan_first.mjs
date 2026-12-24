@@ -83,7 +83,7 @@ export async function planFirst(page, url, data, shot) {
   await offer('DEV').waitFor({ timeout: 20000 })
   await button('Take it to DEV').click()
   await page.waitForURL(u => u.searchParams.get('draft') === 'DEV')
-  assert.deepEqual(await pressed(), ['Quick fix'])
+  assert.deepEqual(await pressed(), ['UI fix or bug'])
   assert((await composer.inputValue()).startsWith('Make add return the sum'))
   assert.equal(await page.getByRole('button', { name: /^Start (sprint|mini-sprint)/ }).count(), 0, 'DEV starts fixes only')
   await looks('bug')
