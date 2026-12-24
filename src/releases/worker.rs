@@ -111,7 +111,7 @@ pub(super) struct Work {
 }
 
 pub(super) fn folder(app: &App, id: Uuid) -> PathBuf {
-    app.cfg.state.join("releases").join(id.to_string())
+    app.cfg.state.join(process::RELEASES).join(id.to_string())
 }
 
 pub async fn recover(app: &App) -> sqlx::Result<()> {
@@ -131,7 +131,7 @@ pub async fn recover(app: &App) -> sqlx::Result<()> {
 /// Built files stay until the release is published or cleaned up, a month at
 /// most, and so does the log of one that is over.
 pub async fn expire(app: &App) -> anyhow::Result<()> {
-    let Ok(entries) = fs::read_dir(app.cfg.state.join("releases")) else {
+    let Ok(entries) = fs::read_dir(app.cfg.state.join(process::RELEASES)) else {
         return Ok(());
     };
     for entry in entries.flatten() {
@@ -311,11 +311,18 @@ async fn drive(app: &App, id: Uuid, mut stopping: watch::Receiver<bool>) -> sqlx
             Err(Halt::Back(step)) => step,
             Err(halt) => break halt,
         };
-        sqlx::query("UPDATE releases SET step=$2,detail=NULL WHERE id=$1")
-            .bind(id)
-            .bind(next)
-            .execute(&app.db)
-            .await?;
+        // A stop that came while the step ended still counts: the next one may
+        // be one that no click interrupts.
+        let moved = sqlx::query(
+            "UPDATE releases SET step=$2,detail=NULL WHERE id=$1 AND NOT cancel_requested",
+        )
+        .bind(id)
+        .bind(next)
+        .execute(&app.db)
+        .await?;
+        if moved.rows_affected() == 0 {
+            break Halt::Cancelled;
+        }
         work.row.step = next.into();
         app.changed();
         if next == "done" {
@@ -432,7 +439,10 @@ impl Work {
 
     /// Stop for good: nothing stays on GitHub or here.
     async fn clean_up(&mut self) -> sqlx::Result<()> {
-        if self.row.release_id.is_some() || self.row.tag_made {
+        if self.row.release_id.is_some()
+            || self.row.tag_made
+            || matches!(self.row.step.as_str(), "upload" | "publish")
+        {
             match self.take_back().await {
                 Ok(true) => {}
                 Ok(false) => {
@@ -458,6 +468,14 @@ impl Work {
 
     /// One step. Returns the next.
     async fn step(&mut self, step: &str) -> Outcome<&'static str> {
+        // Another setting of the connection can have changed during a long step.
+        (self.row.revision, self.row.bound) = sqlx::query_as(
+            "SELECT coalesce(g.revision,0),coalesce(g.repository,'') FROM projects p
+             LEFT JOIN github_projects g ON g.project_id=p.id WHERE p.id=$1",
+        )
+        .bind(self.row.project_id)
+        .fetch_one(&self.app.db)
+        .await?;
         if !self.row.bound.eq_ignore_ascii_case(&self.row.repository) {
             return Err(stop(
                 "The project is connected to another GitHub repository now. Start a new release.",
@@ -489,6 +507,8 @@ impl Work {
                     .await?;
                 Ok("done")
             }
+            // The server stopped before it could say so.
+            "done" => Ok("done"),
             other => Err(anyhow::anyhow!("unknown release step {other}").into()),
         }
     }
@@ -775,7 +795,7 @@ impl Work {
     }
 
     /// The project's signing key. The server makes it for the first release.
-    async fn key(&self) -> Outcome<vault::signing::Public> {
+    pub(super) async fn key(&self) -> Outcome<vault::signing::Public> {
         let vault = vault::get()
             .ok_or_else(|| stop("This server has no vault to keep the signing key in."))?;
         vault

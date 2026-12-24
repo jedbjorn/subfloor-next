@@ -283,20 +283,10 @@ pub async fn clone_target(
     if commits == 0 {
         return Ok(None);
     }
-    // What only this checkout has: not in the release, nor in an earlier one,
-    // nor on the remote's default branch. Updating would lose it.
+    // What only this checkout has: not in the release nor in an earlier one,
+    // also when it is on a fork's branch. Updating would leave it out.
     let mut own = words(&["rev-list", "--count", "HEAD", "--not", &commit]);
     own.extend([format!("--glob={RELEASES}/*"), "--tags=v[0-9]*".into()]);
-    for name in ["HEAD", "main"] {
-        let reference = format!("refs/remotes/{remote}/{name}");
-        if run(git(&["rev-parse", "-q", "--verify", &reference]))
-            .await
-            .is_some()
-        {
-            own.push(reference);
-            break;
-        }
-    }
     match count(own).await {
         Some(0) => Ok(Some(Target {
             version: version.clone(),
@@ -341,6 +331,46 @@ mod tests {
         assert_eq!(recorded(root), Release::parse("0.4.0-alpha.1"));
         std::fs::write(root.join("VERSION"), "0.4.0 and more\n").unwrap();
         assert_eq!(recorded(root), None);
+    }
+
+    #[tokio::test]
+    async fn a_forks_own_commits_are_never_left_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let (fork, tree) = (dir.path().join("fork"), dir.path().join("tree"));
+        let git = |at: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(at)
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.test"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?} {out:?}");
+        };
+        let commit = |at: &Path, text: &str| {
+            git(at, &["commit", "-q", "--allow-empty", "-m", text]);
+        };
+        git(dir.path(), &["init", "-q", "-b", "main", "fork"]);
+        commit(&fork, "One");
+        git(&fork, &["tag", "v0.4.0-alpha.1"]);
+        git(dir.path(), &["clone", "-q", "fork", "tree"]);
+        git(&fork, &["checkout", "-q", "-b", "release"]);
+        commit(&fork, "Two");
+        git(&fork, &["tag", "v0.4.0-alpha.2"]);
+        git(&fork, &["checkout", "-q", "main"]);
+        let version = |s: &str| Release::parse(s).unwrap();
+        let (old, new) = (version("0.4.0-alpha.1"), version("0.4.0-alpha.2"));
+        let found = clone_target(&tree, &new, &old).await.unwrap().unwrap();
+        assert_eq!((found.version, found.commits), (new.clone(), 1));
+        // The person's own change, pushed to the fork this install came from.
+        commit(&fork, "Own change");
+        git(&tree, &["pull", "-q", "--ff-only"]);
+        assert_eq!(
+            clone_target(&tree, &new, &old).await,
+            Err(CloneProblem::Diverged)
+        );
     }
 
     #[test]

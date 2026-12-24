@@ -233,6 +233,43 @@ def exercise(h, project, fresh):
     assert waited == 1 and "right to write Contents" in why, why
     print("✓ Clean up takes back the draft and its own tag; a tag that is there stays where it is; a read-only connection is named.", flush=True)
 
+    # GitHub made the draft or the tag, but its answer said otherwise: nothing stays behind and nothing is in the way.
+    fault(draft="lost")
+    agent(["start", "1.2.1", "--notes", "Third."], ["wait", "--for", "60"])
+    row = reaches("failed")
+    assert [r for r in github()["releases"] if r["tag_name"] == "v1.2.1"] and row["can"]["clean_up"]
+    api(f"releases/{row['id']}/stop", {})
+    reaches("cancelled")
+    assert not [r for r in github()["releases"] if r["tag_name"] == "v1.2.1"], "a draft was left on GitHub"
+    # What someone left in the project's Git folder in place of the commit counts for nothing.
+    git_push.git("-C", str(repo), "update-ref", "refs/replace/" + tip, base)
+    fault(tag="late", publish="limit")
+    [[_, _], [waited, why]] = agent(["start", "1.2.1", "--notes", "Third."], ["wait", "--for", "60"])
+    assert waited == 1 and "502" in why and git("rev-parse", "refs/tags/v1.2.1") == tip, why
+    [[_, _], [waited, why]] = agent(["continue"], ["wait", "--for", "60"])
+    assert waited == 1 and "no more requests" in why, why
+    agent(["continue"])
+    reaches("published")
+    published("1.2.1")
+    git_push.git("-C", str(repo), "update-ref", "-d", "refs/replace/" + tip)
+    # No run sees what is built and signed, so none can put another file there.
+    assert (h.state / "releases" / last()["id"] / "log").exists()
+    assert agent(["look", str(h.state / "releases")]) == [[0, ""]]
+    # A setting of the connection changes during a long step, and a stop comes as the last file arrives.
+    commit({"release/build.sh": BUILD + "\nsleep 3\n"}, "Longer")
+    fault(assets=[None, "pause"])
+    agent(["start", "1.2.2", "--notes", "Third."])
+    until(lambda: "building 1.2.2" in api("releases/" + last()["id"])["log"], "the build")
+    current = h.request(path + "/github")
+    h.request(path + "/github", {"revision": current["revision"], "repository": REPO, "ci": "advisory", "required": []})
+    until(lambda: (root / "release-paused").exists(), "the last file")
+    api(f"releases/{last()['id']}/stop", {})
+    (root / "release-paused").unlink()
+    reaches("cancelled")
+    assert "v1.2.2" not in git("tag").split() and not [r for r in github()["releases"] if r["tag_name"] == "v1.2.2"]
+    commit({"release/build.sh": BUILD}, "Short again")
+    print("✓ A late or lost answer leaves nothing on GitHub; a new setting ends no release; a stop at the last file still stops it.", flush=True)
+
     # Where publishing deploys, everything is ready and the person publishes.
     assert api(path + "/releases", {"deploys": True})["deploys"] is True
     [[_, _], [waited, why], [asked, no]] = agent(
@@ -295,6 +332,11 @@ def exercise(h, project, fresh):
     reaches("published")
     assert git("rev-parse", "refs/tags/v1.5.0") == git("rev-parse", "refs/heads/main")
     published("1.5.0")
+    # The server went away between the last comparison and saying so.
+    h.crash()
+    sql("UPDATE releases SET status='running',step='done' WHERE version='1.5.0' AND status='published'")
+    h.launch()
+    reaches("published")
     print("✓ A stopped build ends; a server that went away while it built or tagged goes on by itself.", flush=True)
 
     # Tests on a machine of their own, in the queue every agent uses.

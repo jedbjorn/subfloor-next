@@ -25,6 +25,10 @@ pub(super) fn git(path: &Path) -> Command {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
+        // A commit is what its ID says, whatever a run left in the
+        // project's Git folder to stand in for it.
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", "/nonexistent")
         .args([
             "-c",
             "core.hooksPath=/dev/null",

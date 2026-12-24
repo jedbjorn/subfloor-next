@@ -12,7 +12,11 @@ use serde_json::Value;
 
 /// What GitHub said to a write, as one sentence a person can act on.
 fn refusal(doing: &str, reply: &Reply) -> Halt {
+    let said = reply.body["message"].as_str().unwrap_or_default();
     match reply.status {
+        403 | 429 if said.contains("rate limit") => {
+            stop("GitHub takes no more requests from this server for a while. Try again later.")
+        }
         401 => stop("GitHub does not accept this project's sign-in. Sign in again."),
         403 | 404 => stop(format!(
             "GitHub did not let the server {doing}. The project's GitHub connection needs the right to write \
@@ -20,7 +24,6 @@ fn refusal(doing: &str, reply: &Reply) -> Halt {
              with gh, the server owner can run: gh auth refresh -h github.com -s repo,workflow"
         )),
         status => {
-            let said = reply.body["message"].as_str().unwrap_or_default();
             let said: String = said.chars().filter(|c| !c.is_control()).take(200).collect();
             stop(format!(
                 "GitHub did not {doing} ({status}{}{said}).",
@@ -28,6 +31,13 @@ fn refusal(doing: &str, reply: &Reply) -> Halt {
             ))
         }
     }
+}
+
+/// What GitHub has under this release's tag, when no draft is recorded here.
+enum Late {
+    Ours(i64),
+    Other,
+    Nothing,
 }
 
 impl Work {
@@ -124,6 +134,28 @@ impl Work {
         Ok(())
     }
 
+    /// The draft an answer that got lost left on GitHub.
+    async fn answered_late(&self, key: &Public) -> Outcome<Late> {
+        let (tag, commit) = (self.tag()?, self.commit()?);
+        let releases = self.repo().get(Read::Releases).await?;
+        let mut late = Late::Nothing;
+        for found in releases.as_array().into_iter().flatten() {
+            if found["tag_name"] != tag {
+                continue;
+            }
+            let ours = found["draft"] == true
+                && found["target_commitish"] == commit
+                && found["body"]
+                    .as_str()
+                    .is_some_and(|b| b.contains(&key.fingerprint()));
+            match found["id"].as_i64() {
+                Some(id) if ours => return Ok(Late::Ours(id)),
+                _ => late = Late::Other,
+            }
+        }
+        Ok(late)
+    }
+
     async fn draft(&mut self, key: &Public) -> Outcome<i64> {
         if let Some(id) = self.row.release_id
             && self.mine().await?.is_some()
@@ -131,24 +163,17 @@ impl Work {
             return Ok(id);
         }
         let (tag, commit) = (self.tag()?.to_owned(), self.commit()?.to_owned());
-        // An answer that got lost: the draft may be there already.
-        let releases = self.repo().get(Read::Releases).await?;
-        for found in releases.as_array().into_iter().flatten() {
-            if found["tag_name"] != tag.as_str() {
-                continue;
+        match self.answered_late(key).await? {
+            Late::Ours(id) => {
+                self.remember(Some(id)).await?;
+                return Ok(id);
             }
-            let ours = found["draft"] == true
-                && found["target_commitish"] == commit.as_str()
-                && found["body"]
-                    .as_str()
-                    .is_some_and(|b| b.contains(&key.fingerprint()));
-            let id = found["id"].as_i64().filter(|_| ours).ok_or_else(|| {
-                stop(format!(
+            Late::Other => {
+                return Err(stop(format!(
                     "GitHub has another release or draft for {tag} now."
-                ))
-            })?;
-            self.remember(Some(id)).await?;
-            return Ok(id);
+                )));
+            }
+            Late::Nothing => {}
         }
         let body = self.body(key);
         let reply = self
@@ -286,7 +311,10 @@ impl Work {
             .attempt(Write::CreateTag { tag, commit })
             .await?;
         if reply.status != 201 {
-            self.tag_made(false).await?;
+            // A failure on GitHub's side can come after the tag was made.
+            if reply.status < 500 {
+                self.tag_made(false).await?;
+            }
             // The name can be taken since the look above.
             return Err(match reply.status {
                 409 | 422 if self.tagged(tag).await?.is_some() => taken(),
@@ -348,6 +376,11 @@ impl Work {
     /// Take back what this release left on GitHub, unless people can see it.
     /// False when it is published after all.
     pub(super) async fn take_back(&mut self) -> Outcome<bool> {
+        if self.row.release_id.is_none()
+            && let Late::Ours(id) = self.answered_late(&self.key().await?).await?
+        {
+            self.remember(Some(id)).await?;
+        }
         if let Some(id) = self.row.release_id {
             if let Some(release) = self.mine().await? {
                 if release["draft"] != true {

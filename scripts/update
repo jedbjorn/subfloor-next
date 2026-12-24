@@ -341,6 +341,10 @@ if (( idle )); then
         finish cancelled 0 "Update cancelled. Nothing changed."
     fi
 fi
+# Work can have gone on in the checkout while this waited.
+if [[ $kind == clone && ( $(git rev-parse HEAD) != "$old_head" || -n $(git status --porcelain --untracked-files=no) ) ]]; then
+    finish dirty 1 "The checkout changed while this waited: update again."
+fi
 still_working
 trap 'finish failed 1 "The update was interrupted before the server was touched. Nothing changed."' INT TERM HUP
 

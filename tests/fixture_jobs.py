@@ -1,5 +1,6 @@
 """Background jobs from an Ask, for the stand-in CLIs (tests/posture.py)."""
 import json
+import os
 import subprocess
 
 
@@ -8,6 +9,10 @@ def release(request):
     found = json.loads(request.split("RELEASE_SC ", 1)[1].splitlines()[0])
     answers = []
     for args in found:
+        if args[0] == "look":
+            # What a run sees of a folder on the server.
+            answers.append([0, " ".join(os.listdir(args[1]))])
+            continue
         done = subprocess.run(["sc", "release", *args], capture_output=True, text=True, timeout=100)
         answers.append([done.returncode, (done.stdout or done.stderr).strip()])
     return " RELEASE_SAID " + json.dumps(answers) + " RELEASE_END"

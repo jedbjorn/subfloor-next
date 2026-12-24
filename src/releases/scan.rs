@@ -22,7 +22,7 @@ pub(super) async fn files(
     commit: &str,
     files: &Path,
 ) -> Result<Vec<Finding>> {
-    let scratch = process::scratch()?;
+    let scratch = process::release_scratch()?;
     let mut cmd = release::unpack(files, scratch.path());
     let (status, _, errors) =
         process::execute(&mut cmd, &[], |p| process::capture(p, 16 << 10)).await?;

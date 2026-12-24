@@ -161,7 +161,8 @@ def fixture():
 def releasing(root, args, calls):
     """Releases, their files and tags (releases.py). releases.json holds them
     and the faults to play, each once: a status per kind of call, an answer
-    that gets lost after the work was done, a file that arrives cut."""
+    that gets lost after the work was done, an error instead of it ("late"),
+    one that waits for the test, a file that arrives cut."""
     route, method = args[-1], args[4]
     api, uploads = f"/repos/{REPO}/", f"https://uploads.github.com/repos/{REPO}/releases/"
     kinds = [("list", "GET", r"releases\?per_page=100"), ("draft", "POST", "releases"),
@@ -217,6 +218,8 @@ def releasing(root, args, calls):
         def save():
             store.write_text(json.dumps(state))
         save()
+        if fault == "limit":
+            say(403, {"message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."})
         if isinstance(fault, int):
             say(fault, {"message": "Resource not accessible by integration" if fault in (403, 404) else "Validation Failed"})
         releases, assets = state["releases"], state["assets"]
@@ -285,6 +288,8 @@ def releasing(root, args, calls):
             assert not published, "the tag of a published release was deleted"
             git("update-ref", "-d", "refs/tags/" + id)
             status = 204
+        if fault == "late":
+            status, data = 502, {"message": "Bad Gateway"}
         save()
     if kind == "download":
         content = (files / id).read_bytes()
@@ -293,6 +298,10 @@ def releasing(root, args, calls):
     if fault == "lost":
         print("error connecting to api.github.com", file=sys.stderr)
         sys.exit(1)
+    if fault == "pause":
+        (root / "release-paused").touch()
+        while (root / "release-paused").exists():
+            time.sleep(.01)
     if fault == "hang":
         (root / "release-held").touch()
         while (root / "releases.json").exists():

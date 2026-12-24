@@ -13,7 +13,7 @@ pub(crate) struct Copy {
 
 impl Copy {
     pub(crate) async fn new(repo: &Path, tree: &str) -> Result<Self> {
-        let scratch = process::scratch()?;
+        let scratch = process::release_scratch()?;
         let dir = scratch.path().join("checkout");
         tokio::fs::create_dir(&dir).await?;
         let checkout = git::Checkout {

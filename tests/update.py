@@ -349,7 +349,23 @@ def clone_suite(scratch, port, releases):
         install.busy(project, True)
         code, lines = install.run("update", "--yes")
         assert code == 3 and last(lines) == "Issue: Work is running: run again with --when-idle, or wait until it finishes.", lines
-        install.busy(project, False)
+        # Someone commits in the checkout while the update waits: that work stays where it is.
+        waiting = subprocess.Popen([str(tree / "scripts/subfloor"), "update", "--yes", "--when-idle"], cwd=tree,
+                                   env=install.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True)
+        try:
+            wait(lambda: install.update_state()["progress"] == "waiting", "the update to wait for idle")
+            git("commit", "-q", "--allow-empty", "-m", "Made meanwhile")
+            made = head()
+            install.busy(project, False)
+            output, _ = waiting.communicate(timeout=900)
+        finally:
+            if waiting.poll() is None:
+                waiting.kill()
+        assert waiting.returncode == 1 and last(output.splitlines()) == "Issue: The checkout changed while this waited: update again.", output
+        assert head() == made
+        git("reset", "-q", "--hard", "HEAD~1")
+        outcome_once(install, "The checkout has local changes, so it was not updated. Nothing changed.")
         assert head()[:12] == old and install.update_state()["running"]["revision"] == old
         print("✓ Clone: local changes, commits of its own, no remote and running work are refused", flush=True)
 
