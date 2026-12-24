@@ -206,7 +206,7 @@
               </button>
               <span class="grow"></span>
               <small class="dim">Current scope</small>
-              {#if !ws.thread && !inbox && !query}<button class="link" onclick={() => ws.newChat(ws.role)}>Detach</button>{/if}
+              {#if !ws.thread && !inbox && !query}<button class="link" onclick={() => ws.navigate({ context: undefined })}>Detach</button>{/if}
             </div>
           {/if}
         </div>

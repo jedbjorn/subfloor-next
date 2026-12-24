@@ -474,7 +474,7 @@ def exercise(h, project, fresh):
     assert pln({"do": "resume", "sprint": no}) == f"Mini-sprint #{no} goes on."
     request("runs/" + mini["id"] + "/cancel", {})
     h.wait_for(mini, "cancelled")
-    quick = request(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "hold for steering", "selection": codex})
+    quick = request(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "Long running", "selection": codex})
     no = current(quick)["work_ref"]["number"]
     assert pln({"do": "pause", "sprint": no}).startswith(f"Nothing changed. Quick fix #{no} is one turn without review.")
     request("runs/" + quick["id"] + "/cancel", {})
