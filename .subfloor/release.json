@@ -1,7 +1,8 @@
 {
   "tag": "v{version}",
   "build": [
-    {"name": "Build and package", "run": "scripts/release/build"}
+    {"name": "Build and package", "run": "scripts/release/build"},
+    {"name": "Check the package", "run": "scripts/release/test-package"}
   ],
   "files": [
     "dist/subfloor-next-{version}-linux-*.tar.gz",
@@ -9,7 +10,6 @@
     "docs/feature-guide.html"
   ],
   "test": [
-    {"name": "Package", "run": "scripts/release/test-package"},
     {"name": "Upgrade", "run": "scripts/release/test-upgrade", "on": "test box"},
     {"name": "All suites", "run": "scripts/release/test-all", "on": "test box"}
   ]

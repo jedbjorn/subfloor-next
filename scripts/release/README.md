@@ -8,7 +8,7 @@
 | Step | Runs | Does |
 | --- | --- | --- |
 | Build and package | on the server | `scripts/release/build`: web UI, host and Linux desktop, then the archive and its `.sha256` in `dist/` |
-| Package | on the server | `scripts/release/test-package`: what is in the archive, its links, notices and checksum |
+| Check the package | on the server | `scripts/release/test-package`: every file in the archive is the one just built, and its links, notices and checksum are right |
 | Upgrade | on a test box | `scripts/release/test-upgrade`: installs over the last release, and upgrades copies of five earlier ones with the records they hold |
 | All suites | on a test box | `scripts/release/test-all`: every line of `tests/suites.txt` side by side, the timing-sensitive ones alone at the end |
 
