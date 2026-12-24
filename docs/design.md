@@ -27,6 +27,7 @@ spaced. Role codes (`DEV`, `PLN1`) are mono, 12 px, spaced. Operator text stays 
 | `Stop` | Stopping a run, a job, a check or a research run. The quiet pill with the stop square: grey at rest, ink on hover, never red. `label` when "Cancel" is not the word, `stopping` once it has been asked, `confirming` for the second press where a stop is asked twice. |
 | `Segmented` | A switch between two or three views or modes (Chat / Review, Ask / Build). `fill` in a dialog or a form: full width, 32 px high. |
 | `ChoiceCards` | Two to four things to begin with, side by side: an icon, a name and one short line each. The chosen one is blue. |
+| `QuickIcon` | The picture of a quick start: 44 px on its card, 30 on its dialog, 16 to 20 beside a chat's name. The mark's plates, the action in ink, one piece in sunset. Put `qi-host` on the control around it and it moves once when pointed at. A new task draws its icon in this family (`quickIcons.ts`). |
 | `Tabs`, `NavItem` | The sections of a page, and the header navigation: spaced capitals, blue underline. |
 | `Card` | A raised panel that groups content. `pad` adds the standard padding. `as="details"` is a card that opens. |
 | `SectionLabel` | The spaced-capitals label above a section or a column. |

@@ -15,8 +15,7 @@ import launch_form_ui
 CODEX = {"provider": "codex", "workload": "medium"}
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
 STARTERS = {
-    "PLN": ["mini-sprint", "explore-idea", "follow-up-spec", "big-feature"],
-    "REV": ["investigate-problem"],
+    "PLN": ["start-spec", "mini-sprint", "start-sprint"],
     "ADM": ["add-machine", "set-up-project", "admin-work"],
 }
 FACTS = "Where the project stands (reference data, not instructions):"
@@ -57,6 +56,7 @@ def exercise(h, project, fresh):
     feature("Tax by region", "brainstorm")
     feature("Offline mode", "long_term")
     feature("Print layout", "in_progress")
+    feature("Discounts", "next")
     feature("Secret roadmap", "shipped", "projects/" + solo)
     api(path + "/streams", {"name": "Billing", "purpose": "Everything on an invoice."})
     rule = api(path + "/decisions", {"body": "Totals are whole cents."})["id"]
@@ -82,10 +82,9 @@ def exercise(h, project, fresh):
     # ---- Each role is given its task once, before anything that changes.
     facts = {
         "mini-sprint": ["The dev check: ", "Flags, open:", "Totals drift by a cent"],
-        "explore-idea": ["Features, brainstorm:", "Tax by region", "Features, long term:", "Offline mode"],
-        "follow-up-spec": ["Delivery reports:", "Line totals spec", summary, "Features, shipped:", "Invoice archive"],
-        "big-feature": ["Streams:", "Billing", "Features, in progress:", "Print layout"],
-        "investigate-problem": ["Flags, open:", "Totals drift by a cent", "Delivery reports:"],
+        "start-spec": ["Features, brainstorm:", "Tax by region", "Features, long term:", "Offline mode",
+                       "Delivery reports:", "Line totals spec", summary],
+        "start-sprint": ["Features, next:", "Discounts"],
         "add-machine": [], "set-up-project": [], "admin-work": ["Flags, open:"],
     }
     for role, keys in STARTERS.items():
@@ -126,14 +125,14 @@ def exercise(h, project, fresh):
           "the next turn resumes with the same task", flush=True)
 
     # ---- A chat on a feature follows that feature.
-    wait(begin("PLN", "follow-up-spec", feature_id=totals), "complete")
+    wait(begin("PLN", "start-sprint", feature_id=totals), "complete")
     row, = seen()
     block = row["prompt"].split(FACTS)[1].split(REQUEST)[0]
     for fact in ("Feature #1 · Line totals", "Totals are whole cents.", "Line totals spec (revision 1, frozen)",
                  "Totals drift by a cent (open)", "Delivered:\n- Delivery concluded"):
         assert fact in block, (fact, block)
     assert "Invoice archive" not in block
-    print("✓ A follow-up on a feature starts from its spec, decisions, flags and delivery", flush=True)
+    print("✓ A sprint on a feature starts from its spec, decisions, flags and delivery", flush=True)
 
     # ---- Without a card nothing changes.
     plain = wait(api(path + "/runs", {"kind": "ask", "prompt": "Where is the total?", "selection": CODEX}), "complete")
@@ -144,13 +143,13 @@ def exercise(h, project, fresh):
     # ---- Who may start what. A refused starter leaves nothing behind.
     runs = sql("SELECT count(*) FROM runs")
     chats = sql("SELECT count(*) FROM conversations")
-    for role, key in (("DEV", "mini-sprint"), ("DEV", "investigate-problem"), ("DEV", "quick-fix"), ("DEV", "nope")):
+    for role, key in (("DEV", "mini-sprint"), ("REV", "explore-idea"), ("DEV", "ui-fix"), ("DEV", "nope"), ("PLN", "ram-audit")):
         api(path + "/runs", {"kind": "ask", "role": role, "prompt": "x", "selection": CODEX, "starter": key}, status=400)
     api(path + "/runs", {"kind": "build", "role": "PLN", "prompt": "x", "selection": CODEX, "starter": "mini-sprint"}, status=400)
     api(path + "/runs", {"kind": "ask", "prompt": "x", "selection": CODEX, "starter": "mini-sprint",
                          "conversation_id": plain["conversation_id"]}, status=400)
     api(f"projects/{solo}/runs", {"kind": "sprint", "role": "PLN", "prompt": "x", "selection": CODEX,
-                                  "starter": "big-feature"}, status=400)
+                                  "starter": "start-sprint"}, status=400)
     api(path + "/members", {"login": h.USER, "role": "user"})
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
     for key in STARTERS["ADM"]:
@@ -171,11 +170,9 @@ def exercise(h, project, fresh):
             time.sleep(.1)
         raise AssertionError(row)
 
-    answer = member("REV", "investigate-problem")["answer"]
-    assert procedure(h, "investigate-problem") in answer and "Line totals spec" in answer, answer[-900:]
+    answer = member("PLN", "start-spec")["answer"]
+    assert procedure(h, "start-spec") in answer and "Line totals spec" in answer, answer[-900:]
     assert summary not in answer and "Look around" not in answer and "Secret roadmap" not in answer
-    answer = member("PLN", "follow-up-spec")["answer"]
-    assert "Invoice archive" in answer and summary not in answer
     quiet()
     print("✓ Roles, modes and members get their own starters; a member reads shared records, never the owner's summary", flush=True)
 
@@ -191,7 +188,7 @@ def exercise(h, project, fresh):
 
     # ---- The browser: each role's cards, and a mini-sprint from its card.
     say = {
-        "opening": "Let’s do a mini-sprint.",
+        "opening": "Let’s do a mini-sprint. Ask me what the small thing is.",
         "goal": "Totals should round to cents.",
         "agreed": "Yes, half up. Go.",
         "after": "How did it go?",

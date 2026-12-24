@@ -66,6 +66,16 @@ In **Chats**, choose a role and select **New chat**. Each chat keeps its own his
 
 Use the model name by the composer for a [one-off change](models.md#choose-a-lead). **Settings → Model presets** is where you set a lasting preference. These choices belong to your account in this project.
 
+## Add files to a chat
+
+Drop files on the message box, choose them with the paperclip, paste a screenshot, or type a path. A path means the computer the server and its agents run on, not the one with your browser. It reaches the project and what your agents can read there, never a sign-in, a key store or the server's own data.
+
+- Pictures go to the model and open large in the chat. If the model cannot see, another of your connected models describes them and the chat says which.
+- Agents read text, Markdown, code, data, logs and the text of a PDF. Anything else is passed on unread and says so.
+- A file can be up to 25 MB.
+
+Only you can open the files of your chats. They stay while the chat is open. **Close chat** deletes them and keeps their names in the history; **Open again** lets you write on without them.
+
 ## Find an item by number and name
 
 Open **Roadmap** and search for the full number, such as **#2**, or a name. If titles match, compare the numbers. A number stays with the record when its name or stream changes. A revision identifies one save. **Spec #1 · Team filter defaults · revision 2** links to **Feature #2 · Filters / client & region (EU)**.

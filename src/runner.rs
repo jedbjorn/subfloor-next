@@ -622,6 +622,9 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     if let Some(rules) = &job.rules {
         rules.brief(job.session).await?;
     }
+    if let Some(inbox) = &job.inbox {
+        *inbox.place.lock().expect("a turn's folder") = Some((place.to_owned(), aside.is_some()));
+    }
     let reply = match job.provider.as_str() {
         "claude" => claude::invoke(job, cwd, progress).await,
         "opencode" => opencode::invoke(job, cwd, progress).await,

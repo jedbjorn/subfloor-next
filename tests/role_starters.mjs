@@ -3,18 +3,18 @@ import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
 
 const expected = {
-  DEV: ['Quick fix', 'Ask a question'],
-  PLN: ['Mini-sprint', 'Explore an idea', 'Follow-up spec', 'Big feature', 'Ask a question'],
-  REV: ['Investigate a problem', 'Ask a question'],
-  ADM: ['Add a machine', 'Set up this project', 'Admin work', 'Ask a question'],
+  DEV: ['UI fix or bug'],
+  PLN: ['Start a spec', 'Start a mini-sprint', 'Start a sprint'],
+  REV: ['Data Leak Audit', 'RAM Audit'],
+  ADM: ['Flag sweep', 'Add a machine', 'Set up this project', 'Admin work'],
 }
 
 export async function roleStarters(page, browser, url, data, shot) {
   const { say } = data
   const composer = page.getByLabel('Message', { exact: true })
-  const group = (on = page) => on.getByRole('group', { name: 'Start with' })
-  const card = (name, on) => group(on).getByRole('button', { name, exact: true })
-  const pressed = on => group(on).getByRole('button', { pressed: true }).allInnerTexts()
+  const group = (on = page) => on.getByRole('group', { name: 'Quick starts' })
+  const card = (name, on) => group(on).getByRole('button').filter({ has: page.getByText(name, { exact: true }) })
+  const pressed = on => group(on).getByRole('button', { pressed: true }).locator('b').allInnerTexts()
   const send = page.getByRole('button', { name: 'Send message' })
   const mode = name => page.getByRole('group', { name: 'Chat mode' }).getByRole('button', { name })
   const workload = page.getByLabel('Workload', { exact: true })
@@ -23,7 +23,7 @@ export async function roleStarters(page, browser, url, data, shot) {
   const launched = async () => { const s = await state(); return s.mini_sprints.length }
   const posts = []
   page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/runs')) posts.push(r.postDataJSON()) })
-  const names = async (on = page) => (await group(on).getByRole('button').evaluateAll(all => all.map(b => b.getAttribute('aria-label'))))
+  const names = async (on = page) => (await group(on).getByRole('button').locator('b').allInnerTexts())
   const theme = async value => {
     assert((await page.request.post(url + '/api/preferences', { data: { theme: value } })).ok())
     await page.waitForFunction(t => document.documentElement.dataset.theme === t, value)
@@ -59,62 +59,55 @@ export async function roleStarters(page, browser, url, data, shot) {
   for (const role of ['DEV', 'PLN']) {
     await page.goto(url + '/?project=' + data.solo + '&draft=' + role)
     await group().waitFor()
-    assert.deepEqual(await names(), expected[role])
+    assert.deepEqual(await names(), expected[role].filter(name => name !== 'Start a sprint'))
   }
   const guest = await collaborator(browser, data.path, data.user)
   try {
     await guest.goto('https://subfloor.example.ts.net/?project=' + data.project + '&draft=ADM')
     await group(guest).waitFor()
-    assert.deepEqual(await names(guest), ['Ask a question'], 'ADM\'s tasks are a project admin\'s')
+    assert.deepEqual(await names(guest), ['Flag sweep'], 'ADM\'s tasks are a project admin\'s')
     await guest.goto('https://subfloor.example.ts.net/?project=' + data.project + '&draft=REV')
     await group(guest).waitFor()
     assert.deepEqual(await names(guest), expected.REV)
   } finally { await guest.close() }
   console.log('✓ Each role shows its own cards in both themes, on a phone and at 320 px; Solo and a member see what is theirs')
 
-  // ---- A card sets the mode and the preset. Both stay the person's to change.
-  await page.goto(url + '/?project=' + data.project + '&draft=DEV')
-  await card('Quick fix').click()
+  // ---- ADM's own cards fill the box. They stay the person's to change and send nothing.
+  await page.goto(url + '/?project=' + data.project + '&draft=ADM')
+  await card('Admin work').click()
+  assert.deepEqual(await pressed(), ['Admin work'])
   assert.equal(await workload.inputValue(), 'quick')
-  assert.equal(await mode('Build').getAttribute('aria-pressed'), 'true')
-  assert(await send.isDisabled(), 'a quick fix needs to know what to fix')
+  assert(await send.isEnabled())
   await workload.selectOption('big')
-  assert.match((await pressed()).join(), /^Quick fix/, 'another model is the same task')
-  await mode('Ask').click()
-  assert.deepEqual(await pressed(), [], 'the mode switch is the person\'s own')
-  // Words typed first stay with the card chosen after them.
-  await composer.fill('Round the totals.')
-  await card('Quick fix').click()
-  assert.equal(await composer.inputValue(), 'Round the totals.')
-  assert.equal(await mode('Build').getAttribute('aria-pressed'), 'true')
-  assert(await send.isEnabled())
-  await composer.fill('')
-  await page.goto(url + '/?project=' + data.project + '&draft=PLN')
-  await card('Mini-sprint').click()
-  assert.match((await pressed()).join(), /^Mini-sprint/)
-  assert.equal((await pressed()).length, 1)
+  assert.deepEqual(await pressed(), ['Admin work'], 'another model is the same task')
+  await card('Add a machine').click()
   assert.equal(await workload.inputValue(), 'medium')
-  assert(await send.isEnabled())
-  await card('Mini-sprint').click()
+  await card('Add a machine').click()
   assert.deepEqual(await pressed(), [], 'choosing a card again takes it back')
   assert(await send.isDisabled())
-  assert.deepEqual(posts, [], 'no card sends anything')
-  console.log('✓ A card sets mode and preset, stays changeable, can be taken back and sends nothing by itself')
+  // A dialog closes without a trace.
+  await page.goto(url + '/?project=' + data.project + '&draft=PLN')
+  await card('Start a mini-sprint').click()
+  await page.getByRole('dialog').waitFor()
+  await page.keyboard.press('Escape')
+  assert.deepEqual(await pressed(), [])
+  assert(await send.isDisabled())
+  assert.deepEqual(posts, [], 'no card of these sends anything')
+  console.log('✓ A card sets preset and task, stays changeable, can be taken back and sends nothing by itself')
 
   // ---- By keyboard, without a word: the role begins the task.
-  await card('Mini-sprint').focus()
+  await card('Start a mini-sprint').focus()
   await page.keyboard.press('Enter')
-  assert.match((await pressed()).join(), /^Mini-sprint/)
-  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Message')
-  assert.equal(await composer.inputValue(), '')
+  const text = page.getByRole('dialog').getByRole('textbox').first()
+  assert(await text.evaluate(el => el === document.activeElement))
   assert.deepEqual(posts, [])
   await page.waitForTimeout(300)
   await shot('mini-sprint-chosen')
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Control+Enter')
   await log.getByText('What should it do?').waitFor({ timeout: 20000 })
   assert.equal(posts.length, 1)
   assert.equal(posts[0].starter, 'mini-sprint')
-  assert.equal(posts[0].prompt, say.opening)
+  assert.equal(posts[0].prompt, '')
   assert.equal(posts[0].kind, 'ask')
 
   // ---- The spec is settled in chat. The person's go starts it, there and then.

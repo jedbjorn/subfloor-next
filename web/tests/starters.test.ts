@@ -1,32 +1,59 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { starterCard, starterCards } from '../src/starters.ts'
+import { openingOf, readySpecs, startedWith, starterCard, starterCards, withSkill } from '../src/starters.ts'
+import { quickIcons } from '../src/lib/ui/quickIcons.ts'
+import type { Plan } from '../src/planning.ts'
 
-test('each role offers a few cards, and a question', () => {
-  for (const role of ['DEV', 'PLN', 'REV', 'ADM'] as const) {
-    const cards = starterCards(role, true)
-    assert(cards.length <= 5, role)
-    assert.equal(new Set(cards.map(c => c.key)).size, cards.length)
-    assert.equal(cards.at(-1)?.key, 'question')
-  }
+const keys = (role: 'DEV' | 'PLN' | 'REV' | 'ADM', admin = true, team = true) => starterCards(role, admin, team).map(c => c.key)
+
+test('each role has its own quick starts', () => {
+  assert.deepEqual(keys('PLN'), ['start-spec', 'mini-sprint', 'start-sprint'])
+  assert.deepEqual(keys('DEV'), ['ui-fix'])
+  assert.deepEqual(keys('REV'), ['data-leak-audit', 'ram-audit'])
+  assert.deepEqual(keys('ADM'), ['flag-sweep', 'add-machine', 'set-up-project', 'admin-work'])
+  assert.deepEqual(keys('PLN', true, false), ['start-spec', 'mini-sprint'])
 })
 
 test('admin tasks are for project admins, even when a draft remembers one', () => {
-  assert.deepEqual(starterCards('ADM', false).map(c => c.key), ['question'])
+  assert.deepEqual(keys('ADM', false), ['flag-sweep'])
   assert.equal(starterCard('ADM', false, 'add-machine'), undefined)
-  assert.equal(starterCard('ADM', true, 'add-machine')?.label, 'Add a machine')
-  assert.equal(starterCard('DEV', true, 'explore-idea'), undefined)
+  assert.equal(starterCard('DEV', true, 'mini-sprint'), undefined)
+  assert.equal(starterCard('DEV', true, 'quick-fix'), undefined)
+  assert.equal(startedWith('explore-idea'), undefined)
 })
 
 test('a task offered elsewhere is no card, and an admin can still begin it', () => {
   assert(!starterCards('ADM', true).some(card => card.key === 'read-instructions'))
-  assert.match(starterCard('ADM', true, 'read-instructions')?.opening ?? '', /instruction files/)
+  assert.match(openingOf(starterCard('ADM', true, 'read-instructions')) ?? '', /instruction files/)
   assert.equal(starterCard('ADM', false, 'read-instructions'), undefined)
   assert.equal(starterCard('DEV', true, 'read-instructions'), undefined)
 })
 
-test('new work begins with PLN, a fix with DEV', () => {
-  assert.equal(starterCard('DEV', true, 'mini-sprint'), undefined)
-  assert.equal(starterCards('PLN', true)[0].key, 'mini-sprint')
-  assert.equal(starterCards('DEV', true)[0].key, 'quick-fix')
+test('one icon per task, and none without one', () => {
+  const all = (['PLN', 'DEV', 'REV', 'ADM'] as const).flatMap(r => keys(r))
+  assert.deepEqual([...all, 'read-instructions'].sort(), Object.keys(quickIcons).sort())
+  // One piece of each is lit.
+  for (const [key, drawing] of Object.entries(quickIcons)) assert.match(drawing, /class="[^"]*\b(b3|hot)\b/, key)
+})
+
+test('an audit goes by its skill, also with words', () => {
+  const audit = starterCard('REV', true, 'ram-audit')!
+  assert.equal(withSkill(audit, ''), '')
+  assert.equal(withSkill(audit, 'the import page'), '$ram-audit the import page')
+  assert.equal(withSkill(starterCard('PLN', true, 'start-spec')!, 'a calendar'), 'a calendar')
+  assert.equal(openingOf(audit), undefined)
+  assert.match(openingOf(starterCard('ADM', true, 'add-machine'))!, /machine/)
+})
+
+test('a spec is ready when it is agreed, free and not built', () => {
+  const feature = (id: string, more = {}) => ({ id, number: +id, status: 'next', criteria: 'It works', blockers: [], ...more })
+  const spec = (feature_id: string, more = {}) => ({ kind: 'spec', feature_id, retired: false, frozen: false, ...more })
+  const plan = {
+    features: [feature('1', { status: 'near_term' }), feature('2'), feature('3', { criteria: ' ' }), feature('4', { blockers: ['1'] }),
+      feature('5', { status: 'shipped' }), feature('6', { blockers: ['5'] }), feature('7'), feature('8'), feature('9', { status: 'brainstorm' }),
+      feature('10', { delivered: {} })],
+    docs: ['1', '2', '3', '4', '5', '6', '8', '9', '10'].map(id => spec(id)).concat(spec('7', { frozen: true })),
+    runs: [{ kind: 'sprint', feature_id: '8', status: 'running' }],
+  } as unknown as Plan
+  assert.deepEqual(readySpecs(plan, s => s === 'running').map(f => f.number), [2, 6, 1])
 })

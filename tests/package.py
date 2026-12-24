@@ -218,7 +218,7 @@ def verify(archive, args):
             suites.extend([["--browser"], ["--delivery"], ["--drive"], ["--progress"], ["--progress-ui"],
                            ["--planner-records", "--planner-browser"], ["--report", "--report-ui"],
                            ["--retries", "--browser"], ["--thinking"], ["--converter"], ["--converter-ui"],
-                           ["--legacy"], ["--legacy-ui"], ["--starters"], ["--role-starters"], ["--families"], ["--families-ui"],
+                           ["--legacy"], ["--legacy-ui"], ["--starters"], ["--role-starters"], ["--attach"], ["--attach-ui"], ["--families"], ["--families-ui"],
                            ["--check-in"], ["--check-in-ui"], ["--compaction"], ["--compaction-ui"], ["--vault"], ["--vault-ui"], ["--research-ui"], ["--research-views"],
                            ["--role-handoff-ui"],
                            ["--units"], ["--units-ui"], ["--git-handoff"], ["--git-handoff-ui"],

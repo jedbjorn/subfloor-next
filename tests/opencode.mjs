@@ -270,7 +270,8 @@ async function chats() {
 }
 async function delivery() {
   await page.goto(url + '&draft=DEV')
-  await button('Quick fix').click()
+  await button('Build').click()
+  await page.getByLabel('Workload', { exact: true }).selectOption('quick')
   await field('Wake DEV when jobs finish').waitFor()
   await button('Review and Live drive').click()
   await dialog.getByLabel(/Independent review/).check()

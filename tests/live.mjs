@@ -30,7 +30,7 @@ export async function live(page, browser, shot) {
   try {
     await button('Chats').click()
     await button('New chat').click()
-    await button('Ask a question').click()
+    await page.getByLabel('Workload', { exact: true }).selectOption('question')
     await send('Long running investigation of the calculator totals')
     await page.getByText('Live · Codex',{exact:true}).waitFor()
     const active = page.url()

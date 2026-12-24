@@ -161,6 +161,7 @@ try {
   else if (path === '--defaults-ui') await (await import('./defaults.mjs')).defaults(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--launch-form-ui') await (await import('./launch_form.mjs')).launchForm(page, url, JSON.parse(verification), shot)
   else if (path === '--plan-first') await (await import('./plan_first.mjs')).planFirst(page, url, JSON.parse(verification), shot)
+  else if (path === '--attach-ui') await (await import('./attach.mjs')).attach(page, url, JSON.parse(verification), shot)
   else if (path === '--role-starters') await (await import('./role_starters.mjs')).roleStarters(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--project-rules') await (await import('./project_rules.mjs')).projectRules(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--communication-ui') await (await import('./communication.mjs')).communication(page, url, JSON.parse(verification), shot)

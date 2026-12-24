@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::team::is_team as team;
 type Actor = Extension<Operator>;
-fn ok() -> Api {
+pub(crate) fn ok() -> Api {
     Ok(Json(json!({"ok":true})))
 }
 pub(crate) fn text(s: &str, limit: usize) -> Result<&str, ApiError> {
@@ -240,7 +240,7 @@ pub async fn state(
          ORDER BY updated_at DESC LIMIT (CASE WHEN $3::uuid IS NULL THEN 500 ELSE 499 END))
         UNION ALL
         SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND id=$3)
-        SELECT c.id,(to_jsonb(c)-'owner_login')||jsonb_strip_nulls(to_jsonb(last_turn)) FROM threads c
+        SELECT c.id,(to_jsonb(c)-'owner_login')||jsonb_strip_nulls(to_jsonb(last_turn))||jsonb_strip_nulls(to_jsonb(added)) FROM threads c
         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
         JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,CASE WHEN status='running' THEN id END AS running_id,paused,
             CASE WHEN NOT question_set_aside THEN question END AS question,
@@ -257,6 +257,8 @@ pub async fn state(
                 SELECT * FROM work_references WHERE run_id=coalesce(r.job_parent,r.id) LIMIT 1
             ) w ON w.conversation_id=c.id AND w.project_id=c.project_id AND w.owner_login=c.owner_login
         ) last_turn ON true
+        CROSS JOIN LATERAL (SELECT nullif(count(*) FILTER (WHERE kind='picture'),0) AS pictures,
+            nullif(count(*) FILTER (WHERE kind<>'picture'),0) AS files FROM chat_files WHERE conversation_id=c.id) added
         ORDER BY c.updated_at DESC")
         .bind(&login).bind(pid).bind(selected).fetch_all(db).await?;
     if let Some(cid) = selected
@@ -623,6 +625,9 @@ pub struct Turn {
     /// The New chat card this chat begins with (src/starters.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     starter: Option<String>,
+    /// Added to this message (src/files.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    files: Vec<Uuid>,
     /// The turn whose launch proposal the person confirmed (src/launch.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     proposal: Option<Uuid>,
@@ -877,6 +882,7 @@ impl Turn {
             expected_plan_revision: None,
             feature_id: None,
             starter: None,
+            files: Vec::new(),
             proposal: None,
             spec_review: None,
             stream_split: None,
@@ -960,10 +966,20 @@ pub(crate) async fn enqueue(
     } else {
         None
     };
-    let prompt = match &source {
-        Some(source) => &*source.prompt,
-        None => text(&t.prompt, 32768)?,
+    // Files and a quick start need no words. What is sent then is the host's.
+    let start = t.starter.as_deref().and_then(crate::starters::start);
+    let unspoken =
+        source.is_none() && t.prompt.trim().is_empty() && (start.is_some() || !t.files.is_empty());
+    let prompt = match (&source, start) {
+        (Some(source), _) => &*source.prompt,
+        (None, Some(start)) if unspoken && t.files.is_empty() => start.opening,
+        (None, Some(start)) if unspoken => start.shown,
+        (None, None) if unspoken => crate::files::SILENT,
+        _ => text(&t.prompt, 32768)?,
     };
+    if source.is_some() && !t.files.is_empty() {
+        return Err(bad("Add files in the chat instead."));
+    }
     if !matches!(t.kind.as_str(), "ask" | "build" | "sprint") {
         return Err(bad("Select Ask, Build or Sprint."));
     }
@@ -990,34 +1006,52 @@ pub(crate) async fn enqueue(
             "The plan or dev target changed. Review the current scope and check before launching.",
         ));
     }
-    if t.starter.is_some() && (t.conversation_id.is_some() || t.kind != "ask" || source.is_some()) {
-        return Err(bad("A starter begins a new Ask."));
+    if t.starter.is_some()
+        && (t.conversation_id.is_some()
+            || source.is_some()
+            || start.is_none_or(|s| s.kind != t.kind))
+    {
+        return Err(bad("A quick start begins a new chat."));
     }
     let (cid, role) = if let Some(cid) = t.conversation_id {
-        sqlx::query_as::<_, (Uuid, String)>(
+        let (cid, role, closed) = sqlx::query_as::<_, (Uuid, String, bool)>(
             "UPDATE conversations SET updated_at=now() WHERE id=$1 AND project_id=$2
-            AND owner_login=$3 RETURNING id,role",
+            AND owner_login=$3 RETURNING id,role,closed_at IS NOT NULL",
         )
         .bind(cid)
         .bind(id)
         .bind(login)
         .fetch_one(&mut **tx)
-        .await?
+        .await?;
+        if closed {
+            return Err(conflict(
+                "This chat is closed. Open it again to write here.",
+            ));
+        }
+        (cid, role)
     } else {
         let role = t.role.as_deref().unwrap_or("DEV");
         if !matches!(role, "ADM" | "DEV" | "PLN") && !(team(&mode) && role == "REV") {
             return Err(bad("Role unavailable for this mode."));
         }
         if let Some(key) = &t.starter
-            && crate::starters::offered(key, role, admin_grant.is_some()).is_none()
+            && !crate::starters::available(key, role, admin_grant.is_some())
         {
-            return Err(bad("That starter is not available here."));
+            return Err(bad("That quick start is not available here."));
         }
         // Generated review and split titles are already bounded by their
         // source records. Preserve the full label, including the parent.
+        let silent = if unspoken {
+            crate::files::name(tx, login, t.files.first()).await?
+        } else {
+            None
+        };
+        let silent = silent.or(start.filter(|_| unspoken).map(|s| s.title.to_owned()));
         let title = source.as_ref().map_or_else(
             || {
-                prompt
+                silent
+                    .as_deref()
+                    .unwrap_or(prompt)
                     .lines()
                     .next()
                     .unwrap()
@@ -1151,13 +1185,20 @@ pub(crate) async fn enqueue(
         .and_then(|plan| plan.decision_ids.as_deref())
         .unwrap_or_default();
     sqlx::query("INSERT INTO runs
-        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item)
+        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken)
         SELECT $1,$2,$3,$4,$5,$6,$7,p.machine_id,p.environment_revision,e.packs,e.pack_versions,e.revit_year,$9,$10,$11,
-               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14
+               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15
         FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
         WHERE p.id=$8 RETURNING id")
-        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item)
+        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken)
         .fetch_one(&mut **tx).await?;
+    let to = crate::files::Message {
+        project: id,
+        conversation: cid,
+        run: rid,
+        input: None,
+    };
+    crate::files::attach(tx, login, to, &t.files).await?;
     if let Some(item) = item {
         crate::conductor::parallel::takes_over(tx, item, rid).await?;
     }

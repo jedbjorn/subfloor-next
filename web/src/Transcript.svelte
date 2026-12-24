@@ -20,7 +20,7 @@
   import Outputs from './Outputs.svelte'
   import RunStatus from './RunStatus.svelte'
   import ExposureMark from './ExposureMark.svelte'
-  import { Button, Status } from './lib/ui'
+  import { Button, QuickIcon, Status } from './lib/ui'
   import { deliveryStates, jobStates } from './statusMap'
   import SaveToDocs from './SaveToDocs.svelte'
   import RoleHandoff from './RoleHandoff.svelte'
@@ -44,6 +44,8 @@
   import LiveQuestion from './LiveQuestion.svelte'
   import QuestionReceipt from './QuestionReceipt.svelte'
   import RoleMessage from './RoleMessage.svelte'
+  import SentFiles from './SentFiles.svelte'
+  import { startedWith } from './starters'
   import { party } from './roleMessages'
   import { chatContext } from './chatContext.svelte'
   import { marker } from './chatStatus'
@@ -92,6 +94,7 @@
   let found = $derived(turn && ws.runs.some(run => run.id === turn))
   let unavailable = $derived(turn && (!turnId.test(turn) || exhausted || ws.runs.length < 50))
   let batch = $derived(ws.question?.status === 'pending' ? ws.question : undefined)
+  let start = $derived(ws.runs.length < 50 || exhausted ? startedWith(ws.thread?.starter) : undefined)
   let scope = $derived(ws.plan.features.find(feature => feature.id === ws.runs.at(-1)?.feature_id))
 
   // Handoff links identify exact turns. A thread's latest assignment can
@@ -212,6 +215,7 @@
         {const unit = $derived(activeUnit(run.delivery))}
         {const woke = $derived(run.role_messages?.find(m => m.place === 'woke'))}
         <div class="meta row wrap user">
+          {#if start && run === ws.runs[0]}<span class="started"><QuickIcon name={start.key} size={16}/>{start.label}</span>{/if}
           {#if !run.work_ref || run.id !== ws.runs.at(-1)?.id || run.work_ref.id !== ws.thread?.work_ref?.id}
             <span>{run.setup ? 'Setup' : workLabel(run)}</span>
           {/if}
@@ -225,7 +229,7 @@
         {const source = $derived(sourceReference(run.prompt))}
         {#if woke}
           <div class="woke"><RoleMessage message={woke}/></div>
-        {:else}
+        {:else if !run.unspoken}
         <div class="prompt">{#if source}{source.before}<a href={source.href} onclick={e => {
           if (!e.button && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
             e.preventDefault()
@@ -233,6 +237,7 @@
           }
         }}>Open source result{sourceLabel(source.conversation, source.turn)}</a>{source.after}{:else}{run.prompt}{/if}</div>
         {/if}
+        {#if run.files?.length}<SentFiles files={run.files}/>{/if}
         {#each run.role_messages?.filter(m => m.place === 'read') ?? [] as note (note.id)}
           <div class="woke"><RoleMessage message={note}/></div>
         {/each}
@@ -264,8 +269,8 @@
                     accepted: 'Accepted by ' + provider, missed: 'Not delivered', unconfirmed: 'Delivery unconfirmed' }[item.status]}/>
                 <time class="dim" datetime={at} title={(item.accepted_at ? 'Accepted ' : 'Submitted ') + timestamp(at, true)}>{timestamp(at)}</time>
               </div>
-              {item.body}
-              {#if retry}
+              {#if !item.unspoken}{item.body}{/if}
+              {#if retry && !item.unspoken}
                 <div class="row wrap recovery">
                   {#if item.status === 'unconfirmed'}<small>Check the reply before resending.</small>{/if}
                   <button class="link" disabled={!canRestore} title={canRestore ? 'Copy this update to the composer' : 'Finish your current draft first'} onclick={() => restore(item.body)}>
@@ -274,6 +279,7 @@
                 </div>
               {/if}
             </div>
+            {#if item.files?.length}<SentFiles files={item.files}/>{/if}
           {/if}
         {/each}
         {#if !pending}
@@ -434,6 +440,7 @@
   .messages { display: flex; flex-direction: column; align-items: flex-start }
   .meta { font-size: 12px; gap: 10px; margin: 20px 0 8px; color: var(--faint); font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere }
   .user { align-self: flex-end; margin-top: 26px; justify-content: flex-end }
+  .started { display: inline-flex; align-items: center; gap: 6px; color: var(--soft); font-weight: 560; white-space: nowrap }
   .user:first-child { margin-top: 0 }
   .spec { margin-top: 6px; align-self: flex-end; justify-content: flex-end; max-width: 100% }
   .spec .link { text-align: left; white-space: normal; overflow-wrap: anywhere; max-width: 100% }

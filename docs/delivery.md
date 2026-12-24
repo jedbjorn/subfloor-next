@@ -8,7 +8,7 @@ In **Settings → Model presets → Delivery defaults**, choose how you want wor
 
 Start in **Solo** with an Ask, then use a **Direct** Quick fix on a small, well-understood change. Set up a reliable dev check with ADM and switch quick or medium work to **Quality** once it passes reliably. For larger features with saved acceptance criteria, try a Team sprint with one DEV unit. Add **Live drive** when your dev target has a working scenario for the behavior you want to observe.
 
-For example, choose **Use Quality for quick and medium** and save. In an empty DEV chat, choose **Quick fix**, or **Build** and a workload, describe the change and send. The quick fix appears under **Sprints**. DEV implements it and the host runs the project checks. REV judges the result and requests a grouped fix if necessary.
+For example, choose **Use Quality for quick and medium** and save. In a DEV chat, choose **UI fix or bug**, or **Build** and a workload, describe the change and send. The quick fix appears under **Sprints**. DEV implements it and the host runs the project checks. REV judges the result and requests a grouped fix if necessary.
 
 | Choice | What happens |
 | --- | --- |
@@ -46,18 +46,18 @@ The launch form starts a **Quick fix** (DEV builds) or a **Sprint**, from a chat
 
 ## Start with a card
 
-A new chat shows what its role can begin with. Pick a card, add a sentence or send it as it is, and the role starts on that task with the records it needs.
+A new chat shows the tasks of its role. A card of PLN or DEV opens a small dialog for a few words and [files](workspace.md#add-files-to-a-chat). All of it is optional: with nothing in it, the role asks. Closing the dialog keeps what you wrote. A card with a play mark starts at once.
 
 | Role | Cards |
 | --- | --- |
-| DEV | **Quick fix**: a Build of one bug or tweak. |
-| PLN | **Mini-sprint**: PLN talks it through, drafts a short spec, reviews it with you and starts it when you say go. **Explore an idea**: options, what each costs and a recommendation. **Follow-up spec**: the next step after a delivered feature, from its spec, decisions and flags. **Big feature**: a large goal cut into parts, the first one specified. |
-| REV | **Investigate a problem**: the cause, the evidence and the smallest fix. REV changes nothing. |
-| ADM | **Add a machine**, **Set up this project** and **Admin work**, for project admins. Anything server-wide goes to DevOps. |
+| PLN | **Start a spec**: agree on what to build. **Start a mini-sprint**: something small, from a short spec to finished work once you say go. **Start a sprint**: choose a spec that is ready; without one, PLN writes it with you first. Solo has no sprint card. |
+| DEV | **UI fix or bug**: a Build. A screenshot says most of it. |
+| REV | **Data Leak Audit** and **RAM Audit**: what could go wrong. One click starts them. |
+| ADM | **Flag sweep**: what went wrong. ADM hands the open flags about memory and data to PLN for one polish spec. **Add a machine**, **Set up this project** and **Admin work** are for project admins and fill the message box. |
 
-Every role also has **Ask a question**. You can ignore the cards and just write.
+You can ignore the cards and just write.
 
-A card grants nothing and launches nothing. The role reads its procedure once, with the records you could look up yourself, and keeps both for the rest of the chat. A mini-sprint's procedure ends when its work starts. Read the procedures under **Settings → Skills**.
+A card grants nothing. The role reads its procedure once, with the records you could look up yourself, and keeps both for the rest of the chat. A mini-sprint's procedure ends when its work starts. Read the procedures under **Settings → Skills**.
 
 ## Start a mini-sprint from chat
 

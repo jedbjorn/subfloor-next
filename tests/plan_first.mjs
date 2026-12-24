@@ -8,7 +8,7 @@ export async function planFirst(page, url, data, shot) {
   const offer = role => page.getByRole('group', { name: 'Offered to ' + role })
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
   const route = key => new URL(page.url()).searchParams.get(key)
-  const pressed = () => page.getByRole('group', { name: 'Start with' }).getByRole('button', { pressed: true }).evaluateAll(all => all.map(b => b.getAttribute('aria-label')))
+  const pressed = () => page.getByRole('group', { name: 'Quick starts' }).getByRole('button', { pressed: true }).locator('b').allInnerTexts()
   const posts = []
   page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/runs')) posts.push(r.postDataJSON()) })
   async function theme(value) {
@@ -47,7 +47,7 @@ export async function planFirst(page, url, data, shot) {
   const draft = await composer.inputValue()
   assert(draft.startsWith('Discount codes on invoices\n\nUnverified context from DEV.'), draft)
   assert(draft.includes('> Open: do codes stack?') && draft.includes('/?conversation=' + chats.DEV + '&turn='), draft)
-  assert.deepEqual(await pressed(), ['Mini-sprint'])
+  assert.deepEqual(await pressed(), ['Start a mini-sprint'])
   assert.equal(posts.length, sent, 'the draft is the person\'s to send')
   await looks('draft')
   // Edited, left and opened again: the person's version stays and nothing is added twice.
@@ -83,7 +83,7 @@ export async function planFirst(page, url, data, shot) {
   await offer('DEV').waitFor({ timeout: 20000 })
   await button('Take it to DEV').click()
   await page.waitForURL(u => u.searchParams.get('draft') === 'DEV')
-  assert.deepEqual(await pressed(), ['Quick fix'])
+  assert.deepEqual(await pressed(), ['UI fix or bug'])
   assert((await composer.inputValue()).startsWith('Make add return the sum'))
   assert.equal(await page.getByRole('button', { name: /^Start (sprint|mini-sprint)/ }).count(), 0, 'DEV starts fixes only')
   await looks('bug')

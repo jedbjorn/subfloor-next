@@ -13,7 +13,7 @@ export function chatAssignment(draft: Draft) {
   const expected = build && workload !== 'question' ? ws.data!.delivery_defaults![workload] : null
   const latest = ws.runs.at(-1)
   const card = starterCard(ws.role, project.role === 'admin', draft.starter)
-  const linked = ws.thread ? latest?.feature_id : ws.route.context
+  const linked = ws.thread ? latest?.feature_id : draft.feature ?? ws.route.context
   const selection = models.request(ws.role, draft.selection)
   const role = draft.review?.reviewer
   const reviewer = role ? { workload: role.workload, provider: role.provider, model: role.model, effort: role.effort } : { workload }
@@ -29,8 +29,8 @@ export function chatAssignment(draft: Draft) {
   const custom = build && (draft.review !== undefined || draft.helpers !== undefined || draft.wake)
   const fields: Omit<Assignment, 'prompt'> = {
     kind: draft.kind, role: ws.role, conversation_id: ws.thread?.id ?? null,
-    feature_id: !ws.thread ? ws.route.context : undefined,
-    starter: !ws.thread && !build && card?.opening ? card.key : undefined,
+    feature_id: !ws.thread ? linked : undefined,
+    starter: !ws.thread && !!card?.build === build ? card?.key : undefined,
     selection, wake_on_jobs: !review && draft.wake,
     mixed_helpers: mixed, reviewer: review?.reviewer, live_drive: review?.live_drive, repairs: review?.repairs,
     yolo: review && 'yolo' in review && review.yolo ? true : undefined,

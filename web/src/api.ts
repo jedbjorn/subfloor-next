@@ -69,6 +69,13 @@ export interface Thread extends WorkRefs {
   status: Status
   kind: Kind
   preview: string
+  /** The quick start it began with (starters.ts). */
+  starter?: string | null
+  /** Closed by the person: its files are deleted. */
+  closed_at?: string | null
+  /** How many files people added to it. */
+  pictures?: number
+  files?: number
 }
 
 interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 'status' | 'updated_at' | 'question' | 'live_question_id'> {
@@ -190,6 +197,18 @@ export interface Output {
   deadline_passed: boolean
 }
 
+export type FileKind = 'picture' | 'text' | 'pdf' | 'raw'
+export interface ChatFile {
+  id: string
+  name: string
+  bytes: number
+  kind: FileKind
+  /** Its chat was closed: only the name is left. */
+  deleted?: true
+  /** For a picture and a model that cannot see: who described it, or nobody (''). */
+  sight?: string
+}
+
 export interface LiveInput {
   id: string
   stage?: 'development' | 'repair' | null
@@ -197,6 +216,9 @@ export interface LiveInput {
   unit?: number | null
   provider?: Lead['provider'] | null
   body: string
+  /** Sent with files and no words: `body` is the host's. */
+  unspoken?: true
+  files?: ChatFile[]
   status: 'pending' | 'sending' | 'accepted' | 'missed' | 'unconfirmed'
   created_at: string
   accepted_at: string | null
@@ -497,6 +519,10 @@ export interface Run extends WorkRefs {
   conversation_id: string
   kind: Kind
   prompt: string
+  /** Sent without words: `prompt` is the host's. */
+  unspoken?: boolean
+  /** What the person added to this message. */
+  files?: ChatFile[]
   status: Status
   created_at: string
   finished_at: string | null

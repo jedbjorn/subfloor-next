@@ -7,6 +7,12 @@
   import Shield from '@lucide/svelte/icons/shield'
   import Radio from '@lucide/svelte/icons/radio'
   import { active, api, ApiError, message, type Run } from './api'
+  import AttachLine from './AttachLine.svelte'
+  import AttachTiles from './AttachTiles.svelte'
+  import { attachments, intake } from './attach.svelte'
+  import ClosedChat from './ClosedChat.svelte'
+  import QuickStart from './QuickStart.svelte'
+  import { quickDraft } from './quickStart.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { draftKey, hasDraft, setupDraft } from './drafts'
   import { activeUnit, canSteer, liveRound, outcome, turnCount, unitLabel } from './delivery'
@@ -29,7 +35,7 @@
   import ModelPicker from './ModelPicker.svelte'
   import InstructionFiles from './InstructionFiles.svelte'
   import StarterCards from './StarterCards.svelte'
-  import { starterCard, type StarterKey } from './starters'
+  import { openingOf, starterCard, withSkill, type StarterCard } from './starters'
   import { nextLead } from './nextLead.svelte'
   import { compact, fitChat } from './viewport.svelte'
   import { initialSelection, models, providers, type Selection } from './models.svelte'
@@ -46,6 +52,11 @@
     selection: initialSelection(ws.role, ws.runs.at(-1)), last: ws.runs.at(-1)?.id,
   }
   const draft = untrack(() => ws.drafts[key])
+  const files = untrack(() => attachments(key, ws.project!.id))
+  let dropping = $state(false)
+  let told = $state(false)
+  // The quick start whose dialog is open.
+  let quick = $state.raw<{ card: StarterCard } & ReturnType<typeof quickDraft>>()
   $effect(() => {
     const last = ws.runs.at(-1)
     if (last?.id !== draft.last) {
@@ -60,7 +71,7 @@
   let busy = $derived(!!draft.busy)
   let pending = $derived(ws.pending[key])
   let original = $derived(pending?.sprint_go ? draft.retryText : pending?.prompt)
-  let input: HTMLTextAreaElement
+  let input: HTMLTextAreaElement = $state()!
   let latest = $derived(ws.runs.at(-1))
   let running = $derived(active(latest?.status))
   let stage = $derived(latest?.delivery?.stage)
@@ -82,6 +93,8 @@
   const reviewer = nextLead(() => review && { primary: review.reviewer.expected, fallback: review.reviewer.expected_fallback })
   let changedDraft = $derived(!running && !preview && !pending && !retarget && !!draft.snapshot && draft.snapshot !== assignment.snapshot)
   let card = $derived(ws.thread || running || preview || pending ? undefined : starterCard(ws.role, ws.project!.role === 'admin', draft.starter))
+  let opening = $derived(openingOf(card))
+  let filled = $derived(!!pending || !!draft.prompt.trim() || !!card || !!files.ready.length)
   let blocked = $derived(build && !pending && assignment.blocked)
   let lead = $derived(models.resolve(ws.role, draft.selection))
   let canBuild = $derived(ws.role === 'DEV')
@@ -91,22 +104,10 @@
   let mixed = $derived(canChoose ? assignment.mixed : undefined)
   let helpersChanged = $derived(mixed && assignment.helpersChanged)
   let wakeBlocked = $derived(build && !pending && draft.wake && !assignment.fields.wake_on_jobs)
-  let disabled = $derived(busy || ws.stale || paused || retarget || !(draft.prompt.trim() || card?.opening) || !!blocked || changedDraft || wakeBlocked ||
+  let disabled = $derived(busy || ws.stale || paused || retarget || !filled || !!blocked || changedDraft || wakeBlocked ||
     !!helpersChanged || (pending ? running || draft.prompt.trim() !== original :
       preview ? !preview.request || changed : !running && !!lead.issue))
   let team = $derived(ws.project!.mode !== 'solo')
-  const prompts = {
-    DEV: 'How does this project work? Show me the main entry points and how to run it.',
-    ADM: 'How should this project be built and verified? Suggest a local verification command.',
-    REV: 'Review the latest commit for correctness and point out any missing tests.',
-  }
-  const descriptions = {
-    DEV: 'Fix a bug, make a small change, or ask.',
-    ADM: 'Ask how to verify the project.',
-    REV: 'Check code for risks.',
-    PLN: 'Anything new starts here: agree on it, then start it.',
-  }
-
   function capture() {
     draft.snapshot = assignment.snapshot
     draft.error = ''
@@ -221,6 +222,7 @@
     const id = draft.updateId
     if (id && ws.runs.some(run => run.inputs.some(item => item.id === id))) {
       edit('')
+      files.sent(updated.ids)
       if (busy) finish()
     }
   })
@@ -231,6 +233,7 @@
     if (!busy && request && ws.receipt(request)) {
       const unchanged = draft.prompt.trim() === original
       delete ws.pending[key]
+      files.sent(request.files ?? [])
       if (unchanged) {
         draft.helpers = undefined
         draft.wake = false
@@ -240,13 +243,19 @@
     }
   })
 
+  // The files of the update on its way: other files make it another update.
+  let updated = { id: '', ids: [] as string[] }
   async function steer(run: Run, prompt: string) {
     // Keep this ID across network retries. A late response must never
     // overwrite a new draft typed after seeing the original receipt.
+    const ids = files.ids
+    if (draft.updateId === updated.id && String(updated.ids) !== String(ids)) draft.updateId = undefined
     const id = draft.updateId ??= crypto.randomUUID()
+    updated = { id, ids }
     try {
-      await api('/runs/' + run.id + '/steer', { id, body: prompt, stage: run.delivery?.stage,
+      await api('/runs/' + run.id + '/steer', { id, body: prompt, files: ids.length ? ids : undefined, stage: run.delivery?.stage,
         round: run.delivery ? liveRound(run.delivery) : undefined, unit: activeUnit(run.delivery)?.id }, AbortSignal.timeout(15_000))
+      files.sent(ids)
       if (draft.updateId !== id) return
       edit('')
     } catch (e) {
@@ -276,7 +285,14 @@
   async function send() {
     if (disabled || ws.question || (running && !live)) return
     if (draft.sprint && !pending && !preview?.request) return
-    if (!draft.prompt.trim() && card?.opening) edit(card.opening)
+    if (!draft.prompt.trim() && opening && !files.ready.length) edit(opening)
+    if (files.busy || files.looking) {
+      // Sent with an upload still under way: it goes as soon as the file is there.
+      draft.busy = true
+      const all = await files.settled()
+      draft.busy = false
+      if (!all || disabled) return finish()
+    }
     const prompt = draft.prompt.trim()
     if (new TextEncoder().encode(prompt).length > (live ? 16384 : 32768)) {
       draft.error = live ? 'Shorten this update to 16 KiB or less.' : 'Shorten this message to 32 KiB or less.'
@@ -290,6 +306,7 @@
     // server too. It never reaches a model.
     const number = !draft.literal ? mergeCommand(prompt) : undefined
     if (!draft.literal && ws.role === 'ADM' && allowCommand(prompt)) return allowDev(prompt)
+    const ids = files.ids
     if (number) {
       try {
         await api('/projects/' + ws.project!.id + '/merge-command', { text: prompt, request_id: crypto.randomUUID() })
@@ -305,7 +322,8 @@
       if (preview) draft.retryText = prompt
       const submitted = draft.selection
       const prior = latest?.id
-      await ws.send(key, pending ?? preview?.request ?? { ...assignment.fields, prompt })
+      await ws.send(key, pending ?? { ...preview?.request ?? { ...assignment.fields, prompt }, files: ids.length ? ids : undefined })
+      files.sent(ids)
       if (submitted === draft.selection && !preview) {
         draft.choseLead = false
         if (!creating && latest?.id !== prior) draft.selection = initialSelection(ws.role, latest)
@@ -344,25 +362,70 @@
     ask()
   }
 
-  function example(prompt: string) {
+  function choose(next: StarterCard) {
+    if (busy || pending) return
+    if (typeof next.opens === 'object' && 'opening' in next.opens) {
+      // It fills the box. Choosing it again takes it back.
+      const again = draft.starter === next.key
+      ask()
+      begins(next)
+      if (again) draft.starter = undefined
+      capture()
+      input.focus()
+      return
+    }
+    const words = draft.prompt.trim()
+    if (next.opens === 'now') return void start(next, withSkill(next, words))
+    // What stands in the box goes along into the dialog.
+    const opened = quickDraft(key, next.key)
+    if (words) {
+      opened.draft.text = [opened.draft.text.trim(), words].filter(Boolean).join('\n\n')
+      edit('')
+    }
     ask()
     draft.starter = undefined
-    restore(prompt)
+    opened.files.from(files)
+    quick = { card: next, ...opened }
   }
 
-  // A card sets what this chat begins with. Choosing it again takes it back.
-  function choose(key: StarterKey) {
-    if (busy || pending) return
-    const next = draft.starter === key ? undefined : starterCard(ws.role, ws.project!.role === 'admin', key)
+  function begins(next: StarterCard) {
+    draft.feature = undefined
+    // A model the person picked for this chat stays; another card's does not.
+    if (draft.starter ? draft.starter !== next.key : !draft.choseLead) draft.selection = { workload: next.workload }
+    draft.starter = next.key
+    draft.kind = next.build ? 'build' : 'ask'
+    draft.choseLead = true
+  }
+
+  // A quick start goes the way of every message. When something is in the way, it waits in the box, which says what.
+  async function start(next: StarterCard, words: string, feature?: string) {
     ask()
-    draft.starter = next?.key
-    if (next) {
-      draft.kind = next.build ? 'build' : 'ask'
-      draft.selection = { workload: next.workload }
-      draft.choseLead = true
-    }
+    begins(next)
+    draft.feature = feature
+    edit(words)
+    draft.literal = !!words
+    draft.sprint = undefined
     capture()
-    input.focus()
+    await tick()
+    if (disabled) input.focus()
+    else await send()
+  }
+
+  async function begin() {
+    const { card, draft: saved, files: added, drop } = quick!
+    files.from(added)
+    const words = saved.text.trim()
+    const spec = card.key === 'start-sprint' ? saved.pick : undefined
+    drop()
+    quick = undefined
+    await start(card, words, spec)
+  }
+
+  async function leave() {
+    const at = quick?.card.key
+    quick = undefined
+    await tick()
+    document.querySelector<HTMLElement>('[data-start="' + at + '"]')?.focus({ preventScroll: true })
   }
 </script>
 
@@ -377,30 +440,19 @@
         <p>PLN plans · DEV builds · REV reviews · PLN reports</p>
       {:else}
       <h2>What are we working on?</h2>
-      <p>{canManage ? 'Ask a question or have ADM set up dev.' : unset ? 'New project? ADM, your project admin chat, can walk you through setup.' : descriptions[ws.role]}</p>
+      <p>{unset && ws.role !== 'ADM' ? 'New project? ADM, your project admin chat, can walk you through setup.' : ws.role === 'REV' ? 'Run an audit, or just write.' : 'Pick a start, or just write.'}</p>
       {#if !compact.current || !draft.prompt.trim()}
-        <StarterCards role={ws.role} admin={ws.project!.role === 'admin'} chosen={card?.key} {choose} disabled={busy || !!pending}/>
+        <StarterCards role={ws.role} chosen={card?.key} {choose} disabled={busy || !!pending || ws.stale}/>
         <div class="preset-note row">
-          <span class="small dim">Pick one, or just write.</span>
-          <button class="link" onclick={() => ws.navigate({ tab: 'Settings', settings: 'presets', preset: draft.selection.workload })}>Edit presets</button>
-        </div>
-      {/if}
-      {#if !draft.prompt.trim()}<InstructionFiles/>{/if}
-      {#if !compact.current || !draft.prompt.trim()}
-        <div class="examples row wrap">
           {#if unset}
             <Button variant="primary" onclick={() => setupDraft()}>
               <Shield size={15}/>{hasDraft('ADM') ? 'Open ADM draft' : 'Set up dev with ADM'}
             </Button>
           {/if}
-          {#if ws.role !== 'PLN'}
-            <Button onclick={() => example(prompts[ws.role as keyof typeof prompts])} disabled={!!draft.prompt.trim()}>
-              <MessageCircleQuestionMark size={15} class="accent"/>
-              {{ DEV: 'Explain this repo', ADM: 'Suggest checks', REV: 'Review latest commit' }[ws.role]}
-            </Button>
-          {/if}
+          <button class="link" onclick={() => ws.navigate({ tab: 'Settings', settings: 'presets', preset: draft.selection.workload })}>Edit presets</button>
         </div>
       {/if}
+      {#if !draft.prompt.trim()}<InstructionFiles/>{/if}
       {/if}
     </div>
   </div>
@@ -408,6 +460,9 @@
 
 <div class="composer" hidden={!!ws.question}>
   <div class="inner">
+    {#if ws.thread?.closed_at && !running}
+      <ClosedChat chat={ws.thread}/>
+    {:else}
     {#if ws.thread}<ChatStatus cid={ws.thread.id} version={ws.data} newChat={() => ws.newChat(ws.role)}/>{/if}
     {#if pending && !busy}
       <RetrySubmission request={pending} {disabled} {original} changed={draft.prompt.trim() !== original}
@@ -468,7 +523,7 @@
         </span>
       </div>
     {/if}
-    <div class={['box', {live: !!live || !!preview}]}>
+    <div class={['box', {live: !!live || !!preview, dropping}]} {@attach intake(() => document.querySelector('dialog[open]') || ws.question || busy ? undefined : files, on => dropping = on)}>
       {#if preview}
         <SprintPreview {preview} {changed} {busy} refresh={() => {
           draft.sprint!.snapshot = preview!.snapshot
@@ -480,18 +535,19 @@
         aria-describedby={preview ? 'sprint-preview' : undefined}
         placeholder={running && stage && !live ? 'Draft a message for later…' : repairing ? 'Steer DEV during the repair…'
           : running ? 'Steer ' + ws.role + ' while it works…' : latest?.question ? 'Reply to ' + ws.role + '…'
-          : card?.opening ? 'Say more, or just send…'
+          : opening ?? (card ? 'Say more, or just send…'
           : canManage ? 'Ask ADM, or tell it what to set up or check…'
-          : draft.kind === 'ask' ? 'Ask ' + ws.role + ' about this project…' + (team ? ' Or type /sprint #42' : '') : 'Describe the change for DEV…'}
+          : draft.kind === 'ask' ? 'Ask ' + ws.role + ' about this project…' + (team ? ' Or type /sprint #42' : '') : 'Describe the change for DEV…')}
         aria-label="Message" onkeydown={e => {
           if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
             e.preventDefault()
             if (!e.repeat && !pending) void send()
           }
         }}></textarea>
+      <AttachTiles {files} {told}/>
       <div class="controls row">
         {#if running}
-          <div class="grow row small live-status" role="status">
+          <div class="row small live-status" role="status">
             {#if live && provider}
               <Radio size={16} class="accent"/>
               <span class="accent">{ws.stale ? 'Last active' : 'Live'} · {providers[provider]}{repairing ? ' · DEV repair ' + (round! - 1) : unit ? ' · ' + unitLabel(unit.id, live.delivery?.units) : ''}</span>
@@ -504,6 +560,7 @@
               <span class="dim">{latest?.status === 'queued' ? 'Waiting for an agent' : latest && stage ? outcome(latest).label + ' · Input closed' : 'Live input unavailable'}</span>
             {/if}
           </div>
+          {@render attach()}
           <Button variant="primary" class="steer" disabled={disabled || !live} onclick={send}
             aria-label="Steer agent" title="Update the active agent (Enter)">Steer <Send size={16}/></Button>
         {:else if preview}
@@ -512,6 +569,7 @@
               onclick={() => sprint = { feature: preview!.feature, drive: preview!.drive, pin: preview!.pin }}>Customize</button>
             <span class="mode dim">New DEV chat</span>
           {/if}
+          {@render attach()}
           <Button variant="primary" class="launch" aria-label="Send message" title="Start sprint (Enter)"
             {disabled} onclick={send}><Play size={14}/>{busy ? 'Starting…' : 'Start sprint'}</Button>
         {:else}
@@ -523,7 +581,7 @@
               title="Edit an isolated worktree"><Pickaxe size={14}/> Build</button>
           {/if}
         </Segmented>
-        <small class="mode dim grow">{canManage ? 'Can change dev settings' : draft.kind === 'ask' ? 'No file edits' : 'Separate worktree'}</small>
+        {@render attach()}
         {#if ws.role === 'PLN' && team}
           <Button size="sm" class="sprint" disabled={busy || retarget || ws.stale || !!pending} onclick={() => sprint = {}}>
             <Play size={12}/><span>{launchKinds.sprint.start}</span>
@@ -564,12 +622,17 @@
         </div>
       {:else}
         {#if canChoose}<div class="extras row wrap">{@render helpers()}{@render wake()}</div>{/if}
-        <span class="shortcut">{running ? 'Model changes apply to the next turn' : 'Enter to send · Shift + Enter for a new line'}</span>
+        <span class="shortcut">{running || !canChoose ? '' : (canManage ? 'Can change dev settings' : 'No file edits') + ' · '}{running ? 'Model changes apply to the next turn' : 'Enter to send' + (canManage && !running ? '' : ' · Shift + Enter for a new line')}</span>
       {/if}
     </div>
     {/if}
+    {/if}
   </div>
 </div>
+
+{#snippet attach()}
+  <AttachLine {files} {dropping} disabled={busy || !!pending} ontold={() => told = true}/>
+{/snippet}
 
 {#snippet helpers()}
   {#if canChoose}
@@ -599,6 +662,8 @@
     apply={choice => { change(() => { draft.review = choice ?? null; draft.wake = false }); reviewOptions = false }}/>
 {/if}
 
+{#if quick}<QuickStart card={quick.card} draft={quick.draft} files={quick.files} {begin} close={leave}/>{/if}
+
 {#if sprint}
   <LaunchForm
     conversation={sprint.feature || ws.role !== 'DEV' ? undefined : ws.thread?.id} featureId={sprint.feature?.id ?? (ws.thread ? latest?.feature_id : ws.route.context)}
@@ -611,12 +676,11 @@
 
 <style>
   .start { flex: 1; display: flex; min-height: 0; padding: 12px var(--gutter); overflow-y: auto }
-  .intro { margin: auto; text-align: center; padding-bottom: 14px; width: min(100%, 920px); min-width: 0 }
+  .intro { margin: auto; text-align: center; padding-bottom: 14px; width: min(100%, 1010px); min-width: 0 }
   .art { width: 180px; margin: 0 auto 6px }
   .intro h2 { font-weight: 580; font-size: clamp(22px, 2vw, 26px) }
-  .intro p { color: var(--dim); margin: 10px 0 20px; font-size: 13.5px }
-  .preset-note { justify-content: center; gap: 14px; margin: 8px 0 20px }
-  .examples { justify-content: center; gap: 10px }
+  .intro p { color: var(--dim); margin: 10px 0 18px; font-size: 13.5px }
+  .preset-note { justify-content: center; gap: 14px; margin: 14px 0 0 }
   .composer { padding: 8px var(--gutter) 14px; overflow-y: auto }
   .notice .link, .live-status { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left }
   .moved .grow { flex-basis: 100% }
@@ -626,6 +690,8 @@
   .box { border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 14px 14px 12px 16px; box-shadow: var(--lit), var(--lift-2) }
   .box:focus-within { border-color: var(--blue-edge) }
   .box.live { border-color: var(--blue-edge) }
+  /* The whole box takes what is dragged over the window, and the quiet line says so. */
+  .box.dropping { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash), var(--lift-2); background-image: linear-gradient(var(--blue-wash), var(--blue-wash)) }
   textarea { min-height: 52px; max-height: min(250px, 24dvh); padding: 2px 4px; background: transparent; border: 0; resize: none; font-size: 14px; box-shadow: none }
   .controls { gap: 12px; margin-top: 8px }
   .controls :global(.send), .controls :global(.launch) { margin-left: auto }
@@ -656,7 +722,7 @@
     .controls :global(.sprint + .send) { margin-left: auto }
     .composer { padding-bottom: max(8px,env(safe-area-inset-bottom)) }
     .box { padding: 9px }
-    .controls { gap: 7px }
+    .controls { position: relative; gap: 7px }
     .controls :global(.segments button) { padding: 6px 8px }
     .intro p { max-width: 290px; margin: 8px auto 16px }
     .art { width: 125px }

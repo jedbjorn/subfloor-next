@@ -2,7 +2,7 @@ import type { Role, Run } from './api'
 import { initialSelection } from './models.svelte'
 import { excerpt, quoteHeading, sourceLine } from './roleHandoff'
 import type { Feature } from './planning'
-import { setupPrompt, starterCard, type StarterKey } from './starters'
+import { openingOf, setupPrompt, starterCard, type StarterKey } from './starters'
 import { draftScope, workspace as ws } from './workspace.svelte'
 
 export function draftKey(role: Role, thread?: string, context?: string) {
@@ -43,7 +43,7 @@ export function setupDraft(prompt = setupPrompt) {
 export function startDraft(role: Role, starter: StarterKey) {
   const card = starterCard(role, ws.project?.role === 'admin', starter)
   if (!card) return
-  if (!hasDraft(role)) ws.drafts[draftKey(role)] = { ...createAskDraft(role, card.opening ?? '', { workload: card.workload }), starter }
+  if (!hasDraft(role)) ws.drafts[draftKey(role)] = { ...createAskDraft(role, openingOf(card) ?? '', { workload: card.workload }), starter }
   ws.newChat(role)
 }
 
@@ -63,8 +63,9 @@ export function handoffDraft(run: Run, offer: NonNullable<Run['handoff']>) {
     ].join('\n\n')
     if (current?.prompt?.trim()) ws.drafts[key] = { ...current, prompt: current.prompt.trim() + '\n\n' + text, literal: true, snapshot: undefined }
     else {
-      const [starter, workload, kind] = offer.to === 'PLN' ? ['mini-sprint', 'medium', 'ask'] as const
-        : offer.to === 'DEV' ? ['quick-fix', 'quick', 'build'] as const : [undefined, 'medium', 'ask'] as const
+      // ADM's flag sweep asks for a spec.
+      const [starter, workload, kind] = offer.to === 'PLN' ? [ws.role === 'ADM' ? 'start-spec' : 'mini-sprint', 'medium', 'ask'] as const
+        : offer.to === 'DEV' ? ['ui-fix', 'quick', 'build'] as const : [undefined, 'medium', 'ask'] as const
       ws.drafts[key] = { ...createAskDraft(offer.to, text, { workload }), kind, starter, choseLead: true }
     }
   }

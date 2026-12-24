@@ -903,11 +903,13 @@ if frame["method"] == "session/set_config_option":
     frame = None
 
 updates = []
+blocks = []
 prompt = None
 while True:
     frame = frame or receive("session/prompt")
     assert frame["method"] == "session/prompt" and frame["params"]["sessionId"] == session
     text = frame["params"]["prompt"][0]["text"]
+    blocks += frame["params"]["prompt"][1:]
     assert key not in text
     if prompt is None:
         prompt = text
@@ -931,7 +933,7 @@ while True:
     if "LEAVE:" in text:
         import fixture_leftovers
         fixture_leftovers.leave(text)
-    if "hold for steering" in request and "finish now" not in text:
+    if "hold for steering" in request and "finish now" not in text and "See the attached files." not in text:
         if "leave the token" in request:
             (DATA / "probe-token").write_text(token)
         message("I’m checking the calculator.")
@@ -1143,6 +1145,8 @@ while True:
     else:
         answer = "OpenCode checked the calculator."
     answer += lead_extra + perm_note
+    import fixture_files
+    answer = fixture_files.final(prompt, request, blocks, updates, answer)
     message(answer)
     usage = {"inputTokens": 125, "outputTokens": 9, "totalTokens": 134, "other": key}
     if "cached usage" in request:

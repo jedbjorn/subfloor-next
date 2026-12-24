@@ -122,7 +122,7 @@ impl Others {
                 .unwrap_or(true)
     }
 
-    async fn look(&self, url: &str, pictures: &[String]) -> Seen {
+    async fn look(&self, prompt: String, pictures: &[String]) -> Seen {
         let known = self.found.lock().await.clone();
         let leads = match known {
             Some(leads) => leads,
@@ -134,8 +134,7 @@ impl Others {
         let mut why = NONE;
         for lead in leads {
             if self.ready(&lead).await {
-                let prompt = prompt(url, &self.question, pictures.len());
-                let pictures = pictures.to_vec();
+                let (prompt, pictures) = (prompt.clone(), pictures.to_vec());
                 match run::small(&self.app, &self.login, &lead, prompt, pictures, PATIENCE).await {
                     Some((model, text)) if !text.trim().is_empty() => return Ok((model, text)),
                     _ => why = FAILED,
@@ -150,6 +149,34 @@ impl Others {
     }
 }
 
+/// Pictures a person added to a chat, for a model that cannot see them
+/// (`files`): `prompt` says what they are.
+pub(crate) fn describe<'a>(
+    app: &'a App,
+    login: &'a str,
+    project: Uuid,
+    lead: &'a Lead,
+    prompt: String,
+    pictures: &'a [String],
+) -> Look<'a, Seen> {
+    let others = Others {
+        app: app.clone(),
+        login: login.into(),
+        project: Some(project),
+        lead: lead::Lead {
+            id: lead::Pick::Flash,
+            provider: lead.provider.clone(),
+            requested: String::new(),
+            model: lead.model.clone(),
+            resolved: None,
+            effort: None,
+        },
+        question: String::new(),
+        found: Mutex::new(None),
+    };
+    Box::pin(async move { others.look(prompt, pictures).await })
+}
+
 impl Eyes for Others {
     fn own(&self) -> Look<'_, Option<bool>> {
         let model = self.lead.model.as_deref();
@@ -162,7 +189,8 @@ impl Eyes for Others {
     }
 
     fn describe<'a>(&'a self, url: &'a str, pictures: &'a [String]) -> Look<'a, Seen> {
-        Box::pin(self.look(url, pictures))
+        let prompt = prompt(url, &self.question, pictures.len());
+        Box::pin(self.look(prompt, pictures))
     }
 }
 
