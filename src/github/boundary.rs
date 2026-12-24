@@ -794,6 +794,11 @@ pub(super) async fn allow(
         .find(|f| key(f) == Some(choice.key.as_str()))
         .cloned()
     else {
+        // It can also be one the host replaced in the same work.
+        let found = replaced(&app.db, run).await?;
+        if found.iter().any(|f| key(f) == Some(choice.key.as_str())) {
+            return allow_replaced(&app, &login, run, &choice.key).await;
+        }
         return Err(conflict("This refusal changed. Check it again."));
     };
     let (Some(digest), Some(kind)) = (chosen.digest, chosen.kind) else {

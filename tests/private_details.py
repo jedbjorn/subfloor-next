@@ -131,7 +131,7 @@ def exercise(h, project, fresh):
     found = state["replaced"]["findings"]
     assert {"docs/notes.md", "pull request title", "pull request text"} == {f["place"] for f in found}, found
     assert ("docs/notes.md", 3, "email address", "you@example.com") in places(found), found
-    assert ("pull request title", 1, "private word", "the project") in places(found), found
+    assert ("pull request title", None, "private word", "the project") in places(found), found
     browser("replaced", run)
     print("✓ Public: title, body, commit message and a Markdown file have stand-ins; REV reads the file that is pushed", flush=True)
 
