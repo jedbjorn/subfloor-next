@@ -22,6 +22,13 @@ async fn query(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(value.trim_end().to_owned())
 }
 
+/// The default branch as the project's clone recorded it, without the network.
+pub(crate) async fn default_branch(repo: &Path) -> Option<String> {
+    let head = ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"];
+    let name = query(repo, &head).await.ok()?;
+    Some(name.strip_prefix("refs/remotes/origin/")?.to_owned())
+}
+
 /// Copy `expect` from the scratch repository into the base ref of `branch`.
 /// The fetch runs in the project without any token; the ref is only set
 /// when it names exactly the commit the first hop fetched.

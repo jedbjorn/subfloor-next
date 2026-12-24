@@ -130,8 +130,8 @@ pub(crate) struct Message {
 
 /// The person's own messages in the chat of `run`, newest first: what they
 /// sent, live updates and answers to questions. A turn the host or another
-/// role started, a launch form a role filled in and generated reviews carry
-/// other words and are left out.
+/// role started, a message or an answer a role passed on, a launch form a role
+/// filled in and generated reviews carry other words and are left out.
 pub(crate) async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message>> {
     type Row = (
         String,
@@ -159,10 +159,11 @@ pub(crate) async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message
               AND NOT EXISTS(SELECT FROM launch_proposals l WHERE l.launched_run=own.id)
             UNION ALL SELECT 'input',i.id,i.body,NULL,NULL,i.created_at,i.run_id
             FROM run_inputs i JOIN runs r ON r.id=i.run_id
-            WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1)
+            WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1) AND NOT i.passed_on
             UNION ALL SELECT 'answer',q.id,'',NULL,jsonb_build_object('fields',q.fields,'answers',q.answers),q.submitted_at,q.run_id
             FROM run_questions q
             WHERE q.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1) AND q.answers IS NOT NULL
+              AND NOT q.passed_on
          ) m ORDER BY created_at DESC LIMIT 400",
     )
     .bind(run)

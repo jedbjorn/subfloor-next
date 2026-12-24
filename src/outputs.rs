@@ -333,14 +333,25 @@ pub(crate) fn staging(tree: &FsPath, rid: Uuid) -> PathBuf {
     tree.join(".subfloor-outputs").join(rid.to_string())
 }
 
-/// Stands in for the checkout of an Ask that reads the project's own folder:
-/// nothing is ever put into that one.
-pub(crate) fn aside(rid: Uuid) -> Option<PathBuf> {
-    Some(crate::runner::state()?.join("asides").join(rid.to_string()))
+/// Stands in for the checkout of a chat whose Asks read the project's own
+/// folder: nothing is ever put into that one. Like a checkout it keeps what a
+/// turn could not hand over.
+pub(crate) fn aside(chat: Uuid) -> Option<PathBuf> {
+    Some(
+        crate::runner::state()?
+            .join("asides")
+            .join(chat.to_string()),
+    )
 }
 
-/// Remove those no turn uses any more.
-pub(crate) async fn sweep_aside(active: &[Uuid]) {
+/// Remove it when nothing is left in it.
+pub(crate) async fn clear_aside(folder: &FsPath) {
+    let _ = fs::remove_dir(folder.join(".subfloor-outputs")).await;
+    let _ = fs::remove_dir(folder).await;
+}
+
+/// Remove those of all other chats.
+pub(crate) async fn sweep_aside(recent: &[Uuid]) {
     let Some(root) = crate::runner::state().map(|s| s.join("asides")) else {
         return;
     };
@@ -348,7 +359,7 @@ pub(crate) async fn sweep_aside(active: &[Uuid]) {
         return;
     };
     while let Ok(Some(entry)) = list.next_entry().await {
-        if !active
+        if !recent
             .iter()
             .any(|id| entry.file_name() == id.to_string().as_str())
         {
@@ -427,7 +438,7 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
             continue;
         }
         // Text outputs are artifacts: refuse rather than rewrite. The file
-        // stays in the worktree. Images and video are not scanned.
+        // stays where it is. Images and video are not scanned.
         if matches!(kind, "markdown" | "deck")
             && scrub::contains_secret(&String::from_utf8_lossy(&bytes))
         {
@@ -471,7 +482,7 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
     }
     anyhow::ensure!(
         !skipped,
-        "Some files are of an unsupported kind, or the server has no room for them. They remain in the worktree"
+        "Some files are of an unsupported kind, or the server has no room for them. They remain in the chat's output folder"
     );
     Ok(())
 }

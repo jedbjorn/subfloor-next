@@ -7,6 +7,8 @@
   import { workspace as ws } from './workspace.svelte'
   import { workLabel } from './delivery'
   import Cancel from './Cancel.svelte'
+  import MergeQuestion from './MergeQuestion.svelte'
+  import { pullRequests } from './pullRequests.svelte'
   import RunStatus from './RunStatus.svelte'
   import { describeLead } from './models.svelte'
   import { Button, RoleCode } from './lib/ui'
@@ -44,6 +46,7 @@
         {#each started.seats ?? [] as { role, ...lead } (role)}<li><RoleCode code={role}/> {describeLead(lead)}</li>{/each}
       </ul>
       <p class="small dim">You said “{proposal.said}”.{#each proposal.notes ?? [] as note}{' ' + note}{/each}</p>
+      {#if active(status) || pullRequests.byRun[started.id]?.state === 'open'}<MergeQuestion/>{/if}
     {/if}
   </div>
 {:else if waits}

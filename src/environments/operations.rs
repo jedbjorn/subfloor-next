@@ -525,17 +525,15 @@ impl Session<'_> {
     async fn merging(&mut self, deploys: bool) -> Api<()> {
         let id = self.project.as_ref().ok_or_else(denied)?.id;
         let mut tx = self.begin(None).await?;
-        sqlx::query("UPDATE projects SET merge_deploys=$2 WHERE id=$1")
-            .bind(id)
-            .bind(deploys)
-            .execute(&mut *tx)
-            .await?;
+        crate::github::merge::save_deploys(&mut tx, id, deploys).await?;
         let receipt = if deploys {
             "Saved: merging deploys to production here, so new sprints and mini-sprints leave their pull requests to you unless you say otherwise."
         } else {
-            "Saved: merging does not deploy to production here. Approved pull requests of new sprints and mini-sprints merge once their checks pass."
+            "Saved: merging does not deploy to production here. Approved pull requests of sprints and mini-sprints merge once their checks pass."
         };
-        self.commit(tx, receipt).await
+        self.commit(tx, receipt).await?;
+        crate::github::merge::answered(self.app, id).await;
+        Ok(())
     }
 
     async fn check_head(&self) -> Api<()> {

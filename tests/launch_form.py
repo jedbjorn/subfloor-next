@@ -136,6 +136,13 @@ def exercise(h, project, fresh):
     # ---- Merging is part of a sprint: a role can only turn it off, unless merging deploys here.
     sql(f"INSERT INTO github_projects(project_id,revision,repository,ci,required) "
         f"VALUES('{pid}',1,'example/calculator','off','[]')")
+    # Nobody has said whether merging deploys: as where it does, until an admin answers.
+    unknown = api(path + "/merge-settings")
+    assert unknown["merge_deploys"] is None and unknown["branch"] is None, unknown
+    early = turn("PLN", "Add tax, as a sprint.\n" + opening({**SPRINT, "options": {"merge": True}}))
+    assert early["launch"]["suggested"] == ["merge"], early["launch"]
+    assert "Merges wait for the person here." in prompts()[-1]["prompt"]
+    assert "branch" not in api(path + "/merge-settings", {"merge_deploys": False})
     off = turn("PLN", "Add tax, as a sprint.\n" + opening({**SPRINT, "options": {"merge": False}}))
     assert off["launch"]["options"] == {"merge": False}, off["launch"]
     assert "Options: repair, merge. Grants, in the person's words only: yolo." in prompts()[-1]["prompt"].replace("live_drive, ", "")
@@ -266,6 +273,40 @@ def exercise(h, project, fresh):
     assert count("kind<>'ask'") == runs
     print("✓ A mini-sprint never starts without the person's own words of that turn, or on a model it did not find", flush=True)
 
+    # What PLN passes on to DEV is not the person's go, as an update or as an
+    # answer, typed or picked. The same words from the person are.
+    def quick(ask, go):
+        run = api(path + "/runs", {"kind": "build", "role": "DEV", "request_id": str(uuid.uuid4()),
+                                   "prompt": ask + "\n" + unseen({**mini, "go": go})})
+        until = time.monotonic() + 20
+        waits = "pending_questions" if "layout" in ask else "runs"
+        key = "run_id" if "layout" in ask else "input_open AND id"
+        while sql(f"SELECT count(*) FROM {waits} WHERE {key}='{run['id']}'") != "1":
+            assert time.monotonic() < until, "the turn never listened"
+            time.sleep(.05)
+        return run
+
+    def passes_on(run, text):
+        number = sql(f"SELECT number FROM work_labels WHERE run_id='{run['id']}'")
+        return turn("PLN", "MANAGE_DIRECTIVE " + json.dumps([{"do": "tell", "sprint": int(number), "text": text}]),
+                    selection={"provider": "claude", "model": "sonnet", "workload": "medium"})["answer"]
+
+    steered, question = "Long running: fix addition.", "Fix addition. Choose a report layout"
+    for ask, text in ((steered, "Go ahead, finish now"), (question, "Go ahead"), (question, "Summary first")):
+        run = quick(ask, text)
+        passed = passes_on(run, text)
+        assert ": DEV " in passed, passed
+        held = finished(run, expect="verified", timeout=60)
+        assert "launch" not in held and held["answer"].endswith(not_yet), (text, held["answer"])
+    assert sql("SELECT count(*) FROM run_inputs WHERE passed_on") == "1"
+    assert sql("SELECT count(*) FROM run_questions WHERE passed_on AND answers IS NOT NULL") == "2"
+    run = quick(steered, "Go ahead, finish now")
+    api("runs/" + run["id"] + "/steer", {"id": str(uuid.uuid4()), "body": "Go ahead, finish now"})
+    own = finished(run, expect="verified", timeout=60)
+    assert own["launch"]["said"] == "Go ahead, finish now", own["launch"]
+    api("runs/" + own["launch"]["launched"]["id"] + "/cancel", {})
+    print("✓ A go that PLN passed on to DEV starts nothing; the person's own does", flush=True)
+
     # PLN's: DEV, REV, then PLN concludes and saves the spec and the docs. No card.
     started = turn("PLN", "Yes, start it, with REV on sonnet.\n" + unseen(
         {**mini, "go": "yes, start it", "feature": 1, "seats": {"REV": "sonnet"}}))
@@ -304,6 +345,36 @@ def exercise(h, project, fresh):
         found = sql(f"SELECT count(*) FROM merge_grants WHERE sprint_run_id='{run}' AND via='launch'")
         api("runs/" + run + "/cancel", {})
         return found
+    # Nobody said whether merging deploys: the work runs and its merges wait
+    # for the answer. "No" allows them, "yes" leaves them to a click.
+    def waits(prompt="Fix it.", **block):
+        row = turn("DEV", prompt + " Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct it. REV_WAIT", "go": "Go", **block}))
+        return row["launch"]["launched"]["id"]
+    def allowed(run):
+        return api("runs/" + run + "/merges")["allowed"]
+    for deploys in (True, False):
+        sql(f"UPDATE projects SET merge_deploys=NULL WHERE id='{pid}'")
+        asks, kept, said = waits(), waits("I merge myself.", options={"merge": False}), waits("Do merge it.", options={"merge": {"said": "merge it"}})
+        assert [allowed(r) for r in (asks, kept, said)] == [False, False, True]
+        assert sql("SELECT string_agg(id::text,',') FROM runs WHERE merge_asks") == asks
+        api(path + "/merge-settings", {"merge_deploys": deploys}, remote=h.USER, status=403)
+        assert sql("SELECT count(*) FROM runs WHERE merge_asks") == "1"
+        api(path + "/merge-settings", {"merge_deploys": deploys})
+        assert [allowed(r) for r in (asks, kept, said)] == [not deploys, False, True], deploys
+        assert sql("SELECT count(*) FROM runs WHERE merge_asks") == "0"
+        for run in (asks, kept, said):
+            api("runs/" + run + "/cancel", {})
+    # Null leaves it to the project. A page from before alpha.15 sends nothing
+    # for an unticked box: that never merges.
+    def sprint(**merge):
+        run = api(path + "/runs", {"kind": "build", "role": "DEV", "request_id": str(uuid.uuid4()), "prompt": "Correct it. REV_WAIT",
+                                   "reviewer": {"workload": "medium"}, "planner": {"workload": "medium"}, "repairs": 1, **merge})["id"]
+        found = allowed(run)
+        api("runs/" + run + "/cancel", {})
+        return found
+    assert [sprint(), sprint(merge_approved=None), sprint(merge_approved=False), sprint(merge_approved=True)] == [False, True, False, True]
+    print("✓ Until an admin says whether merging deploys, work runs and its merges wait for that one answer", flush=True)
+
     assert grants("Fix it.") == "1"
     assert grants("Fix it, I merge myself.", options={"merge": False}) == "0"
     api(path + "/merge-settings", {"merge_deploys": True})

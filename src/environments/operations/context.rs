@@ -121,8 +121,8 @@ pub(super) struct Project {
     pub path: String,
     pub active: Uuid,
     pub environment_revision: i64,
-    /// Merging deploys to production.
-    pub deploys: bool,
+    /// Merging deploys to production. None: nobody said yet.
+    pub deploys: Option<bool>,
     pub request_revision: i64,
     pub head: Option<baseline::Head>,
 }
@@ -184,7 +184,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     let mut project = None;
     let mut request = requests::Summary::default();
     if let (Some(id), Some(grant)) = (pid, grant) {
-        let (path,active,environment_revision,deploys)=sqlx::query_as::<_,(String,Uuid,i64,bool)>(
+        let (path,active,environment_revision,deploys)=sqlx::query_as::<_,(String,Uuid,i64,Option<bool>)>(
             "SELECT p.path,p.machine_id,p.environment_revision,p.merge_deploys
              FROM projects p JOIN members m ON m.project_id=p.id
              JOIN runs r ON r.id=$4 AND p.machine_id=r.machine_id AND p.environment_revision=r.environment_revision

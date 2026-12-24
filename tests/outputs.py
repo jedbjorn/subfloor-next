@@ -81,8 +81,31 @@ def run(h, url):
     assert len(asked["outputs"]) == 30 and "Output warning" not in asked["progress"], asked["progress"]
     home = next(p["path"] for p in api("state")["projects"] if p["id"] == project)
     assert not asked["worktree"] and not (Path(home) / ".subfloor-outputs").exists()
-    assert not (h.state / "asides" / asked["id"]).exists()
+    assert not (h.state / "asides" / asked["conversation_id"]).exists()
     sql(f"DELETE FROM outputs WHERE run_id='{asked['id']}'")
+
+    # What it could not hand over stays for the chat's next turn: files beside
+    # a question, and a kind the library does not take.
+    def ask(prompt, status="complete", **chat):
+        return h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": prompt, **chat}), status)
+
+    asked = ask("Draft the totals and ask me", "blocked")
+    chat = {"conversation_id": asked["conversation_id"]}
+    folder = h.state / "asides" / asked["conversation_id"]
+    assert not asked["outputs"] and not asked["worktree"], asked
+    assert ask("Are the drafts still there?", **chat)["answer"] == "Kept: draft.md, rates.csv"
+    assert sorted(p.name for p in folder.glob(".subfloor-outputs/*/*")) == ["draft.md", "rates.csv"]
+    asked = ask("Draft the totals and ask me just once")
+    folder = h.state / "asides" / asked["conversation_id"]
+    assert [o["name"] for o in asked["outputs"]] == ["draft.md"], asked["outputs"]
+    assert asked["progress"].endswith("They remain in the chat's output folder"), asked["progress"]
+    assert [p.name for p in folder.glob(".subfloor-outputs/*/*")] == ["rates.csv"]
+    assert not (Path(home) / ".subfloor-outputs").exists()
+    sql(f"DELETE FROM outputs WHERE run_id='{asked['id']}'")
+    # Its job's long log is where the shortened one says.
+    read = ask("Show me a long job log")["answer"]
+    assert read.startswith("/tmp/.subfloor-outputs/full/job-") and read.endswith("has 20000 lines, the last is line 20000 of a long log."), read
+    print("✓ An Ask without a checkout keeps what it could not hand over, and finds its whole job log", flush=True)
 
     video = files["video"]
     keep(video, remote=h.USER, status=404)

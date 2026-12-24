@@ -6,6 +6,7 @@
   import GitHubCI from './GitHubCI.svelte'
   import { Button, Card, Checkbox, Field } from './lib/ui'
   import { mergeSettings } from './mergeSettings.svelte'
+  import MergeQuestion from './MergeQuestion.svelte'
   import { attention } from './attention.svelte'
   import { githubNotice } from './attention'
   import { clock } from './prWatch'
@@ -47,7 +48,7 @@
   async function set(key: 'draft_prs' | 'merge_deploys', on: boolean) {
     busy = true
     error = notice = ''
-    try { Object.assign(mergeSettings, await api('/projects/' + ws.project!.id + '/merge-settings', { [key]: on })) }
+    try { await mergeSettings.save(ws.project!.id, { [key]: on }) }
     catch (e) {
       error = message(e)
       mergeSettings[key] = !on
@@ -85,9 +86,14 @@
           <Checkbox bind:checked={mergeSettings.draft_prs} disabled={busy || ws.stale || !mergeSettings.can_edit}
             onchange={e => set('draft_prs', e.currentTarget.checked)}>Open a draft PR before review</Checkbox>
           <p class="dim small">CI starts right away. The PR says “Not reviewed” until REV approves.</p>
+          {#if mergeSettings.merge_deploys === null}
+          <MergeQuestion/>
+          <p class="dim small">Until an admin answers, sprints leave their pull requests for you to merge.</p>
+          {:else}
           <Checkbox bind:checked={mergeSettings.merge_deploys} disabled={busy || ws.stale || !mergeSettings.can_edit}
             onchange={e => set('merge_deploys', e.currentTarget.checked)}>Merging deploys to production</Checkbox>
           <p class="dim small">{mergeSettings.merge_deploys ? 'A sprint leaves its pull requests for you to merge.' : 'A sprint merges each approved PR once its checks pass.'}</p>
+          {/if}
         {/if}
       {:else if settings.can_bind}
         <Field label="GitHub.com repository">

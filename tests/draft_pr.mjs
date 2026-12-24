@@ -42,6 +42,9 @@ try {
         }
         // A project that deploys on merge keeps sprint merges with the person.
         const deploys = page.getByRole('checkbox', { name: 'Merging deploys to production' })
+        await page.getByText('Until an admin answers, sprints leave their pull requests for you to merge.').waitFor()
+        await page.getByRole('group', { name: 'Merging', exact: true }).getByRole('button', { name: 'No' }).click()
+        await deploys.waitFor()
         assert.equal(await deploys.isChecked(), false)
         await page.getByText('A sprint merges each approved PR once its checks pass.').waitFor()
         await deploys.click()

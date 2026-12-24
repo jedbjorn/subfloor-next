@@ -54,6 +54,16 @@ export async function launchForm(page, url, data, shot) {
     await composer.press('Enter')
   }
 
+  // ---- Nobody said whether merging deploys: the form asks, in place of the switch.
+  const deploys = page.getByRole('group', { name: 'Merging', exact: true })
+  await page.goto(url + '/?project=' + data.project + '&tab=sprints')
+  await page.getByRole('button', { name: 'Start sprint' }).click()
+  await deploys.waitFor()
+  assert.match(await deploys.innerText(), /^Does merging to the default branch publish or deploy something\?\s*Yes\s*No$/)
+  assert.equal(await form('Start sprint').getByRole('checkbox', { name: /Merge approved units/ }).count(), 0)
+  await looks('merge-question', form('Start sprint'))
+  await page.keyboard.press('Escape')
+
   // ---- Quick fix. The reply lands and the form is there, filled in, Start in focus.
   await page.setViewportSize({ width: 1366, height: 850 })
   await open(chats.quick)
@@ -125,7 +135,11 @@ export async function launchForm(page, url, data, shot) {
   await tell(say.stop)
   const second = started.nth(1)
   await second.getByRole('button', { name: 'Cancel', exact: true }).waitFor()
+  // It runs while its merge waits for the one answer, asked on its card.
+  await second.getByRole('group', { name: 'Merging', exact: true }).waitFor()
   await looks('started-mini-sprint')
+  await second.getByRole('button', { name: 'No', exact: true }).click()
+  await deploys.first().waitFor({ state: 'hidden' })
   await second.getByRole('button', { name: 'Cancel', exact: true }).click()
   await second.getByRole('button', { name: /Cancel|Stopping/ }).waitFor({ state: 'hidden', timeout: 20000 })
   assert.equal((await work()).mini_sprints.find(run => run.prompt.includes('REV_WAIT')).status, 'cancelled')
@@ -228,12 +242,26 @@ export async function launchForm(page, url, data, shot) {
   assert.equal(await launched(), 4)
   console.log('✓ A form nobody watched waits in Check in until the person looks at it')
 
-  // ---- Where merging deploys, a sprint leaves its pull requests to the person.
-  await post('projects/' + data.project + '/merge-settings', { merge_deploys: true })
+  // ---- Where merging deploys, a sprint leaves its pull requests to the person,
+  // also in a page that was open before someone said so.
   await page.goto(url + '/?project=' + data.project + '&tab=sprints')
   await page.getByRole('button', { name: 'Start sprint' }).click()
   await sprint.waitFor()
-  assert(!await merge.isChecked())
+  await merge.and(page.locator(':checked')).waitFor()
+  await page.keyboard.press('Escape')
+  await post('projects/' + data.project + '/merge-settings', { merge_deploys: true })
+  await page.getByRole('button', { name: 'Start sprint' }).click()
+  await sprint.waitFor()
+  await merge.and(page.locator(':not(:checked)')).waitFor()
+  // An untouched switch leaves it to the project; a changed one is the person's word.
+  let sent
+  await page.route('**/api/projects/*/runs', route => { sent = route.request().postDataJSON(); return route.fulfill({ status: 400, json: { error: 'Refused by the test.' } }) })
+  await sprint.getByLabel('Scope').fill('Print the invoice as a PDF.')
+  await sprint.getByLabel('Acceptance criteria').fill('The PDF lists the total.')
+  await sprint.getByRole('button', { name: 'Start sprint' }).click()
+  while (!sent) await page.waitForTimeout(50)
+  assert.equal(sent.merge_approved, null)
+  await page.unroute('**/api/projects/*/runs')
   await page.keyboard.press('Escape')
   console.log('✓ A project whose merges deploy starts sprints with merging off')
 }

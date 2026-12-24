@@ -210,6 +210,18 @@ pub async fn submit(
     Path((run, id)): Path<(Uuid, Uuid)>,
     Json(raw): Json<Value>,
 ) -> Api {
+    answer(&app, &login, run, id, raw, false).await
+}
+
+/// `passed_on`: another role answers for the person, in its own words.
+pub(crate) async fn answer(
+    app: &App,
+    login: &str,
+    run: Uuid,
+    id: Uuid,
+    raw: Value,
+    passed_on: bool,
+) -> Api {
     let invalid = || bad("Answer each question with the allowed choices or skip the request.");
     // Reject positional struct encodings, unknown fields and mixed actions.
     if raw.as_object().is_none_or(|v| v.len() != 2)
@@ -241,7 +253,7 @@ pub async fn submit(
          WHERE r.id=$1 AND c.owner_login=$2 AND q.id=$3 FOR SHARE OF m,c FOR UPDATE OF r,q",
     )
     .bind(run)
-    .bind(&login)
+    .bind(login)
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
@@ -266,7 +278,7 @@ pub async fn submit(
             .transpose()?;
         sqlx::query_scalar::<_, String>(
             "UPDATE run_questions SET submission_id=$2,answers=$3,exchange=$4,
-                status='submitted',submitted_at=clock_timestamp()
+                status='submitted',submitted_at=clock_timestamp(),passed_on=$5
              WHERE id=$1 AND id IN (SELECT id FROM pending_questions WHERE id=$1)
                AND expires_at>clock_timestamp() RETURNING status",
         )
@@ -274,13 +286,14 @@ pub async fn submit(
         .bind(input.id)
         .bind(answers)
         .bind(body)
+        .bind(passed_on)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| conflict("This question is no longer waiting for an answer."))?
     };
     tx.commit().await?;
     if state == "submitted" {
-        app.private_changed(&login);
+        app.private_changed(login);
     }
     Ok(Json(json!({"id":id,"status":state})))
 }
