@@ -222,7 +222,9 @@ def launch():
             for hook in ready:
                 hook()
             return
-        except ConnectionError:
+        except (ConnectionError, TimeoutError):
+            # The server holds its port before it migrates and answers after:
+            # on a slow disk a first request can wait longer than its own limit.
             time.sleep(.1)
     raise AssertionError("Startup timed out")
 
