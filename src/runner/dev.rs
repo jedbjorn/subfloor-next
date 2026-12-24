@@ -2,7 +2,7 @@
 //! the host finds in its own Tailscale inventory. A remote check also needs a
 //! server-registered SSH connection and a runner paired to the machine ID.
 mod enroll;
-pub(crate) use enroll::{Target, trusted_targets};
+pub(crate) use enroll::{Target, approved, trusted_targets, withdrawn};
 
 use super::{check_dev, checks, client::Fault, drive, git::Checkout, process};
 use crate::{Api, bad};
@@ -528,8 +528,8 @@ impl Machine {
                 Some(t) => t.ssh(state, self, false)?,
                 None => self.manual_ssh(state).await?,
             };
-            let (status, out, err) =
-                process::execute(&mut cmd, &data, |p| process::capture(p, limit)).await?;
+            let run = process::execute(&mut cmd, &data, |p| process::capture(p, limit));
+            let (status, out, err) = enroll::while_granted(target, state, run).await?;
             unreached(status, &err);
             if !status.success()
                 && let Some(t) = target.filter(|t| t.install)
@@ -675,7 +675,15 @@ impl Machine {
                 years.sort_unstable();
                 years.dedup();
                 let components = crate::components::observed(&self.platform, &v["components"]);
-                json!({"available":true,"runner":true,"tools":tools,"live_drive":v["live_drive"] == 1,"components":components,
+                // The Playwright versions it keeps for projects. A runner
+                // before 1.6.0 names none and keeps a single version.
+                let kept = v["project_browsers"].as_array().map(|all| {
+                    all.iter()
+                        .filter_map(|v| crate::components::catalog::Version::parse(v.as_str()?))
+                        .map(|v| v.to_string())
+                        .collect::<Vec<_>>()
+                });
+                json!({"available":true,"runner":true,"tools":tools,"live_drive":v["live_drive"] == 1,"components":components,"project_browsers":kept,
                     "detail":if v["replaced_runner"] == true {
                         REPLACED.as_str()
                     } else if fifteen_minute_runner(&json!(version)) {
@@ -691,7 +699,7 @@ impl Machine {
             }
             Ok(Err(e)) if e.to_string() == STALE_INSTALL => unavailable(STALE_INSTALL),
             _ => unavailable(
-                "Check dev_ssh_config, the SSH host key, runner pairing and operating system.",
+                "Check the connection to the machine, its SSH host key, runner pairing and operating system.",
             ),
         }
     }
@@ -715,7 +723,8 @@ impl Machine {
             Some(t) => t.ssh(state, self, false)?,
             None => self.manual_ssh(state).await?,
         };
-        let (status, out, sent) = process::stream(&mut cmd, line, files, 64 * 1024).await?;
+        let send = process::stream(&mut cmd, line, files, 64 * 1024);
+        let (status, out, sent) = enroll::while_granted(target.as_ref(), state, send).await?;
         ensure!(
             status.success() && !out.truncated,
             "Runner did not return a bounded response"
@@ -908,14 +917,9 @@ impl Remote {
                 .as_array()
                 .is_some_and(|a| a.iter().any(|v| v == id))
         };
-        // The host prepares the browsers; an operator installs nothing.
+        // The host prepares the browsers, below; an operator installs nothing.
         ensure!(
-            !packs.iter().any(|p| p == "browser") || has("browser"),
-            "{}",
-            crate::components::browser::NOT_PREPARED
-        );
-        ensure!(
-            packs.iter().all(|p| has(p)),
+            packs.iter().all(|p| p == "browser" || has(p)),
             "Install the required add-ons on the dev target."
         );
         ensure!(
@@ -959,16 +963,19 @@ impl Remote {
         let (checkout, tree) = flat
             .as_ref()
             .map_or((checkout, tree), |f| (&f.checkout, f.tree.as_str()));
+        let mut browser = None;
         if packs.iter().any(|p| p == "browser") {
+            use crate::components::{browser as component, project_browsers};
             let prepared = probe["components"]["playwright-browsers"]["version"]
                 .as_str()
                 .and_then(crate::components::catalog::Version::parse);
             let files = super::lockfiles(&checkout.path, tree).await?;
-            ensure!(
-                !crate::components::browser::mismatch(prepared, &files),
-                "{}",
-                crate::components::browser::MISMATCH
-            );
+            match project_browsers::wanted(prepared, &files) {
+                Some(version) => {
+                    browser = project_browsers::remote(&self.state, m, &probe, version).await?;
+                }
+                None => ensure!(has("browser"), "{}", component::NOT_PREPARED),
+            }
         }
         let pack = checkout.export(tree).await?;
         let target = m.preflight(&self.state).await?;
@@ -1004,6 +1011,9 @@ impl Remote {
         }
         if !self.revit_year.is_empty() {
             header["revit_year"] = json!(self.revit_year);
+        }
+        if let Some(version) = browser {
+            header["browser"] = json!(version.to_string());
         }
         if let Some(round) = round {
             header["operation"] = json!("drive");

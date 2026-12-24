@@ -255,6 +255,32 @@ def question(args):
     return 0
 
 
+def programs(args):
+    """Names only: the host reads its process list, this sandbox cannot."""
+    if not AGENT:
+        raise SystemExit("sc programs works inside an agent turn only. Use ss -ltnp or top.")
+    result = agent("programs", {"port":args.port})
+    if "error" in result:
+        raise SystemExit(result["error"])
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    if args.port is not None:
+        names = result["programs"]
+        print(f'Port {args.port}: {clean(", ".join(names)) if names else "free"}')
+        return 0
+    gib = lambda n: f"{n / 2**30:.1f} GiB"
+    if result.get("total") and result.get("available"):
+        print(f'Memory: {gib(result["available"])} of {gib(result["total"])} available')
+    for p in result["memory"]:
+        many = f' · {p["processes"]} processes' if p["processes"] > 1 else ""
+        print(f'{gib(p["bytes"]):>10}  {clean(p["name"])}{many}')
+    print("Ports in use:")
+    for p in result["ports"]:
+        print(f'{p["port"]:>10}  {clean(", ".join(p["programs"]))}')
+    return 0
+
+
 def owner():
     """The owner's token, for the operator's own terminal. Agents cannot read it."""
     state = os.getenv("SF_STATE") or os.path.join(
@@ -391,7 +417,12 @@ def main():
                                        'Without arguments it lists what is open.')
     ask.add_argument("json", nargs="?", help="the questions as JSON, or - to read them from stdin")
     ask.add_argument("--withdraw", nargs="+", metavar=("ID", "REASON"), help="take back an open question")
+    used = tools.add_parser("programs", help="name the programs that use this computer's memory or a port (agent turns only)")
+    used.add_argument("--port", type=int, help="only what uses this port")
+    used.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args()
+    if args.tool == "programs":
+        return programs(args)
     if args.tool == "question":
         try:
             return question(args)

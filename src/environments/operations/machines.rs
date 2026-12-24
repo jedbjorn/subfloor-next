@@ -32,7 +32,7 @@ impl Session<'_> {
         };
         let receipt = format!(
             "{state} {}. {} projects selected, {} running, {} queued, {} follow-ups and {} background jobs.",
-            choice.label(),
+            choice.shown(),
             work["selected"],
             work["running"],
             work["queued"],
@@ -57,7 +57,7 @@ impl Session<'_> {
             tx,
             &format!(
                 "Offered {} to {}. A project admin can now verify it before switching.",
-                choice.label(),
+                choice.shown(),
                 q.name
             ),
         )
@@ -114,7 +114,7 @@ impl Session<'_> {
                 .is_none_or(|m| m.machine.id != HERE)
         {
             return Err(conflict(
-                "The server owner must approve this dedicated dev connection in dev_ssh_config before agent setup.",
+                "The server does not trust this machine's connection yet. DevOps proposes it with trust_device and the owner approves it with one tap.",
             ));
         }
         let mut tx = self.begin(Some(choice)).await?;
@@ -307,7 +307,7 @@ impl Session<'_> {
                 && self.login == LOCAL
                 && let Some(t) = &choice.trust
             {
-                return Err(conflict(&t.instructions(machine.id)));
+                return Err(conflict(&t.instructions(&self.app.cfg.state, machine.id)));
             }
             return Err(conflict(
                 "Restore the dev machine and its paired runner, then retry.",

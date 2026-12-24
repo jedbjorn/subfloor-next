@@ -42,12 +42,12 @@ def alert(repo, number=1, *, ecosystem="npm", package="minimist", manifest="pack
     }
 
 
-def pull(repo, number=42, *, head="a"*40, base="b"*40, bot=True):
+def pull(repo, number=42, *, head="a"*40, base="b"*40, bot=True, ref="PRIVATE_REF"):
     return {
         "number": number, "state": "open", "url": f"https://api.github.com/repos/{repo}/pulls/{number}",
         "user": ({"login": "dependabot[bot]", "id": 49699333, "type": "Bot"} if bot else
                  {"login": "someone", "id": 123, "type": "User"}),
-        "head": {"sha": head, "repo": {"full_name": repo}, "ref": "dependabot/PRIVATE_REF"},
+        "head": {"sha": head, "repo": {"full_name": repo}, "ref": "dependabot/" + ref},
         "base": {"sha": base, "repo": {"full_name": repo}},
         "title": "Bump PRIVATE_DEP from PRIVATE_VERSION", "body": "PRIVATE_PROMPT",
         "html_url": "https://private.invalid/PRIVATE_PULL_URL",

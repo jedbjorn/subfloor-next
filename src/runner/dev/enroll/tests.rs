@@ -108,7 +108,10 @@ fn config_uses_only_exact_private_literal_grants() {
     write(&config, other, 0o600);
     let win = read().unwrap().remove(0);
     assert!(!win.install);
-    assert!(win.instructions(Uuid::new_v4()).contains(".cmd"));
+    assert!(
+        win.instructions(state.path(), Uuid::new_v4())
+            .contains(".cmd")
+    );
     fs::set_permissions(state.path(), fs::Permissions::from_mode(0o755)).unwrap();
     assert!(read().is_err());
 }
@@ -312,9 +315,160 @@ async fn isolated_enrollment() {
     let mut m = machine(&manual, id);
     manual.bind(&mut m).unwrap();
     assert!(manual.install(state, &m, async { Ok(()) }).await.is_err());
-    assert!(manual.instructions(id).contains(&format!("--pair {id}")));
+    assert!(
+        manual
+            .instructions(state, id)
+            .contains(&format!("--pair {id}"))
+    );
     assert_eq!(m.inspect(state).await["runner"], true);
     write(&config, "Host dev-builder", 0o600);
     assert_eq!(machine(&manual, id).inspect(state).await["runner"], true);
     assert_eq!(m.inspect(state).await["runner"], false);
+
+    // Taking the connection back ends what runs over it. Another entry
+    // written beside it does not.
+    write(&config, CONFIG, 0o600);
+    let t = trusted_targets(state).unwrap().remove(0);
+    let mut m = machine(&t, id);
+    t.bind(&mut m).unwrap();
+    let gate = state.join("hold-transport");
+    write(&gate, "", 0o600);
+    let call = m.call(state, Some(&t), json!({"operation":"check"}), Vec::new());
+    let owner = async {
+        while fs::read_to_string(&gate).unwrap() != "held" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        write(&config, format!("{CONFIG}\nHost another\n"), 0o600);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        fs::remove_file(&config).unwrap();
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    };
+    tokio::pin!(call);
+    tokio::select! {
+        biased;
+        ended = &mut call => {
+            assert!(!config.exists(), "{ended:?}");
+            assert_eq!(ended.unwrap_err().to_string(), CHANGED);
+        }
+        () = owner => panic!("the job outlived its connection"),
+    }
+}
+
+const HOST_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKkBFq0Jm6Xn1i9v1o0q2h2m0b1o8k3m3u0h6y1r2t3s";
+
+fn entry(address: &str) -> approved::Entry<'_> {
+    approved::Entry {
+        name: "Bench",
+        platform: "linux",
+        address,
+        account: "sfdev",
+        host_key: HOST_KEY,
+    }
+}
+
+/// An entry the owner approved in the app passes the same checks as a
+/// hand-written one and pins the host key they saw.
+#[test]
+fn approved_entries_are_trusted_until_taken_back() {
+    let state = private();
+    let id = Uuid::new_v4();
+    let bench = "bench.example.ts.net";
+    approved::approve(state.path(), id, &entry(bench)).unwrap();
+    let read = || trusted_targets(state.path()).unwrap();
+    let t = read().remove(0);
+    assert_eq!(
+        (t.address.as_str(), t.name.as_deref()),
+        (bench, Some("Bench"))
+    );
+    assert!(t.install && !t.runner.contains("bench"));
+    let known = t.known_hosts.clone().unwrap();
+    assert_eq!(
+        fs::read_to_string(&known).unwrap(),
+        format!("{bench} {HOST_KEY}\n")
+    );
+    let mut m = machine(&t, id);
+    t.bind(&mut m).unwrap();
+    let args: Vec<_> = t
+        .connect(state.path(), &m)
+        .unwrap()
+        .as_std()
+        .get_args()
+        .map(|a| a.to_str().unwrap().to_owned())
+        .collect();
+    assert!(args.contains(&"-oGlobalKnownHostsFile=/dev/null".to_owned()));
+    assert!(args.contains(&format!("-oUserKnownHostsFile={}", known.display())));
+    assert!(args.contains(&"-oStrictHostKeyChecking=yes".to_owned()));
+
+    // Another host key is another target: what was bound to it stops.
+    fs::write(
+        &known,
+        format!("{bench} {}\n", HOST_KEY.replace("t3s", "t3t")),
+    )
+    .unwrap();
+    assert!(t.current(state.path()).is_err() && t.connect(state.path(), &m).is_err());
+    assert!(read().remove(0).current(state.path()).is_ok());
+    // Readable by others, or without its host key: not trusted.
+    fs::set_permissions(&known, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(read().is_empty());
+    fs::remove_file(&known).unwrap();
+    assert!(read().is_empty());
+
+    approved::approve(state.path(), id, &entry(bench)).unwrap();
+    assert_eq!(read().len(), 1);
+    // The owner's own file wins for the same machine.
+    write(
+        &state.path().join("dev_ssh_config"),
+        CONFIG.replace("guest.example.ts.net", bench),
+        0o600,
+    );
+    let kept = read();
+    assert!(kept.len() == 1 && kept[0].known_hosts.is_none());
+    fs::remove_file(state.path().join("dev_ssh_config")).unwrap();
+    approved::remove(state.path(), id).unwrap();
+    assert!(read().is_empty());
+}
+
+/// Nothing an agent can put in a proposal widens it.
+#[test]
+fn a_proposal_cannot_carry_more_than_a_dedicated_account() {
+    let state = private();
+    let ok = |e: &approved::Entry| approved::valid(state.path(), e);
+    assert!(ok(&entry("bench.example.ts.net")));
+    for address in [
+        "bench",
+        "prod.example.ts.net",
+        "a b.example.ts.net",
+        "127.0.0.1",
+    ] {
+        assert!(!ok(&entry(address)), "{address}");
+    }
+    for account in ["root", "Administrator", "sf\n    ProxyCommand x", "-oX", ""] {
+        let e = approved::Entry {
+            account,
+            ..entry("bench.example.ts.net")
+        };
+        assert!(!ok(&e), "{account}");
+    }
+    // A name that would add a word to the marker is dropped, not written.
+    let e = approved::Entry {
+        name: "x install\nHost *",
+        ..entry("bench.example.ts.net")
+    };
+    let id = Uuid::new_v4();
+    approved::approve(state.path(), id, &e).unwrap();
+    let t = trusted_targets(state.path()).unwrap().remove(0);
+    assert!(t.name.is_none());
+}
+
+#[test]
+fn a_fingerprint_reads_as_ssh_prints_it() {
+    // SHA256 of the empty key body, as `ssh-keygen -lf` would show it.
+    assert_eq!(
+        approved::fingerprint("ssh-ed25519 ").as_deref(),
+        None,
+        "a key needs a body"
+    );
+    let shown = approved::fingerprint(HOST_KEY).unwrap();
+    assert!(shown.starts_with("SHA256:") && shown.len() == 50 && !shown.ends_with('='));
 }

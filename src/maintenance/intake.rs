@@ -110,6 +110,18 @@ impl Scan {
             .execute(&mut **tx)
             .await?;
         }
+        if self.alerts.is_some() && self.pulls.is_some() {
+            sqlx::query(
+                "UPDATE maintenance_items SET covered_by=coalesce((SELECT array_agg(n::int ORDER BY n::int)
+                     FROM jsonb_array_elements_text($3->number::text) n),'{}')
+                 WHERE project_id=$1 AND repository=lower($2) AND source='alert' AND open",
+            )
+            .bind(p.id)
+            .bind(&p.repository)
+            .bind(json!(self.covered))
+            .execute(&mut **tx)
+            .await?;
+        }
         sqlx::query(
             "UPDATE maintenance_projects SET revision=revision+1,alerts=$2,prs=$3,checked_at=now()
                      WHERE project_id=$1",
@@ -131,26 +143,30 @@ impl Scan {
         base: String,
         previous: Option<Selection>,
     ) -> Api<bool> {
-        let (Some(alerts), Some(pulls)) = (&self.alerts, &self.pulls) else {
+        let (Some(alerts), Some(_)) = (&self.alerts, &self.pulls) else {
             return Err(conflict(
                 "GitHub coverage is incomplete. Check access and sync again.",
             ));
         };
         let (item, facts) = if let Some(previous) = previous {
-            if previous.pulls != *pulls || !alerts.contains(&previous.facts) {
+            // Only a pull request for this package that the person has not
+            // seen yet changes what they chose.
+            let covering = self.covering(previous.facts.number);
+            if covering.iter().any(|pull| !previous.pulls.contains(pull))
+                || !alerts.contains(&previous.facts)
+            {
                 return Err(conflict(
-                    "The alert or PR list changed. Review the latest items before preparing.",
+                    "The alert or its open PR changed. Review the latest items before preparing.",
                 ));
             }
             (previous.item, previous.facts)
         } else {
-            // PR metadata alone cannot prove which package and version it changes.
-            if !pulls.is_empty() {
-                return Ok(false);
-            }
+            // An alert whose package an open pull request updates waits for
+            // that one; the others go on.
             let next=sqlx::query_as::<_,(Uuid,DbJson<Finding>)>(
-                "SELECT id,facts FROM maintenance_status WHERE project_id=$1 AND repository=lower($2)
+                "SELECT id,facts FROM maintenance_status s WHERE project_id=$1 AND repository=lower($2)
                    AND source='alert' AND state='open' AND facts->>'version' IS NOT NULL
+                   AND EXISTS(SELECT FROM maintenance_items i WHERE i.id=s.id AND i.covered_by='{}')
                  ORDER BY array_position(ARRAY['critical','high','medium','low'],facts->>'severity'),number LIMIT 1")
                 .bind(p.id).bind(&p.repository).fetch_optional(&mut **tx).await?;
             let Some((id, facts)) = next else {
@@ -158,6 +174,7 @@ impl Scan {
             };
             (id, facts.0)
         };
+        let pulls = self.covering(facts.number);
         p.enqueue(app, tx, request, (item, facts), Task::Alert { base, pulls })
             .await?;
         Ok(true)
@@ -235,9 +252,13 @@ pub(crate) async fn recheck(app: &App, run: Uuid) -> Result<Option<Verified>> {
         .map_err(|_| anyhow::anyhow!("Maintenance check unavailable."))?;
         ensure!(
             (p.event_revision.is_none() || scan.matched)
-                && scan.alerts.is_some_and(|items| items.contains(&p.facts))
-                && scan.pulls.as_ref() == Some(&p.pulls.0),
-            "Could not reconfirm this alert and PR list. Sync maintenance and review the current items."
+                && scan.pulls.is_some()
+                && scan
+                    .covering(p.facts.number)
+                    .iter()
+                    .all(|pull| p.pulls.contains(pull))
+                && scan.alerts.is_some_and(|items| items.contains(&p.facts)),
+            "Could not reconfirm this alert, or a PR for the same package opened. Sync maintenance and review the current items."
         );
         None
     };

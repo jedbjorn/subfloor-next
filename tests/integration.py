@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import pty
+import re
 import getpass
 import socket
 import subprocess
@@ -1472,6 +1473,21 @@ def background(project):
     assert sc("kill",long)["cancel_requested"]
     check(long,"cancelled")
     assert len(sc("list","--project",pid)["jobs"])>=5
+    # A turn asks the host which program uses a port or the memory: names, no command lines.
+    holder=subprocess.Popen([sys.executable,"-c","import socket,sys,time\ns=socket.create_server(('127.0.0.1',0))\n"
+                             "print(s.getsockname()[1],flush=True)\ntime.sleep(300)","hidden-argument"],
+                            stdout=subprocess.PIPE,text=True)
+    try:
+        port=holder.stdout.readline().strip()
+        asked=request(url+"/runs",{"kind":"ask","prompt":f"Which program uses port {port} here?"})
+        said=wait_for(asked,"complete",timeout=60)["answer"]
+    finally:
+        holder.kill()
+        holder.wait()
+    assert re.search(rf"^Port {port}: python",said,re.M) and "Port 1: free" in said,said
+    assert re.search(r"^ +[\d.]+ GiB  \S",said,re.M) and re.search(rf"^ +{port}  python",said,re.M),said
+    assert "hidden-argument" not in said and "socket" not in said,said
+    print("✓ An agent learns which program uses a port or the memory, by name only",flush=True)
     assert not sql("SELECT argv FROM background_jobs WHERE argv IS NOT NULL")
     print("✓ Detached command queue, exact argv, job ownership, bounded tail, timeout, wait and cancellation",flush=True)
     started=request(url+"/runs",new)
@@ -1540,7 +1556,7 @@ def exercise(root):
         ctx = sys.modules[__name__]
         fixture.exercise(ctx, *disk.projects(ctx, root))
         return
-    if "--ops-server" in sys.argv or "--ops-ui" in sys.argv or "--ops-onboard" in sys.argv or "--ops-fleet" in sys.argv:
+    if "--ops-server" in sys.argv or "--ops-ui" in sys.argv or "--ops-onboard" in sys.argv or "--ops-fleet" in sys.argv or "--ops-limits" in sys.argv or "--ops-limits-ui" in sys.argv:
         ops_fixture.exercise(sys.modules[__name__], root)
         return
     if "--docs" in sys.argv:
@@ -2282,7 +2298,7 @@ if __name__=="__main__":
     disk_test = set(sys.argv) & {"--disk", "--disk-ui"}
     if disk_test and len(sys.argv) != 2:
         sys.exit("Run the disposable disk fixture separately.")
-    ops_test = set(sys.argv) & {"--ops-admin", "--ops-server", "--ops-ui", "--ops-onboard", "--ops-fleet"}
+    ops_test = set(sys.argv) & {"--ops-admin", "--ops-server", "--ops-ui", "--ops-onboard", "--ops-fleet", "--ops-limits", "--ops-limits-ui"}
     if ops_test and len(sys.argv) != 2:
         sys.exit("Run each disposable operations fixture separately.")
     sprint_go_test = "--sprint-go" in sys.argv or "--sprint-go-ui" in sys.argv
@@ -2601,6 +2617,10 @@ if __name__=="__main__":
                 import ops_onboard as ops_fixture
             elif "--ops-fleet" in ops_test:
                 import ops_fleet as ops_fixture
+            elif "--ops-limits" in ops_test:
+                import ops_limits as ops_fixture
+            elif "--ops-limits-ui" in ops_test:
+                import ops_limits_ui as ops_fixture
             else:
                 import ops_ui as ops_fixture
             if hasattr(ops_fixture, "install"):

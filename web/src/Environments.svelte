@@ -14,6 +14,8 @@
   import HelpLink from './HelpLink.svelte'
   import MachineWork from './MachineWork.svelte'
   import TestBox from './TestBox.svelte'
+  import TrustCard from './TrustCard.svelte'
+  import { trust } from './trust.svelte'
   import PackCard from './PackCard.svelte'
   import ComponentLines from './ComponentLines.svelte'
   import MachineRequest from './MachineRequest.svelte'
@@ -194,6 +196,8 @@
     change = undefined
     void refresh('reload')
   }
+  // A proposed connection, or the owner's answer from another screen.
+  $effect(() => { if (ws.receivedAt && view === 'Server') untrack(() => void trust.read()) })
   onMount(() => {
     void refresh(view === 'Server' ? 'reload' : 'stale')
     const reload = () => { if (!edit && !change && !busy) void refresh('background') }
@@ -323,6 +327,7 @@
       <Button onclick={() => ws.devOps()}><MessagesSquare size={15}/> DevOps</Button>
     </div>
     {#if notice}<p class="page-note good" role="status">{notice}</p>{/if}
+    {#each trust.pending as device (device.id)}<div class="approval"><TrustCard {device}/></div>{/each}
     {#if requests.length || comparison}
       <Card as="section" pad class="requests" aria-label="Dev machine requests">
         <div class="row wrap">
@@ -388,6 +393,10 @@
             <Button variant={machine.paused ? 'primary' : 'default'} disabled={busy} onclick={() => assignments(machine, 'maintenance')}>
               {machine.paused ? 'Resume' : 'Pause new work'}
             </Button>
+            {#each trust.approved.filter(d => d.address.toLowerCase() === machine.address.toLowerCase()) as d (d.id)}
+              <button class="link dim" disabled={busy || !!trust.busy} title={machine.box ? 'Ends the connection for checks and what runs over it. The test box stays in use.' : 'Ends the server’s connection and what runs over it. DevOps can propose it again.'}
+                onclick={() => trust.decide(d, 'remove')}>Take back connection</button>
+            {/each}
             {#if machine.kind !== 'local'}
               <Button disabled={busy} onclick={() => assignments(machine, 'machine')}>Edit machine</Button>
             {/if}
@@ -501,6 +510,7 @@
 {/if}
 
 <style>
+  .approval { margin-bottom: 14px }
   .machine { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto; align-items: center; gap: 18px }
   .identity { gap: 14px }
   .device { display: grid; place-items: center; width: 40px; height: 40px; flex: none; background: var(--selection); border-radius: 10px; color: var(--accent) }

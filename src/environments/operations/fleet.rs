@@ -50,6 +50,13 @@ impl Session<'_> {
                 Ok(c) => self.test_box(c, verb, handles).await,
                 Err(e) => Err(e),
             },
+            Action::BoxCommand { target, command } => match pick(&target) {
+                Ok(c) => self.box_command(c, &command, handles).await,
+                Err(e) => Err(e),
+            },
+            Action::TrustDevice { device, account } => {
+                self.trust_device(&device, &account, handles).await
+            }
             Action::PinAddon { addon } => self.pin_addon(&addon, handles).await,
             Action::ServerUpdate { verb } => self.server_update(verb).await,
             Action::CliUpdate { cli, verb } => self.cli_update(&cli, verb, handles).await,
@@ -284,7 +291,8 @@ impl Session<'_> {
         self.note(&receipt).await
     }
 
-    async fn test_box(&mut self, choice: &Choice, verb: BoxVerb, handles: &Handles) -> Api<()> {
+    /// A machine that is a test box, and its revision as the model saw it.
+    pub(super) fn test_box_of(&self, choice: &Choice, handles: &Handles) -> Api<(Uuid, i64)> {
         let m = self.tailnet(choice)?;
         let id = m.machine.id;
         let revision = handles
@@ -298,6 +306,17 @@ impl Session<'_> {
                     json!(m.name)
                 ))
             })?;
+        Ok((id, revision))
+    }
+
+    pub(super) async fn test_box(
+        &mut self,
+        choice: &Choice,
+        verb: BoxVerb,
+        handles: &Handles,
+    ) -> Api<()> {
+        let (id, revision) = self.test_box_of(choice, handles)?;
+        let m = self.tailnet(choice)?;
         drop(self.begin(Some(choice)).await?);
         // Retiring only removes records. Everything else reaches the box or
         // its VM, so the tailnet must still tag it tag:sf-test, never production.
@@ -318,9 +337,21 @@ impl Session<'_> {
                 format!("{name}'s VM {done}.")
             }
             BoxVerb::Reset => {
-                manage::reset(self.app, id, revision, &["idle", "needs_look"]).await?;
+                // What was left on a box is the server's to look at.
+                let states: &[&str] = if self.who == Who::Project {
+                    &["idle"]
+                } else {
+                    &["idle", "needs_look"]
+                };
+                manage::reset(self.app, id, revision, states).await?;
                 format!("Reset {name} to its Fresh image. The VM is off and the box is idle.")
             }
+            BoxVerb::Recheck => match manage::recheck(self.app, id, revision).await? {
+                left if left.is_empty() => {
+                    format!("Nothing is left on {name}. It is idle again.")
+                }
+                left => format!("Still on {name}:\n- {}", left.join("\n- ")),
+            },
             BoxVerb::Accept => {
                 manage::accept(self.app, id, revision).await?;
                 format!(

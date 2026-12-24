@@ -950,9 +950,12 @@ async fn execute(
         LEFT JOIN work_labels w ON w.run_id=coalesce(r.job_parent,r.id) AND w.conversation_id=c.id
             AND w.owner_login=c.owner_login AND w.project_id=c.project_id WHERE r.id=$1")
         .bind(id).fetch_optional(&app.db).await? else {
-        // Server DevOps independently checks its scope and owner receipt.
+        // DevOps independently checks its scope and the person's grant.
         return crate::ops::execute(app, id, stop).await;
     };
+    if a.role == "OPS" {
+        return crate::ops::execute(app, id, stop).await;
+    }
     let Some(grant_id) = a.grant_id else {
         bail!("Project access removed")
     };

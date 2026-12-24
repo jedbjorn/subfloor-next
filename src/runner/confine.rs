@@ -471,6 +471,9 @@ fn masks(profile: Option<&Path>) -> Masks {
                 // What people added to their chats: a turn has its own copies.
                 crate::files::FOLDER,
                 super::scratch::RELEASES,
+                // Connections the owner approved, and the server's key for them.
+                "trusted-devices",
+                "dev-ssh",
             ]
             .map(|d| server.join(d)),
         );

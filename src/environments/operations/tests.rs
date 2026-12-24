@@ -88,17 +88,97 @@ fn owner_bridge_is_scoped_to_the_current_project() {
     let request = action(json!({"action":"request","kind":"vm","platform":"linux"}));
     let merging = action(json!({"action":"merging","deploys":true}));
     for owner in [true, false] {
-        assert!(setup.allowed(true, owner) && request.allowed(true, owner));
-        assert!(merging.allowed(true, owner) && !merging.allowed(false, owner));
-        assert_eq!(attach.allowed(true, owner), owner);
-        assert!(!offer.allowed(true, owner) && !pause.allowed(true, owner));
-        assert_eq!(offer.allowed(false, owner), owner);
-        assert_eq!(pause.allowed(false, owner), owner);
-        assert!(
-            !setup.allowed(false, owner)
-                && !attach.allowed(false, owner)
-                && !request.allowed(false, owner)
-        );
+        let adm = Who::Adm { owner };
+        assert!(setup.allowed(adm) && request.allowed(adm) && merging.allowed(adm));
+        assert_eq!(attach.allowed(adm), owner);
+        assert!(!offer.allowed(adm) && !pause.allowed(adm));
+    }
+    assert!(offer.allowed(Who::Server) && pause.allowed(Who::Server));
+    for op in [&setup, &attach, &request, &merging] {
+        assert!(!op.allowed(Who::Server));
+    }
+}
+
+/// Another admin's DevOps reaches the project's own machines and nothing of
+/// the server.
+#[test]
+fn project_devops_has_a_closed_list() {
+    let allowed = [
+        json!({"action":"check","target":"m1"}),
+        json!({"action":"wait","target":"m1"}),
+        json!({"action":"request","kind":"vm","platform":"linux"}),
+        json!({"action":"cancel"}),
+        json!({"action":"message","to":"ADM","kind":"info","body":"Ready"}),
+        json!({"action":"test_box","target":"m1","do":"check"}),
+        json!({"action":"test_box","target":"m1","do":"restart"}),
+        json!({"action":"test_box","target":"m1","do":"reset"}),
+    ];
+    for op in allowed {
+        assert!(action(op.clone()).allowed(Who::Project), "{op}");
+    }
+    for op in SERVER_ONLY.iter().chain(&[
+        r#"{"action":"setup","target":"local"}"#,
+        r#"{"action":"attach","target":"m1"}"#,
+        r#"{"action":"merging","deploys":true}"#,
+        r#"{"action":"test_box","target":"m1","do":"accept"}"#,
+        r#"{"action":"test_box","target":"m1","do":"recheck"}"#,
+        r#"{"action":"test_box","target":"m1","do":"release"}"#,
+        r#"{"action":"test_box","target":"m1","do":"retire"}"#,
+    ]) {
+        let op = action(serde_json::from_str(op).unwrap());
+        assert!(!op.allowed(Who::Project));
+    }
+}
+
+const SERVER_ONLY: &[&str] = &[
+    r#"{"action":"enroll","target":"m1"}"#,
+    r#"{"action":"pause","target":"m1"}"#,
+    r#"{"action":"resume","target":"m1"}"#,
+    r#"{"action":"offer","target":"m1","request":"r1"}"#,
+    r#"{"action":"block","request":"r1","note":"x"}"#,
+    r#"{"action":"add_device","device":"d1"}"#,
+    r#"{"action":"trust_device","device":"d1","account":"sfdev"}"#,
+    r#"{"action":"box_command","target":"m1","command":"ls"}"#,
+    r#"{"action":"forget_machine","target":"m1"}"#,
+    r#"{"action":"list_vms"}"#,
+    r#"{"action":"audit"}"#,
+    r#"{"action":"read_repo","project":"p1"}"#,
+    r#"{"action":"server_update","do":"check"}"#,
+    r#"{"action":"pin_addon","addon":"a1"}"#,
+    r#"{"action":"add_project","folder":"~/Repos/app"}"#,
+];
+
+/// Without the owner's own request DevOps reads and does what can be undone.
+#[test]
+fn only_the_owner_reaches_what_cannot_be_undone() {
+    for op in [
+        json!({"action":"check","target":"m1"}),
+        json!({"action":"enroll","target":"m1"}),
+        json!({"action":"pause","target":"m1"}),
+        json!({"action":"offer","target":"m1","request":"r1"}),
+        json!({"action":"test_box","target":"m1","do":"reset"}),
+        json!({"action":"test_box","target":"m1","do":"recheck"}),
+        json!({"action":"box_command","target":"m1","command":"ls"}),
+        json!({"action":"trust_device","device":"d1","account":"sfdev"}),
+        json!({"action":"server_update","do":"check"}),
+        json!({"action":"message","to":"p1","kind":"info","body":"Ready"}),
+    ] {
+        assert!(action(op.clone()).undoable(), "{op}");
+    }
+    for op in [
+        json!({"action":"forget_machine","target":"m1"}),
+        json!({"action":"test_box","target":"m1","do":"release"}),
+        json!({"action":"test_box","target":"m1","do":"retire"}),
+        json!({"action":"pin_addon","addon":"a1"}),
+        json!({"action":"server_update","do":"schedule"}),
+        json!({"action":"server_update","do":"cancel"}),
+        json!({"action":"cli_update","cli":"codex","do":"update"}),
+        json!({"action":"add_project","folder":"~/Repos/app"}),
+        json!({"action":"import_v1","project":"p1"}),
+        json!({"action":"undo_import","project":"p1"}),
+        json!({"action":"cancel_work","work":"w1"}),
+    ] {
+        assert!(!action(op.clone()).undoable(), "{op}");
     }
 }
 
@@ -172,8 +252,8 @@ fn server_operations_take_only_a_folder_or_a_handle() {
     ] {
         let parsed = action(op.clone());
         // Server DevOps only: never a project ADM chat or another member.
-        assert!(parsed.allowed(false, true), "{op}");
-        assert!(!parsed.allowed(true, true) && !parsed.allowed(false, false));
+        assert!(parsed.allowed(Who::Server), "{op}");
+        assert!(!parsed.allowed(Who::Adm { owner: true }) && !parsed.allowed(Who::Project));
     }
     for malformed in [
         r#"{"action":"export_v1","project":"p1","program":"/bin/sh"}"#,
@@ -207,12 +287,16 @@ fn fleet_operations_take_only_handles_listed_names_and_fixed_words() {
         json!({"action":"audit","parts":["keys","access"]}),
         json!({"action":"cancel_work","work":"w1"}),
         json!({"action":"read_repo","project":"p1"}),
+        json!({"action":"wait","target":"m2"}),
+        json!({"action":"box_command","target":"m2","command":"ls /opt"}),
+        json!({"action":"trust_device","device":"d1","account":"sfdev"}),
     ] {
         let parsed = action(op.clone());
-        assert!(parsed.allowed(false, true), "{op}");
-        assert!(!parsed.allowed(true, true) && !parsed.allowed(false, false));
+        assert!(parsed.allowed(Who::Server), "{op}");
+        assert!(!parsed.allowed(Who::Adm { owner: true }));
     }
     for malformed in [
+        r#"{"action":"trust_device","device":"d1","account":"sfdev","host_key":"ssh-ed25519 AAAA"}"#,
         r#"{"action":"test_box","target":"m2","do":"create"}"#,
         r#"{"action":"test_box","target":"m2","do":"snapshot"}"#,
         r#"{"action":"test_box","target":"m2","do":"reset","snapshot":"clean"}"#,

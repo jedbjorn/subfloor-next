@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 FIXTURE_DEV = "@FIXTURE_DEV@"
@@ -14,6 +15,11 @@ args = sys.argv[1:]
 # A VM-backed box is offline while its fake virsh domain is not running.
 OFFLINE = HERE / "offline"
 if args == ["status", "--json"]:
+    gate = HERE / "hold-status"
+    if gate.exists():
+        gate.write_text("held")
+        while gate.exists():
+            time.sleep(.05)
     status = json.loads((HERE / "status.json").read_text())
     for peer in status["Peer"].values():
         if (OFFLINE / peer["DNSName"].rstrip(".")).exists():

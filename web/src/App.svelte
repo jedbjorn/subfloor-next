@@ -40,7 +40,7 @@
   const icons = { Chats: MessagesSquare, Sprints: Columns3, Decisions: BookCheck, Settings: Settings2,
     Docs: Library, Roadmap: Map, Flags: Flag, Admin: Terminal }
   let visibleTabs = $derived(tabs.filter(t => t !== 'Admin' || ws.project?.role === 'admin'))
-  let devOps = $derived(ws.data?.is_owner && !!ws.route.ops)
+  let devOps = $derived(!!ws.opsPlace && !!ws.route.ops)
   let showWorkspace = $derived(!!ws.project && !devOps && !ws.route.global && !ws.route.research)
   const primary: Tab[] = ['Chats', 'Sprints', 'Docs']
   let tabsWidth = $state(0)
@@ -100,7 +100,7 @@
   function visit(item: CheckItem, review = false) {
     checking = false
     if (item.role === 'OPS') {
-      ops.visit(item.conversation_id)
+      ops.visit(item.conversation_id, item.project_id)
       return
     }
     // Even the selected chat may be scrolled into old turns or filtered out.

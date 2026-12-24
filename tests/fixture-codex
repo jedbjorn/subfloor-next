@@ -660,7 +660,7 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
             "arguments":{"command":["sh","-c",command]}}}),flush=True)
         read = json.loads(sys.stdin.readline())
         assert read["id"] == 93 and read["result"]["success"]
-        assert "minimist" in read["result"]["contentItems"][0]["text"]
+        assert ("requests" if "requests-5.0 (pip)" in prompt else "minimist") in read["result"]["contentItems"][0]["text"]
     if reviewing and "REV_UNCHANGED_READ" in prompt:
         assert "a - b" in ran("cat candidate/calculator.py")
     if reviewing and "REV_LARGE_READ" in prompt and "REV_BY_SHELL" not in prompt:
@@ -812,6 +812,10 @@ if readonly:
     elif "Are the drafts still there" in request:
         kept = sorted(p.name for p in Path("/tmp/.subfloor-outputs").glob("*/*") if p.is_file())
         answer = "Kept: " + ", ".join(kept)
+    elif "Which program uses port" in request:
+        port = re.search(r"port (\d+)", request).group(1)
+        answer = "\n".join(subprocess.check_output(["sc","programs",*args],text=True)
+                           for args in (["--port",port], ["--port","1"], []))
     elif "Show me a long job log" in request:
         def job(*args):
             return json.loads(subprocess.check_output(["sc","job",args[0],"--json",*args[1:]],text=True))

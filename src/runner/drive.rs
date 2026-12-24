@@ -171,6 +171,7 @@ pub(super) async fn observe(
         let (checkout, tree) = flat
             .as_ref()
             .map_or((checkout, tree), |f| (&f.checkout, f.tree.as_str()));
+        let browser = super::project_browsers(checkout, tree, packs).await?;
         let scratch = super::scratch::drive()?;
         let dir = scratch.path().join("checkout");
         fs::create_dir(&dir).await?;
@@ -184,9 +185,8 @@ pub(super) async fn observe(
                 Guard::Baseline(lease) => lease.authorized().await?,
             }
         }
-        super::browser_matches(&dir, packs)?;
         let mut cmd = sandbox(&dir, &scratch, false)?;
-        cmd.args(crate::components::browser::sandbox_args(packs)?);
+        cmd.args(crate::components::browser::sandbox_args(packs, browser)?);
         cmd.args([
             "--ro-bind-try",
             "/etc/fonts",

@@ -4,9 +4,9 @@ WITH conversation AS (
         SELECT string_agg((CASE WHEN i.decision THEN E'\n' ELSE E'\nOperator update: ' END)||i.body,'' ORDER BY i.created_at,i.position)
         FROM operator_updates i WHERE i.run_id=runs.id),'') AS prompt
     FROM runs WHERE conversation_id=$1 AND id<>$2 AND answer<>''
-        -- ADM advice may summarize admin-only assignments. A restored or
+        -- ADM and a project's DevOps may summarize admin-only assignments. A restored or
         -- changed membership starts with the newly authorized facts alone.
-        AND ((SELECT role FROM conversations WHERE id=$1)<>'ADM' OR EXISTS(
+        AND ((SELECT role<>'ADM' AND (role<>'OPS' OR project_id IS NULL) FROM conversations WHERE id=$1) OR EXISTS(
             SELECT FROM conversations c JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
             WHERE c.id=$1 AND (m.grant_id=runs.setup_grant OR split_part(session_scope,'/',2)=md5(m.grant_id::text))))
         AND status IN ('complete','verified','blocked','failed')

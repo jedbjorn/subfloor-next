@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 args = sys.argv[1:]
 at = args.index("--")
 options, alias, command = args[:at], args[at + 1], args[at + 2:]
-assert options[options.index("-F") + 1].endswith("/dev_ssh_config"), options
+assert options[options.index("-F") + 1].endswith("/dev_ssh_config") or options[:2] == ["-F", "none"], options
 assert {"-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oServerAliveInterval=15",
         "-oServerAliveCountMax=4"} <= set(options), options
 if "-G" in options:

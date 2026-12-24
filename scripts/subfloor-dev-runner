@@ -35,7 +35,7 @@ MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
 MAX_BROWSERS = 1024 * 1024 * 1024
 MAX_UNPACKED = 3 * 1024 * 1024 * 1024
-RUNNER_VERSION = "1.5.1"
+RUNNER_VERSION = "1.6.0"
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1, "browser": 1},
@@ -47,8 +47,10 @@ if SYSTEM == "macos" and platform.machine() != "arm64":
 VERSION = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}")
 DESKTOP_PORT = 8765
 # Playwright's browser builds, as the host delivered them. One version is
-# kept; Linux binds it read-only at the same path on every target.
+# kept; Linux binds it read-only at the same path on every target. Projects
+# whose lockfile names another version have theirs beside it.
 BROWSERS = PAIR.with_name("components") / "browser"
+PROJECT_BROWSERS = BROWSERS.with_name("project-browsers")
 BROWSER_MOUNT = "/opt/subfloor/browser"
 MARKER = ".subfloor-component.json"
 PLAIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
@@ -361,14 +363,14 @@ def linux_sandbox(root, repo=None, browser=None):
     env = dict(PATH="/usr/local/bin:/usr/bin:/bin", LANG="C.UTF-8", HOME="/home/subfloor", NO_COLOR="1")
     if browser:
         mount = f"{BROWSER_MOUNT}/{browser['version']}"
-        command += ["--ro-bind", str(BROWSERS / browser["version"]), mount]
+        command += ["--ro-bind", browser["folder"], mount]
         env.update(browser_env(mount, browser))
     command += ["--chdir", "/workspace", "--"]
     return command, env
 
 
 def sandbox_drive(request, repo, root):
-    browser = browser_status(BROWSERS) if "browser" in request["packs"] else None
+    browser = check_browser(request) if "browser" in request["packs"] else None
     command, env = linux_sandbox(root, repo, browser)
     command += ["/usr/bin/python3", "-I", "-c", Path(__file__).read_text(), "--observe"]
     room = proof_room(request)
@@ -696,17 +698,36 @@ def browser_marker(folder, version=None):
     return marker
 
 
-def browser_status(root):
-    """The one complete version under root, if there is one."""
+def browser_versions(root):
+    """The complete versions under root, oldest first."""
     found = []
     with contextlib.suppress(OSError):
         for entry in root.iterdir():
             if VERSION.fullmatch(entry.name) and not entry.is_symlink() and entry.is_dir():
                 marker = browser_marker(entry)
                 if marker:
-                    found.append(marker)
+                    found.append(dict(marker, folder=str(entry)))
     found.sort(key=lambda m: tuple(map(int, m["version"].split("."))))
+    return found
+
+
+def browser_status(root):
+    """The one complete version under root, if there is one."""
+    found = browser_versions(root)
     return found[-1] if found else None
+
+
+def check_browser(request):
+    """The browsers for one check: the project's version where it names one."""
+    wanted = request.get("browser")
+    if wanted is None:
+        found = browser_status(BROWSERS)
+    else:
+        found = next((b for b in browser_versions(PROJECT_BROWSERS) if b["version"] == wanted), None)
+        if found:
+            os.utime(Path(found["folder"]) / MARKER)
+    require(found)
+    return found
 
 
 def unzip_into(archive, target):
@@ -813,10 +834,11 @@ def install_browser(request, root, dest):
     if not replace_folder(stage, final):
         shutil.rmtree(stage, ignore_errors=True)
         return dict(result, outcome="busy")
-    # One version is kept: the one just installed. A file still in use on
+    # One version is kept: the one just installed. Of the projects' versions,
+    # those a check used within a month stay too. A file still in use on
     # Windows is removed with the next version.
     for entry in dest.iterdir():
-        if entry.name != final.name:
+        if entry.name != final.name and not (request.get("project") and used_lately(entry)):
             if entry.is_dir() and not entry.is_symlink():
                 shutil.rmtree(entry, ignore_errors=SYSTEM == "windows")
             else:
@@ -825,8 +847,15 @@ def install_browser(request, root, dest):
     return dict(result, outcome="installed", installed_version=status and status["version"])
 
 
+def used_lately(folder):
+    with contextlib.suppress(OSError):
+        return time.time() - (folder / MARKER).stat().st_mtime < 30 * 86400
+    return False
+
+
 def browser_request(request):
-    require("browser" in PACK_VERSIONS.get(SYSTEM, {}) and set(request) == {
+    require(request.get("project", True) is True)
+    require("browser" in PACK_VERSIONS.get(SYSTEM, {}) and set(request) - {"project"} == {
         "protocol", "operation", "machine", "id", "version", "sha256", "size", "signer",
         "archives", "chrome", "chrome_version"})
     archives = request["archives"]
@@ -898,9 +927,8 @@ def verify(request, revit, root):
         if "revit" in request["packs"]:
             env["REVIT_EXE"] = str(revit)
         if "browser" in request["packs"]:
-            browser = browser_status(BROWSERS)
-            require(browser)
-            env.update(browser_env(str(BROWSERS / browser["version"]), browser))
+            browser = check_browser(request)
+            env.update(browser_env(browser["folder"], browser))
         sockets = root
         # A long home path can exceed the Unix socket limit. On Linux keep
         # a short name for this same directory until the add-ons have stopped.
@@ -1017,10 +1045,12 @@ def main():
         if "browser" in versions and request["operation"] == "status" and ready:
             browser = browser_status(BROWSERS)
             result.setdefault("components", {})["playwright-browsers"] = dict(version=browser and browser["version"])
+            result["project_browsers"] = [b["version"] for b in browser_versions(PROJECT_BROWSERS)]
         if request["operation"] == "component" and ready:
             with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch, ignore_cleanup_errors=True) as tmp:
                 if request["id"] == "playwright-browsers":
-                    result["component"] = install_browser(request, Path(tmp), BROWSERS)
+                    result["component"] = install_browser(
+                        request, Path(tmp), PROJECT_BROWSERS if request.get("project") else BROWSERS)
                 else:
                     result["component"] = install_component(request, Path(tmp))
         if request["operation"] == "test" and ready:
@@ -1029,6 +1059,10 @@ def main():
             result.update(run=request["run"], pack=request["pack"], version=request["version"],
                           revit_year=year, passed=bool(observed), observed=observed)
         if request["operation"] in ("verify", "drive"):
+            if "browser" in request:
+                require("browser" in versions and type(request["browser"]) is str
+                        and VERSION.fullmatch(request["browser"]))
+                tools = tools + ["browser"]
             require(ready and set(request["packs"]).issubset(tools))
             result.update(tree=request["tree"],run=request["run"])
             if year:

@@ -3,11 +3,15 @@ import { reference } from './references'
 export const modes = { off: 'Off', advisory: 'Advisory', required: 'Required' }
 export type BotSource = {
   number: number; package: string; from: string; to: string
+  /** Records without it are npm. */
+  ecosystem?: string
+  /** What it changes, where it is more than one direct npm package. */
+  files?: string[]
   base: string; head: string; tree: string; repository: string
 }
 
-export function botLabel(source: Pick<BotSource, 'number' | 'package'>) {
-  return reference({ number: source.number, title: source.package + ' (npm)' }, 'PR')
+export function botLabel(source: Pick<BotSource, 'number' | 'package' | 'ecosystem'>) {
+  return reference({ number: source.number, title: source.package + ' (' + (source.ecosystem ?? 'npm') + ')' }, 'PR')
 }
 
 // Only the original tree can use the Dependabot PR. A repaired tree

@@ -6,8 +6,9 @@ use crate::{
     App,
     api::{Turn, enqueue},
     models::Selection,
+    ops::{Cause, Place},
 };
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use std::time::Duration;
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -71,7 +72,8 @@ struct Due {
 }
 
 /// The turn that asked while its work is not over, also paused at a limit or
-/// after its review rounds; else the one its chat has running meanwhile.
+/// after its review rounds; else the one its chat has running meanwhile. An
+/// answer waits while its person cannot use that chat.
 const DUE_NOW: &str = "SELECT a.id,a.owner_login,a.project_id,a.role,a.conversation_id,a.title,t.id AS turn,
         coalesce(t.status='running' AND t.input_open,false) AS open
      FROM question_answers a LEFT JOIN LATERAL (
@@ -80,7 +82,8 @@ const DUE_NOW: &str = "SELECT a.id,a.owner_login,a.project_id,a.role,a.conversat
                   AND (r.resume_at IS NOT NULL OR r.delivery->>'stage' IN ('limited','escalated')))))
               OR (r.conversation_id=a.conversation_id AND r.status='running' AND r.delivery IS NULL))
         ORDER BY r.id=a.asked_run DESC LIMIT 1) t ON true
-     WHERE a.delivered_at IS NULL AND a.run_id IS NULL AND a.retry_at<=now() ORDER BY a.created_at LIMIT 100";
+     WHERE a.delivered_at IS NULL AND a.run_id IS NULL AND a.retry_at<=now()
+       AND role_open(a.project_id,a.role,a.owner_login) ORDER BY a.created_at LIMIT 100";
 
 async fn deliver(app: &App) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>(
@@ -167,9 +170,10 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
     if last.as_ref().is_some_and(|l| l.busy) {
         return Ok(());
     }
-    let rows = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, bool, bool, Option<Uuid>, Option<String>)>(
+    let rows = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, bool, bool, Option<Uuid>, Option<String>, bool)>(
         "SELECT a.id,a.body,a.asked_run,coalesce(r.delivery IS NOT NULL,false),coalesce(r.setup_grant IS NOT NULL,false),r.role_message,
-            CASE WHEN r.answer='' OR r.status NOT IN ('complete','verified','blocked','failed') THEN left(r.prompt,4000) END
+            CASE WHEN r.answer='' OR r.status NOT IN ('complete','verified','blocked','failed') THEN left(r.prompt,4000) END,
+            a.passed_on
          FROM question_answers a LEFT JOIN runs r ON r.id=a.asked_run
          WHERE (a.id=$1 OR a.conversation_id=$2) AND a.delivered_at IS NULL AND a.run_id IS NULL
            AND (r.id IS NULL OR NOT (r.status IN ('queued','running') OR (r.status='blocked'
@@ -187,7 +191,8 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
     let (mut own, mut reviewed) = (false, false);
     // The answer gives the new turn no more than the turn that asked had.
     let (mut setup, mut message) = (true, None);
-    for (id, body, asked, delivered, granted, from, request) in rows {
+    let mut second_hand = false;
+    for (id, body, asked, delivered, granted, from, request, passed_on) in rows {
         if !prompt.is_empty() && prompt.len() + body.len() > 30_000 {
             break;
         }
@@ -200,6 +205,7 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
         reviewed |= delivered;
         setup &= granted;
         message = message.or(from);
+        second_hand |= passed_on;
         if let Some(request) = request.filter(|r| !stopped.contains(r)) {
             stopped.push(request);
         }
@@ -215,18 +221,31 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
         prompt += "\nThe work that asked this has ended. Check whether its result still fits the answer. If it does not, say what to change and offer to start it.";
     }
     let run = match due.project_id {
-        None => {
-            // Woken by a role's message, it only read: it still does.
+        project if due.role == "OPS" => {
+            // The owner's answer is their own word. One a role passed on
+            // gives the turn no more than the turn that asked had.
+            let cause = if second_hand {
+                Cause::asked(&mut tx, &ids).await?
+            } else {
+                Cause::Owner
+            };
+            let place = Place {
+                login: due.owner_login.clone(),
+                project,
+            };
             crate::ops::wake(
                 &mut tx,
                 app,
+                &place,
                 due.conversation_id,
                 &due.title,
                 &prompt,
                 message,
+                cause,
             )
             .await?
         }
+        None => bail!("Only DevOps asks without a project"),
         Some(project) => {
             // A Build that asked goes on as a Build; anything else as an Ask.
             let build = own

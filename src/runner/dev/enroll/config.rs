@@ -21,15 +21,46 @@ const TAILNET: &str =
 const PRIVATE: &str =
     "Keep dev_ssh_config as a private 0600 file in the server’s private state directory.";
 
+/// What the owner wrote in dev_ssh_config, then what they approved in the
+/// app. An approved entry that is damaged, or repeats a machine, a name or an
+/// alias, is not trusted.
 pub(crate) fn trusted_targets(state: &Path) -> Result<Vec<Target>> {
-    let path = state.join("dev_ssh_config");
+    let mut targets = match private(state, &state.join("dev_ssh_config"), true)? {
+        Some((body, pin)) => parse(&body, pin)?,
+        None => Vec::new(),
+    };
+    for path in super::approved::files(state) {
+        if let Some(target) = approved(state, &path)
+            && targets.iter().all(|t| !t.repeats(&target))
+        {
+            targets.push(target);
+        }
+    }
+    Ok(targets)
+}
+
+fn approved(state: &Path, path: &Path) -> Option<Target> {
+    let known = super::approved::known_hosts(path);
+    let (body, pin) = private(state, path, true).ok()??;
+    let (_, key) = private(state, &known, false).ok()??;
+    let pin = Sha256::new().chain_update(pin).chain_update(key).finalize();
+    let mut found = parse(&body, pin.into()).ok()?;
+    let mut target = found.pop().filter(|_| found.is_empty())?;
+    target.known_hosts = Some(known);
+    Some(target)
+}
+
+/// One private file of the server and a mark that changes with it. None when
+/// it is not there, or grants nothing where it should be `marked`.
+fn private(state: &Path, path: &Path, marked: bool) -> Result<Option<(String, [u8; 32])>> {
+    let folder = path.parent().context(PRIVATE)?;
     let file = match File::options()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open(&path)
+        .open(path)
     {
         Ok(f) => f,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(_) => bail!(PRIVATE),
     };
     let meta = file.metadata().context(PRIVATE)?;
@@ -39,8 +70,8 @@ pub(crate) fn trusted_targets(state: &Path) -> Result<Vec<Target>> {
         .read_to_string(&mut body)
         .context(PRIVATE)?;
     ensure!(body.len() <= LIMIT as usize, PRIVATE);
-    if !body.lines().any(|line| line.trim_start().starts_with(MARK)) {
-        return Ok(Vec::new());
+    if marked && !body.lines().any(|line| line.trim_start().starts_with(MARK)) {
+        return Ok(None);
     }
 
     // SAFETY: geteuid has no arguments.
@@ -54,7 +85,7 @@ pub(crate) fn trusted_targets(state: &Path) -> Result<Vec<Target>> {
         PRIVATE
     );
     let root = Path::new("/").metadata().context(PRIVATE)?.uid();
-    for dir in state.ancestors() {
+    for dir in folder.ancestors() {
         let d = dir.symlink_metadata().context(PRIVATE)?;
         let system =
             d.uid() == 0 || (d.uid() == root && matches!(dir.to_str(), Some("/" | "/tmp")));
@@ -64,7 +95,7 @@ pub(crate) fn trusted_targets(state: &Path) -> Result<Vec<Target>> {
                 && (d.mode() & 0o022 == 0 || (system && d.mode() & 0o1000 != 0)),
             PRIVATE
         );
-        if dir == state {
+        if dir == state || dir == folder {
             ensure!(d.uid() == uid && d.mode() & 0o777 == 0o700, PRIVATE);
         }
         // A checkout cannot grant itself access by writing an SSH marker.
@@ -93,7 +124,8 @@ pub(crate) fn trusted_targets(state: &Path) -> Result<Vec<Target>> {
     ] {
         hash.update(n.to_le_bytes());
     }
-    parse(&body, hash.chain_update(body.as_bytes()).finalize().into())
+    let pin = hash.chain_update(body.as_bytes()).finalize().into();
+    Ok(Some((body, pin)))
 }
 
 fn identifier(s: &str) -> bool {
@@ -103,6 +135,11 @@ fn identifier(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
         && !s.to_ascii_lowercase().contains("prod")
         && !s.eq_ignore_ascii_case("localhost")
+}
+
+/// A display name an entry can carry.
+pub(super) fn label(s: &str) -> bool {
+    identifier(s) && s.len() <= 64 && !s.eq_ignore_ascii_case("local")
 }
 
 fn host(s: &str) -> bool {
@@ -131,7 +168,7 @@ fn identity_path(s: &str) -> bool {
             })
 }
 
-fn parse(body: &str, pin: [u8; 32]) -> Result<Vec<Target>> {
+pub(super) fn parse(body: &str, pin: [u8; 32]) -> Result<Vec<Target>> {
     let mut targets = Vec::new();
     let mut names = HashSet::new();
     let mut lines = body.lines().map(str::trim).peekable();
@@ -167,7 +204,7 @@ fn parse(body: &str, pin: [u8; 32]) -> Result<Vec<Target>> {
             [label] => Some(
                 label
                     .strip_prefix("name=")
-                    .filter(|s| identifier(s) && s.len() <= 64 && !s.eq_ignore_ascii_case("local"))
+                    .filter(|s| self::label(s))
                     .context(INVALID)?
                     .to_string(),
             ),
@@ -264,6 +301,7 @@ fn parse(body: &str, pin: [u8; 32]) -> Result<Vec<Target>> {
             user: user.context(INVALID)?.into(),
             identity: identity.context(INVALID)?.into(),
             port: port.unwrap_or(22),
+            known_hosts: None,
             install,
             choice: format!("dev-{}", &format!("{id:x}")[..16]),
         });

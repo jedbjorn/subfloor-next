@@ -145,21 +145,24 @@ impl Event {
 
     // Nothing from the signed body supplies a path, command or model input.
     // All reads finish before the project and common admission locks resume.
-    async fn candidate<'s>(
+    async fn candidate(
         &self,
         app: &App,
         p: &Project,
         receipt: &Receipt,
-        scan: &'s Scan,
-    ) -> Result<Task<'s>, &'static str> {
+        scan: &Scan,
+    ) -> Result<Task, &'static str> {
         let pulls = scan
             .pulls
             .as_deref()
             .ok_or("Sync GitHub and check the PR list.")?;
         match self.kind {
             Kind::Alert => {
+                let pulls = scan.covering(self.number);
                 if !pulls.is_empty() {
-                    return Err("Review open Dependabot PRs for overlap before preparing a fix.");
+                    return Err(
+                        "An open Dependabot PR may already update this package. Check that PR first.",
+                    );
                 }
                 let base = runner::validate_repo(p.path.as_ref())
                     .await
@@ -333,7 +336,7 @@ impl Receipt {
         p: &Project,
         scan: &Scan,
         event: &Event,
-        candidate: Option<Result<Task<'_>, &'static str>>,
+        candidate: Option<Result<Task, &'static str>>,
     ) -> Api<Outcome> {
         if scan.pulls.is_none()
             || (scan.alerts.is_none() && !(self.paid && matches!(event.kind, Kind::Pull { .. })))
@@ -366,9 +369,10 @@ impl Receipt {
             Some(Err(reason)) => return Ok(Outcome::Held(reason)),
         };
         if let Task::Verify(pr) = &task {
-            sqlx::query("INSERT INTO maintenance_event_labels VALUES($1,$2,'npm')")
+            sqlx::query("INSERT INTO maintenance_event_labels VALUES($1,$2,$3)")
                 .bind(self.id)
                 .bind(&pr.package)
+                .bind(&pr.ecosystem)
                 .execute(&mut **tx)
                 .await?;
         }

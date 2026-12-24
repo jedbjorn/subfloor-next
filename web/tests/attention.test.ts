@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { githubNotice, highest, levelLabels, projectLevel, projectSettingsLabel, rollup, serverLabel, type AttentionItem } from '../src/attention.ts'
+import { devopsLabel, githubNotice, highest, levelLabels, projectLevel, projectSettingsLabel, rollup, serverLabel, type AttentionItem } from '../src/attention.ts'
 
 test('the highest level wins and nothing is neutral', () => {
   assert.equal(highest(), 'none')
@@ -23,7 +23,7 @@ test('project activity maps into the shared levels', () => {
 test('the drawer rolls up projects and settings', () => {
   const clear = rollup({ a: 'idle', b: 'idle' }, [])
   assert.deepEqual(clear, { drawer: 'none', settings: 'none', areas: { connections: 'none', vault: 'none', research: 'none', server: 'none' },
-    activity: { a: 'none', b: 'none' }, projectSettings: {}, projectTokens: {}, projectGithub: {}, server: 'none', exposure: 'none' })
+    activity: { a: 'none', b: 'none' }, projectSettings: {}, projectTokens: {}, projectGithub: {}, server: 'none', exposure: 'none', devops: 'none' })
   assert.equal(rollup({ a: 'running', b: 'finished' }, []).drawer, 'blue')
   assert.equal(rollup({ a: 'finished' }, []).drawer, 'green')
 
@@ -112,4 +112,14 @@ test('a newer server version leads to Global settings → Server, which needs no
   assert.equal(result.settings, 'amber')
   assert.equal(result.areas.server, 'amber')
   assert.equal(result.drawer, 'amber')
+})
+
+test('what waits in DevOps shows on its entry and in the drawer', () => {
+  const question: AttentionItem = { area: 'devops', source: 'devops-question', level: 'amber' }
+  const levels = rollup({}, [question])
+  assert.equal(levels.devops, 'amber')
+  assert.equal(levels.drawer, 'amber')
+  assert.equal(levels.server, 'none')
+  assert.equal(devopsLabel([question]), 'DevOps has a question')
+  assert.equal(devopsLabel([question, { ...question, source: 'trust-approval' }]), 'A machine waits for your approval')
 })

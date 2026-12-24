@@ -22,7 +22,7 @@
   let hold = $derived(p.paused ? 'Dev target paused.' : needsSetup ? 'Save the required dev checks.'
     : open.some(active) ? 'One fix at a time per project.' : '')
   let fixes = $derived(!p.run_by && preparing(p.mode))
-  let overlap = $derived(hasPR(p))
+  let pulls = $derived(hasPR(p))
   const alertKinds = { integration: 'Needs integration', blocked: 'Blocked', deployment: 'Needs my deployment' }
   const setup = {
     unconfigured: 'Set up a private ntfy profile on the server.',
@@ -69,13 +69,16 @@
       {#if alert}
         {#if item.version}First patched in <code>{item.version}</code>{:else}<Status state="warning" label="No patch listed" size="dense" written/>{/if}
         <div class="dim small"><bdi>{item.manifest}</bdi> · {item.advisory}</div>
+        {#if item.state !== 'closed' && item.covered_by?.length}
+          <div class="dim small">Waits for {item.covered_by.map(n => 'PR #' + n).join(', ')}, which may already update this package</div>
+        {/if}
       {:else}
         {const source = $derived(item.bot_pr)}
         {const receipt = $derived(source?.receipt)}
         {const reason = $derived(prStatus(item))}
         {#if source}
-          <strong>{samePR(item) ? 'Locked' : 'Earlier · ' + source.package}</strong>
-          <code>{source.from}</code> → <code>{source.to}</code>
+          <strong>{!samePR(item) ? 'Earlier · ' + source.package : source.from ? 'Locked' : 'Dependency update PR'}</strong>
+          {#if source.from}<code>{source.from}</code> → <code>{source.to}</code>{/if}
         {:else}
           <strong>Dependency update PR</strong>
         {/if}
@@ -151,7 +154,7 @@
         <RefreshCw size={14} class={busy ? 'spin' : ''}/> Sync GitHub
       </Button>
       {#if fixes}
-        <Button variant="primary" disabled={disabled || !!hold || overlap}
+        <Button variant="primary" disabled={disabled || !!hold}
           onclick={() => show({ kind: 'work', project: p })}>Pick up one</Button>
       {/if}
     {/if}
@@ -228,16 +231,14 @@
       </p>
     {/if}
     {#if noPickup}<p class="small" role="status">No new fix shown after this sync.</p>{/if}
-    {#if overlap}
+    {#if pulls && !(fixes && p.pr_local)}
       <p class="small">
         {#if !fixes}
           <button class="link" disabled={disabled} onclick={() => show({ kind: 'mode', project: p })}>Set up reviewed fixes</button>
           to verify PRs.
-        {:else if !p.pr_local}
+        {:else}
           PR verification needs local Linux.
           <button class="link" onclick={() => settings('dev')}>Dev settings</button>
-        {:else}
-          Open Dependabot PRs block alert pickup.
         {/if}
       </p>
     {/if}

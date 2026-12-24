@@ -9,7 +9,7 @@ import time
 import testbox
 from testbox import DOMAIN, VMBOX
 
-NEEDS_LOOK = "This test box needs a look. Ask the owner."
+NEEDS_LOOK = testbox.NEEDS_LOOK
 
 
 class Snap(testbox.Box):
@@ -39,6 +39,7 @@ class Snap(testbox.Box):
         assert not [c for c in self.calls("snapshot-delete") if "clean" in c], self.calls("snapshot-delete")
 
     def reset_items(self):
+        self.until(lambda: not self.owner()["box"].get("devops"), "DevOps's turn to end")
         return [i for i in self.h.request("attention")["items"] if i["source"] == "test-box-reset"]
 
 
@@ -219,7 +220,7 @@ def unknown_revert(box):
     box.inject({"snapshot-revert": "unknown"})
     (box.signals / "go").touch()
     result = box.record("snaphold-2", timeout=90)
-    assert result["release"]["message"] == "The box could not be reset. The owner will look at it.", result
+    assert result["release"]["message"] == "The box could not be reset. DevOps will look at it.", result
     box.finished(run)
     time.sleep(6)
     assert len(box.calls("snapshot-revert")) == before + 1, "an unknown revert is never retried"

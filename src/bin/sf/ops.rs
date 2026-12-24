@@ -9,6 +9,9 @@ pub(super) struct Command {
     /// Read or continue an existing private DevOps chat
     #[arg(long)]
     conversation: Option<Uuid>,
+    /// As a project's admin: talk to DevOps about this project
+    #[arg(long)]
+    project: Option<Uuid>,
     /// Repeat this ID and the original arguments to recover a submission
     #[arg(long, requires = "prompt")]
     request_id: Option<Uuid>,
@@ -27,11 +30,12 @@ pub(super) struct Command {
 impl Command {
     pub(super) fn build(self, client: &Client, base: &str) -> RequestBuilder {
         let Some(prompt) = self.prompt else {
-            let req = client.get(format!("{base}/ops"));
-            return match self.conversation {
-                Some(id) => req.query(&[("conversation_id", id)]),
-                None => req,
-            };
+            let named = [
+                ("conversation_id", self.conversation),
+                ("project", self.project),
+            ];
+            let named: Vec<_> = named.into_iter().filter(|(_, id)| id.is_some()).collect();
+            return client.get(format!("{base}/ops")).query(&named);
         };
         let id = self.request_id.unwrap_or_else(Uuid::new_v4);
         let choice = self
@@ -40,7 +44,7 @@ impl Command {
         eprintln!("If the reply is lost, repeat this command with --request-id {id}");
         client.post(format!("{base}/ops/runs")).json(&json!({
             "prompt":prompt, "conversation_id":self.conversation, "request_id":id,
-            "choice":choice, "save_choice":self.save_choice
+            "choice":choice, "save_choice":self.save_choice, "project":self.project
         }))
     }
 }

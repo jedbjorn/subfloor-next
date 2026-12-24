@@ -388,8 +388,18 @@ class Workspace {
     this.routeTo(route)
   }
 
-  devOps() {
+  /** Whose DevOps this person may chat with: the server's, or as an admin the open project's. */
+  get opsPlace(): 'server' | 'project' | undefined {
+    if (this.data?.is_owner) return 'server'
+    return this.data && this.project?.role === 'admin' ? 'project' : undefined
+  }
+
+  /** `project`: for an admin's DevOps of a project that is not the open one. */
+  devOps(project = this.route.project) {
     if (this.data?.is_owner) this.navigate({ ops: '1' })
+    else if (project && project !== this.route.project) {
+      this.navigate({ tab: 'Chats', project, conversation: undefined, draft: undefined, context: undefined, stream: undefined, ops: '1' })
+    } else if (this.opsPlace) this.navigate({ ops: '1' })
   }
 
   switchProject(project?: string) {

@@ -32,3 +32,9 @@ test('dev hints show on a test box only when it is also used for dev', () => {
   assert.equal(forDev(machine({ selected: 1 })), true)
   assert.equal(forDev(machine({ observation: { available: true, runner: true, tools: [], detail: '' } })), true)
 })
+
+test('a box DevOps cleans says so and waits for no one', () => {
+  const look = { reason: 'changes' as const }
+  assert.equal(boxState({ ...box, state: 'needs_look', look, devops: true }), 'DevOps is cleaning it')
+  assert.equal(boxState({ ...box, state: 'needs_look', look }), 'Needs a look')
+})

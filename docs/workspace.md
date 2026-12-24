@@ -68,7 +68,7 @@ In **Chats**, choose a role and select **New chat**. Each chat keeps its own his
 | A planned feature | Discuss it with PLN in a team, then [launch the sprint](delivery.md#start-a-sprint-from-chat) |
 | A second opinion | REV in a team, or [review a spec](delivery.md#review-a-spec-or-recover-an-edit) |
 | A working dev target | [ADM](admin.md#give-adm-a-setup-goal) as a project admin |
-| A shared machine | [DevOps](admin.md#give-devops-a-server-goal) as the server owner |
+| A shared machine | [DevOps](admin.md#give-devops-a-server-goal) as the server owner, or your project's machines as [its admin](admin.md#devops-for-project-admins) |
 
 Use the model name by the composer for a [one-off change](models.md#choose-a-lead). **Settings → Model presets** is where you set a lasting preference. These choices belong to your account in this project.
 

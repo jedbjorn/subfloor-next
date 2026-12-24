@@ -29,6 +29,9 @@ zeroize = "1"
 reqwest = {version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"]}
 futures-util = { version = "0.3", default-features = false }
 
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
 [profile.dev]
 debug = 0
 incremental = false

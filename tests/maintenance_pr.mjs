@@ -34,7 +34,7 @@ await page.route('**/*', route => {
 })
 const button = (name, scope = page) => scope.getByRole('button', { name, exact:true })
 const calc = page.getByRole('article', { name:'Calculator' })
-const row = calc.getByRole('listitem').filter({ hasText:'PR #42' })
+const row = calc.getByRole('listitem').filter({ hasText:'PR #42', hasNotText:'Alert #' })
 const verify = button('Verify PR', row)
 const dialog = page.getByRole('dialog')
 const confirm = button('Queue reviewed Build', dialog)
@@ -299,8 +299,8 @@ async function optin() {
   assert.equal(await action.inputValue(), 'sync')
   await id.fill(repoId)
   for (const [value, label, scope] of [
-    ['verify_pr', 'Verify supported PRs', /Alerts only sync/],
-    ['prepare_and_verify', 'Fixes + PR verification', /Eligible alerts or supported npm PRs/],
+    ['verify_pr', 'Verify Dependabot PRs', /Alerts only sync/],
+    ['prepare_and_verify', 'Fixes + PR verification', /Eligible alerts or Dependabot PRs/],
   ]) {
     await action.selectOption(value)
     await short(events.getByText(scope))

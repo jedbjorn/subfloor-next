@@ -9,7 +9,7 @@
   import Fallbacks from './Fallbacks.svelte'
   import { asFallback, asLead, chosen, type ChosenLead } from './leadChoices'
   import { behind, describeLead, models, type Provider } from './models.svelte'
-  import { active, github, hasPR, modes, preparing, sourceLabel, type Action, type Dashboard, type Edit, type Mode } from './maintenance'
+  import { active, github, modes, preparing, sourceLabel, type Action, type Dashboard, type Edit, type Mode } from './maintenance'
   import { Button, Checkbox, Field } from './lib/ui'
 
   let { choice, dashboard, current, save, close, disabled }: {
@@ -21,7 +21,7 @@
   const project = untrack(() => 'project' in choice ? choice.project : undefined)
   const item = untrack(() => choice.kind === 'work' ? choice.item : undefined)
   const pr = item?.source === 'pr'
-  const overlap = project && item && !pr && hasPR(project)
+  const covered = item?.covered_by ?? []
   const resumed = untrack(() => devSetup.paused?.maintenance)
   if (resumed) devSetup.origin = undefined
   let mode = $state<Mode>(resumed?.mode ?? project?.mode ?? 'off')
@@ -44,7 +44,7 @@
         latest.environment_revision !== project.environment_revision || latest.paused !== project.paused) return true
     if (choice.kind !== 'work') return false
     if (latest.items.some(active) || current.projects.flatMap(p => p.items).filter(active).length >= 3) return true
-    if (!item) return hasPR(latest)
+    if (!item) return false
     const selected = latest.items.find(i => i.id === item.id)
     return pr ? !latest.pr_local || !selected?.can_verify || selected.head !== item.head || selected.base !== item.base
       : !selected?.can_prepare
@@ -56,7 +56,7 @@
   let changed = $derived(JSON.stringify(next) !== kept)
   let invalid = $derived(disabled || stale || (choice.kind === 'lead' ? !changed || !valid
     : choice.kind === 'mode' ? mode === project?.mode || (preparing(mode) && !canFix) || (mode === 'drive' && !canDrive)
-    : overlap && !checked))
+    : !!covered.length && !checked))
   let warning = $derived.by(() => {
     if (choice.kind === 'work' || (choice.kind === 'mode' && mode === project?.mode)) return ''
     const shared = choice.kind === 'lead'
@@ -127,14 +127,15 @@
             <p class="dim">{item.advisory} · {item.severity}</p>
           {/if}
         </div>
-        {#if overlap}
-          <Checkbox bind:checked={checked}>I checked open Dependabot PRs for overlap.</Checkbox>
+        {#if covered.length}
+          <p>{covered.map(n => 'PR #' + n).join(', ')} may already update this package.</p>
+          <Checkbox bind:checked={checked}>Prepare a separate fix anyway</Checkbox>
         {/if}
       {:else}
         <h3>New alerts · highest severity first</h3>
       {/if}
       {#if pr}
-        <p>Allow one paid Build for a supported npm update. You merge and release.</p>
+        <p>Allow one paid Build for this update. You merge and release.</p>
       {:else}
         <p>Allow one paid, reviewed Build on committed HEAD. You merge and release.</p>
       {/if}

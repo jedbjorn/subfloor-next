@@ -168,6 +168,29 @@ pub(crate) fn finished(app: &App, run: Uuid, decision: Option<Uuid>) {
     });
 }
 
+/// DevOps asked the owner something. Their phone hears of it once per turn
+/// that asks, when they turned notifications on for any project. Nothing of
+/// the question leaves the server.
+pub(crate) fn question(app: &App, run: Uuid) {
+    let app = app.clone();
+    tokio::spawn(async move {
+        let Ok(destination) = profile(&app) else {
+            return;
+        };
+        let first = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM maintenance_projects WHERE notify_pin=$1)
+             AND (SELECT count(DISTINCT created_at)=1 FROM questions WHERE run_id=$2)",
+        )
+        .bind(&destination.pin)
+        .bind(run)
+        .fetch_one(&app.db)
+        .await;
+        if matches!(first, Ok(true)) && destination.publish(run, "question").await.is_none() {
+            eprintln!("The notification of a DevOps question was not delivered");
+        }
+    });
+}
+
 #[derive(Deserialize)]
 struct Receipt {
     id: String,
@@ -184,11 +207,14 @@ impl Profile {
             "blocked" => "Maintenance blocked",
             "integration" => "Maintenance needs integration",
             "deployment" => "Maintenance needs my deployment",
+            "question" => "DevOps has a question",
             _ => return None,
         };
         let mut click = format!("https://{}/?review={run}", self.address);
         if kind == "deployment" {
             click.push_str("&integration=1");
+        } else if kind == "question" {
+            click = format!("https://{}/?ops=1", self.address);
         }
         let client = reqwest::Client::builder()
             .https_only(true)

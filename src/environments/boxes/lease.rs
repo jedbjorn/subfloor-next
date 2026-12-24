@@ -24,7 +24,8 @@ use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 pub const NO_ANSWER: &str = "The test box did not answer. Try again later.";
-pub const NEEDS_LOOK: &str = "This test box needs a look. Ask the owner.";
+pub const NEEDS_LOOK: &str =
+    "This test box needs a clean-up first. DevOps is on it; try again later or take another.";
 pub const NO_CLIENT: &str =
     "The server could not start its connection to the test box. The server log has the reason.";
 pub const NOT_LET_IN: &str =
@@ -110,6 +111,7 @@ pub async fn driver(app: App, mut stop: watch::Receiver<bool>) {
         if let Err(e) = tick(&app).await {
             eprintln!("Test box leases unavailable: {e}");
         }
+        crate::environments::duty::tick(&app).await;
         tokio::select! {
             _ = WAKE.notified() => {}
             _ = tokio::time::sleep(Duration::from_secs(2)) => {}
@@ -698,7 +700,8 @@ async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sq
     Ok(())
 }
 
-/// Mark the box for the owner. It leaves the queue: waiters are told on
+/// Mark the box for a clean-up, by DevOps (src/environments/duty.rs) and by
+/// the owner where it cannot. A box DevOps is already on keeps that. It leaves the queue: waiters are told on
 /// their next poll. Residue lines are bounded; values are never included.
 async fn look(
     app: &App,
@@ -714,7 +717,8 @@ async fn look(
         "credentials":credentials.iter().take(20).collect::<Vec<_>>(),"note":note,"ending":ending});
     let result = if reason == "changes" { "left" } else { reason };
     sqlx::query(
-        "UPDATE test_boxes SET state='needs_look',look=$2||jsonb_build_object('at',extract(epoch FROM now())::bigint),
+        "UPDATE test_boxes SET state='needs_look',look=$2||jsonb_build_object('at',extract(epoch FROM now())::bigint)
+                ||CASE WHEN state='needs_look' AND look ? 'devops' THEN jsonb_build_object('devops',look->'devops') ELSE '{}' END,
             cleanup=jsonb_build_object('result',$3::text,'at',extract(epoch FROM now())::bigint),revision=revision+1
          WHERE machine_id=$1",
     )

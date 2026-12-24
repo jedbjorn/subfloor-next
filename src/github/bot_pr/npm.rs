@@ -1,5 +1,6 @@
 //! Only a stable, direct leaf upgrade. Prove the complete JSON delta by
 //! substituting the few authorized values into the old files and comparing.
+use super::{File, git};
 use crate::github::broker::json;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
@@ -176,4 +177,24 @@ pub(super) fn validate(old: [&[u8]; 2], new: [&[u8]; 2]) -> Option<Change> {
         from,
         to,
     })
+}
+
+/// The one direct package an update moves, and the two files' object IDs.
+/// None: the update is something else, and is described by its files.
+pub(super) fn change(base: &git::Base, files: &[File]) -> Option<(Change, [String; 2])> {
+    if files.iter().any(|f| !git::NPM.contains(&&*f.path)) {
+        return None;
+    }
+    // A lock-only refresh leaves the manifest as the base has it.
+    let side = |i: usize| {
+        let name = git::NPM[i];
+        let old = base.entries.get(name).filter(|e| e.mode == "100644")?;
+        match files.iter().find(|f| f.path == name) {
+            Some(f) if f.mode == "100644" => Some((f.bytes.as_deref()?, f.sha.clone())),
+            Some(_) => None,
+            None => Some((&*base.npm[i], old.sha.clone())),
+        }
+    };
+    let ((manifest, a), (lock, b)) = (side(0)?, side(1)?);
+    validate([&base.npm[0], &base.npm[1]], [manifest, lock]).map(|c| (c, [a, b]))
 }

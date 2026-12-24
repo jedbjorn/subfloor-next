@@ -34,7 +34,12 @@ SELECT jsonb_build_object('revision',coalesce(l.revision,0),'lead',l.lead,'owner
             SELECT jsonb_agg((i.facts-'pull_id'-'repository_id') || jsonb_build_object(
                 'id',i.id,'source',i.source,'state',i.state,'checked_ms',run_ms(i.checked_at),
                 'run_id',CASE WHEN c.id IS NOT NULL THEN i.run_id END,'conversation_id',c.id,'work_ref',w.work_ref,
-                'hold',i.hold,'bot_pr',i.bot_pr,
+                'hold',i.hold,'bot_pr',i.bot_pr || (SELECT CASE WHEN r.delivery#>'{bot_pr,ecosystem}' IS NULL THEN '{}'
+                    ELSE jsonb_build_object('ecosystem',r.delivery#>'{bot_pr,ecosystem}') END FROM runs r WHERE r.id=i.run_id),
+                'covered_by',CASE WHEN i.source='alert' THEN (SELECT coalesce(jsonb_agg(o.number ORDER BY o.number),'[]')
+                    FROM maintenance_items o JOIN maintenance_items x ON x.id=i.id
+                    WHERE o.project_id=p.id AND o.repository=x.repository AND o.source='pr' AND o.open
+                      AND (x.covered_by IS NULL OR o.number=ANY(x.covered_by))) END,
                 'can_prepare',coalesce(available AND s.alerts AND s.prs AND i.source='alert'
                     AND i.state IN ('open','blocked') AND i.facts->>'version' IS NOT NULL,false),
                 'can_verify',available AND d.kind='local' AND i.source='pr' AND i.state IN ('open','blocked')

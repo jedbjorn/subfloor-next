@@ -136,7 +136,8 @@ def planner(prompt, tree, scope):
 
 
 def bot_pr(prompt, tree):
-    assert "Quick fix #" in prompt and "minimist" in prompt
+    other = "requests-5.0 (pip)" in prompt
+    assert "Quick fix #" in prompt and (other or "minimist" in prompt)
     assert "Private assignment reference" in prompt
     assert not any(token in prompt for token in ("PRIVATE_", "Conversation history"))
     assert not any(name.startswith("SF_JOB") for name in os.environ)
@@ -144,10 +145,11 @@ def bot_pr(prompt, tree):
     manifest = json.loads(Path("candidate/package.json").read_text())
     packages = json.loads(Path("candidate/package-lock.json").read_text())["packages"]
     assert manifest["dependencies"] == packages[""]["dependencies"]
-    assert packages["node_modules/minimist"]["version"] == "1.2.8"
+    assert packages["node_modules/minimist"]["version"] == ("1.2.7" if other else "1.2.8")
     changes = json.loads(prompt.split("\nCandidate patches: ")[1].splitlines()[0])
     assert changes["changes"] == Path("changes.patch").read_text()
-    assert "1.2.8" in changes["changes"] and "1.2.7" in changes["changes"]
+    old, new = ("requests==4.0", "requests==5.0") if other else ("1.2.7", "1.2.8")
+    assert old in changes["changes"] and new in changes["changes"]
     if prompt.startswith("Subfloor. Role DEV. Read-only Dependabot assessment."):
         assert "Host dev evidence" not in prompt
         assert changes["repair"] is None and "diff --git a/calculator.py" not in changes["changes"]

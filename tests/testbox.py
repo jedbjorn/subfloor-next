@@ -126,6 +126,12 @@ class Box:
         found = self.h.request(f"projects/{project or self.pid}/environments")["environments"]
         return next(e for e in found if e["id"] == self.machine)["box"]
 
+    def handed(self):
+        """DevOps looks at a box first. Here it only answers, so the box then waits for the owner."""
+        self.until(lambda: self.owner()["box"]["state"] == "needs_look" and not self.owner()["box"].get("devops"),
+                   "DevOps's turn to end")
+        return self.owner()["box"]
+
     def lease(self):
         return self.h.sql(f"SELECT phase FROM box_leases WHERE machine_id='{self.machine}'")
 
@@ -171,6 +177,7 @@ class Box:
                           f"ORDER BY id) FROM box_events WHERE machine_id='{self.machine}'")
 
 
+NEEDS_LOOK = "This test box needs a clean-up first. DevOps is on it; try again later or take another."
 NO_CLIENT = "The server could not start its connection to the test box. The server log has the reason."
 
 
@@ -318,7 +325,7 @@ def exercise(h, project, fresh):
     assert "listening port added: tcp 0.0.0.0:8080 nginx" in result["first"]["changes"]
     assert result["second"]["result"] == "needs_look"
     box.finished(dirty)
-    look = box.owner()["box"]
+    look = box.handed()
     assert look["state"] == "needs_look" and look["look"]["reason"] == "changes"
     assert "package added: nginx 1.24" in look["look"]["residue"]
     assert look["look"]["note"] == "nginx was installed before this run"
@@ -327,7 +334,7 @@ def exercise(h, project, fresh):
     assert ("server", "test-box-changes", "red") in items, items
     assert not [i for i in api("attention", remote=h.USER)["items"] if i["area"] == "server"]
     blocked = box.start("blocked")
-    assert box.record("blocked")["take"]["error"] == "This test box needs a look. Ask the owner."
+    assert box.record("blocked")["take"]["error"] == NEEDS_LOOK
     box.finished(blocked)
     if "--testbox-ui" in __import__("sys").argv:
         return box
@@ -355,7 +362,7 @@ def credentials(box):
     hosts.parent.mkdir(parents=True)
     hosts.write_text("github.com:\n    oauth_token: test-dummy-value\n")
     blocked = box.start("blocked")
-    assert box.record("blocked")["take"]["error"] == "This test box needs a look. Ask the owner."
+    assert box.record("blocked")["take"]["error"] == NEEDS_LOOK
     box.finished(blocked)
     look = box.owner()["box"]
     assert look["state"] == "needs_look" and look["look"]["credentials"] == ["/home/sf-test/.config/gh/hosts.yml"]

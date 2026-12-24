@@ -184,6 +184,184 @@ pub(crate) async fn accept(app: &App, id: Uuid, revision: i64) -> Api<()> {
     Ok(())
 }
 
+/// Whether the host itself works on this machine now.
+pub(crate) fn working(id: Uuid) -> bool {
+    lease::busy(id) || exclusion::checking(id)
+}
+
+/// A rolling box that needs a look, with no lease, and how it was before.
+async fn left(app: &App, id: Uuid, revision: i64) -> Api<(Target, Option<Value>)> {
+    let (account, address, reset, credentials, reference, leased) =
+        sqlx::query_as::<_, (String, String, String, bool, Option<Value>, bool)>(
+            "SELECT b.account,m.address,b.reset,jsonb_array_length(coalesce(b.look->'credentials','[]'))>0,b.reference,
+                EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
+             FROM test_boxes b JOIN dev_machines m ON m.id=b.machine_id
+             WHERE b.machine_id=$1 AND b.revision=$2 AND b.state='needs_look'",
+        )
+        .bind(id)
+        .bind(revision)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or_else(|| conflict(STALE))?;
+    if reset == "snapshots" {
+        return Err(conflict("Reset a snapshot box to its Fresh image instead."));
+    }
+    if leased {
+        return Err(conflict(LEASED));
+    }
+    // Agents never handle credentials, not even to remove them.
+    if credentials {
+        return Err(conflict(
+            "Someone's sign-in is saved on this box. The owner removes it on the box, then DevOps can go on.",
+        ));
+    }
+    Ok((Target { address, account }, reference))
+}
+
+pub(crate) struct Command {
+    /// How it ended, in a few words.
+    pub how: String,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Run one of DevOps's clean-up commands on a rolling box that needs a look.
+/// It is recorded like every agent's command on a machine.
+pub(crate) async fn command(
+    app: &App,
+    id: Uuid,
+    revision: i64,
+    run: Uuid,
+    name: &str,
+    command: &str,
+) -> Api<Command> {
+    use crate::environments::broker;
+    // Ours before it is read: nobody accepts it or hands it out meanwhile.
+    let _claim = lease::Claim::take(id).ok_or_else(|| conflict(BUSY))?;
+    let (target, _) = left(app, id, revision).await?;
+    if !qualifies(app, id).await? {
+        return Err(conflict("The test box is offline."));
+    }
+    let kept = crate::vault::scrub::scrub(command);
+    let record = broker::record(app, run, id, name, &kept).await?;
+    // Dropped with the turn: what it started ends, its effect is unknown.
+    let mut open = Open(Some((app.clone(), record)));
+    let ran = transport::run(&target, command, 64 * 1024, COMMAND).await;
+    open.0 = None;
+    let (state, code, how) = match &ran {
+        Ok(ran) => match ran.outcome {
+            transport::Outcome::Exited(0) => ("exited", Some(0), "Done.".to_owned()),
+            transport::Outcome::Exited(code) => {
+                ("exited", Some(code), format!("Exit code {code}."))
+            }
+            _ => (
+                "lost",
+                None,
+                lease::unreached(ran.fault(), lease::NO_ANSWER).to_owned(),
+            ),
+        },
+        Err(_) => ("refused", None, lease::NO_CLIENT.to_owned()),
+    };
+    broker::finish(app, record, state, code).await;
+    let (stdout, stderr) = ran.map(|r| (r.stdout, r.stderr)).unwrap_or_default();
+    Ok(Command {
+        how,
+        stdout,
+        stderr,
+    })
+}
+
+/// The longest one clean-up command runs.
+const COMMAND: std::time::Duration = std::time::Duration::from_secs(3600);
+
+struct Open(Option<(App, i64)>);
+impl Drop for Open {
+    fn drop(&mut self) {
+        if let Some((app, record)) = self.0.take() {
+            tokio::spawn(async move {
+                crate::environments::broker::finish(&app, record, "stopped", None).await;
+            });
+        }
+    }
+}
+
+/// Compare a rolling box that needs a look with how it was before its last
+/// run. With nothing left it is idle again; otherwise say what is.
+pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
+    let (account, address, reset, reference) =
+        sqlx::query_as::<_, (String, String, String, Option<Value>)>(
+            "SELECT b.account,m.address,b.reset,b.reference FROM test_boxes b JOIN dev_machines m ON m.id=b.machine_id
+             WHERE b.machine_id=$1 AND b.revision=$2 AND b.state='needs_look'",
+        )
+        .bind(id)
+        .bind(revision)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or_else(|| conflict(STALE))?;
+    if reset == "snapshots" {
+        return Err(conflict("Reset a snapshot box to its Fresh image instead."));
+    }
+    let Some(before) = reference.and_then(|r| serde_json::from_value(r).ok()) else {
+        return Err(conflict(
+            "The host has no earlier picture of this box to compare with. Accept it as it is once it is clean.",
+        ));
+    };
+    let _claim = lease::Claim::take(id).ok_or_else(|| conflict(BUSY))?;
+    let after = transport::fingerprint(&Target { address, account })
+        .await
+        .map_err(|fault| conflict(lease::unreached(fault, lease::NO_ANSWER)))?;
+    let scrub = |lines: Vec<String>| -> Vec<String> {
+        lines
+            .into_iter()
+            .map(crate::vault::scrub::scrub_owned)
+            .collect()
+    };
+    let residue = scrub(transport::diff(&before, &after));
+    let credentials = scrub(transport::credentials(&after));
+    let clean = residue.is_empty() && credentials.is_empty();
+    if clean {
+        sqlx::query(
+            "UPDATE test_boxes SET state='idle',look=NULL,reference=$3,os=$4,checked_at=now(),revision=revision+1,
+                cleanup=jsonb_build_object('result','clean','at',extract(epoch FROM now())::bigint)
+             WHERE machine_id=$1 AND revision=$2 AND state='needs_look'",
+        )
+        .bind(id)
+        .bind(revision)
+        .bind(json!(after))
+        .bind(json!(after.get("os")))
+        .execute(&app.db)
+        .await?;
+        lease::event(app, id, "cleaned", None, None, json!({})).await;
+    } else {
+        // What is there now replaces what the last look found.
+        let reason = if credentials.is_empty() {
+            "changes"
+        } else {
+            "credentials"
+        };
+        sqlx::query(
+            "UPDATE test_boxes SET look=look||jsonb_build_object('reason',$3::text,'residue',$4::jsonb,'more',$5::int,'credentials',$6::jsonb)
+             WHERE machine_id=$1 AND revision=$2 AND state='needs_look'",
+        )
+        .bind(id)
+        .bind(revision)
+        .bind(reason)
+        .bind(json!(residue.iter().take(100).collect::<Vec<_>>()))
+        .bind(residue.len().saturating_sub(100) as i32)
+        .bind(json!(credentials.iter().take(20).collect::<Vec<_>>()))
+        .execute(&app.db)
+        .await?;
+    }
+    app.changed();
+    lease::poke();
+    Ok(credentials
+        .into_iter()
+        .map(|c| format!("Saved sign-in, for the owner to remove: {c}"))
+        .chain(residue)
+        .take(120)
+        .collect())
+}
+
 /// End the current lease now, with the full cleanup check.
 pub(crate) async fn release(app: &App, id: Uuid) -> Api<()> {
     if !lease::end(app, id, super::rules::Ending::Owner).await? {

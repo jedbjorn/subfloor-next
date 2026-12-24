@@ -36,6 +36,7 @@
 
   const icons = { DEV: SquareTerminal, PLN: ClipboardList, REV: ScanSearch, ADM: Shield }
   let inbox = $derived(compact.current && !!ws.route.inbox)
+  let opsTitle = $derived('DevOps · ' + (ws.opsPlace === 'server' ? 'Manage server machines' : 'This project’s machines'))
   let filter = $state<Role | ''>('')
   let selectedRole = $derived(inbox ? filter : ws.role)
   let seats = $derived(ws.project!.seats ?? [])
@@ -144,8 +145,8 @@
             </button>
             {@render seatRows(roster(role))}
           {/each}
-          {#if ws.data!.is_owner}
-            <button class="role ops" aria-label="DevOps" title="DevOps · Manage server machines" onclick={() => ws.devOps()}>
+          {#if ws.opsPlace}
+            <button class="role ops" aria-label="DevOps" title={opsTitle} onclick={() => ws.devOps()}>
               <Server size={15}/>OPS
             </button>
           {/if}
@@ -159,8 +160,8 @@
               {#each allRoles as role}
                 <button aria-pressed={filter === role} onclick={() => filter = role}>{role}</button>
               {/each}
-              {#if ws.data!.is_owner}
-                <button aria-label="DevOps" title="DevOps · Manage server machines" onclick={() => ws.devOps()}>OPS</button>
+              {#if ws.opsPlace}
+                <button aria-label="DevOps" title={opsTitle} onclick={() => ws.devOps()}>OPS</button>
               {/if}
             </div>
           {:else}

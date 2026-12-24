@@ -1,6 +1,7 @@
 import { api, ApiError, timestamp, type CheckIn } from './api'
 import { attention } from './attention.svelte'
 import type { Fleet } from './environments'
+import { trust } from './trust.svelte'
 import { examples, machineRows, projectRows, waiting, type Device } from './opsReference'
 import { workspace as ws } from './workspace.svelte'
 
@@ -29,12 +30,8 @@ class Reference {
 
   machines = $derived(this.fleet ? machineRows(this.fleet.machines, this.devices, Date.parse(this.readAt), timestamp) : [])
   projects = $derived(projectRows(ws.data?.projects ?? [], attention.badges))
-  waits = $derived(waiting(this.checkin, this.fleet?.requests ?? [], this.fleet?.packs ?? []))
+  waits = $derived(waiting(this.checkin, this.fleet?.requests ?? [], this.fleet?.packs ?? [], trust.pending))
   examples = $derived(examples(this.fleet?.machines ?? [], this.machines))
-  /** DevOps turns Check in knows about: a change means the chat list moved. */
-  signature = $derived([...this.checkin?.questions ?? [], ...this.checkin?.active ?? [], ...this.checkin?.recent ?? []]
-    .filter(item => item.role === 'OPS').map(item => item.id + item.status).sort().join())
-
   /** Read again, at most once per GAP unless asked. `force` also reads the tailnet. */
   refresh(force = false) {
     if (!ws.data?.is_owner || ws.stale) return

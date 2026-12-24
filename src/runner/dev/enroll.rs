@@ -1,5 +1,6 @@
 //! One owner-authorized device can serve many projects. A selection made
 //! from a snapshot must survive a fresh comparison at each SSH boundary.
+pub(crate) mod approved;
 mod config;
 pub(crate) use config::trusted_targets;
 
@@ -18,13 +19,14 @@ const MISMATCH: &str = "Check that the dev machine matches its owner-approved co
 /// Runners earlier servers bundled and installed, by SHA-256. A copy that
 /// still matches one is exactly what a server put there. Add the outgoing
 /// digest here whenever scripts/subfloor-dev-runner changes.
-const INSTALLED_BEFORE: [&str; 6] = [
+const INSTALLED_BEFORE: [&str; 7] = [
     "d5aaf8e4f8fd4bd83ce7044244045076adeb4ead6edc00d778d0faf68535ed39", // 1.0.0
     "98f4d28570b7b73d020c12d6435f9e48cc15cb94ca28f5fd01d58082709a2d64", // 1.1.0
     "aed5d0720cfb6392ff58892ba6accac3a09cfb9b0e3b10e94cd4027848f3e87a", // 1.2.0
     "3f95523ba88623db93d8729994d2dede0ef19424dbac0a0442d29b5b840c541d", // 1.2.0
     "aa3197dda7a1facf07f66848e3164e9dc953384073117e68c69392e1f41d9b3f", // 1.3.0
     "4a83947ffbd03927a75f8a4019981d67bb8b9b373b91cceda971cbec3687ed8e", // 1.5.0
+    "78117aef3bb97251f36533be272448c390774cbb86054ed9c3fc5d1fab214039", // 1.5.1
 ];
 
 /// The bundled runner's version, as it reports itself.
@@ -90,6 +92,9 @@ pub(crate) struct Target {
     user: String,
     port: u16,
     identity: String,
+    /// The host key of a connection approved in the app. Without it, the
+    /// server account's own known hosts.
+    known_hosts: Option<std::path::PathBuf>,
 }
 
 impl fmt::Debug for Target {
@@ -104,6 +109,23 @@ impl Target {
     pub fn current(&self, state: &Path) -> Result<()> {
         ensure!(trusted_targets(state)?.contains(self), CHANGED);
         Ok(())
+    }
+
+    /// Whether the owner still grants this very connection. Another entry
+    /// written beside it changes nothing.
+    pub(crate) fn granted(&self, state: &Path) -> bool {
+        trusted_targets(state).is_ok_and(|all| {
+            all.into_iter()
+                .any(|t| Self { pin: self.pin, ..t } == *self)
+        })
+    }
+
+    /// Another entry for the same machine, alias or display name.
+    fn repeats(&self, other: &Self) -> bool {
+        let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+        same(&self.address, &other.address)
+            || same(&self.runner, &other.runner)
+            || matches!((&self.name, &other.name), (Some(a), Some(b)) if same(a, b))
     }
 
     pub fn matches(&self, machine: &Machine) -> bool {
@@ -180,8 +202,13 @@ impl Target {
         .arg(format!("-oHostName={}", self.hostname))
         .arg(format!("-oUser={}", self.user))
         .arg(format!("-oPort={}", self.port))
-        .arg(format!("-oIdentityFile={}", self.identity))
-        .args(["--", &self.runner]);
+        .arg(format!("-oIdentityFile={}", self.identity));
+        if let Some(known) = &self.known_hosts {
+            cmd.arg(format!("-oUserKnownHostsFile={}", known.display()))
+                .arg("-oGlobalKnownHostsFile=/dev/null")
+                .arg(format!("-oHostKeyAlias={}", self.hostname));
+        }
+        cmd.args(["--", &self.runner]);
         Ok(cmd)
     }
 
@@ -270,8 +297,23 @@ impl Target {
         Ok(receipt["replaced"] == true)
     }
 
-    pub fn instructions(&self, id: Uuid) -> String {
-        let step = if self.install {
+    pub fn instructions(&self, state: &Path, id: Uuid) -> String {
+        // A public line, for a machine without Tailscale SSH.
+        let key = self
+            .known_hosts
+            .as_ref()
+            .and_then(|_| std::fs::read_to_string(state.join("dev-ssh/id_ed25519.pub")).ok())
+            .map(|line| {
+                format!(
+                    "If the machine does not let the server in, turn on Tailscale SSH there, or add this line to ~/.ssh/authorized_keys of {} on it: {} ",
+                    self.user,
+                    line.trim()
+                )
+            })
+            .unwrap_or_default();
+        let step = if self.known_hosts.is_some() && self.install {
+            "Check SSH, /usr/bin/python3 and Git, then retry."
+        } else if self.install {
             "Check SSH, /usr/bin/python3 and Git, then retry. To use a manual runner on PATH, remove install from the dev marker."
         } else if self.platform == "windows" {
             "Put scripts/subfloor-dev-runner and subfloor-dev-runner.cmd on the dev account’s PATH with Python, Git and PowerShell."
@@ -279,12 +321,47 @@ impl Target {
             "Put the executable scripts/subfloor-dev-runner on the dev account’s SSH PATH with Python 3 and Git."
         };
         format!(
-            "{step} For manual pairing, run subfloor-dev-runner --pair {id} once on the isolated dev account and retry."
+            "{key}{step} For manual pairing, run subfloor-dev-runner --pair {id} once on the isolated dev account and retry."
         )
     }
 }
 
+/// Ends once the owner took the connection back, so what runs over it stops
+/// too. Seen twice: a file being saved can be unreadable for a moment.
+pub(crate) async fn withdrawn(granted: Option<&Target>, state: &Path) {
+    let Some(target) = granted else {
+        return std::future::pending().await;
+    };
+    let mut missing = 0;
+    while missing < 2 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        missing = if target.granted(state) {
+            0
+        } else {
+            missing + 1
+        };
+    }
+}
+
+/// Work over an approved connection. It is dropped, and with it the SSH client
+/// and what it runs, when the connection is taken back.
+pub(super) async fn while_granted<T>(
+    granted: Option<&Target>,
+    state: &Path,
+    work: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::select! {
+        done = work => done,
+        () = withdrawn(granted, state) => bail!(CHANGED),
+    }
+}
+
 impl Machine {
+    /// The owner-approved connection this machine uses now, if it has one.
+    pub(crate) fn granted(&self, state: &Path) -> Option<Target> {
+        self.target(state).ok().flatten()
+    }
+
     pub fn bound(&self) -> bool {
         self.kind == "local" || self.target.as_ref().is_some_and(|t| t.matches(self))
     }

@@ -50,7 +50,7 @@ def exercise(h, project, fresh):
     assert feature("Saved filters")["id"] != original["id"]
     labelled({"kind": "build", "prompt": "Do not launch", "mixed_helpers": []}, status=400)
     request = {"kind": "build", "request_id": key(), "feature_id": original["id"],
-               "prompt": "$write-project-doc\r\nPrivate filters\nhold for steering"}
+               "prompt": "$write-project-doc\r\nPrivate filters\nREV_HOLD_DEV"}
     with ThreadPoolExecutor(4) as pool:
         first, *same = pool.map(lambda _: labelled(request), range(4))
     assert same == [first] * 3
@@ -70,7 +70,9 @@ def exercise(h, project, fresh):
     assert "Private filters" not in json.dumps(api("state?project=" + pid, remote=h.USER))
     api("state?review=" + first["id"], remote=h.USER, status=404)
 
-    # Keep one worker occupied while admissions race across unrelated owners.
+    # New turns stay in the queue here, as during an update of their CLI: none
+    # ends by itself before the checks on it and its cancel.
+    h.sql("UPDATE harness_updates SET state='running' WHERE provider='codex'")
     other = api("projects/" + fresh["id"] + "/runs", {
         "kind": "build", "request_id": request["request_id"], "prompt": "Unshared",
     }, headers=headers)
@@ -83,7 +85,6 @@ def exercise(h, project, fresh):
     assert "Unshared" not in json.dumps(state(first))
     assert "Private filters" not in json.dumps(api("check-in", remote=h.USER))
     cancel(other)
-    # The guest has no Codex profile here, so that turn ends by itself.
     role = {"login": h.USER, "role": "user"}
     members = path + "/members"
     api(members, {**role, "role": "admin"})
@@ -101,6 +102,8 @@ def exercise(h, project, fresh):
     assert sorted(v["work_ref"]["number"] for v in parallel) == [2, 3, 4]
     for turn in parallel:
         cancel(turn)
+    # The guest has no Codex profile here, so that turn ends by itself.
+    h.sql("UPDATE harness_updates SET state='idle' WHERE provider='codex'")
     api("runs/" + first["id"] + "/steer", h.update("finish now"))
     stable(wait(first, "verified"))
     stable(record(api(path + "/timing")["runs"], first))

@@ -33,6 +33,8 @@ export type Item = {
   ecosystem: string | null; package: string | null; manifest: string | null; advisory: string | null
   severity: string | null; version: string | null; head: string | null; base: string | null
   checked_ms: number; run_id: string | null; conversation_id: string | null; can_prepare: boolean
+  /** For an alert: the open pull requests that update the same package. */
+  covered_by?: number[] | null
   can_verify: boolean; hold: string | null
   bot_pr: (Omit<BotSource, 'repository'> & { local: boolean; receipt: Receipt | null }) | null
   work_ref?: WorkRef | null
@@ -56,7 +58,7 @@ export function integrationReady(p: Project, item: Item) {
 export function sourceLabel(p: Project, item: Item | NonNullable<GitHubEvents['last']>) {
   if (item.source === 'pr') {
     if ('bot_pr' in item && item.bot_pr && samePR(item)) return botLabel(item.bot_pr)
-    if (item.package && item.ecosystem === 'npm') return botLabel({ number: item.number, package: item.package })
+    if (item.package && item.ecosystem) return botLabel({ number: item.number, package: item.package, ecosystem: item.ecosystem })
     return reference({ number: item.number, title: p.repository }, 'PR')
   }
   // A held event may have no verified package. Never borrow a later scan.

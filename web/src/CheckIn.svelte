@@ -92,9 +92,10 @@
   function answer(group: AskedGroup) {
     leave?.()
     if (group.role === 'OPS') {
-      opsQuestions.show('OPS')
-      if (group.conversation_id) ops.visit(group.conversation_id)
-      ws.devOps()
+      if (group.project_id) projectQuestions.showIn('OPS', group.project_id)
+      else opsQuestions.show('OPS')
+      if (group.conversation_id) ops.visit(group.conversation_id, group.project_id)
+      ws.devOps(group.project_id)
       return
     }
     projectQuestions.showIn(group.role, group.project_id)
@@ -184,7 +185,7 @@
           <Card as="article" class="item question asked">
             <div class="row wrap meta small dim">
               <span class="row source">
-                {#if wait.role === 'OPS'}<Server size={14}/><strong>DevOps</strong>
+                {#if wait.role === 'OPS'}<Server size={14}/><strong>DevOps{wait.project_name ? ' · ' + wait.project_name : ''}</strong>
                 {:else}<FolderGit2 size={14}/><strong>{wait.project_name}</strong>{/if}
               </span>
               <span class="row">{#if wait.role !== 'OPS'}<span class="mono">{wait.role}</span>{/if}
@@ -311,7 +312,7 @@
             <span class="row source">
               {#if item.role === 'OPS'}
                 <Server size={14}/>
-                <strong>DevOps</strong>
+                <strong>DevOps{item.project_name ? ' · ' + item.project_name : ''}</strong>
               {:else}
                 <FolderGit2 size={14}/>
                 <strong>{item.project_name}</strong>

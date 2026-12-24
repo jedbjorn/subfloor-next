@@ -39,6 +39,8 @@ research
 vault
 acceptance-ui
 ops-ui
+ops-limits
+ops-limits-ui
 helpers
 ops-admin
 progress-ui

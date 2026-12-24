@@ -11,11 +11,11 @@
     project: Project; events: GitHubEvents; lead: Lead | null; disabled: boolean; configure: (setting: EventSetting) => void
   } = $props()
   const actions = { off: 'Off', sync: 'Sync only', prepare: 'Reviewed fixes',
-    verify_pr: 'Verify supported PRs', prepare_and_verify: 'Fixes + PR verification' }
+    verify_pr: 'Verify Dependabot PRs', prepare_and_verify: 'Fixes + PR verification' }
   const scope = {
     prepare: 'Fix eligible alerts. PR events only sync.',
-    verify_pr: 'Supported npm PRs only. Alerts only sync.',
-    prepare_and_verify: 'Eligible alerts or supported npm PRs.',
+    verify_pr: 'Dependabot PRs only. Alerts only sync.',
+    prepare_and_verify: 'Eligible alerts or Dependabot PRs.',
   }
   const outcomes = { held: 'Held', queued: 'Queued', synced: 'Synced' }
   let action = $state<Exclude<EventSetting['action'], 'off'>>('sync')

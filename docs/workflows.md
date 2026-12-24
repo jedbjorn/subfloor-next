@@ -80,8 +80,8 @@ Checks I01 I02 I03 I05 I07 Q01 S01 U04 U06
 ## Onboard a machine with DevOps
 
 1. As server owner, open **DevOps** on the welcome screen or **Chats → OPS** after adding a project. You can also use `sf ops` on the server. For local dev, go straight to [project setup](#set-up-a-project-with-adm).
-2. Ask “How do I onboard my Linux VM?” DevOps hands you only what a person does: a dedicated dev account and a host key verified on the server. Keep credentials out of chat.
-3. Once the trusted entry exists, send “Enroll Builder and check it.” DevOps registers, pairs and checks it in one go. The host’s receipt shows pairing, availability and installed tools.
+2. Ask “How do I onboard my Linux VM?” DevOps hands you only what a person does: a dedicated dev account on a tagged machine. Keep credentials out of chat.
+3. Send “Set up Builder for checks.” DevOps proposes the connection; choose **Approve** on the card. It then registers, pairs and checks the machine by itself. The host’s receipt shows pairing, availability and installed tools.
 4. Ask DevOps to offer the machine to a requesting project. Projects using it keep their own checks. The owner can ask what else uses the machine before pausing assignments.
 
 Checks D19 D07 S07 A06 D03
@@ -474,7 +474,7 @@ Checks D15 D16 V09 R03 R04 R05
 
 1. On the server, connect a repository under **Settings → GitHub**. Open **Admin → Maintenance** and change the project's mode from **Off** to **Track only**. Choose **Sync GitHub**. Review coverage for alerts and PRs. Incomplete results can miss open items.
 2. To authorize fixes, use **Set lead** once for all participating projects. Save a dev check. Choose **Reviewed fixes** on this project or **Fixes + Live drive** for a saved scenario. Independent REV uses your Medium feature preset. At the usage reserve, DEV goes on with the lead's fallback, or stops without one and you can let it go over. Unknown usage still allows work.
-3. Choose **Pick up one** for a new eligible alert or **Prepare fix** for a specific item. If the bot already opened a PR, [check the proposed update](#verify-a-dependabot-pr). Pickup skips projects with an open Dependabot PR. Confirm one Build with up to one repair. Ordinary sync and opening this screen never start the model.
+3. Choose **Pick up one** for a new eligible alert or **Prepare fix** for a specific item. If the bot already opened a PR, [check the proposed update](#verify-a-dependabot-pr). Pickup skips an alert whose package an open Dependabot PR already updates. Confirm one Build with up to one repair. Ordinary sync and opening this screen never start the model.
 4. Use **Open run** to steer or **View evidence** to inspect the result. **Ready for integration** means the local candidate passed. After merging, [verify the integrated commit](#verify-the-integrated-commit). You handle any production rollout.
 
 Checks R01 R02 R03 R04 D15 M05
@@ -488,9 +488,9 @@ Checks R01 R02 R03 R04 D15 M05
 
 ## Verify a Dependabot PR
 
-1. On **Local** Linux, use a clean checkout at the PR’s base commit. Save a dev check. A PR can update a single direct public npm package with no dependencies of its own. It needs a root version 3 lockfile.
-2. Open **Admin → Maintenance**. Set a lead and a reviewed mode for the project. After **Sync GitHub**, choose **Verify PR** on the update. A supported update can use your provider accounts.
-3. Check the package, locked versions, verification and REV judgment. If Live drive needs a fix, one repair and another review are included. A different tree belongs to the local repair. It needs its own integration path.
+1. On **Local** Linux, use a clean checkout at the PR’s base commit. Save a dev check. The PR can be for npm, Python, Cargo, GitHub Actions or any other ecosystem Dependabot knows. A change to a link or a submodule waits for you.
+2. Open **Admin → Maintenance**. Set a lead and a reviewed mode for the project. After **Sync GitHub**, choose **Verify PR** on the update. The check uses your provider accounts.
+3. Check the package, its versions or files, verification and REV judgment. If Live drive needs a fix, one repair and another review are included. A different tree belongs to the local repair. It needs its own integration path.
 4. Use **Git handoff** to refresh the comparison. Required CI must match the selected commit. After merging outside Subfloor, [check the integrated result](#verify-the-integrated-commit). You control production.
 
 Checks R01 R02 R03 R04 R05 V09 D12 D13
@@ -506,7 +506,7 @@ Checks R01 R02 R03 R04 R05 V09 D12 D13
 
 1. This optional setup uses a GitHub App receiver you already operate. The server owner sets **SF_GITHUB_EVENTS_CONFIG** to the protected profile path on the host. Keep the delivery secret outside the project. Use **Sync GitHub** for manual checks.
 2. In **Admin → Maintenance**, open **GitHub events · Off** for an enabled project. Check the installation, enter the numeric **Repository ID**, and use **Sync only** to update tracking from signed deliveries.
-3. For automatic work, use **On import**. Choose **Reviewed fixes** for eligible alerts, **Verify supported PRs** for direct npm updates, or **Fixes + PR verification** for both. Confirm the lead, dev checks and costs. Choose **Turn on events**. Automatic work runs one at a time per project. An open bot PR holds a new alert fix for inspection.
+3. For automatic work, use **On import**. Choose **Reviewed fixes** for eligible alerts, **Verify Dependabot PRs** for its pull requests, or **Fixes + PR verification** for both. Confirm the lead, dev checks and costs. Choose **Turn on events**. Automatic work runs one at a time per project. An open PR on the same package holds a new alert fix.
 4. The receiver supplies the original signed delivery on standard input to **sf maintenance import**. Check **Last import** and **Automatic starts today**. Select **Open review** when a run is available. Use **Turn off events** to prevent future starts.
 
 Checks R01 R02 R03 R05 D16

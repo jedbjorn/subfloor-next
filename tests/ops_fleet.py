@@ -39,6 +39,7 @@ if plans.exists() and request in json.loads(plans.read_text()):
         return value
     if plan.get("hold") and done == 0:
         release = Path(__file__).with_name("fleet-release")
+        release.with_name("fleet-held").touch()
         while not release.exists():
             time.sleep(.025)
     if plan.get("kind") == "blocked":
@@ -65,7 +66,7 @@ if plans.exists() and request in json.loads(plans.read_text()):
         if isinstance(step, dict):
             answer = json.dumps(dict(version=1, turn=handle, operation={k: resolve(v) for k, v in step.items()}))
         else:
-            answer = step
+            answer = fixture_questions.put(step, prompt, can_ask, machine_call)
     with calls.open("a") as out:
         print(json.dumps(dict(request=request, prompt=prompt, answer=answer)), file=out)
     emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":answer})

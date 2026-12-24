@@ -113,7 +113,7 @@ def before_project(h):
     assert "Done so far for this request" in after and second["answer"].startswith("Local · ")
     for text in (initial, follow):
         assert text.startswith("Subfloor. Role OPS.") and text.count(MARKER) == 1
-        assert VM in text and "verify the host key independently" in text
+        assert VM in text and "Let the server connect to Builder?" in text
         assert "Current inventory" in text and "one whole JSON object" in text
     assert first["answer"] in follow and not h.request("state")["projects"]
     assert not list((h.state / "worktrees").iterdir())
@@ -187,7 +187,7 @@ def exercise(h, project, fresh):
     assert switched["context_stats"]["switched"] and not switched["context_stats"]["resumed"]
     text = prompts(h)[-1]
     assert text.count(MARKER) == text.count(guidance) == 1
-    assert "Model switch from codex" in text and "dedicated SSH key" in text
+    assert "Model switch from codex" in text and "the machine's host key" in text
     assert "SF_PROOF_DIR" not in text and "Use actual observation 207." in text
     invalid = turn("$subfloor-docs ../private-profile", conversation_id=first["conversation_id"],
                    selection={"provider": "claude", "model": "sonnet", "workload": "question"})

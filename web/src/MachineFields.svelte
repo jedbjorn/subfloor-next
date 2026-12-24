@@ -64,7 +64,7 @@
 </Field>
 <Field label="Dev runner SSH alias (optional)">
   <input class="mono" maxlength="200" placeholder="dev-builder" bind:value={machine.runner} spellcheck="false" autocapitalize="off"/>
-  <small>Dev machines only. Use an alias from <code>dev_ssh_config</code>.</small>
+  <small>Dev machines only. Or leave it empty and ask DevOps to set the machine up.</small>
 </Field>
 
 <style>
