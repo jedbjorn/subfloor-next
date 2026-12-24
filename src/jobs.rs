@@ -638,13 +638,6 @@ async fn context(
         }
     }
     instructions += plan.map_or(crate::checkin::GUIDANCE, |p| p.question());
-    // PLN meets the flags of a stream before it writes the next spec there.
-    if a.role == "PLN"
-        && a.kind == "ask"
-        && let Some(feature) = a.feature_id
-    {
-        instructions += &crate::flags::for_planner(&app.db, a.project_id, feature).await?;
-    }
     // Role messages stay out of the session fingerprint, so a chat keeps
     // its native session across Ask, Build, sprint and follow-up turns: a
     // new session reads how to send in its prefix, a resumed one keeps what
@@ -653,6 +646,14 @@ async fn context(
     // The skills an agent may load change when a project skill does. A new
     // session reads the list; a resumed one lists them with project_records.
     instructions += &skill_list;
+    // PLN meets the flags of a stream before it writes the next spec there.
+    // They change with every flag, so they stay out of the fingerprint too.
+    if a.role == "PLN"
+        && a.kind == "ask"
+        && let Some(feature) = a.feature_id
+    {
+        instructions += &crate::flags::for_planner(&app.db, a.project_id, feature).await?;
+    }
     if a.messaging(plan.is_some()) {
         instructions += &crate::messages::guidance(&a.role);
         dynamic += &crate::messages::inbox(app, a.id).await?;
