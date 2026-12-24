@@ -168,7 +168,7 @@ fn timed(query: &str) -> String {
         "WITH measured AS (
             SELECT t.* FROM timed_deliveries t
             -- Units side by side wait for merges, which measure people.
-            WHERE t.delivery->>'parallel' IS NULL AND NOT t.delivery ? 'branch' AND NOT EXISTS (
+            WHERE t.delivery->>'parallel' IS NULL AND t.delivery->>'branch' IS NULL AND NOT EXISTS (
               SELECT FROM jsonb_array_elements(t.delivery->'units') AS units(item)
               WHERE item->>'state' IS DISTINCT FROM 'done'
                  OR ((t.milestones->>'development1')::bigint >= run_ms(t.started_at)
