@@ -1,5 +1,5 @@
 // Run through integration.py --permissions: the Commands control in project
-// settings, the server default in Global settings, and the mode on a run.
+// settings, the global default in Global settings → Defaults, and the mode on a run.
 import { strict as assert } from 'node:assert'
 
 export async function permissions(page, url, { project, conversation, waiting, stopped }) {
@@ -17,13 +17,13 @@ export async function permissions(page, url, { project, conversation, waiting, s
   // Asked from here: waitForFunction takes an async check's promise for a yes.
   const saved = async mode => {
     for (let i = 0; (await state()).commands_default !== mode; i++) {
-      assert.ok(i < 60, 'The server default never became ' + mode)
+      assert.ok(i < 60, 'The global default never became ' + mode)
       await page.waitForTimeout(250)
     }
   }
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
 
-  // Project settings: two choices, following the server default until unticked.
+  // Project settings: two choices, following the global default until one is chosen.
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(url + '/?tab=settings&project=' + project)
   await theme('Light')
@@ -31,13 +31,14 @@ export async function permissions(page, url, { project, conversation, waiting, s
   const field = page.locator('.field').filter({ has: control })
   await control.waitFor()
   assert.deepEqual(await control.getByRole('button').allTextContents(), ['Approve for me', 'Full access'])
-  const follow = field.getByRole('checkbox', { name: 'Use the server default (Approve for me)' })
-  assert.ok(await follow.isChecked())
-  assert.ok(await button('Full access', control).isDisabled())
+  const follow = field.getByRole('button', { name: 'Use global default', exact: true })
+  await field.getByText('Suggested', { exact: true }).waitFor()
+  assert.equal(await follow.count(), 0)
+  assert.equal(await button('Approve for me', control).getAttribute('aria-pressed'), 'true')
   await field.getByText('Agents run commands themselves. Risky ones come to you in Check in.').waitFor()
   await capture(field, 'project-light')
-  await follow.uncheck()
   await button('Full access', control).click()
+  await field.getByText('Project', { exact: true }).waitFor()
   assert.equal(await button('Full access', control).getAttribute('aria-pressed'), 'true')
   await field.getByText('Agents run any command without asking. Credentials stay hidden.').waitFor()
   await button('Save changes').click()
@@ -53,14 +54,14 @@ export async function permissions(page, url, { project, conversation, waiting, s
     rows.filter(el => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === 'visible').map(el => el.className))
   assert.deepEqual(overflow, [])
   await capture(field, 'project-full-phone')
-  await follow.check()
+  await follow.click()
   await button('Save changes').click()
   await page.getByText('Saved', { exact: true }).waitFor()
   assert.equal((await mine()).commands, null)
 
-  // Global settings: the owner sets the server default; projects follow it.
+  // Global settings → Defaults: the owner sets the global default; projects follow it.
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto(url + '/?project=' + project + '&global=1')
+  await page.goto(url + '/?project=' + project + '&global=defaults')
   const card = page.getByRole('region', { name: 'Commands' })
   await card.waitFor()
   await button('Full access', card).click()

@@ -2,7 +2,7 @@
 //! Approve for me (the shell is on; the harness's own
 //! reviewer or sandbox stops risky commands and the host asks the person)
 //! and Full access (no command approvals, no harness sandbox). A project
-//! chooses one or follows the server default. In both, the credential mask
+//! chooses one or follows the global default. In both, the credential mask
 //! (runner/confine.rs), the vault and the key proxy stay, an Ask
 //! cannot write project files (runner/confine.rs) and a review cannot write
 //! the candidate it judges. The runners apply the mode per harness.
@@ -75,7 +75,7 @@ impl Access {
 }
 
 /// The one place the effective mode is decided: YOLO work, else the
-/// project's choice, else the server default.
+/// project's choice, else the global default.
 pub fn resolve(project: Option<Mode>, server: Mode, force_full: bool) -> Access {
     if force_full {
         Access {
@@ -362,15 +362,15 @@ async fn set(
     Ok(Json(json!({"mode": chosen.unwrap_or_default()})))
 }
 
-/// A project's choice from an edit: absent or null follows the server default.
+/// A project's choice from an edit: absent or null follows the global default.
 pub fn project_choice(value: &Value) -> crate::Api<Option<&'static str>> {
     match value {
         Value::Null => Ok(None),
         Value::String(s) => Mode::parse(s)
             .map(|m| Some(m.as_str()))
-            .ok_or_else(|| bad("Choose Approve for me, Full access or the server default.")),
+            .ok_or_else(|| bad("Choose Approve for me, Full access or the global default.")),
         _ => Err(bad(
-            "Choose Approve for me, Full access or the server default.",
+            "Choose Approve for me, Full access or the global default.",
         )),
     }
 }

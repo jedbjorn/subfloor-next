@@ -404,7 +404,7 @@ pub struct Project {
     target_id: Option<Uuid>,
     registration: Option<crate::environments::Registration>,
     environment_revision: Option<i64>,
-    /// Commands: "approve", "full", or null to follow the server default.
+    /// Commands: "approve", "full", or null to follow the global default.
     #[serde(default)]
     commands: Value,
 }

@@ -38,7 +38,7 @@ export interface Project {
   live_drive: string
   role: 'admin' | 'user'
   shared: boolean
-  /** Command access for agents; null follows the server default. */
+  /** Command access for agents; null follows the global default. */
   commands: CommandMode | null
 }
 

@@ -77,9 +77,10 @@ def pilot(home):
         host.request("preferences", {"theme": "Light", "converter_style": "terminal"})
         plan = snapshot(one)
         before = plan["delivery_defaults"]
-        saved = {**before, "quick": defaults.QUALITY}
         host.request(solo_path + "/delivery-defaults",
-                     dict(project=one, user=plan["user"], expected=before, defaults=saved))
+                     dict(project=one, user=plan["user"], expected=before, defaults={"quick": defaults.QUALITY}))
+        saved = snapshot(one)["delivery_defaults"]
+        assert saved["quick"] == defaults.QUALITY and saved["sources"]["quick"] == "project"
         assert snapshot(two)["delivery_defaults"]["quick"] == defaults.DIRECT
 
         host.request(team_path, {**team, "mode": "small"})
