@@ -5,8 +5,8 @@
   import { mergeSettings } from './mergeSettings.svelte'
   import { Button } from './lib/ui'
 
-  // Asked once per project, where work starts or a merge waits. Until an
-  // admin answers, sprints run as usual and their merges wait.
+  // Asked once per project, where work starts. It holds nothing up: until an
+  // admin answers, sprints merge as after a No.
   let busy = $state(false)
   let error = $state('')
   // While it is asked, look whether someone answered it elsewhere.

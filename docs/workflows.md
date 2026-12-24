@@ -296,7 +296,7 @@ Checks W24 W05 W17 Q05
 
 1. In a Team project with a saved dev check, use the number on a Roadmap card with acceptance criteria. The number stays with the feature when you move it.
 2. In an idle chat, type **sprint. feature 42. go** with your number. **/sprint #42** works too. Add **with live drive** or **without live drive** for a one-off exception. The composer shows the feature, target, role presets, repair allowance and maximum turns. **Customize** lets you change this assignment.
-3. Send once. The sprint opens in a new DEV chat. With GitHub connected its PR merges once it is approved, verified and its checks pass, unless [merging deploys](delivery.md#merge-a-pull-request-subfloor-opened) or nobody has said yet; choose **Pause merges** on the sprint card to keep it for yourself. It takes the scope from the feature, including linked decisions and specs. The original conversation stays separate. If the title matches several cards, choose the number first. A running agent still receives live steering.
+3. Send once. The sprint opens in a new DEV chat. With GitHub connected its PR merges once it is approved, verified and its checks pass, unless [merging deploys](delivery.md#merge-a-pull-request-subfloor-opened); choose **Pause merges** on the sprint card to keep it for yourself. It takes the scope from the feature, including linked decisions and specs. The original conversation stays separate. If the title matches several cards, choose the number first. A running agent still receives live steering.
 
 Checks W21 W22 W06 W07 Q05
 

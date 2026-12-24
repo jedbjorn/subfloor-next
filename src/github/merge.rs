@@ -552,11 +552,6 @@ pub(crate) async fn sprint_set(
         .execute(&mut *tx)
         .await?;
     }
-    // Their own word on this sprint stands, whatever is answered later.
-    sqlx::query("UPDATE runs SET merge_asks=false WHERE id=$1 AND merge_asks")
-        .bind(run)
-        .execute(&mut *tx)
-        .await?;
     tx.commit().await?;
     WAKE.notify_one();
     changed(&app, s.project).await;
@@ -564,18 +559,16 @@ pub(crate) async fn sprint_set(
 }
 
 /// Whether a finished pull request of project `p` waits for the person's
-/// click: merging publishes or deploys something, or nobody has said yet.
-/// Only a clear no lets the start of a sprint permit its merge. This is the
-/// one reading of the setting; everything else asks here.
-pub(crate) const MERGE_WAITS: &str = "(p.merge_deploys IS DISTINCT FROM false)";
+/// click: someone said that merging publishes or deploys something. Without
+/// an answer the start of a sprint permits its merge, as after a no.
+pub(crate) const MERGE_WAITS: &str = "(p.merge_deploys IS TRUE)";
 
 /// Record "Merge when verified" for a sprint or a mini-sprint being
 /// launched, in the launch transaction. Only the operator's own launch
 /// reaches this. Where merging deploys no launch grants it: the pull request
-/// waits for their click. While nobody has said whether it does, the run
-/// notes that its merge waits for the answer. A no of their own (`wish`)
-/// stands. Without a GitHub connection there is nothing to merge and nothing
-/// is recorded: "Allow merges" on the sprint grants it after connecting.
+/// waits for their click. A no of their own (`wish`) stands. Without a
+/// GitHub connection there is nothing to merge and nothing is recorded:
+/// "Allow merges" on the sprint grants it after connecting.
 pub(crate) async fn launch_grant(
     tx: &mut sqlx::PgConnection,
     project: Uuid,
@@ -583,28 +576,19 @@ pub(crate) async fn launch_grant(
     login: &str,
     wish: Option<bool>,
 ) -> Api<()> {
-    let bound: Option<(String, Option<bool>)> = sqlx::query_as(
-        "SELECT g.repository,p.merge_deploys FROM github_projects g JOIN projects p ON p.id=g.project_id
-         WHERE g.project_id=$1 AND g.repository<>'' FOR SHARE OF p",
-    )
+    if wish == Some(false) {
+        return Ok(());
+    }
+    let bound: Option<String> = sqlx::query_scalar(&format!(
+        "SELECT g.repository FROM github_projects g JOIN projects p ON p.id=g.project_id
+         WHERE g.project_id=$1 AND g.repository<>'' AND NOT {MERGE_WAITS} FOR SHARE OF p",
+    ))
     .bind(project)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((bound, deploys)) = bound else {
+    let Some(bound) = bound else {
         return Ok(());
     };
-    match deploys {
-        _ if wish == Some(false) => return Ok(()),
-        Some(false) => {}
-        Some(true) => return Ok(()),
-        None => {
-            sqlx::query("UPDATE runs SET merge_asks=true WHERE id=$1")
-                .bind(run)
-                .execute(tx)
-                .await?;
-            return Ok(());
-        }
-    }
     sqlx::query(
         "INSERT INTO merge_grants(project_id,kind,sprint_run_id,repository,granted_by,via)
          VALUES ($1,'sprint',$2,$3,$4,'launch')",
@@ -618,10 +602,8 @@ pub(crate) async fn launch_grant(
     Ok(())
 }
 
-/// Save whether merging deploys. Work whose merges waited for the answer may
-/// merge when it does not, as its owner's launch. When it does, every pull
-/// request waits for its own click, also under a word given before.
-/// Call `answered` once this is committed.
+/// Save whether merging deploys. When it does, every pull request waits for
+/// its own click, also under a word given before. Call `answered` once this is committed.
 pub(crate) async fn save_deploys(
     tx: &mut sqlx::PgConnection,
     project: Uuid,
@@ -632,32 +614,9 @@ pub(crate) async fn save_deploys(
         .bind(deploys)
         .execute(&mut *tx)
         .await?;
-    if !deploys {
-        sqlx::query(
-            "WITH allowed AS (
-                INSERT INTO merge_grants(project_id,kind,sprint_run_id,repository,granted_by,via)
-                SELECT c.project_id,'sprint',r.id,g.repository,c.owner_login,'launch'
-                FROM runs r JOIN conversations c ON c.id=r.conversation_id
-                JOIN github_projects g ON g.project_id=c.project_id AND g.repository<>''
-                WHERE r.merge_asks AND NOT r.cancel_requested AND c.project_id=$1
-                ON CONFLICT DO NOTHING RETURNING sprint_run_id)
-             UPDATE pull_requests p SET merge_next_at=now() FROM allowed a
-             WHERE p.state='open' AND p.project_id=$1 AND granting_sprint(p.run_id)=a.sprint_run_id",
-        )
-        .bind(project)
-        .execute(&mut *tx)
-        .await?;
-    }
     // Look again at what waits: the answer may change what counts.
     sqlx::query(
         "UPDATE pull_requests SET merge_next_at=now() WHERE project_id=$1 AND state='open'",
-    )
-    .bind(project)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "UPDATE runs r SET merge_asks=false FROM conversations c
-         WHERE r.merge_asks AND c.id=r.conversation_id AND c.project_id=$1",
     )
     .bind(project)
     .execute(tx)

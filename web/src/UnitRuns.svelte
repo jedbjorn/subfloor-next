@@ -9,7 +9,6 @@
   import { ProgressLine, RoleCode, Status } from './lib/ui'
   import MergeAction from './MergeAction.svelte'
   import MergeChip from './MergeChip.svelte'
-  import MergeQuestion from './MergeQuestion.svelte'
   import PRChip from './PRChip.svelte'
   import SkipUnit from './SkipUnit.svelte'
 
@@ -19,8 +18,6 @@
   let { run }: { run: Run } = $props()
   let units = $derived(run.unit_runs ?? [])
   let done = $derived(units.filter(u => u.state === 'done' && !u.left_out).length)
-  let waits = $derived([run.id, ...units.filter(u => u.status === 'verified').map(u => u.run)]
-    .some(id => id && yourMerge(pullRequests.byRun[id])))
   let branch = $derived(run.delivery?.flow === 2)
   let building = $derived(branch && !!run.delivery?.parallel && (active(run.status) || run.status === 'blocked'))
 </script>
@@ -28,7 +25,6 @@
 <div class="unit-runs">
   <ProgressLine label="Units" steps={units.map(u => ({ state: u.state, title: 'Unit ' + u.unit + ' · ' + u.title }))}
     text={done + ' of ' + units.length + ' units ' + (branch ? 'landed' : 'done')}/>
-  {#if waits}<MergeQuestion/>{/if}
   <ul>
     {#each units as unit (unit.unit)}
       {const merge = $derived(unit.run ? pullRequests.byRun[unit.run]?.merge : undefined)}

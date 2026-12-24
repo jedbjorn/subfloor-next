@@ -4,7 +4,7 @@ type Settings = {
   github: boolean; follow_checkout: boolean; draft_prs: boolean; can_edit: boolean
   /** Whether merging deploys. Null: nobody said yet. */
   merge_deploys: boolean | null
-  /** A pull request here waits for the person's click: merging deploys, or nobody said yet. */
+  /** A pull request here waits for the person's click: someone said that merging deploys. */
   merge_waits: boolean
   /** The default branch, while that is asked. */
   branch?: string | null

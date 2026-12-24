@@ -294,6 +294,62 @@ def exercise(h, project, fresh):
     print("✓ Where merging publishes, not even the launch allows it: it waits for the click, also after a restart."
           " A file that moved meanwhile is reviewed and used again. A closed one asks.", flush=True)
 
+    # ---- Nobody has said whether merging publishes: started now, it merges by itself. Work that was
+    #      waiting for that answer when the server was updated goes on. What the person kept, paused,
+    #      took back or stopped does not.
+    def unsaid(name, **extra):
+        return sprint(unit(name.title() + " note", write={name + ".txt": "n\n"}),
+                      unit(name.title() + " other", write={name + "2.txt": "n\n"}), **extra)
+
+    def held_back(*runs):
+        for run in runs:
+            stage(run, "merging", 120)
+            n = until(lambda: watch(run), what="its pull request")["number"]
+            until(lambda: current(run)["progress"] == f"Waits for you to merge #{n}", what="the click it waits for")
+            until(lambda: watch(run)["checks"]["state"] == "green", what="green")
+
+    sql(f"UPDATE projects SET merge_deploys=NULL WHERE id='{project['id']}'")
+    before = len(merged())
+    run = unsaid("fresh")
+    assert request(f"runs/{run['id']}/merges")["grant"]["via"] == "launch"
+    finished(run, 90)
+    assert len(merged()) == before + 1 and "fresh.txt" in notes()
+    before += 1
+    names = ("asked", "kept", "paused", "taken", "stopped", "resting")
+    asked, kept, paused, taken, stopped, resting = waiting = [unsaid(name, merge_approved=False) for name in names]
+    held_back(*waiting)
+    # As an older server left them: it noted which merges waited for the answer. Kept and paused ones did not.
+    request("runs/" + resting["id"] + "/hold", {"paused": True})
+    request("runs/" + stopped["id"] + "/cancel", {})
+    h.stop()
+    sql(f"""ALTER TABLE runs ADD COLUMN merge_asks boolean NOT NULL DEFAULT false;
+        UPDATE runs SET merge_asks=true WHERE id IN ('{asked["id"]}','{taken["id"]}','{stopped["id"]}','{resting["id"]}');
+        INSERT INTO merge_grants(project_id,kind,sprint_run_id,repository,granted_by,via,revoked_at,revoked_by)
+            SELECT project_id,'sprint',run_id,repository,'local','button',now(),'local' FROM pull_requests WHERE run_id='{paused["id"]}';
+        INSERT INTO merge_grants(project_id,kind,pr_id,repository,granted_by,via,revoked_at,revoked_by)
+            SELECT project_id,'pr',id,repository,'local','button',now(),'local' FROM pull_requests WHERE run_id='{taken["id"]}';
+        DELETE FROM _sqlx_migrations WHERE version=129""")
+    h.launch()
+    n = watch(asked)["number"]
+    finished(asked, 90)
+    assert merged()[before:] == [n] and "asked.txt" in notes()
+    time.sleep(3)
+    assert merged()[before:] == [n], merged()
+    assert request(path + "/merge-settings")["merge_deploys"] is None
+    for run in (kept, paused, taken, resting):
+        assert current(run)["delivery"]["stage"] == "merging" and not request(f"runs/{run['id']}/merges")["allowed"], current(run)
+    # An answer changes nothing for them either. Their word does.
+    request(path + "/merge-settings", {"merge_deploys": False})
+    time.sleep(1.5)
+    assert merged()[before:] == [n], merged()
+    request("runs/" + resting["id"] + "/hold", {"paused": False})
+    for run in (kept, paused, taken, resting):
+        request(f"runs/{run['id']}/merges", {"allow": True})
+        finished(run, 90)
+    assert len(merged()) == before + 5 and "stopped.txt" not in notes()
+    print("✓ While nobody has said whether merging publishes, a sprint merges by itself, also one that waited for the answer"
+          " before the update. Kept, paused, taken back and stopped work does not.", flush=True)
+
     # ---- Started while merging was safe, and it deploys by the time it is ready: what holds then
     #      is the project's answer. Only the click on the pull request merges it.
     before = len(merged())
