@@ -29,8 +29,8 @@ page.setDefaultTimeout(7500)
 page.on('pageerror', e => issues.push(e.stack || e.message))
 page.on('dialog', async d => {issues.push('Unexpected dialog');await d.dismiss()})
 const button = name => page.getByRole('button',{name, exact:true})
-const shot = async name => {
-  if(process.env.SF_SCREENSHOTS) await page.screenshot({path:process.env.SF_SCREENSHOTS+'/'+name+'.png'})
+const shot = async (name, on = page) => {
+  if(process.env.SF_SCREENSHOTS) await on.screenshot({path:process.env.SF_SCREENSHOTS+'/'+name+'.png'})
 }
 async function workspace() {
   await page.goto(url)
@@ -163,6 +163,7 @@ try {
   else if (path === '--plan-first') await (await import('./plan_first.mjs')).planFirst(page, url, JSON.parse(verification), shot)
   else if (path === '--attach-ui') await (await import('./attach.mjs')).attach(page, url, JSON.parse(verification), shot)
   else if (path === '--role-starters') await (await import('./role_starters.mjs')).roleStarters(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--project-stars') await (await import('./project_stars.mjs')).projectStars(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--project-rules') await (await import('./project_rules.mjs')).projectRules(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--communication-ui') await (await import('./communication.mjs')).communication(page, url, JSON.parse(verification), shot)
   else if (path === '--questions-ui') await (await import('./questions.mjs')).questions(page, browser, url, JSON.parse(verification), shot)

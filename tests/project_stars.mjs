@@ -1,0 +1,169 @@
+import { strict as assert } from 'node:assert'
+
+export async function projectStars(page, browser, url, { project, fresh, north }, shot) {
+  const [calc, two, quill, last] = ['Calculator', 'fresh', 'Quill north', 'Quill south']
+  const sidebar = on => on.getByRole('dialog', { name: 'Navigation' })
+  const star = (name, on = page) => sidebar(on).getByRole('button', { name: 'Star ' + name, exact: true })
+  const names = (on = page) => sidebar(on).locator('.project-name').allTextContents()
+  const open = async (on = page) => {
+    await on.locator('#workspace-home').click()
+    await sidebar(on).waitFor()
+  }
+  const close = async (on = page) => {
+    await sidebar(on).getByRole('button', { name: 'Close', exact: true }).click()
+    await sidebar(on).waitFor({ state: 'hidden' })
+  }
+  const current = name => page.getByRole('button', { name: 'Switch project, current project ' + name }).waitFor()
+  const choose = async name => {
+    await sidebar(page).getByText(name, { exact: true }).click()
+    await current(name)
+  }
+  const pressed = async (name, value) => assert.equal(await star(name).getAttribute('aria-pressed'), String(value), name)
+  const opacity = locator => locator.evaluate(el => getComputedStyle(el).opacity)
+  const order = async (expected, why, on = page) => assert.deepEqual(await names(on), expected, why)
+
+  await page.goto(url + '/?project=' + project)
+  await current(calc)
+  await open()
+  await order([calc, last, quill, two], 'the open project, then the unused, newest added first')
+  for (const name of [calc, two, quill, last]) await pressed(name, false)
+  await choose(two)
+  await open()
+  await order([two, calc, last, quill], 'opening a project moves it up')
+
+  // An agent's turn in another project moves nothing, now or at the next opening.
+  const turn = await (await page.request.post(url + '/api/projects/' + north + '/runs', {
+    data: { kind: 'ask', prompt: 'Look around', selection: { provider: 'codex', workload: 'medium' } },
+  })).json()
+  assert(turn.conversation_id, JSON.stringify(turn))
+  await sidebar(page).locator('.item').filter({ hasText: quill }).getByLabel('Finished').waitFor({ timeout: 30_000 })
+  await order([two, calc, last, quill], 'agent activity while open')
+  await close()
+  await open()
+  await order([two, calc, last, quill], 'agent activity')
+  console.log('✓ Projects are listed by their last use here; agent work moves nothing')
+
+  // Quiet until the row is hovered; one click, and nothing opens or closes.
+  await page.mouse.move(900, 800)
+  await sidebar(page).locator('input[type=search]').focus()
+  assert.equal(await opacity(star(quill)), '0')
+  assert.equal(await star(quill).locator('svg').getAttribute('fill'), 'none')
+  await sidebar(page).getByText(quill, { exact: true }).hover()
+  assert.equal(await opacity(star(quill)), '1')
+  const address = page.url()
+  await star(quill).click()
+  await order([quill, two, calc, last], 'a star sorts to the top')
+  await pressed(quill, true)
+  assert.equal(await star(quill).locator('svg').getAttribute('fill'), 'currentColor')
+  assert.equal(page.url(), address)
+  assert(await sidebar(page).isVisible())
+  await current(two)
+  await star(calc).click()
+  await order([calc, quill, two, last], 'the last used first among the starred')
+  await star(last).click()
+  await order([calc, last, quill, two], 'unused starred ones, newest added first')
+  await star(last).click()
+  await order([calc, quill, two, last], 'unstar')
+  await pressed(last, false)
+  await page.mouse.move(900, 800)
+  assert.equal(await opacity(star(quill)), '1', 'a filled star stays')
+
+  // A project that is gone is ignored.
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(k => k.startsWith('sf-stars/'))
+    localStorage.setItem(key, JSON.stringify([...JSON.parse(localStorage.getItem(key)), 'gone']))
+  })
+  await page.reload()
+  await current(two)
+  await open()
+  await order([calc, quill, two, last], 'a reload keeps it')
+  await pressed(calc, true)
+  await pressed(quill, true)
+  await pressed(two, false)
+  await choose(quill)
+  await open()
+  await order([quill, calc, two, last], 'an opened project leads its group')
+  const search = sidebar(page).getByRole('searchbox', { name: 'Search projects' })
+  await search.fill('quill')
+  await order([quill, last], 'search keeps the order')
+  await search.fill('')
+  await order([quill, calc, two, last], 'the whole list again')
+  console.log('✓ Stars: one click, both groups by last use, search, reload, nothing opens')
+
+  // The keyboard reaches each star after its row, and stays on it as the row moves.
+  await sidebar(page).locator('button.project').filter({ hasText: two }).focus()
+  await page.keyboard.press('Tab')
+  const focused = () => page.evaluate(() => document.activeElement.getAttribute('aria-label'))
+  assert.equal(await focused(), 'Star ' + two)
+  assert.equal(await opacity(star(two)), '1')
+  const before = page.url()
+  await page.keyboard.press('Space')
+  await order([quill, two, calc, last], 'starred from the keyboard')
+  await pressed(two, true)
+  assert.equal(await focused(), 'Star ' + two)
+  await page.keyboard.press('Enter')
+  await order([quill, calc, two, last], 'unstarred from the keyboard')
+  assert.equal(await focused(), 'Star ' + two)
+  assert.equal(page.url(), before)
+  assert(await sidebar(page).isVisible())
+  await close()
+
+  // Sending counts too, also while another window of this device has moved on.
+  const box = page.getByRole('textbox', { name: 'Message', exact: true })
+  const send = async text => {
+    const sent = page.waitForResponse(r => r.url().endsWith('/runs') && r.request().method() === 'POST')
+    await box.fill(text)
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    assert((await sent).ok())
+  }
+  await send('First question')
+  await page.waitForURL(/conversation=/)
+  await page.getByText('Investigated in read-only mode.').nth(1).waitFor({ timeout: 30_000 })
+  const [other] = await Promise.all([page.waitForEvent('popup'), page.evaluate(href => { window.open(href) }, url + '/?project=' + project)])
+  await other.getByRole('button', { name: 'Switch project, current project ' + calc }).waitFor()
+  await open(other)
+  await order([calc, quill, two, last], 'the other window used Calculator', other)
+  await close(other)
+  // A follow-up in the same chat: nothing is opened, only sent.
+  await send('Second question')
+  await open(other)
+  await order([quill, calc, two, last], 'sending moves a project up', other)
+  await other.close()
+  console.log('✓ Keyboard, and a message sent here moves its project up')
+
+  const theme = async (on, name) => {
+    assert((await on.request.post(url + '/api/preferences', { data: { theme: name } })).ok())
+    await on.waitForFunction(t => document.documentElement.dataset.theme === t &&
+      !document.getAnimations().some(a => a instanceof CSSTransition), name)
+  }
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await open()
+  for (const name of ['Dark', 'Light']) {
+    await theme(page, name)
+    await page.mouse.move(900, 800)
+    await sidebar(page).locator('input[type=search]').focus()
+    await shot('stars-1920-' + name)
+    await sidebar(page).getByText(two, { exact: true }).hover()
+    await shot('stars-1920-hover-' + name)
+  }
+
+  // A phone has no hover: every star shows.
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const phone = await context.newPage()
+  await phone.goto(url + '/?project=' + fresh)
+  await open(phone)
+  assert.equal(await opacity(star(calc, phone)), '1')
+  await star(calc, phone).tap()
+  await order([calc, two, last, quill], 'a tap stars; each device has its own', phone)
+  assert(await sidebar(phone).isVisible())
+  const overlap = await sidebar(phone).locator('.item').evaluateAll(rows => rows.some(row =>
+    row.scrollWidth > row.clientWidth + 1 || [...row.querySelectorAll('.project > :not(svg):not(.project-text)')].some(sign =>
+      sign.getBoundingClientRect().right > row.querySelector('.star').getBoundingClientRect().left + 1)))
+  assert(!overlap, 'a row sign lies under its star')
+  for (const name of ['Dark', 'Light']) {
+    await theme(phone, name)
+    await shot('stars-390-' + name, phone)
+  }
+  await context.close()
+  console.log('✓ Stars at 1920 and 390 pixels, dark and light; always shown on touch')
+}
