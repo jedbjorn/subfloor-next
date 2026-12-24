@@ -233,24 +233,34 @@ def exercise(h, project, fresh):
     assert waited == 1 and "right to write Contents" in why, why
     print("✓ Clean up takes back the draft and its own tag; a tag that is there stays where it is; a read-only connection is named.", flush=True)
 
-    # GitHub made the draft or the tag, but its answer said otherwise: nothing stays behind and nothing is in the way.
-    fault(draft="lost")
-    agent(["start", "1.2.1", "--notes", "Third."], ["wait", "--for", "60"])
-    row = reaches("failed")
-    assert [r for r in github()["releases"] if r["tag_name"] == "v1.2.1"] and row["can"]["clean_up"]
+    # GitHub made the draft but asked to wait: that outlives a restart, and a stop leaves nothing behind.
+    fault(draft={"after": 600})
+    agent(["start", "1.2.1", "--notes", "Third."])
+    until(lambda: last()["line"] == "Waiting for GitHub", "the wait")
+    assert [r for r in github()["releases"] if r["tag_name"] == "v1.2.1"]
+    h.crash()
+    h.launch()
+    row = last()
+    assert row["status"] == "waiting" and row["line"] == "Waiting for GitHub" and row["can"]["stop"], row
     api(f"releases/{row['id']}/stop", {})
     reaches("cancelled")
     assert not [r for r in github()["releases"] if r["tag_name"] == "v1.2.1"], "a draft was left on GitHub"
     # What someone left in the project's Git folder in place of the commit counts for nothing.
     git_push.git("-C", str(repo), "update-ref", "refs/replace/" + tip, base)
-    fault(tag="late", publish="limit")
-    [[_, _], [waited, why]] = agent(["start", "1.2.1", "--notes", "Third."], ["wait", "--for", "60"])
-    assert waited == 1 and "502" in why and git("rev-parse", "refs/tags/v1.2.1") == tip, why
-    [[_, _], [waited, why]] = agent(["continue"], ["wait", "--for", "60"])
-    assert waited == 1 and "no more requests" in why, why
-    agent(["continue"])
-    reaches("published")
+    # Away for a moment, late, or asking to wait: it goes on by itself, with one build.
+    fault(list=502, draft="lost", upload=[None, "late", "cut"], tag="late", publish={"after": 3}, download="broken")
+    [[_, _], [waited, why]] = agent(["start", "1.2.1", "--notes", "Third."], ["wait", "--for", "80"])
+    assert waited == 0 and builds() == 1 and not github()["faults"], (why, github()["faults"])
     published("1.2.1")
+    # Not for ever, and never for what waiting does not change.
+    fault(draft=502)
+    sql("CREATE FUNCTION often() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.tries=99; RETURN NEW; END $$;"
+        "CREATE TRIGGER often BEFORE INSERT OR UPDATE ON releases FOR EACH ROW EXECUTE FUNCTION often()")
+    [[_, _], [waited, why]] = agent(["start", "1.2.2", "--notes", "Third."], ["wait", "--for", "60"])
+    sql("DROP TRIGGER often ON releases")
+    assert waited == 1 and why.endswith("GitHub did not answer. Try again later."), why
+    api(f"releases/{last()['id']}/stop", {})
+    reaches("cancelled")
     git_push.git("-C", str(repo), "update-ref", "-d", "refs/replace/" + tip)
     # No run sees what is built and signed, so none can put another file there.
     assert (h.state / "releases" / last()["id"] / "log").exists()
@@ -268,7 +278,7 @@ def exercise(h, project, fresh):
     reaches("cancelled")
     assert "v1.2.2" not in git("tag").split() and not [r for r in github()["releases"] if r["tag_name"] == "v1.2.2"]
     commit({"release/build.sh": BUILD}, "Short again")
-    print("✓ A late or lost answer leaves nothing on GitHub; a new setting ends no release; a stop at the last file still stops it.", flush=True)
+    print("✓ While GitHub is away it waits and goes on by itself; a stop leaves nothing there; a new setting ends no release.", flush=True)
 
     # Where publishing deploys, everything is ready and the person publishes.
     assert api(path + "/releases", {"deploys": True})["deploys"] is True
@@ -364,11 +374,14 @@ def exercise(h, project, fresh):
             "reviewer": {"provider": "claude", "model": "sonnet", "workload": "medium"}}
     [[code, said]] = agent(["start", "2.0.0", "--notes", "Eighth.", "--after-merge"])
     assert code == 1 and "No open pull request" in said, said
-    built = h.wait_for(h.request(path + "/runs", {"prompt": "Correct addition", **turn}), "verified")
+    # The turn that makes the change asks; a person opens its pull request only later.
+    asks = "Correct addition\nRELEASE_SC " + json.dumps([["start", "2.0.0", "--notes", "Eighth.", "--after-merge"]])
+    built = h.wait_for(h.request(path + "/runs", {"prompt": asks, **turn}), "verified")
+    time.sleep(1)
+    assert last()["version"] == "2.0.0" and last()["line"] == "Waiting for the merge", last()
     (root / "watch.json").write_text(json.dumps({"7": {"steps": [{"checks": [{"name": "Tests", "status": "completed",
         "conclusion": "success"}], "mergeable": "clean", "title": "Correct addition"}], "at": 0}}))
     pull = api("runs/" + built["id"] + "/github/open", {})["pull_request"]
-    agent(["start", "2.0.0", "--notes", "Eighth.", "--after-merge"], conversation_id=built["conversation_id"])
     time.sleep(1)
     assert last()["line"] == "Waiting for the merge", last()
     api(f"{path}/pull-requests/{pull['number']}/merge", {})

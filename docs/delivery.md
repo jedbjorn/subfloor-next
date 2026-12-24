@@ -378,7 +378,7 @@ A project says once how it is built, tested and packaged, in `.subfloor/release.
 
 The server does what no agent may do. It checks that the commit is on the default branch and the version is new, looks for secrets and private details in the notes, the files and the archives in them, writes `SHA256SUMS`, signs it with a key only the server has, uploads everything as a draft, makes the tag, publishes, downloads every file again and compares it. Nobody sees half a release, and an existing tag never moves.
 
-One line on the project's chat page says where it stands, with **Stop**. After a failure, **Try again** goes on at the step that failed and **Clean up** takes the draft away. When the code has to change, merge the fix and start the same version again. **Settings → Releases** lists them with their logs. A found value that is fine to publish: an admin chooses **Allow** there.
+One line on the project's chat page says where it stands, with **Stop**. When GitHub is away for a moment or asks to wait, the server tries again by itself. After a failure, **Try again** goes on at the step that failed and **Clean up** takes the draft away. When the code has to change, merge the fix and start the same version again. **Settings → Releases** lists them with their logs. A found value that is fine to publish: an admin chooses **Allow** there.
 
 Publishing never deploys to a server. If it does in your project, say so under **Settings → Releases → Publishing deploys to a server**. Then everything is made ready and waits for an admin's **Publish**. Until someone answers, the answer for merging counts. A release started by a member who is no admin waits as well.
 

@@ -14,9 +14,6 @@ use serde_json::Value;
 fn refusal(doing: &str, reply: &Reply) -> Halt {
     let said = reply.body["message"].as_str().unwrap_or_default();
     match reply.status {
-        403 | 429 if said.contains("rate limit") => {
-            stop("GitHub takes no more requests from this server for a while. Try again later.")
-        }
         401 => stop("GitHub does not accept this project's sign-in. Sign in again."),
         403 | 404 => stop(format!(
             "GitHub did not let the server {doing}. The project's GitHub connection needs the right to write \
@@ -311,10 +308,7 @@ impl Work {
             .attempt(Write::CreateTag { tag, commit })
             .await?;
         if reply.status != 201 {
-            // A failure on GitHub's side can come after the tag was made.
-            if reply.status < 500 {
-                self.tag_made(false).await?;
-            }
+            self.tag_made(false).await?;
             // The name can be taken since the look above.
             return Err(match reply.status {
                 409 | 422 if self.tagged(tag).await?.is_some() => taken(),

@@ -4,8 +4,11 @@ use super::plan::{FILE, On, Plan, SIGNATURE, SIGNERS, SUMS, Step, name};
 use crate::{
     App,
     environments::boxes::release as boxes,
-    github::boundary::{self, Checker, Finding, refused},
-    github::sync,
+    github::{
+        boundary::{self, Checker, Finding, refused},
+        broker::Failure,
+        sync, watch as github_watch,
+    },
     runner::{follow, process, release},
     vault,
 };
@@ -34,6 +37,12 @@ pub(super) fn poke() {
     WAKE.notify_one();
 }
 
+/// GitHub away or asking to wait: the step goes again by itself after this
+/// many seconds, then twice that and so on, this often. Eight minutes in all,
+/// or longer where GitHub says until when.
+const PAUSE: f64 = 15.0;
+const TRIES: i32 = 6;
+
 /// A step that says nothing for this long hangs.
 const SILENT: Duration = Duration::from_secs(2 * 3600);
 
@@ -47,6 +56,9 @@ pub(super) enum Halt {
     Held,
     /// An earlier step has to run again.
     Back(&'static str),
+    /// GitHub is away for a moment, until this Unix time if it said so. The
+    /// sentence is for when it stays away.
+    Later(String, Option<i64>),
     /// Someone stopped it.
     Cancelled,
     /// The server stops: the next start goes on.
@@ -57,8 +69,24 @@ pub(super) fn stop(text: impl Into<String>) -> Halt {
     Halt::Problem(text.into(), Vec::new())
 }
 
+impl From<Failure> for Halt {
+    fn from(failure: Failure) -> Self {
+        let at = match failure {
+            Failure::AccessLost => {
+                return stop("GitHub does not accept this project's sign-in. Sign in again.");
+            }
+            Failure::RateLimited(at) => at,
+            Failure::Unreachable => None,
+        };
+        Halt::Later(format!("{failure}. Try again later."), at)
+    }
+}
+
 impl From<anyhow::Error> for Halt {
     fn from(e: anyhow::Error) -> Self {
+        if let Some(failure) = e.downcast_ref::<Failure>() {
+            return (*failure).into();
+        }
         eprintln!(
             "A release stopped: {}",
             vault::scrub::scrub(&format!("{e:#}"))
@@ -190,7 +218,8 @@ async fn next(app: &App, running: usize) -> sqlx::Result<Option<Uuid>> {
     let stopped = sqlx::query_scalar::<_, Uuid>(
         "SELECT v.id FROM releases v WHERE status IN ('waiting','held','failed') AND (cancel_requested
             OR (status<>'failed' AND NOT EXISTS(
-                SELECT FROM members m WHERE m.project_id=v.project_id AND m.login=v.login)))",
+                SELECT FROM members m WHERE m.project_id=v.project_id AND m.login=v.login)))
+            AND (retry_at IS NULL OR retry_at<=now())",
     )
     .fetch_all(&app.db)
     .await?;
@@ -200,7 +229,8 @@ async fn next(app: &App, running: usize) -> sqlx::Result<Option<Uuid>> {
         }
     }
     let waiting = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>(
-        "SELECT id,step,after_sprint FROM releases WHERE status='waiting'
+        "SELECT id,step,after_sprint FROM releases WHERE status='waiting' AND NOT cancel_requested
+            AND (retry_at IS NULL OR retry_at<=now())
             AND NOT EXISTS(SELECT FROM harness_updates WHERE state='running')
             AND NOT EXISTS(SELECT FROM machine_maintenance WHERE setup_until>statement_timestamp()
                 AND machine_id='00000000-0000-0000-0000-000000000001')
@@ -219,7 +249,7 @@ async fn next(app: &App, running: usize) -> sqlx::Result<Option<Uuid>> {
             continue;
         }
         let claimed = sqlx::query(
-            "UPDATE releases SET status='running',started_at=now(),problem=NULL,findings=NULL
+            "UPDATE releases SET status='running',started_at=now(),problem=NULL,findings=NULL,retry_at=NULL
              WHERE id=$1 AND status='waiting' AND NOT cancel_requested",
         )
         .bind(id)
@@ -240,9 +270,11 @@ async fn next(app: &App, running: usize) -> sqlx::Result<Option<Uuid>> {
 /// what gets released.
 async fn merged(app: &App, id: Uuid, sprint: Uuid) -> sqlx::Result<bool> {
     let (works, open, merged, commit) = sqlx::query_as::<_, (bool, bool, bool, Option<String>)>(
+        // Approved work whose pull request nobody opened yet can still merge.
         "WITH pulls AS (SELECT p.id,p.state,p.updated_at FROM pull_requests p, releases v
             WHERE v.id=$1 AND p.project_id=v.project_id AND granting_sprint(p.run_id)=$2)
-         SELECT coalesce((SELECT status IN ('queued','running','blocked') FROM runs WHERE id=$2),false),
+         SELECT coalesce((SELECT status IN ('queued','running','blocked')
+                OR (status='verified' AND diff<>'' AND NOT EXISTS(SELECT FROM pulls)) FROM runs WHERE id=$2),false),
             EXISTS(SELECT FROM pulls WHERE state='open'),
             EXISTS(SELECT FROM pulls WHERE state='merged'),
             (SELECT m.merge_sha FROM merges m JOIN pulls p ON p.id=m.pull_request
@@ -314,7 +346,7 @@ async fn drive(app: &App, id: Uuid, mut stopping: watch::Receiver<bool>) -> sqlx
         // A stop that came while the step ended still counts: the next one may
         // be one that no click interrupts.
         let moved = sqlx::query(
-            "UPDATE releases SET step=$2,detail=NULL WHERE id=$1 AND NOT cancel_requested",
+            "UPDATE releases SET step=$2,detail=NULL,tries=0 WHERE id=$1 AND NOT cancel_requested",
         )
         .bind(id)
         .bind(next)
@@ -333,6 +365,11 @@ async fn drive(app: &App, id: Uuid, mut stopping: watch::Receiver<bool>) -> sqlx
         Halt::Stopping | Halt::Back(_) => Ok(()),
         Halt::Cancelled => work.clean_up().await,
         Halt::Held => work.end("held", None, &[]).await,
+        Halt::Later(_, at) if work.later(at).await? => Ok(()),
+        Halt::Later(text, _) => {
+            work.log(&format!("\n{text}\n"));
+            work.end("failed", Some(&text), &[]).await
+        }
         Halt::Problem(text, findings) => {
             work.log(&format!("\n{text}\n"));
             work.end("failed", Some(&text), &findings).await
@@ -421,6 +458,7 @@ impl Work {
     ) -> sqlx::Result<()> {
         sqlx::query(
             "UPDATE releases SET status=$2,problem=$3,findings=$4,detail=NULL,cancel_requested=false,
+                retry_at=NULL,tries=0,
                 finished_at=CASE WHEN $2<>'held' THEN now() END WHERE id=$1",
         )
         .bind(self.row.id)
@@ -435,6 +473,24 @@ impl Work {
         self.app.changed();
         poke();
         Ok(())
+    }
+
+    /// Leave the same step, or the cleaning up, for a moment. False once that
+    /// was often enough.
+    async fn later(&self, at: Option<i64>) -> sqlx::Result<bool> {
+        let left = sqlx::query(
+            "UPDATE releases SET status=CASE status WHEN 'running' THEN 'waiting' ELSE status END,
+                detail=NULL,tries=tries+1,retry_at=greatest(now()+$2*power(2,tries)*interval '1 second',to_timestamp($3))
+             WHERE id=$1 AND tries<$4",
+        )
+        .bind(self.row.id)
+        .bind(github_watch::secs(PAUSE))
+        .bind(at.map(|at| at as f64))
+        .bind(TRIES)
+        .execute(&self.app.db)
+        .await?;
+        self.app.changed();
+        Ok(left.rows_affected() == 1)
     }
 
     /// Stop for good: nothing stays on GitHub or here.
@@ -453,9 +509,10 @@ impl Work {
                     let text = "It is published already. A published release stays as it is.";
                     return self.end("failed", Some(text), &[]).await;
                 }
+                Err(Halt::Later(_, at)) if self.later(at).await? => return Ok(()),
                 Err(halt) => {
                     let why = match halt {
-                        Halt::Problem(text, _) => text,
+                        Halt::Problem(text, _) | Halt::Later(text, _) => text,
                         _ => "GitHub did not answer.".into(),
                     };
                     let text = format!("Not cleaned up. {why}");
@@ -518,7 +575,12 @@ impl Work {
         self.log(&format!("== Release {}\n", self.row.version));
         let described = self.repo().describe().await.map_err(|e| {
             eprintln!("A release can't read its repository: {e:#}");
-            stop("GitHub can't be reached, or this project's sign-in can't read the repository.")
+            match e.downcast_ref::<Failure>() {
+                Some(Failure::AccessLost) | None => {
+                    stop("This project's GitHub sign-in can't read the repository.")
+                }
+                Some(failure) => (*failure).into(),
+            }
         })?;
         if described["permissions"]["push"] == false {
             return Err(stop(
@@ -538,7 +600,10 @@ impl Work {
         .await
         .map_err(|e| {
             eprintln!("A release can't fetch its branch: {e:#}");
-            stop(format!("Couldn't fetch {branch} from GitHub. Try again."))
+            Halt::Later(
+                format!("Couldn't fetch {branch} from GitHub. Try again later."),
+                None,
+            )
         })?;
         let asked = self.row.asked_commit.as_deref().unwrap_or(&newest);
         let (commit, tree, time) = release::commit(&path, asked)

@@ -161,7 +161,7 @@ def fixture():
 def releasing(root, args, calls):
     """Releases, their files and tags (releases.py). releases.json holds them
     and the faults to play, each once: a status per kind of call, an answer
-    that gets lost after the work was done, an error instead of it ("late"),
+    that gets lost after the work was done, an error instead of it ("late", or a dict with the seconds GitHub asks to wait),
     one that waits for the test, a file that arrives cut."""
     route, method = args[-1], args[4]
     api, uploads = f"/repos/{REPO}/", f"https://uploads.github.com/repos/{REPO}/releases/"
@@ -198,8 +198,8 @@ def releasing(root, args, calls):
     def git(*command):
         return subprocess.run(["git", "--git-dir", str(remote), *command], capture_output=True, text=True)
 
-    def say(status, data=None):
-        sys.stdout.write(f"HTTP/2.0 {status} X\r\n\r\n" + ("" if data is None else json.dumps(data)))
+    def say(status, data=None, head=""):
+        sys.stdout.write(f"HTTP/2.0 {status} X\r\n{head}\r\n" + ("" if data is None else json.dumps(data)))
         sys.stdout.flush()
         if status >= 400:
             print(f"gh: HTTP {status}", file=sys.stderr)
@@ -218,8 +218,6 @@ def releasing(root, args, calls):
         def save():
             store.write_text(json.dumps(state))
         save()
-        if fault == "limit":
-            say(403, {"message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."})
         if isinstance(fault, int):
             say(fault, {"message": "Resource not accessible by integration" if fault in (403, 404) else "Validation Failed"})
         releases, assets = state["releases"], state["assets"]
@@ -229,7 +227,7 @@ def releasing(root, args, calls):
         own = [a for a in assets if a["release"] == (release or {}).get("id")]
         shown = lambda a: {k: a[k] for k in ("id", "name", "size", "state", "digest")}
         files = root / "release-files"
-        status, data = 200, None
+        status, data, head = 200, None, ""
         if kind == "list":
             data = releases
         elif kind == "draft":
@@ -290,8 +288,13 @@ def releasing(root, args, calls):
             status = 204
         if fault == "late":
             status, data = 502, {"message": "Bad Gateway"}
+        if isinstance(fault, dict):
+            status, data, head = 429, {"message": "Too many requests"}, f"Retry-After: {fault['after']}\r\n"
         save()
     if kind == "download":
+        if fault == "broken":
+            print("gh: Bad Gateway (HTTP 502)", file=sys.stderr)
+            sys.exit(1)
         content = (files / id).read_bytes()
         sys.stdout.buffer.write(content[::-1] if fault == "wrong" else content)
         return True
@@ -307,7 +310,7 @@ def releasing(root, args, calls):
         while (root / "releases.json").exists():
             time.sleep(.05)
         sys.exit(1)
-    say(status, data)
+    say(status, data, head)
     return True
 
 

@@ -41,6 +41,10 @@ CREATE TABLE releases (
     approved_by text,
     cancel_requested boolean NOT NULL DEFAULT false,
     crashes integer NOT NULL DEFAULT 0,
+    -- GitHub was away for a moment: the step goes again by itself at this
+    -- time, after so many tries in a row.
+    retry_at timestamptz,
+    tries integer NOT NULL DEFAULT 0,
     -- [{name,size,sha256,source}]: the project's files and the server's own.
     files jsonb,
     signing_key uuid,

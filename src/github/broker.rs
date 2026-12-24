@@ -626,9 +626,9 @@ impl Repository<'_> {
         )
         .await;
         cmd.finish().await;
-        let (_, out, _) = raw??;
+        let (_, out, err) = raw.map_err(|_| Failure::Unreachable)??;
         ensure!(!out.truncated, "output exceeds the limit");
-        answered(&String::from_utf8(out.bytes)?)
+        Ok(answered(&String::from_utf8(out.bytes)?, &err.display())?)
     }
 
     /// Add one file to a draft release, straight from the host's own copy.
@@ -702,8 +702,10 @@ impl Repository<'_> {
         });
         let raw = timeout(transfer(size), run).await;
         cmd.finish().await;
-        let (status, found, _) = raw??;
-        ensure!(status.success(), "process exited with {status}");
+        let (status, found, err) = raw.map_err(|_| Failure::Unreachable)??;
+        if !status.success() {
+            return Err(failure("", &err.display()).into());
+        }
         Ok(found)
     }
 
@@ -826,18 +828,21 @@ impl Repository<'_> {
         let mut cmd = self.command().await;
         cmd.0.args(args);
         let raw = timeout(Duration::from_secs(8), async {
-            let (status, out, _) =
+            let (status, out, err) =
                 process::execute(&mut cmd.0, input.as_deref().unwrap_or(&[]), |pipe| {
                     process::capture(pipe, 4 * 1024 * 1024)
                 })
                 .await?;
-            ensure!(status.success(), "process exited with {status}");
             ensure!(!out.truncated, "output exceeds the limit");
-            Ok(String::from_utf8(out.bytes)?)
+            let text = String::from_utf8(out.bytes)?;
+            if !status.success() {
+                return Err(failure(&text, &err.display()).into());
+            }
+            Ok(text)
         })
         .await;
         cmd.finish().await;
-        raw?
+        raw.map_err(|_| Failure::Unreachable)?
     }
 
     async fn command(&self) -> Gh {
@@ -935,6 +940,27 @@ pub(crate) enum Failure {
     /// 401, 403 or 404, or the project's binding changed: this sign-in can't
     /// see the pull request. Stop until the connection changes.
     AccessLost,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Failure::Unreachable => "GitHub did not answer",
+            Failure::RateLimited(_) => "GitHub asked to wait",
+            Failure::AccessLost => "GitHub refused this sign-in",
+        })
+    }
+}
+impl std::error::Error for Failure {}
+
+/// Why a `gh` call failed. One that is signed out never asks GitHub.
+fn failure(raw: &str, stderr: &str) -> Failure {
+    if stderr.contains("gh auth login") {
+        return Failure::AccessLost;
+    }
+    classify(raw, stderr, unix_now())
+        .err()
+        .unwrap_or(Failure::Unreachable)
 }
 
 /// A watcher read: the JSON body of every page.
@@ -1110,15 +1136,17 @@ fn transfer(size: u64) -> Duration {
     Duration::from_secs(300 + size / (100 * 1024))
 }
 
-/// Any answer from GitHub, whatever its status.
-fn answered(raw: &str) -> Result<Reply> {
+/// Any answer from GitHub but "not now": a server error or a rate limit.
+fn answered(raw: &str, stderr: &str) -> Result<Reply, Failure> {
+    let why = failure(raw, stderr);
     let status = raw
         .lines()
         .next()
         .filter(|l| l.starts_with("HTTP/"))
         .and_then(|l| l.split_ascii_whitespace().nth(1))
         .and_then(|s| s.parse::<u16>().ok())
-        .context("Missing response status")?;
+        .filter(|s| *s < 500 && !matches!(why, Failure::RateLimited(_)))
+        .ok_or(why)?;
     let body = raw
         .split_once("\r\n\r\n")
         .or_else(|| raw.split_once("\n\n"))
@@ -1126,6 +1154,11 @@ fn answered(raw: &str) -> Result<Reply> {
         .trim();
     // An error page need not be JSON.
     let body = json::parse(body.as_bytes(), None).unwrap_or_default();
+    // Its limit on bursts can come without a header.
+    let said = body["message"].as_str().unwrap_or_default();
+    if status == 403 && said.contains("rate limit") {
+        return Err(Failure::RateLimited(None));
+    }
     Ok(Reply { status, body })
 }
 

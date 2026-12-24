@@ -70,6 +70,8 @@ struct Row {
     deploys: bool,
     admin: bool,
     cancel_requested: bool,
+    /// GitHub was away: the step goes again by itself.
+    retrying: bool,
     at: i64,
 }
 
@@ -84,6 +86,7 @@ impl Row {
             return "Stopping".into();
         }
         match (self.status.as_str(), self.step.as_str()) {
+            ("waiting", _) if self.retrying => "Waiting for GitHub".into(),
             ("waiting", "check") if self.after_sprint => "Waiting for the merge".into(),
             ("waiting", _) => "Waiting for room on the server".into(),
             ("running", "check") => "Checking the commit".into(),
@@ -132,8 +135,8 @@ impl Row {
             "status": self.status, "step": self.step, "line": self.line(), "findings": findings,
             "url": self.url, "files": self.files, "by": self.login, "at": self.at,
             "can": {
-                "stop": own && !self.cancel_requested && open
-                    && !(self.status == "running" && (public || self.step == "publish")),
+                "stop": own && !self.cancel_requested && open && !public
+                    && !(self.status == "running" && self.step == "publish"),
                 "continue": own && failed && findings.is_empty(),
                 "clean_up": own && failed && !public,
                 "publish": self.admin && self.status == "held" && !self.cancel_requested,
@@ -146,7 +149,7 @@ impl Row {
 const ROW: &str = "SELECT v.id,v.login,v.version,v.tag,v.commit_id,v.prerelease,v.status,v.step,v.detail,v.problem,
         v.findings,v.url,coalesce(v.files,'[]') AS files,v.after_sprint IS NOT NULL AS after_sprint,
         v.deploys OR (SELECT coalesce(p.release_deploys,p.merge_deploys,false) FROM projects p WHERE p.id=v.project_id) AS deploys,
-        m.role='admin' AS admin,v.cancel_requested,run_ms(coalesce(v.finished_at,v.created_at)) AS at
+        m.role='admin' AS admin,v.cancel_requested,v.retry_at IS NOT NULL AS retrying,run_ms(coalesce(v.finished_at,v.created_at)) AS at
     FROM releases v JOIN members m ON m.project_id=v.project_id AND m.login=$1";
 
 /// The project's latest releases, newest first.
@@ -292,7 +295,7 @@ async fn halt(app: &App, row: &Row, login: &str) -> Api<Value> {
         return Err(denied());
     }
     let marked = sqlx::query(
-        "UPDATE releases SET cancel_requested=true WHERE id=$1 AND status IN ('waiting','running','held','failed')
+        "UPDATE releases SET cancel_requested=true,retry_at=NULL,tries=0 WHERE id=$1 AND status IN ('waiting','running','held','failed')
          AND step NOT IN ('compare','done') AND NOT (status='running' AND step='publish')",
     )
     .bind(row.id)
