@@ -70,7 +70,8 @@ class Suite:
 def check(h, project, fresh, root):
     s = Suite(h, project)
     api, sql, url, pid = s.api, s.sql, s.url, project["id"]
-    api(url, {**project, "mode": "small"})
+    # Two planners at once: a new chat can start beside a busy one.
+    api(url, {**project, "mode": "large"})
     feature = api(url + "/features", {"title": "Round totals", "status": "next",
                                       "summary": "ROUND_SUMMARY per line", "criteria": "Cents add up"})
     doc = api(url + "/docs", {"title": "Rounding rules", "body": "SPEC_BODY half up", "kind": "spec",
@@ -230,7 +231,7 @@ def check(h, project, fresh, root):
     assert "Was settling" not in s.ask("repeat context", role="DEV")["answer"]
     assert api(url + "/new-chat", {"role": "PLN"}, remote=h.USER) == {"ok": True}
     assert api(url + "/new-chat", {"role": "OPS"}, status=400)["error"] == "Unknown role."
-    api(f"projects/{fresh['id']}/new-chat", {"role": "PLN"}, remote="stranger@example.com", status=404)
+    api(f"projects/{fresh['id']}/new-chat", {"role": "PLN"}, remote=h.USER, status=404)
     assert sql(f"SELECT count(*) FROM chat_closings k JOIN conversations c ON c.id=k.conversation_id "
                f"WHERE c.owner_login='{h.USER}'") == "0"
     profile = Path(api("connections/profile", {"login": h.USER})["home"])

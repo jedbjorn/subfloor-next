@@ -431,7 +431,7 @@ daemon_tools = []
 
 
 # A sub-agent works in this checkout: no cloud and no worktree of its own.
-rules = {"deny": ["Agent(isolation:remote)", "Agent(isolation:worktree)"]} if shell else {}
+rules = {"deny": ["Agent(isolation:remote)", "Agent(isolation:worktree)"]} if shell and not closing else {}
 
 
 def lead_ask(request):
@@ -691,7 +691,9 @@ if closing:
     sys.dont_write_bytecode = True
     import fixture_position
     session = option("--resume")
-    emit("system", subtype="init", user_message_uuids=[key], tools=[], mcp_servers=lead_listed)
+    emit("system", subtype="init", user_message_uuids=[key], cwd=str(Path.cwd()), permissionMode=mode,
+         tools=["Task" if t == "Agent" else t for t in tools] + lead_names, mcp_servers=lead_listed,
+         additional_directories=[])
     answer = fixture_position.closing("claude", _config, session, prompt, lead_call, every_tool)
     if answer is None:
         emit("rate_limit_event", rate_limit_info={"status": "rejected", "rateLimitType": "five_hour",
