@@ -9,7 +9,7 @@ use super::*;
 #[derive(Serialize, Deserialize, Clone)]
 pub(super) struct Respec {
     /// The review round it followed.
-    round: usize,
+    pub(super) round: usize,
     pub(super) spec: String,
     /// What changed and why, for DEV, REV and the person.
     pub(super) changes: String,

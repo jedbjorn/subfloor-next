@@ -8,6 +8,7 @@ mod compact;
 pub(crate) mod forward;
 mod lead;
 mod levels;
+mod outside;
 mod profile;
 mod research;
 mod sandbox;
@@ -204,6 +205,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     }
     let mut receipt = (job.kind == "review").then(|| acp::Receipt::new(cwd));
     let mut children = acp::Children::default();
+    let mut folders = outside::Folders::new(cwd, room.chat);
     let started = now()?;
     let reply = tokio::select! {
         reply = acp::prompt(
@@ -213,7 +215,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             job,
             progress,
             &mut daemon,
-            (receipt.as_mut(), &mut children),
+            (receipt.as_mut(), &mut children, &mut folders),
         ) => reply,
         () = serve => bail!("Job service stopped"),
     };

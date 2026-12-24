@@ -30,7 +30,9 @@ def check_named(h, url, body):
     rounds = run["delivery"]["rounds"]
     assert [r["check"] for r in rounds] == ["failed", "passed"]
     assert rounds[0]["tree"] != rounds[1]["tree"]
-    assert [r["status"] for r in rounds[0]["checks"]] == ["passed", "failed", "skipped", "skipped"]
+    # What failed was red before the change too, so it hides none of the next
+    # (tests/checks.py has the check a change broke, which skips the rest).
+    assert [r["status"] for r in rounds[0]["checks"]] == ["passed", "failed", "failed", "passed"]
     assert all(r["status"] == "passed" for r in rounds[1]["checks"])
     path = "runs/" + run["id"] + "/report"
     configure([])
@@ -70,7 +72,7 @@ def check_named(h, url, body):
               WHERE id='{run["id"]}'""")
     h.request(path, status=404)
     h.request(path + "?download=true", status=404)
-    print("✓ Private named checks retain both trees, failed and skipped steps, repair and measured times", flush=True)
+    print("✓ Private named checks retain both trees, failed steps and those after them, repair and measured times", flush=True)
 
 
 def check_work_units(h, url, body):

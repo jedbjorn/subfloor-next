@@ -150,14 +150,16 @@ async function configureChecks() {
 // Each result is one mark in the row; its word is the accessible name.
 const marks = list => list.locator('strong [data-status]').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))
 
-async function verifyResults(scope, passed) {
+// reviewed: what failed was red before the change too, and REV judges it, so
+// the next check still ran. Without a review the rest is skipped.
+async function verifyResults(scope, passed, reviewed = true) {
   const list = results(scope)
   await list.waitFor()
   assert.deepEqual(await list.locator('bdi').allTextContents(), names)
-  assert.deepEqual(await marks(list), passed ? names.map(() => 'Passed') : ['Passed', 'Passed', 'Failed', 'Skipped'])
+  assert.deepEqual(await marks(list), passed ? names.map(() => 'Passed') : ['Passed', 'Passed', 'Failed', reviewed ? 'Passed' : 'Skipped'])
   const elapsed = await list.locator('li > span').allTextContents()
-  assert(elapsed.slice(0, passed ? 4 : 3).every(text => /\d+ ?m?s/.test(text)))
-  if (!passed) assert.equal(elapsed[3], '—')
+  assert(elapsed.slice(0, passed || reviewed ? 4 : 3).every(text => /\d+ ?m?s/.test(text)))
+  if (!passed && !reviewed) assert.equal(elapsed[3], '—')
   assert(await list.locator('time').evaluateAll(nodes => nodes.length === 4 && nodes.every(n => Date.parse(n.dateTime))))
   assert(!await list.getByText('private-step').count())
 }
@@ -170,7 +172,7 @@ async function reviewChecks() {
   await results().waitFor()
   assert.deepEqual(await marks(results()), ['Blocked', 'Skipped', 'Skipped', 'Skipped'])
   await go(direct)
-  await verifyResults(page, false)
+  await verifyResults(page, false, false)
   await page.getByText(/Candidate tree ·/).waitFor()
   await shot('checks-direct')
   const log = page.getByText('Passed <img src=invalid>', { exact: false })

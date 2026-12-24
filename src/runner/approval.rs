@@ -47,8 +47,13 @@ fn standing(what: &str) -> Option<String> {
         .then(|| what.to_owned())
 }
 
+/// The question's own words, before any reason.
+pub(super) fn wants(harness: &str, what: &str) -> String {
+    format!("{harness} wants to run: {}", line(what))
+}
+
 pub(super) fn fields(harness: &str, what: &str, why: Option<&str>) -> Vec<held::Field> {
-    let mut question = format!("{harness} wants to run: {}", line(what));
+    let mut question = wants(harness, what);
     // The harness's reason only when it reads as a plain, safe phrase.
     if let Some(why) = why
         .map(line)

@@ -657,6 +657,11 @@ assert config["providers"][provider]["settings"] == {
 # on the key proxy's lead route with an `sfl_` token, or none at all.
 lead_names = [r["action"] for r in config["permissions"]
               if r["effect"] == "allow" and r["action"].startswith("subfloor_")]
+# An editing turn that may ask the person can ask to write outside its
+# checkout. That tool is OpenCode's alone and comes after all others.
+all_names = lead_names
+lead_names = [n for n in all_names if n != "subfloor_write_outside"]
+assert all_names[:len(lead_names)] == lead_names
 # Project chats also get the records tools, after the others; a delivery's
 # turns get the reading one only.
 RECORD_NAMES = ["subfloor_project_records", "subfloor_update_project_record"]
@@ -684,7 +689,7 @@ assert other_names in ([], ["subfloor_subfloor_docs"],
                        ["subfloor_subfloor_docs", "subfloor_research", "subfloor_research_result"]), lead_names
 policies = [{"action": "provider.use", "resource": "*", "effect": "deny"},
             {"action": "provider.use", "resource": provider, "effect": "allow"}]
-if lead_names:
+if all_names:
     assert config["mcp"] == {"servers": {"subfloor": LEAD_SERVER}}, config["mcp"]
     tools_token = os.environ["SF_TOOLS_TOKEN"]
     assert tools_token.startswith("sfl_") and len(tools_token) == 47 and tools_token not in raw
@@ -731,7 +736,7 @@ asked = {rule["action"] for rule in config["permissions"] if rule["effect"] == "
 # and its mounts are read-only.
 FILES = {"read", "glob", "grep"}
 WORK = {"shell", "external_directory", "webfetch", "websearch", "subagent"}
-posture = allowed - set(lead_names)
+posture = allowed - set(all_names)
 # A chat's hidden closing turn (src/position) runs on a copy of its session,
 # in the turn's own scratch, and nothing of the checkout can be written.
 closing = bool(DATA) and "runner-scratch" in DATA.parts and (DATA / "fixture-session").exists()
@@ -780,8 +785,8 @@ last = DATA / "fixture-effort"
 effort = last.read_text() if last.exists() else "default"
 options = choices_for(model, effort)
 resumed = start["method"] == "session/resume"
-if lead_names and not resumed:
-    lead_connect(lead_names)
+if all_names and not resumed:
+    lead_connect(all_names)
 if resumed:
     session = start["params"]["sessionId"]
     assert memo.read_text() == session
@@ -796,10 +801,10 @@ else:
 select = receive("session/set_config_option")
 assert select["params"] == {"sessionId": session, "configId": "model", "value": model}
 reply(select, configOptions=options)
-if lead_names and resumed:
+if all_names and resumed:
     # Real 2.6.3 opens a session, new or resumed, without waiting for the
     # server: on a busy computer it connects only now.
-    threading.Timer(.5, lead_connect, [lead_names]).start()
+    threading.Timer(.5, lead_connect, [all_names]).start()
 frame = json.loads(sys.stdin.readline() or "null")
 if frame is None:
     sys.exit(0)  # The host refused what this model offers.
@@ -922,6 +927,24 @@ while True:
         script = request.split("PERM_SH ", 1)[1].split(" PERM_SH_END", 1)[0]
         done = subprocess.run([config["shell"], "-c", script], capture_output=True, text=True, timeout=30)
         perm_note += " Shell " + "; ".join(done.stdout.split("\n")).strip("; ") + "."
+    late = "The person allowed this command in Check in: OpenCode wants to run: write in "
+    if "PERM_OUTSIDE " in request or late in request:
+        folder = request.split(late if late in request else "PERM_OUTSIDE ", 1)[1].split()[0]
+
+        def write(place):
+            return subprocess.run([config["shell"], "-c", f"echo note > '{place}/note.txt'"], capture_output=True).returncode == 0
+        assert commands == "approve" and not write(folder), "written before it was allowed"
+        inside = lead_call("write_outside", {"folder": str(Path.cwd() / ".git"), "why": "x"})
+        assert not inside[0] and "Git data stays read-only" in inside[1], inside
+        ok, text = lead_call("write_outside", {"folder": folder, "why": "The task keeps its notes there"})
+        assert ok == text.startswith("Allowed."), text
+        assert write(folder) is ok and not write(str(Path(folder).parent)), "only that folder opens"
+        if ok:
+            again = lead_call("write_outside", {"folder": folder, "why": "Again"})
+            assert again[0], again
+        perm_note += " Wrote outside." if ok else " Kept to the checkout."
+    else:
+        assert commands == "approve" or "subfloor_write_outside" not in all_names
     if "PERM_LOOP" in request:
         # OpenCode 2.6.3 asks before the same call a third time; a refusal
         # ends the prompt and the host's next prompt says what was refused.

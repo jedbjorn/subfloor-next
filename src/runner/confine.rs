@@ -620,6 +620,62 @@ pub(crate) fn wrap(
     arguments(cwd, &masks, ask)
 }
 
+/// Make one folder writable in a sandbox that is already running, for a
+/// write the person allowed. `pid` is Bubblewrap's own process. The folder is
+/// bound over itself with everything mounted below it, so the credential
+/// mask, the Git data and the turn's settings in it stay as they are.
+pub(crate) fn allow(pid: u32, folder: &Path) -> Result<()> {
+    use std::os::unix::{ffi::OsStrExt, process::CommandExt};
+    const NS_GET_USERNS: u64 = 0xb701;
+    let inside = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))?;
+    let inside = inside.split_whitespace().next();
+    let inside = inside.ok_or_else(|| anyhow::anyhow!("The sandbox has ended."))?;
+    let mounts = std::fs::File::open(format!("/proc/{inside}/ns/mnt"))?;
+    // SAFETY: a request without an argument on a live namespace file; the
+    // result is a new descriptor of ours or an error.
+    let owner = unsafe {
+        let fd = libc::ioctl(mounts.as_raw_fd(), NS_GET_USERNS as _);
+        ensure!(fd >= 0, std::io::Error::last_os_error());
+        OwnedFd::from_raw_fd(fd)
+    };
+    let target = std::ffi::CString::new(folder.as_os_str().as_bytes())?;
+    let mut cmd = std::process::Command::new("/usr/bin/true");
+    cmd.env_clear().current_dir("/");
+    // SAFETY: after the fork only system calls on values made before it.
+    unsafe {
+        cmd.pre_exec(move || {
+            let done = |result: libc::c_int| match result {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            };
+            let none = std::ptr::null();
+            let path = target.as_ptr();
+            done(libc::setns(owner.as_raw_fd(), libc::CLONE_NEWUSER))?;
+            done(libc::setns(mounts.as_raw_fd(), libc::CLONE_NEWNS))?;
+            done(libc::mount(
+                path,
+                path,
+                none,
+                libc::MS_BIND | libc::MS_REC,
+                none.cast(),
+            ))?;
+            let mut now: libc::statvfs = std::mem::zeroed();
+            done(libc::statvfs(path, &mut now))?;
+            // Only read-only is taken away.
+            let keep = now.f_flag & (libc::ST_NOSUID | libc::ST_NODEV | libc::ST_NOEXEC);
+            done(libc::mount(
+                std::ptr::null(),
+                path,
+                none,
+                libc::MS_REMOUNT | libc::MS_BIND | keep,
+                none.cast(),
+            ))
+        });
+    }
+    ensure!(cmd.status()?.success(), "The folder did not open.");
+    Ok(())
+}
+
 /// Fail before a turn starts, with a clear message, if this host cannot
 /// create the mask. Checked once per server.
 pub(crate) async fn check() -> Result<()> {
@@ -641,6 +697,79 @@ pub(crate) async fn check() -> Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    /// A running sandbox with a read-only host: only the allowed folder opens,
+    /// and what is hidden or fixed below it stays so.
+    #[test]
+    fn one_folder_opens_in_a_running_sandbox() {
+        // Not below /tmp, which a read-only view replaces.
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        std::fs::create_dir_all(&base).unwrap();
+        let root = tempfile::tempdir_in(&base).unwrap();
+        let root = root.path().canonicalize().unwrap();
+        for dir in ["work", "open/keys", "open/fixed", "shut"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("open/keys/secret"), "fixture").unwrap();
+        let masks = Masks {
+            dirs: vec![root.join("open/keys")],
+            ..Default::default()
+        };
+        let view = ReadOnly {
+            writable: vec![root.join("work")],
+            fixed: vec![root.join("open/fixed")],
+            ..Default::default()
+        };
+        let script = "touch ../open/early 2>/dev/null && echo early
+            touch started; until [ -e go ]; do sleep .05; done
+            for f in ../open/late ../open/keys/late ../open/fixed/late ../shut/late; do
+                touch $f 2>/dev/null && echo $f
+            done
+            cat ../open/keys/secret 2>/dev/null; echo end";
+        let child = std::process::Command::new(BWRAP)
+            .args(arguments(&root.join("work"), &masks, Some(&view)))
+            .args(["/bin/sh", "-c", script])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        while !root.join("work/started").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        allow(child.id(), &root.join("open")).unwrap();
+        std::fs::write(root.join("work/go"), "").unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "../open/late\nend\n");
+        assert!(root.join("open/late").exists());
+    }
+
+    /// The three masks of an editing turn on this very computer. Asks only
+    /// whether something is there, never what it says.
+    #[test]
+    fn opencode_sees_no_sign_in_or_key_the_others_cannot() {
+        let cwd = tempfile::tempdir().unwrap();
+        let cwd = cwd.path().canonicalize().unwrap();
+        let masks = masks(None);
+        let mut places = [masks.dirs, masks.inner, masks.files].concat();
+        places.extend(cli_sign_ins("", None));
+        places.retain(|p| p.exists());
+        let seen = |own: &str| -> Vec<String> {
+            // As the turns do: OpenCode names no sign-in of its own (`HOME`).
+            let out = std::process::Command::new(BWRAP)
+                .args(wrap(&cwd, None, None, cli_sign_ins(own, None)))
+                .args(["/bin/sh", "-c"])
+                .arg("for p; do if [ -d \"$p\" ]; then [ -n \"$(ls -A \"$p\")\" ] && echo \"$p\"; elif [ -s \"$p\" ]; then echo \"$p\"; fi; done; true")
+                .arg("sh")
+                .args(&places)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            let text = String::from_utf8(out.stdout).unwrap();
+            text.lines().map(str::to_owned).collect()
+        };
+        let (claude, codex) = (seen("CLAUDE_CONFIG_DIR"), seen("CODEX_HOME"));
+        assert_eq!(seen("HOME"), Vec::<String>::new());
+        assert!(claude.iter().all(|p| !codex.contains(p)));
+    }
 
     #[test]
     fn a_harness_keeps_its_own_sign_in_and_no_other() {

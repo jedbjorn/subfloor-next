@@ -101,6 +101,17 @@ pub(crate) fn auto_turns(total_mb: Option<u64>, cores: usize) -> usize {
     total_mb.map_or(2, |mb| fit(mb, 2048.0).min(cores * 2).clamp(1, MOST))
 }
 
+/// Sub-agents one Codex turn may have open: they mostly wait for the model,
+/// so two per processor, as far as this computer's memory goes. Never fewer
+/// than Codex's own three.
+fn auto_sub_agents(total_mb: Option<u64>, cores: usize) -> usize {
+    total_mb.map_or(3, |mb| fit(mb, 512.0).min(cores * 2).max(3))
+}
+
+pub(crate) fn sub_agents() -> usize {
+    auto_sub_agents(settings().total_mb, memory::cores())
+}
+
 /// Checks at once: 1 on 16 GB, 2 on 32 GB, more with memory and processors.
 fn auto_checks(total_mb: Option<u64>, cores: usize) -> usize {
     total_mb.map_or(1, |mb| {
@@ -1015,6 +1026,10 @@ mod tests {
             assert_eq!(auto_turns(Some(mb), 4), 4);
             assert_eq!((auto_checks(Some(mb), 4), auto_jobs(Some(mb), 4)), (1, 1));
         }
+        // Codex's sub-agents follow the computer, never below its own three.
+        assert_eq!(auto_sub_agents(Some(8 * 1024), 4), 3);
+        assert_eq!(auto_sub_agents(Some(16 * 1024), 4), 8);
+        assert_eq!(auto_sub_agents(Some(128 * 1024), 32), 64);
         assert_eq!(auto_turns(Some(8 * 1024), 4), 1);
         assert_eq!(auto_turns(None, 4), 2);
         // Many small processors do not raise a small machine; few hold a big one.

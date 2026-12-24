@@ -199,6 +199,42 @@ def check(h, project, fresh):
     assert "Tried again after approval." in wait(turn, "verified", timeout=60)["answer"]
     print("✓ OpenCode Approve for me: shell on, its own asks put to the person, refusal followed up", flush=True)
 
+    # ---- OpenCode asks to write outside its checkout, as the others can: the
+    # host opens that one folder in the running sandbox. The folder is not
+    # below /tmp, which every such sandbox has of its own.
+    target = Path(__file__).resolve().parents[1] / "target"
+    target.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="outside-", dir=target) as outside:
+        folder = Path(outside) / "notes"
+        folder.mkdir()
+        asks = f"OpenCode wants to run: write in {folder} (The task keeps its notes there)"
+        prompt = f"Correct addition PERM_OUTSIDE {folder} END"
+
+        def noted():
+            found = (folder / "note.txt").exists()
+            (folder / "note.txt").unlink(missing_ok=True)
+            return found
+        for allow in (False, True, "always"):
+            turn = launch(prompt, OPENCODE)
+            answer(turn, question(turn, asks), allow)
+            row = wait(turn, "verified", timeout=60)
+            assert (" Wrote outside." if allow else " Kept to the checkout.") in row["answer"], row["answer"]
+            assert noted() is bool(allow)
+        # Allowed for good: nobody is asked again.
+        row = wait(launch(prompt, OPENCODE), "verified", timeout=60)
+        assert " Wrote outside." in row["answer"] and not row.get("questions") and noted(), row
+        allowed, = api(url + "/allowed-commands")
+        assert allowed["command"] == f"write in {folder}"
+        api(url + f"/allowed-commands/{allowed['id']}/remove", {})
+        # Away: it waits in Check in, and the late yes counts for the turn it starts.
+        turn = launch(prompt, OPENCODE)
+        question(turn, asks)
+        row = wait(turn, "blocked", timeout=90)
+        assert row["question"] == asks and " Kept to the checkout." in row["answer"] and not noted(), row
+        done = wait(api(f"runs/{turn['id']}/command", {"allow": True}), "verified", timeout=60)
+        assert " Wrote outside." in done["answer"] and noted(), done["answer"]
+    print("✓ OpenCode in Approve for me asks to write outside its checkout: one folder, once, for good or later", flush=True)
+
     # ---- Full access on the project: no approvals, no harness sandbox, the
     # mask still hides credentials from the harness and its shell.
     ssh = home / ".ssh"

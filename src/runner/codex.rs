@@ -99,6 +99,16 @@ impl Policy {
     }
 }
 
+/// How many sub-agents Codex may have open at once here. Its own default is
+/// three. Fixed for a computer, so the prompt cache holds from turn to turn.
+fn threads() -> &'static str {
+    static SETTING: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SETTING.get_or_init(|| {
+        let most = crate::scheduler::sub_agents();
+        format!("agents.max_concurrent_threads_per_session={most}")
+    })
+}
+
 fn settings(delegation: bool, policy: Policy) -> Vec<&'static str> {
     let mut settings = vec![
         if policy.asks() {
@@ -132,8 +142,7 @@ fn settings(delegation: bool, policy: Policy) -> Vec<&'static str> {
         "features.remote_control=false",
         "features.memories=false",
         "features.remote_plugin=false",
-        // Codex's own default stops at three sub-agents.
-        "agents.max_threads=16",
+        threads(),
         // Agents ask with the daemon's own tool, which never holds them
         // (`questions`). Codex's stays off in every turn.
         "features.default_mode_request_user_input=false",

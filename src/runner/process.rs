@@ -710,6 +710,10 @@ impl Interactive {
             logged: false,
         })
     }
+    /// The process started for this harness: the sandbox around it.
+    pub(super) fn id(&self) -> Option<u32> {
+        self.child.id()
+    }
     pub async fn send(&mut self, data: &serde_json::Value) -> Result<()> {
         let mut bytes = serde_json::to_vec(data)?;
         bytes.push(b'\n');

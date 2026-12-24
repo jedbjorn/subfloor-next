@@ -4,7 +4,8 @@
 //! sign-ins, which OpenCode never needs. OpenCode has no file limits of its
 //! own, so the mounts are the limits: an Ask or a review sees the computer
 //! read-only, a Build in Approve for me writes only its checkout (not its Git
-//! data) and its temporary folder, and Full access writes as the person does.
+//! data), its temporary folder and what the person allows on the way
+//! (`outside`), and Full access writes as the person does.
 //!
 //! A turn without a shell (a Dependabot PR, or one whose whole input is its
 //! prompt) gets an empty system with its folder in it and no network.

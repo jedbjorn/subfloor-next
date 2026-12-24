@@ -227,7 +227,13 @@ impl Plan {
                     )
                 },
                 place: String::new(),
-                why: if e.objections.is_empty() {
+                why: if let Some(made) = e
+                    .corrected
+                    .then(|| self.respecs.iter().find(|r| r.round == e.round))
+                    .flatten()
+                {
+                    clip(&made.changes)
+                } else if e.objections.is_empty() {
                     String::new()
                 } else {
                     clip(&format!("REV still objected: {}", e.objections))

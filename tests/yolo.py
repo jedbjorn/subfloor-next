@@ -134,7 +134,8 @@ def exercise(h, project):
         assert len(d["rounds"]) == 9, len(d["rounds"])
         assert [(e["round"], e.get("corrected", False)) for e in d["escalations"]] == [(5, False), (8, True)]
         assert [r["round"] for r in d["respecs"]] == [8] and "respec:complete" in steps(done), steps(done)
-        assert any(i["what"].startswith("PLN corrected the spec after round 8") for i in d["liberties"]["items"])
+        noted, = [i for i in d["liberties"]["items"] if i["what"].startswith("PLN corrected the spec after round 8")]
+        assert noted["why"].startswith("One regression test is enough"), noted
         assert not done.get("question")
     assert "SPEC_FIXED" in d["plan"]["spec"] and done["git_handoff"]
     published = sql(f"SELECT body FROM documents WHERE id='{d['conclusion']['spec_id']}'")
