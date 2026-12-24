@@ -773,9 +773,38 @@ async fn flags_features_and_documents_round_trip(c: Case) {
             "document:saved"
         ]
     );
-    // A read-only turn has no write tool; replays answer once.
+    // A step of reviewed work writes measurements only; replays answer once.
     let turn = Turn::new(&g, false);
-    assert!(!turn.handles(WRITE) && turn.handles(READ));
+    assert!(turn.handles(WRITE) && turn.handles(READ));
+    let spec = turn.specs().pop().unwrap();
+    assert_eq!(spec.name, WRITE);
+    assert_eq!(
+        spec.schema["properties"]["action"]["enum"],
+        json!(["record_measurement"])
+    );
+    c.exec(&format!(
+        "INSERT INTO features(project_id,title,status) VALUES('{}','Measured','next')",
+        c.project
+    ))
+    .await;
+    let number: i32 = c
+        .scalar("SELECT n.number FROM feature_numbers n JOIN features f ON f.id=n.feature_id WHERE f.title='Measured'")
+        .await;
+    let flag = json!({"action":"open_flag","title":"Not from a step"});
+    let refused = turn.call(WRITE, "flag", flag).await;
+    assert!(
+        !refused.ok && refused.text.contains("measurements only"),
+        "{}",
+        refused.text
+    );
+    let numbers = json!({"action":"record_measurement","feature":number,"title":"Wrong sums",
+        "body":"Before 12, after 0."});
+    let added = turn.call(WRITE, "numbers", numbers).await;
+    assert!(
+        added.ok && added.text.starts_with("Added Measurement #1 · Wrong sums."),
+        "{}",
+        added.text
+    );
     let first = turn.call(READ, "same", json!({"kind": "flag"})).await;
     assert_eq!(turn.replay("same"), first);
     assert_eq!(turn.replay("other").text, DUPLICATE);

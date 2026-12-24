@@ -261,7 +261,7 @@ def exercise(h, root):
         assert value in str(call["messages"][-1])
     assert outputs(read)["toolu_read1"]["is_error"] and CANARY not in str(read)
     for call in (review, recheck):
-        assert tools(call) == (READ | LEAD | WORK) - {"mcp__subfloor__update_project_record"}, tools(call)
+        assert tools(call) == READ | LEAD | WORK, tools(call)
     for call in (denied, refused):
         assert outputs(call)["toolu_forbidden"]["is_error"]
     for call in (unchecked, unchecked_again):

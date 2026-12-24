@@ -25,6 +25,8 @@ mod labels;
 mod legacy;
 #[path = "sf/maintenance.rs"]
 mod maintenance;
+#[path = "sf/measurements.rs"]
+mod measurements;
 #[path = "sf/ops.rs"]
 mod ops;
 #[path = "sf/questions.rs"]
@@ -214,6 +216,9 @@ enum Action {
     /// Preview a v1 export for a project, then import it with --confirm.
     /// A newer export of the same v1 project adds and updates records
     ImportV1(legacy::Command),
+    /// Add a file of measurements to features, also shipped or retired ones,
+    /// as a project admin
+    Measurements(measurements::Command),
     /// Remove the decisions a v1 import brought that nobody touched in Next: a preview first
     ClearV1Decisions(legacy::Clear),
     /// Remove every flag a v1 import brought, open and resolved, but for --keep: a preview first
@@ -866,6 +871,7 @@ async fn main() -> Result<()> {
         }
         Action::Vault(command) => return command.execute(&client, &base).await,
         Action::ImportV1(command) => return command.execute(&client, &base).await,
+        Action::Measurements(command) => return command.execute(&client, &base).await,
         Action::ClearV1Decisions(command) => return command.execute(&client, &base).await,
         Action::ClearV1Flags(command) => return command.execute(&client, &base).await,
         Action::Research(command) => return command.execute(&client, &base).await,

@@ -389,7 +389,11 @@ mod tests {
             files: 2,
             bytes: 10,
         };
-        let level = |left| evidence_items(vec![due(left)], NOW).first().map(|i| i.level);
+        let level = |left| {
+            evidence_items(vec![due(left)], NOW)
+                .first()
+                .map(|i| i.level)
+        };
         assert_eq!(level(3 * DAY + 1), None);
         assert_eq!(level(3 * DAY), Some(Level::Amber));
         assert_eq!(level(DAY + 1), Some(Level::Amber));

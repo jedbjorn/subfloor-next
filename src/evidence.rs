@@ -342,7 +342,11 @@ async fn add(
             }
         };
         // An imported number says when it was measured.
-        if entry.measured.as_deref().is_none_or(|d| d.trim().is_empty()) {
+        if entry
+            .measured
+            .as_deref()
+            .is_none_or(|d| d.trim().is_empty())
+        {
             results.push(refused("Send the date measured as YYYY-MM-DD.".into()));
             continue;
         }

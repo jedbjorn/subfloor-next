@@ -1974,6 +1974,14 @@ def exercise(root):
         import ssh_broker
         ssh_broker.check(sys.modules[__name__], project, fresh)
         return
+    if "--evidence" in sys.argv:
+        import evidence
+        evidence.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--evidence-ui" in sys.argv:
+        import evidence_ui
+        evidence_ui.check(sys.modules[__name__], project, fresh)
+        return
     if "--records" in sys.argv:
         import records
         records.check(sys.modules[__name__], project, fresh)
@@ -2406,6 +2414,8 @@ if __name__=="__main__":
         fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or private_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or member_keys_test or release_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
         isolated = setup_test or teammates_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or launch_form_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--flags" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv or "--local-access" in sys.argv
+        # Move all writes into the server account's home: a disposable one.
+        isolated = isolated or bool(set(sys.argv) & {"--evidence", "--evidence-ui"})
         if isolated:
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")
