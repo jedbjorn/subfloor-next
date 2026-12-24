@@ -126,6 +126,14 @@ if sys.argv[1:] == ["app-server","--listen","stdio://"]:
         assert home.parent==Path.home() and home.name==".codex"
     else:
         assert home.name=="fixture-codex-home"
+    # A test counts the readings, holds one until its file goes, or has it fail.
+    with (home/"fixture-readings").open("a") as log:
+        log.write("read\n")
+    until=time.monotonic()+8
+    while (home/"fixture-reading-held").exists() and time.monotonic()<until:
+        time.sleep(.05)
+    if (home/"fixture-reading-fails").exists():
+        sys.exit(1)
     reply(receive("initialize"))
     receive("initialized")
     # Shaped like codex-cli 0.178.0 model/list. fixture-models.json replaces the list.

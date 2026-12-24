@@ -11,6 +11,8 @@
   import Wrench from '@lucide/svelte/icons/wrench'
   import type { Role } from './api'
   import { models } from './models.svelte'
+  import { nextLeads } from './nextLead.svelte'
+  import { modelLine } from './nextModel'
   import { starterCards, type StarterKey } from './starters'
   import { ChoiceCards } from './lib/ui'
 
@@ -23,9 +25,14 @@
     'investigate-problem': Search,
     'add-machine': Server, 'set-up-project': Blocks, 'admin-work': Wrench,
   }
-  let choices = $derived(starterCards(role, admin).map(card => ({
+  let cards = $derived(starterCards(role, admin))
+  const next = nextLeads(() => cards.map(card => {
+    const { expected, alternate, issue } = models.resolve(role, { workload: card.workload })
+    return issue ? undefined : { primary: expected, fallback: alternate }
+  }))
+  let choices = $derived(cards.map((card, i) => ({
     value: card.key, label: card.label, line: card.line, icon: icons[card.key],
-    title: models.resolve(role, { workload: card.workload }).label,
+    title: next.all[i]?.lead ? modelLine(next.all[i].lead) : next.all[i]?.stopped ?? models.resolve(role, { workload: card.workload }).issue,
   })))
 </script>
 

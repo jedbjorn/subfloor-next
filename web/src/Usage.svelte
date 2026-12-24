@@ -59,6 +59,12 @@
     return Math.floor(hours / 24) + 'd ' + hours % 24 + 'h'
   }
 
+  /** Whose weekly window it is: `seven_day_opus` is Opus' own. */
+  function family(bucket: string) {
+    const name = /^seven_day_([a-z]+)$/.exec(bucket)?.[1]
+    return name ? ' · ' + name[0].toUpperCase() + name.slice(1) : ''
+  }
+
   function period(minutes: number | null) {
     if (!minutes) return 'Unknown'
     if (minutes === 10080) return 'Weekly'
@@ -124,7 +130,7 @@
                   <tr>
                     <td>
                       <small class="dim">
-                        {#if row.provider === 'claude'}Claude Code{row.bucket.endsWith('opus') ? ' · Opus' : row.bucket.endsWith('sonnet') ? ' · Sonnet' : ''}
+                        {#if row.provider === 'claude'}Claude Code{family(row.bucket)}
                         {:else}{row.bucket === 'codex' ? 'Codex' : row.bucket}{/if}
                       </small><br/><span>{period(row.minutes)}</span>
                     </td>

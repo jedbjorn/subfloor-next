@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel, modelValue, runsOn } from './model_field.mjs'
 
 export async function families(page, browser, url, { project, phase }, shot) {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
@@ -130,7 +130,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
     await field('Acceptance criteria').fill('Totals agree')
     const start = button('Start sprint', dialog)
     const reviewer = button('Choose REV model')
-    assert.match(await reviewer.innerText(), /gpt-6.9-astra.*xhigh/)
+    await runsOn(reviewer, /gpt-6.9-astra.*xhigh/)
     const { user, presets } = await state()
     const preview = { project, user, presets }
     const saved = await preset('REV')
@@ -144,7 +144,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
     assert((await page.request.post(url + '/api/models/refresh', { data: {} })).ok())
     await button('Use current settings').waitFor()
     assert(await start.isDisabled())
-    assert.match(await reviewer.innerText(), /gpt-6.10-astra.*xhigh/)
+    await runsOn(reviewer, /gpt-6.10-astra.*xhigh/)
     await button('Use current settings').click()
     assert(await start.isEnabled())
     assert.equal(await field('Scope').inputValue(), 'Review the totals')
@@ -242,7 +242,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
     await pending.goto(draft)
     await field('Message', pending).fill('Keep the original request')
     await page.goto(draft)
-    assert.match(await lead.innerText(), /gpt-6.9-astra.*xhigh.*90% → Claude Code/s)
+    await runsOn(lead, /gpt-6.9-astra.*xhigh/s)
     const original = await send('How are totals calculated?', 0)
     assert.deepEqual(original.expected, { provider: 'codex', model: first.model, effort: first.effort })
     assert.deepEqual(original.expected_fallback, { ...first.fallback, allow_unknown: true })
@@ -288,9 +288,9 @@ export async function families(page, browser, url, { project, phase }, shot) {
     assert.equal(await field('Message', pending).inputValue(), 'Keep the original request')
     await button('Use current settings', pending).click()
     assert(await button('Send message', pending).isEnabled())
-    assert.match(await button('Choose lead model', pending).innerText(), /gpt-6.10-astra.*xhigh/s)
+    await runsOn(button('Choose lead model', pending), /gpt-6.10-astra.*xhigh/s)
   } finally { await pending.close(); await editor.close() }
-  assert.match(await lead.innerText(), /gpt-6.9-astra.*Pinned/s)
+  await runsOn(lead, /gpt-6\.9-astra.*This chat keeps the choice it started with/s)
   assert.equal(await message.inputValue(), 'Which tests cover negative amounts?')
   await size(1366, 850, 'families-pinned')
   const continued = await send(await message.inputValue() + ' require resume', 1)
@@ -299,14 +299,14 @@ export async function families(page, browser, url, { project, phase }, shot) {
   await page.getByText('Session resumed', { exact: true }).waitFor()
   await lead.click()
   await button('Follow preset').click()
-  assert.match(await lead.innerText(), /gpt-6.10-astra.*xhigh.*90% → Claude Code/s)
+  await runsOn(lead, /gpt-6.10-astra.*xhigh/s)
   const switched = await send('Recheck the calculator. require fresh', 2)
   assert.equal(switched.expected.model, 'gpt-6.10-astra')
   assert.equal(switched.continue_from, undefined)
   await page.getByText('Model switched', { exact: true }).waitFor()
   await page.goto(draft)
   await lead.waitFor()
-  assert.match(await lead.innerText(), /gpt-6.10-astra.*xhigh.*90% → Claude Code/s)
+  await runsOn(lead, /gpt-6.10-astra.*xhigh/s)
   assert.deepEqual(await send('New question. require fresh', 0), switched)
   assert.equal(calls('/runs').length, 4)
   console.log('✓ Two-tab conflicts, preserved draft, reserved routing, pinned resume, explicit switch and new launch')

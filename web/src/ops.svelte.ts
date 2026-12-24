@@ -7,6 +7,9 @@ export type Turn = Pick<Run, 'id' | 'conversation_id' | 'request_id' | 'prompt' 
   'role_messages' | 'resume' | 'resume_ms' | 'limited' | 'route_reason'> & Lead & {
   /** What the chat goes on with, when a fallback stood in for this turn. */
   lead?: Lead | null
+  fallback?: Fallback | null
+  /** The owner picked the model for this chat. */
+  model_override?: boolean
 }
 /** One DevOps chat in the history list, with where its latest turn stands. */
 export interface Chat {
@@ -94,8 +97,13 @@ class DevOps {
   })
   /** The next turn has default models behind its first one. */
   backed = $derived(!!this.draft?.standard || !this.draft?.choice && (this.last ? !!this.last.lead : !!this.page?.standard))
+  /** The owner picked the model for this chat. */
+  configured = $derived(!this.draft?.standard && !!(this.draft?.choice || this.last?.model_override))
   /** DevOps's default models, where the server has them. */
   standard = $derived(ws.data?.role_defaults?.roles.OPS)
+  /** What stands behind `model`. */
+  behind = $derived(this.draft?.standard ? this.standard?.fallback : this.draft?.choice ? undefined
+    : this.last ? this.last.fallback : this.page?.fallback)
   drift = $derived(this.current && this.page && !this.draft?.retry &&
     (changed(this.draft?.expected, this.current) || changed(this.draft?.saving, this.page.choice)))
 

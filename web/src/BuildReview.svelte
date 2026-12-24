@@ -4,7 +4,8 @@
   import { featureLabel } from './references'
   import Dialog from './Dialog.svelte'
   import DeliveryFields, { initialReview } from './DeliveryFields.svelte'
-  import { models, type Selection } from './models.svelte'
+  import { configured, models, type Selection } from './models.svelte'
+  import NextLead from './NextLead.svelte'
   import { workspace as ws, type BuildReview } from './workspace.svelte'
   import { Button } from './lib/ui'
 
@@ -46,7 +47,8 @@
     <DeliveryFields {project} pause={() => ({review: { ...choice, editingRev: false }})} bind:choice {mixed}>
       {#snippet development()}
         <h3>DEV · Separate worktree</h3>
-        <p class="small dim">{models.resolve('DEV', selection).label}</p>
+        {const lead = $derived(models.resolve('DEV', selection))}
+        <p class="small dim">{#if lead.issue}{lead.label}{:else}<NextLead request={models.request('DEV', selection)} configured={configured(selection)}/>{/if}</p>
       {/snippet}
     </DeliveryFields>
     {#if changed}<p class="warn small">The project changed. Reopen this dialog to check the current settings.</p>{/if}

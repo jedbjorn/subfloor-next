@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+import { runsOn } from './model_field.mjs'
 
 export async function starters(page, url, { project, custom, other, queued }, shot) {
   const button = name => page.getByRole('button', { name, exact: true })
@@ -88,12 +89,12 @@ export async function starters(page, url, { project, custom, other, queued }, sh
   await page.setViewportSize({ width: 1366, height: 850 })
   await page.goto(url + '/?project=' + project + '&conversation=' + queued)
   const lead = button('Choose lead model')
-  assert.match(await lead.innerText(), /Codex default.*Pinned/s)
+  await runsOn(lead, /Codex default.*This chat keeps the choice it started with/s)
   await page.goto(url + '/?project=' + project + '&draft=DEV')
   for (const [label, expected] of [['Something big', 'gpt-6.10-astra'], ['Medium feature', 'gpt-6.3-sol'],
     ['Quick fix', 'gpt-6.3-sol'], ['Ask a question', 'gpt-6.3-luna']]) {
     await page.getByLabel('Workload', { exact: true }).selectOption({ label })
-    assert((await lead.innerText()).includes(expected))
+    await runsOn(lead, new RegExp(expected))
     assert.equal(await button('Ask').getAttribute('aria-pressed'), 'true')
   }
   const { name, dev, machine_id, environment_revision, verify } = saved.projects.find(p => p.id === project)
@@ -101,7 +102,7 @@ export async function starters(page, url, { project, custom, other, queued }, sh
   await page.goto(url + '/?project=' + project + '&tab=sprints')
   await button('Start sprint').click()
   for (const [role, model] of [['DEV', 'gpt-6.10-astra'], ['PLN', 'my-planner-id'], ['REV', 'opus']]) {
-    assert((await button('Choose ' + role + ' model').innerText()).includes(model + ' · high'))
+    await runsOn(button('Choose ' + role + ' model'), new RegExp(model + ' · high'))
   }
   console.log('✓ Suggested presets, both themes, phone, project switch, conflict recovery, manual reset, chat and sprint')
 }

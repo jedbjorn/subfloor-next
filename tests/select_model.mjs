@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel, modelValue, runsOn } from './model_field.mjs'
 
 export async function selectModel(page, browser, url, { project, other, repo, guest }, shot) {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
@@ -65,7 +65,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
 
   await page.goto(draft('PLN'))
   await page.getByLabel('Workload', { exact: true }).selectOption('big')
-  assert.match(await lead.innerText(), /planner.*high/)
+  await runsOn(lead, /planner.*high/)
   await lead.click()
   await choices.getByText('gpt-6.3-luna', { exact: true }).click()
   assert.deepEqual(await effort.locator('option:enabled').allTextContents(), ['low'])
@@ -73,7 +73,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   await effort.selectOption('low')
   assert(await apply.isEnabled())
   await page.keyboard.press('Escape')
-  assert.match(await lead.innerText(), /planner.*high/)
+  await runsOn(lead, /planner.*high/)
   await page.getByLabel('Workload', { exact: true }).selectOption('question')
   const first = 'Compare two plans for rounding calculator totals.'
   await prompt.fill(first)
@@ -101,8 +101,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   await apply.click()
   assert.equal(await prompt.inputValue(), first)
   assert.equal(await button('Ask').getAttribute('aria-pressed'), 'true')
-  assert.match(await lead.innerText(), /astra.*xhigh.*Override/s)
-  assert.doesNotMatch(await lead.innerText(), /90%/)
+  await runsOn(lead, /astra.*xhigh \| Configured.*gpt-6\.3-astra/is)
   assert.equal(runs.length, 0)
   assert.deepEqual(forbidden, [])
   await send(first, 0)
@@ -112,7 +111,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
 
   await page.reload()
   await log.locator('article .markdown').waitFor()
-  assert.match(await lead.innerText(), /astra.*Override/s)
+  await runsOn(lead, /astra.*Configured/is)
   await prompt.fill('Long running totals check, require resume')
   await prompt.press('Enter')
   await log.getByText(/I’m checking/).waitFor()
@@ -137,7 +136,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   await log.getByLabel('Accepted by Codex').waitFor()
   await active.getByText('Session resumed').waitFor()
   await button('Send message').waitFor()
-  assert.match(await lead.innerText(), /my-custom-planner.*high/)
+  await runsOn(lead, /my-custom-planner.*high/)
   const switched = await send('require fresh. repeat context', 2)
   await switched.getByText('Model switched', { exact: true }).waitFor()
   const handoff = await switched.locator('.markdown').innerText()
@@ -152,7 +151,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   await choices.getByText('my-custom-planner').waitFor()
   await choices.getByText('gpt-6.3-astra').waitFor()
   await button('Follow preset').click()
-  assert.match(await lead.innerText(), /sonnet.*low.*90% → Codex/s)
+  await runsOn(lead, /sonnet.*low \| Default.*Then backup/is)
   await send('Return to the plan, require fresh', 4)
   assert.equal(runs[4].selection.provider, undefined)
   assert.equal(runs[4].selection.expected.model, 'sonnet')
@@ -163,7 +162,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   await button('New chat').click()
   await button('Send message').waitFor()
   assert.equal(await field('Workload').inputValue(), 'question')
-  assert.match(await lead.innerText(), /sonnet.*90%/s)
+  await runsOn(lead, /sonnet.*Then backup/is)
   console.log('✓ Native continuations, steering stayed with the active model, clean handoff, chat pin, restored fallback and fresh defaults')
 
   for (const role of ['DEV', 'ADM']) {
@@ -182,7 +181,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   assert.match(await dialog.innerText(), /demo\//)
   await pickModel(page, 'manual-codex')
   await apply.click()
-  assert.match(await lead.innerText(), /manual-codex/)
+  await runsOn(lead, /manual-codex/)
   await page.goto(draft('DEV', other))
   await lead.click()
   assert.doesNotMatch(await choices.innerText(), /project-lead|my-custom-planner|backup/)
@@ -218,7 +217,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
     assert.deepEqual(calls, ['/api/models/available'])
     assert.doesNotMatch(await picker.innerText(), /discard-me|owner-model|backup|astra/)
     await button('Apply to chat', picker).click()
-    assert.match(await button('Choose lead model', member).innerText(), /guest-model/)
+    await runsOn(button('Choose lead model', member), /guest-model/)
     assert.equal(await member.getByLabel('Message', { exact: true }).inputValue(), 'Keep the member draft')
   } finally { await member.close() }
   assert.deepEqual(forbidden, [])

@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel, modelValue, runsOn } from './model_field.mjs'
 
 // Run only in browser.mjs against the disposable repository and both fixture CLIs.
 export async function continuity(page, shot) {
@@ -45,7 +45,7 @@ export async function continuity(page, shot) {
     await button('Chat with DEV').click()
     await button('Ask').click()
     await button('Ask a question').click()
-    assert.match(await lead.innerText(), /Codex/)
+    await runsOn(lead, /Codex/)
     const first = 'Trace the addition helper from the calculator screen.'
     const second = 'Which arithmetic operation is under test?'
     const initial = await ask(first, 0)
@@ -67,8 +67,7 @@ export async function continuity(page, shot) {
     await pickModel(page, 'sonnet')
     await field('Reasoning effort').selectOption('medium')
     await button('Apply to chat').click()
-    const selected = await lead.innerText()
-    assert.match(selected, /Claude Code.*sonnet.*medium/)
+    await runsOn(lead, /Sonnet - medium \| Configured.*Claude Code.*sonnet.*medium/s)
     const switched = await ask('repeat context for this feature', 2)
     await switched.getByText('Model switched', { exact: true }).waitFor()
     const context = await switched.locator('.markdown').innerText()
@@ -84,7 +83,7 @@ export async function continuity(page, shot) {
     await button('View chat').click()
     await transcript.getByText('Model switched', { exact: true }).waitFor()
     assert.equal(new URL(page.url()).searchParams.get('conversation'), conversation)
-    assert.equal(await lead.innerText(), selected)
+    await runsOn(lead, /Sonnet - medium \| Configured/)
     assert.equal(await transcript.locator('article').count(), 3)
     await shot('continuity')
     console.log('✓ Light theme, native resume, provider switch with history and linked scope, persisted lead selection')

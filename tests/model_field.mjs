@@ -24,3 +24,15 @@ export async function modelValue(scope, { fallback = false } = {}) {
   await select.waitFor()
   return await typed.isVisible() ? typed.inputValue() : select.inputValue()
 }
+
+// What a model control says, once the host has answered: the line, and on
+// hover the full id with where it comes from and what stands behind it.
+export async function runsOn(control, expected, never) {
+  let said = ''
+  for (let n = 0; n < 100; n++) {
+    said = await control.getAttribute('aria-busy') === 'true' ? '' : await control.innerText() + '\n' + await control.getAttribute('title')
+    if (expected.test(said) && !never?.test(said)) return
+    await control.page().waitForTimeout(100)
+  }
+  throw new Error(`Expected ${expected}${never ? ' and not ' + never : ''}, but the control says: ${said}`)
+}

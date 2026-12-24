@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel, modelValue, runsOn } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
 
 export async function defaults(page, browser, url, { project, other, drive, repo, guest }, shot) {
@@ -258,7 +258,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await prompt.press('Enter')
   assert.equal(posts.length, 4)
   await button('Use current settings').click()
-  assert.match(await lead.innerText(), /new-mini/)
+  await runsOn(lead, /new-mini/)
   const ask = await submit(await prompt.inputValue())
   assert.equal(ask.kind, 'ask')
   assert.equal(ask.launch.expected, null)
@@ -277,7 +277,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await button('Use current settings').waitFor()
   assert(await send.isDisabled())
   await button('Use current settings').click()
-  assert.match(await lead.innerText(), /pinned-model/)
+  await runsOn(lead, /pinned-model/)
   assert.match(await review.innerText(), /Up to 2 turns/)
   console.log('✓ Workload-only Ask, stale routes and protected one-off model after a remote delivery change')
 
