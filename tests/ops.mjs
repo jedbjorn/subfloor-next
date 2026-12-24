@@ -457,8 +457,10 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
     const issue = await ask('Inspect this offline server.')
     await click('Check in')
     await button('Open chat', dialog.getByRole('region', { name: 'Recent issues' })).click()
-    await received(/No operation ran/)
+    // A chat an answer woke can say the same: wait for this one.
+    for (let n = 0; n < 50 && await selectedChat() !== issue.conversation_id; n++) await page.waitForTimeout(100)
     assert.equal(await selectedChat(), issue.conversation_id)
+    await received(/No operation ran/)
     unlinkSync(offline)
     assert.equal(await member.locator('.shell > header [data-count=you]').count(), 0)
     await button('Check in', member).click()

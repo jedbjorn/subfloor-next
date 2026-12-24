@@ -253,13 +253,15 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         asked.push(new.check()?);
     }
     let mut tx = g.app.db.begin().await.map_err(broken)?;
-    // The chat's row keeps places apart when two calls ask at once.
+    // The chat's row keeps places apart when two calls ask at once. The run
+    // comes first, as in the receipt of a helper asked in the same reply.
     let turn = sqlx::query_as::<_, (Option<Uuid>, bool)>(
         "SELECT r.feature_id,r.delivery IS NOT NULL
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          LEFT JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
          WHERE r.id=$1 AND c.id=$2 AND c.owner_login=$3 AND r.status='running' AND NOT r.cancel_requested
-           AND (m.login IS NOT NULL OR (c.project_id IS NULL AND c.role='OPS')) FOR UPDATE OF c",
+           AND (m.login IS NOT NULL OR (c.project_id IS NULL AND c.role='OPS'))
+         FOR KEY SHARE OF r FOR UPDATE OF c",
     )
     .bind(g.run)
     .bind(g.conversation)

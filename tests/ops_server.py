@@ -207,11 +207,11 @@ def exercise(h, root):
     assert question["asked"] == {"count": 1, "open": 1}
     thread = question["conversation_id"]
     sql("UPDATE questions SET created_at=now()-interval '20 days'")
-    item, = check_in(1)["asked"]
-    assert item["role"] == "OPS" and item["title"] == "Which machine?"
-    assert item["conversation_id"] == thread and item["questions"] == ["Which dedicated machine should I check?"]
-    assert not ({"project_id", "project_name"} & item.keys())
-    assert check_in(1, remote=h.OWNER)["asked"] == [item]
+    waits, = check_in(1)["asked"]
+    assert waits["role"] == "OPS" and waits["title"] == "Which machine?"
+    assert waits["conversation_id"] == thread and waits["questions"] == ["Which dedicated machine should I check?"]
+    assert not ({"project_id", "project_name"} & waits.keys())
+    assert check_in(1, remote=h.OWNER)["asked"] == [waits]
     api("questions", remote=h.USER, status=403)
     api("check-in", remote="local", status=403)
     assert sql("SELECT count(*) FROM model_usage WHERE step='lead' AND run_id='%s'" % changed["id"]) == "1"
@@ -247,9 +247,9 @@ def exercise(h, root):
     for user in (None, h.USER):
         assert cid not in json.dumps(api("state", remote=user))
         assert cid not in json.dumps(api("check-in", remote=user))
-    assert check_in(1)["asked"] == [item]
+    assert check_in(1)["asked"] == [waits]
     assert not check_in(0, remote=h.USER)["recent"]
-    given = lambda: {"id": str(uuid.uuid4()), "answers": [{"id": item["ids"][0], "choice": 0}]}
+    given = lambda: {"id": str(uuid.uuid4()), "answers": [{"id": waits["ids"][0], "choice": 0}]}
     api("questions/submit", given(), remote=h.USER, status=404)
 
     # Several turns run at once now; the rest of this fixture checks queueing behind one

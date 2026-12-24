@@ -36,8 +36,11 @@ def lead(request, prompt, call):
     if whole:
         script = whole[1]
         script = json.loads(json.loads(f'"{script}"') if script.startswith('{\\"') else script)
-    elif not kept.is_file() or not (script := json.loads(kept.read_text()).get(request.strip())):
-        return ""
+    else:
+        named = json.loads(kept.read_text()) if kept.is_file() else {}
+        script = next((s for r, s in named.items() if r == request.strip() or (s.get("dev") and r in request)), None)
+        if not script:
+            return ""
     repair = "One authorized repair." in prompt[:120]
     if script.get("dev") and ("Role DEV" not in prompt[:80] or (repair and not script.get("repair"))):
         return ""

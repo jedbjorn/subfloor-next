@@ -1,5 +1,7 @@
 """Private, clock-controlled progress projections in the disposable integration DB."""
 import json
+from pathlib import Path
+import sys
 import time
 import uuid
 
@@ -349,9 +351,11 @@ def check(request, sql, wait, during, root, user, cli):
     print("✓ Ordered unit receipts, cap and model matching, independent clocks and skipped work", flush=True)
 
     # Both waits of a sprint for its person: after the unit and after the repair.
-    from questions import question as asks, script
-    pending = launch("Choose a report layout" + script({"questions": [asks("How should the report open?")]}, dev=True, repair=True)
-                     + " REV_REPAIR PLN_ESTIMATE", selection=codex, reviewer=claude, planner=claude, kind="sprint")
+    from questions import question as asks
+    wish = "Choose a report layout REV_REPAIR PLN_ESTIMATE"
+    Path(sys.modules["__main__"].env["CODEX_HOME"], "asks.json").write_text(json.dumps({wish: {
+        "steps": [{"questions": [asks("How should the report open?")]}], "dev": True, "repair": True}}))
+    pending = launch(wish, selection=codex, reviewer=claude, planner=claude, kind="sprint")
     for stage in ("development", "repair"):
         turn = during(pending, lambda r: r["progress"] == "DEV waits for your answer" and r["delivery"]["stage"] == stage)
         card = next(r for r in board()["sprints"] if r["id"] == pending["id"])
@@ -361,7 +365,8 @@ def check(request, sql, wait, during, root, user, cli):
         assert pending["id"] not in json.dumps(request("state?project=" + pid, remote=user))
         open_one, = [q for q in request("questions")["questions"] if q["run_id"] == pending["id"]]
         time.sleep(.3)
-        request("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": open_one["id"], "choice": 0}]})
+        request("questions/submit", {"id": str(uuid.uuid4()), "answers": [
+            {"id": open_one["id"], "choice": 0, "comment": "Keep headings compact"}]})
         during(pending, lambda r: r["progress"] != "DEV waits for your answer")
     done = wait(pending, "verified")
     clock = done["timing"]
