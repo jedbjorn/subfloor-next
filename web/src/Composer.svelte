@@ -748,6 +748,8 @@
     .arriving h2::after { display: block }
     .intro { padding: 8px 0 }
   }
+  /* The question panel beside the chat takes that room. */
+  @media (max-width: 1500px) { :global(.asks) .shortcut { display: none } }
   @media (max-width: 1000px) {
     .mode, .shortcut { display: none }
     .live-status { flex-wrap: wrap; row-gap: 2px }

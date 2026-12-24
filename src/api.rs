@@ -665,6 +665,10 @@ pub struct Turn {
     /// never carries it.
     #[serde(skip)]
     mini: bool,
+    /// The host brings something back to its chat, which opens a closed one
+    /// again. A request never carries it.
+    #[serde(skip)]
+    returns: bool,
 }
 
 /// Tells a field that is null from one that is left out.
@@ -811,6 +815,7 @@ impl Turn {
             live_drive: false,
             maintenance_base: None,
             bot_pr: None,
+            returns: true,
             ..Self::maintenance(
                 prompt,
                 crate::models::Selection::default(),
@@ -935,6 +940,7 @@ impl Turn {
             merge_approved: None,
             continues: None,
             mini: false,
+            returns: false,
         }
     }
 }
@@ -1068,7 +1074,7 @@ pub(crate) async fn enqueue(
         .bind(login)
         .fetch_one(&mut **tx)
         .await?;
-        if closed {
+        if closed && !t.returns {
             return Err(conflict(
                 "This chat is closed. Open it again to write here.",
             ));

@@ -108,7 +108,7 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   // A decision sits with the stream of the features that link it. Across streams it is listed once.
   await page.goto(origin + '/?tab=decisions&project=' + grouped)
   await list.locator('article').first().waitFor()
-  assert.deepEqual(await labels(list, 2), [billing, 'Several streams', 'Unassigned'])
+  assert.deepEqual(await labels(list, 2), ['Project rules', billing, 'Several streams', 'Unassigned'])
   assert.equal(await list.locator('article').count(), 5)
   assert.deepEqual(await labels(group(list, billing), 3), ['Decision #1 · Invoices are numbered per customer'])
   const shared = group(list, 'Several streams').locator('article')

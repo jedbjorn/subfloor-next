@@ -1414,8 +1414,7 @@ pub(crate) async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool
             "UPDATE pull_requests p SET merge_next_at=now()
              WHERE EXISTS(SELECT FROM merges m WHERE m.pull_request=p.id AND m.state='merging')
                 OR (p.state='open' AND NOT EXISTS(SELECT FROM merges m WHERE m.pull_request=p.id)
-                    AND EXISTS(SELECT FROM merge_grants g WHERE g.revoked_at IS NULL
-                        AND (g.pr_id=p.id OR g.sprint_run_id=granting_sprint(p.run_id))))",
+                    AND EXISTS(SELECT FROM merge_word(p)))",
         )
         .execute(&app.db)
         .await?;
@@ -1445,8 +1444,7 @@ pub(crate) async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     let _ = sqlx::query(
                         "UPDATE pull_requests SET merge_next_at=now() WHERE state='open'
-                           AND EXISTS(SELECT FROM merge_grants g WHERE g.revoked_at IS NULL
-                               AND (g.pr_id=pull_requests.id OR g.sprint_run_id=granting_sprint(pull_requests.run_id)))",
+                           AND EXISTS(SELECT FROM merge_word(pull_requests))",
                     )
                     .execute(&app.db)
                     .await;
@@ -1538,8 +1536,7 @@ pub(crate) async fn waiting_on(db: &PgPool, login: &str) -> sqlx::Result<Value> 
          WHERE (p.merge_wait IN ('approval','blocked') OR ((r.status='running' AND NOT r.cancel_requested
                   AND r.delivery->>'stage'='merging' OR r.status='verified'
                 AND EXISTS(SELECT FROM runs s WHERE s.id=u.run_id AND s.status IN ('running','blocked') AND NOT s.cancel_requested))
-                AND NOT EXISTS(SELECT FROM merge_grants g WHERE g.revoked_at IS NULL AND g.project_id=p.project_id
-                    AND (g.pr_id=p.id OR g.sprint_run_id=granting_sprint(r.id)))))
+                AND NOT EXISTS(SELECT FROM merge_word(p))))
            AND p.state='open'
            AND (m.role='admin' OR c.owner_login=$1)
            AND NOT EXISTS(SELECT FROM merges x WHERE x.pull_request=p.id)",

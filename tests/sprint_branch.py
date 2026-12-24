@@ -306,12 +306,14 @@ def exercise(h, project, fresh):
     assert "Merge the pull request itself" in request(f"runs/{late['id']}/merges", {"allow": True}, status=409)["error"]
     let("late")
     let("back")
+    asked = lambda: {m["number"] for m in request("check-in")["merges"]}
     for run in (late, back):
         stage(run, "merging")
         n = until(lambda: watch(run), what="its pull request")["number"]
         until(lambda: current(run)["progress"] == f"Waits for you to merge #{n}", what="the click it waits for")
         until(lambda: watch(run)["checks"]["state"] == "green", what="green")
         assert watch(run)["merge"]["grant"] is None, watch(run)
+        assert n in asked(), "Check in lists it"
     time.sleep(1.5)
     assert len(merged()) == before
     n = watch(late)["number"]

@@ -143,9 +143,11 @@ def check(h, project, fresh, root):
     wait(old, "complete")
     sql(f"UPDATE runs SET status='blocked',question='Which region first?',question_set_aside=true WHERE id='{old['id']}'")
     carried, = [q for q in me.open() if q["run_id"] == old["id"]]
+    api(f"conversations/{old['conversation_id']}/close", {})
     me.send(answer(carried, 0))
     assert me.after(old)["answers"][0]["place"] == "woke"
-    print("✓ The answer to a question from before the update reaches its chat", flush=True)
+    assert sql(f"SELECT closed_at IS NULL FROM conversations WHERE id='{old['conversation_id']}'") == "t"
+    print("✓ The answer to a question from before the update reaches its chat, also when it was closed", flush=True)
 
     # Open questions belong to the work: a new chat of the role knows them,
     # another role only sees that it waits, and the answer goes to the chat the person is in.
