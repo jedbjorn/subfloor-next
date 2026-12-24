@@ -35,7 +35,7 @@ MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
 MAX_BROWSERS = 1024 * 1024 * 1024
 MAX_UNPACKED = 3 * 1024 * 1024 * 1024
-RUNNER_VERSION = "1.5.0"
+RUNNER_VERSION = "1.5.1"
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1, "browser": 1},
@@ -223,7 +223,11 @@ def execute(command, cwd, env, *, stdin=sp.DEVNULL, limit=32768, timeout=900, en
 
     with sp.Popen(command, cwd=cwd, env=env, stdin=stdin, stdout=sp.PIPE,
                   stderr=sp.STDOUT, start_new_session=SYSTEM != "windows") as child:
-        reader = threading.Thread(target=drain, args=(child.stdout,), daemon=True)
+        # The reader owns the pipe. Something the command left running can hold
+        # it open past the wait below, and closing it here would pull the
+        # descriptor from under a read.
+        pipe, child.stdout = child.stdout, None
+        reader = threading.Thread(target=drain, args=(pipe,), daemon=True)
         reader.start()
         try:
             code = wait_for_check(child, timeout)

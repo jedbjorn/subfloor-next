@@ -22,7 +22,8 @@ def exercise(h, project, other):
                 "repo": str(h.repo), "tree": approved["tree"], "base": approved["base"], **options}
         before = snapshot(h.repo)
         subprocess.run(["node", "tests/acceptance.mjs", str(h.port), phase, json.dumps(args)], check=True)
-        assert before == snapshot(h.repo)
+        after = snapshot(h.repo)
+        assert before == after, sorted(str(p) for p in before.keys() | after.keys() if before.get(p) != after.get(p))
 
     # Real, local TLS sink. The third kind of alert must be the operator's choice.
     run, alerts, change = notify.exercise(h, project, through_acceptance=True)

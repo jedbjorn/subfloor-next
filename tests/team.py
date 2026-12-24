@@ -84,6 +84,7 @@ def exercise(h, project):
     first = request(runs, {"kind": "ask", "prompt": "Long running first look", "selection": codex})
     running(first)
     second = request(runs, {"kind": "ask", "prompt": "Long running second look", "selection": codex})
+    running(second)
     assert (lane(first), lane(second)) == ("1", "2")
     assert sorted(busy()) == [("DEV", 1), ("DEV", 2)]
     # Solo drains DEV 2 and lets its queued turn finish.
