@@ -3,10 +3,8 @@
   import ExternalLink from '@lucide/svelte/icons/external-link'
   import type { DeliveryRound } from './api'
   import { stands, type PullWatch } from './prWatch'
-  import { grantedBy, mergedLine, waitLine, yourMerge, type Line, type MergeView } from './merge'
+  import { grantedBy, mergedLine, waitLine, type Line, type MergeView } from './merge'
   import MergeAction from './MergeAction.svelte'
-  import MergeQuestion from './MergeQuestion.svelte'
-  import { workspace as ws } from './workspace.svelte'
 
   // One line per piece of work: branch, PR, dev check, CI, review round and
   // who said to merge; then what the merge waits on, or what happened.
@@ -18,9 +16,6 @@
   let by = $derived(merge && grantedBy(merge))
   let wait = $derived(merge && watch.state === 'open' ? waitLine(merge) : undefined)
   let after = $derived(merge && mergedLine(merge))
-  // Only a sprint or a mini-sprint merges by itself once this is answered.
-  let run = $derived(ws.runs.find(r => r.id === runId))
-  let asks = $derived(yourMerge(watch) && (run?.kind === 'sprint' || !!run?.delivery?.agreed))
   let dev = $derived<Line | undefined>(round ? (round.check === 'passed' ? { state: 'done', label: 'Dev check' }
     : round.check === 'failed' ? { state: 'failed', label: 'Dev check' } : { state: 'waiting', label: 'Dev check' }) : undefined)
   let ci = $derived<Line>(watch.state !== 'open' && watch.checks.state !== 'green' ? { label: 'CI' }
@@ -50,7 +45,6 @@
   {:else if wait}
     <p class="row wrap" role="status">{@render part(wait)}</p>
   {/if}
-  {#if asks}<MergeQuestion/>{/if}
   {#if watch.state === 'open'}
     <div class="row wrap"><MergeAction {runId} {watch} {onchange}/></div>
   {/if}

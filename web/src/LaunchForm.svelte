@@ -219,7 +219,7 @@
       max_units: units > 1 ? units : undefined,
       live_drive: review && v.drive,
       repairs: review ? v.repairs : undefined,
-      // Where it waits for a click anyway, nothing was chosen: an answer that merging is safe can still release it.
+      // Left alone, it follows what the project says about its merges.
       merge_approved: review ? v.merge ?? null : undefined,
       expected_environment_revision: project.environment_revision,
       expected_plan_revision: linked ? project.plan_revision : undefined,
@@ -328,12 +328,11 @@
           title={!hasCheck || !hasDrive ? 'Set up dev environment for Live drive' : undefined}
           onchange={e => setDrive(e.currentTarget.checked)}>Live drive{#if !hasCheck || !hasDrive} <span class="dim">· not set up</span>{/if}</Checkbox>
       {/if}
-      {#if merges && mergeSettings.asks}
-        <MergeQuestion/>
-      {:else if merges && mergeSettings.merge_waits}
+      {#if merges && mergeSettings.merge_waits}
         <span class="dim small hint">The finished PR waits for you to merge it.</span>
       {:else if merges}
         <Checkbox checked={merge} onchange={e => v.merge = e.currentTarget.checked}>Merge when verified <span class="dim">· {merge ? 'one PR, merged when its checks pass' : 'the PR waits for you'}</span></Checkbox>
+        <MergeQuestion/>
       {/if}
       {#each others.filter(s => !s.more) as option (option.key)}{@render other(option)}{/each}
       {#if setup}<DevSetup drive={hasCheck} {pause}/>{/if}

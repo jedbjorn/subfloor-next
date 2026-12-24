@@ -5,8 +5,8 @@
   import { mergeSettings } from './mergeSettings.svelte'
   import { Button } from './lib/ui'
 
-  // Asked once per project, where work starts or a merge waits. Until an
-  // admin answers, sprints run as usual and their merges wait.
+  // Asked once per project, where work starts. It holds nothing up: until an
+  // admin answers, sprints merge as after a No.
   let busy = $state(false)
   let error = $state('')
   // While it is asked, look whether someone answered it elsewhere.
@@ -27,7 +27,7 @@
 
 {#if mergeSettings.asks}
   <div class="ask row wrap small" role="group" aria-label="Merging">
-    <span>Does merging to {mergeSettings.branch ?? 'the default branch'} publish or deploy something?</span>
+    <span>Does merging to {mergeSettings.branch ?? 'the default branch'} deploy to a server? <span class="dim">Publishing a release or package does not count.</span></span>
     <span class="row">
       <Button size="sm" type="button" disabled={busy || ws.stale} onclick={() => answer(true)}>Yes</Button>
       <Button size="sm" type="button" disabled={busy || ws.stale} onclick={() => answer(false)}>No</Button>

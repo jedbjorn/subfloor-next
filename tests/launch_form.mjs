@@ -54,13 +54,13 @@ export async function launchForm(page, url, data, shot) {
     await composer.press('Enter')
   }
 
-  // ---- Nobody said whether merging deploys: the form asks, in place of the switch.
+  // ---- Nobody said whether merging deploys: the form asks beside the switch, which is on.
   const deploys = page.getByRole('group', { name: 'Merging', exact: true })
   await page.goto(url + '/?project=' + data.project + '&tab=sprints')
   await page.getByRole('button', { name: 'Start sprint' }).click()
   await deploys.waitFor()
-  assert.match(await deploys.innerText(), /^Does merging to the default branch publish or deploy something\?\s*Yes\s*No$/)
-  assert.equal(await form('Start sprint').getByRole('checkbox', { name: /Merge approved units/ }).count(), 0)
+  assert.match(await deploys.innerText(), /^Does merging to the default branch deploy to a server\? Publishing a release or package does not count\.\s*Yes\s*No$/)
+  assert(await form('Start sprint').getByRole('checkbox', { name: /Merge when verified/ }).isChecked())
   await looks('merge-question', form('Start sprint'))
   await page.keyboard.press('Escape')
 
@@ -135,7 +135,7 @@ export async function launchForm(page, url, data, shot) {
   await tell(say.stop)
   const second = started.nth(1)
   await second.getByRole('button', { name: 'Cancel', exact: true }).waitFor()
-  // It runs while its merge waits for the one answer, asked on its card.
+  // The one question about merging is on its card, and holds nothing up.
   await second.getByRole('group', { name: 'Merging', exact: true }).waitFor()
   await looks('started-mini-sprint')
   await second.getByRole('button', { name: 'No', exact: true }).click()

@@ -152,7 +152,7 @@ def exercise(h, project, fresh):
     plain = h.wait_for(request(path + "/runs", {**sprint_turn, "merge_approved": False}), "verified")
     assert api("runs/" + plain["id"] + "/merges")["allowed"] is False
     assert api("runs/" + auto["id"] + "/merges")["grant"]["via"] == "launch"
-    # Launched before anyone said whether merging deploys, as after the update.
+    # Launched before anyone said whether merging deploys.
     h.sql(f"UPDATE projects SET merge_deploys=NULL WHERE id='{project['id']}'")
     assert request(path + "/merge-settings")["merge_deploys"] is None
     unsaid = h.wait_for(request(path + "/runs", {**sprint_turn, "merge_approved": None}), "verified")
@@ -383,19 +383,17 @@ def exercise(h, project, fresh):
     print("✓ A sprint launched with merges allowed merges with no click; Pause merges stops it until allowed.",
           flush=True)
 
-    # Nobody said yet whether merging deploys: approved and green, it waits.
-    pull7 = open_pr(unsaid, [green()])
-    until(lambda: view(unsaid)["mergeable"] == "clean", what="unsaid clean")
-    settle(unsaid)
-    assert merge_of(unsaid)["grant"] is None and pull7["number"] not in [c["number"] for c in merged_calls()]
+    # Nobody said yet whether merging deploys: approved and green, it merges all the same.
+    open_pr(unsaid, [green()])
+    went = until(lambda: (m := merge_of(unsaid))["merge"] and m["merge"]["state"] == "merged" and m, what="unsaid merged")
+    assert went["grant"]["kind"] == "sprint" and went["grant"]["via"] == "launch", went
+    until(lambda: merge_of(unsaid)["merge"]["checkout"], timeout=40, what="unsaid follow-up")
     asked = request(path + "/merge-settings")
     assert asked["merge_deploys"] is None and asked["can_edit"] is True, asked
     git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     assert request(path + "/merge-settings")["branch"] == "main"
     assert h.cli("merge", project["id"], "--deploys", "off")["merge_deploys"] is False
-    until(lambda: (m := merge_of(unsaid))["merge"] and m["merge"]["state"] == "merged", what="answered merged")
-    until(lambda: merge_of(unsaid)["merge"]["checkout"], timeout=40, what="answered follow-up")
-    print("✓ Until someone says whether merging deploys, an approved sprint waits; \"no\" lets it merge.", flush=True)
+    print("✓ An approved sprint merges also while nobody has said whether merging deploys. The question stays open.", flush=True)
 
     # Merged work can't be granted or revoked again; nothing outside sf/ can be deleted.
     grant(number, status=409)

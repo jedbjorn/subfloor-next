@@ -121,7 +121,7 @@ pub(super) struct Project {
     pub path: String,
     pub active: Uuid,
     pub environment_revision: i64,
-    /// Merging deploys to production. None: nobody said yet.
+    /// Merging deploys to a server. None: nobody said yet.
     pub deploys: Option<bool>,
     pub request_revision: i64,
     pub head: Option<baseline::Head>,

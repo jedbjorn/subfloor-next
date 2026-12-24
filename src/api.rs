@@ -651,8 +651,8 @@ pub struct Turn {
     #[serde(skip_serializing_if = "Option::is_none")]
     launch: Option<defaults::Launch>,
     /// Whether a sprint or a mini-sprint merges its pull request.
-    /// Null leaves it to the project: yes, unless merging deploys there or
-    /// nobody said yet. Left out, nothing merges: before 0.4.0-alpha.15 the
+    /// Null leaves it to the project: yes, unless merging deploys there.
+    /// Left out, nothing merges: before 0.4.0-alpha.15 the
     /// launch form sent nothing for an unticked box.
     #[serde(
         default,

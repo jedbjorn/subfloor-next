@@ -141,12 +141,12 @@ def exercise(h, project, fresh):
     # ---- Merging is part of a sprint: a role can only turn it off. Where merging deploys, it waits for a click.
     sql(f"INSERT INTO github_projects(project_id,revision,repository,ci,required) "
         f"VALUES('{pid}',1,'example/calculator','off','[]')")
-    # Nobody has said whether merging deploys: as where it does, until an admin answers.
+    # Nobody has said whether merging deploys: as where it does not.
     unknown = api(path + "/merge-settings")
     assert unknown["merge_deploys"] is None and unknown["branch"] is None, unknown
     early = turn("PLN", "Add tax, as a sprint.\n" + opening({**SPRINT, "options": {"merge": True}}))
-    assert early["launch"]["notes"] == [WAITS] and "suggested" not in early["launch"], early["launch"]
-    assert "Merges wait for the person here." in prompts()[-1]["prompt"]
+    assert unknown["merge_waits"] is False and early["launch"]["options"] == {"merge": True}, early["launch"]
+    assert "Options: repair, merge." in prompts()[-1]["prompt"].replace("live_drive, ", "")
     assert "branch" not in api(path + "/merge-settings", {"merge_deploys": False})
     off = turn("PLN", "Add tax, as a sprint.\n" + opening({**SPRINT, "options": {"merge": False}}))
     assert off["launch"]["options"] == {"merge": False}, off["launch"]
@@ -380,8 +380,8 @@ def exercise(h, project, fresh):
         found = sql(f"SELECT count(*) FROM merge_grants WHERE sprint_run_id='{run}' AND via='launch'")
         api("runs/" + run + "/cancel", {})
         return found
-    # Nobody said whether merging deploys: the work runs and its merges wait
-    # for the answer. "No" allows them, "yes" leaves them to a click.
+    # Nobody said whether merging deploys: starting the work allows its merge,
+    # as after "no". "Yes" leaves it to a click, also for work that runs.
     def waits(prompt="Fix it.", **block):
         row = turn("DEV", prompt + " Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct it. REV_WAIT", "go": "Go", **block}))
         return row["launch"]["launched"]["id"]
@@ -399,18 +399,15 @@ def exercise(h, project, fresh):
     for deploys in (True, False):
         sql(f"UPDATE projects SET merge_deploys=NULL WHERE id='{pid}'")
         asks, kept, said = waits(), waits("I merge myself.", options={"merge": False}), waits("Do merge it.", options={"merge": {"said": "merge it"}})
-        assert [allowed(r) for r in (asks, kept, said)] == [False, False, False]
-        assert set(sql("SELECT string_agg(id::text,',') FROM runs WHERE merge_asks").split(",")) == {asks, said}
+        assert [allowed(r) for r in (asks, kept, said)] == [True, False, True]
         api(path + "/merge-settings", {"merge_deploys": deploys}, remote=h.USER, status=403)
-        assert sql("SELECT count(*) FROM runs WHERE merge_asks") == "2"
         api(path + "/merge-settings", {"merge_deploys": deploys})
         assert [allowed(r) for r in (asks, kept, said)] == [not deploys, False, not deploys], deploys
-        assert sql("SELECT count(*) FROM runs WHERE merge_asks") == "0"
         for run in (asks, kept, said):
             stop_held(run)
     # Running work looks at its project twice a second. It must not end over an
     # answer saved at that moment: the trigger holds the save open, longer than
-    # one such look, between the project and the runs whose question it clears.
+    # one such look.
     sql(f"UPDATE projects SET merge_deploys=NULL WHERE id='{pid}'")
     held = waits()
     until = time.monotonic() + 30
@@ -435,7 +432,10 @@ def exercise(h, project, fresh):
         stop_held(run)
         return found
     assert [sprint(), sprint(merge_approved=None), sprint(merge_approved=False), sprint(merge_approved=True)] == [False, True, False, True]
-    print("✓ Until an admin says whether merging deploys, work runs and its merges wait for that one answer", flush=True)
+    sql(f"UPDATE projects SET merge_deploys=NULL WHERE id='{pid}'")
+    assert [sprint(), sprint(merge_approved=None), sprint(merge_approved=False), sprint(merge_approved=True)] == [False, True, False, True]
+    api(path + "/merge-settings", {"merge_deploys": False})
+    print("✓ Until an admin says whether merging deploys, starting work allows its merge, unless the person keeps it", flush=True)
 
     assert grants("Fix it.") == "1"
     assert grants("Fix it, I merge myself.", options={"merge": False}) == "0"
