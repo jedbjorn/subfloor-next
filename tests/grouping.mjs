@@ -258,6 +258,7 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   assert.equal(await page.locator('.board').getByRole('heading', { level: 4 }).count(), 0)
   await shot(page, 'plain-roadmap')
   await page.goto(origin + '/?tab=flags&project=' + plain)
+  await page.getByRole('button', { name: /^For agents · 2/ }).click()
   await list.locator('article').first().waitFor()
   assert.deepEqual(await flags(list), ['Flag #2 · Confirm the licence text', 'Flag #1 · Check the footer links'])
   assert.equal(await list.getByRole('heading', { level: 2 }).count(), 0)

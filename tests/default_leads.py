@@ -141,7 +141,7 @@ def audit(at):
         return wait(at.ask(role, prompt, selection=opus, **extra), "complete", timeout=60)
 
     def helpers(run):
-        return [(c["workload"], c["expected"]["model"]) for c in (run["mixed_helpers"] or {"choices": []})["choices"]]
+        return [(c["workload"], c["expected"]["model"]) for c in (run.get("mixed_helpers") or {"choices": []})["choices"]]
 
     glm = "ollama-cloud/glm-5.2:cloud"
     expect = {role: at.chain(role) for role in ROWS}
@@ -154,7 +154,7 @@ def audit(at):
     # The chat keeps them. Another chat, another role and another skill have none.
     assert helpers(ask("Go on.", conversation_id=run["conversation_id"])) == helpers(run)
     for other in (ask("Look for leaks"), ask("$ram-audit"), ask("$data-leak-audit", "DEV")):
-        assert not helpers(other), other["mixed_helpers"]
+        assert not helpers(other), helpers(other)
     at.connect(keys=())
     assert not helpers(ask("Please start the Data Leak Audit"))
     at.connect()

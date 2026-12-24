@@ -1046,7 +1046,7 @@ while True:
                                     "data": {"service": "session", "errorName": "provider.rate-limit",
                                              "status": 429, "retryAfterMs": 3600000}})
         sys.exit(0)
-    if prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:")):
+    if prompt.startswith(("Subfloor. You advise another agent", "Subfloor. You are an attacker", "The agent asks on:")):
         import fixture_helpers
         answer = fixture_helpers.advice(prompt, resumed)
     elif reviewing:
