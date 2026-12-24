@@ -40,11 +40,14 @@ def exercise(h, project, fresh):
               SELECT chat.id,'build','private-prompt',p.dev,p.verify,p.machine_id,p.environment_revision,'running'
               FROM chat,projects p WHERE p.id='{other}'""")
     held = h.sql(f"SELECT to_jsonb(r) FROM runs r WHERE machine_id='{vm}'")
-    usage = h.sql("SELECT count(*) FROM model_usage")
+    # DevOps answers the machine request by itself. Nothing else uses a model.
+    used = """SELECT count(*) FROM model_usage u
+              WHERE NOT EXISTS (SELECT FROM ops_requests q WHERE q.run_id=u.run_id AND q.started_by IS NOT NULL)"""
+    usage = h.sql(used)
     fixture = dict(project=pid, other=other, guest=h.USER, repo=str(h.repo),
                    vm=vm, spare=spare, local=project["machine_id"], check=h.CHECK)
     subprocess.run(["node", "tests/bridge.mjs", str(h.port), json.dumps(fixture)], check=True)
-    assert h.sql("SELECT count(*) FROM model_usage") == usage
+    assert h.sql(used) == usage
     assert h.sql(f"SELECT to_jsonb(r) FROM runs r WHERE machine_id='{vm}'") == held
     assert h.wait_for(previous, "verified") == previous
     assert previous["machine_id"] == project["machine_id"]
