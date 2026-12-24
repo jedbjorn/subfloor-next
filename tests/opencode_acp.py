@@ -69,6 +69,13 @@ def reject(frame):
 TOKEN = "ghp_" + "a1B2" * 9  # Shaped like a real one.
 
 
+BLOG = "https://blog.rust-lang.org/2026/11/27/Rust-1.100.0/"
+INVENTED = "https://invented.example/rust"
+# research_runs.py stores this obviously fake client key in the vault.
+BRAVE = "BSA-test-research-brave-7d1f2a9c"
+BUDGET = "Budget reached. Write the report now."
+SECRET = "That query or URL contains a vault value. Remove it."
+REFUSED = "That address is not on the public internet."
 OPTIONS = [{"optionId": "once", "kind": "allow_once", "name": "Allow once"},
            {"optionId": "always", "kind": "allow_always", "name": "Always allow"},
            {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]
