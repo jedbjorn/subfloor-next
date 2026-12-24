@@ -568,7 +568,9 @@ impl Sprint<'_> {
         self.plan.stage = stage.into();
         self.plan.ending = None;
         // YOLO work that ended before its check still shows what it took.
-        if self.plan.yolo && self.plan.liberties.is_none() {
+        // Those of a unit that lands are on its sprint's list.
+        let listed = status == "verified" && self.plan.lands();
+        if self.plan.yolo && self.plan.liberties.is_none() && !listed {
             self.plan.liberties = Some(
                 self.unchecked_report(if self.plan.parallel {
                     "Each unit's own liberties were checked with it."
@@ -577,7 +579,7 @@ impl Sprint<'_> {
                 })
                 .await?,
             );
-        } else if !self.plan.yolo {
+        } else if !self.plan.yolo && !listed {
             self.plan.liberties = yolo::decided(&self.app.db, self.id).await?;
         }
         // Confirm the approved tree before the transaction: the project row

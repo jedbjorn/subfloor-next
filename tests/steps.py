@@ -47,7 +47,8 @@ fn adds() {
 }
 """,
 }
-STEPS = ["planning", "report", "review", "verification", "conclusion"]
+# A review of each of the two units that build, and one of the whole.
+STEPS = ["planning", "report", "review", "review", "review", "verification", "conclusion"]
 
 
 def running(tag):
@@ -106,13 +107,18 @@ def exercise(h, project, leads):
                 "selection": lead, "reviewer": lead, "planner": lead, "max_units": 4, "yolo": yolo}), "verified", pid, timeout=240)
             wanted = STEPS + ["liberties"] if yolo else STEPS
             assert sorted(r["step"] for r in rows) == sorted(wanted), (name, mode, [r["step"] for r in rows], row["answer"])
+            assert sum("calculator.py" in r["staged"] for r in rows if r["step"] == "review") >= 2, rows
             for r in rows:
                 at = (name, mode, r)
                 assert r["harness"] == name, at
-                # The candidate's history, with the change on top of it.
-                assert r["history"].strip() == "Samples with build output" and not r["remotes"], at
-                changed = r["step"] not in ("planning", "report")
-                assert ("calculator.py" in r["staged"]) == changed, at
+                assert not r["remotes"], at
+                if r["step"] in ("planning", "report"):
+                    assert not r["staged"], at
+                else:
+                    # The change is on top of what it starts from; a later unit starts from an earlier one.
+                    assert set(r["staged"]) & {"calculator.py", "test_total.py"}, at
+                if r["step"] != "review":
+                    assert r["history"].strip() == "Samples with build output", at
                 absent |= {s for s, result in r["samples"].items() if result == "absent"}
                 assert all(result in ("passed", "absent") for result in r["samples"].values()), at
                 assert r["samples"]["python"] == "passed", at
@@ -123,8 +129,11 @@ def exercise(h, project, leads):
         print(f"✓ {name}: planning, report, review, verification, conclusion and liberty check ran commands and the tests of a Python, "
               "a Node and a Rust sample with their build output. The candidate, the project and the credentials "
               "stayed out of reach, and no process was left", flush=True)
-    assert before == [ops_admin.git(root, *args) for args in (["rev-parse", "HEAD"], ["status", "--porcelain"],
-                                                              ["for-each-ref"], ["stash", "list"])]
+    after = [ops_admin.git(root, *args) for args in (["rev-parse", "HEAD"], ["status", "--porcelain"],
+                                                     ["for-each-ref"], ["stash", "list"])]
+    # The server keeps each sprint's branch in a ref of its own. Nothing else moved.
+    after[2] = "\n".join(line for line in after[2].splitlines() if "\trefs/subfloor/sprint/" not in line)
+    assert [part.strip() for part in before] == [part.strip() for part in after], (before, after)
     if absent:
         print(f"  Not installed here, so not run: {', '.join(sorted(absent))}", flush=True)
 

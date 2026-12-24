@@ -267,7 +267,7 @@ export async function progress(page, url, { project, active, old, recent }, shot
   const waiting = card('Choose a report layout')
   await waiting.getByText(/Estimate paused/).waitFor({ timeout: 15000 })
   await answer('development')
-  await waiting.getByText('4 of 8 steps').waitFor()
+  await waiting.getByText('4 of 9 steps').waitFor()
   await waiting.getByText(/Estimate paused/).waitFor()
   await waiting.getByRole('button', { name: 'Review run' }).click()
   await review(id)

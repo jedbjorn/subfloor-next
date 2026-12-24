@@ -69,6 +69,11 @@ impl Plan {
         self.part.as_ref()
     }
 
+    /// A unit that lands on its sprint's branch: the sprint speaks for it.
+    pub(super) fn lands(&self) -> bool {
+        self.part.as_ref().is_some_and(|p| p.local)
+    }
+
     /// The step the sprint's own run takes next: a report that is ready, or
     /// the conclusion once every unit is on the default branch. None while
     /// it waits for its units.

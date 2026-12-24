@@ -330,6 +330,14 @@ def exercise(h, project, fresh):
     assert "no finished units" in nothing["error"], nothing
     print("✓ A sprint with a wrong spec stops, and a new one goes on from it with its finished units.", flush=True)
 
+    row = finished(sprint(unit("Asked", "YOLO_ASK", write={"y1.txt": "y\n"}), unit("Told", "YOLO_ASK", write={"y2.txt": "y\n"}),
+                          yolo=True), 90)
+    assert "liberties" not in h.sql(
+        f"SELECT string_agg(step,',') FROM runs WHERE parent_run IN (SELECT unit_run FROM work_items WHERE run_id='{row['id']}')")
+    taken = row["delivery"]["liberties"]
+    assert taken["checked"] and sorted(i["by"][:6] for i in taken["items"] if i["by"].startswith("Unit")) == ["Unit 1", "Unit 2"], taken
+    print("✓ In YOLO one check lists the liberties of every unit.", flush=True)
+
     for line in calls.read_text().splitlines():
         assert any(rule.fullmatch(line) for rule in draft_pr.ALLOWED), line
     assert all(ref == "refs/heads/main" or ref.startswith("refs/heads/sf/")

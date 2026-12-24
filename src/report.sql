@@ -37,7 +37,9 @@ SELECT jsonb_build_object(
             SELECT jsonb_agg(jsonb_build_object('unit',i.unit,'title',i.title,'kind',i.kind,'task',i.task,
                 'requires',i.requires,'summary',i.summary,'left_out',i.skipped,'number',q.number,'repository',q.repository,
                 'rounds',jsonb_array_length(u.delivery->'rounds'),'last',u.delivery#>'{rounds,-1}',
-                'liberties',u.delivery->'liberties','yolo',u.delivery->'yolo') ORDER BY i.position)
+                'liberties',u.delivery->'liberties',
+                -- On one branch the sprint lists them all.
+                'yolo',CASE WHEN u.delivery#>>'{part,local}' IS DISTINCT FROM 'true' THEN u.delivery->'yolo' END) ORDER BY i.position)
             FROM work_items i LEFT JOIN runs u ON u.id=i.unit_run LEFT JOIN pull_requests q ON q.run_id=u.id
             WHERE i.run_id=r.id) END,
         'rounds',r.delivery->'rounds','yolo',r.delivery->'yolo','liberties',r.delivery->'liberties'))

@@ -555,10 +555,11 @@ if readonly and ("ASK_JOB" in request or request.startswith("Check the backgroun
     sys.dont_write_bytecode = True
     import fixture_jobs
     lead_research += fixture_jobs.ask(request)
-if mixed or "MIXED-FORGE" in request:
+# The tools stay with the thread: a resumed one names none.
+if mixed or "MIXED-FORGE" in request or resumed and "MIXED-SERIES" in request:
     sys.dont_write_bytecode = True
     import fixture_helpers
-    fixture_helpers.lead(params, session, turn, prompt, request, mixed)
+    fixture_helpers.lead(params, session, turn, prompt, request, mixed, resumed and "MIXED-SERIES" in request)
 aside = None
 if prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:")):
     sys.dont_write_bytecode = True
@@ -682,6 +683,9 @@ if not isolated and not readonly and "\nSprint unit: {" in prompt and ("DO {" in
     sys.dont_write_bytecode = True
     import fixture_parallel
     answer = fixture_parallel.build(prompt, request, resumed)
+    if "YOLO_" in prompt:
+        import fixture_yolo
+        answer = fixture_yolo.dev(prompt, answer)
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
