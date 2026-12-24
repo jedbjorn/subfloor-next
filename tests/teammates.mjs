@@ -51,6 +51,7 @@ try {
     await shot('stream-' + name)
 
     await page.goto(at('&tab=flags'))
+    await page.getByRole('button', { name: /^For agents/ }).click()
     await page.getByText(ids.user, { exact: true }).first().waitFor()
     await shot('flags-' + name)
 
