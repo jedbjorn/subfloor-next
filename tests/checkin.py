@@ -182,7 +182,7 @@ def check(h, project, fresh, root):
         assert post_plan["timing"][comparison]["result"] is None
         assert post_plan["timing"][comparison]["actual_seconds"] is None
     assert [s["state"] for s in post_plan["timing"]["steps"]] == [
-        "done", "stopped", "pending", "pending", "pending"]
+        "done", "stopped", "pending", "pending", "pending", "pending"]
     partial, = post_plan["delivery"]["rounds"]
     assert partial["has_patch"] and not partial["reviewer"] and partial["check"] == "blocked"
     assert not post_plan["outputs"] and not post_plan["delivery"]["conclusion"]
