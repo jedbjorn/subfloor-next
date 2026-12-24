@@ -139,7 +139,7 @@
     dialog { inset: auto 0 0; transform: none; width: 100%; max-height: calc(100dvh - 40px); border-radius: 18px 18px 0 0; border-width: 1px 0 0; animation-name: up }
     .in { max-height: calc(100dvh - 41px) }
     textarea { font-size: 16px }
-    .foot { padding-bottom: max(18px, env(safe-area-inset-bottom)) }
+    .foot { position: relative; padding-bottom: max(18px, env(safe-area-inset-bottom)) }
     .foot :global(.go) { height: 44px; min-width: 104px }
     kbd { display: none }
   }

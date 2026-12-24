@@ -65,6 +65,8 @@ export async function attach(page, url, data, shot) {
   await box.getByText('Deleted when this chat closes.').waitFor()
   await give('paste', [{ name: 'image.png', type: 'image/png', data: data.tall }], 'textarea[aria-label=Message]')
   await page.waitForFunction(() => [...document.querySelectorAll('.tile')].some(t => /^Pasted \d\d\.\d\d\.png/.test(t.title)))
+  assert(await page.locator('.composer input[type=file]').isHidden(), 'the browser\'s own file control stays out of sight')
+  assert(await pathOf(page.locator('.composer')).isVisible())
   await page.locator('.composer input[type=file]').setInputFiles({ name: 'chosen.txt', mimeType: 'text/plain', buffer: Buffer.from('x') })
   await box.getByText('chosen.txt').waitFor()
   assert(await send.isEnabled(), 'files alone can be sent')
@@ -236,10 +238,18 @@ export async function attach(page, url, data, shot) {
 
   // ---- A large picture: the model gets a copy it can take.
   await open('DEV')
-  const view = page.waitForRequest(r => r.url().endsWith('/view') && r.method() === 'PUT')
+  const view = page.waitForResponse(r => r.url().endsWith('/view') && r.request().method() === 'PUT')
+  // The browser's protocol does not show a Blob's bytes, so the page measures what it sends.
+  await page.evaluate(() => {
+    const send = window.fetch
+    window.fetch = async (to, init) => {
+      if (String(to).endsWith('/view')) window.copied = (await createImageBitmap(init.body)).width
+      return send(to, init)
+    }
+  })
   await give('drop', [{ name: 'wide.png', type: 'image/png', data: data.wide }])
-  const copy = (await view).postDataBuffer()
-  assert.equal(copy.readUInt32BE(16), 2000)
+  assert.equal((await view).status(), 200)
+  assert.equal(await page.evaluate(() => window.copied), 2000)
   await page.waitForFunction(() => !document.querySelector('.tile.waiting'))
   await button('Remove wide.png').click()
 

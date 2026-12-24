@@ -618,7 +618,7 @@
         </div>
       {:else}
         {#if canChoose}<div class="extras row wrap">{@render helpers()}{@render wake()}</div>{/if}
-        <span class="shortcut">{running || !canChoose ? '' : (canManage ? 'Can change dev settings' : 'No file edits') + ' · '}{running ? 'Model changes apply to the next turn' : 'Enter to send · Shift + Enter for a new line'}</span>
+        <span class="shortcut">{running || !canChoose ? '' : (canManage ? 'Can change dev settings' : 'No file edits') + ' · '}{running ? 'Model changes apply to the next turn' : 'Enter to send' + (canManage && !running ? '' : ' · Shift + Enter for a new line')}</span>
       {/if}
     </div>
     {/if}
@@ -718,7 +718,7 @@
     .controls :global(.sprint + .send) { margin-left: auto }
     .composer { padding-bottom: max(8px,env(safe-area-inset-bottom)) }
     .box { padding: 9px }
-    .controls { gap: 7px }
+    .controls { position: relative; gap: 7px }
     .controls :global(.segments button) { padding: 6px 8px }
     .intro p { max-width: 290px; margin: 8px auto 16px }
     .art { width: 125px }

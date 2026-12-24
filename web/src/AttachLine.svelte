@@ -113,6 +113,7 @@
 
 <style>
   .line { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px }
+  input[type=file] { display: none }
   .clip { flex: none }
   .path {
     flex: 1; min-width: 0; width: 100%; height: 34px; padding: 0 8px 0 4px; border: 0; border-radius: 8px; background: transparent; box-shadow: none;
@@ -142,7 +143,9 @@
     .clip { width: 44px; height: 44px }
     .path { height: 44px; font-size: 16px }
     .path:not(:placeholder-shown) { font-size: 16px }
-    .pop { left: 0; min-width: 100%; max-width: 100% }
+    /* As wide as the row, not as the short field. */
+    .line { position: static }
+    .pop { left: 0; right: 0; min-width: 0; max-width: none }
     .pop button { height: 44px }
   }
 </style>

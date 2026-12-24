@@ -305,7 +305,6 @@ def browse(h, project, fresh):
         "The blocks overlap here.": "Got the pictures. Thursday’s two classes share one column; I’ll give each its own.",
         "See the attached files.": "Got the file.",
         "Keep the old prices.": "The list is in. I keep the old prices beside the new ones.",
-        "Fix what the attached files show.": "Got the picture.",
     }))
     data = {"project": pid, "root": str(root), "solo": fresh["id"],
             "shot": base64.b64encode(png(640, 400, (110, 168, 254))).decode(), "tall": base64.b64encode(png(300, 640, (244, 123, 55))).decode(),
