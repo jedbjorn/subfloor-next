@@ -163,7 +163,7 @@ pub(super) async fn facts(
 async fn questions(grant: &records::Grant, new: &Opening<'_>) -> sqlx::Result<(Vec<String>, i64)> {
     let (app, project, login) = grant.reader();
     let rows = sqlx::query_as::<_, (String, String, i64)>(
-        "SELECT who||' in '||coalesce(work_line(l),'chat \"'||left(title,80)||'\"'),left(body,360),count(*) OVER()
+        "SELECT who||' in '||coalesce(work_line(l),'chat \"'||left(o.title,80)||'\"'),left(o.body,360),count(*) OVER()
          FROM (
             SELECT 'Q'||q.number||' from '||q.role AS who,coalesce(c.title,'a deleted chat') AS title,q.run_id,q.body,q.created_at AS at,q.id
             FROM waiting_questions q LEFT JOIN conversations c ON c.id=q.conversation_id

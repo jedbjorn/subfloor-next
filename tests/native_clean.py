@@ -151,7 +151,10 @@ def exercise(h, repo):
         assert done["context_stats"]["resumed"] and all(CHANGED in call for call in calls), (provider, done)
         texts += calls
         done, calls = turn("build", "Describe the calculator again.")
-        assert calls and all(CHANGED in call and RULE not in call for call in calls), (provider, done)
+        # The chat before it closes out meanwhile, in its own session with the earlier words.
+        fresh = [call for call in calls if "The person opened a new chat, which starts" not in call]
+        assert fresh and all(CHANGED in call and RULE not in call for call in fresh), (provider, done)
+        assert all(CHANGED in call for call in calls), (provider, done)
         texts += calls
         for text in texts:
             assert not names(text), (provider, names(text))

@@ -28,6 +28,9 @@ NEXT = "Which operation does the function use?"
 BUILD = "Fix addition in the order calculator."
 REVIEWED = "Correct the sum and have it reviewed."
 CALLS = []
+# The requests of hidden closing turns (src/position): a new chat starts one beside its own.
+CLOSINGS = []
+CLOSES = "The person opened a new chat, which starts"
 EFFORTS = []
 # Made-up keys. The upstream must see exactly these and never a run token.
 KEYS = {"demo": KEY}
@@ -341,16 +344,17 @@ class Provider(BaseHTTPRequestHandler):
             assert headers.get("x-api-key") == ANTHROPIC_KEY and "authorization" not in headers
             return self.anthropic_messages(data)
         messages = data["messages"]
-        CALLS.append(data)
+        closing = CLOSES in str(messages[-1])
+        (CLOSINGS if closing else CALLS).append(data)
         assert self.path == "/v1/chat/completions" and headers.get("authorization") == "Bearer "+KEYS["demo"]
         assert data["model"] == MODEL and data["stream"] is True and KEYS["demo"] not in str(data)
-        if MODE["value"] == "401":
+        if MODE["value"] == "401" and not closing:
             return self.reply(401, b'{"error":{"message":"provider-text-must-not-leak"}}')
-        if MODE["value"] == "429":
+        if MODE["value"] == "429" and not closing:
             return self.reply(429, b'{"error":{"message":"provider-text-must-not-leak"}}', [("Retry-After", "1")])
-        if STREAM in str(messages):
+        if STREAM in str(messages) and not closing:
             return self.stream()
-        tools, answer = self.scenario(messages)
+        tools, answer = ([], "Nothing.") if closing else self.scenario(messages)
         out = []
         reason = "stop"
         index = sum(m["role"] == "tool" for m in messages)
@@ -492,8 +496,8 @@ def exercise(h, repo):
     assert all(text in ran for text in ("+    return a + b", "refused", "history-", "built 5", "temporary")), ran
     assert not list((h.state/"runner-scratch").iterdir())
     # Neither the person's agent files nor the project's reach a request; the project's rules reach all.
-    assert not native_clean.names(json.dumps(CALLS)), native_clean.names(json.dumps(CALLS))
-    assert all(native_clean.RULE in str(c["messages"]) for c in CALLS)
+    assert not native_clean.names(json.dumps(CALLS + CLOSINGS)), native_clean.names(json.dumps(CALLS + CLOSINGS))
+    assert all(native_clean.RULE in str(c["messages"]) for c in CALLS + CLOSINGS)
     native_clean.unchanged(found)
     print("✓ Installed OpenCode: none of the planted skills, instruction files, memory and agents was in any of "
           f"{len(CALLS)} requests; the project's rules were in all")
