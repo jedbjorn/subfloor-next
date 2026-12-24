@@ -34,6 +34,17 @@ pub(super) struct Assessment {
     evidence: String,
     gaps: String,
     findings: Vec<Finding>,
+    /// Why a failed check does not stand in the way of this approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unrelated: Option<Unrelated>,
+}
+
+/// A failing check REV judged not to come from this change.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct Unrelated {
+    title: String,
+    why: String,
 }
 
 impl Assessment {
@@ -43,6 +54,7 @@ impl Assessment {
             evidence: String::new(),
             gaps: reason.into(),
             findings: Vec::new(),
+            unrelated: None,
         }
     }
 
@@ -57,6 +69,7 @@ impl Assessment {
                 title: title.into(),
                 body: body.into(),
             }],
+            unrelated: None,
         }
     }
 
@@ -109,6 +122,8 @@ struct Reply {
     gaps: String,
     #[serde(default)]
     findings: Vec<Finding>,
+    #[serde(default)]
+    unrelated: Option<Unrelated>,
 }
 
 fn assess(text: &str, tree: &str, legacy: bool) -> Assessment {
@@ -140,6 +155,10 @@ fn assess(text: &str, tree: &str, legacy: bool) -> Assessment {
             .findings
             .iter()
             .any(|f| !valid(&f.title) || f.title.len() > 240 || !valid(&f.body))
+        || reply
+            .unrelated
+            .as_ref()
+            .is_some_and(|u| !valid(&u.title) || u.title.len() > 240 || !valid(&u.why))
     {
         return invalid();
     }
@@ -163,10 +182,28 @@ fn assess(text: &str, tree: &str, legacy: bool) -> Assessment {
         evidence: reply.evidence,
         gaps: reply.gaps,
         findings: reply.findings,
+        unrelated: reply.unrelated,
     }
 }
 
 impl Round {
+    /// What REV says about a failed check it approved past: a title and why
+    /// the failure is not from this change.
+    pub(super) fn unrelated(&self) -> Option<(&str, &str)> {
+        let assessment = self
+            .assessment
+            .as_ref()
+            .filter(|a| self.check == "failed" && a.verdict == Verdict::Approved)?;
+        let unrelated = assessment.unrelated.as_ref()?;
+        Some((&unrelated.title, &unrelated.why))
+    }
+
+    /// Whether the check stands in no one's way: it passed, or REV judged
+    /// that its failure is not from this change.
+    pub(super) fn sound(&self) -> bool {
+        self.check == "passed" || self.unrelated().is_some()
+    }
+
     pub(super) fn proof_guide(&self, job: &Job) -> &'static str {
         match self.drive.as_ref() {
             Some(d) if d.proofs.is_empty() => {
@@ -184,11 +221,19 @@ impl Round {
 }
 
 impl Sprint<'_> {
-    pub(super) fn evidence(&self, job: &Job, candidate: &Outcome, round: &Round) -> Value {
-        let mut evidence = json!({"target":self.target,"command":job.verify,"passed":candidate.verified,
+    pub(super) fn evidence(&self, job: &Job, round: &Round) -> Value {
+        let mut evidence = json!({"target":self.target,"command":job.verify,"passed":round.check=="passed",
             "verification":round.verification,"live_drive":self.plan.live_drive,"drive":round.drive});
         if !round.checks.is_empty() {
             evidence["checks"] = json!(round.checks);
+        }
+        if !round.before.is_empty() {
+            let before = round.before.iter();
+            evidence["failed_before_this_change"] =
+                before.map(|b| (b.label.clone(), json!(b.red))).collect();
+        }
+        if let Some((title, why)) = round.unrelated() {
+            evidence["not_from_this_change"] = json!({"title":title,"why":why});
         }
         evidence
     }
@@ -209,6 +254,12 @@ impl Sprint<'_> {
                 receipt,
             }),
         }
+    }
+
+    /// Whether REV may approve although this round's check failed. A bot's
+    /// update and a direct review keep the plain rule.
+    fn judges_failures(&self, round: &Round) -> bool {
+        round.check == "failed" && !self.plan.legacy && self.plan.maintenance_base.is_none()
     }
 
     fn review_prompt(
@@ -263,7 +314,7 @@ impl Sprint<'_> {
 Assess each agreed requirement against the changes from base {base}, the code in candidate/ (whole patch in changes.patch) and the dev evidence. Name what is missing or unverified. {proofs}
 {source}
 {instructions}
-{sync}{allowance} A failing check or required interaction precludes approval. Missing essential evidence is inconclusive, or stalled with the reason.
+{sync}{allowance} {failing} Missing essential evidence is inconclusive, or stalled with the reason.
 {drive_guidance}{unit_guidance}{linked}Agreed requirements: {scope}
 Candidate patches: {changes}
 Host dev evidence: {evidence}
@@ -273,6 +324,11 @@ Host dev evidence: {evidence}
                 "Live drive failed on this candidate. For a fixable behavior failure, return changes_requested with grouped high or medium findings.\n"
             } else {
                 ""
+            },
+            failing = if self.judges_failures(round) {
+                UNRELATED
+            } else {
+                "A failing check or required interaction precludes approval."
             },
             unit_guidance = if self.plan.joined() {
                 branch::JOINED
@@ -310,7 +366,7 @@ Host dev evidence: {evidence}
                     super::escalation::AGAIN_AFTER
                 )
             },
-            evidence = self.evidence(job, candidate, round),
+            evidence = self.evidence(job, round),
             checks = self.checks_for_review()
         ))
     }
@@ -351,12 +407,12 @@ Host dev evidence: {evidence}
         let phase = self.independent(candidate, repair.as_deref(), round);
         let role = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
         let reason = round.route_reason.clone();
-        let passed = candidate.verified
-            && match (&self.plan.live_drive, &round.drive) {
-                (None, None) => true,
-                (Some(_), Some(d)) => d.passed,
-                _ => false,
-            };
+        let drove = match (&self.plan.live_drive, &round.drive) {
+            (None, None) => true,
+            (Some(_), Some(d)) => d.passed,
+            _ => false,
+        };
+        let judges = self.judges_failures(round);
         self.record(
             job,
             match attempt {
@@ -369,7 +425,11 @@ Host dev evidence: {evidence}
         )
         .await?;
         runner::confirm_delivery(job, candidate).await?;
-        let assessment = assess(&role.answer, &candidate.tree, self.plan.legacy);
+        let mut assessment = assess(&role.answer, &candidate.tree, self.plan.legacy);
+        if !judges || assessment.verdict != Verdict::Approved {
+            assessment.unrelated = None;
+        }
+        let passed = drove && (candidate.verified || assessment.unrelated.is_some());
         if matches!(assessment.verdict, Verdict::Stalled | Verdict::Failed) {
             return Ok(assessment);
         }
@@ -391,6 +451,8 @@ Host dev evidence: {evidence}
         Ok(assessment)
     }
 }
+const UNRELATED: &str = r#"The dev check failed. Judge whether this change made it fail: failed_before_this_change says which checks also fail on the base, and work/ is there to run a test again. If the change did it, or you cannot tell, request changes. If it did not (the test was red before, is flaky or tests the wrong thing), you may approve: add "unrelated":{"title":"…","why":"…"} to the object, which test fails in plain words (up to 240 bytes) and why it is not this change. That opens a shared project flag, so write it as public. A skipped check did not run: run what matters for this change in work/ first. A failing required interaction precludes approval."#;
+
 // Include the complete textual change or none of it. Review tools may
 // supplement this evidence, but an absent read receipt can never stand in for
 // a missing patch. A larger change is

@@ -84,7 +84,9 @@ impl Publication {
     ) -> Result<Conclusion> {
         // A mini-sprint's spec is what it was started with.
         let agreed: String;
-        let spec = if plan.agreed {
+        let spec = if let Some(corrected) = plan.respecs.last() {
+            &corrected.spec
+        } else if plan.agreed {
             agreed = sqlx::query_scalar("SELECT prompt FROM runs WHERE id=$1")
                 .bind(id)
                 .fetch_one(&mut **tx)
@@ -128,13 +130,22 @@ impl Plan {
         )
     }
     pub(super) fn spec(&self) -> Option<&str> {
-        self.plan.as_ref().map(|plan| plan.decision.spec.as_str())
+        let corrected = self.respecs.last().map(|r| r.spec.as_str());
+        corrected.or_else(|| self.plan.as_ref().map(Specification::spec))
     }
 }
 
 impl Specification {
     pub(super) fn feasible(&self) -> bool {
         self.decision.feasible
+    }
+
+    pub(super) fn spec(&self) -> &str {
+        &self.decision.spec
+    }
+
+    pub(super) fn replace_spec(&mut self, spec: String) {
+        self.decision.spec = spec;
     }
 
     /// The checkout PLN inspected.
@@ -333,7 +344,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
                 &format!(
                     "Review history: {}\nHost dev evidence: {}{}",
                     crate::full::lean(job.full.as_ref(), json!(history)),
-                    self.evidence(job, candidate, round),
+                    self.evidence(job, round),
                     self.verified_note()
                 ),
             )

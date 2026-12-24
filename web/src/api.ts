@@ -103,7 +103,7 @@ interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 
 export interface LimitPause {
   seat: 'PLN' | 'DEV' | 'REV'
   unit?: number | null
-  step: 'plan' | 'develop' | 'unit' | 'review' | 'repair' | 'conclude'
+  step: 'plan' | 'develop' | 'unit' | 'review' | 'repair' | 'respec' | 'conclude'
   round: number
   lead: Lead
   provider?: string | null
@@ -119,6 +119,8 @@ export interface Escalation {
   choice?: 'go' | 'stop' | 'rewrite'
   /** YOLO said go without asking. */
   auto?: boolean
+  /** PLN corrected the spec before it went on. */
+  corrected?: boolean
 }
 
 export type CheckItem = CheckTurn & (
@@ -381,6 +383,10 @@ export interface DeliveryRound {
   binary_omitted?: boolean
   check: 'pending' | 'passed' | 'failed' | 'blocked'
   checks?: CheckReceipt[]
+  /** The checks that failed, and whether each failed before this change too. */
+  before?: { label: string; red: boolean }[]
+  /** REV's word that the failed check does not come from this change. */
+  unrelated?: { title: string; why: string }
   verification?: string
   drive?: DriveReceipt | null
   reviewer?: Lead | null
@@ -428,7 +434,7 @@ export interface Delivery {
   bot_receipt?: Receipt
   stage: 'planning' | 'development' | 'checking' | 'driving' | 'review' | 'repair' | 'concluding' |
     'approved' | 'changes_requested' | 'blocked' | 'stalled' | 'failed' | 'concluded' | 'escalated' | 'resuming' |
-    'limited' | 'continuing' | 'liberties' | 'verifying' | 'merging'
+    'correcting' | 'limited' | 'continuing' | 'liberties' | 'verifying' | 'merging'
   /** YOLO: delivered without stopping to ask. */
   yolo?: boolean
   /** What the team decided alone: YOLO liberties, or choices after a missed question. */

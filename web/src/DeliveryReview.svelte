@@ -232,6 +232,9 @@
     </div>
     {#if round.binary_omitted}<p class="warn">REV saw text only. Download the patch to inspect binaries.</p>{/if}
     <CheckReceipts checks={round.checks}/>
+    {#each round.before ?? [] as was}
+      <p class="dim">{was.label} {was.red ? 'failed before this change too.' : 'passed before this change.'}</p>
+    {/each}
     <details>
       <summary>Candidate <code>{round.tree?.slice(0, 10) || 'unavailable'}</code> · Verification log</summary>
       <p>Base · <code>{round.base || 'Unavailable'}</code></p>
@@ -285,6 +288,9 @@
       <div><h4>REV evidence{round.verdict ? ' · ' + verdict[round.verdict] : ''}</h4><p>{round.evidence}</p></div>
     {:else if round.verdict}
       <p class="warn">No review evidence recorded.</p>
+    {/if}
+    {#if round.unrelated}
+      <div><h4>Not from this change · {round.unrelated.title}</h4><p>{round.unrelated.why}</p></div>
     {/if}
     {#if round.gaps}
       <div><h4>Remaining gaps</h4><p>{round.gaps}</p></div>

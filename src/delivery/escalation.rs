@@ -32,6 +32,22 @@ pub(crate) struct Escalation {
     /// YOLO said go for the person, who was not asked (`yolo`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) auto: bool,
+    /// PLN corrected the spec first (`respec`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) corrected: bool,
+}
+
+impl Escalation {
+    pub(super) fn corrected(round: usize, objections: String) -> Self {
+        Self {
+            round,
+            objections,
+            rewrite: false,
+            choice: Some("go".into()),
+            auto: true,
+            corrected: true,
+        }
+    }
 }
 
 /// The Check in question. It changes with how far the work has gone.
@@ -131,14 +147,50 @@ impl Sprint<'_> {
             answer,
             diff,
             verification: round.verification.clone(),
-            verified: round.check == "passed",
-            success: round.check == "passed",
+            verified: round.sound(),
+            success: round.sound(),
             readings_saved: true,
             ..Outcome::default()
         })
     }
 
     pub(super) async fn escalate(&mut self, attempt: usize) -> Result<()> {
+        let seen = self.plan.counted(attempt);
+        // YOLO is the person's go given in advance. Where the spec is the
+        // likely problem PLN corrects it first (`respec`).
+        if self.plan.yolo && seen < SPEC_ROUNDS {
+            self.plan.escalations.push(Escalation {
+                round: attempt + 1,
+                objections: self.plan.open_points(attempt),
+                rewrite: false,
+                choice: Some("go".into()),
+                auto: true,
+                corrected: false,
+            });
+            self.plan.continued_after = seen;
+            return self
+                .save(
+                    "resuming",
+                    &format!("YOLO · Kept going after round {seen} of review"),
+                    None,
+                )
+                .await;
+        }
+        // Checks that fail only on GitHub are no fault of the spec.
+        if self.plan.yolo && self.plan.maintenance_base.is_none() && !self.plan.red(attempt) {
+            return self
+                .save(
+                    super::respec::STAGE,
+                    &format!("YOLO · PLN corrects the spec after round {seen} of review"),
+                    None,
+                )
+                .await;
+        }
+        self.ask_person(attempt).await
+    }
+
+    /// Stop and ask the person, holding no model turn.
+    pub(super) async fn ask_person(&mut self, attempt: usize) -> Result<()> {
         let round = attempt + 1;
         // What the person is told leaves out rounds the default branch made.
         let seen = self.plan.counted(attempt);
@@ -151,26 +203,6 @@ impl Sprint<'_> {
                 .bind(self.id)
                 .fetch_one(&self.app.db)
                 .await?;
-        // YOLO is the person's go given in advance, up to the point where
-        // the spec is the likely problem: cancelling and rewriting it is
-        // theirs to decide, so from there the work still stops and asks.
-        if self.plan.yolo && seen < SPEC_ROUNDS {
-            self.plan.escalations.push(Escalation {
-                round,
-                objections,
-                rewrite: false,
-                choice: Some("go".into()),
-                auto: true,
-            });
-            self.plan.continued_after = seen;
-            return self
-                .save(
-                    "resuming",
-                    &format!("YOLO · Kept going after round {seen} of review"),
-                    None,
-                )
-                .await;
-        }
         let text = if self.plan.fell_through(attempt) {
             verify_question(seen, &self.plan.not_working(attempt))
         } else if self.plan.red(attempt) {
@@ -184,6 +216,7 @@ impl Sprint<'_> {
             rewrite,
             choice: None,
             auto: false,
+            corrected: false,
         });
         self.plan.stage = "escalated".into();
         let mut tx = self.app.db.begin().await?;

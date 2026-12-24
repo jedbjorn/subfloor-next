@@ -16,7 +16,7 @@ def verify(prompt):
     scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
     schema = json.loads(next(line for line in prompt.splitlines() if line.startswith('{"tree":')))
-    assert evidence["passed"] and Path("candidate").is_dir() and Path("changes.patch").read_text()
+    assert (evidence["passed"] or evidence["not_from_this_change"]) and Path("candidate").is_dir() and Path("changes.patch").read_text()
     assert "Never touch production" in prompt and "Conversation history" not in prompt
     asked = scope["assignment"]
     stay = re.search(r"VERIFY_STAY:(\w+)", asked)

@@ -100,8 +100,7 @@ fn reviewed(delivery: &Value, rounds: &[Value]) -> bool {
     let one_branch = delivery["flow"].is_u64();
     if !delivery["parts"].is_null() && !one_branch {
         return items(&delivery["parts"]).iter().all(|p| {
-            p["kind"] == "report"
-                || (p["last"]["verdict"] == "approved" && p["last"]["check"] == "passed")
+            p["kind"] == "report" || (p["last"]["verdict"] == "approved" && sound(&p["last"]))
         });
     }
     let Some((last, previous)) = rounds.split_last() else {
@@ -112,13 +111,20 @@ fn reviewed(delivery: &Value, rounds: &[Value]) -> bool {
         // Approved work also goes back: it failed when it was used, a check
         // failed on GitHub or the default branch moved.
         && (one_branch || previous.iter().all(|r| r["verdict"] == "changes_requested"))
-        && last["check"] == "passed"
+        && sound(last)
         && !last["reviewer"].is_null()
         && ["base", "tree", "evidence"]
             .iter()
             .all(|k| !text(&last[k]).trim().is_empty())
         && text(&last["gaps"]).trim().is_empty()
         && (delivery["live_drive"] != true || last["drive"]["passed"] == true)
+}
+
+/// Whether a round's check passed, or REV judged that its failure is not
+/// from this change.
+fn sound(round: &Value) -> bool {
+    round["check"] == "passed"
+        || (round["check"] == "failed" && !text(&round["unrelated"]["why"]).trim().is_empty())
 }
 
 fn text(v: &Value) -> &str {
@@ -746,7 +752,22 @@ impl Report<'_> {
         }
         *html += "</div>";
         self.receipts(html, round);
+        for before in items(&round["before"]) {
+            let was = if before["red"] == true {
+                "failed before this change too"
+            } else {
+                "passed before this change"
+            };
+            *html += &format!("<p class='note'>{} {was}.</p>", escape(&before["label"]));
+        }
         *html += &format!("<p>{}</p>", escape(&round["evidence"]));
+        if !round["unrelated"].is_null() {
+            *html += &format!(
+                "<p><strong>Not from this change</strong> · {}. {}</p>",
+                escape(&round["unrelated"]["title"]),
+                escape(&round["unrelated"]["why"])
+            );
+        }
         if !text(&round["gaps"]).trim().is_empty() {
             *html += &format!(
                 "<p><strong>Remaining gaps</strong> · {}</p>",

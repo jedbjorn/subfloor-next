@@ -108,6 +108,34 @@ pub(crate) async fn flags(
     Ok(ids)
 }
 
+/// The flag for a test that fails without the work's doing. One that is open
+/// under the same title already says it.
+pub(crate) async fn failing(tx: &mut Tx<'_>, run: Uuid, title: &str, why: &str) -> Result<Uuid> {
+    let (project, feature) = scope(tx, run, "REV").await?;
+    let open: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM flags WHERE project_id=$1 AND NOT resolved AND lower(title)=lower($2)
+         ORDER BY updated_at DESC LIMIT 1",
+    )
+    .bind(project)
+    .bind(title.trim())
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(id) = open {
+        return Ok(id);
+    }
+    let id = sqlx::query_scalar(
+        "INSERT INTO flags(project_id,feature_id,title,body) VALUES($1,$2,$3,$4) RETURNING id",
+    )
+    .bind(project)
+    .bind(feature)
+    .bind(title.trim())
+    .bind(why.trim())
+    .fetch_one(&mut **tx)
+    .await?;
+    changed(tx, project).await?;
+    Ok(id)
+}
+
 /// Move the delivery's card, credited and receipted like a move an agent
 /// makes with its records tool. Returns where the card stood.
 pub(crate) async fn move_card(

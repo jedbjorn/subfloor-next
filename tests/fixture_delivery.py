@@ -94,9 +94,9 @@ def planner(prompt, tree, scope):
     # A mini-sprint has no planning turn: its request is the spec.
     mini = prompt.startswith("Subfloor. Role PLN. Conclusion of a mini-sprint.")
     if mini:
-        assert scope["spec"] is None
+        assert scope["spec"] is None or "SPEC_FIXED" in scope["spec"]
         scope = {**scope, "spec": SPEC}
-    assert mini or prompt.startswith("Subfloor. Role PLN. Conclusion.") and scope["spec"] in SPECS
+    assert mini or prompt.startswith("Subfloor. Role PLN. Conclusion.") and (scope["spec"] in SPECS or "SPEC_FIXED" in scope["spec"])
     assert "a + b" in Path("candidate/calculator.py").read_text()
     if "\nUnits as reviewed: " in prompt:
         import fixture_parallel
@@ -108,7 +108,7 @@ def planner(prompt, tree, scope):
     history = json.loads(prompt.split("\nReview history: ")[1].splitlines()[0])
     assert history[-1]["assessment"]["verdict"]=="approved" and history[-1]["tree"]==tree
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
-    assert evidence["passed"] and tree in evidence["verification"]
+    assert (evidence["passed"] or evidence["not_from_this_change"]["why"]) and tree in evidence["verification"]
     if evidence.get("live_drive"):
         assert evidence["drive"]["passed"]
         for proof in evidence["drive"]["proofs"]:
@@ -195,6 +195,8 @@ def review(prompt):
         return analytics_case.review(prompt, scope, tree)
     if prompt.startswith("Subfloor. Role PLN."):
         import fixture_yolo
+        if prompt.startswith("Subfloor. Role PLN. Spec correction."):
+            return fixture_yolo.correct(prompt, scope, tree)
         return fixture_yolo.planner(prompt, scope["assignment"], planner(prompt,tree,scope))
     assert "\nAfter planning: " not in prompt
     assert prompt.startswith("Subfloor. Role REV.")
@@ -213,7 +215,14 @@ def review(prompt):
         Path(os.environ["CLAUDE_CONFIG_DIR"], "reviewed-files.json").write_text(json.dumps({"files": added, "patch": patch}))
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
     if scope["spec"] is not None:
-        assert scope["spec"] in SPECS
+        assert scope["spec"] in SPECS or "SPEC_FIXED" in scope["spec"] and scope["spec_corrections"]["made"]
+    if not evidence["passed"]:
+        assert evidence["failed_before_this_change"] and '"unrelated":{' in prompt and "work/" in prompt
+    if "REV_UNRELATED" in scope["assignment"] and not evidence["passed"]:
+        assert True in evidence["failed_before_this_change"].values()
+        return json.dumps(dict(tree=tree, verdict="approved", evidence="calculator.py adds both inputs.", gaps="", findings=[],
+                               unrelated=dict(title="The old check fails without any change",
+                                              why="It fails on the base as well, and nothing here touches what it tests.")))
     if "DRIVE_FIX" in scope["assignment"]:
         assert evidence["passed"] and "Never approve a failed drive" in prompt
         interaction = evidence["drive"]
@@ -308,7 +317,7 @@ def review(prompt):
         if "REV_NO_FIX" not in prompt and "CI_LEAVE" not in prompt:
             assert "missing addition regression test" in Path("repair.patch").read_text()
     gap = "Add the missing addition regression test in test_add.py." if (
-        "REV_REJECT" in prompt or ("REV_REPAIR" in prompt and not final) or
+        ("REV_REJECT" in prompt and "SPEC_FIXED" not in str(scope["spec"])) or ("REV_REPAIR" in prompt and not final) or
         ("REV_TWO" in prompt and not Path("candidate/test_second.py").exists()) or
         # Needs seven rounds: each repair adds one file, approval comes with the fifth extra one.
         ("REV_ROUNDS" in prompt and len(list(Path("candidate").glob("test_round_*.py"))) < 5)

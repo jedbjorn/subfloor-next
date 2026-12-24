@@ -44,7 +44,7 @@ impl Plan {
     /// The base and tree REV approved, of a unit that ended with that.
     pub(crate) fn approved_tree(&self) -> Option<(&str, &str)> {
         let round = self.rounds.last()?;
-        (round.check == "passed"
+        (round.sound()
             && round
                 .assessment
                 .as_ref()
@@ -58,6 +58,8 @@ impl Sprint<'_> {
     /// again after a restart, it ends in the same place.
     pub(super) async fn join_step(&mut self, job: &mut Job) -> Result<()> {
         let moved = self.plan.sync.take().context("Nothing to join.")?;
+        let corrected = respec::sibling_changes(&self.app.db, self.id).await?;
+        self.plan.take_corrections(&corrected);
         let tip = self.plan.branch.clone().context("Nothing to join.")?;
         runner::branch::show(&job.worktree, moved.base(), &tip).await?;
         let mut candidate = runner::sync(job, None, moved.base(), moved.tree()).await?;

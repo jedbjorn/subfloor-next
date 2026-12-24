@@ -50,6 +50,17 @@ def planner(prompt, request, reply):
     return reply
 
 
+def correct(prompt, scope, tree):
+    """PLN's correction of a spec that eight review rounds did not get past."""
+    assert ON in prompt and "candidate/ is read-only" in prompt and Path("changes.patch").is_file()
+    history = json.loads(prompt.split("\nReview history: ")[1].splitlines()[0])
+    assert len(history) >= 8 and history[-1]["assessment"]["verdict"] == "changes_requested"
+    if "SPEC_HOPELESS" in scope["assignment"]:
+        return json.dumps({"tree": tree, "spec": "", "changes": "The person has to say which tests they want."})
+    return json.dumps({"tree": tree, "spec": "# Addition behavior\n\nReturn the sum. One regression test is enough. SPEC_FIXED",
+                       "changes": "One regression test is enough; the spec asked for one per round."})
+
+
 def hold(name):
     homes = [Path(os.environ[v]) for v in ("CODEX_HOME", "CLAUDE_CONFIG_DIR") if os.environ.get(v)]
     for home in homes:

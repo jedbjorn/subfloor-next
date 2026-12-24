@@ -164,6 +164,21 @@ pub(super) fn plan(verify: &str, value: &Value) -> Result<Vec<Check>> {
     Ok(list)
 }
 
+/// A check that failed on the candidate, run once more on what the candidate
+/// starts from: whether it was red before the change.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(crate) struct Before {
+    pub(crate) label: String,
+    pub(crate) red: bool,
+}
+
+/// The name of the nth check, counted from 1.
+pub(super) fn label(binding: Option<&Binding>, n: usize) -> String {
+    n.checked_sub(2)
+        .and_then(|n| binding?.labels.get(n).cloned())
+        .unwrap_or_else(|| PRIMARY.into())
+}
+
 // The enclosing dispatch owns the one deadline and cancellation boundary.
 // Never start any command until the entire list has been validated.
 pub(crate) async fn run<F: Future<Output = Result<(bool, String)>> + Send>(
@@ -171,6 +186,8 @@ pub(crate) async fn run<F: Future<Output = Result<(bool, String)>> + Send>(
     value: &Value,
     tree: &str,
     mut execute: impl FnMut(String, usize, usize) -> F,
+    // Whether the checks after the nth still run when it failed.
+    go_on: impl Fn(usize) -> bool,
 ) -> Result<Evidence> {
     let list = plan(verify, value)?;
     ensure!(
@@ -185,23 +202,26 @@ pub(crate) async fn run<F: Future<Output = Result<(bool, String)>> + Send>(
     let mut checks = Vec::new();
     let mut passed = true;
     let mut blocked = false;
+    let mut running = true;
     for (n, Check { label, script }) in list.into_iter().enumerate() {
         let mut duration_ms = None;
-        let status = if passed {
+        let status = if running {
+            let mut ok = false;
             let start = Instant::now();
             let result = execute(script, n + 1, limit).await;
             duration_ms = Some(start.elapsed().as_millis() as u64);
             let output = match result {
-                Ok((ok, output)) => {
-                    passed = ok;
+                Ok((good, output)) => {
+                    ok = good;
                     output
                 }
                 Err(error) => {
-                    passed = false;
                     blocked = true;
                     error.to_string()
                 }
             };
+            passed &= ok;
+            running = ok || (!blocked && go_on(n + 1));
             crate::vault::detect::seen(
                 crate::vault::detect::At::new("check", crate::vault::detect::Direction::Command)
                     .detail(label.as_str()),
@@ -213,7 +233,7 @@ pub(crate) async fn run<F: Future<Output = Result<(bool, String)>> + Send>(
             if output.len() > limit {
                 log.push_str("\n[output truncated]");
             }
-            if passed {
+            if ok {
                 "passed"
             } else if blocked {
                 "blocked"
@@ -253,9 +273,15 @@ mod tests {
             json!([{"label":"Live drive","script":"true"}]),
         ] {
             assert!(
-                run("true", &invalid, "tree", |_, _, _| async { panic!() })
-                    .await
-                    .is_err()
+                run(
+                    "true",
+                    &invalid,
+                    "tree",
+                    |_, _, _| async { panic!() },
+                    |_| true
+                )
+                .await
+                .is_err()
             );
         }
     }
@@ -268,14 +294,47 @@ mod tests {
             {"label":"Types","script":"true"},
             {"label":"Build","script":"false"}
         ]);
-        let evidence = run("true", &list, "tree", |script, _, _| async move {
-            Ok((script == "true", format!("\0{}", "語".repeat(30000))))
-        })
-        .await
-        .unwrap();
+        let evidence =
+            run(
+                "true",
+                &list,
+                "tree",
+                |script, _, _| async move {
+                    Ok((script == "true", format!("\0{}", "語".repeat(30000))))
+                },
+                |_| false,
+            )
+            .await
+            .unwrap();
         assert!(!evidence.passed && !evidence.blocked);
         assert!(evidence.log.len() < 64 * 1024 && !evidence.log.contains('\0'));
         assert_eq!(evidence.log.matches("[output truncated]").count(), 5);
         assert_eq!(evidence.checks[4].status, "failed");
+    }
+
+    #[tokio::test]
+    async fn a_check_that_was_red_before_hides_none_of_the_next() {
+        let list = json!([
+            {"label":"Old","script":"false"},
+            {"label":"New","script":"false"},
+            {"label":"Lint","script":"true"}
+        ]);
+        let ran = async |red: usize| {
+            let evidence = run(
+                "true",
+                &list,
+                "tree",
+                |script, _, _| async move { Ok((script == "true", String::new())) },
+                |n| n <= red,
+            )
+            .await
+            .unwrap();
+            assert!(!evidence.passed);
+            let states: Vec<_> = evidence.checks.into_iter().map(|c| c.status).collect();
+            states.join(" ")
+        };
+        assert_eq!(ran(0).await, "passed failed skipped skipped");
+        assert_eq!(ran(2).await, "passed failed failed skipped");
+        assert_eq!(ran(3).await, "passed failed failed passed");
     }
 }

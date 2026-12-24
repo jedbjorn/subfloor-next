@@ -89,11 +89,16 @@ export function liveRound(delivery: Delivery) {
 
 type Result = Pick<Run, 'status' | 'kind' | 'delivery'>
 
+/** The check passed, or REV judged that its failure is not from this change. */
+export function checkSound(round: Pick<DeliveryRound, 'check' | 'unrelated'>) {
+  return round.check === 'passed' || (round.check === 'failed' && !!round.unrelated)
+}
+
 function approved(delivery: Delivery) {
   // Units side by side were each approved in a run of their own.
   if (delivery.parallel) return !!delivery.merged
   const latest = delivery.rounds.at(-1)
-  return latest?.check === 'passed' && latest.verdict === 'approved' && latest.reviewer &&
+  return latest && checkSound(latest) && latest.verdict === 'approved' && latest.reviewer &&
     latest.tree && latest.base && latest.evidence?.trim() && !latest.gaps?.trim() &&
     (!delivery.live_drive || latest.drive?.passed)
 }
@@ -125,7 +130,7 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
         driving: 'Live drive', review: 'REV reviewing · round ' + delivery.rounds.length, repair: 'DEV repair ' + delivery.rounds.length,
         concluding: 'PLN concluding', approved: 'Finishing', changes_requested: 'Finishing',
         failed: 'Finishing', stalled: 'Finishing', blocked: 'Finishing', concluded: 'Finishing',
-        escalated: 'Finishing', resuming: 'Preparing the repair', limited: 'Paused · usage limit',
+        escalated: 'Finishing', resuming: 'Preparing the repair', correcting: 'PLN correcting the spec', limited: 'Paused · usage limit',
         continuing: 'Continuing on another model', liberties: 'Checking liberties',
         verifying: 'Verifying', merging: 'Merging',
       }[delivery.stage] }

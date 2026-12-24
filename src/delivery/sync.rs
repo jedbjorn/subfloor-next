@@ -265,6 +265,7 @@ impl Sprint<'_> {
             // Conflicts are never checked, reviewed or pushed.
             check: if conflicted { "blocked" } else { "pending" }.into(),
             checks: Vec::new(),
+            before: Vec::new(),
             verification: String::new(),
             // The same files: what was seen working still is.
             verified: synced.answered.then(|| last.verified.clone()).flatten(),

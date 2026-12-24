@@ -182,7 +182,7 @@ Host dev evidence: {evidence}
             bounds = bounds(job),
             base = candidate.base,
             proofs = round.proof_guide(job),
-            evidence = self.evidence(job, candidate, round),
+            evidence = self.evidence(job, round),
             before = before.map_or_else(String::new, |v| format!(
                 "An earlier candidate was verified. Try what failed there again first, then the rest: {}\n",
                 json!({"summary":v.summary,"criteria":v.criteria})
