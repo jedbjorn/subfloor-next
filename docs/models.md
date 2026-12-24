@@ -183,6 +183,8 @@ Any role can ask other models for advice, in a Build or an Ask, on Codex, Claude
 
 To use the same helpers on future Builds, set them once under [Delivery defaults](delivery.md#delivery-defaults).
 
+A [Data Leak Audit](workspace.md#audits-and-the-flag-sweep) gets its helpers by itself: the open-weight models your Vault keys serve.
+
 The agent asks one focused question. The helper reads the same checkout itself, read-only and under the same [credential mask](#command-access), runs the commands it needs and answers briefly. The agent can ask it on for details, and it still knows what it read. Several helpers can work at once, with no limit on how many or how long; they end with the turn. The agent owns the edits and the normal verification still applies. A request waits while the computer is short of memory or busy. At the usage reserve the host checks your [reserve policy](#usage-reserve).
 
 Open **Mixed helpers** in Chat, Review or **Status** for the [private receipt](preview/helpers-phone-receipt.png) with each call's status and tokens. It keeps neither the questions nor the answers.

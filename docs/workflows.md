@@ -710,7 +710,7 @@ Checks U14 P05 P06 P08 V11 W21
 ## Keep project knowledge
 
 1. Use **Docs → New document** to write a project note or spec. In **Frozen docs and specs**, open a finished sprint’s immutable spec and choose **New draft** for future edits. Working drafts survive closeout.
-2. On **Roadmap**, select a stream and use **Split stream** to distribute cards while preserving links. Choose **Raise flag** on a feature to track an issue. Open **Flags** to resolve or reopen it. High priority comes first.
+2. On **Roadmap**, select a stream and use **Split stream** to distribute cards while preserving links. Choose **Raise flag** on a feature to track an issue. Say who is next: you, an agent or something outside. **Flags** opens on **For you**. Resolve or reopen one there. High priority comes first.
 3. Under **Decisions**, choose **Propose decision** or, as admin, **New decision → Publish decision**. An accepted decision informs future work. Use **Supersede** to replace it explicitly.
 4. For repeatable instructions, admins can use **Settings → Skills → New skill**. Set a trigger, the audience and the roles it is for, then **Create skill**. Members can invoke an assigned skill by its dollar-prefixed name.
 

@@ -5,7 +5,7 @@
   import Split from '@lucide/svelte/icons/split'
   import ClipboardList from '@lucide/svelte/icons/clipboard-list'
   import { workspace as ws } from './workspace.svelte'
-  import { childStreams, featureFor, scopeIds, streamTree } from './planView'
+  import { childStreams, featureFor, flagStream, scopeIds, streamTree } from './planView'
   import { documentLabel, featureLabel, matchesItem, reference, streamLabel } from './references'
   import Documents from './Documents.svelte'
   import DocumentEditor from './DocumentEditor.svelte'
@@ -105,8 +105,8 @@
     <Documents docs={ws.plan.docs.filter(d => linked(d.feature_id) &&
       (!terms || matchesItem(terms, d, documentLabel(d), linkedFeature(d.feature_id))))}/>
   {:else if tab === 'Flags'}
-    <Flags items={ws.plan.flags.filter(f => linked(f.feature_id) &&
-      (!terms || matchesItem(terms, f, reference(f, 'Flag'), f.body, linkedFeature(f.feature_id))))}/>
+    <Flags searching={!!terms} items={ws.plan.flags.filter(f => (!scope || scope.has(flagStream(f))) &&
+      (!terms || matchesItem(terms, f, reference(f, 'Flag'), f.body, linkedFeature(f.feature_id), linkedStream(flagStream(f)))))}/>
   {:else}
     <Roadmap features={!terms ? features : features.filter(f => matchesItem(terms, f, featureLabel(f), f.summary, f.criteria, linkedStream(f.stream_id)))}/>
   {/if}

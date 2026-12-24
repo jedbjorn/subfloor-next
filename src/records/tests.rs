@@ -148,6 +148,8 @@ fn database_scoping() {
         frozen_documents_cannot_change(case().await).await;
         decisions_wait_for_a_person(case().await).await;
         flags_features_and_documents_round_trip(case().await).await;
+        flags_live_in_streams_and_pln_closes(case().await).await;
+        a_sprint_settles_its_flags(case().await).await;
         delivered_cards_say_so(case().await).await;
         bounded_and_paged(case().await).await;
     });
@@ -536,12 +538,30 @@ async fn flags_features_and_documents_round_trip(c: Case) {
     )
     .await;
     assert!(r.ok, "{r:?}");
+    // Only PLN closes. From DEV the same call reports it.
     let r = write(
         &g,
         json!({"action": "resolve_flag", "number": 1, "note": "Raised the limit"}),
     )
     .await;
-    assert!(r.ok, "{r:?}");
+    assert!(
+        r.ok && r
+            .text
+            .starts_with("Reported Flag #1 · Save times out (fixed). PLN closes it."),
+        "{r:?}"
+    );
+    let state: (bool, Option<String>) = sqlx::query_as("SELECT resolved,reported FROM flags")
+        .fetch_one(&c.app.db)
+        .await
+        .unwrap();
+    assert_eq!(state, (false, Some("fixed".into())));
+    g.role = "PLN".into();
+    let r = write(
+        &g,
+        json!({"action": "resolve_flag", "number": 1, "note": "Seen it work"}),
+    )
+    .await;
+    assert!(r.ok && r.text.starts_with("Resolved Flag #1"), "{r:?}");
     let r = write(
         &g,
         json!({"action": "resolve_flag", "number": 1, "note": "again"}),
@@ -553,7 +573,12 @@ async fn flags_features_and_documents_round_trip(c: Case) {
         .await
         .unwrap();
     assert!(resolved);
-    assert_eq!(body, "Steps\n\nAlso on retry\n\nResolved: Raised the limit");
+    assert_eq!(
+        body,
+        "Steps\n\nAlso on retry\n\nReported fixed by DEV: Raised the limit\n\nResolved: Seen it work"
+    );
+    let reported: Option<String> = c.scalar("SELECT reported FROM flags").await;
+    assert_eq!(reported, None);
     let r = write(
         &g,
         json!({"action": "move_feature", "status": "in_progress"}),
@@ -636,6 +661,7 @@ async fn flags_features_and_documents_round_trip(c: Case) {
         [
             "flag:opened",
             "flag:added",
+            "flag:reported",
             "flag:resolved",
             "feature:moved",
             "feature:created",
@@ -649,6 +675,280 @@ async fn flags_features_and_documents_round_trip(c: Case) {
     let first = turn.call(READ, "same", json!({"kind": "flag"})).await;
     assert_eq!(turn.replay("same"), first);
     assert_eq!(turn.replay("other").text, DUPLICATE);
+}
+
+/// A flag counts for its feature's stream or its own, every role files it,
+/// and only PLN closes it.
+async fn flags_live_in_streams_and_pln_closes(c: Case) {
+    let p = c.project;
+    c.exec(&format!(
+        "INSERT INTO streams(project_id,name) VALUES('{p}','Billing');
+         INSERT INTO streams(project_id,name) VALUES('{p}','Search');
+         INSERT INTO features(project_id,title,status,stream_id) SELECT '{p}','Invoices','next',id FROM streams WHERE name='Billing';
+         INSERT INTO streams(project_id,name) VALUES('{o}','Theirs'),('{o}','Theirs 2'),('{o}','Theirs 3')",
+        o = c.other
+    ))
+    .await;
+    let mut dev = c.grant(MEMBER, p, "DEV").await;
+    dev.feature = Some(c.scalar("SELECT id FROM features").await);
+    let pln = c.grant(ADMIN, p, "PLN").await;
+    // In a feature's chat it is that feature's, unless a stream is named.
+    for args in [
+        json!({"action": "open_flag", "title": "Totals drift by a cent", "priority": "high"}),
+        json!({"action": "open_flag", "title": "Results come in any order", "stream": 2, "next": "person"}),
+        json!({"action": "open_flag", "title": "The bank answers late", "feature": 0, "next": "outside"}),
+    ] {
+        let r = write(&dev, args).await;
+        assert!(r.ok && r.text.starts_with("Opened Flag #"), "{r:?}");
+    }
+    let r = write(
+        &dev,
+        json!({"action": "open_flag", "title": "x", "stream": 3}),
+    )
+    .await;
+    assert!(!r.ok && r.text.contains("No stream numbered 3"), "{r:?}");
+    let r = write(
+        &dev,
+        json!({"action": "open_flag", "title": "x", "next": "someone"}),
+    )
+    .await;
+    assert!(!r.ok, "{r:?}");
+    // The same title is the same flag.
+    let r = write(
+        &pln,
+        json!({"action": "open_flag", "title": "totals drift by a cent"}),
+    )
+    .await;
+    assert!(
+        r.ok && r.text.starts_with("Flag #1 is open under this title"),
+        "{r:?}"
+    );
+    let r = read(&dev, json!({"kind": "flag", "status": "open"})).await;
+    for line in [
+        "Flag #1 · Totals drift by a cent · open · high priority · Feature #1 · Invoices · Stream #1 · Billing",
+        "Flag #2 · Results come in any order · open · waits for the person · Stream #2 · Search",
+        "Flag #3 · The bank answers late · open · waits for something outside · no stream",
+    ] {
+        assert!(r.text.contains(line), "{line}: {r:?}");
+    }
+    let r = read(&dev, json!({"kind": "flag", "status": "unfiled"})).await;
+    assert!(
+        r.text.contains("(1 in all)") && r.text.contains("Flag #3"),
+        "{r:?}"
+    );
+    let r = read(&dev, json!({"kind": "stream", "number": 1})).await;
+    assert!(
+        r.text.contains("Open flags. A flag is a claim")
+            && r.text.contains("- Flag #1 ·")
+            && !r.text.contains("Flag #2"),
+        "{r:?}"
+    );
+    // File it, and take it off again: it stays in the stream it had.
+    let place = "SELECT s.name FROM flag_streams f JOIN flag_numbers n ON n.flag_id=f.flag_id
+        LEFT JOIN streams s ON s.id=f.stream_id WHERE n.number=";
+    for (change, stream) in [
+        (json!({"feature": 1}), "Billing"),
+        (json!({"feature": 0}), "Billing"),
+        (json!({"stream": 2}), "Search"),
+        (
+            json!({"feature": 1, "title": "The bank answers too late"}),
+            "Billing",
+        ),
+        (json!({"stream": 2, "next": "agent"}), "Search"),
+    ] {
+        let mut args = change.clone();
+        args["action"] = json!("add_to_flag");
+        args["number"] = json!(3);
+        let r = write(&dev, args).await;
+        assert!(r.ok && r.text.starts_with("Changed Flag #3"), "{r:?}");
+        let now: String = c.scalar(&format!("{place}3")).await;
+        assert_eq!(now, stream, "{change}");
+    }
+    let r = write(&dev, json!({"action": "add_to_flag", "number": 3})).await;
+    assert!(!r.ok, "{r:?}");
+    // A duplicate names the flag that covers it. PLN sees what was reported.
+    for args in [
+        json!({"action": "resolve_flag", "number": 3, "duplicate_of": 3}),
+        json!({"action": "resolve_flag", "number": 3, "duplicate_of": 9}),
+        json!({"action": "resolve_flag", "number": 3}),
+        json!({"action": "reopen_flag", "number": 3, "note": "x"}),
+    ] {
+        assert!(!write(&dev, args).await.ok);
+    }
+    for (number, args) in [
+        (3, json!({"duplicate_of": 1})),
+        (2, json!({"note": "Sorted by date now"})),
+    ] {
+        let mut args = args;
+        args["action"] = json!("resolve_flag");
+        args["number"] = json!(number);
+        let r = write(&dev, args).await;
+        assert!(
+            r.ok && r.text.contains("PLN closes it") && !r.text.contains("Resolved"),
+            "{r:?}"
+        );
+    }
+    let r = read(&pln, json!({"kind": "flag", "status": "reported"})).await;
+    assert!(
+        r.text.contains("(2 in all)")
+            && r.text.contains("reported duplicate, PLN closes it")
+            && r.text.contains("reported fixed, PLN closes it"),
+        "{r:?}"
+    );
+    // PLN looked and it is still real. Then it is not, and then it is back.
+    let r = write(
+        &pln,
+        json!({"action": "add_to_flag", "number": 2, "note": "Still random on ties"}),
+    )
+    .await;
+    assert!(r.ok, "{r:?}");
+    let r = read(&pln, json!({"kind": "flag", "number": 2})).await;
+    assert!(
+        r.text.contains("no feature · Stream #2 · Search") && !r.text.contains("PLN closes"),
+        "{r:?}"
+    );
+    let r = write(
+        &pln,
+        json!({"action": "resolve_flag", "number": 2, "note": "Ties by number"}),
+    )
+    .await;
+    assert!(r.ok && r.text.starts_with("Resolved Flag #2"), "{r:?}");
+    let r = write(
+        &dev,
+        json!({"action": "reopen_flag", "number": 2, "note": "Seen again"}),
+    )
+    .await;
+    assert!(r.ok && r.text.starts_with("Reopened Flag #2"), "{r:?}");
+    // PLN starts on a feature with the rest of its stream, DEV with the feature's.
+    c.exec("UPDATE flags SET feature_id=NULL,stream_id=NULL WHERE title LIKE 'Results%'")
+        .await;
+    c.exec("UPDATE flags SET feature_id=NULL,stream_id=(SELECT id FROM streams WHERE name='Billing') WHERE title LIKE 'The bank%'")
+        .await;
+    let feature = dev.feature.unwrap();
+    let text = crate::flags::for_planner(&c.app.db, p, feature)
+        .await
+        .unwrap();
+    assert!(
+        text.contains("- Flag #3 ·")
+            && !text.contains("Flag #1")
+            && text.contains("Open flags without a stream: 1"),
+        "{text}"
+    );
+    let mut tx = c.app.db.begin().await.unwrap();
+    let text = crate::flags::on_feature(&mut tx, p, feature).await.unwrap();
+    drop(tx);
+    assert!(
+        text.starts_with("Open flag: #1 · Totals drift by a cent\nA flag is a claim"),
+        "{text}"
+    );
+    // Shipping a feature shows what is still open on it, once.
+    let r = write(
+        &pln,
+        json!({"action": "move_feature", "number": 1, "status": "shipped"}),
+    )
+    .await;
+    assert!(
+        r.ok && r
+            .text
+            .contains("It still has open flags: #1 · Totals drift by a cent. Look at each once"),
+        "{r:?}"
+    );
+}
+
+/// PLN's conclusion closes and moves flags, with a receipt each. An entry it
+/// got wrong changes nothing.
+async fn a_sprint_settles_its_flags(c: Case) {
+    use crate::delivery::flags::{settle, to_settle};
+    let p = c.project;
+    c.exec(&format!(
+        "INSERT INTO streams(project_id,name) VALUES('{p}','Billing');
+         INSERT INTO streams(project_id,name) VALUES('{p}','Search');
+         INSERT INTO features(project_id,title,status,stream_id) SELECT '{p}','Invoices','next',id FROM streams WHERE name='Billing';
+         INSERT INTO flags(project_id,title,body,feature_id) SELECT '{p}','Totals drift','',id FROM features;
+         INSERT INTO flags(project_id,title,body,stream_id) SELECT '{p}','Old rates','',id FROM streams WHERE name='Billing';
+         INSERT INTO flags(project_id,title,body,stream_id) SELECT '{p}','Odd order','',id FROM streams WHERE name='Search';
+         INSERT INTO flags(project_id,title,body) VALUES('{p}','Raised here','two  lines')"
+    ))
+    .await;
+    let g = c.grant(MEMBER, p, "DEV").await;
+    let none = c.grant(MEMBER, p, "DEV").await.run;
+    let (text, field) = to_settle(&c.app, none).await.unwrap();
+    assert!(text.is_empty() && field.is_empty());
+    c.exec(&format!(
+        "UPDATE runs SET kind='sprint',delivery='{{}}',feature_id=(SELECT id FROM features) WHERE id='{run}';
+         INSERT INTO delivery_flags(run_id,title_key,flag_id) SELECT '{run}','raised here',id FROM flags WHERE title='Raised here'",
+        run = g.run
+    ))
+    .await;
+    let (text, field) = to_settle(&c.app, g.run).await.unwrap();
+    assert_eq!(field, r#","flags":[]"#);
+    assert!(
+        text.contains("Raised here · from this review · no stream\n  two lines")
+            && text.contains("Totals drift · Feature #1 · Invoices")
+            && text.contains("Old rates")
+            && !text.contains("Odd order")
+            && text.contains("Streams: #1 · Billing; #2 · Search"),
+        "{text}"
+    );
+    let number = async |title: &str| -> i32 {
+        c.scalar(&format!(
+            "SELECT n.number FROM flag_numbers n JOIN flags f ON f.id=n.flag_id WHERE f.title='{title}'"
+        ))
+        .await
+    };
+    let (drift, raised, odd) = (
+        number("Totals drift").await,
+        number("Raised here").await,
+        number("Odd order").await,
+    );
+    let answer = json!([
+        {"number": drift, "closed": "Sums in cents now"},
+        {"number": raised, "stream": 2},
+        {"number": odd, "stream": 99},
+        {"number": 77, "closed": "not here"},
+        "nonsense",
+        {"number": odd},
+    ]);
+    let mut tx = c.app.db.begin().await.unwrap();
+    settle(&mut tx, g.run, &answer).await.unwrap();
+    settle(&mut tx, g.run, &json!("none")).await.unwrap();
+    // The step runs again after a restart: nothing is written twice.
+    settle(&mut tx, g.run, &json!([answer[0]])).await.unwrap();
+    tx.commit().await.unwrap();
+    let rows: Vec<(String, bool, String, Option<String>)> = sqlx::query_as(
+        "SELECT f.title,f.resolved,f.body,s.name FROM flags f JOIN flag_streams l ON l.flag_id=f.id
+         LEFT JOIN streams s ON s.id=l.stream_id ORDER BY f.title",
+    )
+    .fetch_all(&c.app.db)
+    .await
+    .unwrap();
+    let row = |title: &str, done, body: &str, stream: &str| {
+        (title.into(), done, body.into(), Some(stream.into()))
+    };
+    assert_eq!(
+        rows,
+        [
+            row("Odd order", false, "", "Search"),
+            row("Old rates", false, "", "Billing"),
+            row("Raised here", false, "two  lines", "Search"),
+            row(
+                "Totals drift",
+                true,
+                "Resolved: Sums in cents now",
+                "Billing"
+            ),
+        ]
+    );
+    let receipts: Vec<String> = sqlx::query_scalar(
+        "SELECT role||':'||action||':'||detail FROM run_record_writes ORDER BY id",
+    )
+    .fetch_all(&c.app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        receipts,
+        ["PLN:resolved:Sums in cents now", "PLN:edited:moved"]
+    );
 }
 
 /// Lists page and long texts page; no answer passes 16 KiB and none is cut.
@@ -684,6 +984,19 @@ async fn bounded_and_paged(c: Case) {
     assert!(r.ok && r.text.contains("update_project_record"), "{r:?}");
     let r = read(&g, json!({"kind": "skill", "name": "configure-dev"})).await;
     assert!(!r.ok, "{r:?}");
+    // The audits are for a person's own chat. A reviewed step has none of it.
+    for name in ["data-leak-audit", "ram-audit"] {
+        let args = json!({"kind": "skill", "name": name});
+        assert!(read(&g, args.clone()).await.ok);
+        assert!(!Turn::new(&g, false).call(READ, name, args).await.ok);
+    }
+    let r = Turn::new(&g, false)
+        .call(READ, "list", json!({"kind": "skill"}))
+        .await;
+    assert!(
+        r.text.contains("- review-change: ") && !r.text.contains("-audit"),
+        "{r:?}"
+    );
     // Nothing is cut: the pages of a long document hold all of it.
     let mut lines = 0;
     for page in 1..=4 {

@@ -1,4 +1,4 @@
-import { models, providers, type Fallback, type Lead, type Workload } from './models.svelte'
+import { models, providers, workloads, type Fallback, type Lead, type Workload } from './models.svelte'
 
 export type HelperChoice = {
   workload: Exclude<Workload, 'question'>
@@ -6,10 +6,17 @@ export type HelperChoice = {
   expected_fallback: Fallback | null
 }
 
+/** A saved DEV preset, or one of the open-weight models a Data Leak Audit attacks with. */
+type Helper = HelperChoice['workload'] | `attacker-${number}`
+
+export function helperName(workload: Helper) {
+  return workload.startsWith('attacker-') ? 'Attacker ' + workload.slice(9) : workloads[workload as HelperChoice['workload']]
+}
+
 export type HelperReceipt = {
-  choices: HelperChoice[]
+  choices: (Omit<HelperChoice, 'workload'> & { workload: Helper })[]
   calls: (Lead & {
-    workload: HelperChoice['workload']
+    workload: Helper
     phase: 'lead' | 'repair' | 'repair2'
     status: 'running' | 'complete' | 'held' | 'failed' | 'cancelled'
     reason: string | null

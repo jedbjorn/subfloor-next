@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
-async fn scope(tx: &mut Tx<'_>, run: Uuid, role: &str) -> Result<(Uuid, Option<Uuid>)> {
+pub(crate) async fn scope(tx: &mut Tx<'_>, run: Uuid, role: &str) -> Result<(Uuid, Option<Uuid>)> {
     let (project, feature, login) = sqlx::query_as::<_, (_, _, String)>(
         "SELECT c.project_id,r.feature_id,c.owner_login FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND r.delivery IS NOT NULL",

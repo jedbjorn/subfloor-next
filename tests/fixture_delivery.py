@@ -107,7 +107,17 @@ def planner(prompt, tree, scope):
     has_card = '"left":""' in prompt.splitlines()[-1]
     assert has_card == (scope["linked_scope"] is not None and "Feature #" in scope["linked_scope"]), prompt.splitlines()[-1]
     card = {"left": "Subtraction, and a\nguide for both." if "PLN_LEFT" in request else ""} if has_card else {}
-    return json.dumps({**card,"tree":tree,"summary":"The calculator now adds both inputs. REV checked the result against the saved arithmetic test. No release was performed.",
+    # PLN settles the flags here only where there are any (flags.py).
+    settle = {}
+    if '"flags":[]' in prompt.splitlines()[-1]:
+        assert "\nOpen flags here:\n- Flag #" in prompt
+        found = re.findall(r"^- Flag #(\d+) · (.*)$", prompt, re.M)
+        if "PLN_SETTLE" in request:
+            settle = {"flags": [{"number": int(n), "closed": "The example names both inputs now."}
+                                for n, line in found if "from this review" in line]
+                      + [{"number": int(n), "stream": 2} for n, line in found if "Results come" in line]
+                      + ["not an entry", {"number": 999, "closed": "nothing"}]}
+    return json.dumps({**card,**settle,"tree":tree,"summary":"The calculator now adds both inputs. REV checked the result against the saved arithmetic test. No release was performed.",
                        "docs":DOCS})
 
 

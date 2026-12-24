@@ -1,10 +1,12 @@
 //! `update_project_record`: one change per call, made with the authority of
 //! the run's owner through the same cores the app's routes use, then
 //! receipted on the turn inside the same transaction.
+mod flags;
+
 use super::{Grant, number, read::member, refusal};
 use crate::{
     api, decisions,
-    planning::{self, Document, Feature, Flag, Saved},
+    planning::{self, Document, Feature, Saved},
     vault::scrub,
 };
 use serde::Deserialize;
@@ -14,7 +16,7 @@ use uuid::Uuid;
 
 type Tx = Transaction<'static, Postgres>;
 
-const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature, priority), add_to_flag (number, note, priority), resolve_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes).";
+const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note, duplicate_of), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes).";
 const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
 
 #[derive(Deserialize)]
@@ -36,6 +38,9 @@ struct Args {
     revision: Option<Value>,
     words: Option<String>,
     supersedes: Option<Value>,
+    /// Who a flag waits for, as the tool names them.
+    next: Option<String>,
+    duplicate_of: Option<Value>,
 }
 
 impl Args {
@@ -106,9 +111,10 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         .await
         .map_err(|e| refusal(&e.into()))?;
     let receipt = match args.action.as_str() {
-        "open_flag" => open_flag(g, &mut tx, &args).await,
-        "add_to_flag" => update_flag(g, &mut tx, &args, false).await,
-        "resolve_flag" => update_flag(g, &mut tx, &args, true).await,
+        "open_flag" => flags::open(g, &mut tx, &args).await,
+        "add_to_flag" => flags::add(g, &mut tx, &args).await,
+        "resolve_flag" => flags::resolve(g, &mut tx, &args).await,
+        "reopen_flag" => flags::reopen(g, &mut tx, &args).await,
         "move_feature" => move_feature(g, &mut tx, &args).await,
         "add_feature" => add_feature(g, &mut tx, &args).await,
         "edit_feature" => edit_feature(g, &mut tx, &args).await,
@@ -127,6 +133,14 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     let (number, title, label) = record(g, &mut tx, &receipt)
         .await
         .map_err(|e| refusal(&e))?;
+    // What a shipped feature leaves open is looked at once.
+    let left = if receipt.action == "moved" && args.status.as_deref() == Some("shipped") {
+        crate::flags::left_on(&mut tx, receipt.item, &g.role)
+            .await
+            .map_err(|e| refusal(&e.into()))?
+    } else {
+        String::new()
+    };
     let query = match receipt.kind {
         "flag" => planning::FLAG_RECEIPT,
         "feature" => planning::FEATURE_RECEIPT,
@@ -135,7 +149,7 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     let _ = planning::finish(&g.app, tx, receipt.item, query)
         .await
         .map_err(|e| refusal(&e))?;
-    Ok(said(&receipt, &label, number, &title))
+    Ok(said(&receipt, &label, number, &title) + &left)
 }
 
 /// Why a write stopped: refused, or a document save that changed nothing.
@@ -166,17 +180,20 @@ fn said(r: &Receipt, label: &str, number: Option<i32>, title: &str) -> String {
         "noted" => "Noted",
         "same" => "Already on record as",
         "asked" => "Asked about",
+        "reported" => "Reported",
+        "reopened" => "Reopened",
         _ => "Proposed",
     };
     let number = number.map_or_else(|| "(number unavailable)".to_owned(), |n| format!("#{n}"));
     let mut out = format!("{verb} {label} {number} · {title}");
-    if !r.detail.is_empty() && matches!(r.action, "moved" | "edited" | "noted") {
+    if !r.detail.is_empty() && matches!(r.action, "moved" | "edited" | "noted" | "reported") {
         out.push_str(&format!(" ({})", r.detail));
     }
     out.push_str(match r.action {
         "noted" => ". The person can undo it on this turn.",
         "asked" => ". It waits for the person's tap on this turn and is no project rule until then. If they want other words, submit those with supersedes and this number.",
         "same" => ". Nothing was added. If the person changed it, submit the change with supersedes and this number.",
+        "reported" => ". PLN closes it. It shows on this turn.",
         "proposed" => ". It shows on this turn. It is not a project rule until an admin accepts it.",
         _ => ". It shows on this turn.",
     });
@@ -257,95 +274,6 @@ async fn feature_or_chat(
         Some(n) => Ok(Some(find(g, tx, "feature", n).await?)),
         None => Ok(g.feature),
     }
-}
-
-async fn open_flag(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
-    let title = need(&a.title, "title").map_err(Refused)?;
-    let feature_id = feature_or_chat(g, tx, a.feature.as_ref()).await?;
-    let id = planning::save_flag_in(
-        tx,
-        g.project,
-        Flag {
-            id: None,
-            revision: None,
-            title: title.to_owned(),
-            body: a.body.clone().unwrap_or_default(),
-            feature_id,
-            resolved: false,
-            priority: a.priority.clone(),
-        },
-    )
-    .await?;
-    Ok(Receipt {
-        kind: "flag",
-        item: id,
-        action: "opened",
-        detail: String::new(),
-    })
-}
-
-async fn update_flag(g: &Grant, tx: &mut Tx, a: &Args, resolve: bool) -> Step {
-    let n = number(a.number.as_ref())
-        .map_err(Refused)?
-        .ok_or_else(|| Refused("Send the flag's number.".to_owned()))?;
-    let note = need(
-        &a.note,
-        if resolve {
-            "a note on what cleared it"
-        } else {
-            "a note"
-        },
-    )
-    .map_err(Refused)?;
-    let id = find(g, tx, "flag", n).await?;
-    let (revision, title, body, feature_id, resolved) = sqlx::query_as::<
-        _,
-        (i32, String, String, Option<Uuid>, bool),
-    >(
-        "SELECT revision,title,body,feature_id,resolved FROM flags WHERE id=$1 AND project_id=$2",
-    )
-    .bind(id)
-    .bind(g.project)
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(crate::ApiError::from)?;
-    if resolve && resolved {
-        return Err(Refused(format!("Flag #{n} is already resolved.")));
-    }
-    let addition = if resolve {
-        format!("Resolved: {note}")
-    } else {
-        note.to_owned()
-    };
-    let body = if body.trim().is_empty() {
-        addition
-    } else {
-        format!("{}\n\n{addition}", body.trim_end())
-    };
-    let revision = match &a.revision {
-        Some(v) => Some(revision_of(v)?),
-        None => Some(revision),
-    };
-    planning::save_flag_in(
-        tx,
-        g.project,
-        Flag {
-            id: Some(id),
-            revision,
-            title,
-            body,
-            feature_id,
-            resolved: resolve || resolved,
-            priority: a.priority.clone(),
-        },
-    )
-    .await?;
-    Ok(Receipt {
-        kind: "flag",
-        item: id,
-        action: if resolve { "resolved" } else { "added" },
-        detail: short(note),
-    })
 }
 
 fn revision_of(v: &Value) -> Result<i32, Stop> {

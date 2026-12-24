@@ -250,7 +250,7 @@ impl Sprint<'_> {
             )
         } else {
             (
-                r#"For changes_requested group all actionable high and medium corrections in findings. Use {"severity":"high","title":"…","body":"…"} per finding with severity high, medium or low. Low findings automatically open shared project flags. Put only a concise, public issue in a low title (up to 240 bytes) and body, and keep the same title for the same issue across rounds. Never share private requests, identities, paths to operator files, chat, logs, proofs or secrets. No findings is [] except when asking for fixes."#,
+                r#"For changes_requested group all actionable high and medium corrections in findings. Use {"severity":"high","title":"…","body":"…"} per finding with severity high, medium or low. Low findings automatically open shared project flags, so group small leftovers into one. A low title says in plain words what goes wrong (up to 240 bytes), its body stays concise and public. Keep the same title for the same issue across rounds. Never share private requests, identities, paths to operator files, chat, logs, proofs or secrets. No findings is [] except when asking for fixes."#,
                 r#","findings":[]"#,
             )
         };

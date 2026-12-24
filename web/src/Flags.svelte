@@ -1,35 +1,50 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import FlagIcon from '@lucide/svelte/icons/flag'
-  import RotateCcw from '@lucide/svelte/icons/rotate-ccw'
-  import Check from '@lucide/svelte/icons/check'
-  import { featureLabel, reference } from './references'
+  import { featureLabel, reference, streamLabel } from './references'
   import Dialog from './Dialog.svelte'
-  import Markdown from './Markdown.svelte'
+  import FlagRow from './FlagRow.svelte'
   import { workspace as ws } from './workspace.svelte'
-  import { featureFor, openFeature, scopeIds } from './planView'
-  import { message, timestamp } from './api'
-  import { priorities, type Flag, type Priority } from './planning'
+  import { featureFor, flagStream, scopeIds, streamTree } from './planView'
+  import { message } from './api'
+  import { nextUp, priorities, type Flag, type Next, type Priority } from './planning'
   import { groupByStream, groupLabel, labelled } from './streamGroups'
-  import { Button, Card, Field, GroupLabel, Picker, Segmented } from './lib/ui'
+  import { Button, Field, GroupLabel, Picker, Segmented, Tabs } from './lib/ui'
 
-  let { items }: { items: Flag[] } = $props()
+  let { items, searching = false }: { items: Flag[]; searching?: boolean } = $props()
+  type Tab = Next | 'resolved'
+  const tabs: Record<Tab, string> = { you: 'For you', agent: 'For agents', outside: 'Outside', resolved: 'Resolved' }
+  const empty: Record<Tab, string> = {
+    you: 'Nothing waits for you', agent: 'Nothing waits for an agent', outside: 'Nothing waits outside', resolved: 'No resolved flags',
+  }
+  const tabOf = (flag: Flag): Tab => flag.resolved ? 'resolved' : flag.next_up
   let flagId = $derived(ws.route.flag)
-  let resolved = $state(false)
+  let tab = $state<Tab>('you')
   let title = $state('')
   let body = $state('')
   let linked = $state('')
+  let stream = $state('')
+  let next = $state<Next>('agent')
   let priority = $state<Priority>('medium')
   const rank = Object.keys(priorities)
   let busy = $state(false)
   let error = $state('')
   let draft = $state.raw<Flag>()
-  // A flag sits with its feature's stream. Inside a stream the most urgent, then the newest, is first.
-  let streamOf = $derived(new Map(ws.plan.features.map(f => [f.id, f.stream_id])))
+  let lists = $derived.by(() => {
+    const lists: Record<Tab, Flag[]> = { you: [], agent: [], outside: [], resolved: [] }
+    for (const flag of items) lists[tabOf(flag)].push(flag)
+    return lists
+  })
+  // A search looks everywhere: without a match here, the first list with one shows.
+  let shown = $derived(searching && !lists[tab].length ? (Object.keys(tabs) as Tab[]).find(t => lists[t].length) ?? tab : tab)
+  // Inside a stream the most urgent, then the newest, is first.
   let groups = $derived(groupByStream(
-    items.filter(f => f.resolved === resolved).sort((a, b) => rank.indexOf(a.priority) - rank.indexOf(b.priority) || b.number - a.number),
-    ws.plan.streams, f => streamOf.get(f.feature_id ?? '')))
+    [...lists[shown]].sort((a, b) => rank.indexOf(a.priority) - rank.indexOf(b.priority) || b.number - a.number),
+    ws.plan.streams, flagStream))
   let named = $derived(labelled(groups, ws.route.stream))
+  // A feature brings its stream. Without one the flag has its own.
+  let inherited = $derived(featureFor(linked)?.stream_id)
+  let own = $derived(ws.plan.streams.find(s => s.id === stream))
   const close = () => ws.navigate({ flag: undefined, feature: undefined })
   $effect(() => {
     const id = flagId
@@ -38,7 +53,12 @@
       title = draft?.title ?? ''
       body = draft?.body ?? ''
       priority = draft?.priority ?? 'medium'
+      next = draft?.next_up ?? 'agent'
       linked = draft?.feature_id ?? ws.route.feature ?? ''
+      const { streams } = ws.plan
+      const here = streams.length === 1 ? streams[0] : streams.find(s => s.id === ws.route.stream)
+      stream = (draft ? flagStream(draft) : here?.id) ?? ''
+      if (draft) tab = tabOf(draft)
       error = ''
     })
   })
@@ -49,13 +69,14 @@
     try {
       const update = flag
         ? { id: flag.id, revision: flag.revision, title: flag.title, body: flag.body, feature_id: flag.feature_id, resolved: !flag.resolved }
-        : { id: draft?.id, revision: draft?.revision, title: title.trim(), body, priority, feature_id: linked || null, resolved: draft?.resolved ?? false }
+        : { id: draft?.id, revision: draft?.revision, title: title.trim(), body, priority, next_up: next, feature_id: linked || null,
+          stream_id: inherited ? undefined : stream || null, resolved: draft?.resolved ?? false }
       await ws.savePlan('flags', update)
       if (!flag) {
-        resolved = update.resolved
+        tab = update.resolved ? 'resolved' : next
         close()
         const scope = scopeIds(ws.route.stream)
-        if (scope && !scope.has(featureFor(linked)?.stream_id ?? null)) ws.navigate({ stream: undefined })
+        if (scope && !scope.has((inherited ?? stream) || null)) ws.navigate({ stream: undefined })
       }
     } catch (e) { error = message(e) }
     finally { busy = false }
@@ -64,13 +85,8 @@
 
 <div class="page-body">
   <div class="page-tools">
-    <Segmented label="Flag status">
-      {#each [false,true] as value}
-        <button aria-pressed={resolved === value} onclick={() => resolved = value}>
-          {value ? 'Resolved' : 'Open'} · {items.filter(f => f.resolved === value).length}
-        </button>
-      {/each}
-    </Segmented>
+    <Tabs label="Flags" value={shown} onchange={value => tab = value}
+      items={(Object.keys(tabs) as Tab[]).map(value => ({ value, label: `${tabs[value]} · ${lists[value].length}` }))}/>
   </div>
   {#if error && !ws.route.flag}<p class="alert" role="alert">{error}</p>{/if}
   {#each groups as group (group.key)}
@@ -79,34 +95,13 @@
         <GroupLabel as="h2" id={'group-' + group.key} count={group.items.length} title={group.stream?.purpose || undefined}>{groupLabel(group)}</GroupLabel>
       {/if}
       {#each group.items as flag (flag.id)}
-        {const feature = $derived(featureFor(flag.feature_id))}
-        <Card as="article" pad>
-          <div class="row">
-            <FlagIcon size={16} class={flag.resolved ? 'dim' : 'warn'}/>
-            <button class="grow name" onclick={() => ws.navigate({ flag: flag.id })}>{reference(flag, 'Flag')}</button>
-          </div>
-          {#if flag.body}<Markdown text={flag.body}/>{/if}
-          <div class="row wrap small dim">
-            {#if flag.priority !== 'medium'}<strong class={flag.priority}>{priorities[flag.priority]}</strong>{/if}
-            <time title={timestamp(flag.updated_at,true)}>{timestamp(flag.updated_at)}</time>
-            {#if flag.changed_by}<span class="truncate">{flag.changed_by}</span>{/if}
-            {#if feature}<button class="link feature" onclick={() => openFeature(feature.id)}>{featureLabel(feature)}</button>{/if}
-            <span class="grow"></span>
-            <span class="row">
-              <button class="link" onclick={() => ws.navigate({ flag: flag.id })}>Edit</button>
-              <Button size="sm" disabled={busy} onclick={() => save(flag)}>
-                {#if flag.resolved}<RotateCcw size={14}/> Reopen{:else}<Check size={14}/> Resolve{/if}
-              </Button>
-            </span>
-          </div>
-        </Card>
+        <FlagRow {flag} {busy} toggle={() => void save(flag)}/>
       {/each}
     </div>
   {:else}
     <div class="empty">
       <FlagIcon size={30}/>
-      <h2>{resolved ? 'No resolved flags' : 'No open flags'}</h2>
-      <p>Flag a feature or project issue.</p>
+      <h2>{searching ? 'No matching flags' : empty[shown]}</h2>
     </div>
   {/each}
 </div>
@@ -119,22 +114,32 @@
   <Dialog title={draft ? 'Edit flag' : 'Raise flag'} {close}>
     <form class="fields" onsubmit={e => { e.preventDefault(); void save() }}>
       {#if draft}<h3>{reference(draft, 'Flag')}</h3>{/if}
-      <Field label="Flag title"><input data-focus required maxlength="240" bind:value={title}/></Field>
-      <Field label="Details"><textarea rows="5" bind:value={body} placeholder="What needs attention?"></textarea></Field>
+      <Field label="Flag title"><input data-focus required maxlength="240" bind:value={title} placeholder="What goes wrong?"/></Field>
+      <Field label="Details"><textarea rows="5" bind:value={body}></textarea></Field>
+      <div class="field">
+        <span>Who is next</span>
+        <Segmented label="Who is next" bind:value={next}
+          options={(Object.keys(nextUp) as Next[]).map(value => ({ value, label: nextUp[value] }))}/>
+      </div>
       <div class="field">
         <span>Priority</span>
-        <Segmented label="Priority">
-          {#each Object.entries(priorities) as [value, label]}
-            <button type="button" aria-pressed={priority === value} onclick={() => priority = value as Priority}>{label}</button>
-          {/each}
-        </Segmented>
+        <Segmented label="Priority" bind:value={priority}
+          options={(Object.keys(priorities) as Priority[]).map(value => ({ value, label: priorities[value] }))}/>
       </div>
       <Field label="Linked feature">
-        <Picker wrap label="Linked feature" bind:value={linked} selected={linked ? featureLabel(featureFor(linked)) : 'Project-wide'}>
-          <option value="">Project-wide</option>
+        <Picker wrap label="Linked feature" bind:value={linked} selected={linked ? featureLabel(featureFor(linked)) : 'None'}>
+          <option value="">None</option>
           {#each ws.plan.features as f}<option value={f.id}>{featureLabel(f)}</option>{/each}
         </Picker>
       </Field>
+      {#if !inherited && ws.plan.streams.length}
+        <Field label="Stream">
+          <Picker wrap label="Stream" bind:value={stream} selected={own ? streamLabel(own) : 'Unassigned'}>
+            <option value="">Unassigned</option>
+            {#each streamTree() as entry}<option value={entry.stream.id}>{'↳ '.repeat(entry.level)}{streamLabel(entry.stream)}</option>{/each}
+          </Picker>
+        </Field>
+      {/if}
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="actions">
         <Button type="button" onclick={close}>Cancel</Button>
@@ -148,12 +153,4 @@
   .fields { overflow-wrap: anywhere }
   .group + .group { margin-top: calc(var(--section-gap) + 6px) }
   .group :global(.group-label) { margin: 10px 0 12px }
-  .name { text-align: left; justify-content: flex-start; font-weight: 580 }
-  .name:hover { color: var(--accent) }
-  .high { color: var(--text) }
-  .low { font-weight: 500 }
-  .feature { white-space: normal; text-align: left; max-width: 100%; justify-content: flex-start }
-  @media (max-width: 540px) {
-    .feature { flex-basis: 100%; order: -1 }
-  }
 </style>

@@ -45,6 +45,16 @@ def lead(session, turn, request, prompt):
         assert ok is expect, (args, text)
         return text
 
+    if "RECORDS_FLAGS" in request:
+        # A role that does not close flags says what became of one.
+        n1, n2 = int(numbers["fixed"]), int(numbers["same"])
+        text = change(action="resolve_flag", number=n1, note="The total is whole cents now, add(2, 3) shows 5")
+        assert text.startswith(f"Reported Flag #{n1} · ") and "PLN closes it" in text, text
+        text = change(action="resolve_flag", number=n2, duplicate_of=n1)
+        assert "(duplicate)" in text, text
+        text = change(action="open_flag", title="Nobody chose the currency", stream=int(numbers["stream"]), next="person")
+        assert "Opened Flag #" in text, text
+        return " Flags done."
     # The tools come with their guidance and the skills this chat may load.
     assert WRITE in prompt, "records guidance missing"
     assert "Skills you can load with project_records" in prompt and "\n- plan-feature: " in prompt

@@ -516,10 +516,10 @@ async fn context(
     if a.kind == "ask" {
         let duty = match a.role.as_str() {
             "ADM" => {
-                "You own the project's floor: its environment, checks and repository health. Recovery comes before cleanup. Never disturb another worktree or unrelated changes. When a project file has to change, find the smallest fix, try it on a temporary copy and open a quick fix for it. Shared host work belongs to DevOps."
+                "You own the project's floor: its environment, checks and repository health. Your question is what went wrong. Recovery comes before cleanup. Never disturb another worktree or unrelated changes. When a project file has to change, find the smallest fix, try it on a temporary copy and open a quick fix for it. Shared host work belongs to DevOps."
             }
             "REV" => {
-                "You are the independent quality judge. Match depth to risk. Judge what a real user will plausibly hit, data loss, access and safety; an exotic edge case gets one line at most. Unclear intent is a question for the person, not a defect. Two people saving at once is no defect either: last writer wins, and people are accountable for what they do. Approve with a note when more hardening is out of proportion. Look for overlapping services, even under different names: follow one operation across its callers, cite both paths and suggest the smallest safe way to reuse, consolidate or optimize them. Optional improvements are low and nonblocking."
+                "You are the independent quality judge. Your question is what could go wrong. Match depth to risk. Judge what a real user will plausibly hit, data loss, access and safety; an exotic edge case gets one line at most. Unclear intent is a question for the person, not a defect. Two people saving at once is no defect either: last writer wins, and people are accountable for what they do. Approve with a note when more hardening is out of proportion. Look for overlapping services, even under different names: follow one operation across its callers, cite both paths and suggest the smallest safe way to reuse, consolidate or optimize them. Optional improvements are low and nonblocking."
             }
             "PLN" => {
                 "You think before the team builds. Ask the question that could delete or shrink the work. Turn objectives into scope, decisions and acceptance criteria that can really be checked, as weighty as the care the person asked for. An unconfirmed suggestion never becomes a requirement. Estimate agent work in AI execution minutes or hours, checks and handoffs included, never in human working days. Leave implementation to DEV."
@@ -637,6 +637,13 @@ async fn context(
         }
     }
     instructions += plan.map_or(crate::checkin::GUIDANCE, |p| p.question());
+    // PLN meets the flags of a stream before it writes the next spec there.
+    if a.role == "PLN"
+        && a.kind == "ask"
+        && let Some(feature) = a.feature_id
+    {
+        instructions += &crate::flags::for_planner(&app.db, a.project_id, feature).await?;
+    }
     // Role messages stay out of the session fingerprint, so a chat keeps
     // its native session across Ask, Build, sprint and follow-up turns: a
     // new session reads how to send in its prefix, a resumed one keeps what

@@ -6,6 +6,7 @@ mod bot_pr;
 pub(crate) mod card;
 pub(crate) mod ci;
 pub(crate) mod escalation;
+pub(crate) mod flags;
 pub(crate) mod limits;
 pub(crate) mod manage;
 pub(crate) mod parallel;

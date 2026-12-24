@@ -111,7 +111,7 @@ fn applies(kind: &str, status: &str) -> bool {
     let allowed: &[&str] = match kind {
         "feature" => &super::STATUSES,
         "decision" => &["active", "later", "proposed", "superseded", "obsolete"],
-        "flag" => &["open", "resolved"],
+        "flag" => &["open", "resolved", "reported", "unfiled"],
         "document" => &["current", "frozen", "retired", "spec", "doc"],
         _ => &[],
     };
@@ -292,13 +292,16 @@ const LISTS: [(&str, &str, &str); 6] = [
         "flag",
         "Flags",
         concat!(
-            "SELECT 'Flag #'||n.number||' · '||g.title||' · '||CASE WHEN g.resolved THEN 'resolved' ELSE 'open' END
-                ||CASE WHEN g.priority<>'medium' THEN ' · '||g.priority||' priority' ELSE '' END
-                ||coalesce(' · Feature #'||fn.number||' · '||f.title,''),count(*) OVER()
-             FROM flags g JOIN flag_numbers n ON n.flag_id=g.id
+            "SELECT 'Flag #'||n.number||' · '||g.title||' · '||CASE WHEN g.resolved THEN 'resolved' ELSE 'open' END||flag_marks(g)
+                ||coalesce(' · Feature #'||fn.number||' · '||f.title,'')
+                ||coalesce(' · Stream #'||sn.number||' · '||s.name,CASE WHEN g.resolved THEN '' ELSE ' · no stream' END),count(*) OVER()
+             FROM flags g JOIN flag_numbers n ON n.flag_id=g.id JOIN flag_streams l ON l.flag_id=g.id
              LEFT JOIN features f ON f.id=g.feature_id AND f.project_id=g.project_id
              LEFT JOIN feature_numbers fn ON fn.feature_id=f.id
-             WHERE g.project_id=$1 AND ($3::text IS NULL OR ($3='resolved')=g.resolved) AND $5::text IS NOT NULL AND ",
+             LEFT JOIN streams s ON s.id=l.stream_id LEFT JOIN stream_numbers sn ON sn.stream_id=s.id
+             WHERE g.project_id=$1 AND ($3::text IS NULL OR (($3='resolved')=g.resolved
+                AND ($3<>'reported' OR g.reported IS NOT NULL) AND ($3<>'unfiled' OR l.stream_id IS NULL)))
+                AND $5::text IS NOT NULL AND ",
             matching!("g.title||' '||g.body"),
             " ORDER BY g.resolved,array_position(ARRAY['high','medium','low'],g.priority),g.updated_at DESC,n.number LIMIT $4"
         ),
@@ -550,6 +553,19 @@ async fn stream(g: &Grant, n: i32, page: usize) -> Found {
         "Features:\n"
     });
     out.push_str(&cards);
+    let flags = related(
+        g,
+        "SELECT 'Flag #'||n.number||' · '||t.title||flag_marks(t)||coalesce(' · Feature #'||fn.number||' · '||f.title,'')
+         FROM flags t JOIN flag_streams l ON l.flag_id=t.id JOIN flag_numbers n ON n.flag_id=t.id
+         LEFT JOIN features f ON f.id=t.feature_id LEFT JOIN feature_numbers fn ON fn.feature_id=f.id
+         WHERE t.project_id=$1 AND l.stream_id=$2 AND NOT t.resolved
+         ORDER BY array_position(ARRAY['high','medium','low'],t.priority),n.number DESC",
+        id,
+    )
+    .await?;
+    if !flags.is_empty() {
+        out.push_str(&format!("Open flags. {}\n{flags}", crate::flags::CHECK));
+    }
     let decisions = related(
         g,
         "SELECT 'Decision #'||n.number||' · '||decision_title(d.body)||' ('||CASE WHEN d.status='active' AND d.later
@@ -752,11 +768,13 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
 }
 
 async fn flag(g: &Grant, n: i32, page: usize) -> Found {
-    type Row = (bool, String, i32, String, Option<String>, Option<String>);
-    let Some((resolved, title, revision, body, feature, by)) = sqlx::query_as::<_, Row>(
-        "SELECT t.resolved,t.title||CASE WHEN t.priority<>'medium' THEN ' · '||t.priority||' priority' ELSE '' END,t.revision,t.body,
-            (SELECT 'Feature #'||fn.number||' · '||f.title FROM features f
-             JOIN feature_numbers fn ON fn.feature_id=f.id WHERE f.id=t.feature_id AND f.project_id=t.project_id),
+    type Row = (bool, String, i32, String, String, Option<String>);
+    let Some((resolved, title, revision, body, place, by)) = sqlx::query_as::<_, Row>(
+        "SELECT t.resolved,t.title||flag_marks(t),t.revision,t.body,
+            coalesce((SELECT 'Feature #'||fn.number||' · '||f.title FROM features f
+             JOIN feature_numbers fn ON fn.feature_id=f.id WHERE f.id=t.feature_id AND f.project_id=t.project_id),'no feature')
+            ||' · '||coalesce((SELECT 'Stream #'||sn.number||' · '||s.name FROM flag_streams l JOIN streams s ON s.id=l.stream_id
+             JOIN stream_numbers sn ON sn.stream_id=s.id WHERE l.flag_id=t.id),'no stream'),
             credit(n.changed_by,n.changed_via,(SELECT sole_member($1)),$3)||' '||to_char(n.changed_at AT TIME ZONE 'UTC','YYYY-MM-DD')
          FROM flags t JOIN flag_numbers n ON n.flag_id=t.id WHERE t.project_id=$1 AND n.number=$2",
     )
@@ -769,9 +787,8 @@ async fn flag(g: &Grant, n: i32, page: usize) -> Found {
         return Ok(None);
     };
     let mut out = format!(
-        "Flag #{n} · {title} · {} · revision {revision} · {}{}\n",
+        "Flag #{n} · {title} · {} · revision {revision} · {place}{}\n",
         if resolved { "resolved" } else { "open" },
-        feature.as_deref().unwrap_or("no feature"),
         changed(by)
     );
     out.push_str(&body);
@@ -780,7 +797,11 @@ async fn flag(g: &Grant, n: i32, page: usize) -> Found {
 
 /// The skills this chat may load, or one skill's procedure.
 async fn skill(g: &Grant, name: Option<&str>, page: usize) -> Result<String, String> {
+    let hidden = |name: &str| g.step && crate::skills::on_request(name);
     let lookup = match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(name) if hidden(name) => Ok(Err(format!(
+            "{name} is work of its own. A person starts it in a chat."
+        ))),
         Some(name) => crate::skills::load(&g.app, g.project, &g.login, &g.role, name)
             .await
             .map(|body| {
@@ -791,7 +812,10 @@ async fn skill(g: &Grant, name: Option<&str>, page: usize) -> Result<String, Str
             }),
         None => crate::skills::available(&g.app, g.project, &g.login, &g.role)
             .await
-            .map(|list| Ok(crate::skills::catalogue(&list, usize::MAX))),
+            .map(|mut list| {
+                list.retain(|(name, _)| !hidden(name));
+                Ok(crate::skills::catalogue(&list, usize::MAX))
+            }),
     };
     match lookup {
         Ok(found) => match whole(&found?, page) {

@@ -122,7 +122,27 @@ Use **Save to Docs** to share a selected answer or Markdown output. Read the tex
 
 Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions with their status, flags and concluded sprint reports. A proposed decision reads as a proposal, never as a rule. They read who decided or changed a record, and never another member's chat. Other projects stay out of reach.
 
-In an Ask, Build or Sprint the agent also keeps the records current, as you: it opens, adds to and resolves flags, moves the card it is working on, adds a card or saves a doc you asked for, and submits the [decisions](#decisions-and-documents) you make. No agent can accept one. Frozen specs never change. Each change is listed under the turn with a link, so you can check it and undo it there. In an Ask the agent changes only what you asked for, plus flags and decisions. A reviewed Build or Team sprint only reads: the host records its findings.
+In an Ask, Build or Sprint the agent also keeps the records current, as you: it opens, adds to and reports [flags](#flags), moves the card it is working on, adds a card or saves a doc you asked for, and submits the [decisions](#decisions-and-documents) you make. No agent can accept one. Frozen specs never change. Each change is listed under the turn with a link, so you can check it and undo it there. In an Ask the agent changes only what you asked for, plus flags and decisions. A reviewed Build or Team sprint only reads: the host records its findings.
+
+### Flags
+
+A flag is a problem that outlives the task that met it. Its title says in plain words what goes wrong. It belongs to a stream, through its feature or on its own, and says who is next: you, an agent, or something outside the project. The **Flags** page opens on **For you**. Flags from before sit under **For agents**, those without a stream under **Unassigned**, and PLN files them as it meets them.
+
+- When PLN plans in a stream, it gets the open flags there and takes in what fits. DEV gets the flags of the feature it builds in. Each checks first that the flag is still true.
+- DEV, REV and ADM report a flag as fixed or as a duplicate, with the proof. PLN closes it, and at the end of a sprint settles what the review raised and what is left in the stream. You can close or reopen any flag yourself.
+- Tell PLN “clear the flags in Billing” to have it close what is no longer true and propose mini-sprints for the rest.
+
+### Audits and the flag sweep
+
+Three skills run only when you ask for them, never as part of a sprint. Name one in a chat with its role.
+
+| Role | Skill | What you get |
+| --- | --- | --- |
+| REV | `$data-leak-audit` | Attacks a throwaway copy with made-up data, first as a stranger, then as an ordinary user, and tests the project's rules if it has any. With an Ollama Cloud, DeepSeek or OpenRouter key in the Vault, up to three open-weight models attack: Kimi, DeepSeek and GLM. Otherwise REV does it with its own model and says so. |
+| REV | `$ram-audit` | Repeats the same work on a throwaway copy until the memory settles or keeps growing, and names the place in the code. |
+| ADM | `$flag-sweep` | Gathers the open data leak and memory flags of all streams and hands them to PLN for one spec. |
+
+An audit fixes nothing. It ends in a short report and a flag for each proven finding.
 
 ## Ask an agent to use the docs
 

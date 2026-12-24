@@ -41,6 +41,9 @@ const BUILTINS: &[&str] = &[
     include_str!("../skills/write-project-doc/SKILL.md"),
     include_str!("../skills/inspect-candidate/SKILL.md"),
     include_str!("../skills/triage-issue/SKILL.md"),
+    include_str!("../skills/data-leak-audit/SKILL.md"),
+    include_str!("../skills/ram-audit/SKILL.md"),
+    include_str!("../skills/flag-sweep/SKILL.md"),
     include_str!("../skills/make-presentation/SKILL.md"),
     include_str!("../skills/make-video/SKILL.md"),
 ];
@@ -54,13 +57,19 @@ fn roles(name: &str) -> &'static [&'static str] {
     match name {
         "plan-feature" => &["PLN"],
         "deliver-sprint" | "delegate-work" | "make-presentation" | "make-video" => &["DEV"],
-        "review-change" => &["REV"],
-        "configure-dev" => &["ADM"],
+        "review-change" | "data-leak-audit" | "ram-audit" => &["REV"],
+        "configure-dev" | "flag-sweep" => &["ADM"],
         "write-project-doc" => &["PLN", "ADM"],
         "inspect-candidate" => &["REV", "ADM"],
         "triage-issue" => &["DEV", "REV", "ADM"],
         _ => &ROLES,
     }
+}
+
+/// Work of its own that only a person starts, in a chat: never a step of a
+/// sprint, and never offered in one.
+pub(crate) fn on_request(name: &str) -> bool {
+    matches!(name, "data-leak-audit" | "ram-audit" | "flag-sweep")
 }
 
 fn builtin(source: &str) -> (&str, &str, &str) {
@@ -256,6 +265,12 @@ fn mentioned(prompt: &str, name: &str) -> bool {
             == Some(name)
     })
 }
+
+/// Whether a person asks for skill `name`, by `$name` or in plain words.
+pub(crate) fn asked_for(prompt: &str, name: &str) -> bool {
+    mentioned(prompt, name) || prompt.to_lowercase().contains(&name.replace('-', " "))
+}
+
 #[derive(Clone, Copy)]
 pub enum Purpose {
     Ordinary,
@@ -289,7 +304,7 @@ pub async fn context(
                 | ("deliver-sprint", _, "sprint", _)
                 | ("review-change", "REV", _, Purpose::Ordinary)
                 | ("configure-dev", "ADM", "ask", Purpose::Setup)
-        ) || mentioned(prompt, name)
+        ) || (mentioned(prompt, name) && (kind == "ask" || !on_request(name)))
         {
             selected.push(name.to_string());
             body.push_str(&format!("\n{name}\n{instructions}\n"));

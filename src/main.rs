@@ -18,6 +18,7 @@ mod doc_context;
 pub mod docs;
 mod environments;
 mod exposure;
+mod flags;
 mod full;
 mod github;
 mod handoff;
