@@ -402,20 +402,32 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
         revision,
         name: repository,
     };
+    let there = match sent {
+        Some(c) => Ok(Sent {
+            branch: c.branch.clone(),
+            head: c.head_sha.clone(),
+            squashed: false,
+            default: String::new(),
+        }),
+        // Signed out: said before GitHub is asked anything.
+        None => Err(credential::token(work.project)
+            .await
+            .map_err(|e| Stop::failed(e, "GitHub isn't signed in on the server"))?),
+    };
     let checker = Checker::load(&repo).await.map_err(|reason| Stop::Failed {
         message: reason,
         note: "the secret check can't run",
     })?;
     let title = title(work, &checker);
     let summary = summary(&work.answer, &checker);
-    let sent = match sent {
-        Some(c) => Sent {
-            branch: c.branch.clone(),
-            head: c.head_sha.clone(),
-            squashed: false,
-            default: String::new(),
-        },
-        None => send(app, work, &repo, &checker, &commits, last, &title, &summary).await?,
+    let sent = match there {
+        Ok(sent) => sent,
+        Err(token) => {
+            send(
+                app, work, &repo, &checker, &commits, last, &title, &summary, token,
+            )
+            .await?
+        }
     };
     let text = section(&summary, work, reviewed);
     let (number, described) = match current {
@@ -464,10 +476,8 @@ async fn send(
     last: Option<&Commit>,
     title: &str,
     summary: &str,
+    token: credential::Token,
 ) -> Result<Sent, Stop> {
-    let token = credential::token(work.project)
-        .await
-        .map_err(|e| Stop::failed(e, "GitHub isn't signed in on the server"))?;
     // The repository answers and is the bound one before anything is pushed.
     let described = repo
         .describe()

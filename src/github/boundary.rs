@@ -181,10 +181,10 @@ pub(crate) fn receipt(findings: &[Finding]) -> String {
 
 const UNREAD: &str = "Couldn't run the secret check. Nothing was sent.";
 
-/// Whether GitHub says this repository is private. Read again when its last
-/// word is some minutes old. Not known counts as public.
-async fn hidden(repo: &Repository<'_>) -> bool {
-    let saved = sqlx::query_as::<_, (Option<bool>, bool)>(
+/// GitHub's last word on whether this repository is private, and whether it
+/// is recent enough to go by.
+async fn said(repo: &Repository<'_>) -> (Option<bool>, bool) {
+    sqlx::query_as(
         "SELECT private,coalesce(private_at>now()-$2*interval '1 minute',false)
          FROM github_projects WHERE project_id=$1",
     )
@@ -193,14 +193,21 @@ async fn hidden(repo: &Repository<'_>) -> bool {
     .fetch_optional(repo.db)
     .await
     .ok()
-    .flatten();
-    if let Some((Some(private), true)) = saved {
-        return private;
-    }
+    .flatten()
+    .unwrap_or_default()
+}
+
+/// Whether GitHub says this repository is private. Read again when its last
+/// word is some minutes old. Not known counts as public.
+async fn hidden(repo: &Repository<'_>) -> bool {
+    let saved = match said(repo).await {
+        (Some(private), true) => return private,
+        (saved, _) => saved,
+    };
     let read = tokio::time::timeout(std::time::Duration::from_secs(10), repo.describe());
     match read.await {
         Ok(Ok(described)) => described["private"] == true,
-        _ => saved.and_then(|(private, _)| private).unwrap_or(false),
+        _ => saved.unwrap_or(false),
     }
 }
 
@@ -232,6 +239,10 @@ impl Checker {
     /// Fails with one line for the person when the vault is locked or cannot
     /// be read: what it holds is then unknown, so nothing may be sent.
     pub(crate) async fn load(repo: &Repository<'_>) -> Result<Self, String> {
+        Self::load_as(repo, hidden(repo).await).await
+    }
+
+    async fn load_as(repo: &Repository<'_>, hidden: bool) -> Result<Self, String> {
         let (db, repository) = (repo.db, repo.name);
         let needles = crate::vault::scrub::complete()
             .await
@@ -241,7 +252,7 @@ impl Checker {
             .fetch_all(db)
             .await
             .map_err(|_| UNREAD)?;
-        let private = if hidden(repo).await {
+        let private = if hidden {
             None
         } else {
             let known = Known::load(db, repo.project, repository).await;
@@ -450,8 +461,16 @@ async fn early(db: &PgPool, run: Uuid, patch: &str) -> Option<(Checker, Vec<Find
             revision,
             name: &name,
         };
-        let checker = Checker::load(&repo).await.map_err(anyhow::Error::msg)?;
-        let findings = checker.patch(patch).await?;
+        // GitHub is asked only when something hangs on its answer.
+        let known = said(&repo).await == (Some(true), true);
+        let mut checker = Checker::load_as(&repo, known)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let mut findings = checker.patch(patch).await?;
+        if findings.iter().any(|f| f.stand_in.is_some()) && hidden(&repo).await {
+            checker.private = None;
+            findings.retain(|f| f.stand_in.is_none());
+        }
         Ok::<_, anyhow::Error>(Some((checker, findings)))
     };
     found.await.unwrap_or_else(|e| {
