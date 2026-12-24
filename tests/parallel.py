@@ -165,6 +165,7 @@ def exercise(h, project, fresh):
     base = merge.git(repo, "rev-parse", "HEAD")
     git("fetch", "-q", str(repo), base + ":refs/heads/main")
     request(path + "/github", {"repository": REPO, "ci": "required", "required": [merge.TESTS], "revision": 0})
+    request(path + "/merge-settings", {"merge_deploys": False})
 
     # ---- Two at once, a dependent one after the merge, nothing merged when the person keeps that
     run = sprint(

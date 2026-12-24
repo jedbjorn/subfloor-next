@@ -24,6 +24,7 @@ UPDATE = "Preserve the add(a, b) name and signature."
 REPAIR = "Include a regression case for a negative print adjustment."
 HIGH = "Add the second fee"
 LOW = "Clarify the print label"
+SEEN = "Opened the estimate page and read €600."
 DEV_CLAIM = "Private DEV result 72904."
 TOOL = "tool-output-41909"
 COMMENT = "private-reasoning-16394"
@@ -40,11 +41,15 @@ def field(prompt, name):
 
 
 def prompt_of(body):
-    return next(text for text in user_text(body.get("input",body.get("messages"))) if REQUEST in text)
+    """The step at work: DEV repairs in the conversation that built it."""
+    return [text for text in user_text(body.get("input",body.get("messages"))) if REQUEST in text][-1]
 
 
 def outputs(body):
-    return {i["call_id"]:i["output"] for i in body["input"] if i.get("type")=="function_call_output"}
+    """What tools answered in this step."""
+    items = body["input"]
+    start = max(n for n,i in enumerate(items) if any(REQUEST in text for text in user_text([i])))
+    return {i["call_id"]:i["output"] for i in items[start:] if i.get("type")=="function_call_output"}
 
 
 def reads(body):
@@ -102,6 +107,9 @@ if grep . {shlex.quote(str(outside))}; then echo READ_ALLOWED; else echo READ_DE
                                      reason="The estimate uses the local arithmetic helper."))
         else:
             answer = json.dumps(dict(tree=schema["tree"],summary=SUMMARY,docs=GUIDE))
+    elif prompt.startswith("Subfloor. Role DEV. Verification."):
+        tree = json.loads(prompt.splitlines()[-1])["tree"]
+        answer = json.dumps(dict(tree=tree,summary=SEEN,criteria=[dict(criterion="Both fees",result="seen",note="Shows €600.")]))
     elif not outputs(body):
         repair = "\nMajor findings: " in prompt
         stage = "repair" if repair else "development"
@@ -205,14 +213,16 @@ def inspect_calls(profile, request, delivery, report):
         return [json.loads(line) for line in (profile/("."+provider)/"calls").read_text().splitlines() if REQUEST in line]
 
     codex = calls("codex")
-    planning, planned, lead, steered, changed, repair, corrected, fixed, closing, concluded = codex
-    groups = ((planning,planned),(lead,steered,changed),(repair,corrected,fixed),(closing,concluded))
+    planning, planned, lead, steered, changed, repair, corrected, fixed, used, closing, concluded = codex
+    groups = ((planning,planned),(lead,steered,changed,repair,corrected,fixed),(used,),(closing,concluded))
     assert all(len({c["prompt_cache_key"] for c in group})==1 for group in groups)
     assert len({c["prompt_cache_key"] for c in codex})==4
     for call in (planning,closing):
         assert call["model"]=="local-planner"
         tools = {t.get("name") for t in call["tools"]}
         assert {"exec_command","collaboration","research"} <= tools, tools
+    assert used["model"]=="local-dev" and "exec_command" in {t.get("name") for t in used["tools"]}
+    assert "Continue this conversation: you built this candidate here." in prompt_of(repair)
     for call in (planned,concluded):
         shell = str(outputs(call)["call_local"])
         assert "READ_DENIED" in shell and "WRITE_DENIED" in shell and "outside-review-9217" not in shell
@@ -233,6 +243,7 @@ def inspect_calls(profile, request, delivery, report):
     rev1, seen1, rev2, seen2 = calls("claude")
     sessions = [json.loads(c["metadata"]["user_id"])["session_id"] for c in (rev1,seen1,rev2,seen2)]
     assert sessions[0]==sessions[1]!=sessions[2]==sessions[3]
+    assert SEEN in prompt_of(closing) and DEV_CLAIM not in str(used)
     independent = [planning,planned,rev1,seen1,rev2,seen2,closing,concluded]
     assert all(t not in str(independent) for t in (DEV_CLAIM,TOOL,COMMENT,"outside-review-9217"))
     images = []

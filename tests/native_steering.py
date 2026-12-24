@@ -138,6 +138,8 @@ def exercise(root, request, wait_for, await_input, update, sql):
     if "--native-helpers" in sys.argv:
         helpers["exercise"](root,project,request,wait_for)
     if "--native-units" in sys.argv:
+        # One unit after another: a sprint from before the sprint branch.
+        sys.modules["__main__"].earlier_flow()
         units["exercise"](root,project,request,wait_for,await_input,update,sql)
 
 

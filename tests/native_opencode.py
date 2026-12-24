@@ -361,7 +361,9 @@ class Provider(BaseHTTPRequestHandler):
         tools, answer = ([], "Nothing.") if closing else self.scenario(messages)
         out = []
         reason = "stop"
-        index = sum(m["role"] == "tool" for m in messages)
+        # The calls of this step: DEV repairs in the conversation that built it.
+        start = max([n for n, m in enumerate(messages) if m["role"] == "user" and "Subfloor. Role" in str(m)], default=0)
+        index = sum(m["role"] == "tool" for m in messages[start:])
         if index < len(tools):
             name, args = tools[index]
             delta = {"role": "assistant", "content": "I am inspecting the project.",

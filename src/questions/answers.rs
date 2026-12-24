@@ -173,7 +173,7 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
          FROM question_answers a LEFT JOIN runs r ON r.id=a.asked_run
          WHERE (a.id=$1 OR a.conversation_id=$2) AND a.delivered_at IS NULL AND a.run_id IS NULL
            AND (r.id IS NULL OR NOT (r.status IN ('queued','running') OR (r.status='blocked'
-               AND (r.resume_at IS NOT NULL OR r.delivery->>'stage' IN ('limited','escalated'))))) ORDER BY a.created_at FOR UPDATE OF a",
+               AND (r.resume_at IS NOT NULL OR coalesce(r.delivery->>'stage','') IN ('limited','escalated'))))) ORDER BY a.created_at FOR UPDATE OF a",
     )
     .bind(due.id)
     .bind(due.conversation_id)

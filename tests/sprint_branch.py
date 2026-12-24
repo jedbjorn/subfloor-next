@@ -60,7 +60,7 @@ def exercise(h, project, fresh):
 
     def sprint(*units, says="", status=200, **extra):
         return request(path + "/runs", {"prompt": text(list(units), says), "kind": "sprint", "selection": codex,
-                                        "reviewer": claude, "planner": codex, "max_units": 5, **extra}, status=status)
+                                        "reviewer": claude, "planner": codex, "max_units": 5, "merge_approved": None, **extra}, status=status)
 
     def current(run):
         return next(r for r in request("state?conversation=" + run["conversation_id"])["runs"] if r["id"] == run["id"])

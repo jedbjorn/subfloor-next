@@ -139,7 +139,7 @@ def exercise(h, project, fresh):
     request(path, {**project, "mode": "small"})
     policy("off")
     # This suite opens its PRs by hand and scripts what CI says; draft_pr.py has the rest.
-    request(path + "/merge-settings", {"draft_prs": False})
+    request(path + "/merge-settings", {"draft_prs": False, "merge_deploys": False})
     # Every piece of work is approved against the same base before anything merges.
     runs = [h.wait_for(request(path + "/runs", turn), "verified") for _ in range(4)]
     sprint_turn = {**turn, "kind": "sprint", "planner": None, "merge_approved": True}
@@ -153,6 +153,7 @@ def exercise(h, project, fresh):
     assert api("runs/" + plain["id"] + "/merges")["allowed"] is False
     assert api("runs/" + auto["id"] + "/merges")["grant"]["via"] == "launch"
     # Launched before anyone said whether merging deploys, as after the update.
+    h.sql(f"UPDATE projects SET merge_deploys=NULL WHERE id='{project['id']}'")
     assert request(path + "/merge-settings")["merge_deploys"] is None
     unsaid = h.wait_for(request(path + "/runs", {**sprint_turn, "merge_approved": None}), "verified")
     base = runs[0]["delivery"]["rounds"][-1]["base"]

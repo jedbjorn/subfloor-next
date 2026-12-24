@@ -138,14 +138,25 @@ def check(h, project, fresh, root):
     assert len(me.turns(turn["conversation_id"])) == 1 and me.open()[0]["id"] == rounding["id"]
     print("✓ An answer reaches a running agent live; what stays open is named beside it", flush=True)
 
+    # A question carried over from before `sf_question` (0113): its turn stays blocked, and the answer still wakes the chat.
+    old = me.ask("CARRIED", {"questions": [question("Which region first?")]}, selection=codex)
+    wait(old, "complete")
+    sql(f"UPDATE runs SET status='blocked',question='Which region first?',question_set_aside=true WHERE id='{old['id']}'")
+    carried, = [q for q in me.open() if q["run_id"] == old["id"]]
+    me.send(answer(carried, 0))
+    assert me.after(old)["answers"][0]["place"] == "woke"
+    print("✓ The answer to a question from before the update reaches its chat", flush=True)
+
     # Open questions belong to the work: a new chat of the role knows them,
-    # another role does not, and the answer goes to the chat the person is in.
+    # another role only sees that it waits, and the answer goes to the chat the person is in.
     first = turn
     turn = me.ask("repeat context", selection=claude)
     answer_text = wait(turn, "complete")["answer"]
     assert "Still open with the person" in answer_text and "Round per line?" in answer_text and "(from the chat " in answer_text
     other = me.ask("repeat context", selection=claude, role="PLN")
-    assert "Round per line?" not in wait(other, "complete")["answer"]
+    other = wait(other, "complete")["answer"]
+    assert "Still open with the person" not in other and other.count("Round per line?") == 1, other
+    assert "Other roles and stopped work wait for the person:" in other
     me.send({"id": rounding["id"], "agent": True}, conversation=turn["conversation_id"])
     woken = me.after(turn)
     assert woken["answers"][0]["items"][0]["way"] == "agent" and len(me.turns(first["conversation_id"])) == 1

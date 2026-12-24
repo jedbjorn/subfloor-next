@@ -327,7 +327,7 @@ def exercise(h, project, fresh, root):
     assert '"verification_saved":true' in next_input["prompt"] and h.CHECK not in next_input["prompt"]
     assert "configure-dev" not in next_input["prompt"]
     # Whether merging deploys here is the person's answer, saved for them.
-    for deploys, said in ((True, "leave their pull requests to you"), (False, "merge once their checks pass")):
+    for deploys, said in ((True, "waits for your own click"), (False, "merge once their checks pass")):
         merging = wait(cli("admin", pid, reply(f"Merging deploys: {deploys}", {"action":"merging", "deploys":deploys}),
                            "--manage", *thread), "complete")
         assert said in merging["answer"], merging

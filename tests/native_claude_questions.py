@@ -35,7 +35,10 @@ LEAD = {"mcp__subfloor__" + t for t in ("subfloor_docs", "research", "research_r
 
 
 def outputs(body):
-    return {block["tool_use_id"]: block for msg in body["messages"] for block in msg["content"]
+    """What tools answered in this step: DEV repairs in the conversation that built it."""
+    messages = body["messages"]
+    start = max([n for n, msg in enumerate(messages) if msg["role"] == "user" and "Subfloor. Role" in str(msg)], default=0)
+    return {block["tool_use_id"]: block for msg in messages[start:] for block in msg["content"]
             if isinstance(block, dict) and block["type"] == "tool_result"}
 
 

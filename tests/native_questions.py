@@ -31,7 +31,10 @@ CHILD = "Assess whether refunds affect the total."
 
 
 def outputs(body):
-    return {i["call_id"]: i["output"] for i in body["input"] if i.get("type") == "function_call_output"}
+    """What tools answered in this step: DEV repairs in the conversation that built it."""
+    items = body["input"]
+    start = max([n for n, i in enumerate(items) if i.get("role") == "user" and "Subfloor. Role" in str(i)], default=0)
+    return {i["call_id"]: i["output"] for i in items[start:] if i.get("type") == "function_call_output"}
 
 
 def respond(handler, body, home, command, api):
