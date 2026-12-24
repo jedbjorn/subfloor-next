@@ -58,8 +58,8 @@ def exercise(h, project, fresh):
         assert text.count("Be proactive. Investigate first") == posture
         # When to write to a teammate is said once, and only where a turn can.
         sends = "```subfloor-message" in text or "- message(to, kind, body)" in text
-        assert text.count("Message a teammate only when the work needs it") == sends
-        assert text.count("never thank or acknowledge") == sends
+        assert text.count("Send a message only when it moves the work forward") == sends
+        assert text.count("Never confirm, thank or say you received something") == sends
         assert ("descriptive Markdown links" in text) == chat
         if chat:
             assert "fenced code for commands" in text and "small tables" in text
@@ -112,8 +112,11 @@ def exercise(h, project, fresh):
         if role == "ADM":
             assert delta.startswith("Current project dev facts\n")
             assert "Subfloor. Role" not in delta and h.CHECK not in delta
-            delta = delta.split("\n\n")[-1]
-        assert delta == "Current operator request:\nWhat should pass?"
+            delta = "For shareable outputs, " + delta.split("For shareable outputs, ")[-1]
+        # The one other thing each turn needs: its own output folder.
+        folder, _, delta = delta.partition("\n\n")
+        assert folder.startswith("For shareable outputs, use directory /tmp/.subfloor-outputs/") and "\n" not in folder
+        assert delta == "Current operator request:\nWhat should pass?", delta
 
     switched = turn("Continue with the saved command.", conversation_id=first["conversation_id"],
                     selection={"provider": "claude", "model": "sonnet", "workload": "question"})
@@ -244,6 +247,10 @@ def exercise(h, project, fresh):
             fresh_prompt(again, role)
             assert advice["answer"] in again and feature_link not in again
         else:
+            # The receipt went back to ADM in the same session.
+            assert "Done so far for this request" in again and check in again
+            again = prompts()[-2]
+            assert "Done so far for this request" not in again
             assert result["context_stats"]["resumed"] and "one JSON object" not in again
         assert "Current inventory" in again
         assert docs_url("help/admin.html#choose-a-dev-environment") in again
