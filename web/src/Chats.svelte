@@ -14,14 +14,16 @@
   import Shield from '@lucide/svelte/icons/shield'
   import Server from '@lucide/svelte/icons/server'
   import GitCompare from '@lucide/svelte/icons/git-compare'
-  import { active, roles, timestamp, type Role, type Seat } from './api'
+  import { active, api, message, roles, timestamp, type Role, type Seat } from './api'
   import { modeNames, seatLabel, seatName } from './team'
   import { workspace as ws } from './workspace.svelte'
   import Composer from './Composer.svelte'
   import Deferred from './Deferred.svelte'
   import RunStatus from './RunStatus.svelte'
-  import { Button, RoleCode, SectionLabel, Segmented, Status } from './lib/ui'
+  import { Button, QuickIcon, RoleCode, SectionLabel, Segmented, Status } from './lib/ui'
   import { questionLabel } from './statusMap'
+  import { startedWith } from './starters'
+  import { counted } from './attach.svelte'
   import JobPanel from './JobPanel.svelte'
   import ListChecks from '@lucide/svelte/icons/list-checks'
 
@@ -53,6 +55,19 @@
   let featureId = $derived(ws.thread ? ws.runs.at(-1)?.feature_id : ws.route.context)
   let feature = $derived(ws.plan.features.find(f => f.id === featureId))
   let title = $derived(current ? 'Run history' : ws.thread?.work_ref ? workLabel(ws.thread) : ws.thread?.title ?? 'New chat')
+
+  let start = $derived(current ? undefined : startedWith(ws.thread?.starter))
+  let closing = $state(false)
+  let closeError = $state<{ chat: string; text: string }>()
+  async function closeChat() {
+    const chat = ws.thread!.id
+    closing = true
+    closeError = undefined
+    try {
+      await api('/conversations/' + chat + '/close', {})
+      await ws.refresh()
+    } catch (e) { closeError = { chat, text: message(e) } } finally { closing = false }
+  }
 
   function open(role: Role, thread?: string) {
     query = ''
@@ -146,9 +161,11 @@
             {/if}
             {#each threads as t (t.id)}
               {const preview = $derived(t.question ?? chatPreview(t.preview))}
+              {const began = $derived(startedWith(t.starter))}
               <button class="item" title={t.title} aria-current={!inbox && ws.thread?.id === t.id ? 'true' : undefined}
                 onclick={() => open(t.role, t.id)}>
                 <span class="row head">
+                  {#if began}<QuickIcon name={began.key} size={18}/>{/if}
                   <span class="grow">{t.work_ref ? workLabel(t) : t.title}</span>
                   {#if questionLabel(t) && !ws.stale}
                     <Status state="you" label={questionLabel(t)} embedded class={'status ' + t.status}/>
@@ -161,6 +178,7 @@
                 <small class="row">
                   {#if inbox || seatLabel(ws.project!, t.role, t.lane) !== t.role}<RoleCode live code={seatLabel(ws.project!, t.role, t.lane)}/>{/if}
                   {#if !t.work_ref}<span>{t.setup ? 'Setup' : t.kind}</span>{/if}
+                  {#if t.closed_at}<span>Closed</span>{/if}
                   <time title={timestamp(t.updated_at, true)}>{timestamp(t.updated_at)}</time>
                 </small>
                 {#if preview && (inbox || t.question)}
@@ -185,6 +203,7 @@
             {/if}
             <RoleCode live code={ws.thread ? seatLabel(ws.project!, ws.thread.role, ws.thread.lane) : ws.role}/>
             <span class="sep">/</span>
+            {#if start}<QuickIcon name={start.key} size={20}/>{/if}
             <h3 class="grow">{title}</h3>
             {#if reviewable.length}
               <Segmented label="Conversation view">
@@ -198,7 +217,13 @@
             {:else}
               <span class="target truncate" title={'Dev target · ' + ws.project!.dev}>{ws.project!.dev}</span>
             {/if}
+            {#if ws.thread && !ws.thread.closed_at && !current && !active(ws.thread.status)}
+              {const added = $derived(counted(ws.thread.pictures, ws.thread.files))}
+              <Button variant="quiet" size="sm" class="close-chat" disabled={closing || ws.stale} onclick={closeChat}
+                title={added ? 'Closing deletes ' + added : 'Close this chat'}>Close chat</Button>
+            {/if}
           </div>
+          {#if closeError?.chat === ws.thread?.id && closeError}<p class="alert small" role="alert">{closeError.text}</p>{/if}
           {#if feature && !current}
             <div class="feature row">
               <button class="link" onclick={() => ws.navigate({tab:'Roadmap',feature:feature?.id,stream:undefined})}>
@@ -302,6 +327,9 @@
   .item time { margin-left: auto; text-transform: none }
   .head { align-items: flex-start; gap: 10px }
   .head :global(.st), .head :global(.sig) { margin-top: 2px }
+  .head :global(.qi) { margin: 1px -3px 0 0 }
+  .chatbar :global(.qi) { margin-right: -3px }
+  .chatbar :global(.close-chat) { flex: none }
   .hint { margin: 18px 10px; font-size: 12px; line-height: 1.65; color: var(--faint) }
   section { flex: 1 }
   .chat-info { flex: none }

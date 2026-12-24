@@ -1,13 +1,12 @@
-// The cards on the New chat screen: what each role can begin with. A card
-// with an `opening` is a task the role takes from the first message: the
-// server gives it the procedure and the records it needs (src/starters.rs,
-// skills/). The others only set the mode and the preset. A card starts
-// nothing by itself and every choice it makes stays changeable.
+// The quick starts on the New chat screen: one card per task of a role. PLN and DEV cards open a small dialog, an
+// audit and the flag sweep start with the click, and the other ADM cards fill the message box. The server gives each
+// its procedure and says what stands in for the person's words when there are none (src/starters.rs, skills/).
 import type { Role } from './api'
+import type { QuickIconName } from './lib/ui/quickIcons'
 import type { Workload } from './models.svelte'
+import { activeDocument, type Plan } from './planning.ts'
 
-export type StarterKey = 'mini-sprint' | 'quick-fix' | 'question' | 'explore-idea' | 'follow-up-spec' | 'big-feature'
-  | 'investigate-problem' | 'add-machine' | 'set-up-project' | 'admin-work'
+export type StarterKey = QuickIconName
 export interface StarterCard {
   key: StarterKey
   label: string
@@ -15,52 +14,71 @@ export interface StarterCard {
   /** The preset that fits. */
   workload: Workload
   build?: true
-  /** Sent when the person writes nothing. */
-  opening?: string
+  /** `ask`: a dialog with this question. `now`: the click starts it. `box`: fills the message box with `opening`. */
+  opens: { ask: string } | 'now' | { opening: string }
   /** Only for a project admin. */
   admin?: true
+  /** Needs a team. */
+  team?: true
 }
 
 export const setupPrompt = 'Set up dev for this project. Find and run the usual checks on the active target and save them if they pass.'
 
-const question: StarterCard = { key: 'question', label: 'Ask a question', line: 'An answer. No files change.', workload: 'question' }
 const cards: Record<Role, StarterCard[]> = {
-  DEV: [
-    { key: 'quick-fix', label: 'Quick fix', line: 'A bug or a tweak, built now.', workload: 'quick', build: true },
-    question,
-  ],
   PLN: [
-    { key: 'mini-sprint', label: 'Mini-sprint', line: 'Agree on a small spec, then build it.', workload: 'medium',
-      opening: 'Let’s do a mini-sprint.' },
-    { key: 'explore-idea', label: 'Explore an idea', line: 'Research it, weigh the options.', workload: 'medium',
-      opening: 'Let’s explore an idea.' },
-    { key: 'follow-up-spec', label: 'Follow-up spec', line: 'What comes after a delivery.', workload: 'medium',
-      opening: 'Let’s plan a follow-up to something we delivered.' },
-    { key: 'big-feature', label: 'Big feature', line: 'From a goal to a spec.', workload: 'big',
-      opening: 'Let’s plan a big feature.' },
-    question,
+    { key: 'start-spec', label: 'Start a spec', line: 'Agree on what to build.', workload: 'medium',
+      opens: { ask: 'What should it do? Empty is fine: PLN asks.' } },
+    { key: 'mini-sprint', label: 'Start a mini-sprint', line: 'Something small, built today.', workload: 'medium',
+      opens: { ask: 'What is the small thing? Empty is fine: PLN asks.' } },
+    { key: 'start-sprint', label: 'Start a sprint', line: 'Build a spec that is ready.', workload: 'medium', team: true,
+      opens: { ask: 'Anything PLN should know first?' } },
+  ],
+  DEV: [
+    { key: 'ui-fix', label: 'UI fix or bug', line: 'Show it. DEV fixes it.', workload: 'quick', build: true,
+      opens: { ask: 'What is wrong? A screenshot says most of it.' } },
   ],
   REV: [
-    { key: 'investigate-problem', label: 'Investigate a problem', line: 'The cause, and what to do.', workload: 'medium',
-      opening: 'Something is wrong. Help me find the cause.' },
-    question,
+    { key: 'data-leak-audit', label: 'Data Leak Audit', line: 'Signed in and signed out.', workload: 'big', opens: 'now' },
+    { key: 'ram-audit', label: 'RAM Audit', line: 'Memory that never comes back.', workload: 'big', opens: 'now' },
   ],
   ADM: [
+    { key: 'flag-sweep', label: 'Flag sweep', line: 'RAM and data flags, to PLN.', workload: 'medium', opens: 'now' },
     { key: 'add-machine', label: 'Add a machine', line: 'Get another one working.', workload: 'medium', admin: true,
-      opening: 'Let’s add a machine to this project.' },
+      opens: { opening: 'Let’s add a machine to this project.' } },
     { key: 'set-up-project', label: 'Set up this project', line: 'Dev target, checks and add-ons.', workload: 'medium', admin: true,
-      opening: setupPrompt },
+      opens: { opening: setupPrompt } },
     { key: 'admin-work', label: 'Admin work', line: 'Anything else it needs.', workload: 'quick', admin: true,
-      opening: 'Look over this project’s setup and tell me what needs attention.' },
-    question,
+      opens: { opening: 'Look over this project’s setup and tell me what needs attention.' } },
   ],
 }
 
-export function starterCards(role: Role, admin: boolean) {
-  return cards[role].filter(card => admin || !card.admin)
+export function starterCards(role: Role, admin: boolean, team = true) {
+  return cards[role].filter(card => (admin || !card.admin) && (team || !card.team))
 }
 
 /** The chosen card, while this person can still have it. */
 export function starterCard(role: Role, admin: boolean, key?: string) {
   return starterCards(role, admin).find(card => card.key === key)
+}
+
+/** The card a chat began with, for its icon and name. */
+export function startedWith(key?: string | null) {
+  return Object.values(cards).flat().find(card => card.key === key)
+}
+
+/** The box says `opening` when nothing is typed. */
+export const openingOf = (card?: StarterCard) => typeof card?.opens === 'object' && 'opening' in card.opens ? card.opens.opening : undefined
+
+/** An audit is a skill, started by its name (src/starters.rs). Words the person had typed go with it. */
+export const withSkill = (card: StarterCard, words: string) => card.opens === 'now' && words ? '$' + card.key + ' ' + words : words
+
+const order = { next: 0, in_progress: 1, near_term: 2, long_term: 3 } as Record<string, number>
+/** Features with an agreed spec and criteria that nothing holds up and nobody builds yet. */
+export function readySpecs(plan: Plan, busy: (status: Plan['runs'][number]['status']) => boolean) {
+  const shipped = new Set(plan.features.filter(f => f.status === 'shipped').map(f => f.id))
+  const written = new Set(plan.docs.filter(d => d.kind === 'spec' && activeDocument(d)).map(d => d.feature_id))
+  const building = new Set(plan.runs.filter(r => r.kind === 'sprint' && busy(r.status)).map(r => r.feature_id))
+  return plan.features
+    .filter(f => f.status in order && !f.delivered && written.has(f.id) && f.criteria.trim() && !building.has(f.id) && f.blockers.every(b => shipped.has(b)))
+    .sort((a, b) => order[a.status] - order[b.status] || a.number - b.number)
 }

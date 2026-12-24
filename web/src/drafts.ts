@@ -56,7 +56,7 @@ export function handoffDraft(run: Run, offer: NonNullable<Run['handoff']>) {
     if (current?.prompt?.trim()) ws.drafts[key] = { ...current, prompt: current.prompt.trim() + '\n\n' + text, literal: true, snapshot: undefined }
     else {
       const [starter, workload, kind] = offer.to === 'PLN' ? ['mini-sprint', 'medium', 'ask'] as const
-        : offer.to === 'DEV' ? ['quick-fix', 'quick', 'build'] as const : [undefined, 'medium', 'ask'] as const
+        : offer.to === 'DEV' ? ['ui-fix', 'quick', 'build'] as const : [undefined, 'medium', 'ask'] as const
       ws.drafts[key] = { ...createAskDraft(offer.to, text, { workload }), kind, starter, choseLead: true }
     }
   }

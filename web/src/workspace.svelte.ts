@@ -9,6 +9,7 @@ import { adminViews, type AdminView } from './environments'
 import { compact } from './viewport.svelte'
 import type { Launch, Policy } from './deliveryDefaults'
 import type { SprintCommand } from './sprintGo'
+import { moveAttachments } from './attach.svelte'
 
 export const tabs = ['Chats', 'Sprints', 'Roadmap', 'Docs', 'Flags', 'Decisions', 'Admin', 'Settings'] as const
 export type Tab = typeof tabs[number]
@@ -51,6 +52,8 @@ export type Draft = {
   helpers?: HelperChoice[] | null
   /** The New chat card chosen for this draft (starters.ts). */
   starter?: string
+  /** The feature whose spec a sprint was started on. */
+  feature?: string
   snapshot?: string
   choseLead?: boolean
   literal?: boolean
@@ -70,6 +73,8 @@ export type Assignment = {
   selection: LeadRequest; wake_on_jobs: boolean; feature_id?: string | null
   /** The task a new chat begins with (starters.ts). */
   starter?: string
+  /** Added to the message (attach.svelte.ts). */
+  files?: string[]
   reviewer?: LeadRequest; planner?: LeadRequest; repairs?: RepairLimit; live_drive?: boolean; max_units?: UnitLimit
   yolo?: boolean
   merge_approved?: boolean
@@ -291,6 +296,7 @@ class Workspace {
           delete this.drafts[key]
         }
         for (const key of Object.keys(this.pending)) if (key.startsWith(old)) delete this.pending[key]
+        moveAttachments(old, draftScope(data))
       }
       this.receivedAt = receivedAt
       this.data = data

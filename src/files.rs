@@ -347,7 +347,9 @@ impl Reach {
     /// `real` has no links left in it.
     fn allows(&self, real: &FsPath) -> bool {
         // A process shows its environment and memory there.
-        let system = ["/proc", "/sys", "/dev"].iter().any(|d| real.starts_with(d));
+        let system = ["/proc", "/sys", "/dev"]
+            .iter()
+            .any(|d| real.starts_with(d));
         let state = real.starts_with(&self.state) && !self.own.iter().any(|t| real.starts_with(t));
         !system && !state && !self.hidden.covers(real)
     }
@@ -601,7 +603,8 @@ async fn open(
     let headers = answer.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
+        HeaderValue::from_str(&mime)
+            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
     );
     // Opened on its own it can run and load nothing.
     headers.insert(
@@ -610,8 +613,7 @@ async fn open(
             "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'",
         ),
     );
-    if let Ok(value) =
-        HeaderValue::from_str(&format!("{how}; filename*=UTF-8''{}", encoded(&name)))
+    if let Ok(value) = HeaderValue::from_str(&format!("{how}; filename*=UTF-8''{}", encoded(&name)))
     {
         headers.insert(header::CONTENT_DISPOSITION, value);
     }
@@ -707,7 +709,13 @@ async fn reopen(
 fn plain(name: &str) -> String {
     let name: String = name
         .chars()
-        .map(|c| if c.is_alphanumeric() || "._-".contains(c) { c } else { '-' })
+        .map(|c| {
+            if c.is_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     let name = name.trim_start_matches(['.', '-']);
     // A name of a hundred letters can be 400 bytes; a folder takes 255.
@@ -1066,12 +1074,11 @@ pub(crate) async fn expire(app: &App) -> anyhow::Result<()> {
     if found.is_empty() {
         return Ok(());
     }
-    let live: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM chat_files WHERE id=ANY($1) AND deleted_at IS NULL",
-    )
-    .bind(&ids)
-    .fetch_all(&app.db)
-    .await?;
+    let live: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM chat_files WHERE id=ANY($1) AND deleted_at IS NULL")
+            .bind(&ids)
+            .fetch_all(&app.db)
+            .await?;
     for path in found {
         if id(&path).is_none_or(|id| !live.contains(&id)) {
             let _ = tokio::fs::remove_file(path).await;
@@ -1102,7 +1109,10 @@ mod tests {
     fn names_are_safe_in_a_folder_and_a_prompt() {
         assert_eq!(title("C:\\fakepath\\shot one.png"), "shot one.png");
         assert_eq!(title("../../etc/passwd"), "passwd");
-        assert_eq!(plain("$deliver-sprint `x`\n.png"), "deliver-sprint--x--.png");
+        assert_eq!(
+            plain("$deliver-sprint `x`\n.png"),
+            "deliver-sprint--x--.png"
+        );
         assert_eq!(plain("..hidden"), "hidden");
         assert_eq!(plain("/"), "file");
         let long = plain(&format!("{}.jpeg", "ä".repeat(200)));
@@ -1150,7 +1160,10 @@ mod tests {
             own: vec![],
         };
         let near = |name: &str| nearest(&reach, &root.join(name));
-        assert_eq!(near("invoice-totl.png").as_deref(), Some("invoice-total.png"));
+        assert_eq!(
+            near("invoice-totl.png").as_deref(),
+            Some("invoice-total.png")
+        );
         assert_eq!(near("invoice").as_deref(), Some("invoice-total.png"));
         assert_eq!(near("holiday.mp4"), None);
         // Neither the folder nor a link into it gives anything away.

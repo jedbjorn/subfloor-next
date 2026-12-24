@@ -240,7 +240,7 @@ pub async fn state(
          ORDER BY updated_at DESC LIMIT (CASE WHEN $3::uuid IS NULL THEN 500 ELSE 499 END))
         UNION ALL
         SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND id=$3)
-        SELECT c.id,(to_jsonb(c)-'owner_login')||jsonb_strip_nulls(to_jsonb(last_turn)) FROM threads c
+        SELECT c.id,(to_jsonb(c)-'owner_login')||jsonb_strip_nulls(to_jsonb(last_turn))||jsonb_strip_nulls(to_jsonb(added)) FROM threads c
         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
         JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,CASE WHEN status='running' THEN id END AS running_id,paused,
             CASE WHEN NOT question_set_aside THEN question END AS question,
@@ -257,6 +257,8 @@ pub async fn state(
                 SELECT * FROM work_references WHERE run_id=coalesce(r.job_parent,r.id) LIMIT 1
             ) w ON w.conversation_id=c.id AND w.project_id=c.project_id AND w.owner_login=c.owner_login
         ) last_turn ON true
+        CROSS JOIN LATERAL (SELECT nullif(count(*) FILTER (WHERE kind='picture'),0) AS pictures,
+            nullif(count(*) FILTER (WHERE kind<>'picture'),0) AS files FROM chat_files WHERE conversation_id=c.id) added
         ORDER BY c.updated_at DESC")
         .bind(&login).bind(pid).bind(selected).fetch_all(db).await?;
     if let Some(cid) = selected
@@ -956,9 +958,8 @@ pub(crate) async fn enqueue(
     };
     // Files and a quick start need no words. What is sent then is the host's.
     let start = t.starter.as_deref().and_then(crate::starters::start);
-    let unspoken = source.is_none()
-        && t.prompt.trim().is_empty()
-        && (start.is_some() || !t.files.is_empty());
+    let unspoken =
+        source.is_none() && t.prompt.trim().is_empty() && (start.is_some() || !t.files.is_empty());
     let prompt = match (&source, start) {
         (Some(source), _) => &*source.prompt,
         (None, Some(start)) if unspoken && t.files.is_empty() => start.opening,
@@ -1013,7 +1014,9 @@ pub(crate) async fn enqueue(
         .fetch_one(&mut **tx)
         .await?;
         if closed {
-            return Err(conflict("This chat is closed. Open it again to write here."));
+            return Err(conflict(
+                "This chat is closed. Open it again to write here.",
+            ));
         }
         (cid, role)
     } else {

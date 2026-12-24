@@ -439,14 +439,16 @@ fn masks(profile: Option<&Path>) -> Masks {
         .chain(servers(home.as_deref(), state_home.as_deref()))
     {
         // The desktop folder is a trial client's own browser data.
-        stores.extend([
-            crate::auth::local::FOLDER,
-            "desktop",
-            "pg",
-            // What people added to their chats: a turn has its own copies.
-            crate::files::FOLDER,
-        ]
-        .map(|d| server.join(d)));
+        stores.extend(
+            [
+                crate::auth::local::FOLDER,
+                "desktop",
+                "pg",
+                // What people added to their chats: a turn has its own copies.
+                crate::files::FOLDER,
+            ]
+            .map(|d| server.join(d)),
+        );
     }
     let mut masks = Masks::default();
     if let (Some(home), Some(config), Some(data)) = (&home, &config, &data) {

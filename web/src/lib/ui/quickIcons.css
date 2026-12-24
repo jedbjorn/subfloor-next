@@ -1,0 +1,84 @@
+/* The quick-start icons (quickIcons.ts): the mark's plates in its three colors, the action in ink with the round
+   stroke of the app's other icons, one piece in sunset. The stroke gets heavier as the icon gets smaller.
+   Each has one small motion that shows what the task does. It plays once when a `.qi-host` around it is pointed at
+   or reached by keyboard. */
+.qi { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; overflow: visible; color: var(--ink) }
+.qi--md { stroke-width: 2.1 }
+.qi--sm { stroke-width: 2.5 }
+.qi .b1 { fill: var(--mark-1); stroke: none }
+.qi .b2 { fill: var(--mark-2); stroke: none }
+.qi .b3 { fill: var(--mark-3); stroke: none }
+.qi .b3.edge { stroke: var(--mark-3) }
+.qi .hot { stroke: var(--mark-3) }
+.qi .paper { fill: var(--qi-paper, var(--panel)) }
+.qi .inkfill { fill: currentColor; stroke: none }
+.qi .dark { fill: #2b1408; stroke: none }
+.qi .dark-line { stroke: #2b1408; stroke-width: 1.2 }
+.qi .shade { fill: currentColor; stroke: none; opacity: .15 }
+.qi .dash { stroke-dasharray: 2.6 3.1 }
+.qi .fat { stroke-width: 3.2 }
+.qi g, .qi path, .qi ellipse, .qi rect { transform-box: fill-box; transform-origin: 50% 50% }
+/* a tiny motion, once, when the card is pointed at or reached by keyboard */
+.qi :is(.tile-in, .lady-in, .cog) { transition: transform .5s var(--ease-settle) }
+.qi .fl { transition: transform .45s var(--ease-settle); transform-origin: 50% 100% }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-start-spec .pencil-in { animation: qi-scribble .8s var(--ease-in-out) }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-start-spec .dash { animation: qi-march .8s linear }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-mini-sprint .hop { animation: qi-hop .7s both; transform-origin: 50% 100% }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-mini-sprint .shade { animation: qi-shade .7s both }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) :is(.i-mini-sprint, .i-start-sprint) .lines { animation: qi-lines .7s var(--ease-out); transform-origin: 100% 50% }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-start-sprint .run { animation: qi-run .75s both; transform-origin: 50% 100% }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-ui-fix :is(.tile-in, .lady-in) { transform: translate(-3.4px, 1.7px) }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-ui-fix .feelers { animation: qi-feel .6s var(--ease-in-out) .1s; transform-origin: 50% 100% }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-data-leak-audit .drop { animation: qi-drop .9s both; transform-origin: 50% 0 }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-data-leak-audit .bead { animation: qi-bead .9s both; transform-origin: 50% 0 }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-ram-audit .bar { animation: qi-bar .5s var(--ease-settle) both; transform-origin: 50% 100% }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-ram-audit .bar:nth-of-type(2) { animation-delay: .08s }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-ram-audit .bar:nth-of-type(3) { animation-delay: .16s }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-ram-audit .bar.over { animation-name: qi-over; animation-delay: .26s; animation-duration: .6s }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-ram-audit .pop { animation: qi-pop .5s var(--ease-out) .5s both }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-flag-sweep .fl.l { transform: rotate(7deg) }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-flag-sweep .fl.r { transform: rotate(-7deg) }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-flag-sweep .fl.m { animation: qi-hop .6s .12s both }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-add-machine .box { animation: qi-hop .7s both; transform-origin: 50% 100% }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-add-machine .plus { animation: qi-plus .6s var(--ease-settle) .1s }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-set-up-project .cog { transform: rotate(45deg) }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-admin-work .span { animation: qi-turn .8s var(--ease-in-out); transform-origin: 14.4% 50% }
+@keyframes qi-scribble { 0%, 100% { transform: none } 22% { transform: translate(-1.7px, .9px) } 48% { transform: translate(1px, -.5px) } 72% { transform: translate(-1px, .5px) } }
+@keyframes qi-march { to { stroke-dashoffset: -11.4 } }
+@keyframes qi-hop {
+  0% { transform: none; animation-timing-function: cubic-bezier(.3,0,.3,1) }
+  16% { transform: translateY(.5px) scale(1.04,.9); animation-timing-function: cubic-bezier(.2,.8,.3,1) }
+  46% { transform: translateY(-3.4px) scale(.98,1.06); animation-timing-function: cubic-bezier(.5,0,.8,.4) }
+  70% { transform: translateY(.4px) scale(1.04,.92); animation-timing-function: cubic-bezier(.2,.8,.3,1) }
+  100% { transform: none }
+}
+@keyframes qi-shade { 0%, 100% { transform: none; opacity: .15 } 46% { transform: scaleX(.6); opacity: .07 } }
+@keyframes qi-lines { 0% { transform: none } 30% { transform: scaleX(1.5) translateX(-1px) } 100% { transform: none } }
+@keyframes qi-run {
+  0% { transform: none; animation-timing-function: cubic-bezier(.3,0,.3,1) }
+  14% { transform: translateX(-1px) skewX(4deg); animation-timing-function: cubic-bezier(.2,.8,.3,1) }
+  44% { transform: translateX(2.6px) skewX(-9deg); animation-timing-function: cubic-bezier(.4,0,.6,1) }
+  76% { transform: translateX(-.5px) skewX(2deg) }
+  100% { transform: none }
+}
+@keyframes qi-feel { 0%, 100% { transform: none } 30% { transform: rotate(-9deg) } 65% { transform: rotate(8deg) } }
+@keyframes qi-drop {
+  0% { transform: none; opacity: 1; animation-timing-function: cubic-bezier(.5,0,.9,.5) }
+  34% { transform: translateY(5px) scale(.9,1.12); opacity: 0 }
+  35% { transform: translateY(-5.6px) scale(.48); opacity: 0 }
+  52% { transform: translateY(-5.6px) scale(.48); opacity: 1; animation-timing-function: cubic-bezier(.4,0,.7,.4) }
+  86% { transform: translateY(.5px) scale(1.04,.95); animation-timing-function: cubic-bezier(.2,.8,.3,1) }
+  100% { transform: none; opacity: 1 }
+}
+@keyframes qi-bead { 0%, 34% { transform: none; opacity: 1 } 52% { transform: none; opacity: 0 } 53% { transform: scale(.2); opacity: 0 } 80% { opacity: 1 } 100% { transform: none; opacity: 1 } }
+@keyframes qi-bar { from { transform: scaleY(.25) } }
+@keyframes qi-over { 0% { transform: scaleY(.3) } 60% { transform: scaleY(1.1) } 100% { transform: none } }
+@keyframes qi-pop { 0% { opacity: 0; transform: translateY(2px) scale(.5) } 50% { opacity: 1; transform: translateY(-.5px) scale(1.2) } 100% { opacity: 1; transform: none } }
+@keyframes qi-plus { 0% { transform: none } 50% { transform: rotate(90deg) scale(1.25) } 100% { transform: rotate(90deg) } }
+@keyframes qi-turn { 0%, 100% { transform: none } 35% { transform: rotate(-24deg) } 60% { transform: rotate(6deg) } 80% { transform: rotate(-10deg) } }
+
+/* The icons stay as drawn. Their own `transform` attributes place their parts, so only what moves is held. */
+@media (prefers-reduced-motion: reduce) {
+  .qi * { animation: none !important; transition: none !important }
+  .qi :is(.tile-in, .lady-in, .cog, .fl) { transform: none !important }
+}
