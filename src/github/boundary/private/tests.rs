@@ -229,13 +229,23 @@ fn emphasis_and_line_ends_hide_nothing() {
     becomes("The Project\nHeron ships", "The the project ships");
 }
 
+/// What this thread has worked so far, however busy the computer is.
+pub(crate) fn busy() -> std::time::Duration {
+    // SAFETY: fills the one struct it is given.
+    let now = unsafe {
+        let mut now = std::mem::zeroed::<libc::timespec>();
+        libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut now);
+        now
+    };
+    std::time::Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+}
+
 #[test]
 fn a_large_file_full_of_details_is_read_in_seconds() {
     let line = "2026-12-24 /home/cquill/app started\r\n";
     let text = line.repeat((4 << 20) / line.len());
-    let started = std::time::Instant::now();
+    let started = busy();
     known().find(&text, &mut StandIns::default());
-    let took = started.elapsed();
-    println!("{took:?}");
+    let took = busy() - started;
     assert!(took.as_secs() < 5, "{took:?}");
 }

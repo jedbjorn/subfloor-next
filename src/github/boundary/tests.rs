@@ -566,10 +566,8 @@ async fn a_large_windows_file_full_of_details_is_read_in_seconds() {
         "diff --git a/x.log b/x.log\nnew file mode 100644\n--- /dev/null\n+++ b/x.log\n@@ -0,0 +1,{count} @@\n{}",
         format!("+{line}").repeat(count)
     );
-    let started = std::time::Instant::now();
-    let checker = public();
-    let read = checker.patch(&patch);
-    let found = read.await.unwrap();
-    println!("{} in {:?}", found.len(), started.elapsed());
-    assert!(started.elapsed().as_secs() < 10);
+    let started = private::tests::busy();
+    let found = public().patch(&patch).await.unwrap();
+    let took = private::tests::busy() - started;
+    assert!(found.len() == 1000 && took.as_secs() < 10, "{took:?}");
 }
