@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Raise the version in every file that names it. Prints the files; commits nothing.
+# Usage: scripts/release/version 0.4.0-alpha.2
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+new=${1:-}
+[[ $# == 1 && $new =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
+    { echo "Usage: scripts/release/version VERSION, like 0.4.0-alpha.2" >&2; exit 2; }
+old=$(sed -n 's/^SF_VERSION=//p' scripts/env)
+[[ $new != "$old" ]] || { echo "Issue: The version is $old already." >&2; exit 1; }
+files=(Cargo.toml Cargo.lock desktop/Cargo.toml desktop/Cargo.lock scripts/env
+    web/package.json web/package-lock.json docs/capabilities.md docs/requirements.md)
+for file in "${files[@]}"; do
+    grep -qF -- "$old" "$file" || { echo "Issue: $file does not name version $old. Nothing changed." >&2; exit 1; }
+done
+sed -i "s/${old//./\\.}/$new/g" "${files[@]}"
+echo "Version $old -> $new in:"
+printf '  %s\n' "${files[@]}"

@@ -2,12 +2,12 @@
 
 Two disposable installs, each with its own state, database and ports:
 
-- a clone of this checkout following a local bare upstream, updated for
-  real: fetch, fast-forward and setup's own build (web check and build, cargo
-  build, offline). The first build is adopted from this checkout's outputs.
-- a release install updated from a loopback fake of GitHub's releases; the
-  new release carries the clone's freshly built server, with one more
-  migration than the running one.
+- a clone of this checkout with a local bare remote, updated for real to the
+  releases a loopback fake of GitHub lists: the release's tag and setup's own
+  build (web check and build, cargo build, offline). The first build is
+  adopted from this checkout's outputs.
+- a release install updated from the same fake; the new release carries the
+  clone's freshly built server, with one more migration than the running one.
 
 Nothing leaves this machine and no real account is used. Commit first: the
 clone is made from this checkout's HEAD. SF_UPDATE_SCRATCH names a parent
@@ -64,6 +64,8 @@ UNDONE = "The new version did not start, so the update was undone. The previous 
 CANCELLED = "The update was cancelled. Nothing changed."
 BUSY = "Work is running. Choose Update when idle, or update after it finishes."
 STILL = "Still working. This takes longer on a busy computer."
+# The updater of 0.4.0-alpha.18, which followed the branch.
+ALPHA18 = subprocess.check_output(["git", "-C", str(ROOT), "show", "2ea2adfa:scripts/update"])
 NOTE = "Updating restarts the server. Running work must finish first, or choose Update when idle."
 
 
@@ -202,7 +204,7 @@ def outcome_once(install, message):
 
 # ---------- The clone ----------
 
-def clone_install(scratch, port):
+def clone_install(scratch, port, releases):
     upstream = scratch / "upstream.git"
     subprocess.run([*GIT, "clone", "--quiet", "--bare", str(ROOT), str(upstream)], check=True)
     tree = scratch / "clone"
@@ -228,7 +230,7 @@ def clone_install(scratch, port):
     # this account's crate cache.
     toolchain = {k: os.environ.get(k, str(Path.home() / d)) for k, d in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"))
                  if k in os.environ or (Path.home() / d).is_dir()}
-    install = Install(tree, scratch / "clone-run", port, "http://127.0.0.1:9",
+    install = Install(tree, scratch / "clone-run", port, releases.origin,
                       {"CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", "2"), **toolchain})
     code, lines = install.run("setup", "--build-only", "--yes", "--host-only")
     assert code == 0 and last(lines) == "Already built.", lines
@@ -243,14 +245,36 @@ def push(pusher, message, change):
     return subprocess.check_output(["git", "-C", str(pusher), "rev-parse", "--short=12", "HEAD"], text=True).strip()
 
 
-def clone_suite(scratch, port):
-    install, pusher = clone_install(scratch, port)
+def raise_version(pusher, version):
+    """What the release steps commit first: the new version everywhere."""
+    return push(pusher, "Version " + version, lambda p: subprocess.run(
+        [str(p / "scripts/release/version"), version], check=True, stdout=subprocess.DEVNULL))
+
+
+def tag(pusher, version, at="HEAD"):
+    subprocess.run([*GIT, "-C", str(pusher), "tag", "-f", "v" + version, at], check=True,
+                   stdout=subprocess.DEVNULL)
+    subprocess.run([*GIT, "-C", str(pusher), "push", "-qf", "origin", "v" + version], check=True)
+
+
+def clone_suite(scratch, port, releases):
+    install, pusher = clone_install(scratch, port, releases)
     tree = install.tree
     git = lambda *args: subprocess.run([*GIT, "-C", str(tree), *args], check=True, capture_output=True)
     branch = subprocess.check_output(["git", "-C", str(tree), "symbolic-ref", "--short", "HEAD"], text=True).strip()
     head = lambda: subprocess.check_output(["git", "-C", str(tree), "rev-parse", "HEAD"], text=True).strip()
     # As Git shortens it: how long that is depends on the size of the repository.
     short = lambda: subprocess.check_output(["git", "-C", str(tree), "rev-parse", "--short", "HEAD"], text=True).strip()
+
+    def published(version):
+        # Listed without a download for this platform: a clone builds its own.
+        releases.publish(version, b"", arch="other")
+
+    def packages():
+        """The version is in the lockfile too: the same packages, ready for its build."""
+        lock = subprocess.check_output(["git", "-C", str(pusher), "show", "HEAD:web/package-lock.json"])
+        (tree / "web/node_modules/.subfloor-lock").write_text(sha(lock) + "\n")
+
     install.start()
     try:
         project, decision = install.seed(install.state.parent)
@@ -260,6 +284,8 @@ def clone_suite(scratch, port):
         assert old == head()[:12] and before["running"]["label"] == f"{VERSION} ({short()})"
 
         # Nothing newer: the check and the command say so and change nothing.
+        published(VERSION)
+        tag(pusher, VERSION)
         code, lines = install.run("update", "--check")
         assert code == 0 and last(lines) == "Already up to date." and f"Running: {VERSION} ({short()})" in lines, lines
         checked = install.request("server-update", {"action": "check"})
@@ -269,17 +295,37 @@ def clone_suite(scratch, port):
         outcome_once(install, "Already up to date. Nothing changed.")
         print("✓ Clone: nothing newer is reported by the check, the command and the app", flush=True)
 
-        # A newer commit that does not build.
+        # Merged work that no release has yet is not offered, not even once its version is raised.
         push(pusher, "Break the web check", lambda p: (p / "web/src/attention.ts").open("a").write(
             "\nexport const broken: number = 'not a number'\n"))
+        raise_version(pusher, PRE)
         code, lines = install.run("update", "--check")
-        assert code == 0 and f"Newest: 1 new commit on origin/{branch}" in " ".join(lines), lines
+        assert code == 0 and last(lines) == "Already up to date.", lines
         found = install.request("server-update", {"action": "check"})
-        assert found["available"]["commits"] == 1 and found["note"] == NOTE and found["notice"], found
+        assert found["available"] is None and found["problem"] is None, found
+        # GitHub away, or a release whose tag cannot be fetched: said, and nothing changes.
+        releases.stop()
+        code, lines = install.run("update", "--yes")
+        assert code == 1 and last(lines) == "Issue: GitHub releases could not be reached: check the network, then update again.", lines
+        found = install.request("server-update", {"action": "check"})
+        assert found["available"] is None and "could not be checked" in found["problem"], found
+        releases.start()
+        published(PRE)
+        code, lines = install.run("update", "--yes")
+        assert code == 1 and last(lines) == "Issue: Could not fetch the release's tag: check the network and the remote, then update again.", lines
+        assert head()[:12] == old
+        print("✓ Clone: unreleased commits are not offered; an unreachable GitHub or tag changes nothing", flush=True)
+
+        # The release that was cut from them. It does not build.
+        tag(pusher, PRE)
+        code, lines = install.run("update", "--check")
+        assert code == 0 and "Newest: " + PRE in lines, lines
+        found = install.request("server-update", {"action": "check"})
+        assert found["available"] == {"version": PRE} and found["note"] == NOTE and found["notice"], found
         assert ("server", "server-update", "amber") in install.attention()
         install.request("server-update", {"action": "seen"})
         assert ("server", "server-update", "amber") not in install.attention()
-        assert install.update_state()["available"]["commits"] == 1
+        assert install.update_state()["available"] == {"version": PRE}
 
         # Refusals, each with one issue line and nothing changed.
         (tree / "README.md").open("a").write("local edit\n")
@@ -288,24 +334,27 @@ def clone_suite(scratch, port):
         git("checkout", "README.md")
         git("commit", "-q", "--allow-empty", "-m", "Local only")
         code, lines = install.run("update", "--yes")
-        assert code == 1 and last(lines) == f"Issue: Branch {branch} and origin/{branch} have diverged: reconcile them with git, then update again.", lines
+        assert code == 1 and last(lines) == "Issue: This checkout has commits of its own: update it with git and setup, or go back to the release it is based on, then update again.", lines
+        found = install.request("server-update", {"action": "check"})
+        assert found["available"] is None and "commits of its own" in found["problem"], found
         git("reset", "-q", "--hard", "HEAD~1")
-        git("checkout", "-q", "--detach")
+        git("remote", "rename", "origin", "gone")
+        git("remote", "remove", "gone")
         code, lines = install.run("update", "--yes")
-        assert code == 1 and last(lines) == "Issue: This checkout is not on a branch: check out the branch to follow, then update again.", lines
-        git("checkout", "-q", branch)
-        git("branch", "-q", "--unset-upstream")
-        code, lines = install.run("update", "--yes")
-        assert code == 1 and last(lines) == f"Issue: Branch {branch} tracks no upstream: set one with git branch --set-upstream-to, then update again.", lines
-        git("branch", "-q", "--set-upstream-to", "origin/" + branch)
+        assert code == 1 and last(lines) == "Issue: This checkout has no git remote to get a release from: add one, then update again.", lines
+        git("remote", "add", "origin", str(scratch / "upstream.git"))
+        git("fetch", "-q", "--no-tags", "origin")
+        code, lines = install.run("update", "--yes", "--to", "99.0.0")
+        assert code == 1 and last(lines) == "Issue: Release 99.0.0 is not published. Nothing changed.", lines
         install.busy(project, True)
         code, lines = install.run("update", "--yes")
         assert code == 3 and last(lines) == "Issue: Work is running: run again with --when-idle, or wait until it finishes.", lines
         install.busy(project, False)
         assert head()[:12] == old and install.update_state()["running"]["revision"] == old
-        print("✓ Clone: local changes, a diverged, detached or untracked branch and running work are refused", flush=True)
+        print("✓ Clone: local changes, commits of its own, no remote and running work are refused", flush=True)
 
         # The build fails: the checkout and the web app are restored, the server keeps running.
+        packages()
         server = install.pid()
         index = (tree / "web/dist" / VERSION / "index.html").read_bytes()
         code, lines = install.run("update", "--yes", timeout=900)
@@ -317,14 +366,24 @@ def clone_suite(scratch, port):
         outcome_once(install, "The new version did not build. The previous version keeps running.")
         print("✓ Clone: a build that fails leaves the previous build and the running server in place", flush=True)
 
-        # The fix and a migration; the update waits for running work, then goes through.
+        # The next release: the fix and a migration. Its tag goes on it, and work merged since stays out.
         def probe(p):
-            subprocess.run([*GIT, "-C", str(p), "revert", "--no-edit", "HEAD"], check=True, stdout=subprocess.DEVNULL)
+            source = p / "web/src/attention.ts"
+            source.write_text(source.read_text().replace("\nexport const broken: number = 'not a number'\n", ""))
             (p / f"migrations/{PROBE:04d}_update_probe.sql").write_text("CREATE TABLE update_probe (id integer);\n")
             main = p / "src/main.rs"
             main.write_text(main.read_text() + "// Update probe: the migration above is embedded.\n")
-        new = push(pusher, "Add an update probe migration", probe)
-        assert install.request("server-update", {"action": "check"})["available"]["commits"] == 3
+        push(pusher, "Add an update probe migration", probe)
+        new = raise_version(pusher, PRE2)
+        tag(pusher, PRE2)
+        published(PRE2)
+        packages()
+        push(pusher, "Merged after the release", lambda p: (p / "README.md").open("a").write("not released\n"))
+        # The updater of alpha.18 follows the branch: it must still reach what is there.
+        git("fetch", "-q", "--no-tags", "origin")
+        assert install.request("server-update", {"action": "check"})["available"] == {"version": PRE2}
+        # No branch, as in a checkout of a release's tag, is as good as one.
+        git("checkout", "-q", "--detach")
         proxy = (install.state / "proxy-port").read_text()
         install.busy(project, True)
         waiting = subprocess.Popen([str(tree / "scripts/subfloor"), "update", "--yes", "--when-idle"], cwd=tree,
@@ -339,9 +398,10 @@ def clone_suite(scratch, port):
             if waiting.poll() is None:
                 waiting.kill()
         lines = output.splitlines()
-        assert waiting.returncode == 0 and last(lines) == f"Updated to {VERSION} ({short()}).", lines
+        assert waiting.returncode == 0 and last(lines) == f"Updated to {PRE2} ({short()}).", lines
         after = install.update_state()
         assert after["running"]["revision"] == new and after["running"]["kind"] == "clone", after
+        assert after["running"]["version"] == PRE2 and "not released" not in (tree / "README.md").read_text()
         assert install.pid() != server and (install.state / "proxy-port").read_text() == proxy
         assert migrations(install) == PROBE and install.sql("SELECT to_regclass('update_probe') IS NOT NULL") == "t"
         install.intact(project, decision)
@@ -353,10 +413,35 @@ def clone_suite(scratch, port):
         # The kept build is a stored copy: nothing in it can start a second server.
         assert not os.access(kept / "previous/subfloord", os.X_OK)
         assert not (kept / "database.new").exists() and not (kept / "previous.new").exists()
-        outcome_once(install, f"Updated to {VERSION} ({short()}).")
+        outcome_once(install, f"Updated to {PRE2} ({short()}).")
         assert install.update_state()["available"] is None
-        print("✓ Clone: when idle, fast-forward, real build, restart on the same ports and pairing, data kept, migration applied", flush=True)
-        return tree / "target/debug/subfloord"
+        print("✓ Clone: when idle, the release's tag, real build, restart on the same ports and pairing, data kept, migration applied", flush=True)
+
+        # Past the newest release, by hand: still nothing to offer.
+        built = scratch / "built-server"
+        shutil.copy2(tree / "target/debug/subfloord", built)
+        git("checkout", "-q", branch)
+        git("merge", "-q", "--ff-only", "origin/" + branch)
+        code, lines = install.run("update", "--yes")
+        assert code == 0 and last(lines) == "Already up to date.", lines
+        assert install.request("server-update", {"action": "check"})["available"] is None
+        install.request("server-update", {"action": "close"})
+        print("✓ Clone: a checkout past the newest release has nothing to update to", flush=True)
+
+        # An install from alpha.18: its updater follows the branch, once, and lands on this updater.
+        git("checkout", "-q", "-B", branch, "refs/subfloor/release/v" + PRE2)
+        git("branch", "-q", "--set-upstream-to", "origin/" + branch)
+        (tree / "scripts/update-alpha18").write_bytes(ALPHA18)
+        result = subprocess.run(["bash", str(tree / "scripts/update-alpha18"), "--yes"], cwd=tree, env=install.env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1200)
+        assert result.returncode == 0 and last(result.stdout.splitlines()) == f"Updated to {PRE2} ({short()}).", result
+        assert install.update_state()["running"]["revision"] == head()[:12] != new
+        outcome_once(install, f"Updated to {PRE2} ({short()}).")
+        install.intact(project, decision)
+        code, lines = install.run("update", "--check")
+        assert code == 0 and last(lines) == "Already up to date.", lines
+        print("✓ Clone: the updater of alpha.18 reaches a version that follows releases", flush=True)
+        return built
     finally:
         install.stop()
 
@@ -774,7 +859,12 @@ def check():
     with folder("sf-update-", parent) as name:
         scratch = Path(name)
         try:
-            new_server = clone_suite(scratch, server)
+            listed = Releases(releases)
+            listed.start()
+            try:
+                new_server = clone_suite(scratch, server, listed)
+            finally:
+                listed.stop()
             archive_suite(scratch, server, releases, new_server)
         finally:
             for sign in (signal.SIGTERM, signal.SIGKILL):

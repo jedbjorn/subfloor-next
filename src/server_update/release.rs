@@ -10,6 +10,7 @@
 //!
 //! `subfloord release check|fetch` is how `scripts/subfloor update` uses this
 //! code, so there is one downloader.
+use super::install::{CloneProblem, Target, clone_target};
 use super::version::Release;
 use crate::components::fetch::{
     Evidence, GITHUB, MAX_JSON, MAX_SUMS, Problem, Upstream, listed_sum, release_asset, verify,
@@ -107,6 +108,21 @@ pub fn pick(releases: &[(Release, bool)], current: &Release, to: Option<&Release
     }
 }
 
+/// The release a clone is compared with: the one asked for, or the newest
+/// that is at least the version it was built from. A clone builds from
+/// source, so a release without a download for this platform counts. The
+/// same version counts too: the checkout can be older than its tag.
+pub fn for_clone(releases: &[(Release, bool)], current: &Release, to: Option<&Release>) -> Pick {
+    let all: Vec<_> = releases.iter().map(|(v, _)| (v.clone(), true)).collect();
+    if to.is_some() {
+        return pick(&all, current, to);
+    }
+    match all.into_iter().map(|(v, _)| v).max() {
+        Some(v) if v >= *current => Pick::Newer(v),
+        _ => Pick::Current,
+    }
+}
+
 /// The live release list (the 30 newest), read for `arch`.
 pub async fn releases(upstream: &Upstream, arch: &str) -> Result<Vec<(Release, bool)>, Problem> {
     let repo = repository().ok_or(Problem::Invalid)?;
@@ -190,7 +206,8 @@ pub fn arch() -> &'static str {
     std::env::consts::ARCH
 }
 
-/// `subfloord release check [--to VERSION]` and
+/// `subfloord release check [--to VERSION]`,
+/// `subfloord release clone FOLDER [--to VERSION]` and
 /// `subfloord release fetch VERSION FOLDER`, for scripts/update. One JSON
 /// line on stdout; exit 0 with an answer, 1 with `{"problem": CODE}`, 2 on
 /// wrong arguments. Nothing fetched is printed.
@@ -207,6 +224,11 @@ pub fn main(args: &[String]) -> i32 {
         ["check"] => runtime.block_on(check(&current, None)),
         ["check", "--to", to] => match Release::parse(to) {
             Some(to) => runtime.block_on(check(&current, Some(&to))),
+            None => return usage(),
+        },
+        ["clone", folder] => runtime.block_on(clone(Path::new(folder), &current, None)),
+        ["clone", folder, "--to", to] => match Release::parse(to) {
+            Some(to) => runtime.block_on(clone(Path::new(folder), &current, Some(&to))),
             None => return usage(),
         },
         ["fetch", version, folder] => {
@@ -230,7 +252,9 @@ pub fn main(args: &[String]) -> i32 {
 }
 
 fn usage() -> i32 {
-    eprintln!("Usage: subfloord release check [--to VERSION] | fetch VERSION FOLDER");
+    eprintln!(
+        "Usage: subfloord release check [--to VERSION] | clone FOLDER [--to VERSION] | fetch VERSION FOLDER"
+    );
     2
 }
 
@@ -260,6 +284,66 @@ async fn check(current: &Release, to: Option<&Release>) -> Result<serde_json::Va
         "current": current.to_string(),
         "state": state,
         "newest": newest.map(|v| v.to_string()),
+    }))
+}
+
+/// What a clone can go to, for the app and for scripts/update.
+pub async fn clone_update(
+    root: &Path,
+    current: &Release,
+    to: Option<&Release>,
+) -> Result<(Pick, Option<Target>), CloneUpdate> {
+    let upstream = Upstream::for_updates().map_err(|_| CloneUpdate::List(Problem::Unreachable))?;
+    let list = releases(&upstream, arch())
+        .await
+        .map_err(CloneUpdate::List)?;
+    let picked = for_clone(&list, current, to);
+    let Pick::Newer(version) = &picked else {
+        return Ok((picked, None));
+    };
+    Ok(match clone_target(root, version, current).await {
+        Ok(Some(target)) => (picked, Some(target)),
+        Ok(None) => (Pick::Current, None),
+        Err(p) => return Err(CloneUpdate::Clone(p)),
+    })
+}
+
+/// Why a clone cannot say what it can go to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CloneUpdate {
+    List(Problem),
+    Clone(CloneProblem),
+}
+
+impl CloneUpdate {
+    pub fn code(&self) -> &'static str {
+        match self {
+            CloneUpdate::List(p) => p.code(),
+            CloneUpdate::Clone(CloneProblem::Remote) => "branch",
+            CloneUpdate::Clone(CloneProblem::Diverged) => "diverged",
+            CloneUpdate::Clone(CloneProblem::Unreachable) => "unreachable",
+        }
+    }
+}
+
+async fn clone(
+    root: &Path,
+    current: &Release,
+    to: Option<&Release>,
+) -> Result<serde_json::Value, Problem> {
+    let (state, target) = match clone_update(root, current, to).await {
+        Ok((Pick::Newer(_), target)) => ("newer", target),
+        Ok((Pick::Missing, _)) => ("missing", None),
+        Ok((Pick::Older, _)) => ("older", None),
+        Ok(_) => ("current", None),
+        Err(CloneUpdate::List(p)) => return Err(p),
+        Err(e) => (e.code(), None),
+    };
+    Ok(json!({
+        "current": current.to_string(),
+        "state": state,
+        "newest": target.as_ref().map(|t| t.version.to_string()),
+        "commit": target.map(|t| t.commit),
     }))
 }
 
@@ -350,6 +434,25 @@ mod tests {
             pick(&list, &v("0.4.0-alpha.2"), Some(&v("0.4.0-alpha.1"))),
             Pick::Older
         );
+    }
+
+    #[test]
+    fn a_clone_follows_the_newest_release_whatever_its_downloads() {
+        let list = vec![
+            (v("0.4.0-alpha.1"), true),
+            (v("0.4.0-alpha.3"), false),
+            (v("0.4.0-alpha.2"), true),
+        ];
+        let now = |s: &str| for_clone(&list, &v(s), None);
+        assert_eq!(now("0.4.0-alpha.1"), Pick::Newer(v("0.4.0-alpha.3")));
+        // Its checkout may be older than the tag: Git tells them apart.
+        assert_eq!(now("0.4.0-alpha.3"), Pick::Newer(v("0.4.0-alpha.3")));
+        assert_eq!(now("0.4.0-alpha.4"), Pick::Current);
+        assert_eq!(for_clone(&[], &v("0.4.0"), None), Pick::Current);
+        let to = |s: &str| for_clone(&list, &v("0.4.0-alpha.2"), Some(&v(s)));
+        assert_eq!(to("0.4.0-alpha.3"), Pick::Newer(v("0.4.0-alpha.3")));
+        assert_eq!(to("0.4.0-alpha.1"), Pick::Older);
+        assert_eq!(to("0.5.0"), Pick::Missing);
     }
 
     #[test]

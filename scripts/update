@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Update this install in one command. A clone fast-forwards its branch to the
-# upstream it tracks and rebuilds through setup. A release install downloads
-# the newest release for this platform from the project's GitHub releases
-# (pre-releases count), verifies it like add-on downloads and unpacks it
-# beside the current install. Both keep the old server running while the
+# Update this install in one command, to the newest published release
+# (pre-releases count). A clone goes to that release's tag and rebuilds through
+# setup; commits on its branch that no release has yet are never taken. A
+# release install downloads the release for this platform, verifies it like
+# add-on downloads and unpacks it beside the current install. Both keep the old server running while the
 # new build is prepared, back up the database before the new build starts
 # (it migrates on start), keep the previous build, and restore both when the
 # new server ends, answers as another version or hangs. A slow start is not a
@@ -89,10 +89,6 @@ elif [[ -f Cargo.toml && -e .git ]]; then
 else
     fail "This folder is neither a Subfloor clone nor a release install."
 fi
-if [[ -n $to && $kind == clone ]]; then
-    echo "--to is for release installs; a clone follows the branch its upstream tracks." >&2
-    exit 2
-fi
 if [[ -n $to && ! $to =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
     echo "Choose a version like 0.4.0-alpha.2 for --to." >&2
     exit 2
@@ -151,62 +147,56 @@ if other_install; then
 fi
 
 # ---------- What runs and what is newer ----------
+rc=0
 if [[ $kind == clone ]]; then
-    branch=$(git symbolic-ref -q --short HEAD) ||
-        finish branch 1 "This checkout is not on a branch: check out the branch to follow, then update again."
-    upstream=$(git rev-parse -q --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null) ||
-        finish branch 1 "Branch $branch tracks no upstream: set one with git branch --set-upstream-to, then update again."
-    git fetch --quiet --no-tags 8>&- ||
-        finish unreachable 1 "Could not fetch $upstream: check the network and the remote, then update again."
-    counts=$(git rev-list --left-right --count 'HEAD...@{upstream}') && read -r ahead behind <<< "$counts" &&
-        [[ $ahead =~ ^[0-9]+$ && $behind =~ ^[0-9]+$ ]] ||
-        finish branch 1 "Could not compare $branch with $upstream. Nothing changed."
+    [[ -x $SF_HOST ]] || fail "This clone is not built yet: run ./scripts/subfloor setup, then update again."
+    # The server's own code reads the releases and compares them with this
+    # checkout. It fetches the release's tag and changes nothing else.
+    answer=$("$SF_HOST" release clone "$root" ${to:+--to "$to"} 8>&-) || rc=$?
+    (( rc != 2 )) || fail "This checkout changed since it was built: run ./scripts/subfloor setup, then update again."
     old_head=$(git rev-parse HEAD)
+    branch=$(git symbolic-ref -q --short HEAD) || branch=
     current="$SF_VERSION ($(git rev-parse --short HEAD))"
-    newest=$(git rev-parse --short '@{upstream}')
-    say "Install: clone, branch $branch following $upstream"
-    say "Running: $current"
-    if (( behind == 0 )); then
-        if "$check"; then say "Newest: $current"; fi
-        finish current 0 "Already up to date."
-    fi
-    (( ahead == 0 )) ||
-        finish diverged 1 "Branch $branch and $upstream have diverged: reconcile them with git, then update again."
-    plural=s
-    (( behind > 1 )) || plural=
-    say "Newest: $behind new commit$plural on $upstream ($newest)"
-    "$check" || [[ -z $(git status --porcelain --untracked-files=no) ]] ||
-        finish dirty 1 "The checkout has local changes: commit or stash them, then update again."
+    say "Install: clone${branch:+, branch $branch}, following published releases"
 else
-    rc=0
     answer=$(bin/subfloord release check ${to:+--to "$to"} 8>&-) || rc=$?
     (( rc != 2 )) || { echo "Choose a version like 0.4.0-alpha.2 for --to." >&2; exit 2; }
     current=$(field current <<< "$answer" 2>/dev/null) || current=
     say "Install: release archive for linux-$arch"
-    say "Running: ${current:-unknown}"
-    case $(field problem <<< "$answer" 2>/dev/null) in
-        '') ;;
-        invalid) finish invalid 1 "The release list could not be read. Nothing changed." ;;
-        *) finish unreachable 1 "GitHub releases could not be reached: check the network, then update again." ;;
-    esac
-    newest=$(field newest <<< "$answer")
-    case $(field state <<< "$answer") in
-        newer) say "Newest: $newest" ;;
-        current)
-            if "$check"; then say "Newest: $current"; fi
-            finish current 0 "Already up to date." ;;
-        platform) finish platform 1 "Release $newest has no download for linux-$arch. Nothing changed." ;;
-        # A wrong --to is the caller's, not an outcome for the app.
-        missing) untrack; finish invalid 1 "Release $to is not published. Nothing changed." ;;
-        older) untrack; finish current 1 "$to is not newer than the running $current. Nothing changed." ;;
-        *) finish invalid 1 "The release list could not be read. Nothing changed." ;;
-    esac
+fi
+say "Running: ${current:-unknown}"
+case $(field problem <<< "$answer" 2>/dev/null) in
+    '') ;;
+    invalid) finish invalid 1 "The release list could not be read. Nothing changed." ;;
+    *) finish unreachable 1 "GitHub releases could not be reached: check the network, then update again." ;;
+esac
+newest=$(field newest <<< "$answer" 2>/dev/null) || newest=
+case $(field state <<< "$answer" 2>/dev/null) in
+    newer) say "Newest: $newest" ;;
+    current)
+        if "$check"; then say "Newest: $current"; fi
+        finish current 0 "Already up to date." ;;
+    platform) finish platform 1 "Release $newest has no download for linux-$arch. Nothing changed." ;;
+    # A clone's own answers.
+    diverged) finish diverged 1 "This checkout has commits of its own: update it with git and setup, or go back to the release it is based on, then update again." ;;
+    branch) finish branch 1 "This checkout has no git remote to get a release from: add one, then update again." ;;
+    unreachable) finish unreachable 1 "Could not fetch the release's tag: check the network and the remote, then update again." ;;
+    # A wrong --to is the caller's, not an outcome for the app.
+    missing) untrack; finish invalid 1 "Release $to is not published. Nothing changed." ;;
+    older) untrack; finish current 1 "$to is not newer than the running $current. Nothing changed." ;;
+    *) finish invalid 1 "The release list could not be read. Nothing changed." ;;
+esac
+if [[ $kind == clone ]]; then
+    target=$(field commit <<< "$answer")
+    [[ $target =~ ^[0-9a-f]{40,64}$ ]] || finish invalid 1 "The release could not be verified. Nothing changed."
+    "$check" || [[ -z $(git status --porcelain --untracked-files=no) ]] ||
+        finish dirty 1 "The checkout has local changes: commit or stash them, then update again."
 fi
 if "$check"; then say "Update with ./scripts/subfloor update."; exit 0; fi
 
 if "$dry"; then
     if [[ $kind == clone ]]; then
-        say "Will fast-forward $branch to $upstream and build it with setup while the server keeps running."
+        say "Will bring the checkout to release $newest and build it with setup while the server keeps running."
         say "Will keep the previous build in $upd/previous until the next successful update."
     else
         say "Will download subfloor-next-$newest-linux-$arch.tar.gz, verify it and unpack it, then replace $root in place."
@@ -434,8 +424,13 @@ else
         if [[ -f $previous/setup-build ]]; then cp -a "$previous/setup-build" .local/setup-build; fi
     }
     trap 'restore_build; finish failed 1 "The update was interrupted: the previous build is back and keeps running."' INT TERM HUP
-    git merge --ff-only --quiet '@{upstream}' 8>&- ||
-        { restore_build; finish failed 1 "Could not fast-forward $branch. Nothing changed."; }
+    # The branch, or a checkout without one, goes to the release's commit.
+    # Neither command replaces a file that is not in Git.
+    if git merge-base --is-ancestor HEAD "$target"; then
+        git merge --ff-only --quiet "$target" 8>&-
+    else
+        git reset --quiet --keep "$target" 8>&-
+    fi || { restore_build; finish failed 1 "The checkout could not go to release $newest. Nothing changed."; }
     new_rev=$(git rev-parse --short=12 HEAD)
     new_label="$(source scripts/env; echo "$SF_VERSION") ($(git rev-parse --short HEAD))"
     say "Building $new_label while the server keeps running…"

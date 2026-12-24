@@ -4,7 +4,8 @@
 //!   tag the package script wrote to `VERSION` (the crate version if missing).
 //! - A clone runs `target/{debug,release}/subfloord`; its version is the
 //!   crate version plus the checkout's revision when the server started.
-//!   It is newer when the tracked branch's upstream has commits it lacks.
+//!   It follows published releases like an archive, by their tags: commits on
+//!   its branch that no release has are never offered.
 //!
 //! Anything else (a binary copied elsewhere, a checkout without Git) cannot
 //! update itself.
@@ -163,16 +164,34 @@ fn testing() -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloneProblem {
-    /// Detached, or a branch that tracks no upstream.
-    Branch,
-    /// The checkout has commits its upstream lacks, and the upstream has newer ones.
+    /// No remote to fetch a release from.
+    Remote,
+    /// The checkout has commits of its own that the newer release lacks.
     Diverged,
-    /// The upstream could not be fetched.
+    /// The release's tag could not be fetched.
     Unreachable,
 }
 
-/// The upstream's short revision and how many of its commits this checkout lacks.
-pub async fn clone_check(root: &Path) -> Result<(String, u32), CloneProblem> {
+/// A release a clone can go to: its version, its commit and how many
+/// commits it is ahead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub version: Release,
+    pub commit: String,
+    pub commits: u32,
+}
+
+/// Where the host keeps the tags of releases it looked at, apart from the
+/// person's own tags, which it never writes.
+const RELEASES: &str = "refs/subfloor/release";
+
+/// Compare a checkout with a published release at least as new as what it
+/// was built from. None when the checkout already contains it.
+pub async fn clone_target(
+    root: &Path,
+    version: &Release,
+    current: &Release,
+) -> Result<Option<Target>, CloneProblem> {
     let git = |args: &[&str]| {
         let mut cmd = Command::new("git");
         cmd.arg("-C").arg(root);
@@ -209,46 +228,86 @@ pub async fn clone_check(root: &Path) -> Result<(String, u32), CloneProblem> {
             .flatten()
             .map(|s| s.trim_end().to_owned())
     };
-    run(git(&["symbolic-ref", "-q", "HEAD"]))
-        .await
-        .ok_or(CloneProblem::Branch)?;
-    run(git(&[
-        "rev-parse",
-        "--abbrev-ref",
-        "--symbolic-full-name",
-        "@{upstream}",
-    ]))
-    .await
-    .ok_or(CloneProblem::Branch)?;
-    run(git(&[
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        "--no-write-fetch-head",
-    ]))
-    .await
-    .ok_or(CloneProblem::Unreachable)?;
-    let counts = run(git(&[
-        "rev-list",
-        "--left-right",
-        "--count",
-        "HEAD...@{upstream}",
-    ]))
-    .await
-    .ok_or(CloneProblem::Branch)?;
-    let (ahead, behind) = counts.split_once('\t').ok_or(CloneProblem::Branch)?;
-    let (ahead, behind): (u32, u32) = (
-        ahead.parse().map_err(|_| CloneProblem::Branch)?,
-        behind.parse().map_err(|_| CloneProblem::Branch)?,
-    );
-    if ahead > 0 && behind > 0 {
-        return Err(CloneProblem::Diverged);
+    // The branch's own remote, else origin, else the only one there is.
+    let remotes = run(git(&["remote"])).await.unwrap_or_default();
+    let remotes: Vec<&str> = remotes.lines().filter(|r| !r.starts_with('-')).collect();
+    let branch = run(git(&["symbolic-ref", "-q", "--short", "HEAD"])).await;
+    let tracked = match &branch {
+        Some(b) => run(git(&["config", "--get", &format!("branch.{b}.remote")])).await,
+        None => None,
+    };
+    let remote = remotes
+        .iter()
+        .find(|r| Some(**r) == tracked.as_deref())
+        .or_else(|| remotes.iter().find(|r| **r == "origin"))
+        .or(remotes.first())
+        .ok_or(CloneProblem::Remote)?;
+    // A fork may lack the tag: the project's own repository has it.
+    let tag = version.tag();
+    let reference = format!("{RELEASES}/{tag}");
+    let refspec = format!("+refs/tags/{tag}:{reference}");
+    let home = super::release::repository().map(|r| format!("https://github.com/{r}.git"));
+    let mut fetched = false;
+    for source in [Some((*remote).to_owned()), home].into_iter().flatten() {
+        let fetch = [
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--",
+            &source,
+            &refspec,
+        ];
+        if run(git(&fetch)).await.is_some() {
+            fetched = true;
+            break;
+        }
     }
-    let upstream = run(git(&["rev-parse", "--short=12", "@{upstream}"]))
+    if !fetched {
+        return Err(CloneProblem::Unreachable);
+    }
+    let commit = run(git(&["rev-parse", &format!("{reference}^{{commit}}")]))
         .await
-        .filter(|r| short_revision(r))
-        .ok_or(CloneProblem::Branch)?;
-    Ok((upstream, behind))
+        .filter(|c| short_revision(&c[..c.len().min(40)]))
+        .ok_or(CloneProblem::Unreachable)?;
+    let count = |args: Vec<String>| {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let run = run(git(&args));
+        async move { run.await?.parse::<u32>().ok() }
+    };
+    let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    let commits = count(words(&["rev-list", "--count", &commit, "--not", "HEAD"]))
+        .await
+        .ok_or(CloneProblem::Unreachable)?;
+    // At this release or past it.
+    if commits == 0 {
+        return Ok(None);
+    }
+    // What only this checkout has: not in the release, nor in an earlier one,
+    // nor on the remote's default branch. Updating would lose it.
+    let mut own = words(&["rev-list", "--count", "HEAD", "--not", &commit]);
+    own.extend([format!("--glob={RELEASES}/*"), "--tags=v[0-9]*".into()]);
+    for name in ["HEAD", "main"] {
+        let reference = format!("refs/remotes/{remote}/{name}");
+        if run(git(&["rev-parse", "-q", "--verify", &reference]))
+            .await
+            .is_some()
+        {
+            own.push(reference);
+            break;
+        }
+    }
+    match count(own).await {
+        Some(0) => Ok(Some(Target {
+            version: version.clone(),
+            commit,
+            commits,
+        })),
+        // Built from this very version and changed since: nothing is newer.
+        Some(_) if version == current => Ok(None),
+        Some(_) => Err(CloneProblem::Diverged),
+        None => Err(CloneProblem::Unreachable),
+    }
 }
 
 #[cfg(test)]
