@@ -12,7 +12,7 @@ use super::*;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
-enum Seen {
+enum Found {
     /// Watched it work.
     Seen,
     Failed,
@@ -26,7 +26,7 @@ enum Seen {
 #[serde(deny_unknown_fields)]
 struct Criterion {
     criterion: String,
-    result: Seen,
+    result: Found,
     #[serde(default)]
     note: String,
 }
@@ -46,18 +46,18 @@ pub(super) struct Verified {
 
 impl Verified {
     fn failed(&self) -> bool {
-        self.criteria.iter().any(|c| c.result == Seen::Failed)
+        self.criteria.iter().any(|c| c.result == Found::Failed)
     }
 
     /// Everything that was agreed was seen working.
     pub(super) fn complete(&self) -> bool {
-        !self.criteria.is_empty() && self.criteria.iter().all(|c| c.result == Seen::Seen)
+        !self.criteria.is_empty() && self.criteria.iter().all(|c| c.result == Found::Seen)
     }
 
     fn failures(&self) -> Vec<&Criterion> {
         self.criteria
             .iter()
-            .filter(|c| c.result == Seen::Failed)
+            .filter(|c| c.result == Found::Failed)
             .collect()
     }
 
@@ -69,14 +69,14 @@ impl Verified {
         } else {
             format!(" on {}", self.machines.join(", "))
         };
-        let mut line = match (count(Seen::Failed), count(Seen::Seen)) {
+        let mut line = match (count(Found::Failed), count(Found::Seen)) {
             (0, 0) => "Not verified".to_owned(),
             (0, seen) => format!("Verified{on} · {seen} seen working"),
             (failed, _) => format!("Verification{on} · {failed} failed"),
         };
         for (n, name) in [
-            (count(Seen::Production), "only in production"),
-            (count(Seen::NotVerified), "not verified"),
+            (count(Found::Production), "only in production"),
+            (count(Found::NotVerified), "not verified"),
         ] {
             if n > 0 && line != "Not verified" {
                 line += &format!(" · {n} {name}");
@@ -239,7 +239,7 @@ Host dev evidence: {evidence}
                 "The verification gave no usable result.".into(),
                 vec![Criterion {
                     criterion: "The agreed requirements".into(),
-                    result: Seen::NotVerified,
+                    result: Found::NotVerified,
                     note: String::new(),
                 }],
             )
