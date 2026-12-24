@@ -121,6 +121,33 @@ pub(super) struct Checkout {
     pub base: String,
 }
 
+/// What harnesses and models keep notes, memory, rules and skills in.
+const NOTES: [&str; 10] = [
+    ":(top,glob,icase)**/AGENTS.md",
+    ":(top,glob,icase)**/AGENTS.override.md",
+    ":(top,glob,icase)**/CLAUDE.md",
+    ":(top,glob,icase)**/CLAUDE.local.md",
+    ":(top,glob)**/.claude/**",
+    ":(top,glob)**/.codex/**",
+    ":(top,glob)**/.agents/**",
+    ":(top,glob)**/.opencode/**",
+    ":(top,icase)memory.md",
+    ":(top,icase)rules.md",
+];
+/// New files of those names that the task itself asked for, one path a line.
+const KEEP: &str = ".subfloor-outputs/keep";
+
+/// Whether `list` names this path or a folder it lies in.
+fn kept(list: &str, path: &str) -> bool {
+    list.lines()
+        .map(|line| line.trim().trim_start_matches("./").trim_end_matches('/'))
+        .filter(|line| !line.is_empty())
+        .any(|line| {
+            path.strip_prefix(line)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+}
+
 pub(super) async fn task_tree(dir: &Path, edits: bool) -> Result<String> {
     let path = fs::canonicalize(dir).await?;
     top_level(&path).await?;
@@ -722,9 +749,18 @@ impl Checkout {
         Ok(Self { path, base })
     }
 
+    pub async fn snapshot(&self) -> Result<String> {
+        Ok(self.capture().await?.0)
+    }
+
     // Use a throwaway index. Capture all non-ignored changes without staging
     // files in either the source checkout or the conversation worktree.
-    pub async fn snapshot(&self) -> Result<String> {
+    /// The tree, and the notes of an agent that stay out of it: new files
+    /// under the names harnesses keep instructions and memory in (`NOTES`).
+    /// They go with the chat's worktree. A file the repository already has is
+    /// ordinary work, and so is a new one the task asked for, which the agent
+    /// lists in `KEEP`.
+    pub async fn capture(&self) -> Result<(String, Vec<String>)> {
         let scratch = process::scratch()?;
         let index = scratch.path().join("index");
         let run = |args: &[&str]| {
@@ -745,8 +781,39 @@ impl Checkout {
             ".subfloor-outputs",
         ])
         .await?;
+        let mut list = git(&self.path);
+        list.env("GIT_INDEX_FILE", &index)
+            .args(["diff", "--cached", "--name-only", "-z", "--no-renames"])
+            .args(["--diff-filter=A", "HEAD", "--"])
+            .args(NOTES);
+        let keep = fs::read_to_string(self.path.join(KEEP))
+            .await
+            .unwrap_or_default();
+        let notes: Vec<String> = process::output(&mut list, 4 << 20)
+            .await?
+            .split('\0')
+            .filter(|path| !path.is_empty() && !kept(&keep, path))
+            .map(str::to_owned)
+            .collect();
+        if !notes.is_empty() {
+            let mut drop = git(&self.path);
+            drop.env("GIT_INDEX_FILE", &index).args([
+                "update-index",
+                "--force-remove",
+                "-z",
+                "--stdin",
+            ]);
+            let paths = notes.join("\0") + "\0";
+            let (status, _, _) =
+                process::execute(&mut drop, paths.as_bytes(), |p| process::capture(p, 1024))
+                    .await?;
+            ensure!(
+                status.success(),
+                "Cannot leave the agent's notes out of the change"
+            );
+        }
         let id = run(&["write-tree"]).await?;
-        Ok(id.trim_end().to_owned())
+        Ok((id.trim_end().to_owned(), notes))
     }
 
     // A scratch index alone still lets git add store check output in the
@@ -856,6 +923,67 @@ impl Checkout {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[tokio::test]
+    async fn an_agents_notes_stay_out_and_asked_for_files_stay_in() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let repo = root.path().join("repo");
+        fs::create_dir(&repo)?;
+        initialize(&repo).await?;
+        query(&repo, &["config", "user.name", "Test"]).await?;
+        query(&repo, &["config", "user.email", "test@example.com"]).await?;
+        fs::write(repo.join("AGENTS.md"), "By hand.")?;
+        fs::write(repo.join("app.py"), "1")?;
+        query(&repo, &["add", "."]).await?;
+        query(&repo, &["commit", "-qm", "Start"]).await?;
+        let checkout = Checkout {
+            path: fs::canonicalize(&repo)?,
+            base: query(&repo, &["rev-parse", "HEAD"]).await?,
+        };
+        let names = async |tree: &str| query(&repo, &["ls-tree", "-r", "--name-only", tree]).await;
+        // Work under other names, and an edit of a tracked file, always pass.
+        fs::write(repo.join("AGENTS.md"), "Changed as asked.")?;
+        fs::write(repo.join("app.py"), "2")?;
+        fs::create_dir_all(repo.join("docs/.claude/skills/x"))?;
+        fs::write(repo.join("docs/rules.md"), "A page.")?;
+        let (plain, left) = checkout.capture().await?;
+        assert_eq!(names(&plain).await?, "AGENTS.md\napp.py\ndocs/rules.md");
+        assert!(left.is_empty());
+        for note in [
+            "Memory.md",
+            "docs/CLAUDE.md",
+            "docs/.claude/skills/x/SKILL.md",
+        ] {
+            fs::write(repo.join(note), "Remember this.")?;
+        }
+        // Staged or not.
+        query(&repo, &["add", "Memory.md"]).await?;
+        let (tree, left) = checkout.capture().await?;
+        assert_eq!(tree, plain);
+        assert_eq!(
+            left,
+            [
+                "Memory.md",
+                "docs/.claude/skills/x/SKILL.md",
+                "docs/CLAUDE.md"
+            ]
+        );
+        let text = query(&repo, &["show", &format!("{tree}:AGENTS.md")]).await?;
+        assert_eq!(text, "Changed as asked.");
+        // Nothing is deleted while the chat works.
+        assert!(repo.join("Memory.md").exists());
+        fs::create_dir(repo.join(".subfloor-outputs"))?;
+        fs::write(repo.join(KEEP), "./docs/.claude/\ndocs/CLAUDE.md\n")?;
+        let (tree, left) = checkout.capture().await?;
+        assert_eq!(left, ["Memory.md"]);
+        assert!(names(&tree).await?.contains("docs/CLAUDE.md"));
+        assert!(names(&tree).await?.contains("skills/x/SKILL.md"));
+        // An asked-for removal passes too.
+        fs::remove_file(repo.join("AGENTS.md"))?;
+        let (tree, _) = checkout.capture().await?;
+        assert!(!names(&tree).await?.lines().any(|name| name == "AGENTS.md"));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn submodules_come_with_the_copy_a_check_runs_in() -> Result<()> {

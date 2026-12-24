@@ -829,9 +829,10 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
 
     progress.stage("Recording the candidate and patch");
     out.base = checkout.base.clone();
+    let mut left = Vec::new();
     let capture = async {
-        out.tree = checkout
-            .snapshot()
+        (out.tree, left) = checkout
+            .capture()
             .await
             .context("Cannot snapshot the candidate")?;
         out.diff = checkout.patch(&out.tree).await?;
@@ -855,6 +856,12 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     // Even with a question pending, a candidate holding a vault value stops here.
     out.diff = clean(std::mem::take(&mut out.diff))?;
     out.verification = evidence(&out.base, &out.tree);
+    if !left.is_empty() {
+        out.verification.push_str(&format!(
+            "Left out of the change, as an agent's own notes: {}.\n",
+            left.join(", ")
+        ));
+    }
     if out.question.is_some() {
         out.verification
             .push_str("Stopped before verification for an operator decision.");
