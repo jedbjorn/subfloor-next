@@ -137,7 +137,7 @@ try {
   const card = shared.locator('.board article').filter({hasText:'Long running teammate task'})
   // Solo: both wait for the running Ask. Ahead counts the earlier waiting Build only.
   await card.getByText(/1 ahead/).waitFor()
-  await card.getByText("Waiting for the project's current turn").waitFor()
+  await card.getByText("Waiting for DEV's current turn").waitFor()
   await api(local, 'runs/' + first.id + '/cancel', {})
   await card.getByText(/^Queued · /).waitFor()
   await steer('finish now')

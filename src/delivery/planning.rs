@@ -19,6 +19,9 @@ struct Feasibility {
     #[serde(default)]
     spec: String,
     reason: String,
+    /// What PLN wrote where the work had none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    criteria: String,
     #[serde(default, skip_serializing)]
     units: units::Proposal,
     #[serde(
@@ -81,7 +84,9 @@ impl Publication {
     ) -> Result<Conclusion> {
         // A mini-sprint's spec is what it was started with.
         let agreed: String;
-        let spec = if plan.agreed {
+        let spec = if let Some(corrected) = plan.respecs.last() {
+            &corrected.spec
+        } else if plan.agreed {
             agreed = sqlx::query_scalar("SELECT prompt FROM runs WHERE id=$1")
                 .bind(id)
                 .fetch_one(&mut **tx)
@@ -125,13 +130,22 @@ impl Plan {
         )
     }
     pub(super) fn spec(&self) -> Option<&str> {
-        self.plan.as_ref().map(|plan| plan.decision.spec.as_str())
+        let corrected = self.respecs.last().map(|r| r.spec.as_str());
+        corrected.or_else(|| self.plan.as_ref().map(Specification::spec))
     }
 }
 
 impl Specification {
     pub(super) fn feasible(&self) -> bool {
         self.decision.feasible
+    }
+
+    pub(super) fn spec(&self) -> &str {
+        &self.decision.spec
+    }
+
+    pub(super) fn replace_spec(&mut self, spec: String) {
+        self.decision.spec = spec;
     }
 
     /// The checkout PLN inspected.
@@ -154,6 +168,18 @@ impl Sprint<'_> {
         let (lead, reason) = self.route(job, "PLN", None, primary, policy).await?;
         select(self, job, "review", lead.clone()).await?;
         Ok((lead, reason))
+    }
+
+    /// Whether neither the assignment nor its card says how to tell it works.
+    async fn no_criteria(&self) -> Result<bool> {
+        Ok(!self.request.contains("\n\nAcceptance criteria\n")
+            && !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM runs r JOIN features f ON f.id=r.feature_id
+                 WHERE r.id=$1 AND btrim(f.criteria)<>'')",
+            )
+            .bind(self.id)
+            .fetch_one(&self.app.db)
+            .await?)
     }
 
     /// PLN checks the scope and the test environment and writes the spec.
@@ -188,6 +214,12 @@ impl Sprint<'_> {
             round.push("Live drive");
         }
         round.push("REV");
+        let unproven = self.no_criteria().await?;
+        let criteria = if unproven {
+            "Nobody has written acceptance criteria yet. Write them in criteria as a short Markdown list: what a person can see working when this is done. They become part of the spec and are saved on the Roadmap card.\n"
+        } else {
+            ""
+        };
         let mut work = json!({"round":round, "automatic_repair":self.plan.repairs > 0,
             "typical_review_rounds":TYPICAL_REVIEW_ROUNDS, "on_approval":"PLN conclusion"});
         if let Some(history) = post_plan.and_then(crate::progress::planning_history) {
@@ -203,8 +235,9 @@ Inspect candidate/ at base {base} and the dev readiness below. Promise no proof 
 Dev readiness: {setup}
 After planning: {work}
 While automatic repair is on, each REV request for changes repeats the round. There is no fixed number of rounds: a typical run takes about typical_review_rounds, so judge how many this scope needs. comparable_runs, if given, is the seconds earlier runs took from DEV through conclusion: private context for your own estimate.
-{units}Return one JSON object. Copy the tree. Always fill reason; when feasible is false it gives the blocker and a useful next step. When you have the evidence, add estimate_minutes [low,high]: positive whole wall-clock MINUTES of AI agent execution after this plan, including plausible repair and conclusion, without queue waits, human schedules or manual deployment.
-{{"tree":"{tree}","feasible":true,"spec":"…","reason":"…"}}"#,
+{units}{criteria}Return one JSON object. Copy the tree. Always fill reason; when feasible is false it gives the blocker and a useful next step. When you have the evidence, add estimate_minutes [low,high]: positive whole wall-clock MINUTES of AI agent execution after this plan, including plausible repair and conclusion, without queue waits, human schedules or manual deployment.
+{{"tree":"{tree}","feasible":true,"spec":"…","reason":"…"{field}}}"#,
+            field = if unproven { r#","criteria":"…""# } else { "" },
             guidance = concat!(
                 include_str!("planner.md"),
                 "\n",
@@ -234,6 +267,19 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         let mut decision=decode::<Feasibility>(&result.answer)
             .filter(|f| f.tree==initial.tree && valid(&f.reason) && (!f.feasible || valid(&f.spec)) && !f.spec.contains('\0'))
             .context("PLN did not supply a valid feasibility decision for this checkout. No implementation started.")?;
+        decision.criteria = if unproven && decision.feasible && valid(&decision.criteria) {
+            decision.criteria.trim().to_owned()
+        } else {
+            String::new()
+        };
+        if !decision.criteria.is_empty() {
+            decision.spec = format!(
+                "{}\n\n## Acceptance criteria\n\n{}\n",
+                decision.spec.trim_end(),
+                decision.criteria
+            );
+            planner_records::criteria(self.app, self.id, &decision.criteria).await?;
+        }
         if decision.feasible {
             self.plan.units = std::mem::take(&mut decision.units)
                 .schedule(&result.answer, self.plan.max_units)?;
@@ -298,7 +344,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
                 &format!(
                     "Review history: {}\nHost dev evidence: {}{}",
                     crate::full::lean(job.full.as_ref(), json!(history)),
-                    self.evidence(job, candidate, round),
+                    self.evidence(job, round),
                     self.verified_note()
                 ),
             )

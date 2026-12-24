@@ -29,6 +29,33 @@ pub(crate) async fn changed(tx: &mut Tx<'_>, project: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Save the acceptance criteria PLN wrote on the work's card. What a person
+/// saved there meanwhile stays.
+pub(crate) async fn criteria(app: &crate::App, run: Uuid, text: &str) -> Result<()> {
+    let mut tx = app.db.begin().await?;
+    let (project, feature) = scope(&mut tx, run, "PLN").await?;
+    let saved = sqlx::query(
+        "UPDATE features SET criteria=$2,revision=revision+1,updated_at=now()
+         WHERE id=$1 AND btrim(criteria)='' AND octet_length($2)<=16384",
+    )
+    .bind(feature)
+    .bind(text)
+    .execute(&mut *tx)
+    .await?;
+    if saved.rows_affected() > 0 {
+        changed(&mut tx, project).await?;
+        tx.commit().await?;
+        app.changed();
+    }
+    Ok(())
+}
+
+/// One issue under the same title, however it is spaced or capitalized.
+fn title_key(title: &str) -> String {
+    let words: Vec<_> = title.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
 pub(crate) async fn flags(
     tx: &mut Tx<'_>,
     run: Uuid,
@@ -51,11 +78,7 @@ pub(crate) async fn flags(
     for (title, body) in items {
         // REV reuses the issue title across rounds. Keep the first published
         // details and any subsequent human edits, including resolution.
-        let key = title
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase();
+        let key = title_key(title);
         let id = if let Some(id) = known.get(&key) {
             *id
         } else {
@@ -85,6 +108,44 @@ pub(crate) async fn flags(
         changed(tx, project).await?;
     }
     Ok(ids)
+}
+
+/// The flag for a test that fails without the work's doing. One that is open
+/// under the same title already says it.
+pub(crate) async fn failing(tx: &mut Tx<'_>, run: Uuid, title: &str, why: &str) -> Result<Uuid> {
+    let (project, feature) = scope(tx, run, "REV").await?;
+    let open: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM flags WHERE project_id=$1 AND NOT resolved AND lower(title)=lower($2)
+         ORDER BY updated_at DESC LIMIT 1",
+    )
+    .bind(project)
+    .bind(title.trim())
+    .fetch_optional(&mut **tx)
+    .await?;
+    let id = if let Some(id) = open {
+        id
+    } else {
+        let id = sqlx::query_scalar(
+            "INSERT INTO flags(project_id,feature_id,title,body) VALUES($1,$2,$3,$4) RETURNING id",
+        )
+        .bind(project)
+        .bind(feature)
+        .bind(title.trim())
+        .bind(why.trim())
+        .fetch_one(&mut **tx)
+        .await?;
+        changed(tx, project).await?;
+        id
+    };
+    sqlx::query(
+        "INSERT INTO delivery_flags(run_id,title_key,flag_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+    )
+    .bind(run)
+    .bind(title_key(title))
+    .bind(id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(id)
 }
 
 /// Move the delivery's card, credited and receipted like a move an agent

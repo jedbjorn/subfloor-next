@@ -676,7 +676,7 @@ async fn opencode_listed(app: &App, login: &str, run: Uuid, lead: &Lead) -> Api<
 /// The seat a running delivery stage belongs to, if a model runs it.
 pub(super) fn stage_seat(stage: &str) -> Option<&'static str> {
     match stage {
-        "planning" | "concluding" => Some("PLN"),
+        "planning" | "correcting" | "concluding" => Some("PLN"),
         "development" | "repair" | "verifying" => Some("DEV"),
         "review" => Some("REV"),
         _ => None,

@@ -173,9 +173,12 @@ test -e test_add.py"""
     bad = run("blocked", reviewer=reviewer, repairs=0)
     first, = bad["delivery"]["rounds"]
     labels = ["Lint", "Types", "Build"]
-    receipts(first, labels, "passed passed failed skipped")
+    # Types is red on the base too, so what comes after it still runs.
+    receipts(first, labels, "passed passed failed passed")
     assert first["check"] == "failed" and first["verdict"] == "inconclusive"
-    assert '"passed":true' in bad["verification"] and "ran-last" not in bad["verification"]
+    assert first["before"] == [{"label": "Types", "red": True}]
+    assert '"passed":true' in bad["verification"] and "ran-last" in bad["verification"]
+    assert "The same check fails on the base too, without this change." in bad["verification"]
     assert len(bad["verification"].encode()) <= 65536 and "[Shortened from 157 KiB." in bad["verification"]
     # Whole at its path for each agent, a marked summary where a model is free.
     assert "/full/" in bad["verification"] and ("Summary written by" in bad["verification"]
@@ -194,14 +197,52 @@ python3 -c 'import socket; socket.create_connection(("127.0.0.1", 22), 2)' && ex
                    live_drive=True, repairs=1)
     first, last = repaired["delivery"]["rounds"]
     assert first["tree"] != last["tree"] and first["verdict"] == "changes_requested"
-    receipts(first, labels, "passed passed failed skipped")
+    receipts(first, labels, "passed passed failed passed")
     receipts(last, labels, "passed passed passed passed")
+    assert first["before"] and "before" not in last and "unrelated" not in last
     assert first["drive"]["passed"] and last["drive"]["passed"] and "ran-last" in last["verification"]
     assert repaired["git_handoff"] and repaired["delivery"]["stage"] == "concluded"
     api("state?review="+repaired["id"], remote=h.USER, status=404)
     assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{repaired['id']}'") == "7"
     assert api("runs/"+repaired["id"]+"/patch?round=1", raw=True)[1] != api(
         "runs/"+repaired["id"]+"/patch?round=2", raw=True)[1]
+    # A test that is not from this change: REV judges it, says why, and a flag keeps it.
+    configure([step("Old", "echo old-is-red\nexit 1"), step("Lint")])
+    judged = run(kind="sprint", prompt="REV_UNRELATED", reviewer=reviewer, planner=editor)
+    only, = judged["delivery"]["rounds"]
+    receipts(only, ["Old", "Lint"], "passed failed passed")
+    assert only["check"] == "failed" and only["verdict"] == "approved" and only["before"] == [{"label": "Old", "red": True}]
+    assert only["unrelated"]["title"] == "The old check fails without any change"
+    assert judged["git_handoff"] and judged["delivery"]["stage"] == "concluded"
+    page = api(f"runs/{judged['id']}/report", raw=True)[1].decode()
+    assert "Old failed before this change too." in page and "Not from this change" in page
+    flags = f"SELECT count(*) FROM flags WHERE project_id='{pid}' AND title='The old check fails without any change'"
+    assert sql(flags) == "1"
+    again = run(prompt="REV_UNRELATED", reviewer=reviewer)
+    # Both runs show the flag, and neither says that the check passed.
+    for shown in (judged, again):
+        assert [(f["id"], f["title"]) for f in shown["delivery_flags"]] == [(only["flags"][0], only["unrelated"]["title"])]
+    assert again["progress"] == "REV approved this candidate. The failed check is not from this change."
+    assert again["git_handoff"] and again["delivery"]["rounds"][0]["flags"] == only["flags"] and sql(flags) == "1"
+    # The judgment is part of what was approved: without it the failed check counts.
+    assert sql(f"""BEGIN;
+        UPDATE runs SET delivery=delivery #- '{{rounds,-1,unrelated}}' WHERE id='{again['id']}';
+        UPDATE runs r SET review_fingerprint=reviewed_version(r) WHERE id='{again['id']}';
+        SELECT git_handoff(r,c.project_id) FROM runs r JOIN conversations c ON r.conversation_id=c.id WHERE r.id='{again['id']}';
+        ROLLBACK;""").splitlines()[-2] == "f"
+    # The change broke this one: it passes on the base. An approval that says nothing about it does not count.
+    configure([step("Kept", "grep -Fq 'a - b' calculator.py"), step("Lint")])
+    broke = run("blocked", reviewer=reviewer, repairs=0)
+    only, = broke["delivery"]["rounds"]
+    receipts(only, ["Kept", "Lint"], "passed failed skipped")
+    assert only["before"] == [{"label": "Kept", "red": False}] and only["verdict"] == "inconclusive"
+    assert "The same check passes on the base, without this change." in broke["verification"]
+    # The one verification command is judged the same way.
+    configure([], verify="exit 1")
+    single = run(prompt="REV_UNRELATED", reviewer=reviewer)
+    assert single["git_handoff"] and single["delivery"]["rounds"][0]["before"] == [{"label": "Verification", "red": True}]
+    configure(configured, verify=h.CHECK, packs=[])
+    print("✓ REV judged a check that was red before: approved with the reason and one flag; a check the change broke still counts", flush=True)
     print("✓ Fail-fast delivery, fabricated output, repair, historical patches, Live drive and conclusion", flush=True)
 
     # Only the host's ordered list and sealed rounds can back future exports.

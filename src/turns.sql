@@ -32,7 +32,7 @@ WITH selected AS MATERIALIZED (
             AND EXISTS (SELECT FROM documents d WHERE d.project_id=$2 AND d.feature_id=r.feature_id
                 AND d.kind='spec' AND NOT d.frozen AND d.updated_at>r.created_at)) AS spec_changed,
         CASE WHEN r.delivery IS NULL THEN NULL
-             WHEN $4 IS NOT NULL THEN ((r.delivery - 'decisions' - 'decision_ids') #- '{plan,spec}' #- '{plan,reason}' #- '{conclusion,summary}')
+             WHEN $4 IS NOT NULL THEN ((r.delivery - 'decisions' - 'decision_ids' - 'respecs') #- '{plan,spec}' #- '{plan,reason}' #- '{conclusion,summary}')
                 || jsonb_build_object('units',coalesce((
                     SELECT jsonb_agg(item-'task'-'summary'-'before'-'after' ORDER BY n)
                     FROM jsonb_array_elements(r.delivery->'units') WITH ORDINALITY AS units(item,n)

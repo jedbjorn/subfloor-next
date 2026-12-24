@@ -15,7 +15,7 @@ FROM (
              WHEN EXISTS(SELECT FROM pending_questions q WHERE q.run_id=r.id)
                  OR (NOT r.input_open AND EXISTS(SELECT FROM questions q WHERE q.run_id=r.id AND q.status='open' AND q.due_at>now())) THEN 'waiting'
              WHEN r.delivery IS NULL THEN 'building'
-             ELSE CASE WHEN s.at='planning' THEN 'planning'
+             ELSE CASE WHEN s.at IN ('planning','correcting') THEN 'planning'
                  WHEN s.at IN ('checking','driving','review') THEN 'review'
                  WHEN s.at IN ('development','repair','resuming','continuing') THEN 'building'
                  WHEN s.at='limited' THEN 'paused'

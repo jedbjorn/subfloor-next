@@ -1,5 +1,5 @@
 //! Managing work that runs: pause and resume it or one of its units, change
-//! what starts first, go on without a unit, tell DEV something. The person does it on its
+//! what starts first, go on without a unit, cancel it, tell DEV something. The person does it on its
 //! card; the planner on the person's word in its chat (`routes`). A pause
 //! never cuts a turn off, and nothing here changes the spec or allows a merge.
 use super::Plan;
@@ -35,6 +35,9 @@ pub(super) enum Act {
         sprint: i32,
         unit: i32,
     },
+    Cancel {
+        sprint: i32,
+    },
     Tell {
         sprint: i32,
         #[serde(default)]
@@ -54,6 +57,7 @@ impl Act {
             | Self::Resume { sprint, .. }
             | Self::Order { sprint, .. }
             | Self::Skip { sprint, .. }
+            | Self::Cancel { sprint }
             | Self::Tell { sprint, .. } => *sprint,
         }
     }
@@ -95,7 +99,8 @@ pub(crate) async fn set_skip(
     Ok(Json(json!({"ok":true,"units":out})))
 }
 
-/// The person's unfinished work, its row held.
+/// The person's unfinished work, its row held. Blocked work goes on only at a
+/// usage limit or after its review rounds; any other has ended.
 async fn mine(
     tx: &mut Transaction<'_, Postgres>,
     login: &str,
@@ -106,7 +111,8 @@ async fn mine(
          JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
          WHERE r.id=$1 AND c.owner_login=$2 AND r.conducted AND NOT r.cancel_requested
-           AND r.status IN ('queued','running','blocked') FOR UPDATE OF r FOR SHARE OF c,m",
+           AND (r.status IN ('queued','running') OR (r.status='blocked'
+                AND r.delivery->>'stage' IN ('limited','escalated'))) FOR UPDATE OF r FOR SHARE OF c,m",
     )
     .bind(id)
     .bind(login)
@@ -445,6 +451,7 @@ mod tests {
     fn an_act_names_its_sprint_and_nothing_else() {
         let act = |v: Value| serde_json::from_value::<Act>(v);
         assert_eq!(act(json!({"do":"pause","sprint":3})).unwrap().sprint(), 3);
+        assert_eq!(act(json!({"do":"cancel","sprint":3})).unwrap().sprint(), 3);
         assert!(act(json!({"do":"tell","sprint":3,"unit":2,"text":"EUR"})).is_ok());
         assert!(act(json!({"do":"tell","sprint":3,"text":"EUR","question":"Q57"})).is_ok());
         for bad in [

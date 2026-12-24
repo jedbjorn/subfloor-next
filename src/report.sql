@@ -55,7 +55,7 @@ LEFT JOIN document_numbers sn ON sn.project_id=p.id AND sn.document_id=spec.id
 LEFT JOIN document_numbers gn ON gn.project_id=p.id AND gn.document_id=guide.id
 WHERE r.id=$1 AND c.owner_login=$2 AND r.kind='sprint' AND r.status='verified'
   AND r.finished_at IS NOT NULL AND NOT r.cancel_requested AND NOT r.interrupted
-  AND (r.delivery->>'parallel'='true' OR (named_checks_passed(r.named_checks,r.delivery#>'{rounds,-1,checks}',r.delivery#>>'{rounds,-1,tree}')
+  AND (r.delivery->>'parallel'='true' OR (named_checks_sound(r.named_checks,r.delivery#>'{rounds,-1}')
   AND (r.named_checks='[]' OR r.review_fingerprint=reviewed_version(r)
       OR (r.review_fingerprint IS NULL AND r.diff=''))))
   AND r.delivery->>'stage'='concluded' AND r.delivery#>>'{plan,feasible}'='true'

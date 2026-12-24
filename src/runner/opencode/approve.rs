@@ -58,13 +58,15 @@ impl<'a> Approvals<'a> {
         self.waiting.is_some()
     }
 
-    /// One `session/request_permission` on an editing turn.
+    /// One `session/request_permission` on an editing turn. `busy`: the
+    /// person is answering something else of this turn.
     pub async fn request(
         &mut self,
         cli: &mut Interactive,
         job: &'a Job,
         frame: &Value,
         sid: &str,
+        busy: bool,
     ) -> Result<()> {
         let params = &frame["params"];
         let id = frame["id"].clone();
@@ -80,6 +82,7 @@ impl<'a> Approvals<'a> {
         let key = call["toolCallId"].as_str().unwrap_or_default().to_owned();
         if params["sessionId"] == sid
             && self.waiting.is_none()
+            && !busy
             && self.asked < MOST_ASKED
             && !key.is_empty()
             && let Some(reply) = approval::ask(job, sid, &key, "OpenCode", &what, None).await?

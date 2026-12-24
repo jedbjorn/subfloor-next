@@ -1003,8 +1003,7 @@ pub(crate) async fn enqueue(
     if let Some(launch) = &launch {
         launch.prepare(app, tx, id, login, &mut t).await?;
     }
-    let new_ask = team(&mode)
-        && t.kind == "ask"
+    let new_ask = t.kind == "ask"
         && t.request_id.is_some()
         && t.conversation_id.is_none()
         && t.feature_id.is_none()
@@ -1013,11 +1012,15 @@ pub(crate) async fn enqueue(
         && t.max_units.is_none();
     let source = if let Some(review) = &t.spec_review {
         if !new_ask || t.role.as_deref() != Some("REV") || t.stream_split.is_some() {
-            return Err(bad("Send a spec review from Docs as a new Team REV Ask."));
+            return Err(bad("Send a spec review from Docs as a new REV Ask."));
         }
         Some(review.source(tx, id).await?)
     } else if let Some(split) = &t.stream_split {
-        if !new_ask || t.role.as_deref() != Some("PLN") || t.expected_plan_revision.is_none() {
+        if !team(&mode)
+            || !new_ask
+            || t.role.as_deref() != Some("PLN")
+            || t.expected_plan_revision.is_none()
+        {
             return Err(bad("Ask PLN for a split from the Team roadmap."));
         }
         Some(split.source(tx, id, login, rid).await?)
@@ -1089,8 +1092,8 @@ pub(crate) async fn enqueue(
         (cid, role)
     } else {
         let role = t.role.as_deref().unwrap_or("DEV");
-        if !matches!(role, "ADM" | "DEV" | "PLN") && !(team(&mode) && role == "REV") {
-            return Err(bad("Role unavailable for this mode."));
+        if !matches!(role, "ADM" | "DEV" | "PLN" | "REV") {
+            return Err(bad("Choose PLN, DEV, REV or ADM."));
         }
         if let Some(key) = &t.starter
             && !crate::starters::available(key, role, admin_grant.is_some())
@@ -1126,9 +1129,9 @@ pub(crate) async fn enqueue(
     if (t.setup || t.role.as_deref() == Some("ADM")) && role != "ADM" {
         return Err(bad("Choose an ADM conversation for this request."));
     }
-    if launch.is_some() && (t.role.as_ref() != Some(&role) || (!team(&mode) && role == "REV")) {
+    if launch.is_some() && t.role.as_ref() != Some(&role) {
         return Err(conflict(
-            "The chat role changed. Check the current conversation and project mode.",
+            "The chat role changed. Check the current conversation.",
         ));
     }
     if (t.kind != "ask" && role != "DEV") || (t.kind == "sprint" && !team(&mode)) {
@@ -1361,7 +1364,8 @@ pub(crate) async fn cancel_run(app: &App, login: &str, id: Uuid) -> Api<()> {
         status=CASE status WHEN 'running' THEN 'running' ELSE 'cancelled' END
         FROM conversations c
         WHERE c.id=runs.conversation_id AND c.owner_login=$1 AND runs.id=$2
-          AND (status IN ('queued','running') OR (status='blocked' AND resume_at IS NOT NULL))
+          AND (status IN ('queued','running') OR (status='blocked'
+               AND (resume_at IS NOT NULL OR runs.delivery->>'stage'='escalated')))
           AND (EXISTS(SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=c.owner_login)
                OR (c.project_id IS NULL AND c.role='OPS' AND c.owner_login=$3))
         RETURNING runs.conversation_id")

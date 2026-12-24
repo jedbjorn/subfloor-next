@@ -22,7 +22,7 @@ use super::super::{
     Job, Progress,
     lead_tools::{self, Answer, LeadTools, Open},
 };
-use super::sandbox::PROXY;
+use super::{outside, sandbox::PROXY};
 use crate::{
     research::{
         mcp::{self, Call, Message},
@@ -32,7 +32,13 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    collections::{HashSet, VecDeque},
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::{mpsc, oneshot};
 
 /// The server's name in the config, and the prefix of its tools' names.
@@ -113,6 +119,10 @@ impl ToolServer for Server {
 pub(super) struct Daemon {
     tools: LeadTools,
     names: Vec<String>,
+    /// The turn may ask to write outside its checkout; the prompt loop
+    /// answers those calls (`outside`).
+    outside: bool,
+    folders: VecDeque<outside::Call>,
     /// Held while the lease is: the route reaches it through a weak link.
     server: Option<Arc<Server>>,
     lease: Option<proxy::Lease>,
@@ -126,10 +136,18 @@ pub(super) struct Daemon {
 impl Daemon {
     pub(super) fn new(job: &Job) -> Self {
         let tools = LeadTools::new(job);
-        let names = tools.names().into_iter().map(tool_name).collect();
+        let outside = outside::offered(job);
+        let names = tools
+            .names()
+            .into_iter()
+            .chain(outside.then_some(outside::TOOL))
+            .map(tool_name)
+            .collect();
         Self {
             tools,
             names,
+            outside,
+            folders: VecDeque::new(),
             server: None,
             lease: None,
             calls: None,
@@ -141,7 +159,12 @@ impl Daemon {
 
     /// Whether the run gets the server.
     pub(super) fn offered(&self) -> bool {
-        self.tools.any()
+        self.tools.any() || self.outside
+    }
+
+    /// The next request for a folder outside the checkout.
+    pub(super) fn folder(&mut self) -> Option<outside::Call> {
+        self.folders.pop_front()
     }
 
     /// Mint this run's lead lease. Nothing when the job is
@@ -168,6 +191,7 @@ impl Daemon {
             .specs()
             .into_iter()
             .map(|s| json!({"name":s.name,"description":s.description,"inputSchema":s.schema}))
+            .chain(self.outside.then(outside::listing))
             .collect()
     }
 
@@ -273,6 +297,7 @@ impl Daemon {
     /// research run keeps going.
     pub(super) fn abandon(&mut self) {
         self.open.clear();
+        self.folders.clear();
     }
 
     /// Answer the next call, finish an open one, or drop those OpenCode
@@ -305,6 +330,14 @@ impl Daemon {
                     self.messages <= MAX_MESSAGES,
                     "Too many OpenCode tool requests"
                 );
+                if self.outside && call.name == outside::TOOL {
+                    self.folders.push_back(outside::Call {
+                        id: call.id,
+                        arguments: call.arguments,
+                        answer: reply,
+                    });
+                    return Ok(());
+                }
                 ensure!(self.tools.handles(&call.name), UNOFFERED);
                 // OpenCode names no call; its JSON-RPC ids are unique within
                 // the process, so a repeated id is a replay.

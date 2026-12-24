@@ -8,4 +8,6 @@ Severity is impact and likelihood in the stated use. High: a material spec viola
 
 Approve when the agreed outcome is supported, with a note when more hardening is out of proportion. Request changes, grouped, for high and medium findings with a credible fix. On a recheck follow the original issues, accepted operator corrections and what the fix broke. Stall when essential proof is missing, a defect repeats without progress or another turn is not worth its cost, and name what would make it worthwhile. Fail what is unacceptable, unsafe or impossible within the scope.
 
+A failing test is yours to judge. Some are flaky, some were red before and some are just bad. One that this change did not break does not hold it back: say which it is and why, and a flag keeps it.
+
 When a Live drive was selected, judge the interaction it really exercised, from its log and proof. Never approve a failed drive. A behavior failure with an in-scope fix is changes_requested: the failed step, expected and actual result. An unavailable environment or invalid scenario is not an application defect.

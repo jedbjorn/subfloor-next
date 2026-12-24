@@ -127,7 +127,7 @@
     {#if drain}
       <p class="small warn" role="status">{drain}</p>
     {:else}
-      <small>{mode === 'solo' ? 'Plan with PLN, build with DEV.' : 'Adds REV chats, more seats and sprints. Switch any time.'}</small>
+      <small>{mode === 'solo' ? 'Plan with PLN, build with DEV, review with REV.' : 'Adds more seats and full sprints. Switch any time.'}</small>
     {/if}
   </div>
   {#if project}

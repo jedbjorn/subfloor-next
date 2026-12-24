@@ -4,7 +4,7 @@
   import Check from '@lucide/svelte/icons/check'
   import ListChecks from '@lucide/svelte/icons/list-checks'
   import Pencil from '@lucide/svelte/icons/pencil'
-  import { api, ApiError, message, allRoles, roles, type Role } from './api'
+  import { api, ApiError, message, allRoles, type Role } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { behind, models, initialSelection, workloads, providers, type Provider, type Workload } from './models.svelte'
   import { asFallback, chosen, codexEfforts, codexFamily, type ChosenLead } from './leadChoices'
@@ -118,7 +118,6 @@
         {const preset = $derived(models.preset(role, workload))}
         <div class="role">
           <div class="row"><b class="mono accent">{role}</b><h3>{names[role]}</h3>
-            {#if !roles(ws.project!.mode).includes(role)}<small class="dim">{'Reviews in Solo'}</small>{/if}
           </div>
           <div class="lead">
             {#if models.missing(role, workload)}

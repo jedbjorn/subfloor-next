@@ -1,0 +1,205 @@
+//! YOLO work that keeps failing its review. From `escalation::SPEC_ROUNDS` on
+//! the spec is the likely problem: PLN corrects it, and the work goes on by
+//! itself. Every `AGAIN_AFTER` rounds after that PLN looks again. The person
+//! is asked only when PLN says no spec can help. Without YOLO nothing here
+//! runs: the work stops and asks.
+use super::*;
+
+/// One correction. Its spec replaces the one before.
+#[derive(Serialize, Deserialize, Clone)]
+pub(super) struct Respec {
+    /// The review round it followed.
+    pub(super) round: usize,
+    pub(super) spec: String,
+    /// What changed and why, for DEV, REV and the person.
+    pub(super) changes: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reply {
+    tree: String,
+    #[serde(default)]
+    spec: String,
+    changes: String,
+}
+
+/// The stage of work whose next step is PLN's correction.
+pub(super) const STAGE: &str = "correcting";
+
+impl Sprint<'_> {
+    /// PLN's model: its seat on this work, or the project's own where the
+    /// work has none (a unit, DEV's mini-sprint).
+    async fn corrector(&self) -> Result<(Lead, Option<Policy>)> {
+        let (primary, fallback) = if let Some(planner) = &self.plan.planner {
+            (planner.clone(), self.plan.planner_fallback.clone())
+        } else {
+            let mut tx = self.app.db.begin().await?;
+            let seat = models::seat(&mut tx, self.project, self.login, "PLN", "big").await?;
+            let (lead, _, fallback) = models::select(
+                self.app,
+                &mut tx,
+                self.project,
+                self.login,
+                "PLN",
+                None,
+                Some(&seat),
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("{}", e.1))?;
+            (lead, fallback)
+        };
+        let policy = fallback.map(|fallback| Policy {
+            primary: primary.clone(),
+            fallback,
+        });
+        Ok((primary, policy))
+    }
+
+    /// PLN corrects the spec after round `attempt`, or hands it to the person.
+    pub(super) async fn respec_step(
+        &mut self,
+        job: &mut Job,
+        attempt: usize,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<()> {
+        let candidate = self.saved_candidate(attempt).await?;
+        let seen = self.plan.counted(attempt);
+        let Ok((primary, policy)) = self.corrector().await else {
+            return self.ask_person(attempt).await;
+        };
+        let (lead, reason) = self.route(job, "PLN", None, &primary, policy).await?;
+        select(self, job, "review", lead).await?;
+        self.save(
+            STAGE,
+            &format!("PLN is correcting the spec after round {seen} of review"),
+            None,
+        )
+        .await?;
+        runner::confirm_delivery(job, &candidate).await?;
+        let round = &self.plan.rounds[attempt];
+        let history: Vec<_> = self
+            .plan
+            .rounds
+            .iter()
+            .map(|r| json!({"tree":r.tree,"assessment":r.assessment,"check":r.check,"used":r.verified}))
+            .collect();
+        job.prompt = format!(
+            r#"Subfloor. Role PLN. Spec correction.
+{guidance}
+{yolo}{communication}
+{bounds}
+REV has not approved this work in {seen} rounds. That many rounds usually mean the spec is the problem: it asks for something unclear, contradictory, out of reach or beside the point. Inspect candidate/, changes.patch and the review history, find what keeps it from approval and correct the spec so that DEV can finish. Settle what is unclear, change or drop what does not hold, and keep what the person asked for. DEV goes on from the current candidate with your spec, and REV judges against it.
+{unit}Agreed requirements: {scope}
+Review history: {history}
+Host dev evidence: {evidence}
+Return one JSON object. Copy the tree. spec is the whole corrected spec in Markdown. It is shared with the project: only behavior, requirements and test guidance, no private requests, secrets, operator paths, chat or logs. changes says in a few plain sentences what you changed and why, as public as the spec. Only when no spec can help, because a person has to decide or supply something, leave spec empty and say in changes what is needed.
+{{"tree":"{tree}","spec":"…","changes":"…"}}"#,
+            guidance = include_str!("planner.md"),
+            yolo = self.plan.yolo_guidance(),
+            communication = self.communication(),
+            bounds = bounds(job),
+            unit = if self.plan.part.is_some() {
+                "This is one unit of a sprint: correct what concerns this unit and leave the rest of the spec as it is.\n"
+            } else {
+                ""
+            },
+            scope = self.scope(job).await?,
+            history = crate::full::lean(job.full.as_ref(), json!(history)),
+            evidence = self.evidence(job, round),
+            tree = candidate.tree,
+        );
+        self.begin(job, "PLN", None, "respec", attempt, reason.as_deref())
+            .await?;
+        let phase = self.independent(&candidate, None, &self.plan.rounds[attempt]);
+        let mut result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
+        self.keep_liberties(&mut result.answer).await?;
+        self.record(job, "plan", &result, reason.as_deref()).await?;
+        runner::confirm_delivery(job, &candidate).await?;
+        let reply = decode::<Reply>(&result.answer)
+            .filter(|r| r.tree == candidate.tree && valid(&r.spec) && valid(&r.changes));
+        let Some(reply) = reply else {
+            return self.ask_person(attempt).await;
+        };
+        let objections = self.plan.open_points(attempt);
+        self.plan.correct(attempt + 1, reply.spec, reply.changes);
+        self.plan
+            .escalations
+            .push(Escalation::corrected(attempt + 1, objections));
+        self.plan.continued_after = seen;
+        self.save(
+            "resuming",
+            &format!("PLN corrected the spec after round {seen} of review"),
+            None,
+        )
+        .await
+    }
+
+    /// What corrections DEV, REV and PLN are told of: this work's own, and
+    /// for a unit those the sprint's other units led to.
+    pub(super) async fn corrections(&self) -> Result<Option<Value>> {
+        let own = self.plan.respecs.iter();
+        let mut made: Vec<_> = own
+            .map(|r| json!({"after_round":r.round,"changes":r.changes,"in_spec":true}))
+            .collect();
+        if self.plan.part.is_some() {
+            made.extend(
+                sibling_changes(&self.app.db, self.id)
+                    .await?
+                    .into_iter()
+                    .map(|(unit, changes)| json!({"unit":unit,"changes":changes})),
+            );
+        }
+        Ok((!made.is_empty()).then(|| {
+            json!({"note":"PLN corrected the spec while it was built. Where the spec, the assignment or an older finding says otherwise, the correction counts.",
+                "made":made})
+        }))
+    }
+}
+
+/// The corrections of the units of the sprint this run is, or is a unit of,
+/// without its own.
+pub(super) async fn sibling_changes(
+    db: impl sqlx::PgExecutor<'_>,
+    run: Uuid,
+) -> sqlx::Result<Vec<(i32, String)>> {
+    sqlx::query_as(
+        "SELECT i.unit,x.item->>'changes' FROM runs me
+         JOIN work_items i ON i.run_id=coalesce(me.sprint_run,me.id)
+         JOIN runs u ON u.id=i.unit_run AND u.id<>me.id
+         CROSS JOIN LATERAL jsonb_array_elements(coalesce(u.delivery->'respecs','[]')) WITH ORDINALITY x(item,n)
+         WHERE me.id=$1 ORDER BY i.unit,x.n",
+    )
+    .bind(run)
+    .fetch_all(db)
+    .await
+}
+
+impl Plan {
+    fn correct(&mut self, round: usize, spec: String, changes: String) {
+        if let Some(plan) = &mut self.plan {
+            plan.replace_spec(spec.clone());
+        }
+        self.respecs.push(Respec {
+            round,
+            spec,
+            changes: changes.trim().into(),
+        });
+    }
+
+    /// The joined sprint takes over what its units' reviews corrected, so its
+    /// own review and the published spec have it.
+    pub(super) fn take_corrections(&mut self, made: &[(i32, String)]) {
+        let (false, Some(plan)) = (made.is_empty(), &mut self.plan) else {
+            return;
+        };
+        let lines: String = made
+            .iter()
+            .map(|(unit, changes)| format!("- Unit {unit}: {changes}\n"))
+            .collect();
+        plan.replace_spec(format!(
+            "{}\n\n## Corrected while it was built\n\nWhere the text above says otherwise, this counts.\n\n{lines}",
+            plan.spec().trim_end()
+        ));
+    }
+}

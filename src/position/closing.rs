@@ -1,6 +1,6 @@
 //! The hidden closing turn. Every decision is read from the database, so a
 //! restart picks up where the server stopped. It takes no seat and no turn
-//! of the project: Solo mode's one turn is the person's.
+//! of the project: in Solo mode each role's one turn is the person's.
 use super::TASK;
 use crate::{
     App,

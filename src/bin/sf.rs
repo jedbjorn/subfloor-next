@@ -433,7 +433,7 @@ struct Handoff {
     #[arg(long, requires = "plan")]
     plan_effort: Option<String>,
 }
-/// Solo: DEV 1, REV 1 for reviewed Builds. Small team: PLN 1, DEV 2, REV 1.
+/// Solo: PLN 1, DEV 1, REV 1. Small team: PLN 1, DEV 2, REV 1.
 /// Large team: PLN 2, DEV 4, REV 3.
 #[derive(Clone, Copy, ValueEnum, serde::Serialize)]
 #[serde(rename_all = "lowercase")]

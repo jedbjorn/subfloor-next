@@ -187,6 +187,34 @@ pub(crate) async fn always_allowed(
     .await
 }
 
+/// The turn that follows a command allowed after its own turn had ended.
+fn late(question: &str) -> String {
+    format!(
+        "The person allowed this command in Check in: {question}\nRun it now and finish the task."
+    )
+}
+
+/// Whether this turn is the one that follows the person's late yes to exactly
+/// this command. The words alone prove nothing: the question has to have run
+/// out in this chat.
+pub(crate) async fn allowed_later(job: &crate::runner::Job, command: &str) -> sqlx::Result<bool> {
+    let Some(inbox) = &job.inbox else {
+        return Ok(false);
+    };
+    let (prompt, asked) = sqlx::query_as::<_, (String, Vec<String>)>(
+        "SELECT r.prompt,ARRAY(SELECT q.fields#>>'{0,question}' FROM run_questions q
+             JOIN runs b ON b.id=q.run_id AND b.question_set_aside
+             WHERE q.conversation_id=r.conversation_id AND q.run_id<>r.id AND q.status='expired'
+               AND q.fields#>>'{0,header}'='Command' AND q.fields#>>'{0,command}'=$2)
+         FROM runs r WHERE r.id=$1",
+    )
+    .bind(inbox.run)
+    .bind(command)
+    .fetch_one(&inbox.app.db)
+    .await?;
+    Ok(asked.iter().any(|question| prompt == late(question)))
+}
+
 /// Keep the person's "always" for this command in the turn's project.
 pub(crate) async fn allow_always<'a>(
     db: impl sqlx::PgExecutor<'a>,
@@ -279,9 +307,7 @@ async fn decide(
         allow_always(&mut *tx, id, &command).await?;
     }
     let receipt = if decision.allow {
-        let prompt = format!(
-            "The person allowed this command in Check in: {question}\nRun it now and finish the task."
-        );
+        let prompt = late(&question);
         let selection =
             crate::models::Selection::continuing(workload.unwrap_or_else(|| "medium".into()), id);
         let turn = crate::api::Turn::follow_up(conversation, kind, prompt, selection);

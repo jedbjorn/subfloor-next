@@ -23,6 +23,8 @@ pub(crate) enum Next {
     Review(usize),
     /// DEV repairs round n's findings, making round n + 1.
     Repair(usize),
+    /// PLN corrects the spec after round n (YOLO, `respec`).
+    Respec(usize),
     /// A DEV seat uses round n's approved candidate on a running copy.
     Verify(usize),
     /// The host brings approved work to a default branch that moved.
@@ -45,6 +47,7 @@ impl Next {
             Self::Check(_) => "check",
             Self::Review(_) => "review",
             Self::Repair(_) => "repair",
+            Self::Respec(_) => "respec",
             Self::Verify(_) => "verify",
             Self::Sync => "sync",
             Self::Conclude => "conclude",
@@ -55,7 +58,11 @@ impl Next {
 
     pub(crate) fn round(&self) -> Option<usize> {
         match self {
-            Self::Check(n) | Self::Review(n) | Self::Repair(n) | Self::Verify(n) => Some(*n),
+            Self::Check(n)
+            | Self::Review(n)
+            | Self::Repair(n)
+            | Self::Respec(n)
+            | Self::Verify(n) => Some(*n),
             _ => None,
         }
     }
@@ -71,7 +78,7 @@ impl Next {
     /// candidate came from, as it did inside the DEV turn; settling takes none.
     pub(crate) fn seat(&self) -> Option<&'static str> {
         match self {
-            Self::Plan | Self::Conclude => Some("PLN"),
+            Self::Plan | Self::Respec(_) | Self::Conclude => Some("PLN"),
             Self::Review(_) | Self::Liberties => Some("REV"),
             Self::Settle => None,
             _ => Some("DEV"),
@@ -88,6 +95,7 @@ impl Next {
             Self::Check(n) => format!("Round {} check", n + 1),
             Self::Review(n) => format!("Round {} review", n + 1),
             Self::Repair(n) => format!("Round {} repair", n + 1),
+            Self::Respec(_) => "PLN spec correction".into(),
             Self::Verify(_) => "Verification".into(),
             Self::Sync => "Sync with the default branch".into(),
             Self::Conclude => "PLN conclusion".into(),
@@ -106,6 +114,7 @@ impl Next {
             "check" => Self::Check(round()?),
             "review" => Self::Review(round()?),
             "repair" => Self::Repair(round()?),
+            "respec" => Self::Respec(round()?),
             "verify" => Self::Verify(round()?),
             "sync" => Self::Sync,
             "conclude" => Self::Conclude,
@@ -146,6 +155,7 @@ impl Plan {
                 "develop" => Some(Next::Develop),
                 "repair" => Some(Next::Repair(pause.at.round)),
                 "review" => Some(Next::Review(pause.at.round)),
+                "respec" => Some(Next::Respec(pause.at.round)),
                 "verify" => Some(Next::Verify(pause.at.round)),
                 "conclude" => Some(Next::Conclude),
                 _ => None,
@@ -157,6 +167,9 @@ impl Plan {
         // The operator said keep going after a review check-in.
         if let Some(round) = self.resume_after() {
             return Some(Next::Repair(round));
+        }
+        if self.stage == respec::STAGE {
+            return self.rounds.len().checked_sub(1).map(Next::Respec);
         }
         if self.ending.is_some() {
             // YOLO work checks its liberties before the ending is written.
@@ -247,6 +260,8 @@ impl Plan {
                 "verified",
                 if self.rounds[attempt].kept() {
                     sync::KEPT
+                } else if self.rounds[attempt].unrelated().is_some() {
+                    "REV approved this candidate. The failed check is not from this change."
                 } else {
                     "Dev verification passed and REV approved this candidate."
                 },
@@ -448,6 +463,12 @@ impl Sprint<'_> {
                 self.candidate_ready(job, repaired, reason, attempt + 1)
                     .await
             }
+            Next::Respec(attempt) => {
+                job.session = None;
+                job.inbox = None;
+                job.mixed = None;
+                self.respec_step(job, *attempt, stop).await
+            }
             Next::Verify(attempt) => {
                 job.session = None;
                 job.inbox = None;
@@ -604,6 +625,7 @@ impl Sprint<'_> {
                 .any(|line| line == "GIT binary patch"),
             check: "pending".into(),
             checks: Vec::new(),
+            before: Vec::new(),
             verification: String::new(),
             verified: None,
             reviewer: None,
@@ -697,7 +719,13 @@ impl Sprint<'_> {
         stop: &mut watch::Receiver<bool>,
     ) -> Result<()> {
         if self.plan.rounds[attempt].check == "pending" {
-            let candidate = self.unchecked(attempt).await?;
+            let mut candidate = self.unchecked(attempt).await?;
+            // What an earlier round found on the same base still holds.
+            candidate.before = self.plan.rounds[..attempt]
+                .iter()
+                .filter(|r| r.base == candidate.base)
+                .flat_map(|r| r.before.iter().cloned())
+                .collect();
             // Confirm availability before running checks on behalf of REV.
             // Legacy review-only sprints check first, as before.
             if !self.plan.legacy && self.plan.needs_review(attempt) {
@@ -724,6 +752,11 @@ impl Sprint<'_> {
             round.reviewer = None;
             round.route_reason = None;
             round.checks = std::mem::take(&mut candidate.checks);
+            round.before = if candidate.verified {
+                Vec::new()
+            } else {
+                std::mem::take(&mut candidate.before)
+            };
             round.verification = candidate.verification.replace('\0', "");
             round.check = if candidate.verified {
                 "passed"
@@ -822,6 +855,7 @@ impl Sprint<'_> {
         let verdict = assessment.verdict;
         self.weigh_checks(attempt, verdict).await;
         self.assess(job, &candidate, attempt, assessment).await?;
+        candidate.verified = self.plan.rounds[attempt].sound();
         self.verdict(job, &candidate, attempt, verdict).await
     }
 
@@ -1122,6 +1156,35 @@ mod tests {
             "rounds":[round("passed", Some("changes_requested"))],
             "escalations":[{"round":1,"objections":"x","rewrite":false,"choice":"go","auto":true}]}));
         assert_eq!(auto.next(), Some(Next::Repair(0)));
+        // Where the spec is the likely problem PLN corrects it first.
+        let correcting = plan(json!({"yolo":true,"stage":"correcting",
+            "rounds":[round("passed", Some("changes_requested"))]}));
+        let step = correcting.next().unwrap();
+        assert_eq!((&step, step.seat()), (&Next::Respec(0), Some("PLN")));
+        assert_eq!(Next::from_row("respec", Some(0), None), Some(step));
+    }
+
+    #[test]
+    fn a_corrected_spec_replaces_the_one_before() {
+        let planner = json!({"provider":"claude","model":null,"effort":null});
+        let mut sprint = plan(
+            json!({"planner":planner,"plan":{"planner":planner,"route_reason":null,
+            "tree":"t","feasible":true,"spec":"Add tax.","reason":"r"}}),
+        );
+        sprint.take_corrections(&[]);
+        assert_eq!(sprint.spec(), Some("Add tax."));
+        sprint.take_corrections(&[(2, "Tax is shown per line.".into())]);
+        let spec = sprint.spec().unwrap();
+        assert!(
+            spec.starts_with("Add tax.\n") && spec.ends_with("- Unit 2: Tax is shown per line.\n")
+        );
+        // The spec that is published is the record's own.
+        let mut saved = serde_json::to_value(&sprint).unwrap();
+        assert_eq!(saved["plan"]["spec"], spec);
+        // A mini-sprint has no planned spec: the correction is its first.
+        saved["plan"] = Value::Null;
+        saved["respecs"] = json!([{"round":8,"spec":"Add tax once.","changes":"c"}]);
+        assert_eq!(plan(saved).spec(), Some("Add tax once."));
     }
 
     #[test]

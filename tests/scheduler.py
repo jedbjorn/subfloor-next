@@ -160,15 +160,21 @@ def exercise(h, calculator, fresh):
         assert done(build, "verified")["delivery"]["rounds"][-1]["verdict"] == "approved"
     print("✓ Reviewed Builds took three of four turns; an Ask started beside them; the fourth waited", flush=True)
 
-    # Solo runs one turn at a time.
+    # Solo runs one turn per role at a time: a question to another role never waits for it.
     first = turn(charlie, "ask", "Where is add? HOLD:" + name("s1"))
     running(first, "s1")
     second = turn(charlie, "ask", "Where is subtract?", "claude")
-    held(second, "Waiting for the project's current turn")
+    held(second, "Waiting for DEV's current turn")
+    others = [turn(charlie, "ask", "What now? HOLD:" + name("s" + role), role=role) for role in ("PLN", "REV")]
+    for other, role in zip(others, ("PLN", "REV")):
+        running(other, "s" + role)
+    release("sPLN", "sREV")
+    for other in others:
+        done(other)
     release("s1")
     done(first)
     done(second)
-    print("✓ Solo ran one turn at a time", flush=True)
+    print("✓ Solo ran one turn per role: PLN and REV answered beside DEV", flush=True)
 
     # Two DEV chats in a Small team run together; a third waits for a seat. The browser shows it.
     request(f"projects/{alpha['id']}/team", {"mode": "small"})

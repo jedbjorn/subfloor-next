@@ -2,7 +2,7 @@
 
 A sprint or mini-sprint launched with yolo delivers without stopping to ask:
 a step that would ask decides and declares a liberty, review check-ins
-continue on their own until the spec point at round 8, a needed key still
+continue on their own, PLN corrects the spec at round 8, a needed key still
 goes to Check in, and before the work settles one cheap REV check on the Quick
 fix preset marks each liberty against the code. Markers: tests/fixture_yolo.py.
 """
@@ -126,8 +126,24 @@ def exercise(h, project):
     assert marks(done) == [("host", "Host")], marks(done)
     print("✓ Under YOLO the round-5 check-in continued by itself and was listed as a liberty", flush=True)
 
-    # 7. Round 8, where the spec is the likely problem, still stops and asks.
-    row = wait(mini("Never approved. REV_REJECT"), "blocked", timeout=240)
+    # 7. Round 8, where the spec is the likely problem: PLN corrects it and the
+    # work goes on, with DEV's mini-sprint (no planner) and with a sprint.
+    for started in (mini, sprint):
+        done = wait(started("Never approved as written. REV_REJECT"), "verified", timeout=400)
+        d = done["delivery"]
+        assert len(d["rounds"]) == 9, len(d["rounds"])
+        assert [(e["round"], e.get("corrected", False)) for e in d["escalations"]] == [(5, False), (8, True)]
+        assert [r["round"] for r in d["respecs"]] == [8] and "respec:complete" in steps(done), steps(done)
+        noted, = [i for i in d["liberties"]["items"] if i["what"].startswith("PLN corrected the spec after round 8")]
+        assert noted["why"].startswith("One regression test is enough"), noted
+        assert not done.get("question")
+    assert "SPEC_FIXED" in d["plan"]["spec"] and done["git_handoff"]
+    published = sql(f"SELECT body FROM documents WHERE id='{d['conclusion']['spec_id']}'")
+    assert "SPEC_FIXED" in published, published
+    print("✓ Under YOLO PLN corrected the spec at round 8 and the work went on to approval, spec published", flush=True)
+
+    # 8. When no spec can help, it stops and asks as before.
+    row = wait(mini("Never approved. REV_REJECT SPEC_HOPELESS"), "blocked", timeout=240)
     d = row["delivery"]
     assert d["stage"] == "escalated" and len(d["rounds"]) == 8, d["stage"]
     assert [e.get("auto", False) for e in d["escalations"]] == [True, False]
@@ -135,4 +151,4 @@ def exercise(h, project):
     request(f"runs/{row['id']}/escalation", {"choice": "stop", "round": 8})
     stopped = wait(row, "blocked")
     assert stopped["delivery"]["liberties"]["skipped"] == "The work ended before the check could run."
-    print("✓ Under YOLO round 8 still stopped for the operator; stopping kept the liberties unchecked", flush=True)
+    print("✓ When PLN could not help either, round 8 stopped for the operator; stopping kept the liberties unchecked", flush=True)

@@ -1,4 +1,5 @@
 """Review rounds have no cap: after a stretch without approval the operator decides."""
+import json
 import time
 
 
@@ -83,6 +84,20 @@ def exercise(h, project):
     answer(row, "go", 3, status=409)
     assert not any(i["id"] == row["id"] for i in request("check-in")["questions"])
     print("✓ Stopping after a review check-in ends the delivery with every round kept", flush=True)
+
+    # PLN cancels work that waits here. Of work that has ended it never says
+    # that it paused or went on.
+    h.ask_after(pid, 1)
+    waiting, _ = asked(launch("Cover additions once more. REV_ROUNDS"), 1)
+    gone, no = (current(r)["work_ref"]["number"] for r in (stopped, waiting))
+    acts = {"do": "pause", "sprint": gone}, {"do": "resume", "sprint": gone}, {"do": "cancel", "sprint": no}
+    said = request(runs, {"kind": "ask", "role": "PLN", "selection": claude, "prompt": "MANAGE_DIRECTIVE " + json.dumps(acts)})
+    ended = "Nothing changed. This work has ended or is no longer yours."
+    assert wait(said, "complete")["answer"].splitlines() == [
+        ended, ended, f"Sprint #{no} is cancelled. What it built so far stays in its chat."]
+    wait(waiting, "cancelled")
+    assert current(stopped)["status"] == "blocked" and not current(stopped)["on_hold"]
+    print("✓ PLN cancelled the sprint that waited after its review, and said that the ended one did not change", flush=True)
 
     # By round eight the spec is the likely problem: a third choice cancels the
     # sprint for a rewrite, while the running sprint keeps its launch spec.

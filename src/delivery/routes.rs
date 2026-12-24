@@ -234,9 +234,9 @@ impl Offer {
         .await
         .map_err(|_| UNAVAILABLE.to_owned())?
         .ok_or_else(|| format!("#{number} is not active work of yours in this project."))?;
-        if !conducted && !matches!(act, Act::Tell { .. }) {
+        if !conducted && !matches!(act, Act::Tell { .. } | Act::Cancel { .. }) {
             return Err(format!(
-                "{label} #{number} is one turn without review. It can only be told something, or stopped in its chat."
+                "{label} #{number} is one turn without review. It can only be told something or cancelled."
             ));
         }
         let what = |unit: &Option<i32>| match unit {
@@ -276,6 +276,12 @@ impl Offer {
                     "{label} #{number} goes on without unit {}.",
                     out.join(" and ")
                 )
+            }
+            Act::Cancel { .. } => {
+                crate::api::cancel_run(app, &self.login, id)
+                    .await
+                    .map_err(why)?;
+                format!("{label} #{number} is cancelled. What it built so far stays in its chat.")
             }
             Act::Tell {
                 unit,
@@ -398,6 +404,6 @@ impl Offer {
     }
 }
 
-const ACTS: &str = r#"When it asks you to act on this work, reply the same way with "manage" in place of "route": a list of {"do":"pause","sprint":N,"unit":U} (no unit: all of it), {"do":"resume",…} (also to keep going after review rounds), {"do":"order","sprint":N,"units":[U,…]} (what starts first), {"do":"skip","sprint":N,"unit":U} (go on without a stuck unit and what needs it), {"do":"tell","sprint":N,"unit":U,"text":"…"} (steer DEV, in the operator's sense; add "question":"Q57" only when the text answers that open question of DEV). Changing the spec stays theirs, and so does merging, except what starting it already allowed."#;
+const ACTS: &str = r#"When it asks you to act on this work, reply the same way with "manage" in place of "route": a list of {"do":"pause","sprint":N,"unit":U} (no unit: all of it), {"do":"resume",…} (also to keep going after review rounds), {"do":"order","sprint":N,"units":[U,…]} (what starts first), {"do":"skip","sprint":N,"unit":U} (go on without a stuck unit and what needs it), {"do":"cancel","sprint":N} (stop all of it for good; to make it wait, pause), {"do":"tell","sprint":N,"unit":U,"text":"…"} (steer DEV, in the operator's sense; add "question":"Q57" only when the text answers that open question of DEV). Changing the spec stays theirs, and so does merging, except what starting it already allowed."#;
 const NOTHING: &str = "Nothing changed.";
 const UNAVAILABLE: &str = "The server could not save it. Try again.";

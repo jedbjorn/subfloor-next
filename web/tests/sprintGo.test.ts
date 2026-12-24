@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { matchFeatures, sprintCommand, sprintScope } from '../src/sprintGo.ts'
+import { matchFeatures, openBlockers, sprintCommand, sprintScope } from '../src/sprintGo.ts'
 import type { Project } from '../src/api.ts'
 import { emptyPlan, type Feature } from '../src/planning.ts'
 
@@ -76,6 +76,15 @@ test('stale or invalid settings cannot authorize a different workflow', () => {
   const command = sprintCommand('sprint feature 42 go')!
   for (const override of [{mode: 'solo' as const}, {verify: ''}, {dev_paused: true}])
     assert(sprintScope(command, plan, { ...project, ...override }).issue)
-  for (const override of [{ status: 'shipped' as const }, { criteria: ' ' }, { blockers: ['missing'] }, { summary: '🌱'.repeat(8192) }])
+  for (const override of [{ status: 'shipped' as const }, { summary: '🌱'.repeat(8192) }])
     assert(sprintScope(command, { ...plan, features: [{ ...feature, ...override }] }, project).issue)
+})
+
+test('open blockers and missing criteria are shown and stop nothing', () => {
+  const command = sprintCommand('sprint feature 42 go')!
+  const waiting = { ...feature, criteria: ' ', blockers: ['b', 'c'] }
+  const others = [{ ...feature, id: 'b', number: 7, title: 'Tax' }, { ...feature, id: 'c', number: 8, status: 'shipped' as const }]
+  const full = { ...plan, features: [waiting, ...others] }
+  assert.equal(sprintScope(command, full, project).issue, undefined)
+  assert.deepEqual(openBlockers(waiting, full), ['Not shipped yet: #7 Tax.'])
 })

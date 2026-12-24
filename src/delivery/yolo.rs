@@ -16,9 +16,9 @@
 //! full command access whatever the project's setting (`active`).
 //!
 //! Review check-ins: the setting is the person's "go" given in advance for
-//! the round-5 style check-ins (each recorded as a liberty); from the
-//! rewrite-the-spec point (`escalation::SPEC_ROUNDS`) the work still stops
-//! and asks.
+//! the round-5 style check-ins (each recorded as a liberty); from the point where
+//! the spec is the likely problem (`escalation::SPEC_ROUNDS`) PLN corrects the
+//! spec and the work goes on (`respec`).
 use super::*;
 
 /// Every model step of YOLO work starts with this.
@@ -215,12 +215,25 @@ impl Plan {
             .iter()
             .filter(|e| e.auto)
             .map(|e| Item {
-                what: format!(
-                    "Kept going after round {} of review without approval, without asking you.",
-                    e.round
-                ),
+                what: if e.corrected {
+                    format!(
+                        "PLN corrected the spec after round {} of review, without asking you.",
+                        e.round
+                    )
+                } else {
+                    format!(
+                        "Kept going after round {} of review without approval, without asking you.",
+                        e.round
+                    )
+                },
                 place: String::new(),
-                why: if e.objections.is_empty() {
+                why: if let Some(made) = e
+                    .corrected
+                    .then(|| self.respecs.iter().find(|r| r.round == e.round))
+                    .flatten()
+                {
+                    clip(&made.changes)
+                } else if e.objections.is_empty() {
                     String::new()
                 } else {
                     clip(&format!("REV still objected: {}", e.objections))

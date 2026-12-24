@@ -190,6 +190,8 @@ pub struct Outcome {
     pub held: Option<String>,
     pub verification: String,
     pub checks: Vec<checks::Receipt>,
+    /// The failed checks, and whether each failed on the base too.
+    pub before: Vec<checks::Before>,
     pub verified: bool,
     pub blocked: bool,
     pub success: bool,
@@ -677,6 +679,7 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         held: None,
         verification: String::new(),
         checks: Vec::new(),
+        before: Vec::new(),
         verified: false,
         blocked: false,
         success: true,
@@ -980,33 +983,65 @@ async fn verify(
         progress.stage("Running the configured checks in separate workspaces");
         let current = || crate::delivery::current(&binding.app, binding.run);
         let candidate = &out;
-        let evidence = checks::run(check, &binding.list, tree, |script, n, limit| async move {
-            let keep = Keep::check(job, n);
-            progress.touch();
-            current().await?;
-            confirm(checkout, candidate).await?;
-            let result = if let Some(remote) = &job.remote {
-                remote
-                    .verify(
-                        checkout,
-                        tree,
-                        &script,
-                        &job.packs,
-                        dev::Verification::Named,
-                        &keep,
-                    )
-                    .await?
-            } else {
-                let script = local_script(&script, job.bot_pr);
-                verify_copy(checkout, tree, &script, &job.packs, keep, current).await?
-            };
-            confirm(checkout, candidate).await?;
-            current().await?;
-            Ok(result.report(job.full.as_ref(), limit).await)
-        })
+        let known = std::sync::Mutex::new(Vec::new());
+        let known = &known;
+        let evidence = checks::run(
+            check,
+            &binding.list,
+            tree,
+            |script, n, limit| async move {
+                let keep = Keep::check(job, n);
+                let whole = script.clone();
+                progress.touch();
+                current().await?;
+                confirm(checkout, candidate).await?;
+                let result = if let Some(remote) = &job.remote {
+                    remote
+                        .verify(
+                            checkout,
+                            tree,
+                            &script,
+                            &job.packs,
+                            dev::Verification::Named,
+                            &keep,
+                        )
+                        .await?
+                } else {
+                    let script = local_script(&script, job.bot_pr);
+                    verify_copy(checkout, tree, &script, &job.packs, keep, current).await?
+                };
+                confirm(checkout, candidate).await?;
+                current().await?;
+                let (passed, mut log) = result.report(job.full.as_ref(), limit).await;
+                if reviewed
+                    && !passed
+                    && let Some((was, note)) =
+                        before(job, checkout, candidate, &whole, n, limit / 3).await
+                {
+                    known.lock().unwrap_or_else(|e| e.into_inner()).push(was);
+                    let room = log.floor_char_boundary(limit.saturating_sub(note.len()));
+                    log.truncate(room);
+                    log += &note;
+                    current().await?;
+                }
+                Ok((passed, log))
+            },
+            |n| {
+                // It was red before this change: the next checks can still say
+                // something about it.
+                let label = checks::label(Some(binding), n);
+                known
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .any(|b: &checks::Before| b.red && b.label == label)
+            },
+        )
         .await?;
+        let was = std::mem::take(&mut *known.lock().unwrap_or_else(|e| e.into_inner()));
         out.verification.push_str(&evidence.log);
         out.checks = evidence.checks;
+        out.before = was;
         out.success = evidence.passed;
         out.verified = evidence.passed;
         out.blocked = evidence.blocked;
@@ -1055,6 +1090,15 @@ async fn verify(
         }
     };
     out.verification.push_str(&log);
+    if reviewed
+        && !passed
+        && !out.blocked
+        && let Some((was, note)) =
+            before(job, checkout, &out, check, 1, crate::full::WHOLE / 3).await
+    {
+        out.verification.push_str(&note);
+        out.before = vec![was];
+    }
     let after = checkout
         .snapshot()
         .await
@@ -1073,6 +1117,70 @@ async fn verify(
         "Dev check did not verify this candidate"
     });
     Ok(out)
+}
+
+/// Whether the nth check, which failed on the candidate, fails on its base
+/// too, and what to add to its log. An earlier round on the same base has
+/// answered already. None where that cannot be told: a bot's code runs no
+/// more than it must, and a check that cannot start says nothing.
+async fn before(
+    job: &Job,
+    checkout: &git::Checkout,
+    candidate: &Outcome,
+    script: &str,
+    n: usize,
+    limit: usize,
+) -> Option<(checks::Before, String)> {
+    if job.bot_pr {
+        return None;
+    }
+    let label = checks::label(job.named_checks.as_ref(), n);
+    let said = |red: bool| {
+        if red {
+            "The same check fails on the base too, without this change."
+        } else {
+            "The same check passes on the base, without this change."
+        }
+    };
+    if let Some(known) = candidate.before.iter().find(|b| b.label == label) {
+        return Some((known.clone(), format!("\n\n{}\n", said(known.red))));
+    }
+    let tree = git::tree(checkout, &candidate.base).await.ok()?;
+    let mut keep = Keep::check(job, n);
+    keep.name = keep.name.replace(".log", "-before.log");
+    let ran = if let Some(remote) = &job.remote {
+        remote
+            .verify(
+                checkout,
+                &tree,
+                script,
+                &job.packs,
+                if job.named_checks.is_some() {
+                    dev::Verification::Named
+                } else {
+                    dev::Verification::Reviewed
+                },
+                &keep,
+            )
+            .await
+    } else {
+        verify_copy(checkout, &tree, script, &job.packs, keep, || async {
+            Ok(())
+        })
+        .await
+    }
+    .ok()?;
+    let (passed, log) = ran.report(job.full.as_ref(), limit).await;
+    let was = checks::Before {
+        label,
+        red: !passed,
+    };
+    let note = if passed {
+        format!("\n\n{}\n", said(false))
+    } else {
+        format!("\n\n{}\n{log}", said(true))
+    };
+    Some((was, note))
 }
 
 // Both a user-supplied check and an explicit background command may execute

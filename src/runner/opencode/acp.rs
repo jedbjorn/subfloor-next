@@ -1,6 +1,6 @@
 //! A single outstanding ACP request. Never dispatch client tools, expose
 //! arbitrary provider errors or accept a result on behalf of another ID.
-use super::{approve::Approvals, lead::Daemon};
+use super::{approve::Approvals, lead::Daemon, outside::Folders};
 use crate::{
     runner::{Job, Progress, WORK, process::Interactive, reading::Reading},
     steering,
@@ -915,14 +915,14 @@ fn a_review_receipt_needs_a_finished_read_of_the_patch() {
     }
 }
 
-pub(super) async fn prompt(
+pub(super) async fn prompt<'a>(
     cli: &mut Interactive,
     (sid, handle): (&str, uuid::Uuid),
     (model, host): (&str, &str),
-    job: &Job,
+    job: &'a Job,
     progress: &Progress,
     daemon: &mut Daemon,
-    (mut receipt, children): (Option<&mut Receipt>, &mut Children),
+    (mut receipt, children, folders): (Option<&mut Receipt>, &mut Children, &mut Folders<'a>),
 ) -> Result<(String, Value, bool)> {
     let inbox = job.inbox.as_ref();
     let mut id = 4;
@@ -981,13 +981,20 @@ pub(super) async fn prompt(
                 frame=cli.recv()=>frame?,
                 served=daemon.serve(progress), if daemon.offered()=>{
                     served?;
+                    while let Some(call) = daemon.folder() {
+                        folders.ask(cli, job, sid, call, approvals.waiting()).await?;
+                    }
                     continue;
                 }
                 reply=approvals.reply(), if approvals.waiting()=>{
                     approvals.send(cli, job, reply?).await?;
                     continue;
                 }
-                _=async { if !queued { steering::notified(inbox).await } },if interrupt.is_none() && !approvals.waiting()=>{
+                reply=folders.next(), if folders.waiting()=>{
+                    folders.settle(cli, job, reply?).await?;
+                    continue;
+                }
+                _=async { if !queued { steering::notified(inbox).await } },if interrupt.is_none() && !approvals.waiting() && !folders.waiting()=>{
                     queued=false;
                     if let Some(input)=inbox.unwrap().take().await? {
                         if ended.is_none() { cli.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}})).await?; }
@@ -1001,7 +1008,8 @@ pub(super) async fn prompt(
                 && frame.get("id").is_some()
                 && job.shell()
             {
-                approvals.request(cli, job, &frame, sid).await?;
+                let busy = folders.waiting();
+                approvals.request(cli, job, &frame, sid, busy).await?;
                 continue;
             }
             // Its own question tool is off: agents ask with the daemon's.
@@ -1051,6 +1059,7 @@ pub(super) async fn prompt(
             answer.update(&frame, sid, model, progress)?;
         };
         approvals.withdraw(job).await?;
+        folders.withdraw(job).await?;
         // OpenCode waits for no tool answer once its prompt has ended.
         daemon.abandon();
         let cancelled = interrupt.is_some() && (response["stopReason"] == "cancelled" || waited);

@@ -103,11 +103,11 @@ impl Command {
                 number
             }
         };
-        let (id, title, summary, criteria, status, blocked) =
-            sqlx::query_as::<_, (Uuid, String, String, String, String, bool)>(
-                "SELECT f.id,f.title,f.summary,f.criteria,f.status,
-                EXISTS(SELECT FROM feature_blockers b JOIN features dep ON dep.id=b.blocker_id
-                       WHERE b.feature_id=f.id AND dep.status<>'shipped')
+        // Open blockers never refuse a start: the preview and PLN's linked
+        // scope show them.
+        let (id, title, summary, criteria, status) =
+            sqlx::query_as::<_, (Uuid, String, String, String, String)>(
+                "SELECT f.id,f.title,f.summary,f.criteria,f.status
              FROM feature_numbers n JOIN features f ON f.id=n.feature_id
              WHERE n.project_id=$1 AND n.number=$2 AND ($3::uuid IS NULL OR n.feature_id=$3)",
             )
@@ -124,22 +124,11 @@ impl Command {
                 "Choose an open feature or reopen this card on the Roadmap.",
             ));
         }
-        if blocked {
-            return Err(conflict(
-                "Review the pending blockers on this feature before starting a sprint.",
-            ));
+        turn.prompt = format!("{title}\n{summary}").trim().to_owned();
+        // Without any, PLN writes them with the spec (`delivery::planning`).
+        if !criteria.trim().is_empty() {
+            turn.prompt += &format!("\n\nAcceptance criteria\n{}", criteria.trim());
         }
-        if criteria.trim().is_empty() {
-            return Err(bad(
-                "Save acceptance criteria on this feature before starting a sprint.",
-            ));
-        }
-        let scope = format!("{title}\n{summary}");
-        turn.prompt = format!(
-            "{}\n\nAcceptance criteria\n{}",
-            scope.trim(),
-            criteria.trim()
-        );
         if turn.prompt.len() > 32768 {
             return Err(bad(
                 "Shorten the feature scope and acceptance criteria to 32 KiB combined.",

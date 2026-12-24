@@ -47,6 +47,15 @@ async fn query(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(value.strip_suffix('\n').unwrap_or(&value).to_owned())
 }
 
+/// The tree of a commit.
+pub(super) async fn tree(checkout: &Checkout, commit: &str) -> Result<String> {
+    query(
+        &checkout.path,
+        &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
+    )
+    .await
+}
+
 async fn top_level(dir: &Path) -> Result<()> {
     let root = query(dir, &["rev-parse", "--show-toplevel"])
         .await

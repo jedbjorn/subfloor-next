@@ -14,6 +14,7 @@ pub(crate) mod manage;
 mod merge;
 pub(crate) mod parallel;
 mod planning;
+mod respec;
 mod review;
 pub(crate) mod routes;
 mod steps;
@@ -67,6 +68,9 @@ pub(crate) struct Plan {
     continued_after: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     escalations: Vec<Escalation>,
+    /// PLN's corrections of the spec, the latest last (`respec`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    respecs: Vec<respec::Respec>,
     /// YOLO: deliver without stopping to ask (`yolo`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) yolo: bool,
@@ -154,6 +158,9 @@ struct Round {
     check: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     checks: Vec<runner::checks::Receipt>,
+    /// The checks that failed, and whether each failed before this work too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    before: Vec<runner::checks::Before>,
     verification: String,
     reviewer: Option<Lead>,
     route_reason: Option<String>,
@@ -327,6 +334,7 @@ pub(crate) async fn plan(
         review_rounds: rounds,
         continued_after: 0,
         escalations: Vec::new(),
+        respecs: Vec::new(),
         yolo,
         liberties: None,
         paused: None,
@@ -789,6 +797,9 @@ impl Sprint<'_> {
         if let Some(part) = &self.plan.part {
             scope["sprint_unit"] = lean(part.judged());
         }
+        if let Some(corrections) = self.corrections().await? {
+            scope["spec_corrections"] = corrections;
+        }
         Ok(scope.to_string())
     }
 
@@ -896,6 +907,13 @@ impl Sprint<'_> {
         }
         if !flags.is_empty() {
             round.flags = planner_records::flags(&mut tx, self.id, &flags).await?;
+        }
+        if let Some((title, why)) = round.unrelated() {
+            let flag = planner_records::failing(&mut tx, self.id, title, why).await?;
+            round.flags.push(flag);
+        }
+        let flagged = !round.flags.is_empty();
+        if flagged {
             runner::confirm_delivery(job, candidate).await?;
         }
         sqlx::query("UPDATE runs SET delivery=$2 WHERE id=$1")
@@ -904,10 +922,10 @@ impl Sprint<'_> {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        if flags.is_empty() {
-            self.app.private_changed(self.login);
-        } else {
+        if flagged {
             self.app.changed();
+        } else {
+            self.app.private_changed(self.login);
         }
         Ok(())
     }
@@ -1110,7 +1128,7 @@ Major findings: {findings}
                     .context("Missing findings")?
                     .corrections()
             ),
-            evidence = self.evidence(job, candidate, round)
+            evidence = self.evidence(job, round)
         );
         // A repair resumed after a limit or a switch keeps its edits on disk.
         let carried = self.carry.as_ref().is_some_and(|p| p.at.step == "repair");

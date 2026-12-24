@@ -210,7 +210,7 @@ Checks W16 W13 W01 U09
 ## See which dev checks ran
 
 1. A single verification command works on its own. For separate results, open **Admin → Environments → Configure → Additional checks · Advanced**. Choose **Add check**, enter a short name and a command, then **Save changes**. Update older paired runners first.
-2. **Verification** always runs first. Add up to 12 checks. Move them into the order you want. Each starts from its own copy of the same candidate. A failed or blocked step skips those after it.
+2. **Verification** always runs first. Add up to 12 checks. Move them into the order you want. Each starts from its own copy of the same candidate. A failed or blocked step skips those after it, unless it fails without the change too: then the next ones still run, and REV judges it.
 3. In **Review → Verification results**, compare individual checks on the original and the repaired candidates. Each shows its time and outcome. Open **Verification log** for the combined output.
 4. The sprint report keeps the results for each round. After integration, **Git handoff → Integration** checks the actual commit and keeps a separate record.
 
@@ -294,7 +294,7 @@ Checks W24 W05 W17 Q05
 
 ## Start a sprint from chat
 
-1. In a Team project with a saved dev check, use the number on a Roadmap card with acceptance criteria. The number stays with the feature when you move it.
+1. In a Team project with a saved dev check, use the number on a Roadmap card. Without acceptance criteria PLN writes them first. The number stays with the feature when you move it.
 2. In an idle chat, type **sprint. feature 42. go** with your number. **/sprint #42** works too. Add **with live drive** or **without live drive** for a one-off exception. The composer shows the feature, target, role presets, repair allowance and maximum turns. **Customize** lets you change this assignment.
 3. Send once. The sprint opens in a new DEV chat. With GitHub connected its PR merges once it is approved, verified and its checks pass, unless [merging deploys to a server](delivery.md#merge-a-pull-request-subfloor-opened); choose **Pause merges** on the sprint card to keep it for yourself. It takes the scope from the feature, including linked decisions and specs. The original conversation stays separate. If the title matches several cards, choose the number first. A running agent still receives live steering.
 
@@ -307,8 +307,8 @@ Checks W21 W22 W06 W07 Q05
 
 ## Plan a Team sprint
 
-1. An admin can choose **Settings → General → Project mode → Small team** or **Large team**, then **Save changes**. A team adds REV chats, more seats and full sprints. It keeps existing conversations and memberships. Switching to a smaller team lets running work finish on the seats it drops.
-2. Choose **Roadmap → Add feature**. Record acceptance criteria and link decisions and blockers. On the card, use **New document → Spec** or **Link document**, then **Plan with PLN**. Use **Start sprint from plan** under one reply to adopt its editable text. The rest of the planning chat stays private.
+1. An admin can choose **Settings → General → Project mode → Small team** or **Large team**, then **Save changes**. A team adds more seats and full sprints. It keeps existing conversations and memberships. Switching to a smaller team lets running work finish on the seats it drops.
+2. Choose **Roadmap → Add feature**. Record acceptance criteria, or leave them to PLN, and link decisions and blockers. On the card, use **New document → Spec** or **Link document**, then **Plan with PLN**. Use **Start sprint from plan** under one reply to adopt its editable text. The rest of the planning chat stays private.
 3. You can also use **Sprints → Start sprint**, or [ask a role](#let-a-role-open-the-launch-form) and get the same form filled in. Confirm scope, acceptance criteria, **Linked scope** when present and the model for each role. Any number of linked specs and decisions can go to review; what does not fit the prompt reaches the agents as files.
 4. With a saved check, a sprint plans with PLN and reviews with REV. For one DEV assignment keep **Single unit**. For several, choose a ceiling under **DEV work units**. **More options** holds **Plan and conclude with PLN**, **Independent review with REV**, automatic repair and the dev check. The bottom line shows the typical turn count. Nothing limits the whole sprint; a step that makes no progress for 2 hours stops. The examples use shorter limits for testing.
 5. Choose **Start sprint** to authorize the work. PLN writes the spec and assesses feasibility. An infeasible plan stops before DEV.
@@ -335,7 +335,7 @@ Checks V03 V06 V10 W06 W18
 
 1. Open **Sprints → Review run → Requirements**. DEV implements the agreed change. REV independently inspects the exact tree, patch, spec, accepted corrections and dev evidence in a fresh read-only session. DEV’s answer and private tool history stay out of that review.
 2. REV can approve, request changes, reject or stall. A fix request groups high and medium findings into one DEV repair. High includes serious damage or a material spec failure. Medium covers concrete problems a user could encounter. Low findings become shared **Flags** of low priority.
-3. Each repair gets fresh checks and another REV decision. Live drive always includes automatic repair; for other reviewed work you can turn it off. There is no fixed number of rounds. Most work takes 3 or 4. After 5 without approval, then every 3, **Check in** asks whether to keep going or stop. By round 8 the spec is the likely problem: a feature sprint can be cancelled and the spec rewritten with PLN. With **YOLO** on, the round-5 check-in goes on by itself and the work ends with a checked list of the [liberties taken](delivery.md#yolo-deliver-without-stopping-to-ask); round 8 and sign-ins still ask.
+3. Each repair gets fresh checks and another REV decision. Live drive always includes automatic repair; for other reviewed work you can turn it off. There is no fixed number of rounds. Most work takes 3 or 4. After 5 without approval, then every 3, **Check in** asks whether to keep going or stop. By round 8 the spec is the likely problem: a feature sprint can be cancelled and the spec rewritten with PLN. With **YOLO** on, the round-5 check-in goes on by itself and the work ends with a checked list of the [liberties taken](delivery.md#yolo-deliver-without-stopping-to-ask); at round 8 PLN corrects the spec and the work goes on. Sign-ins still ask.
 4. **REV stalled** records the reviewer’s judgment. **Changes requested** can remain at the spending limit. A missing provider, unavailable runner or timeout has a separate explanation. Inspect the evidence before deliberately starting new work.
 
 REV also looks for services doing the same work. A useful consolidation can go to **Flags** while the sprint closes. If two workers process the same job twice, REV can request a fix for the duplicate work.

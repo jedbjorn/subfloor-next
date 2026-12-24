@@ -98,7 +98,7 @@ The server owner can add a project. Choose **Existing repo** and enter its path 
 
 Coming from original Subfloor? [Transfer your selected project knowledge](admin.md#transfer-v1-project-knowledge) before starting a conversation.
 
-**Solo** includes one PLN and one DEV chat seat, ADM, direct work, mini-sprints and independent review. A team adds REV chats, more seats and full sprints, even for one person: **Small team** has 1 PLN, 2 DEV and 1 REV, **Large team** 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose **Settings → General → Project mode**, then **Save changes**. Grow or shrink by switching mode. A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the role list to open project settings.
+**Solo** includes one PLN, one DEV and one REV chat seat, ADM, direct work, mini-sprints and independent review. Each role has its own turn, so a question to PLN need not wait for DEV. A team adds more seats and full sprints, even for one person: **Small team** has 1 PLN, 2 DEV and 1 REV, **Large team** 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose **Settings → General → Project mode**, then **Save changes**. Grow or shrink by switching mode. A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the role list to open project settings.
 
 **Settings → General → Commands** chooses **Approve for me** or **Full access** for the project, or follows the server default. See [command access](models.md#command-access).
 

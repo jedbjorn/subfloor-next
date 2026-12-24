@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { roles, type Role, type Run } from './api'
+  import { allRoles, type Role, type Run } from './api'
   import { workLabel } from './delivery'
   import { featureLabel, specLabel, streamLabel } from './references'
   import { askDraft, hasDraft } from './drafts'
@@ -10,7 +10,7 @@
   import { Button, Checkbox, Field, Segmented } from './lib/ui'
 
   let { run, close }: { run: Run; close: () => void } = $props()
-  let choices = $derived(roles(ws.project!.mode).filter(role => role !== ws.role))
+  let choices = $derived(allRoles.filter(role => role !== ws.role))
   let role = $state<Role>(untrack(() => choices.find(choice => !hasDraft(choice)) ?? choices[0]))
   let question = $state('')
   let includeRequest = $state(true)
@@ -64,7 +64,7 @@
       {/if}
     </div>
     {#if !available}
-      <p class="warn small" role="status">{role} is unavailable. Choose a role for this project.</p>
+      <p class="warn small" role="status">This chat changed. Close this and open it again.</p>
     {:else if occupied}
       <p class="small" role="status">{role} already has a draft or unconfirmed request. Open it or choose another role.</p>
     {:else}

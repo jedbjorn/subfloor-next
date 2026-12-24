@@ -31,7 +31,7 @@ export async function team(page, url, { project, first, second }) {
   assert.deepEqual(await control.getByRole('button').allTextContents(), ['Solo', 'Small team', 'Large team'])
   assert.equal(await button('Small team', control).getAttribute('aria-pressed'), 'true')
   assert.deepEqual(await field.locator('.seats small').allTextContents(),
-    ['PLN · DEV · REV reviews', '1 PLN · 2 DEV · 1 REV', '2 PLN · 4 DEV · 3 REV'])
+    ['1 PLN · 1 DEV · 1 REV', '1 PLN · 2 DEV · 1 REV', '2 PLN · 4 DEV · 3 REV'])
   await button('Large team', control).click()
   assert.equal(await field.getByRole('status').count(), 0)
   // A smaller team says what drains and lets running work finish.

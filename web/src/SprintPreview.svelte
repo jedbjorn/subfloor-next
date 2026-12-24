@@ -7,6 +7,7 @@
   import DevSetup from './DevSetup.svelte'
   import NextLead from './NextLead.svelte'
   import { openFeature } from './planView'
+  import { openBlockers } from './sprintGo'
   import { mergeSettings } from './mergeSettings.svelte'
   import MergeQuestion from './MergeQuestion.svelte'
 
@@ -54,7 +55,6 @@
           <span>Ask a project admin about this dev target.</span>
         {/if}
       {:else}
-        {#if !feature.criteria.trim()}<button class="link" onclick={() => ws.newChat('PLN', feature!.id)}>Plan it with PLN</button>{/if}
         <button class="link" onclick={() => openFeature(feature!.id)}>Check feature</button>
       {/if}
     </div>
@@ -74,11 +74,13 @@
       {@render lead('DEV', request.selection)}
       {@render lead('REV', request.reviewer!)}
     </div>
+    {#each openBlockers(feature, ws.plan) as note}<p class="warn">{note}</p>{/each}
+    {#if !feature.criteria.trim()}<p>No acceptance criteria yet. PLN writes them first.</p>{/if}
     <MergeQuestion/>
     <details>
       <summary>Scope and checks · {specs.length} {specs.length === 1 ? 'spec' : 'specs'}</summary>
       {#if feature.summary}<p>{feature.summary}</p>{/if}
-      <p><b>Acceptance criteria</b> · {feature.criteria}</p>
+      {#if feature.criteria.trim()}<p><b>Acceptance criteria</b> · {feature.criteria}</p>{/if}
       {#each specs as spec}<p>{specLabel(spec)}</p>{/each}
       <code>{project.verify}</code>
       {#if project.check_labels?.length}<p>{project.check_labels.join(' · ')}</p>{/if}

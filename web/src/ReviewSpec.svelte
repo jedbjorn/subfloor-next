@@ -23,7 +23,6 @@
   let issue = $derived.by(() => {
     if (ws.stale) return ws.syncMessage
     if (pending) return
-    if (ws.project!.mode === 'solo') return 'Spec review requires a Team project.'
     if (current?.revision !== doc.revision || current.retired || current.frozen || current.kind !== 'spec')
       return 'This spec changed or is unavailable. Reopen it.'
     if (editing) return 'Apply or cancel the model edit before sending.'

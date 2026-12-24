@@ -461,25 +461,32 @@ def exercise(h, project, fresh):
     request("runs/" + run["id"] + "/cancel", {})
     h.wait_for(run, "cancelled")
     # A mini-sprint and a quick fix are its to manage in the same way.
-    mini = request(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "Fix addition. REV_WAIT", "selection": codex,
+    mini = request(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "Fix addition.\n\nHOLD:mini", "selection": codex,
                                     "reviewer": codex, "planner": codex})
     no = current(mini)["work_ref"]["number"]
     assert pln({"do": "pause", "sprint": no}) == f"Mini-sprint #{no} {paused}"
     assert pln({"do": "resume", "sprint": no}) == f"Mini-sprint #{no} goes on."
-    request("runs/" + mini["id"] + "/cancel", {})
+    kept = "What it built so far stays in its chat."
+    said = pln({"do": "cancel", "sprint": no})
+    assert said == f"Mini-sprint #{no} is cancelled. {kept}", said
     h.wait_for(mini, "cancelled")
+    ended = no
     quick = request(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "Long running", "selection": codex})
     no = current(quick)["work_ref"]["number"]
     assert pln({"do": "pause", "sprint": no}).startswith(f"Nothing changed. Quick fix #{no} is one turn without review.")
-    request("runs/" + quick["id"] + "/cancel", {})
-    print("✓ On the person's word PLN pauses and resumes a sprint or a unit, changes what starts first and passes"
+    assert pln({"do": "cancel", "sprint": ended}) == \
+        f"Nothing changed. #{ended} is not active work of yours in this project."
+    assert pln({"do": "cancel", "sprint": no}) == f"Quick fix #{no} is cancelled. {kept}"
+    h.wait_for(quick, "cancelled")
+    print("✓ On the person's word PLN pauses, resumes or cancels work, holds a unit, changes what starts first and passes"
           " an answer to DEV. It cannot merge.", flush=True)
 
     # ---- Cancel ends the units too
     run = sprint(unit("Long one", "HOLD:d1", write={"d1.txt": "1\n"}), unit("Long two", "HOLD:d2", write={"d2.txt": "2\n"}),
                  merge_approved=True)
     until(lambda: started("d1") and started("d2"), what="two running")
-    request("runs/" + run["id"] + "/cancel", {})
+    no = current(run)["work_ref"]["number"]
+    assert pln({"do": "cancel", "sprint": no}) == f"Sprint #{no} is cancelled. {kept}"
     h.wait_for(run, "cancelled")
     for n in (1, 2):
         h.wait_for(unit_run(run, n), "cancelled")
