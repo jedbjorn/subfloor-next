@@ -492,6 +492,7 @@ impl Grant {
             )
         };
         let helper = Job {
+            closing: None,
             bot_pr: false,
             kind: "ask".into(),
             provider: lead.provider.clone(),

@@ -116,6 +116,8 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     // refuses bypassPermissions, so Full access allows the shell and edits
     // the same way.
     let allow: Vec<&str> = (tools.iter().copied())
+        // A closing turn has the chat's tools in sight and may use none.
+        .filter(|_| job.closing.is_none())
         .filter(|tool| match *tool {
             "Bash" | "Edit" | "Write" => job.shell() && job.commands == Mode::Full,
             "WebSearch" | "WebFetch" | AGENT => true,
@@ -125,6 +127,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     // dontAsk would refuse a question to the person. The callback refuses
     // every other prompt of a manual turn.
     let mode = match () {
+        () if job.closing.is_some() => "dontAsk",
         () if job.shell() && job.commands == Mode::Approve => "auto",
         () if job.shell() && interactive => "manual",
         () if job.shell() || job.isolated() => "dontAsk",
@@ -163,12 +166,14 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     } else {
         cmd.args(["--permission-prompts", "none"]);
     }
-    if matches!(job.kind.as_str(), "ops" | "small") {
+    if matches!(job.kind.as_str(), "ops" | "small") || job.closing.is_some() {
         ensure!(
             help.contains("--no-session-persistence"),
             "Update Claude Code for ephemeral sessions"
         );
-        let turns = if daemon.offered() {
+        let turns = if job.closing.is_some() {
+            CLOSING_TURNS
+        } else if daemon.offered() {
             lead::TOOL_TURNS
         } else {
             "1"
@@ -341,6 +346,9 @@ fn opening(job: &Job) -> Value {
     }));
     json!(parts)
 }
+
+/// A closing turn answers at once; one that tries a tool gets to try again.
+const CLOSING_TURNS: &str = "4";
 
 /// Claude Code's sub-agent tool, and the name `init` lists it under.
 const AGENT: &str = "Agent";

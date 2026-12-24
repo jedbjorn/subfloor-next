@@ -38,6 +38,7 @@ pub(crate) fn job(kind: &str, provider: &str, research: bool) -> Job {
         )
     });
     Job {
+        closing: None,
         bot_pr: false,
         mixed: None,
         inbox: None,
@@ -220,4 +221,21 @@ async fn open_calls_finish_in_any_order() {
     assert_eq!((id, reply.text.as_str()), (2, "fast"));
     assert_eq!(open.next().await.0, 1);
     assert!(open.is_empty());
+}
+
+#[tokio::test]
+async fn a_closing_turn_lists_the_chats_tools_and_answers_none() {
+    for provider in ["codex", "claude", "opencode"] {
+        let mut job = job("ask", provider, true);
+        let names = LeadTools::new(&job).names();
+        job.closing = Some(crate::position::Closing { questions: true });
+        let mut tools = LeadTools::new(&job);
+        assert_eq!(tools.names(), names);
+        assert!(crate::questions::enabled(&job));
+        for name in names {
+            let args = serde_json::json!({"query": "help"});
+            let reply = ready(tools.call(name, name, args, true, &Progress::quiet()).unwrap());
+            assert!(!reply.ok && reply.text == crate::position::REFUSED, "{name}");
+        }
+    }
 }

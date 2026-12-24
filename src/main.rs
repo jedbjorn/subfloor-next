@@ -40,6 +40,7 @@ mod ops;
 mod outputs;
 mod planner_records;
 mod planning;
+mod position;
 mod progress;
 mod project_guidance;
 mod questions;
@@ -302,6 +303,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(admin::routes())
         .merge(attention::routes())
         .merge(compaction::routes())
+        .merge(position::routes())
         .merge(background::routes())
         .merge(components::routes())
         .merge(connections::routes())

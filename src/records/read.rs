@@ -1,7 +1,7 @@
 //! `project_records`: list, search and read. Every query is bound to the
 //! grant's project; the caller's membership is checked first. Nothing here
-//! reads a conversation, a prompt or an answer: the only run data is the
-//! owner's own delivery summary.
+//! reads a conversation, a prompt or an answer, but for the person's own
+//! work: a delivery's summary, and what a sprint or quick fix ended with.
 use super::{Grant, UNAVAILABLE, number};
 use crate::teammates;
 use serde::Deserialize;
@@ -60,6 +60,7 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         ("document", Some(n)) => document(g, n, page).await,
         ("decision", Some(n)) => decision(g, n, page).await,
         ("flag", Some(n)) => flag(g, n, page).await,
+        ("work", Some(n)) => super::work::read(g, n, page).await,
         (kind, None) if LISTS.iter().any(|(k, ..)| *k == kind) => {
             list(g, kind, &words, status, page).await
         }
@@ -79,7 +80,7 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     }
 }
 
-enum Missing {
+pub(super) enum Missing {
     Page(String),
     Db(sqlx::Error),
 }
@@ -90,7 +91,7 @@ impl From<sqlx::Error> for Missing {
     }
 }
 
-type Found = Result<Option<String>, Missing>;
+pub(super) type Found = Result<Option<String>, Missing>;
 
 /// The run's owner is still a member of the project.
 pub(super) async fn member(g: &Grant) -> Result<(), String> {
@@ -113,6 +114,7 @@ fn applies(kind: &str, status: &str) -> bool {
         "decision" => &["active", "later", "proposed", "superseded", "obsolete"],
         "flag" => &["open", "resolved"],
         "document" => &["current", "frozen", "retired", "spec", "doc"],
+        "work" => &["running", "finished"],
         _ => &[],
     };
     allowed.contains(&status)
@@ -149,7 +151,7 @@ fn words(query: Option<&str>) -> Result<Vec<String>, String> {
 
 /// One page of an item's whole text. Later pages repeat its first line, so
 /// each says what it belongs to.
-fn whole(text: &str, page: usize) -> Found {
+pub(super) fn whole(text: &str, page: usize) -> Found {
     let body = paged(text, page)?;
     Ok(Some(if page == 1 {
         body
@@ -214,8 +216,9 @@ macro_rules! delivered {
 }
 
 /// One line per item and the count of all matches. $1 project, $2 words,
-/// $3 status, $4 limit, $5 the reader's login, $6 the server owner's name.
-const LISTS: [(&str, &str, &str); 6] = [
+/// $3 status, $4 limit, $5 the reader's login, $6 the server owner's name,
+/// $7 only these numbers.
+const LISTS: [(&str, &str, &str); 7] = [
     (
         "stream",
         "Streams",
@@ -227,7 +230,7 @@ const LISTS: [(&str, &str, &str); 6] = [
              FROM streams s JOIN stream_numbers n ON n.stream_id=s.id
              LEFT JOIN streams p ON p.id=s.parent_id AND p.project_id=s.project_id
              LEFT JOIN stream_numbers pn ON pn.stream_id=p.id
-             WHERE s.project_id=$1 AND $3::text IS NULL AND $5::text IS NOT NULL AND ",
+             WHERE s.project_id=$1 AND $3::text IS NULL AND $5::text IS NOT NULL AND ($7::int[] IS NULL OR n.number=ANY($7)) AND ",
             matching!("s.name||' '||s.purpose"),
             " ORDER BY n.number LIMIT $4"
         ),
@@ -246,7 +249,7 @@ const LISTS: [(&str, &str, &str); 6] = [
              LEFT JOIN stream_numbers sn ON sn.stream_id=s.id
              CROSS JOIN LATERAL (SELECT count(*) AS open FROM flags g
                  WHERE g.project_id=f.project_id AND g.feature_id=f.id AND NOT g.resolved) o
-             WHERE f.project_id=$1 AND ($3::text IS NULL OR f.status=$3) AND $5::text IS NOT NULL AND ",
+             WHERE f.project_id=$1 AND ($3::text IS NULL OR f.status=$3) AND $5::text IS NOT NULL AND ($7::int[] IS NULL OR n.number=ANY($7)) AND ",
             matching!("f.title||' '||f.summary||' '||f.criteria"),
             " ORDER BY f.updated_at DESC,n.number LIMIT $4"
         ),
@@ -264,7 +267,7 @@ const LISTS: [(&str, &str, &str); 6] = [
              LEFT JOIN feature_numbers fn ON fn.feature_id=f.id
              WHERE d.project_id=$1 AND $5::text IS NOT NULL AND ($3::text IS NULL
                 OR ($3='frozen' AND d.frozen) OR ($3='retired' AND d.retired)
-                OR ($3='current' AND NOT d.frozen AND NOT d.retired) OR d.kind=$3) AND ",
+                OR ($3='current' AND NOT d.frozen AND NOT d.retired) OR d.kind=$3) AND ($7::int[] IS NULL OR n.number=ANY($7)) AND ",
             matching!("d.title||' '||d.body"),
             " ORDER BY d.updated_at DESC,n.number LIMIT $4"
         ),
@@ -282,7 +285,7 @@ const LISTS: [(&str, &str, &str); 6] = [
                 count(*) OVER()
              FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
              WHERE d.project_id=$1 AND ($3::text IS NULL OR d.status=$3 OR ($3='later' AND d.later AND d.status='active'))
-                AND $5::text IS NOT NULL AND ",
+                AND $5::text IS NOT NULL AND ($7::int[] IS NULL OR n.number=ANY($7)) AND ",
             matching!("d.body"),
             " ORDER BY array_position(ARRAY['active','proposed','superseded','obsolete'],d.status),
                 d.created_at DESC,n.number LIMIT $4"
@@ -298,7 +301,7 @@ const LISTS: [(&str, &str, &str); 6] = [
              FROM flags g JOIN flag_numbers n ON n.flag_id=g.id
              LEFT JOIN features f ON f.id=g.feature_id AND f.project_id=g.project_id
              LEFT JOIN feature_numbers fn ON fn.feature_id=f.id
-             WHERE g.project_id=$1 AND ($3::text IS NULL OR ($3='resolved')=g.resolved) AND $5::text IS NOT NULL AND ",
+             WHERE g.project_id=$1 AND ($3::text IS NULL OR ($3='resolved')=g.resolved) AND $5::text IS NOT NULL AND ($7::int[] IS NULL OR n.number=ANY($7)) AND ",
             matching!("g.title||' '||g.body"),
             " ORDER BY g.resolved,array_position(ARRAY['high','medium','low'],g.priority),g.updated_at DESC,n.number LIMIT $4"
         ),
@@ -327,11 +330,12 @@ const LISTS: [(&str, &str, &str); 6] = [
              JOIN document_numbers gn ON gn.document_id=g.id
              LEFT JOIN features f ON f.id=s.feature_id AND f.project_id=$1
              LEFT JOIN feature_numbers fn ON fn.feature_id=f.id
-             WHERE $3::text IS NULL AND ",
+             WHERE $3::text IS NULL AND $7::int[] IS NULL AND ",
             matching!("s.title||' '||g.title||' '||coalesce(f.title,'')"),
             " ORDER BY r.finished_at DESC,r.id LIMIT $4"
         ),
     ),
+    super::work::LIST,
 ];
 
 async fn lines(
@@ -340,6 +344,7 @@ async fn lines(
     words: &[String],
     status: Option<&str>,
     limit: Option<i64>,
+    numbers: Option<&[i32]>,
 ) -> sqlx::Result<(Vec<String>, i64)> {
     let rows = sqlx::query_as::<_, (String, i64)>(sql)
         .bind(g.project)
@@ -348,22 +353,50 @@ async fn lines(
         .bind(limit)
         .bind(&g.login)
         .bind(teammates::owner(&g.app))
+        .bind(numbers)
         .fetch_all(&g.app.db)
         .await?;
     let total = rows.first().map_or(0, |r| r.1);
     Ok((rows.into_iter().map(|r| r.0).collect(), total))
 }
 
-/// The first `limit` lines of a list, and how many there are. Nothing when
-/// it is empty.
+/// The first `limit` lines of a list, and how many there are.
+pub(super) async fn first(
+    g: &Grant,
+    kind: &str,
+    status: Option<&str>,
+    limit: i64,
+) -> sqlx::Result<(Vec<String>, i64)> {
+    let (_, _, sql) = LISTS.iter().find(|(k, ..)| *k == kind).expect("a list");
+    lines(g, sql, &[], status, Some(limit), None).await
+}
+
+/// The items with these numbers, and which of them this project lacks.
+pub(super) async fn numbered(g: &Grant, kind: &str, numbers: &[i32]) -> sqlx::Result<Vec<String>> {
+    let (_, _, sql) = LISTS.iter().find(|(k, ..)| *k == kind).expect("a list");
+    let (mut rows, _) = lines(g, sql, &[], None, None, Some(numbers)).await?;
+    for number in numbers {
+        let named = format!("#{number} ");
+        if !rows.iter().any(|row| {
+            row.split(" · ")
+                .next()
+                .is_some_and(|name| format!("{name} ").contains(&named))
+        }) {
+            rows.push(format!("No {kind} #{number} in this project."));
+        }
+    }
+    Ok(rows)
+}
+
+/// The same with the list's heading. Nothing when it is empty.
 pub(super) async fn brief(
     g: &Grant,
     kind: &str,
     status: Option<&str>,
     limit: i64,
 ) -> sqlx::Result<String> {
-    let (_, label, sql) = LISTS.iter().find(|(k, ..)| *k == kind).expect("a list");
-    let (rows, total) = lines(g, sql, &[], status, Some(limit)).await?;
+    let (_, label, _) = LISTS.iter().find(|(k, ..)| *k == kind).expect("a list");
+    let (rows, total) = first(g, kind, status, limit).await?;
     if rows.is_empty() {
         return Ok(String::new());
     }
@@ -399,7 +432,7 @@ pub(super) async fn on_feature(g: &Grant, id: Uuid) -> sqlx::Result<String> {
         Err(Missing::Db(e)) => return Err(e),
     };
     let (_, _, sql) = LISTS.iter().find(|(k, ..)| *k == "report").expect("a list");
-    let (rows, _) = lines(g, sql, &[], None, None).await?;
+    let (rows, _) = lines(g, sql, &[], None, None, None).await?;
     let named = format!(" · Feature #{number} · ");
     let mut heading = "Delivered:\n";
     for row in rows.iter().filter(|row| row.contains(&named)) {
@@ -425,7 +458,7 @@ fn pages(rows: &[String]) -> Vec<&[String]> {
 
 async fn list(g: &Grant, kind: &str, words: &[String], status: Option<&str>, page: usize) -> Found {
     let (_, label, sql) = LISTS.iter().find(|(k, ..)| *k == kind).expect("a list");
-    let (rows, total) = lines(g, sql, words, status, None).await?;
+    let (rows, total) = lines(g, sql, words, status, None, None).await?;
     if rows.is_empty() {
         return Ok(Some(format!("{label}: none match.")));
     }
@@ -454,7 +487,7 @@ async fn list(g: &Grant, kind: &str, words: &[String], status: Option<&str>, pag
 async fn search(g: &Grant, words: &[String]) -> Found {
     let mut out = String::new();
     for (kind, label, sql) in &LISTS {
-        let (mut rows, total) = lines(g, sql, words, None, Some(SEARCH)).await?;
+        let (mut rows, total) = lines(g, sql, words, None, Some(SEARCH), None).await?;
         if rows.is_empty() {
             continue;
         }

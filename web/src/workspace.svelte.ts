@@ -156,6 +156,8 @@ class Workspace {
   project = $derived(this.data?.projects.find(p => p.id === this.data?.project_id))
   thread = $derived(this.route.draft ? undefined : this.data?.conversations.find(t => t.id === this.data?.conversation_id))
   role = $derived(this.thread?.role ?? this.route.draft ?? 'DEV')
+  /** When New chat was last pressed, for the moment the new chat opens with. */
+  opened = -Infinity
   private older = $state.raw<Run[]>([])
   runs = $derived(this.thread ? [...this.older, ...this.data!.runs] : [])
   // Only the selected conversation carries the fields. Board rows can
@@ -405,7 +407,11 @@ class Workspace {
   }
 
   newChat(draft: Role, context?: string) {
+    this.opened = performance.now()
     this.navigate({ tab: 'Chats', draft, conversation: undefined, context })
+    // The person's last chat with this role writes down where it stopped, in
+    // the background. The new one is open either way.
+    if (this.project) void api('/projects/' + this.project.id + '/new-chat', { role: draft }).catch(() => {})
   }
 
   outputLink(output: string) {

@@ -44,6 +44,7 @@
     selection: initialSelection(ws.role, ws.runs.at(-1)), last: ws.runs.at(-1)?.id,
   }
   const draft = untrack(() => ws.drafts[key])
+  const arriving = untrack(() => !ws.thread) && performance.now() - ws.opened < 1000
   $effect(() => {
     const last = ws.runs.at(-1)
     if (last?.id !== draft.last) {
@@ -366,9 +367,9 @@
 {#if ws.runs.length}
   <Transcript {restore} canRestore={!busy && !ws.question && !draft.prompt.trim()}/>
 {:else}
-  <div class="start">
+  <div class={['start', { arriving }]}>
     <div class="intro">
-      <div class="art"><Stack/></div>
+      <div class="art"><Stack {arriving}/></div>
       {#if preview || pending?.sprint_go}
         <h2>Start a sprint</h2>
         <p>PLN plans · DEV builds · REV reviews · PLN reports</p>
@@ -611,6 +612,19 @@
   .art { width: 180px; margin: 0 auto 6px }
   .intro h2 { font-weight: 580; font-size: clamp(22px, 2vw, 26px) }
   .intro p { color: var(--dim); margin: 10px 0 20px; font-size: 13.5px }
+  /* Where the mark has no room, the datum under the heading says the same. */
+  .arriving h2 { position: relative }
+  .arriving h2::after {
+    content: ""; display: none; position: absolute; left: 50%; bottom: -6px; width: 120px; height: 1px; margin-left: -60px;
+    background: linear-gradient(90deg, transparent, var(--mark-3) 14%, var(--mark-3) 86%, transparent);
+    transform-origin: 0 50%; animation: datum 2s var(--ease-in-out) both;
+  }
+  @keyframes datum {
+    0% { transform: scaleX(0) }
+    45%, 70% { transform: none; opacity: 1 }
+    100% { transform: none; opacity: 0 }
+  }
+  @media (prefers-reduced-motion: reduce) { .arriving h2::after { content: none } }
   .preset-note { justify-content: center; gap: 14px; margin: 8px 0 20px }
   .examples { justify-content: center; gap: 10px }
   .composer { padding: 8px var(--gutter) 14px; overflow-y: auto }
@@ -637,6 +651,7 @@
   .controls :global(.segments button:disabled) { opacity: 1 }
   @media (max-height: 760px) {
     .art { display: none }
+    .arriving h2::after { display: block }
     .intro { padding: 8px 0 }
   }
   @media (max-width: 1000px) {
@@ -657,6 +672,7 @@
     .intro p { max-width: 290px; margin: 8px auto 16px }
     .art { width: 125px }
     .intro:has(.preset-note) .art { display: none }
+    .arriving .intro:has(.preset-note) h2::after { display: block }
     .preset-note { margin: 4px 0 12px }
     .meta { padding-top: 5px }
     .extras { column-gap: 10px }

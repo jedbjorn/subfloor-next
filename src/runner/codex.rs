@@ -68,11 +68,15 @@ enum Policy {
     Approve,
     /// Any turn with a shell, Full access.
     Full,
+    /// A chat's closing turn: reads, and asks for nothing.
+    Closing,
 }
 
 impl Policy {
     fn of(job: &Job) -> Self {
-        if job.isolated() && !job.shell() {
+        if job.closing.is_some() {
+            Self::Closing
+        } else if job.isolated() && !job.shell() {
             Self::ReadOnly
         } else if job.bot_pr {
             Self::Repair
@@ -112,7 +116,8 @@ fn settings(questions: bool, delegation: bool, policy: Policy) -> Vec<&'static s
         "sandbox_workspace_write.writable_roots=[]",
         "sandbox_workspace_write.exclude_slash_tmp=true",
         "sandbox_workspace_write.exclude_tmpdir_env_var=false",
-        if policy.asks() || policy == Policy::Full {
+        // A closing turn keeps the chat's tools, for the prompt cache.
+        if policy.asks() || matches!(policy, Policy::Full | Policy::Closing) {
             "web_search=\"live\""
         } else {
             "web_search=\"disabled\""
@@ -338,7 +343,9 @@ fn sandbox(response: &Value, cwd: &Path, policy: Policy, profile: Option<&str>) 
         Some("auto_review" | "guardian_subagent" | "user")
     );
     let valid = match policy {
-        Policy::ReadOnly => sandbox["type"] == "readOnly" && sandbox["networkAccess"] == false,
+        Policy::ReadOnly | Policy::Closing => {
+            sandbox["type"] == "readOnly" && sandbox["networkAccess"] == false
+        }
         // The older sandbox names cannot say this one; the profile's name does.
         Policy::Ask => {
             reviewed
@@ -436,7 +443,7 @@ async fn run(
                     true,
                 ));
             }
-            Policy::ReadOnly => params["sandbox"] = json!("read-only"),
+            Policy::ReadOnly | Policy::Closing => params["sandbox"] = json!("read-only"),
             Policy::Repair | Policy::Approve => params["sandbox"] = json!("workspace-write"),
             Policy::Full => params["sandbox"] = json!("danger-full-access"),
         }
@@ -462,7 +469,13 @@ async fn run(
         // thread/resume accepts no dynamicTools override.
         params["threadId"] = json!(id);
         params["excludeTurns"] = json!(true);
-        "thread/resume"
+        if job.closing.is_some() {
+            // A copy in memory: the chat's own thread stays as it is.
+            params["ephemeral"] = json!(true);
+            "thread/fork"
+        } else {
+            "thread/resume"
+        }
     } else {
         tools.extend(daemon_tools(&LeadTools::new(job)));
         params["dynamicTools"] = Value::Array(tools);
@@ -481,10 +494,11 @@ async fn run(
         inspection::without_instructions(&thread)?;
     }
     ensure!(
-        !fresh || thread["thread"]["ephemeral"] == true,
+        !(fresh || job.closing.is_some()) || thread["thread"]["ephemeral"] == true,
         "Codex did not confirm an ephemeral session. Prompt withheld."
     );
-    let session = session_id(&thread["thread"]["id"], job.session)?;
+    let known = job.session.filter(|_| job.closing.is_none());
+    let session = session_id(&thread["thread"]["id"], known)?;
     sandbox(&thread, cwd, policy, profile.as_deref())?;
     let telemetry = Telemetry::codex_session(&thread);
     let mut params = json!({"threadId":session,"input":[{"type":"text","text":job.prompt}]});

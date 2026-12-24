@@ -121,6 +121,10 @@ pub(crate) struct LeadTools {
     machines: Option<broker::Turn>,
     helpers: Option<helpers::Turn>,
     browser: Option<operator_browser::Turn>,
+    /// A chat's closing turn: the tools stay listed and answer nothing.
+    closing: bool,
+    /// Where the last chat stopped, when it was still being written down.
+    late: Option<crate::position::Late>,
     docs_requests: usize,
     requests: usize,
 }
@@ -139,6 +143,10 @@ impl LeadTools {
             machines: broker::offered(job).map(broker::Turn::new),
             helpers: helpers::offered(job).map(|grant| helpers::Turn::new(job, grant)),
             browser: operator_browser::offered(job).map(operator_browser::Turn::new),
+            closing: job.closing.is_some(),
+            late: records::offered(job)
+                .filter(|(_, write)| *write)
+                .map(|(grant, _)| grant.late()),
             docs_requests: 0,
             requests: 0,
         }
@@ -229,6 +237,29 @@ impl LeadTools {
     ) -> Result<Answer> {
         self.requests += 1;
         ensure!(self.requests <= MAX_REQUESTS, "Too many tool requests");
+        if self.closing {
+            return Ok(Answer::Ready(Reply {
+                ok: false,
+                text: crate::position::REFUSED.to_owned(),
+                images: Vec::new(),
+            }));
+        }
+        Ok(
+            match (self.answer(name, call, args, fresh, progress), &self.late) {
+                (Answer::Pending(answer), Some(late)) => Answer::Pending(late.after(answer)),
+                (answer, _) => answer,
+            },
+        )
+    }
+
+    fn answer(
+        &mut self,
+        name: &str,
+        call: &str,
+        args: Value,
+        fresh: bool,
+        progress: &Progress,
+    ) -> Answer {
         if name == documentation::NAME && self.docs {
             self.docs_requests += 1;
             let result = if !fresh {
@@ -246,61 +277,57 @@ impl LeadTools {
                     text,
                 );
             }
-            return Ok(Answer::Ready(Reply {
+            return Answer::Ready(Reply {
                 ok: result.is_ok(),
                 text: result.unwrap_or_else(str::to_owned),
                 images: Vec::new(),
-            }));
+            });
         }
         if let Some(records) = self.records.as_ref().filter(|r| r.handles(name)) {
             if !fresh {
-                return Ok(Answer::Ready(records.replay(call)));
+                return Answer::Ready(records.replay(call));
             }
             progress.note(if name == records::WRITE {
                 "Updating project records"
             } else {
                 "Reading project records"
             });
-            return Ok(Answer::Pending(records.call(name, call, args)));
+            return Answer::Pending(records.call(name, call, args));
         }
         if let Some(machines) = self.machines.as_ref().filter(|m| m.handles(name)) {
             if !fresh {
-                return Ok(Answer::Ready(machines.replay(call)));
+                return Answer::Ready(machines.replay(call));
             }
             progress.note(&machines.line(name, &args));
-            return Ok(Answer::Pending(machines.call(name, call, args)));
+            return Answer::Pending(machines.call(name, call, args));
         }
         if let Some(helpers) = self.helpers.as_ref().filter(|_| name == helpers::TOOL) {
             if !fresh {
-                return Ok(Answer::Ready(helpers.replay(call)));
+                return Answer::Ready(helpers.replay(call));
             }
             progress.note("Asking another model");
-            return Ok(Answer::Pending(helpers.call(
-                call,
-                args,
-                &progress.readings,
-            )));
+            return Answer::Pending(helpers.call(call, args, &progress.readings));
         }
         if let Some(browser) = (self.browser.as_ref()).filter(|_| name == operator_browser::NAME) {
             if !fresh {
-                return Ok(Answer::Ready(browser.replay(call)));
+                return Answer::Ready(browser.replay(call));
             }
             progress.note("Using your browser");
-            return Ok(Answer::Pending(browser.call(call, args)));
+            return Answer::Pending(browser.call(call, args));
         }
         let tool = Value::from(name);
         if let Some(turn) = self.research.as_ref().filter(|_| Turn::handles(&tool)) {
             if !fresh {
-                return Ok(Answer::Ready(turn.replay(call)));
+                return Answer::Ready(turn.replay(call));
             }
             progress.note("Researching on the web");
-            return Ok(Answer::Pending(turn.call(name, call, args)));
+            return Answer::Pending(turn.call(name, call, args));
         }
-        Ok(Answer::Ready(Reply {
+        Answer::Ready(Reply {
             ok: false,
             text: REFUSED.to_owned(),
             images: Vec::new(),
-        }))
+        })
     }
 }
 

@@ -158,6 +158,7 @@ impl Assignment {
 pub async fn recover(app: &App) -> Result<()> {
     runner::recover(&app.cfg.state)?;
     crate::compaction::recover(app).await?;
+    crate::position::recover(app).await?;
     crate::conductor::recover::recover(app).await?;
     // Conducted work was put back in the queue above; every other turn that
     // was running goes back here.
@@ -732,6 +733,25 @@ async fn context(
     if history.compacted {
         dynamic += crate::compaction::REGROUND;
     }
+    // A new chat starts with where the last one stopped and what is going on.
+    let mut position = None;
+    if a.interactive() && !a.sprint_go && !plan.is_some_and(|p| p.multi()) {
+        if history.session.is_none() && history.stats["turns"].as_u64().unwrap_or(0) == 0 {
+            let new = crate::position::Opening {
+                project: a.project_id,
+                login: &a.owner_login,
+                role: &a.role,
+                run: a.id,
+                conversation: a.conversation_id,
+                own: a.work_label.as_deref(),
+            };
+            let (text, holds) = crate::position::start(app, &new).await;
+            dynamic += &text;
+            position = Some(holds);
+        } else if !native {
+            dynamic += &crate::position::late(app, a.id).await;
+        }
+    }
     if history.session.is_none()
         && matches!(a.role.as_str(), "REV" | "PLN")
         && !history.text.is_empty()
@@ -821,6 +841,9 @@ async fn context(
     }
     // Supersession invalidates the append-only set of native decisions.
     let mut stats = history.stats;
+    if let Some(holds) = position {
+        stats["position"] = holds.into();
+    }
     if let Some(guide) = docs {
         guide.record(&mut stats, &mut skills);
     }
@@ -1003,6 +1026,7 @@ async fn execute(
         crate::components::prepare(app, machine).await;
     }
     let mut job = Job {
+        closing: None,
         bot_pr,
         mixed: None,
         inbox: None,

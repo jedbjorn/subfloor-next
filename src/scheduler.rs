@@ -193,6 +193,20 @@ pub(crate) fn job_room(running: usize) -> bool {
     running < settings().jobs && room(busy)
 }
 
+/// Whether a chat may write its closing note now (`crate::position`). A
+/// person waits for one that a new chat asked for; it is as small as a turn.
+pub(crate) fn closing_room(idle: bool) -> bool {
+    let room = if idle {
+        room(!RUNNING.lock().expect("running turns").is_empty())
+    } else {
+        available().is_none_or(|mb| mb >= INTERACTIVE_FLOOR_MB)
+    };
+    if room {
+        starting(RESERVE_MB);
+    }
+    room
+}
+
 /// A background job starts now: set its memory aside until it shows.
 pub(crate) fn job_starting() {
     starting(JOB_RESERVE_MB);
@@ -796,6 +810,10 @@ pub async fn worker(app: App, shutdown: watch::Receiver<bool>) {
                     break;
                 }
             }
+        }
+        // The hidden turns that write where a chat stopped, for the next one.
+        if let Err(error) = crate::position::pass(&app, &mut tasks, &shutdown).await {
+            eprintln!("Could not close out chats: {error}");
         }
         // Compactions the host makes on its own: the backstop and idle chats.
         match crate::compaction::sweep(&app).await {
