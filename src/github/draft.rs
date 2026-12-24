@@ -159,13 +159,15 @@ async fn process(app: &App, run: Uuid, turn: i64) -> anyhow::Result<()> {
             ended(app, run, turn, Some(note), None).await?;
         }
         (Err(Stop::Failed { note, .. }), _) => {
-            let failures: i32 = sqlx::query_scalar(
-                "UPDATE draft_pulls SET failures=failures+1 WHERE run_id=$1 RETURNING failures",
+            let (failures, merging): (i32, bool) = sqlx::query_as(
+                "UPDATE draft_pulls d SET failures=d.failures+1 FROM runs r WHERE d.run_id=$1 AND r.id=d.run_id
+                 RETURNING d.failures,coalesce(r.delivery->>'stage'='merging',false)",
             )
             .bind(run)
             .fetch_one(&app.db)
             .await?;
-            let next = (failures < TRIES).then(|| {
+            // Finished work waits for this pull request: it never gives up.
+            let next = (merging || failures < TRIES).then(|| {
                 let doubled = RETRY.0 * 2f64.powi(failures.clamp(1, 8) - 1);
                 watch::secs(doubled.min(RETRY.1))
             });

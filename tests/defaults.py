@@ -237,7 +237,7 @@ def exercise(h, project, fresh):
     feature = api(path + "/features", dict(title="UNITS_CHAIN", criteria="Verify the total.", status="next"))["id"]
 
     def reopen():
-        # Its Live drive shipped the card. More work on it needs it open again.
+        # What was seen working shipped the card. More work on it needs it open again.
         item = next(f for f in api(path + "/plan")["features"] if f["id"] == feature)
         assert item["status"] == "shipped"
         api(path + "/features", {k: item[k] for k in ("id", "revision", "title", "summary", "criteria", "stream_id",
@@ -275,6 +275,7 @@ def exercise(h, project, fresh):
     reopen()
     opt_out = wait(cli("sprint", pid, "1", "--no-live-drive"), "verified", timeout=90)["delivery"]
     assert opt_out["max_units"] == 3 and not opt_out["live_drive"]
+    reopen()
     assert preferences()["sprint"] == SPRINT
     api(save, edit(preferences(), sprint=dict(SPRINT, live_drive=False, repairs=0)))
     added = wait(cli("sprint", pid, "1", "--live-drive"), "verified", timeout=90)["delivery"]

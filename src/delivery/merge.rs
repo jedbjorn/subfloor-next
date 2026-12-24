@@ -35,6 +35,11 @@ impl Plan {
         self.stage = "concluding".into();
     }
 
+    /// Nothing goes to GitHub any more: it concludes as it is.
+    pub(crate) fn nowhere_to_merge(&mut self) {
+        self.stage = "concluding".into();
+    }
+
     /// Its pull request was closed instead: the person decides what now.
     pub(crate) fn not_merged(&mut self) {
         self.stage = "blocked".into();

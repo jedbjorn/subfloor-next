@@ -746,8 +746,21 @@ def exercise(h, project, other):
     assert verified["receipt"]["ready"]
     request(path, {**project, "mode": "small"})
     for planner in [None, reviewer]:
-        sprint = h.wait_for(request(path + "/runs", {**turn, "kind": "sprint", "planner": planner,
-                                                     "prompt": "Correct addition\nREV_REPAIR"}), "verified")
+        sprint = request(path + "/runs", {**turn, "kind": "sprint", "planner": planner,
+                                          "prompt": "Correct addition\nREV_REPAIR"})
+        if planner:
+            # Nothing can be pushed from here: it waits, and concludes once GitHub is disconnected.
+            row = lambda: h.request("state?conversation=" + sprint["conversation_id"])["runs"][0]
+            until = time.monotonic() + 60
+            while row()["progress"] != "Draft PR waiting · the push failed":
+                assert time.monotonic() < until and row()["status"] in ("queued", "running"), row()
+                time.sleep(.2)
+            assert row()["delivery"]["stage"] == "merging" and not row()["delivery"]["conclusion"]
+            bound = request(path + "/github")
+            bound = request(path + "/github", {"repository": "", "ci": "off", "required": [], "revision": bound["revision"]})
+        sprint = h.wait_for(sprint, "verified")
+        if planner:
+            request(path + "/github", {"repository": REPO, "ci": "required", "required": [TESTS], "revision": bound["revision"]})
         delivery = sprint["delivery"]
         assert delivery["stage"] == ("concluded" if planner else "approved")
         first, final = delivery["rounds"]

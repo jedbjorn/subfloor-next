@@ -31,7 +31,7 @@ def exercise(h, project):
     sprint = {"kind":"sprint", "feature_id":feature, "selection":dev, "planner":dev, "reviewer":rev}
     before = revision()
     launch = {**sprint, "request_id":str(uuid.uuid4()), "expected_plan_revision":before,
-              "prompt":"Private brief REV_REPAIR_STEER REV_HIGH REV_LOW"}
+              "prompt":"Private brief REV_REPAIR_STEER REV_HIGH REV_LOW VERIFY_MUTE"}
     turn = request(runs, launch)
     active = h.await_input(turn, lambda r:r["delivery"]["stage"] == "repair" and r["input_open"])
     assert request(runs, launch) == turn
@@ -63,8 +63,8 @@ def exercise(h, project):
     shared = plan()
     assert len(shared["docs"]) == 3 and not shared["runs"]
     assert all("body" not in d and d["frozen"] == (d["id"] == spec_id) for d in shared["docs"])
-    # The verification saw it working: the card shipped by itself.
-    assert shared["features"][0]["status"] == "shipped" and shared["features"][0]["delivered"]
+    # Approved, but nothing was seen working: the card waits for the person.
+    assert shared["features"][0]["status"] == "next" and shared["features"][0]["delivered"] == {}
     resolved, = shared["flags"]
     assert resolved["id"] == flag["id"] and resolved["resolved"] and resolved["title"] == "Human resolution"
     assert flag["number"] == resolved["number"] == 1

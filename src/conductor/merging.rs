@@ -19,6 +19,7 @@ struct Waiting {
     merged: bool,
     merge_sha: Option<String>,
     granted: bool,
+    connected: bool,
     note: Option<String>,
 }
 
@@ -47,7 +48,8 @@ pub(super) async fn look(app: &App) -> Result<()> {
             coalesce(p.state='merged' OR m.state='merged',false) AS merged,
             coalesce(m.merge_sha,p.head_sha) AS merge_sha,
             coalesce(EXISTS(SELECT FROM merge_grants g WHERE g.revoked_at IS NULL AND g.project_id=p.project_id
-                AND (g.pr_id=p.id OR g.sprint_run_id=r.id)),false) AS granted,d.note
+                AND (g.pr_id=p.id OR g.sprint_run_id=r.id)),false) AS granted,
+            EXISTS(SELECT FROM github_projects b WHERE b.project_id=c.project_id AND b.repository<>'') AS connected,d.note
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          LEFT JOIN pull_requests p ON p.run_id=r.id LEFT JOIN merges m ON m.pull_request=p.id
          LEFT JOIN draft_pulls d ON d.run_id=r.id
@@ -69,6 +71,14 @@ async fn tend(app: &App, work: &Waiting) -> Result<()> {
         let commit = work.merge_sha.as_deref().context("no merge commit")?;
         let line = format!("Merged #{}", work.number.unwrap_or_default());
         if ended(app, work, &line, "running", |plan| plan.merged_as(commit)).await? {
+            super::advance_one(app, work.id).await?;
+        }
+        return Ok(());
+    }
+    if !work.connected && work.number.is_none() {
+        // GitHub was disconnected before there was a pull request.
+        let line = "REV approved. Preparing PLN closeout.";
+        if ended(app, work, line, "running", Plan::nowhere_to_merge).await? {
             super::advance_one(app, work.id).await?;
         }
         return Ok(());
