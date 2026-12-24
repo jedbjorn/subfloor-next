@@ -4,7 +4,7 @@ INSERT INTO questions(project_id,owner_login,role,conversation_id,run_id,feature
 SELECT c.project_id,c.owner_login,c.role,c.id,r.id,r.feature_id,
     row_number() OVER (PARTITION BY c.id ORDER BY q.created_at,f.n),
     coalesce(f.item->>'header',''),f.item->>'question',
-    CASE WHEN jsonb_array_length(f.item->'options')>4 THEN '[]' ELSE f.item->'options' END,q.created_at,now()
+    CASE WHEN jsonb_array_length(f.item->'options')>4 THEN '[]' ELSE coalesce(f.item->'options','[]') END,q.created_at,now()
 FROM run_questions q JOIN runs r ON r.id=q.run_id JOIN conversations c ON c.id=r.conversation_id
 CROSS JOIN LATERAL jsonb_array_elements(q.fields) WITH ORDINALITY f(item,n)
 WHERE q.closed_at IS NULL AND q.status='pending' AND q.fields#>>'{0,header}' IS DISTINCT FROM 'Command'

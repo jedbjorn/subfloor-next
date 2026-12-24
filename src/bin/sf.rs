@@ -309,14 +309,25 @@ enum Action {
         #[arg(long)]
         effort: Option<String>,
     },
-    /// List your live questions across projects, including choices and time left
+    /// List what your agents ask across projects, and commands that wait for you
     Questions {
         /// Print the API response as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Answer or skip a live question on the existing assignment
+    /// Answer a question, hand it back to the agent or put it off
     Answer(questions::Answer),
+    /// Allow a command that waits for you
+    Allow {
+        run: Uuid,
+        /// The command's ID from questions
+        id: Uuid,
+        /// Also allow this command from now on, where that is offered
+        #[arg(long)]
+        always: bool,
+    },
+    /// Deny a command that waits for you
+    Deny { run: Uuid, id: Uuid },
     /// Send an update to the currently running agent
     Steer {
         run: Uuid,
@@ -988,6 +999,13 @@ async fn main() -> Result<()> {
         }),
         Action::Questions { json } => return questions::list(&client, &base, json).await,
         Action::Answer(answer) => return answer.submit(&client, &base).await,
+        Action::Allow { run, id, always } => {
+            let choice = if always { "always" } else { "allow" };
+            return questions::decide(&client, &base, run, id, choice).await;
+        }
+        Action::Deny { run, id } => {
+            return questions::decide(&client, &base, run, id, "deny").await;
+        }
         Action::Steer {
             run,
             body,

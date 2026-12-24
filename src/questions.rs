@@ -30,7 +30,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use uuid::Uuid;
 
@@ -40,7 +43,7 @@ const MOST: i64 = 50;
 /// How many open questions a turn is reminded of by name.
 const SHOWN: usize = 20;
 
-pub(crate) const GUIDANCE: &str = "When a choice is the person's and your checks did not settle it, ask with sf_question and go on: it returns at once and the answer reaches you later as a message. Do what does not depend on it, or end your turn; never wait for it, and never leave a question only in your reply. Skip routine choices. Never ask for a password, key or other credential. The sf-question skill has the details.\n";
+pub(crate) const GUIDANCE: &str = "When a choice is the person's and your checks did not settle it, ask with sf_question and go on: it returns at once and the answer reaches you later as a message. Do what does not depend on it, or end your turn; never wait for it, and never leave a question only in your reply. Skip routine choices. Never ask for a password, key or other credential.\n";
 /// Reviewed work: a step that plans or reviews does not wait at all.
 pub(crate) const STEP: &str = "You can ask the person with sf_question when a choice is theirs. Do not wait for the answer: go on with the choice you recommend and say so.\n";
 
@@ -54,6 +57,9 @@ pub(crate) struct Grant {
     conversation: Uuid,
     run: Uuid,
     role: String,
+    /// An editing step of reviewed work: the host waits for its answers when
+    /// it ends (`answers::after_step`).
+    waits: Arc<AtomicBool>,
 }
 
 impl Grant {
@@ -72,7 +78,12 @@ impl Grant {
             conversation,
             run,
             role: role.to_owned(),
+            waits: Arc::default(),
         }
+    }
+
+    pub(crate) fn waits(&self, on: bool) {
+        self.waits.store(on, Ordering::Relaxed);
     }
 }
 
@@ -243,8 +254,8 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     }
     let mut tx = g.app.db.begin().await.map_err(broken)?;
     // The chat's row keeps places apart when two calls ask at once.
-    let turn = sqlx::query_as::<_, (Option<Uuid>, bool, bool)>(
-        "SELECT r.feature_id,r.delivery IS NOT NULL,coalesce(r.delivery->>'stage' IN ('development','repair'),false)
+    let turn = sqlx::query_as::<_, (Option<Uuid>, bool)>(
+        "SELECT r.feature_id,r.delivery IS NOT NULL
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          LEFT JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
          WHERE r.id=$1 AND c.id=$2 AND c.owner_login=$3 AND r.status='running' AND NOT r.cancel_requested
@@ -256,7 +267,7 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     .fetch_optional(&mut *tx)
     .await
     .map_err(broken)?;
-    let Some((feature, reviewed, waits)) = turn else {
+    let Some((feature, reviewed)) = turn else {
         return Err(ENDED.into());
     };
     let mut done = Vec::new();
@@ -301,6 +312,7 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     } else {
         (list + 1, 0)
     };
+    let waits = g.waits.load(Ordering::Relaxed);
     let due = waits.then(|| crate::held::patience().as_secs_f64());
     let mut numbers = Vec::new();
     for q in asked {

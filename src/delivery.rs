@@ -911,6 +911,9 @@ impl Sprint<'_> {
     /// checks and review. Told once: an unknown key it then leaves waits for
     /// a person when the pull request opens, and a vault value ends the step.
     async fn edit(&mut self, job: &mut Job, stop: &mut watch::Receiver<bool>) -> Result<Outcome> {
+        if let Some(questions) = &job.questions {
+            questions.waits(true);
+        }
         let mut first =
             jobs::dispatch(self.app, self.id, self.login, job, Phase::Develop, stop).await?;
         // What it asked and still waits for: the answers, or after ten
@@ -922,6 +925,9 @@ impl Sprint<'_> {
                 crate::questions::after_step(self.app, self.id, self.login, stop).await?
         {
             first = self.again(job, first, text, stop).await?;
+        }
+        if let Some(questions) = &job.questions {
+            questions.waits(false);
         }
         let blocked = || anyhow::anyhow!(crate::vault::scrub::BLOCKED);
         let asks = first.question.is_some() || self.plan.bot_pr.is_some();

@@ -163,6 +163,26 @@ def box(args):
     return code
 
 
+def question(args):
+    """The sf_question tool for a shell: the same arguments as JSON."""
+    if not AGENT:
+        raise SystemExit("sf-question works inside an agent turn only. Use sf questions.")
+    if args.withdraw:
+        body = {"withdraw":[{"id":args.withdraw[0], "reason":" ".join(args.withdraw[1:])}]}
+    elif args.json is None:
+        body = {}
+    else:
+        text = sys.stdin.read() if args.json == "-" else args.json
+        body = json.loads(text)
+        if isinstance(body, list):
+            body = {"questions":body}
+    result = agent("question", {"args":body})
+    if "error" in result:
+        raise SystemExit(result["error"])
+    print(clean(result["text"]))
+    return 0
+
+
 def owner():
     """The owner's token, for the operator's own terminal. Agents cannot read it."""
     state = os.getenv("SF_STATE") or os.path.join(
@@ -265,7 +285,18 @@ def main():
             p.add_argument("--note", help="one line for the owner about changes you left on purpose")
         if action == "extend":
             p.add_argument("minutes", type=lease_minutes)
+    ask = tools.add_parser("question", help="ask the person questions, as sf_question does (agent turns only)",
+                           description='Ask with JSON such as {"questions":[{"topic":"Data","question":"Which database?",'
+                                       '"options":[{"label":"SQLite","recommended":true},{"label":"Postgres"}]}]}. '
+                                       'Without arguments it lists what is open.')
+    ask.add_argument("json", nargs="?", help="the questions as JSON, or - to read them from stdin")
+    ask.add_argument("--withdraw", nargs="+", metavar=("ID", "REASON"), help="take back an open question")
     args = parser.parse_args()
+    if args.tool == "question":
+        try:
+            return question(args)
+        except json.JSONDecodeError as exc:
+            raise SystemExit("This is not valid JSON: " + str(exc))
     if args.tool == "box":
         return box(args)
     if args.tool == "media":

@@ -65,18 +65,21 @@ struct Due {
     role: String,
     conversation_id: Option<Uuid>,
     title: String,
-    asked_run: Option<Uuid>,
-    /// Some while the turn that asked is not over; whether it takes input.
-    open: Option<bool>,
+    /// The turn at work that should get it, and whether it takes input now.
+    turn: Option<Uuid>,
+    open: bool,
 }
 
-const DUE_NOW: &str = "SELECT a.id,a.owner_login,a.project_id,a.role,a.conversation_id,a.title,a.asked_run,
-        CASE WHEN r.status IN ('queued','running') AND NOT r.cancel_requested
-            THEN r.status='running' AND r.input_open
-            -- Paused at a limit or after its review rounds: it goes on.
-            WHEN r.status='blocked' AND (r.resume_at IS NOT NULL OR r.delivery->>'stage' IN ('limited','escalated'))
-            THEN false END AS open
-     FROM question_answers a LEFT JOIN runs r ON r.id=a.asked_run
+/// The turn that asked while its work is not over, also paused at a limit or
+/// after its review rounds; else the one its chat has running meanwhile.
+const DUE_NOW: &str = "SELECT a.id,a.owner_login,a.project_id,a.role,a.conversation_id,a.title,t.id AS turn,
+        coalesce(t.status='running' AND t.input_open,false) AS open
+     FROM question_answers a LEFT JOIN LATERAL (
+        SELECT r.id,r.status,r.input_open FROM runs r WHERE NOT r.cancel_requested
+          AND ((r.id=a.asked_run AND (r.status IN ('queued','running') OR (r.status='blocked'
+                  AND (r.resume_at IS NOT NULL OR r.delivery->>'stage' IN ('limited','escalated')))))
+              OR (r.conversation_id=a.conversation_id AND r.status='running' AND r.delivery IS NULL))
+        ORDER BY r.id=a.asked_run DESC LIMIT 1) t ON true
      WHERE a.delivered_at IS NULL AND a.run_id IS NULL AND a.retry_at<=now() ORDER BY a.created_at LIMIT 100";
 
 async fn deliver(app: &App) -> Result<()> {
@@ -91,10 +94,10 @@ async fn deliver(app: &App) -> Result<()> {
     reclaim(app).await?;
     let mut woken: Vec<Uuid> = Vec::new();
     for due in sqlx::query_as::<_, Due>(DUE_NOW).fetch_all(&app.db).await? {
-        let result = match due.open {
-            Some(true) => live(app, &due).await,
-            // It starts, or a reviewer has the work now: soon.
-            Some(false) => continue,
+        let result = match due.turn {
+            Some(turn) if due.open => live(app, &due, turn).await,
+            // It starts or ends, or a reviewer has the work now: soon.
+            Some(_) => continue,
             // Two answers for one chat go in one turn.
             None if due.conversation_id.is_some_and(|c| woken.contains(&c)) => continue,
             None => {
@@ -115,8 +118,8 @@ async fn deliver(app: &App) -> Result<()> {
     Ok(())
 }
 
-/// Into the turn that asked, like the person's own update to it.
-async fn live(app: &App, due: &Due) -> Result<()> {
+/// Into the turn that works, like the person's own update to it.
+async fn live(app: &App, due: &Due, turn: Uuid) -> Result<()> {
     let sent = sqlx::query(
         "WITH target AS (
             SELECT r.id,r.delivery FROM runs r WHERE r.id=$2 AND r.status='running' AND r.input_open AND NOT r.cancel_requested
@@ -129,7 +132,7 @@ async fn live(app: &App, due: &Due) -> Result<()> {
         FROM given g,target t",
     )
     .bind(due.id)
-    .bind(due.asked_run)
+    .bind(turn)
     .execute(&app.db)
     .await?;
     if sent.rows_affected() > 0 {

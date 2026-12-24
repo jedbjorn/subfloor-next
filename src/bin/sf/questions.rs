@@ -1,28 +1,24 @@
-//! Reply to one exact native question. Retries work after it leaves the list.
-use super::{
-    Client, RequestBuilder, Result, Uuid, Value, json, labels::single_line, reference_label,
-};
+//! What agents ask you, and the commands that wait for you.
+use super::{Client, RequestBuilder, Result, Uuid, Value, json, labels::single_line};
 use anyhow::{Context, bail, ensure};
 use serde::Deserialize;
-use std::io::{BufRead, IsTerminal, Read};
 
 #[derive(clap::Args)]
 pub(super) struct Answer {
-    /// Run UUID from questions
-    run: Uuid,
-    /// Question UUID from the same entry
-    question: Uuid,
-    /// One reply per field, in order. Use choice numbers (1 or 1,3) or - for
-    /// one line from stdin. Combine as 1,- when multiple answers are allowed.
-    /// Never enter secrets. Replies grant no permissions.
-    #[arg(value_name = "REPLY", required_unless_present = "skip", num_args = 1..=8)]
-    replies: Vec<String>,
-    /// Decline all fields in this request
-    #[arg(long, conflicts_with = "replies")]
-    skip: bool,
-    /// Repeat this UUID only with the same replies or skip
-    #[arg(long)]
-    request_id: Option<Uuid>,
+    /// The question's number from questions, such as Q57
+    question: String,
+    /// The number of your choice
+    #[arg(required_unless_present_any = ["comment", "you_decide", "defer"])]
+    choice: Option<usize>,
+    /// Your own words, with a choice or instead of one. Never enter secrets.
+    #[arg(long, short = 'm')]
+    comment: Option<String>,
+    /// Let the agent take the choice it recommended
+    #[arg(long, conflicts_with_all = ["choice", "defer"])]
+    you_decide: bool,
+    /// Put it off: a low-priority flag, and the agent goes on without that part
+    #[arg(long, conflicts_with = "choice")]
+    defer: bool,
 }
 
 // Never relay arbitrary error text, which could include private input.
@@ -30,129 +26,100 @@ async fn fetch(req: RequestBuilder) -> Result<Value> {
     let res = super::send(req).await.context("Check the local server.")?;
     match res.status().as_u16() {
         200 => Ok(res.json().await?),
-        400 | 413 => bail!("Answer every field in order using its allowed choices or custom text."),
-        403 | 404 => bail!("Question unavailable. Check the server and both IDs."),
-        409 => bail!("This question expired, closed or already received a reply. Check the chat."),
-        _ => bail!("Question request unconfirmed. Check the chat before retrying."),
+        400 | 413 => bail!("Choose one of the listed answers, or write a shorter comment."),
+        403 | 404 => bail!("Unavailable. Check the server and the ID."),
+        409 => bail!("This is settled already. Check the chat."),
+        _ => bail!("Unconfirmed. Check the chat before retrying."),
     }
 }
 
 #[derive(Deserialize)]
-struct Batch {
+struct Question {
     id: Uuid,
-    run_id: Uuid,
-    server_ms: u64,
-    expires_ms: u64,
-    project_name: String,
-    title: String,
+    number: i64,
     role: String,
-    provider: String,
-    stage: Option<String>,
-    round: Option<u64>,
-    kind: String,
     #[serde(default)]
-    work_ref: Value,
+    project_name: String,
     #[serde(default)]
-    feature_ref: Value,
-    #[serde(default)]
-    unit_ref: Value,
-    fields: Vec<Field>,
-}
-
-#[derive(Deserialize)]
-struct Field {
-    header: String,
+    chat: String,
     question: String,
     options: Vec<Choice>,
-    min: usize,
-    max: usize,
-    custom: bool,
 }
 
 #[derive(Deserialize)]
 struct Choice {
     label: String,
+    #[serde(default)]
     description: String,
+    #[serde(default)]
+    recommended: bool,
 }
 
-impl Batch {
+#[derive(Deserialize)]
+struct Held {
+    id: Uuid,
+    run_id: Uuid,
+    project_name: String,
+    role: String,
+    title: String,
+    fields: Vec<Command>,
+}
+
+#[derive(Deserialize)]
+struct Command {
+    question: String,
+    options: Vec<Choice>,
+}
+
+/// Names from projects and chats on one line, without terminal controls.
+fn place(parts: &[&str]) -> String {
+    let parts: Vec<String> = parts
+        .iter()
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| single_line(p).to_string())
+        .collect();
+    parts.join(" · ")
+}
+
+impl Question {
     fn show(&self) {
-        let seconds = self
-            .expires_ms
-            .saturating_sub(self.server_ms)
-            .div_ceil(1000);
-        println!(
-            "{} · {} ({}) · {}s left",
-            single_line(&self.project_name),
-            single_line(&self.role),
-            single_line(&self.provider),
-            seconds
-        );
-        println!("  Chat · {}", single_line(&self.title));
-        let kind = if self.kind == "sprint" {
-            "Sprint"
+        let role = if self.role == "OPS" {
+            "DevOps"
         } else {
-            "Quick fix"
+            &self.role
         };
-        for (item, label) in [
-            (&self.work_ref, kind),
-            (&self.feature_ref, "Feature"),
-            (&self.unit_ref, "DEV unit"),
-        ] {
-            if let Some(line) = reference_label(item, label) {
-                println!("  {line}");
-            }
+        println!(
+            "Q{} · {}",
+            self.number,
+            place(&[&self.project_name, role, &self.chat])
+        );
+        println!("  {}", single_line(&self.question));
+        for (i, o) in self.options.iter().enumerate() {
+            let mark = if o.recommended { " (recommended)" } else { "" };
+            println!("  {}  {}{mark}", i + 1, place(&[&o.label, &o.description]));
         }
-        if let (Some(stage), Some(round)) = (&self.stage, self.round) {
-            println!("  Round {round} · {}", single_line(stage));
-        }
-        for (index, field) in self.fields.iter().enumerate() {
-            let header = optional_label(&field.header, "", " · ");
-            let mut how = if field.options.is_empty() {
-                "- for text".to_owned()
-            } else if field.min == field.max {
-                format!("choose {}", field.min)
-            } else {
-                format!("choose {}–{}", field.min, field.max)
-            };
-            if field.custom && !field.options.is_empty() {
-                how.push_str(", - for text");
-            }
-            println!(
-                "  {}. {header}{} ({how})",
-                index + 1,
-                single_line(&field.question)
-            );
-            for (i, option) in field.options.iter().enumerate() {
-                let description = optional_label(&option.description, " · ", "");
-                println!(
-                    "     {}  {}{description}",
-                    i + 1,
-                    single_line(&option.label)
-                );
-            }
-        }
-        println!("  answer {} {} REPLY...", self.run_id, self.id);
     }
 }
 
-fn optional_label(raw: &str, before: &str, after: &str) -> String {
-    if raw.trim().is_empty() {
-        String::new()
-    } else {
-        format!("{before}{}{after}", single_line(raw))
-    }
+async fn open(client: &Client, base: &str) -> Result<Value> {
+    let mut result = fetch(client.get(format!("{base}/questions"))).await?;
+    ensure!(
+        result["questions"].is_array(),
+        "Unexpected response. Check the server."
+    );
+    Ok(result["questions"].take())
 }
 
 pub(super) async fn list(client: &Client, base: &str, raw: bool) -> Result<()> {
-    let result = fetch(client.get(format!("{base}/questions"))).await?;
-    ensure!(result.is_array(), "Unexpected response. Check the server.");
+    let questions = open(client, base).await?;
+    let held = fetch(client.get(format!("{base}/held"))).await?;
     if raw {
         // Preserve the exact strings for JSON clients without writing terminal
         // controls or bidi overrides embedded in arbitrary project/chat names.
         use std::fmt::Write;
         let mut out = String::new();
-        for unit in serde_json::to_string(&result)?.encode_utf16() {
+        let all = json!({"questions":questions,"held":held});
+        for unit in serde_json::to_string(&all)?.encode_utf16() {
             if (32..=126).contains(&unit) {
                 out.push(unit as u8 as char);
             } else {
@@ -162,90 +129,125 @@ pub(super) async fn list(client: &Client, base: &str, raw: bool) -> Result<()> {
         println!("{out}");
         return Ok(());
     }
-    let batches = serde_json::from_value::<Vec<Batch>>(result)?;
-    if batches.is_empty() {
-        println!("No live questions.");
-        return Ok(());
+    let questions = serde_json::from_value::<Vec<Question>>(questions)?;
+    let held = serde_json::from_value::<Vec<Held>>(held)?;
+    if questions.is_empty() && held.is_empty() {
+        println!("Nothing waits for you.");
     }
-    for batch in batches {
-        batch.show();
+    for h in &held {
+        println!("{}", place(&[&h.project_name, &h.role, &h.title]));
+        for command in &h.fields {
+            println!("  {}", single_line(&command.question));
+            // The third choice allows this command for good.
+            let always = if command.options.len() > 2 {
+                " [--always]"
+            } else {
+                ""
+            };
+            println!("  allow {} {}{always}", h.run_id, h.id);
+            println!("  deny {} {}", h.run_id, h.id);
+        }
     }
-    println!(
-        "Give one reply per question. Join choices with commas or use --skip for the whole request."
-    );
-    println!("Keep secrets out of chat. Replies grant no permissions.");
+    for q in &questions {
+        q.show();
+    }
+    if let Some(first) = questions.first() {
+        println!(
+            "\nanswer Q{} 1 --comment \"…\", or --you-decide, or --defer. Keep secrets out.",
+            first.number
+        );
+    }
     Ok(())
 }
 
-fn replies(args: &[String], mut input: impl BufRead, interactive: bool) -> Result<Vec<Value>> {
-    let mut answers = Vec::new();
-    let mut total = 0;
-    for (i, arg) in args.iter().enumerate() {
-        let mut choices = Vec::new();
-        let mut custom = false;
-        for value in arg.split(',') {
-            if value == "-" && !custom {
-                custom = true;
-            } else {
-                let number = value.parse::<usize>().ok().filter(|n| (1..=20).contains(n));
-                let index = number.context("Use choice numbers starting at 1 or - for text.")? - 1;
-                ensure!(!choices.contains(&index), "Choose each option only once.");
-                choices.push(index);
-            }
-        }
-        let mut text = String::new();
-        if custom {
-            if interactive {
-                eprint!("Field {} · Type one line without secrets > ", i + 1);
-            }
-            input.by_ref().take(4099).read_line(&mut text)?;
-            if text.ends_with('\n') {
-                text.pop();
-                if text.ends_with('\r') {
-                    text.pop();
-                }
-            }
-            total += text.len();
-            ensure!(
-                !text.trim().is_empty() && !text.contains(char::is_control) && text.len() <= 4096,
-                "Field {} requires one plain line of up to 4096 bytes on stdin.",
-                i + 1
-            );
-            ensure!(
-                total <= 16384,
-                "Keep custom replies within 16384 bytes total."
-            );
-        }
-        answers.push(json!({"choices":choices,"text":text}));
-    }
-    Ok(answers)
+/// What `answer` sends for one question.
+fn body(answer: &Answer, id: Uuid, choices: usize) -> Result<Value> {
+    let comment = answer.comment.clone().unwrap_or_default();
+    Ok(if answer.defer {
+        json!({"id":Uuid::new_v4(),"defer":[{"id":id,"comment":comment}]})
+    } else if answer.you_decide {
+        json!({"id":Uuid::new_v4(),"answers":[{"id":id,"agent":true,"comment":comment}]})
+    } else {
+        let choice = answer
+            .choice
+            .map(|n| {
+                (1..=choices)
+                    .contains(&n)
+                    .then(|| n - 1)
+                    .with_context(|| match choices {
+                        0 => "This question has no choices. Use --comment.".to_owned(),
+                        n => format!("Choose 1 to {n}."),
+                    })
+            })
+            .transpose()?;
+        json!({"id":Uuid::new_v4(),"answers":[{"id":id,"choice":choice,"comment":comment}]})
+    })
 }
 
 impl Answer {
     pub(super) async fn submit(self, client: &Client, base: &str) -> Result<()> {
-        let key = self.request_id.unwrap_or_else(Uuid::new_v4);
-        let body = if self.skip {
-            json!({"id":key,"skip":true})
-        } else {
-            let input = std::io::stdin();
-            let answers = replies(&self.replies, input.lock(), input.is_terminal())?;
-            json!({"id":key,"answers":answers})
-        };
-        let url = format!("{base}/runs/{}/questions/{}", self.run, self.question);
-        eprintln!("If the reply is lost, repeat the same input with --request-id {key}");
-        let receipt = fetch(client.post(url).json(&body)).await?;
-        let status = &receipt["status"];
-        ensure!(
-            receipt["id"] == self.question.to_string()
-                && matches!(
-                    status.as_str(),
-                    Some("submitted" | "sent" | "skipped" | "interrupted" | "expired")
-                ),
-            "Unconfirmed reply. Check the chat."
+        let number: i64 = self
+            .question
+            .trim_start_matches(['Q', 'q'])
+            .parse()
+            .context("Name a question from the list, such as Q57.")?;
+        let questions = serde_json::from_value::<Vec<Question>>(open(client, base).await?)?;
+        let question = questions
+            .iter()
+            .find(|q| q.number == number)
+            .context("This question is not open. Check the list.")?;
+        let body = body(&self, question.id, question.options.len())?;
+        // The same submission again changes nothing.
+        let url = format!("{base}/questions/submit");
+        let mut receipt = fetch(client.post(&url).json(&body)).await;
+        if receipt.is_err() {
+            receipt = fetch(client.post(&url).json(&body)).await;
+        }
+        let receipt = receipt?;
+        let settled = &receipt["questions"][0];
+        println!(
+            "{}",
+            match (
+                settled["status"].as_str(),
+                settled["flag"]["number"].as_i64()
+            ) {
+                (Some("deferred"), Some(flag)) => format!("Put off as flag #{flag}."),
+                (Some("deferred"), None) => "Put off.".into(),
+                (Some("answered"), _) => "Sent.".into(),
+                _ => bail!("Unconfirmed. Check the chat."),
+            }
         );
-        println!("{}", json!({"id":self.question,"status":status}));
         Ok(())
     }
+}
+
+/// Settle a command that waits (`src/held.rs`): its choices are Allow, Deny
+/// and, where offered, Always allow.
+pub(super) async fn decide(
+    client: &Client,
+    base: &str,
+    run: Uuid,
+    id: Uuid,
+    way: &str,
+) -> Result<()> {
+    let choice = match way {
+        "allow" => 0,
+        "deny" => 1,
+        _ => 2,
+    };
+    let body = json!({"id":Uuid::new_v4(),"answers":[{"choices":[choice],"text":""}]});
+    let receipt = fetch(
+        client
+            .post(format!("{base}/runs/{run}/held/{id}"))
+            .json(&body),
+    )
+    .await?;
+    ensure!(
+        receipt["id"] == id.to_string() && receipt["status"].is_string(),
+        "Unconfirmed. Check the chat."
+    );
+    println!("{}", if way == "deny" { "Denied." } else { "Allowed." });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -253,26 +255,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn read_one_line_per_custom_reply_in_field_order() {
-        let fields = ["-", "3,1", "2,-"].map(String::from);
-        let answers = replies(&fields, "June\r\nNext year".as_bytes(), false).unwrap();
+    fn an_answer_is_a_choice_words_or_neither() {
+        let make = |choice, comment: Option<&str>, you_decide, defer| Answer {
+            question: "Q1".into(),
+            choice,
+            comment: comment.map(Into::into),
+            you_decide,
+            defer,
+        };
+        let id = Uuid::new_v4();
+        let sent = body(&make(Some(2), Some("Soon"), false, false), id, 3).unwrap();
         assert_eq!(
-            json!(answers),
-            json!([
-                {"choices":[],"text":"June"},
-                {"choices":[2,0],"text":""},
-                {"choices":[1],"text":"Next year"}
-            ])
+            sent["answers"][0],
+            json!({"id":id,"choice":1,"comment":"Soon"})
         );
-        assert!(replies(&fields, "June\n".as_bytes(), false).is_err());
-    }
-
-    #[test]
-    fn bound_custom_text_in_utf8_bytes() {
-        let fields = ["-"; 5].map(String::from);
-        let input = format!("{}x\r\n", "水".repeat(1365)).repeat(5);
-        assert!(replies(&fields[..4], input.as_bytes(), false).is_ok());
-        assert!(replies(&fields, input.as_bytes(), false).is_err());
-        assert!(replies(&fields[..1], "水".repeat(1366).as_bytes(), false).is_err());
+        assert!(body(&make(Some(4), None, false, false), id, 3).is_err());
+        assert!(body(&make(Some(0), None, false, false), id, 3).is_err());
+        let sent = body(&make(None, None, true, false), id, 3).unwrap();
+        assert_eq!(sent["answers"][0]["agent"], true);
+        let sent = body(&make(None, None, false, true), id, 3).unwrap();
+        assert_eq!(sent["defer"][0]["id"], json!(id));
     }
 }
