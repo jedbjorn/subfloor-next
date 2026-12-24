@@ -43,6 +43,12 @@ export function matchFeatures(selector: string, features: Feature[]) {
   return features.filter(f => f.title.toLowerCase() === selector.toLowerCase())
 }
 
+/** Open blockers to see before a start on this feature. None of them stops one. */
+export function openBlockers(feature: Feature, plan: Plan) {
+  return feature.blockers.map(id => plan.features.find(f => f.id === id)).filter(f => f && f.status !== 'shipped')
+    .map(f => 'Not shipped yet: #' + f!.number + ' ' + f!.title + '.')
+}
+
 export function sprintScope(command: SprintCommand, plan: Plan, project: Project) {
   const matches = matchFeatures(command.selector, plan.features)
   const feature = matches.length === 1 ? matches[0] : undefined
@@ -56,13 +62,8 @@ export function sprintScope(command: SprintCommand, plan: Plan, project: Project
     if (project.mode === 'solo') return 'Full sprints need Team mode. Check project settings.'
     if (occupied) return 'A sprint is already underway for this feature.'
     if (feature.status === 'retired' || feature.status === 'shipped') return 'This feature is ' + feature.status + '. Check its Roadmap status.'
-    const blocker = feature.blockers.find(id => plan.features.find(f => f.id === id)?.status !== 'shipped')
-    if (blocker) {
-      const other = plan.features.find(f => f.id === blocker)
-      return other ? 'Waiting for #' + other.number + ' ' + other.title + ' to ship.' : 'Check the unresolved blockers on this feature.'
-    }
-    if (!feature.criteria.trim()) return 'Save acceptance criteria on this feature first.'
-    const prompt = featureScope(feature).trim() + '\n\nAcceptance criteria\n' + feature.criteria.trim()
+    const criteria = feature.criteria.trim()
+    const prompt = featureScope(feature).trim() + (criteria && '\n\nAcceptance criteria\n' + criteria)
     if (new TextEncoder().encode(prompt).length > 32768) return 'Shorten the saved scope and criteria to 32 KiB combined.'
     if (project.dev_paused) return project.dev + ' is paused. Wait for maintenance to finish.'
     if (!project.verify.trim()) return 'Save a verification command on ' + project.dev + ' for independent review.'

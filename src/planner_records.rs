@@ -29,6 +29,27 @@ pub(crate) async fn changed(tx: &mut Tx<'_>, project: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Save the acceptance criteria PLN wrote on the work's card. What a person
+/// saved there meanwhile stays.
+pub(crate) async fn criteria(app: &crate::App, run: Uuid, text: &str) -> Result<()> {
+    let mut tx = app.db.begin().await?;
+    let (project, feature) = scope(&mut tx, run, "PLN").await?;
+    let saved = sqlx::query(
+        "UPDATE features SET criteria=$2,revision=revision+1,updated_at=now()
+         WHERE id=$1 AND btrim(criteria)='' AND octet_length($2)<=16384",
+    )
+    .bind(feature)
+    .bind(text)
+    .execute(&mut *tx)
+    .await?;
+    if saved.rows_affected() > 0 {
+        changed(&mut tx, project).await?;
+        tx.commit().await?;
+        app.changed();
+    }
+    Ok(())
+}
+
 pub(crate) async fn flags(
     tx: &mut Tx<'_>,
     run: Uuid,

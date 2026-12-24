@@ -60,7 +60,10 @@ def exercise(h, project):
     assert roster("solo") == SOLO
     _, body = request(runs, {"kind": "sprint", "prompt": "Add the two invoice amounts"}, status=400, raw=True)
     assert b"Sprints require Team mode." in body, body
-    request(runs, {"kind": "ask", "role": "REV", "prompt": "Review the totals"}, status=400)
+    # Solo has REV chats: the person can ask REV about something directly.
+    asked = request(runs, {"kind": "ask", "role": "REV", "prompt": "Review the totals"})
+    wait(asked, "complete")
+    assert lane(asked) == "1"
     request(path, {**project, "mode": "team"}, status=400)
     request(team, {"mode": "medium"}, status=400)
     # Only a project admin changes the team.

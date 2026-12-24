@@ -49,13 +49,13 @@ def check(request, sql, wait, during, root, user, cli):
     assert queued == launch("Add numbers", request_id=receipt)
     other = launch("Cancel this")
     assert [r["id"] for r in board()["mini_sprints"]] == [other["id"], queued["id"]]
-    # Solo runs one turn at a time. Ahead counts earlier waiting turns; the reason says why.
+    # Solo runs one DEV turn at a time. Ahead counts earlier waiting turns; the reason says why.
     for _ in range(50):
         if detail(other)["timing"]["held"]:
             break
         time.sleep(.1)
     assert [(detail(r)["timing"]["ahead"], detail(r)["timing"]["held"]) for r in (queued, other)] == \
-        [(0, "Waiting for the project's current turn"), (1, "Waiting for the project's current turn")]
+        [(0, "Waiting for DEV's current turn"), (1, "Waiting for DEV's current turn")]
     request("runs/" + other["id"] + "/cancel", {})
     cancelled = wait(other, "cancelled")["timing"]
     assert cancelled["started_ms"] is None and not cancelled["initial"]

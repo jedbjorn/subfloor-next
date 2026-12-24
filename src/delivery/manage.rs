@@ -1,5 +1,5 @@
 //! Managing work that runs: pause and resume it or one of its units, change
-//! what starts first, go on without a unit, tell DEV something. The person does it on its
+//! what starts first, go on without a unit, cancel it, tell DEV something. The person does it on its
 //! card; the planner on the person's word in its chat (`routes`). A pause
 //! never cuts a turn off, and nothing here changes the spec or allows a merge.
 use super::Plan;
@@ -35,6 +35,9 @@ pub(super) enum Act {
         sprint: i32,
         unit: i32,
     },
+    Cancel {
+        sprint: i32,
+    },
     Tell {
         sprint: i32,
         #[serde(default)]
@@ -54,6 +57,7 @@ impl Act {
             | Self::Resume { sprint, .. }
             | Self::Order { sprint, .. }
             | Self::Skip { sprint, .. }
+            | Self::Cancel { sprint }
             | Self::Tell { sprint, .. } => *sprint,
         }
     }
@@ -142,6 +146,29 @@ pub(super) async fn hold(app: &App, login: &str, id: Uuid, unit: Option<i32>, on
     tx.commit().await?;
     app.private_changed(login);
     crate::conductor::parallel::wake();
+    crate::scheduler::wake();
+    Ok(())
+}
+
+/// End the work for good, as Cancel on its card does. Work that waits for the
+/// person's answer or at a usage limit runs nothing, so it ends at once.
+pub(super) async fn cancel(app: &App, login: &str, id: Uuid) -> Api<()> {
+    let waiting: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE runs r SET cancel_requested=true,status='cancelled',question=NULL,progress='Cancelled'
+         FROM conversations c JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE c.id=r.conversation_id AND r.id=$1 AND c.owner_login=$2 AND r.status='blocked'
+           AND NOT r.cancel_requested AND r.delivery->>'stage' IN ('limited','escalated') RETURNING r.id",
+    )
+    .bind(id)
+    .bind(login)
+    .fetch_optional(&app.db)
+    .await?;
+    if waiting.is_none() {
+        return crate::api::cancel_run(app, login, id).await;
+    }
+    crate::conductor::parallel::stop_units(app, id).await?;
+    app.changed();
+    app.private_changed(login);
     crate::scheduler::wake();
     Ok(())
 }
@@ -445,6 +472,7 @@ mod tests {
     fn an_act_names_its_sprint_and_nothing_else() {
         let act = |v: Value| serde_json::from_value::<Act>(v);
         assert_eq!(act(json!({"do":"pause","sprint":3})).unwrap().sprint(), 3);
+        assert_eq!(act(json!({"do":"cancel","sprint":3})).unwrap().sprint(), 3);
         assert!(act(json!({"do":"tell","sprint":3,"unit":2,"text":"EUR"})).is_ok());
         assert!(act(json!({"do":"tell","sprint":3,"text":"EUR","question":"Q57"})).is_ok());
         for bad in [

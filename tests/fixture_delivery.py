@@ -7,6 +7,8 @@ import time
 
 
 SPEC = "Addition behavior. Return the sum of both inputs in calculator.py. Include a regression test."
+CRITERIA = "Two and three total five."
+SPECS = SPEC, f"{SPEC}\n\n## Acceptance criteria\n\n- {CRITERIA}\n"
 DOCS = "Using addition. Call add(a, b) to return the sum. Run the saved arithmetic check to verify."
 
 
@@ -78,6 +80,11 @@ def planner(prompt, tree, scope):
         if "PARALLEL " in request:
             import fixture_parallel
             fixture_parallel.planned(prompt, scope, result)
+        if request == "Label the total":
+            assert "Nobody has written acceptance criteria yet." in prompt and '"criteria":"' in prompt.splitlines()[-1]
+            result["criteria"] = "- " + CRITERIA
+        else:
+            assert "Nobody has written acceptance criteria yet." not in prompt or "Acceptance criteria\n" not in request
         if "PLN_ESTIMATE" in request:
             result["estimate_minutes"]=[2,5]
         if "PLN_BAD_ESTIMATE" in request:
@@ -89,7 +96,7 @@ def planner(prompt, tree, scope):
     if mini:
         assert scope["spec"] is None
         scope = {**scope, "spec": SPEC}
-    assert mini or prompt.startswith("Subfloor. Role PLN. Conclusion.") and scope["spec"] == SPEC
+    assert mini or prompt.startswith("Subfloor. Role PLN. Conclusion.") and scope["spec"] in SPECS
     assert "a + b" in Path("candidate/calculator.py").read_text()
     if "\nUnits as reviewed: " in prompt:
         import fixture_parallel
@@ -206,7 +213,7 @@ def review(prompt):
         Path(os.environ["CLAUDE_CONFIG_DIR"], "reviewed-files.json").write_text(json.dumps({"files": added, "patch": patch}))
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
     if scope["spec"] is not None:
-        assert scope["spec"]==SPEC
+        assert scope["spec"] in SPECS
     if "DRIVE_FIX" in scope["assignment"]:
         assert evidence["passed"] and "Never approve a failed drive" in prompt
         interaction = evidence["drive"]

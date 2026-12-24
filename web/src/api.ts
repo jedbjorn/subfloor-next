@@ -709,11 +709,6 @@ export function active(status?: Status | JobSummary['state']) {
 
 export const allRoles: Role[] = ['DEV', 'PLN', 'REV', 'ADM']
 
-/** Chat roles a mode offers. Solo's REV seat only reviews Builds. */
-export function roles(mode?: Mode): Role[] {
-  return mode && mode !== 'solo' ? allRoles : ['DEV', 'PLN', 'ADM']
-}
-
 export function message(e: unknown): string {
   return e instanceof Error ? e.message : 'Something went wrong. Please try again.'
 }

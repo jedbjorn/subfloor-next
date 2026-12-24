@@ -10,7 +10,7 @@ export const teamSizes: Record<Mode, Record<SeatRole, number>> = {
 export const modeNames: Record<Mode, string> = { solo: 'Solo', small: 'Small team', large: 'Large team' }
 /** The counts beside each choice, in a few words. */
 export const modeSeats: Record<Mode, string> = {
-  solo: 'PLN · DEV · REV reviews',
+  solo: '1 PLN · 1 DEV · 1 REV',
   small: '1 PLN · 2 DEV · 1 REV',
   large: '2 PLN · 4 DEV · 3 REV',
 }

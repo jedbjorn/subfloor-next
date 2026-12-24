@@ -137,12 +137,10 @@ def exercise(h, project, fresh):
     api(path, team)
     api(runs, stale, status=409)
     api(runs, command(live_drive=True), status=400)
-    api(runs, command(2), status=400)  # No criteria
     edit(2, status="retired", criteria="Verify the old behavior.")
     api(runs, command(2), status=400)
     stale = command()
     edit(1, blockers=[ids[2]])
-    api(runs, command(), status=409)
     edit(2, status="shipped")
     api(runs, command(2), status=400)
     api(runs, stale, status=409)
@@ -172,7 +170,7 @@ def exercise(h, project, fresh):
     sql(f"UPDATE machine_maintenance SET paused=false WHERE machine_id='{machine}'")
     assert all(sql(f"SELECT count(*) FROM {table}") == "0" for table in
                ("conversations", "runs", "run_requests", "model_usage"))
-    print("✓ No work on Solo, stale, unsafe, ambiguous, blocked, incomplete or unverified requests", flush=True)
+    print("✓ No work on Solo, stale, unsafe, ambiguous or unverified requests", flush=True)
 
     wording = "sprint. feature 1. go"
     read_only = h.cli("run", pid, "ask", wording, "--feature", "#1")
@@ -273,3 +271,13 @@ def exercise(h, project, fresh):
     assert delivery["reviewer"]["provider"] == "claude" and delivery["reviewer"]["model"] == "opus", delivery["reviewer"]
     assert delivery["planner"]["model"] == "opus", delivery["planner"]
     print("✓ CLI sprints use the saved presets, except for a seat that names another", flush=True)
+
+    # No criteria and an open blocker: it starts anyway. PLN writes the criteria first, into the spec and on the card.
+    waits = api(path + "/features", {"title": "Label the total", "status": "next", "blockers": [ids[3]]})
+    number = next(f["number"] for f in api(plan)["features"] if f["id"] == waits["id"])
+    fourth = wait(h.cli("sprint", pid, f"#{number}", "--no-live-drive"), "verified")
+    assert fourth["prompt"] == "Label the total"
+    assert "Dependency (" in fourth["delivery"]["scope"]
+    assert fourth["delivery"]["plan"]["spec"].endswith("\n\n## Acceptance criteria\n\n- Two and three total five.\n")
+    assert feature(number)["criteria"] == "- Two and three total five."
+    print("✓ A sprint without criteria or with an open blocker starts; PLN writes the criteria first", flush=True)

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { active, historyStats, roles, type Output } from '../src/api.ts'
+import { active, historyStats, type Output } from '../src/api.ts'
 import { parseDiff } from '../src/diff.ts'
 import { resolveLink } from '../src/links.ts'
 import { documentationUrl } from '../src/documentation-url.ts'
@@ -129,9 +129,7 @@ test('diff preview counts hunk lines only and preserves deleted and binary files
   assert.deepEqual(files.flatMap(f => f.lines.map(l => l.text)), patch)
 })
 
-test('roles and cancellable statuses match the project mode and runner', () => {
-  assert.deepEqual(roles('solo'), ['DEV', 'PLN', 'ADM'])
-  assert.deepEqual(roles('team'), ['DEV', 'PLN', 'REV', 'ADM'])
+test('cancellable statuses match the runner', () => {
   assert.equal(active('queued'), true)
   assert.equal(active('running'), true)
   assert.equal(active('verified'), false)

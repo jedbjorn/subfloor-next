@@ -103,7 +103,6 @@ def check(h, project, fresh):
     path = f"{docs}/{spec}"
     review_list = path + "/reviews"
     first = launch(spec, selection={"workload": "medium"})
-    request(runs, first, status=400)  # Solo
     assert request(review_list) == {"revision": 1, "reviews": []}
     request(url, {**project, "mode": "small"})
     request(other, {**fresh, "mode": "small"})

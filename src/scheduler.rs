@@ -9,7 +9,7 @@
 //! - processors: background work waits while they are overloaded and
 //!   something is already running;
 //! - seats: a free open seat of the run's role in its project, preferring
-//!   the chat's previous seat (Solo: one turn in the project at a time);
+//!   the chat's previous seat (Solo: one turn per role at a time);
 //! - one turn per chat, as the `one_active_turn` index already holds; a
 //!   chat's compaction counts as its turn (`crate::compaction`);
 //! - none of a CLI's turns while that CLI is being updated.
@@ -293,7 +293,8 @@ pub(crate) struct Limits {
 pub(crate) enum Wait {
     Chat,
     Update(String),
-    Project,
+    /// Solo: the role has one turn at a time.
+    Role(String),
     Seat(String),
     Memory,
     Processor,
@@ -319,7 +320,7 @@ impl Wait {
         match self {
             Self::Chat => "Waiting for this chat's turn".into(),
             Self::Update(cli) => format!("Waiting for the {} update", cli_name(cli)),
-            Self::Project => "Waiting for the project's current turn".into(),
+            Self::Role(role) => format!("Waiting for {role}'s current turn"),
             Self::Seat(role) => format!("Waiting for a {role} seat"),
             Self::Memory => "Waiting for memory".into(),
             Self::Processor => "Waiting for the processor".into(),
@@ -353,8 +354,10 @@ fn check(
     let mut lane = None;
     if q.project.is_some() {
         let mine = || active.iter().filter(|r| r.project == q.project);
-        if q.solo && mine().next().is_some() {
-            return Err(Wait::Project);
+        // Roles never wait for each other: a chat has a worktree of its own,
+        // and what writes in one takes the chat's one turn (above).
+        if q.solo && mine().any(|r| r.role == q.role) {
+            return Err(Wait::Role(q.role.clone()));
         }
         if let Some(open) = &q.seats {
             let busy: HashSet<i32> = mine()
@@ -1110,14 +1113,37 @@ mod tests {
     }
 
     #[test]
-    fn solo_runs_one_turn_per_project() {
-        let mut a = queued(1, 1, "DEV", Class::Interactive);
-        let mut b = queued(3, 1, "ADM", Class::Interactive);
-        a.solo = true;
-        b.solo = true;
-        let out = admit(&limits(4), &[], &[a.clone(), b.clone()]);
-        assert_eq!(out.admit.len(), 1);
-        assert_eq!(out.held, vec![(b.id, Wait::Project)]);
+    fn solo_runs_one_turn_per_role() {
+        let solo = |n, role| Queued {
+            solo: true,
+            seats: (role != "ADM").then(|| vec![1]),
+            ..queued(n, 1, role, Class::Interactive)
+        };
+        let first = solo(1, "DEV");
+        let mut step = solo(2, "REV");
+        // A review step of DEV's chat never runs beside that chat's own turn.
+        step.conversation = first.conversation;
+        let rest = [
+            solo(3, "PLN"),
+            solo(4, "ADM"),
+            solo(5, "ADM"),
+            solo(6, "DEV"),
+        ];
+        let out = admit(
+            &limits(8),
+            &[running(&first, Some(1))],
+            &[std::slice::from_ref(&step), &rest].concat(),
+        );
+        let started: Vec<_> = out.admit.iter().map(|(id, _)| *id).collect();
+        assert_eq!(started, vec![rest[0].id, rest[1].id]);
+        assert_eq!(
+            out.held,
+            vec![
+                (step.id, Wait::Chat),
+                (rest[2].id, Wait::Role("ADM".into())),
+                (rest[3].id, Wait::Role("DEV".into())),
+            ]
+        );
     }
 
     #[test]

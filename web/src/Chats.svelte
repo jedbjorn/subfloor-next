@@ -14,7 +14,7 @@
   import Shield from '@lucide/svelte/icons/shield'
   import Server from '@lucide/svelte/icons/server'
   import GitCompare from '@lucide/svelte/icons/git-compare'
-  import { active, api, message, roles, timestamp, type Role, type Seat } from './api'
+  import { active, allRoles, api, message, timestamp, type Role, type Seat } from './api'
   import { modeNames, seatLabel, seatName } from './team'
   import { workspace as ws } from './workspace.svelte'
   import Composer from './Composer.svelte'
@@ -37,19 +37,15 @@
   let inbox = $derived(compact.current && !!ws.route.inbox)
   let filter = $state<Role | ''>('')
   let selectedRole = $derived(inbox ? filter : ws.role)
-  let roleList = $derived(roles(ws.project!.mode))
   let seats = $derived(ws.project!.seats ?? [])
   // The roster under each role: its seats when it has more than one, or one is draining.
-  // A role the mode no longer offers still shows a seat that is finishing its work.
   function roster(role: Role) {
     const own = seats.filter(s => s.role === role)
     return own.length > 1 || own.some(s => s.state === 'draining') ? own : []
   }
-  let leaving = $derived(seats.filter(s => !roleList.includes(s.role) && s.state === 'draining'))
   function openSeat(seat: Seat) {
     open(seat.role, ws.data!.conversations.find(t => t.role === seat.role && t.lane === seat.lane)?.id)
   }
-  let unavailable = $derived(ws.route.draft && !roleList.includes(ws.route.draft))
   let threads = $derived(ws.data!.conversations.filter(t =>
     (!selectedRole || t.role === selectedRole) && matchesWork(query, t, t.title, t.status, t.kind, t.role, t.preview, t.question)))
   let activeCount = $derived(ws.data!.conversations.filter(t => active(t.status)).length)
@@ -59,7 +55,7 @@
   let composer = $state<ReturnType<typeof Composer>>()
   // The panel says itself when it goes: a moment after the last answer, or once Undo is over.
   let shown = $state(false)
-  let panelOut = $derived(shown && !inbox && !current && !unavailable)
+  let panelOut = $derived(shown && !inbox && !current)
   // A sprint or build that is done but for the person's click counts as waiting for them, like a question.
   let merging = $derived([...ws.data!.sprints, ...ws.data!.mini_sprints].filter(r => r.delivery?.stage === 'merging'))
   $effect(() => {
@@ -122,7 +118,7 @@
       <ListChecks size={16}/> <span class="jobs-title">Jobs</span>
       {#if ws.project!.active_jobs}<span class="mono accent">{ws.project!.active_jobs}</span>{/if}
     </Button>
-    <Button variant="primary" onclick={() => open(selectedRole && roleList.includes(selectedRole) ? selectedRole : 'DEV')}><Plus size={16}/> New chat</Button>
+    <Button variant="primary" onclick={() => open(selectedRole || 'DEV')}><Plus size={16}/> New chat</Button>
   {/snippet}
   {#if ws.syncMessage}
     <div class="sync-notice row small warn" role="status">
@@ -135,7 +131,7 @@
         {#if !compact.current}
         <div class="rail">
           <SectionLabel as="h2">Roles</SectionLabel>
-          {#each roleList as role}
+          {#each allRoles as role}
             {const Icon = $derived(icons[role])}
             {const list = $derived(ws.data!.conversations.filter(t => t.role === role))}
             {const live = $derived(list.some(t => active(t.status)))}
@@ -146,7 +142,6 @@
             </button>
             {@render seatRows(roster(role))}
           {/each}
-          {@render seatRows(leaving)}
           {#if ws.data!.is_owner}
             <button class="role ops" aria-label="DevOps" title="DevOps · Manage server machines" onclick={() => ws.devOps()}>
               <Server size={15}/>OPS
@@ -159,7 +154,7 @@
           {#if inbox}
             <div class="roles row" role="group" aria-label="Filter by role">
               <button aria-pressed={!filter} onclick={() => filter = ''}>All</button>
-              {#each roleList as role}
+              {#each allRoles as role}
                 <button aria-pressed={filter === role} onclick={() => filter = role}>{role}</button>
               {/each}
               {#if ws.data!.is_owner}
@@ -255,13 +250,7 @@
             </div>
           {/if}
         </div>
-        {#if unavailable}
-          <div class="empty">
-            <h2>{ws.role} requires Team mode</h2>
-            <p>This draft can’t be sent in Solo mode.</p>
-            <Button onclick={() => open('DEV')}>Open DEV chat</Button>
-          </div>
-        {:else if current}
+        {#if current}
           <Deferred label="review" load={() => import('./Review.svelte')}>
             {#snippet children(Review)}<Review run={current} runs={reviewable}/>{/snippet}
           </Deferred>
@@ -271,7 +260,7 @@
           {/key}
         {/if}
       </section>
-      {#if !current && !unavailable}
+      {#if !current}
         {#key ws.project!.id + '/' + (ws.thread?.id ?? ws.role)}
           <QuestionPanel bind:shown questions={projectQuestions} role={ws.role} conversation={ws.thread?.id}
             code={ws.thread && seatLabel(ws.project!, ws.thread.role, ws.thread.lane)} working={active(ws.runs.at(-1)?.status)}

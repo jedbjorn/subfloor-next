@@ -19,6 +19,7 @@
   import { turnText } from './delivery'
   import type { LaunchDraft, LaunchValues } from './devSetup.svelte'
   import { needsSetup, unitChoices } from './deliveryDefaults'
+  import { openBlockers } from './sprintGo'
   import { models, type Selection } from './models.svelte'
   import { mergeSettings } from './mergeSettings.svelte'
   import MergeQuestion from './MergeQuestion.svelte'
@@ -182,7 +183,7 @@
     if (route) return route
     if (new TextEncoder().encode(prompt).length > 32768) return 'Shorten the scope and acceptance criteria to 32 KiB combined.'
   })
-  let disabled = $derived(!v.scope.trim() || (sprint && !v.criteria.trim()) || busy || !!issue)
+  let disabled = $derived(!v.scope.trim() || busy || !!issue)
   let line = $derived(summary({ kind: v.kind, review, plan: planning, units, drive: review && v.drive, here: !!target.conversation }))
   let granted = $derived(carried(offer, { ...Object.fromEntries(others.map(s => [s.key, !!v.more[s.key]])), merge: merges && merge }))
   let turns = $derived(review ? turnText(v.repairs, planning, units) : wake ? 'Up to 2 model turns' : '1 model turn')
@@ -297,12 +298,15 @@
       </details>
       {#if review && specs.length > 8}<p class="dim small">Large scope. The planner can suggest the best way to run it.</p>{/if}
     {/if}
+    {#if feature && !pending}
+      {#each openBlockers(feature, ws.plan) as note}<p class="warn small">{note}</p>{/each}
+    {/if}
     <Field dense label="Scope">
       <textarea data-focus={ready ? undefined : ''} required rows="3" placeholder="What should change?" bind:value={v.scope}></textarea>
     </Field>
     {#if sprint || v.criteria}
       <Field dense label="Acceptance criteria">
-        <textarea required={sprint} rows="2" placeholder={sprint ? 'How will you know it works?' : 'Optional. How will you know it works?'}
+        <textarea rows="2" placeholder={planning ? 'How will you know it works? Left empty, PLN writes them.' : 'Optional. How will you know it works?'}
           bind:value={v.criteria}></textarea>
       </Field>
     {/if}

@@ -31,7 +31,7 @@ pub(crate) fn mode(value: &str) -> Api<&'static str> {
     }
 }
 
-/// Whether the mode is a team, with PLN, REV chats and sprints.
+/// Whether the mode is a team, with more seats and full sprints.
 pub(crate) fn is_team(mode: &str) -> bool {
     mode != "solo"
 }

@@ -193,7 +193,7 @@ def exercise(h, project, fresh):
             FROM chat,projects p WHERE p.id='{other}'""")
     queued = cli("run", other, "build", "private-queued")
     until(lambda: sql(f"SELECT status||' '||held FROM runs WHERE id='{queued['id']}'"),
-          lambda state: state == "queued Waiting for the project's current turn")
+          lambda state: state == "queued Waiting for DEV's current turn")
     busy = candidate([])
     assert busy["queued"] == 1 and busy["in_flight"] == 1 and busy["projects"][0]["id"] == other
     before = call(env, remote=h.USER)

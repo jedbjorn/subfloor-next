@@ -141,7 +141,7 @@
         <div class="tools row wrap">
           {#if !full.frozen}
             <Button onclick={() => panel = {doc: full!, launch: false}}><History size={14}/> History</Button>
-            {#if full.kind === 'spec' && !full.retired && ws.project!.mode !== 'solo'}
+            {#if full.kind === 'spec' && !full.retired}
               <Button onclick={() => panel = {doc: full!, launch: true}}>Review spec</Button>
             {/if}
           {/if}

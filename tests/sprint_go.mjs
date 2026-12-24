@@ -65,10 +65,14 @@ export async function sprintGo(page, url, { project, other, ready, held, first, 
   assert.deepEqual((await preview.innerText()).match(/#\d+/g).sort(), ['#2', '#3'])
   await fits(320, 640)
   await shot('sprint-go-ambiguous')
-  await blocked('/sprint #4', /Save acceptance criteria/)
   await blocked('/sprint #5', /retired/)
   await blocked('/sprint #6', /shipped/)
-  await blocked('/sprint #7', /Waiting for #1/)
+  // Open blockers and missing criteria are shown. Neither stops a start.
+  for (const [text, note] of [['/sprint #4', /PLN writes them first/], ['/sprint #7', /Not shipped yet: #1 /]]) {
+    await prompt.fill(text)
+    await preview.getByText(note).waitFor()
+    assert(!await send.isDisabled())
+  }
   await fits(1366, 850)
   await page.goto(draft)
   await prompt.fill(command)
