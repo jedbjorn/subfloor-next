@@ -92,7 +92,7 @@
           {:else}
           <Checkbox bind:checked={mergeSettings.merge_deploys} disabled={busy || ws.stale || !mergeSettings.can_edit}
             onchange={e => set('merge_deploys', e.currentTarget.checked)}>Merging deploys to a server</Checkbox>
-          <p class="dim small">{mergeSettings.merge_deploys ? 'A sprint leaves its finished PR for you to merge.' : 'A sprint merges its verified PR once its checks pass.'} Publishing a release or package does not count.</p>
+          <p class="dim small">Publishing a release or package does not count. {mergeSettings.merge_deploys ? 'A sprint leaves its finished PR for you to merge.' : 'A sprint merges its verified PR once its checks pass.'}</p>
           {/if}
         {/if}
       {:else if settings.can_bind}
