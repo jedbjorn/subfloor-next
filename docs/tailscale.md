@@ -131,8 +131,16 @@ Use this route once per dedicated machine if you want agents to handle setup. A 
 
 1. Prepare and start an isolated dev VM or dev box and join it to your tailnet. Give it a dedicated, unprivileged account, Git, an SSH service and the tools the project needs. For automatic Linux installation include `/usr/bin/python3`, `/bin/sh` and a private home for the account. Linux pack checks and Live drive also need Bubblewrap and working user namespaces. Keep production credentials and private files away from that account.
 2. Tag it `tag:sf-test` ([policy](#1-set-up-access-in-tailscale)). The server must see the exact peer online with `tag:sf-test`, no production tag and the expected OS.
-3. Configure a dedicated SSH key and verify the host key independently through a trusted channel. Enroll that verified key in the server account’s [known hosts](https://man.openbsd.org/ssh#VERIFYING_HOST_KEYS). Confirm that this account can use the dedicated key without a password prompt. Subfloor uses [strict host key checking](https://man.openbsd.org/ssh_config#StrictHostKeyChecking) and disables forwarding. Keep keys and SSH configuration out of chat.
-4. As the Subfloor server account, add a marked block to `$SF_STATE/dev_ssh_config`. The usual path is `~/.local/state/subfloor-next/dev_ssh_config`. Keep it outside all checkouts, as a regular file owned by the account with mode `0600` under the private `0700` state directory. Preserve any other entries.
+3. Tell DevOps “Set up Builder for checks.” It proposes the connection, and a card asks you: **Let the server connect to Builder?** with the account, the address and the machine's host key. Compare the host key if you like (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the machine), then choose **Approve**. DevOps sets the machine up, checks it and goes on with what it was for. If the machine does not let the server in, the receipt has the one public key line to add there, or turn on Tailscale SSH.
+
+Only the server owner can approve. The server reads the host key itself over the tailnet, checks tag and key again when you approve, and pins that key from then on: a machine that later shows another one is refused. An agent can propose and nothing more. **Take back connection** on the machine's **Server** card ends it.
+
+### Or write the entry yourself
+
+An entry you write by hand works as before, and wins over an approved one for the same machine. Use it for your own SSH key or another port.
+
+1. Configure a dedicated SSH key and verify the host key independently through a trusted channel. Enroll that verified key in the server account’s [known hosts](https://man.openbsd.org/ssh#VERIFYING_HOST_KEYS). Confirm that this account can use the dedicated key without a password prompt. Subfloor uses [strict host key checking](https://man.openbsd.org/ssh_config#StrictHostKeyChecking) and disables forwarding. Keep keys and SSH configuration out of chat.
+2. As the Subfloor server account, add a marked block to `$SF_STATE/dev_ssh_config`. The usual path is `~/.local/state/subfloor-next/dev_ssh_config`. Keep it outside all checkouts, as a regular file owned by the account with mode `0600` under the private `0700` state directory. Preserve any other entries.
 
 This example gives the agent a short display name, **Builder**. Replace the device name, account and key path with your dedicated dev configuration. The marker and `HostName` carry the same full tailnet name or tailnet IP.
 
@@ -145,7 +153,7 @@ Host dev-builder
     IdentitiesOnly yes
 ```
 
-- The line starting with `# subfloor-dev` grants the host permission to use this specific connection for agent-operated dev work. An ordinary SSH entry, a tag or an agent suggestion cannot grant that authority.
+- The line starting with `# subfloor-dev` grants the host permission to use this specific connection for agent-operated dev work. An ordinary SSH entry, a tag or an agent's proposal cannot grant that authority.
 - **install** allows the Linux host to place the bundled runner privately on a new Linux dev account and pair it on an authorized enrollment request. It will refuse a different pairing or an existing conflicting binary. Leave out **install** to use an existing manually installed runner on PATH. Windows and macOS use that manual route. The OS values are `linux`, `windows` and `macos`.
 - Use one literal SSH alias immediately after each marker. The block accepts `HostName`, `User`, `IdentityFile`, optional `Port` and optional `IdentitiesOnly yes`. The identity path starts with `/` or `~/` and contains no spaces or variables. Use a short unique display name distinct from the host, address and alias. The file supports up to 64 marked entries and 64 KiB.
 

@@ -261,6 +261,7 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
          LEFT JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
          WHERE r.id=$1 AND c.id=$2 AND c.owner_login=$3 AND r.status='running' AND NOT r.cancel_requested
            AND (m.login IS NOT NULL OR (c.project_id IS NULL AND c.role='OPS'))
+           AND (c.role<>'OPS' OR c.project_id IS NULL OR m.role='admin')
          FOR KEY SHARE OF r FOR UPDATE OF c",
     )
     .bind(g.run)
@@ -369,6 +370,10 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     tx.commit().await.map_err(broken)?;
     g.app.changed();
     g.app.private_changed(&g.login);
+    // The server's DevOps works while nobody looks at its chat.
+    if added > 0 && g.role == "OPS" && g.project.is_none() {
+        crate::maintenance::notify::question(&g.app, g.run);
+    }
     if !numbers.is_empty() {
         done.push(format!(
             "Asked {}. {}",
@@ -383,6 +388,16 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         ));
     }
     Ok(done.join(" "))
+}
+
+/// How many questions of the server's DevOps wait for the owner.
+pub(crate) async fn devops(app: &App) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM waiting_questions WHERE role='OPS' AND project_id IS NULL AND owner_login=$1",
+    )
+    .bind(crate::auth::LOCAL)
+    .fetch_one(&app.db)
+    .await
 }
 
 /// The open questions of this role in the project, the chat's own first.

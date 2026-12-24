@@ -239,10 +239,10 @@ pub async fn state(
     // Pick its latest turn before looking up the label. Keep the unique run
     // lookup separate from the scope checks even without label statistics.
     let rows=sqlx::query_as::<_,(Uuid,Value)>("WITH threads AS (
-        (SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND id IS DISTINCT FROM $3
+        (SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS' AND id IS DISTINCT FROM $3
          ORDER BY updated_at DESC LIMIT (CASE WHEN $3::uuid IS NULL THEN 500 ELSE 499 END))
         UNION ALL
-        SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND id=$3)
+        SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS' AND id=$3)
         SELECT c.id,(to_jsonb(c)-'owner_login')||jsonb_strip_nulls(to_jsonb(last_turn))||jsonb_strip_nulls(to_jsonb(added)) FROM threads c
         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
         JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,CASE WHEN status='running' THEN id END AS running_id,paused,
@@ -1070,7 +1070,7 @@ pub(crate) async fn enqueue(
     let (cid, role) = if let Some(cid) = t.conversation_id {
         let (cid, role, closed) = sqlx::query_as::<_, (Uuid, String, bool)>(
             "UPDATE conversations SET updated_at=now() WHERE id=$1 AND project_id=$2
-            AND owner_login=$3 RETURNING id,role,closed_at IS NOT NULL",
+            AND owner_login=$3 AND role<>'OPS' RETURNING id,role,closed_at IS NOT NULL",
         )
         .bind(cid)
         .bind(id)

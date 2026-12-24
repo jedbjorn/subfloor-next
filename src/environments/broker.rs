@@ -69,7 +69,7 @@ const UNKNOWN: &str = "No command of this turn has that id.";
 const DUPLICATE: &str = "Duplicate machine request refused.";
 const UNAVAILABLE: &str = "Machines are unavailable now. Continue without them.";
 /// What a releasing agent reads when the host finds changes on a box.
-const CLEANUP: &str = "These changes appeared on the box during your run. Undo the ones you made, then release it again. For any that were there before you or come from the system, say why in note. The owner reviews what is left.";
+const CLEANUP: &str = "These changes appeared on the box during your run. Undo the ones you made, then release it again. For any that were there before you or come from the system, say why in note. DevOps cleans up what is left.";
 
 /// Whose machines a turn may use. Set where a project assignment's job is
 /// built; `offered` decides per turn.

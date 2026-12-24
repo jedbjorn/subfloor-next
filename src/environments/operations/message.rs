@@ -12,7 +12,10 @@ impl Session<'_> {
         thread: Option<Uuid>,
         handles: &Handles,
     ) -> Api<()> {
+        // DevOps of one project writes to that project's ADM only.
+        let own = self.project.as_ref().map(|p| p.id).filter(|_| to.is_some());
         let project = match to.as_deref() {
+            Some(_) if own.is_some() => None,
             Some(handle) => Some(handles.project(handle)?),
             None if thread.is_some() => None,
             None => return Err(bad("Name a project from the server picture, or a thread.")),
@@ -20,8 +23,12 @@ impl Session<'_> {
         let sender = crate::messages::Sender::load(&self.app.db, self.run).await?;
         let mut tx = self.begin(None).await?;
         let message = crate::messages::Message {
-            to_role: project.as_ref().map(|_| "ADM".to_owned()),
-            to_project: project.as_ref().map(|p| p.id),
+            to_role: project
+                .as_ref()
+                .map(|p| p.id)
+                .or(own)
+                .map(|_| "ADM".to_owned()),
+            to_project: project.as_ref().map(|p| p.id).or(own),
             seat: None,
             kind,
             body,

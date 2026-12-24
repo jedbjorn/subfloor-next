@@ -56,7 +56,7 @@ export async function reference(page, url, { project, other }, shot) {
   assert.equal(await history.locator('[aria-current=true]').getAttribute('data-chat'), chats[0].id)
   assert.equal(await rows(history).locator('time').count(), chats.length)
   const asking = chats.find(c => c.open_questions)
-  const done = chats.find(c => c.status === 'complete' && !c.open_questions)
+  const done = chats.slice(1).find(c => c.status === 'complete' && !c.open_questions)
   const stopped = chats.find(c => c.status === 'cancelled')
   assert(asking && done && stopped, JSON.stringify(chats.map(c => [c.status, c.open_questions])))
   const row = chat => history.locator('.conversation[data-chat="' + chat.id + '"]')

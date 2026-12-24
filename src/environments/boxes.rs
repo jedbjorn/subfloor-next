@@ -43,7 +43,7 @@ pub fn routes() -> Router<App> {
 }
 
 /// What a releasing agent reads when the host finds changes.
-const CLEANUP: &str = "These changes appeared on the box during your run. Remove the ones you made with sc box run, then run sc box release again. For any you believe predate you or are OS churn, say why in one line with sc box release --note. Whatever is still there after that goes to the owner for review.";
+const CLEANUP: &str = "These changes appeared on the box during your run. Remove the ones you made with sc box run, then run sc box release again. For any you believe predate you or are OS churn, say why in one line with sc box release --note. DevOps cleans up whatever is still there after that.";
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -53,6 +53,8 @@ struct Row {
     account: String,
     state: String,
     look: Option<Value>,
+    /// DevOps cleans it, or is about to.
+    in_hand: bool,
     cleanup: Option<Value>,
     paused: bool,
     revision: i64,
@@ -79,6 +81,7 @@ struct Row {
 async fn rows(app: &App, project: Option<Uuid>) -> sqlx::Result<Vec<Row>> {
     sqlx::query_as::<_, Row>(
         "SELECT b.machine_id,m.name,b.reset,b.account,b.state,b.look,b.cleanup,s.paused,b.revision,
+            coalesce(box_in_hand(b.look,s.paused),false) AS in_hand,
             l.phase,l.project_id AS holder_project,coalesce(p.name,'') AS project_name,
             coalesce(l.role,'') AS role,coalesce(c.title,'') AS title,coalesce(l.login,'') AS login,
             coalesce(l.why,'') AS why,
@@ -141,6 +144,9 @@ fn view(row: &Row, viewer: Viewer) -> Value {
     });
     let mut out = json!({"mode":row.reset,"state":state,"holder":holder,"waiting":row.waiting,
         "cleanup":row.cleanup,"look":look,"revision":row.revision});
+    if state == "needs_look" && row.in_hand {
+        out["devops"] = json!(true);
+    }
     if row.reset == "snapshots" {
         out["power"] = json!(row.power.as_deref().unwrap_or("unknown"));
         let mut images = vec![json!({"kind":"fresh","gen":row.fresh_gen,"since":row.fresh_since})];
@@ -183,6 +189,22 @@ pub async fn annotate(app: &App, machines: &mut Value, viewer: Viewer) -> sqlx::
     Ok(())
 }
 
+/// The test boxes a project uses, as its members see them.
+pub(super) async fn seen(app: &App, project: Uuid) -> sqlx::Result<Vec<(Uuid, i64, Value)>> {
+    Ok(rows(app, Some(project))
+        .await?
+        .iter()
+        .map(|row| {
+            let mut state = view(row, Viewer::Project(project));
+            // Its history and saved images say nothing DevOps can act on.
+            for field in ["cleanup", "revision", "images"] {
+                state.as_object_mut().map(|o| o.remove(field));
+            }
+            (row.machine_id, row.revision, state)
+        })
+        .collect())
+}
+
 pub fn owner() -> Viewer {
     Viewer::Owner
 }
@@ -191,9 +213,13 @@ pub fn project(id: Uuid) -> Viewer {
 }
 
 /// One owner attention item per box that needs a look: why, nothing else.
+/// While DevOps cleans it, or is about to, nothing waits for the owner.
 pub async fn looks(app: &App) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar(
-        "SELECT coalesce(look->>'reason','changes') FROM test_boxes WHERE state='needs_look' ORDER BY machine_id",
+        "SELECT coalesce(b.look->>'reason','changes') FROM test_boxes b
+         JOIN machine_maintenance s ON s.machine_id=b.machine_id
+         WHERE b.state='needs_look' AND NOT box_in_hand(b.look,s.paused)
+         ORDER BY b.machine_id",
     )
     .fetch_all(&app.db)
     .await
@@ -972,7 +998,7 @@ impl Caller {
                 "message":"Changes remain on the box. The owner will review them."}),
             lease::Released::Reset => json!({"state":"released","result":"reset"}),
             lease::Released::Blocked => json!({"state":"released","result":"needs_look",
-                "message":"The box could not be reset. The owner will look at it."}),
+                "message":"The box could not be reset. DevOps will look at it."}),
         })
     }
 

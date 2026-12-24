@@ -81,6 +81,8 @@ const request = (patch: Partial<PendingRequest> = {}) => ({ project_id: 'b', pro
 
 test('what waits on the owner, and what waits on DevOps', () => {
   assert.deepEqual(waiting(undefined, [], []), { you: [], devops: [], total: 0 })
+  const machine = waiting(undefined, [], [], [{ id: 'm', name: 'bench' }])
+  assert.deepEqual([machine.total, machine.you[0].title, machine.you[0].label], [1, 'Connection to bench', 'Needs your approval'])
   const checkin: CheckIn = {
     questions: [
       turn({ id: 'q1', role: 'OPS', question: 'Which system?', role_message: { from_role: 'ADM', kind: 'escalation', subject: 'A spare VM' } }),

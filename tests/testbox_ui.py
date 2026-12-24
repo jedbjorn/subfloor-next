@@ -44,6 +44,7 @@ def check(h, project, fresh):
     browser("register")
     assert snap.owner()["box"]["mode"] == "snapshots"
     testbox_snapshots.unknown_revert(snap)
+    snap.handed()
     browser("unknown")
     assert snap.owner()["box"]["state"] == "idle" and snap.domain()["state"] == "shut off"
     print("✓ Snapshot box adoption, image age, power and the unknown reset, light, dark and phone", flush=True)

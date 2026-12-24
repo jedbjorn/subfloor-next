@@ -461,8 +461,9 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
     }
     await api('projects/' + id + '/members', { login: guest, role: 'admin' })
     await member.reload()
-    await member.getByText('Can change dev settings').waitFor({ state: 'attached' })
-    assert.equal(await button('DevOps', member).count(), 0)
+    // An admin's link opens the DevOps of this project, never the server's.
+    await member.getByText('Project admin · This project’s machines only').waitFor()
+    assert.equal(await member.evaluate(async () => (await fetch('/api/ops')).status), 403)
     await ask('Prepare a spare VM.')
     // ADM's question is still open too.
     await count(2)
@@ -480,6 +481,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
     await member.getByText('No questions waiting.').waitFor()
     await member.getByText('No blocked or failed runs.').waitFor()
     await button('Close', member).click()
+    await button('Back from DevOps', member).click()
     await member.getByLabel('Message', { exact: true }).fill('Request a Linux VM.')
     await size(320, undefined, member)
     await api('projects/' + id + '/members', { login: guest, role: 'user' })

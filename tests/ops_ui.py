@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import time
 
 import ops_admin
 
@@ -75,7 +76,8 @@ def fuller(h, root):
         INSERT INTO machine_maintenance(machine_id,paused,pause_note)
         SELECT id,name='Mac Mini',CASE WHEN name='Mac Mini' THEN 'Disk swap' ELSE '' END FROM added;
         INSERT INTO test_boxes(machine_id,reset,state,look)
-        SELECT id,'rolling','needs_look',jsonb_build_object('reason','changes','at',extract(epoch FROM now())::bigint)
+        SELECT id,'rolling','needs_look',jsonb_build_object('reason','changes','at',extract(epoch FROM now())::bigint,
+            'devops',gen_random_uuid()) -- DevOps had its turn: this one is the owner's
         FROM dev_machines WHERE name='Box One'""")
     project = next(p for p in h.request("state")["projects"] if p["path"] == str(root))
     other = h.request("projects", {"name": "Billing", "path": str(root.parent / "billing"), "create": True})
@@ -83,6 +85,14 @@ def fuller(h, root):
     h.request(f"projects/{other['id']}/environments/request",
               {"revision": revision, "action": "request", "kind": "vm", "platform": "windows", "packs": [],
                "note": "For the installer build"})
+    # The request starts DevOps by itself, in a chat of its own.
+    for _ in range(400):
+        if h.sql("""SELECT r.status FROM ops_requests q JOIN runs r ON r.id=q.run_id
+                    WHERE q.started_by='request'""") == "complete":
+            break
+        time.sleep(.05)
+    else:
+        raise AssertionError("DevOps did not start on the machine request")
     # The owner's newest DevOps question was woken by the project admin's escalation.
     run, chat = h.sql("""SELECT run_id||' '||conversation_id FROM questions
         WHERE role='OPS' AND status='open' ORDER BY number DESC LIMIT 1""").split()

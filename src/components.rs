@@ -7,6 +7,7 @@
 pub(crate) mod browser;
 pub(crate) mod catalog;
 pub(crate) mod fetch;
+pub(crate) mod project_browsers;
 mod upkeep;
 
 pub(crate) use upkeep::{browsers_for_box, ensure, prepare, seed};

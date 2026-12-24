@@ -3,10 +3,12 @@
 pub(crate) mod advice;
 pub(crate) mod boxes;
 pub(crate) mod broker;
+pub(crate) mod duty;
 pub(crate) mod operations;
 mod requests;
 mod settings;
 pub(crate) mod setup;
+pub(crate) mod trust;
 
 use crate::{
     Api, App,
@@ -32,6 +34,7 @@ type Actor = Extension<Operator>;
 pub fn routes() -> Router<App> {
     Router::new()
         .merge(boxes::routes())
+        .merge(trust::routes())
         .route("/api/machines", get(fleet))
         .route("/api/machines/{machine}", post(edit_machine))
         .route("/api/machines/{machine}/pause", post(set_pause))

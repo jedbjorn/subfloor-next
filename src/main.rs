@@ -45,6 +45,7 @@ mod outputs;
 mod planner_records;
 mod planning;
 mod position;
+mod programs;
 mod progress;
 mod project_guidance;
 mod questions;
@@ -515,6 +516,7 @@ async fn daemon() -> Result<()> {
         "another Subfloor daemon controls this database"
     );
     auth::local::install(&cfg.state, cfg.port)?;
+    runner::dev::approved::prepare(&cfg.state)?;
     auth::peer::configure(&cfg.state);
     // Held until the process ends: while running turns wind down, no agent
     // can take a port the owner's browser and commands still try.

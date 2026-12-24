@@ -36,6 +36,10 @@ enum Request {
     Kill {
         id: i64,
     },
+    /// What uses this computer's memory, or a port.
+    Programs {
+        port: Option<u16>,
+    },
     /// `sf-question`: the tool for whatever runs in the shell.
     Question {
         args: Value,
@@ -111,6 +115,7 @@ impl Agent {
                 Ok(job)
             }
             Request::Kill { id } => scope.cancel(id).await,
+            Request::Programs { port } => Ok(crate::programs::list(port).await),
             Request::Question { args } => {
                 let Some(grant) = &self.questions else {
                     return Err(bad(

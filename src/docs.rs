@@ -169,7 +169,7 @@ fn parse(page: &str, markdown: &'static str) -> Vec<Section> {
     // entry. Only the host can supply the actual pairing command.
     for section in &mut sections {
         match section.id.as_str() {
-            "tailscale#what-a-person-does-once" => {
+            "tailscale#or-write-the-entry-yourself" => {
                 section.blocks.truncate(1);
                 section
                     .blocks

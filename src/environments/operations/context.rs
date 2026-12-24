@@ -58,17 +58,28 @@ impl Choice {
         }
     }
 
-    fn describe(&self, active: Option<Uuid>, owner: bool) -> Value {
+    /// What a person calls it: its registered name where the app shows one.
+    pub fn shown(&self) -> &str {
+        match (&self.trust, &self.registered) {
+            (None, Some(m)) if self.handle != "local" => &m.name,
+            _ => self.label(),
+        }
+    }
+
+    fn describe(&self, active: Option<Uuid>, who: Who) -> Value {
         let mut data = json!({"target":self.handle,"label":self.label(),"kind":self.kind(),"platform":self.platform(),
             "registered":self.registered.is_some(),"trusted":self.trust.is_some()||self.handle=="local"});
-        if owner {
+        if matches!(who, Who::Server | Who::Adm { owner: true }) {
             data["automatic_pairing"] = json!(self.trust.as_ref().is_some_and(|t| t.install));
         }
         if let Some(m) = &self.registered {
-            // Server DevOps matches the owner's words to a tailnet machine
-            // by the name the app shows. A trusted SSH machine keeps its
+            // DevOps matches the person's words to a tailnet machine by the
+            // name the app shows. A trusted SSH machine keeps its
             // label instead: its registered name may be a connection alias.
-            if owner && active.is_none() && self.trust.is_none() && self.handle != "local" {
+            if matches!(who, Who::Server | Who::Project)
+                && self.trust.is_none()
+                && self.handle != "local"
+            {
                 data["name"] = json!(m.name.chars().take(64).collect::<String>());
             }
             data["paused"] = json!(m.paused);
@@ -137,6 +148,8 @@ pub(crate) struct Context {
     pub(super) handles: super::server::Handles,
     /// The owner sent this request from the server itself.
     pub(super) loopback: bool,
+    pub(super) who: Who,
+    pub(super) asked: bool,
     prompt: String,
 }
 impl Context {
@@ -157,7 +170,7 @@ pub(crate) fn proposal(reply: &str) -> bool {
 
 /// What a project admin's ADM can run, without this turn's handle.
 pub(crate) fn reference(owner: bool) -> String {
-    reply::instructions(true, owner, "<setup turn handle>")
+    reply::instructions(Who::Adm { owner }, "<setup turn handle>")
 }
 
 /// A fresh view for one step. `taken` is whether an earlier step of this
@@ -173,14 +186,21 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let (login,pid,grant)=sqlx::query_as::<_,(String,Option<Uuid>,Option<Uuid>)>(
-        "SELECT c.owner_login,c.project_id,r.setup_grant FROM runs r JOIN conversations c ON c.id=r.conversation_id
+    let (login,pid,grant,role,asked)=sqlx::query_as::<_,(String,Option<Uuid>,Option<Uuid>,String,bool)>(
+        "SELECT c.owner_login,c.project_id,r.setup_grant,c.role,
+            NOT EXISTS(SELECT FROM ops_requests q WHERE q.run_id=r.id AND q.started_by<>'owner')
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND r.kind='ask' AND r.status='running' AND NOT r.cancel_requested
            AND r.setup_taken=$3 AND NOT r.interrupted AND r.job_parent IS NULL AND NOT r.wake_on_jobs
-           AND ((c.role='ADM' AND c.project_id IS NOT NULL AND r.setup_grant IS NOT NULL)
+           AND ((c.role IN ('ADM','OPS') AND c.project_id IS NOT NULL AND r.setup_grant IS NOT NULL)
              OR (c.role='OPS' AND c.project_id IS NULL AND r.setup_grant IS NULL AND c.owner_login=$2))"
     ).bind(run).bind(LOCAL).bind(taken).fetch_optional(&mut *tx).await?.ok_or_else(denied)?;
     let owner = login == LOCAL;
+    let who = match (role.as_str(), pid) {
+        ("OPS", Some(_)) => Who::Project,
+        ("OPS", None) => Who::Server,
+        _ => Who::Adm { owner },
+    };
     let mut project = None;
     let mut request = requests::Summary::default();
     if let (Some(id), Some(grant)) = (pid, grant) {
@@ -277,7 +297,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             registered: Some(row.registration),
             settings,
         };
-        let mut data = choice.describe(active, owner);
+        let mut data = choice.describe(active, who);
         if offered {
             data["offered"] = json!(true);
         }
@@ -338,6 +358,10 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             "Several turns run at once, within the server's caps and each project's seats; a queued turn's reason says what it waits for. This DevOps request is running now."
         );
         picture["test_boxes"] = boxes;
+        let asked = super::super::trust::pending(&mut tx).await?;
+        if !asked.is_empty() {
+            picture["waiting_for_approval"] = json!(asked);
+        }
         handles.projects = projects;
         handles.work = work_handles;
         handles.boxes = revisions;
@@ -354,15 +378,30 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
                 registered: None,
                 settings: None,
             };
-            targets.push(choice.describe(active, owner));
+            targets.push(choice.describe(active, who));
             inventory.push(choice);
+        }
+    }
+    let mut boxes = Vec::new();
+    if let (Who::Project, Some(id)) = (who, pid) {
+        for (machine, revision, state) in super::super::boxes::seen(app, id).await? {
+            if let Some(choice) = inventory.iter().find(|c| {
+                c.registered
+                    .as_ref()
+                    .is_some_and(|m| m.machine.id == machine)
+            }) {
+                let mut data = json!({"target":choice.handle});
+                merge(&mut data, state);
+                boxes.push(data);
+                handles.boxes.push((machine, revision));
+            }
         }
     }
     if let Some(p) = &mut project {
         p.head = baseline::head(&p.path).await.ok();
     }
     let turn = Uuid::new_v4().to_string();
-    let mut data = json!({"role":if pid.is_some(){"ADM"}else{"OPS"},"server_owner":owner,
+    let mut data = json!({"role":role,"server_owner":owner,
         "targets":targets,"pending":request_data,"packs":packs()});
     if let Some(p) = &project {
         data["committed_head"] = json!(p.head.as_ref().map(|h| &h.commit));
@@ -370,21 +409,25 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         data["request_status"] = request.data["status"].clone();
         data["machine_request"] = request.data;
     }
+    if who == Who::Project {
+        data["test_boxes"] = json!(boxes);
+    }
     if !picture.is_null() {
         data["server"] = picture;
     }
     if owner && config_problem {
-        data["trust_problem"] =
-            json!("Check the owner-approved entries and permissions of dev_ssh_config.");
+        data["trust_problem"] = json!(
+            "The entries in the owner's own dev_ssh_config cannot be read. Its file must stay private (0600)."
+        );
     }
     // A project ADM reads the operations once, in its session's fixed
     // instructions (`reference`); only the handle and facts change per turn.
-    let prompt = if pid.is_some() {
+    let prompt = if matches!(who, Who::Adm { .. }) {
         format!("Setup turn handle: {turn}\nCurrent inventory\n{data}")
     } else {
         format!(
             "{}\nCurrent inventory\n{data}",
-            reply::instructions(false, owner, &turn)
+            reply::instructions(who, &turn)
         )
     };
     if prompt.len() > 96 * 1024 {
@@ -401,6 +444,14 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         requests: pending,
         handles,
         loopback,
+        who,
+        asked,
         prompt,
     })
+}
+
+fn merge(into: &mut Value, from: Value) {
+    if let (Some(into), Value::Object(from)) = (into.as_object_mut(), from) {
+        into.extend(from);
+    }
 }

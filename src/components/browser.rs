@@ -27,7 +27,7 @@ pub const ID: &str = "playwright-browsers";
 pub const PACK: &str = "browser";
 /// Where a check finds the browsers, on every Linux target.
 pub const MOUNT: &str = "/opt/subfloor/browser";
-const MARKER: &str = ".subfloor-component.json";
+pub(super) const MARKER: &str = ".subfloor-component.json";
 const MAX_TARBALL: u64 = 32 << 20;
 const MAX_JSON: u64 = 1 << 20;
 
@@ -38,7 +38,6 @@ pub const LIBRARIES: &str = "Chrome needs nss, atk, cups, libdrm, mesa (gbm), li
 pub const NO_START: &str =
     "Chrome did not start on this machine. Install its pending system updates, then test again.";
 pub const RUNNER: &str = "This machine's dev runner cannot prepare the browsers. Replace it with this server's scripts/subfloor-dev-runner. A Mac needs Apple silicon.";
-pub const MISMATCH: &str = "The project's Playwright version has no prepared browsers.";
 pub const NOT_PREPARED: &str =
     "The browsers on this machine are still being prepared. Try again in a few minutes.";
 pub const PREPARING: &str = "The browsers are being prepared. Check again in a few minutes.";
@@ -53,6 +52,10 @@ static STATE: OnceLock<PathBuf> = OnceLock::new();
 /// The server's state folder, for Local's unpacked browsers.
 pub fn init(state: &Path) {
     let _ = STATE.set(state.to_path_buf());
+}
+
+pub(super) fn state() -> Option<&'static Path> {
+    STATE.get().map(PathBuf::as_path)
 }
 
 /// The Linux builds: Local and the test boxes.
@@ -169,11 +172,13 @@ pub fn env(mount: &str, version: Version, chrome: &str) -> [(&'static str, Strin
 
 /// The Local sandbox's bind and variables, when the check uses the add-on.
 /// The folder is mounted read-only at the path every Linux target uses.
-pub fn sandbox_args(packs: &[String]) -> Result<Vec<OsString>> {
+/// `project`: the browsers of the project's own Playwright, instead of the
+/// prepared ones.
+pub fn sandbox_args(packs: &[String], project: Option<Prepared>) -> Result<Vec<OsString>> {
     if !packs.iter().any(|p| p == PACK) {
         return Ok(Vec::new());
     }
-    Ok(binds(&local().context(NOT_PREPARED)?))
+    Ok(binds(&project.or_else(local).context(NOT_PREPARED)?))
 }
 
 fn binds(p: &Prepared) -> Vec<OsString> {
@@ -253,16 +258,6 @@ pub fn lockfile_versions(name: &str, text: &str) -> BTreeSet<Version> {
     found
 }
 
-/// Whether the project names a Playwright whose browsers are not the
-/// prepared ones. A project without a lockfile entry is not checked.
-pub fn mismatch(prepared: Option<Version>, files: &[(String, String)]) -> bool {
-    let named: BTreeSet<_> = files
-        .iter()
-        .flat_map(|(name, text)| lockfile_versions(name, text))
-        .collect();
-    !named.is_empty() && prepared.is_none_or(|v| !named.contains(&v))
-}
-
 // ---------- The pin's manifest ----------
 
 pub fn manifest_path(state: &Path, c: &Component, version: Version) -> PathBuf {
@@ -297,6 +292,16 @@ pub async fn manifest(
 }
 
 /// Whether the pin is the bundled one with values still to be recorded.
+/// The manifest of a version fetched before, by its own word: the folder is
+/// the server's.
+pub(super) async fn recorded(state: &Path, c: &Component, version: Version) -> Option<Manifest> {
+    let bytes = tokio::fs::read(manifest_path(state, c, version))
+        .await
+        .ok()?;
+    let m: Manifest = serde_json::from_slice(&bytes).ok()?;
+    (m.valid(c.max_size) && !m.placeholder() && m.version == version.to_string()).then_some(m)
+}
+
 pub fn unavailable(c: &Component, pin_sha256: &str) -> bool {
     c.manifest()
         .is_some_and(|m| m.placeholder() && m.hash() == pin_sha256)
@@ -441,6 +446,43 @@ async fn read_browsers(tarball: &Path) -> Result<Vec<u8>, Problem> {
     Ok(text.into_bytes())
 }
 
+/// Where a version's builds are and how they unpack. The templates are for
+/// Playwright 1.58 and later. 1.57 has the same builds at another address,
+/// and older ones Playwright's own Chromium instead of Chrome for Testing.
+fn layout(
+    platform: &str,
+    version: Version,
+    archives: &[catalog::Archive],
+    chrome: &str,
+) -> (Vec<catalog::Archive>, String) {
+    let mut archives = archives.to_vec();
+    if version >= Version(1, 58, 0) {
+        return (archives, chrome.to_owned());
+    }
+    let (suffix, program) = match platform {
+        "windows" => ("win64", "chrome-win/chrome.exe"),
+        "macos" => (
+            "mac-arm64",
+            "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+        ),
+        _ => ("linux", "chrome-linux/chrome"),
+    };
+    for a in &mut archives {
+        if matches!(a.name.as_str(), "chromium" | "chromium-headless-shell") {
+            a.path = format!(
+                "/dbazure/download/playwright/builds/chromium/{{revision}}/{}-{suffix}.zip",
+                a.name
+            );
+        }
+    }
+    let program = if version >= Version(1, 57, 0) {
+        chrome
+    } else {
+        program
+    };
+    (archives, program.to_owned())
+}
+
 /// Download and verify one version's browser builds into the cache. The
 /// bundled version's hashes come from the pin list. A later version is
 /// laid out from the same templates and hashed on this first download;
@@ -453,11 +495,15 @@ pub async fn download(
     pinned: Option<(&str, u64)>,
 ) -> Result<Fetched, Problem> {
     let catalog::Source::Playwright {
-        package, archives, ..
+        package,
+        archives,
+        chrome,
+        ..
     } = &c.source
     else {
         return Err(Problem::Invalid);
     };
+    let (archives, chrome) = layout(&c.platform, version, archives, chrome);
     let target = manifest_path(state, c, version);
     let folder = target.parent().expect("cache folder").to_path_buf();
     fetch::private_dirs(state, &folder)
@@ -509,6 +555,8 @@ pub async fn download(
             let builds = browsers(&checked?)?;
             let built: Vec<_> = archives
                 .iter()
+                // Older versions have no separate headless build.
+                .filter(|a| a.name == "chromium" || builds.contains_key(&a.name))
                 .map(|a| {
                     let (revision, browser_version) =
                         builds.get(&a.name).ok_or(Problem::Invalid)?;
@@ -518,12 +566,6 @@ pub async fn download(
                     Ok(a.built(revision, browser_version, 0, catalog::PLACEHOLDER))
                 })
                 .collect::<Result<_, _>>()?;
-            let template = c.manifest().ok_or(Problem::Invalid)?;
-            let chrome = template
-                .chrome
-                .split_once('/')
-                .map(|(_, rest)| rest.to_owned())
-                .ok_or(Problem::Invalid)?;
             let dir = built
                 .iter()
                 .find(|a| a.name == "chromium")
@@ -609,7 +651,16 @@ pub fn header(machine: Uuid, m: &Manifest, pin_sha256: &str) -> Value {
 
 /// Unpack on the server itself, with the runner's own verified unpack.
 pub async fn install_local(state: &Path, header: Value, files: &[(PathBuf, u64)]) -> Result<Value> {
-    let root = local_root(state);
+    install_at(state, &local_root(state), header, files).await
+}
+
+/// The same into another folder of that name. It keeps one version there.
+pub(super) async fn install_at(
+    state: &Path,
+    root: &Path,
+    header: Value,
+    files: &[(PathBuf, u64)],
+) -> Result<Value> {
     let parent = root.parent().context("components folder")?;
     fetch::private_dirs(state, parent).await?;
     let mut cmd = crate::runner::process::command(Path::new("/usr/bin/python3"), parent);
@@ -619,7 +670,7 @@ pub async fn install_local(state: &Path, header: Value, files: &[(PathBuf, u64)]
         include_str!("../../scripts/subfloor-dev-runner"),
         "--browser-local",
     ])
-    .arg(&root);
+    .arg(root);
     let mut line = serde_json::to_vec(&header)?;
     line.push(b'\n');
     let (status, out, sent) = crate::runner::process::stream(&mut cmd, line, files, 4096).await?;
@@ -797,16 +848,43 @@ mod tests {
         );
         assert!(lockfile_versions("yarn.lock", "playwright-core@1.57.0-alpha:\n").is_empty());
         assert!(lockfile_versions("package-lock.json", "not json").is_empty());
+    }
 
-        let files = |name: &str, text: &str| vec![(name.to_owned(), text.to_owned())];
-        assert!(!mismatch(Some(v("1.57.0")), &files("pnpm-lock.yaml", pnpm)));
-        assert!(mismatch(Some(v("1.58.0")), &files("pnpm-lock.yaml", pnpm)));
-        assert!(mismatch(None, &files("pnpm-lock.yaml", pnpm)));
-        assert!(!mismatch(None, &files("package-lock.json", "{}")));
-        assert!(!mismatch(
-            Some(v("1.56.1")),
-            &files("package-lock.json", npm)
-        ));
+    #[test]
+    fn older_versions_have_their_own_builds() {
+        for (platform, suffix, old) in [
+            ("linux", "linux", "chrome-linux/chrome"),
+            ("windows", "win64", "chrome-win/chrome.exe"),
+            (
+                "macos",
+                "mac-arm64",
+                "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+            ),
+        ] {
+            let c = catalog::find(ID, platform).unwrap();
+            let catalog::Source::Playwright {
+                archives, chrome, ..
+            } = &c.source
+            else {
+                unreachable!()
+            };
+            let at = |version| {
+                let (found, program) = layout(platform, version, archives, chrome);
+                (found[0].path.clone(), found[1].path.clone(), program)
+            };
+            let current = at(Version(1, 58, 0));
+            assert!(current.0.starts_with("/builds/cft/") && current.2 == *chrome);
+            let folder = "/dbazure/download/playwright/builds/chromium/{revision}";
+            let paths = (
+                format!("{folder}/chromium-{suffix}.zip"),
+                format!("{folder}/chromium-headless-shell-{suffix}.zip"),
+            );
+            assert_eq!(
+                at(Version(1, 57, 0)),
+                (paths.0.clone(), paths.1.clone(), chrome.clone())
+            );
+            assert_eq!(at(Version(1, 56, 1)), (paths.0, paths.1, old.to_owned()));
+        }
     }
 
     #[test]

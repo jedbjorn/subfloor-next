@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte'
+  import { onDestroy, onMount, tick, untrack } from 'svelte'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import Send from '@lucide/svelte/icons/arrow-up'
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
@@ -40,16 +40,21 @@
   import QuestionDock from './QuestionDock.svelte'
   import QuestionPanel from './QuestionPanel.svelte'
   import { split, type Question } from './questions'
-  import { opsQuestions } from './questions.svelte'
+  import { opsQuestions, projectQuestions } from './questions.svelte'
+  import { trust } from './trust.svelte'
+  import TrustCard from './TrustCard.svelte'
   import { party } from './roleMessages'
   import { runState } from './statusMap'
   import { Button, PickerButton, Status } from './lib/ui'
 
-  let asked = $derived(split(opsQuestions.live, 'OPS', ops.chat))
-  let asks = $derived(opsQuestions.out('OPS') && [...asked.here, ...asked.earlier].some(q => q.status === 'open'))
+  // The server owner's DevOps, or that of the open project for one of its admins.
+  let owner = $derived(!!ws.data?.is_owner)
+  let questions = $derived(owner ? opsQuestions : projectQuestions)
+  let asked = $derived(split(questions.live, 'OPS', ops.chat))
+  let asks = $derived(questions.out('OPS') && [...asked.here, ...asked.earlier].some(q => q.status === 'open'))
   function word(text: string) {
     if (ops.busy || ops.draft?.retry) return
-    if (compact.current) opsQuestions.fold('OPS')
+    if (compact.current) questions.fold('OPS')
     ops.edit(text)
     void tick().then(() => input?.focus())
   }
@@ -87,7 +92,8 @@
   let disabled = $derived(ops.busy || ops.loading || ops.running || ws.stale || ops.drift || !ops.draft?.prompt.trim() ||
     !ops.draft?.retry && !ops.model || (!ops.draft?.retry && login))
   let retry = $derived(ops.draft?.retry)
-  const example = 'Which dev machines are available and what do I need to do next?'
+  let example = $derived(owner ? 'Which dev machines are available and what do I need to do next?'
+    : 'Which of this project’s machines can be used now, and is one missing?')
   // Name the guide so the host supplies it to either provider.
   const walkthrough = 'Walk me through setup. $subfloor-docs first run'
 
@@ -101,6 +107,7 @@
   onMount(() => {
     void checkAccounts()
     reference.refresh(true)
+    void trust.read()
     const close = ops.open()
     return () => { close(); reference.stop() }
   })
@@ -129,22 +136,27 @@
     untrack(() => { if ((ops.running || ops.last?.question) && !ops.loading) void ops.read() })
   })
   // The reference follows the workspace: it reads again when the server reports a change, not
-  // for the report that was already there when the screen opened. A DevOps turn that Check in
-  // reports in another chat moves the chat list too.
+  // for the report that was already there when the screen opened. The server starts DevOps by
+  // itself too, for a box or a request: the chat list follows, at most every two seconds.
   let followed = untrack(() => ws.receivedAt)
   $effect(() => {
     const at = ws.receivedAt
     if (at === followed) return
     followed = at
-    untrack(() => reference.refresh())
+    untrack(() => {
+      reference.refresh()
+      void trust.read()
+      follow ??= setTimeout(() => { follow = undefined; void ops.read(undefined, true) }, 2000)
+    })
   })
-  let reported: string | undefined
+  let follow: ReturnType<typeof setTimeout> | undefined
+  onDestroy(() => clearTimeout(follow))
+  // An approved machine starts DevOps again in the chat that proposed it.
+  let decided = untrack(() => trust.signature)
   $effect(() => {
-    const signature = reference.signature
-    if (!reference.checkin) return
-    const changed = reported !== undefined && reported !== signature
-    reported = signature
-    if (changed) untrack(() => { if (!ops.loading && !ops.busy) void ops.read() })
+    if (trust.signature === decided) return
+    decided = trust.signature
+    untrack(() => { if (!ops.busy) void ops.read() })
   })
   $effect(() => { if (!compact.current) listing = false })
   $effect(() => { if (roomy.current) referring = false })
@@ -190,8 +202,8 @@
   <div class="pane-bar">
     <button class="icon" onclick={() => ws.navigate({ ops: undefined })} aria-label="Back from DevOps"
       title={ws.project ? 'Back to ' + ws.project.name : 'Back to Welcome'}><ArrowLeft size={18}/></button>
-    <h1 class="grow row"><Server class="accent" size={18}/>DevOps</h1>
-    {#if !roomy.current && !compact.current}
+    <h1 class="grow row"><Server class="accent" size={18}/>DevOps{#if !owner}<span class="truncate dim scope">{ws.project?.name}</span>{/if}</h1>
+    {#if owner && !roomy.current && !compact.current}
       <button class="link" aria-haspopup="dialog" onclick={() => referring = true}><PanelRight size={15}/> Reference</button>
     {/if}
     <button class="link" onclick={() => connections = true}>Connections</button>
@@ -214,14 +226,14 @@
         <PickerButton class="grow" label="DevOps chats" data-chat={current} selected={chosen?.title ?? 'New chat'}
           meta={chosen && timestamp(chosen.updated_at)} onclick={() => listing = true}/>
         <Button size="field" round aria-label="New chat" title="New chat" disabled={ops.busy || !current} onclick={() => pick('')}><Plus size={16}/></Button>
-        <Button size="field" round aria-label="Reference" title="Reference" aria-haspopup="dialog" onclick={() => referring = true}><PanelRight size={16}/></Button>
+        {#if owner}<Button size="field" round aria-label="Reference" title="Reference" aria-haspopup="dialog" onclick={() => referring = true}><PanelRight size={16}/></Button>{/if}
       </div>
     {/if}
     <div class="scroll" bind:this={box} bind:clientHeight={height} role="log" aria-label="DevOps conversation"
       onscroll={e => { nearEnd = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 80 }}>
       {#if ops.turns.length}
         <div class="inner">
-          {#each exposures.items.filter(f => !f.project_id && f.status === 'open') as finding (finding.id)}
+          {#each exposures.items.filter(f => owner && !f.project_id && f.status === 'open') as finding (finding.id)}
             <div class="exposed"><ExposureCard {finding}/></div>
           {/each}
           {#if ops.turns.length >= 50 && !exhausted}
@@ -230,9 +242,11 @@
           {#each ops.turns as turn (turn.id)}
             {const woke = $derived(turn.role_messages?.find(m => m.place === 'woke'))}
             <article>
-              <div class="meta row user"><time title={timestamp(turn.created_at, true)}>{timestamp(turn.created_at)}</time>{woke ? 'From ' + party(woke.from_role, woke.from_seat, woke.from_project, true) : 'You'}</div>
+              <div class="meta row user"><time title={timestamp(turn.created_at, true)}>{timestamp(turn.created_at)}</time>{woke ? 'From ' + party(woke.from_role, woke.from_seat, woke.from_project, true) : turn.started_by === 'box' || turn.started_by === 'request' ? 'From the server' : 'You'}</div>
               {#if woke}<div class="woke"><RoleMessage message={woke} ops/></div>
               {:else if turn.answers?.some(a => a.place === 'woke')}{#each turn.answers.filter(a => a.place === 'woke') as card (card.id)}<AnsweredCard {card} role="OPS"/>{/each}
+              {:else if turn.started_by === 'box' || turn.started_by === 'request'}
+                <details class="woke small"><summary>{turn.prompt.split('\n')[0]}</summary><div class="task dim">{turn.prompt.split('\n').slice(1).join('\n')}</div></details>
               {:else}<div class="prompt">{turn.prompt}</div>{/if}
               {#each turn.role_messages?.filter(m => m.place === 'read') ?? [] as note (note.id)}
                 <div class="woke"><RoleMessage message={note} ops/></div>
@@ -251,7 +265,7 @@
                 {#each turn.role_messages?.filter(m => m.place === 'sent') ?? [] as sent (sent.id)}
                   <RoleMessage message={sent} ops/>
                 {/each}
-                {#if turn.asked}<AskedEntry asked={turn.asked} role="OPS" show={() => opsQuestions.show('OPS')}/>{/if}
+                {#if turn.asked}<AskedEntry asked={turn.asked} role="OPS" show={() => questions.show('OPS')}/>{/if}
                 {#if active(turn.status)}
                   {const stopping = $derived(turn.cancel_requested || turn.progress === 'Stopping…')}
                   <div class="row current">
@@ -273,15 +287,18 @@
       {:else}
         <div class="empty">
           <div class="art"><Stack/></div>
-          <h2>What does this server need?</h2>
-          <p>Ask DevOps to set up this server, bring in v1 projects or add dev machines.</p>
-          {#if !ws.project}
+          <h2>{owner ? 'What does this server need?' : 'What do this project’s machines need?'}</h2>
+          <p>{owner ? 'Ask DevOps to set up this server, bring in v1 projects or add dev machines.'
+            : 'Ask DevOps to check a machine, reset a test box or get another one.'}</p>
+          {#if owner && !ws.project}
             <p><button class="link" onclick={() => ws.navigate({ ops: undefined })}>Add your first project</button></p>
           {/if}
           <div class="row wrap examples">
-            <Button variant="primary" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(walkthrough); input?.focus() }}>
-              <MessagesSquare size={15}/> Walk me through setup
-            </Button>
+            {#if owner}
+              <Button variant="primary" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(walkthrough); input?.focus() }}>
+                <MessagesSquare size={15}/> Walk me through setup
+              </Button>
+            {/if}
             <Button disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(example); input?.focus() }}>
               <Server class="accent" size={15}/> Check available machines
             </Button>
@@ -290,7 +307,12 @@
       {/if}
     </div>
 
-    <QuestionDock questions={opsQuestions} role="OPS" conversation={ops.chat} inner/>
+    <QuestionDock {questions} role="OPS" conversation={ops.chat} inner/>
+    {#if owner && trust.pending.length}
+      <div class="inner approvals">
+        {#each trust.pending as device (device.id)}<TrustCard {device}/>{/each}
+      </div>
+    {/if}
     <div class="composer inner">
       {#if current}<ChatStatus cid={current} version={ops.page}/>{/if}
       {#if retry}
@@ -331,7 +353,7 @@
             }
           }}></textarea>
         <div class="row">
-          <span class="small dim grow">Server owner · Can change dev machines</span>
+          <span class="small dim grow">{owner ? 'Server owner · Can change dev machines' : 'Project admin · This project’s machines only'}</span>
           <Button variant="primary" round aria-label="Send message" title="Send message (Enter)"
             disabled={disabled || !!retry} onclick={() => ops.send()}><Send size={20}/></Button>
         </div>
@@ -343,7 +365,7 @@
       </button>
     </div>
     {#if picker}
-      <DevOpsPicker current={ops.model} {next} saved={ops.page.choice} own={!ops.page.standard} standard={ops.standard} saving={ops.draft.saving !== undefined}
+      <DevOpsPicker current={ops.model} {next} saved={ops.page.choice} keep={owner} own={!ops.page.standard} standard={ops.standard} saving={ops.draft.saving !== undefined}
         close={() => picker = false} apply={(choice, save) => { ops.choose(choice, save, !choice); picker = false; ops.error = '' }}/>
     {/if}
   {:else if ops.loading}
@@ -352,11 +374,11 @@
   </section>
   {#if ops.page}
     {#key ops.chat}
-      <QuestionPanel questions={opsQuestions} role="OPS" conversation={ops.chat || undefined} working={ops.running}
+      <QuestionPanel {questions} role="OPS" conversation={ops.chat || undefined} working={ops.running}
         {discuss} move={text => word([ops.draft?.prompt.trim(), text].filter(Boolean).join('\n'))} openChat={q => pick(q.conversation_id!)}/>
     {/key}
   {/if}
-  {#if roomy.current && !asks}
+  {#if owner && roomy.current && !asks}
     <aside class="rail" aria-label="Reference" data-panel>
       <DevOpsReference {put}/>
     </aside>
@@ -368,7 +390,7 @@
     <DevOpsChats {current} {pick} drawer/>
   </Dialog>
 {/if}
-{#if referring && !roomy.current}
+{#if owner && referring && !roomy.current}
   <Dialog title="Reference" drawer close={() => referring = false}>
     <DevOpsReference {put} leave={() => referring = false} drawer/>
   </Dialog>
@@ -403,6 +425,9 @@
   .meta strong { font: 600 12.5px var(--mono) }
   .user { align-self: flex-end; margin-top: 8px }
   .prompt, .reply { max-width: 94%; border-radius: 4px 14px 14px; padding: 14px 17px; overflow-wrap: anywhere }
+  .scope { font-weight: 400; font-size: 14px }
+  .approvals { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; padding-block: 8px }
+  .task { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 8px }
   .woke { align-self: flex-start; width: min(94%, 40rem) }
   .prompt {
     align-self: flex-end; white-space: pre-wrap; background: var(--blue-wash); padding: 11px 15px;

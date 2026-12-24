@@ -122,7 +122,7 @@ export interface Escalation {
 }
 
 export type CheckItem = CheckTurn & (
-  { role: Role; project_id: string; project_name: string } | { role: 'OPS'; kind: 'ask' }
+  { role: Role; project_id: string; project_name: string } | { role: 'OPS'; kind: 'ask'; project_id?: string; project_name?: string }
 )
 
 export type CheckGroup = 'questions' | 'active' | 'recent'

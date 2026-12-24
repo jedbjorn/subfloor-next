@@ -51,6 +51,10 @@ A job that ran when the server went down runs again from the start in its own co
 
 Use **Stop job** and confirm in the job panel or `sc job kill ID` to cancel queued or running work. A separate chat/sprint cancel applies to the lead and its associated active jobs.
 
+## What uses a port or the memory
+
+An agent's turn cannot see the computer's other programs. `sc programs` asks the server: the programs that use the most memory and the ports in use, by name. `sc programs --port 3000` names what uses one port, or says it is free. Agents get names only, never command lines, and nothing to stop those programs with. In your own terminal use `ss -ltnp` or a system monitor.
+
 ## Execution boundaries
 
 Each job executes on a disposable local copy of its recorded Git tree in the same kind of isolated Bubblewrap sandbox used for local verification. It gets a private home, scratch storage, system tools and the server's network, so a job can download packages and call services. It has none of the server's credentials and no SSH. Build products and file edits in the copy are discarded. The host stores the tree ID, job status, exit code and the combined standard output and error. An agent gets a log of up to 15 KB whole. A longer one is shortened to its last lines, a summary marked as such and the path of the whole log, which `sc job tail` also refreshes while the job runs. Logs expire 24 hours after finish, leaving the status record.

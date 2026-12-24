@@ -65,7 +65,7 @@
   <section class="box" aria-label={'Test box ' + machine.name}>
     <div class="row wrap">
       <span class="chip">Test box · {boxModes[box.mode]}</span>
-      <strong><Status state={boxStates[box.state]} label={boxState(box)} live={false} written/></strong>
+      <strong><Status state={box.devops ? 'working' : boxStates[box.state]} label={boxState(box)} live={false} written/></strong>
       {#if box.waiting}<span class="small fact"><Status state="waiting" size="dense" decorative/>{box.waiting} waiting</span>{/if}
     </div>
     {#if box.mode === 'snapshots'}

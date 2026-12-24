@@ -1,5 +1,10 @@
 //! Server DevOps uses the ordinary model queue. Its only workspace is a
 //! fresh, tool-free snapshot. Never bind a server turn to a borrowed project.
+//!
+//! The server owner has the server's DevOps. Another admin of a project has
+//! a DevOps of that project alone: its chats carry the project, every turn is
+//! bound to the admin's current grant, and it reads and does only what
+//! src/environments/operations gives such a turn.
 use crate::environments::operations::MAX_STEPS;
 use crate::{
     Api, App, api,
@@ -124,10 +129,109 @@ fn policy(choice: &Choice, fallback: Option<Fallback>) -> Option<DbJson<Policy>>
     })
 }
 
+/// Whose DevOps this is: the server owner's, or one project's for one of its
+/// admins.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Place {
+    pub login: String,
+    pub project: Option<Uuid>,
+}
+
+impl Place {
+    pub fn server() -> Self {
+        Self {
+            login: LOCAL.into(),
+            project: None,
+        }
+    }
+
+    /// The DevOps this caller may chat with.
+    async fn of(app: &App, login: String, project: Option<Uuid>) -> Api<Self> {
+        match project {
+            None if login != LOCAL => return Err(denied()),
+            None => {}
+            Some(_) if login == LOCAL => {
+                return Err(bad("The server's DevOps covers every project."));
+            }
+            Some(id) => api::access(app, id, &login, true).await?,
+        }
+        Ok(Self { login, project })
+    }
+
+    /// The admin's grant a project's turn is bound to, still current.
+    async fn grant(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Api<Option<Uuid>> {
+        let Some(project) = self.project else {
+            return Ok(None);
+        };
+        let grant = sqlx::query_scalar(
+            "SELECT grant_id FROM members WHERE project_id=$1 AND login=$2 AND role='admin' FOR SHARE",
+        )
+        .bind(project)
+        .bind(&self.login)
+        .fetch_optional(&mut **tx)
+        .await?;
+        grant.map(Some).ok_or_else(denied)
+    }
+}
+
+/// What started a DevOps turn. Only the owner's own request reaches what
+/// cannot be undone.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Cause {
+    Owner,
+    /// A role's message.
+    Message,
+    /// A test box with something left on it.
+    Box(Uuid),
+    /// A project asks for a machine.
+    Request,
+}
+
+impl Cause {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Message => "message",
+            Self::Box(_) => "box",
+            Self::Request => "request",
+        }
+    }
+    fn machine(self) -> Option<Uuid> {
+        match self {
+            Self::Box(id) => Some(id),
+            _ => None,
+        }
+    }
+    /// What the turns of these questions were started by: an answer gives the
+    /// next turn no more than the turn that asked had.
+    pub async fn asked(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        answers: &[Uuid],
+    ) -> sqlx::Result<Self> {
+        let found = sqlx::query_as::<_, (String, Option<Uuid>)>(
+            "SELECT q.started_by,q.machine_id FROM question_answers a JOIN ops_requests q ON q.run_id=a.asked_run
+             WHERE a.id=ANY($1) AND q.started_by<>'owner' ORDER BY a.created_at LIMIT 1",
+        )
+        .bind(answers)
+        .fetch_optional(&mut **tx)
+        .await?;
+        Ok(match found {
+            None => Self::Owner,
+            Some((word, machine)) => match (word.as_str(), machine) {
+                ("box", Some(id)) => Self::Box(id),
+                ("request", _) => Self::Request,
+                _ => Self::Message,
+            },
+        })
+    }
+}
+
 #[derive(Deserialize)]
 struct Page {
     conversation_id: Option<Uuid>,
     before: Option<Uuid>,
+    /// An admin's DevOps of this project. Without it, the server's.
+    project: Option<Uuid>,
 }
 
 async fn read(
@@ -135,19 +239,17 @@ async fn read(
     Extension(Operator(login)): Extension<Operator>,
     Query(page): Query<Page>,
 ) -> Api {
-    if login != LOCAL {
-        return Err(denied());
-    }
+    let place = Place::of(&app, login, page.project).await?;
     let saved = sqlx::query_scalar::<_, Option<DbJson<Choice>>>(
         "SELECT ops_choice FROM operators WHERE login=$1",
     )
-    .bind(LOCAL)
+    .bind(&place.login)
     .fetch_one(&app.db)
     .await?;
     let saved = saved.map(|s| s.0);
     let standard = saved.is_none() && app.cfg.role_defaults();
     let row = if standard {
-        models::defaults::seen(&app, LOCAL, "OPS").await
+        models::defaults::seen(&app, &place.login, "OPS").await
     } else {
         None
     };
@@ -168,12 +270,13 @@ async fn read(
             FROM conversations c LEFT JOIN LATERAL (
                 SELECT r.status,r.question,r.question_set_aside FROM runs r
                 WHERE r.conversation_id=c.id ORDER BY r.created_at DESC,r.id DESC LIMIT 1) l ON true
-            WHERE c.owner_login=$1 AND c.role='OPS' AND c.project_id IS NULL
+            WHERE c.owner_login=$1 AND c.role='OPS' AND c.project_id IS NOT DISTINCT FROM $3
             ORDER BY c.id IS NOT DISTINCT FROM $2 DESC,c.updated_at DESC,c.id DESC LIMIT 500
         ) chat ORDER BY updated_at DESC,id DESC",
     )
-    .bind(LOCAL)
+    .bind(&place.login)
     .bind(page.conversation_id)
+    .bind(place.project)
     .fetch_all(&mut *tx)
     .await?;
     if let Some(cid) = page.conversation_id
@@ -190,7 +293,7 @@ async fn read(
             SELECT r.id,r.conversation_id,q.request_id,r.status,r.progress,r.cancel_requested,
                    r.created_at,r.finished_at,r.prompt,r.answer,r.kind,r.provider,r.model,r.effort,
                    r.lead_policy->'primary' AS lead,r.lead_policy->'fallback' AS fallback,
-                   r.model_override,r.route_reason,r.skills,r.context_stats,
+                   r.model_override,r.route_reason,r.skills,r.context_stats,q.started_by,
                    r.resume,run_ms(r.resume_at) AS resume_ms,r.limited,
                    CASE WHEN r.question IS NOT NULL THEN
                        (SELECT question FROM check_in WHERE id=r.id AND owner_login=$2) END AS question,
@@ -198,15 +301,16 @@ async fn read(
                    answer_items(r.id) AS answers,asked_items(r.id) AS asked
             FROM runs r JOIN ops_requests q ON q.run_id=r.id
             JOIN conversations c ON c.id=r.conversation_id
-            WHERE c.id=$1 AND c.owner_login=$2 AND c.role='OPS' AND c.project_id IS NULL
+            WHERE c.id=$1 AND c.owner_login=$2 AND c.role='OPS' AND c.project_id IS NOT DISTINCT FROM $4
               AND ($3::uuid IS NULL OR (r.created_at,r.id)<(
                   SELECT created_at,id FROM runs WHERE conversation_id=$1 AND id=$3))
             ORDER BY r.created_at DESC,r.id DESC LIMIT 50
         ) turn ORDER BY created_at,id",
     )
     .bind(cid)
-    .bind(LOCAL)
+    .bind(&place.login)
     .bind(page.before)
+    .bind(place.project)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -235,6 +339,9 @@ struct Turn {
     /// `save_choice`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     standard: bool,
+    /// An admin's DevOps of this project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<Uuid>,
 }
 
 async fn submit(
@@ -243,8 +350,10 @@ async fn submit(
     Extension(LocalConnection(loopback)): Extension<LocalConnection>,
     Json(turn): Json<Turn>,
 ) -> Api {
-    if login != LOCAL {
-        return Err(denied());
+    let place = Place::of(&app, login, turn.project).await?;
+    // Only the owner keeps a DevOps model of their own.
+    if turn.save_choice && place.project.is_some() {
+        return Err(bad("Choose a model for this chat."));
     }
     if turn.request_id.is_nil()
         || (turn.save_choice && turn.choice.is_none() && !turn.standard)
@@ -258,7 +367,7 @@ async fn submit(
     let payload = serde_json::to_vec(&turn).expect("serializable DevOps assignment");
     // Read before the owner row is locked: reading a model list writes there.
     let row = if app.cfg.role_defaults() {
-        models::defaults::choice(&app, LOCAL, "OPS").await
+        models::defaults::choice(&app, &place.login, "OPS").await
     } else {
         None
     };
@@ -268,17 +377,19 @@ async fn submit(
     let saved = sqlx::query_scalar::<_, Option<DbJson<Choice>>>(
         "SELECT ops_choice FROM operators WHERE login=$1 FOR UPDATE",
     )
-    .bind(LOCAL)
+    .bind(&place.login)
     .fetch_one(&mut *tx)
     .await?;
+    let grant = place.grant(&mut tx).await?;
     if let Some((id, cid, same)) = sqlx::query_as::<_, (Uuid, Uuid, bool)>(
         "SELECT r.id,c.id,q.payload_hash=sha256($2) FROM ops_requests q
          JOIN runs r ON r.id=q.run_id JOIN conversations c ON c.id=r.conversation_id
-         WHERE q.request_id=$1 AND c.owner_login=$3 AND c.role='OPS' AND c.project_id IS NULL",
+         WHERE q.request_id=$1 AND c.owner_login=$3 AND c.role='OPS' AND c.project_id IS NOT DISTINCT FROM $4",
     )
     .bind(turn.request_id)
     .bind(&payload)
-    .bind(LOCAL)
+    .bind(&place.login)
+    .bind(place.project)
     .fetch_optional(&mut *tx)
     .await?
     {
@@ -302,10 +413,11 @@ async fn submit(
     let (cid, current) = if let Some(cid) = turn.conversation_id {
         sqlx::query(
             "UPDATE conversations SET updated_at=now()
-            WHERE id=$1 AND owner_login=$2 AND role='OPS' AND project_id IS NULL RETURNING id",
+            WHERE id=$1 AND owner_login=$2 AND role='OPS' AND project_id IS NOT DISTINCT FROM $3 RETURNING id",
         )
         .bind(cid)
-        .bind(LOCAL)
+        .bind(&place.login)
+        .bind(place.project)
         .fetch_one(&mut *tx)
         .await?;
         let previous = sqlx::query_as::<_, Previous>(PREVIOUS)
@@ -316,14 +428,7 @@ async fn submit(
         (cid, Some(previous.split()))
     } else {
         let title: String = prompt.lines().next().unwrap().chars().take(78).collect();
-        let cid = sqlx::query_scalar::<_, Uuid>(
-            "INSERT INTO conversations(owner_login,role,title) VALUES($1,'OPS',$2) RETURNING id",
-        )
-        .bind(LOCAL)
-        .bind(title)
-        .fetch_one(&mut *tx)
-        .await?;
-        (cid, default)
+        (open(&mut tx, &place, &title).await?, default)
     };
     if turn
         .expected_choice
@@ -357,15 +462,21 @@ async fn submit(
     };
     choice.validate()?;
     if custom && choice.provider == "opencode" {
-        models::check_opencode(&app, LOCAL, choice.model.as_deref()).await?;
+        models::check_opencode(&app, &place.login, choice.model.as_deref()).await?;
     }
     let policy = policy(&choice, fallback);
-    let id = sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,skills,workload,provider,model,effort,model_override,lead_policy)
-         VALUES($1,'ask',$2,'','',ARRAY['manage-fleet'],'question',$3,$4,$5,$6,$7) RETURNING id",
+    let id = queue(
+        &mut tx,
+        &place,
+        grant,
+        cid,
+        prompt,
+        &choice,
+        custom || kept,
+        policy,
+        None,
     )
-    .bind(cid).bind(prompt).bind(choice.provider).bind(choice.model).bind(choice.effort).bind(custom || kept).bind(policy)
-    .fetch_one(&mut *tx).await?;
+    .await?;
     sqlx::query(
         "INSERT INTO ops_requests(request_id,payload_hash,run_id,loopback) VALUES($1,sha256($2),$3,$4)",
     )
@@ -380,40 +491,97 @@ async fn submit(
     crate::vault::detect::seen(
         crate::vault::detect::At::new("chat message", crate::vault::detect::Direction::Person)
             .scope(crate::vault::detect::Scope {
-                project: None,
+                project: place.project,
                 chat: Some(cid),
                 run: Some(id),
             }),
         prompt,
     );
-    app.private_changed(LOCAL);
+    app.private_changed(&place.login);
     Ok(Json(json!({"id":id,"conversation_id":cid})))
 }
 
-/// Queue a DevOps turn for a role's message (src/messages.rs), in the
-/// owner's latest DevOps chat or a new one. It is a read-only turn: the
-/// message is not the owner's request. Without a message it carries the
-/// owner's own answers to questions (src/questions).
+async fn open(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    place: &Place,
+    title: &str,
+) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar(
+        "INSERT INTO conversations(owner_login,role,title,project_id) VALUES($1,'OPS',$2,$3) RETURNING id",
+    )
+    .bind(&place.login)
+    .bind(title)
+    .bind(place.project)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+/// One queued turn. A project's is bound to its admin's grant and to the
+/// project's machines as they are now, like an ADM turn that can set them up.
+#[allow(clippy::too_many_arguments)]
+async fn queue(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    place: &Place,
+    grant: Option<Uuid>,
+    chat: Uuid,
+    prompt: &str,
+    choice: &Choice,
+    custom: bool,
+    policy: Option<DbJson<Policy>>,
+    message: Option<Uuid>,
+) -> sqlx::Result<Uuid> {
+    sqlx::query_scalar(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,skills,workload,provider,model,effort,
+            model_override,lead_policy,role_message,setup_grant,machine_id,environment_revision)
+         SELECT $1,'ask',$2,'','',CASE WHEN $9::uuid IS NULL THEN ARRAY['manage-fleet'] ELSE ARRAY[]::text[] END,
+            'question',$3,$4,$5,$6,$7,$8,$10,p.machine_id,coalesce(p.environment_revision,0)
+         FROM (SELECT) one LEFT JOIN projects p ON p.id=$9 RETURNING id",
+    )
+    .bind(chat)
+    .bind(prompt)
+    .bind(&choice.provider)
+    .bind(&choice.model)
+    .bind(&choice.effort)
+    .bind(custom)
+    .bind(policy)
+    .bind(message)
+    .bind(place.project)
+    .bind(grant)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+/// Queue a DevOps turn the person did not write: a role's message
+/// (src/messages.rs), a box to clean up or a machine request
+/// (src/environments/duty.rs), or their answers to its questions
+/// (src/questions). `cause` decides what it may do.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn wake(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     app: &App,
+    place: &Place,
     conversation: Option<Uuid>,
     title: &str,
     prompt: &str,
     message: Option<Uuid>,
+    cause: Cause,
 ) -> Result<Uuid> {
     // Read before the owner row is locked: reading a model list writes there.
     let row = if app.cfg.role_defaults() {
-        models::defaults::choice(app, LOCAL, "OPS").await
+        models::defaults::choice(app, &place.login, "OPS").await
     } else {
         None
     };
     let saved = sqlx::query_scalar::<_, Option<DbJson<Choice>>>(
         "SELECT ops_choice FROM operators WHERE login=$1 FOR UPDATE",
     )
-    .bind(LOCAL)
+    .bind(&place.login)
     .fetch_one(&mut **tx)
     .await?;
+    let grant = place
+        .grant(tx)
+        .await
+        .map_err(|_| anyhow::anyhow!("Project access removed"))?;
     // With nothing connected the turn itself says what to connect.
     let usual = || {
         usual(app, saved.map(|s| s.0), row).unwrap_or_else(|| (Choice::resolve(app, None), None))
@@ -432,37 +600,22 @@ pub(crate) async fn wake(
             kept = previous.as_ref().is_some_and(|p| p.model_override);
             (cid, previous.map_or_else(usual, Previous::split))
         }
-        None => {
-            let cid = sqlx::query_scalar::<_, Uuid>(
-                "INSERT INTO conversations(owner_login,role,title) VALUES($1,'OPS',$2) RETURNING id",
-            )
-            .bind(LOCAL)
-            .bind(title)
-            .fetch_one(&mut **tx)
-            .await?;
-            (cid, usual())
-        }
+        None => (open(tx, place, title).await?, usual()),
     };
-    let id = sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,skills,workload,provider,model,effort,role_message,lead_policy,model_override)
-         VALUES($1,'ask',$2,'','',ARRAY['manage-fleet'],'question',$3,$4,$5,$6,$7,$8) RETURNING id",
+    let policy = policy(&choice, fallback);
+    let id = queue(
+        tx, place, grant, cid, prompt, &choice, kept, policy, message,
     )
-    .bind(cid)
-    .bind(prompt)
-    .bind(&choice.provider)
-    .bind(&choice.model)
-    .bind(&choice.effort)
-    .bind(message)
-    .bind(policy(&choice, fallback))
-    .bind(kept)
-    .fetch_one(&mut **tx)
     .await?;
     sqlx::query(
-        "INSERT INTO ops_requests(request_id,payload_hash,run_id,loopback) VALUES($1,sha256($2),$3,false)",
+        "INSERT INTO ops_requests(request_id,payload_hash,run_id,loopback,started_by,machine_id)
+         VALUES($1,sha256($2),$3,false,$4,$5)",
     )
     .bind(Uuid::new_v4())
     .bind(message.unwrap_or(id).as_bytes().as_slice())
     .bind(id)
+    .bind(cause.word())
+    .bind(cause.machine())
     .execute(&mut **tx)
     .await?;
     Ok(id)
@@ -471,6 +624,9 @@ pub(crate) async fn wake(
 #[derive(sqlx::FromRow)]
 struct Assignment {
     conversation_id: Uuid,
+    login: String,
+    project: Option<Uuid>,
+    started_by: String,
     prompt: String,
     budget: i32,
     woken: bool,
@@ -483,23 +639,36 @@ struct Assignment {
     settled: bool,
 }
 
+/// What a project's DevOps is for. The host decides what it reads and does.
+const PROJECT: &str = "You look after the machines this project tests and builds on. The inventory has only this project's; you know nothing about other projects, other members, other machines or how the server is set up, so say so plainly when asked. Do every step your operations cover, then say what you did. A question stays read-only.
+If no machine fits, or none is free: wait for a busy one, or request a machine and say the server's DevOps takes it from there. Anything on the server itself (updates, add-on versions, access, a new machine's connection) is the server owner's: say what to ask them for. Setup, checks and the active machine are ADM's in this project.
+Never deploy, manage billing or ask for credentials.";
+
 pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result<()> {
-    let mut a = sqlx::query_as::<_, Assignment>(
-        "SELECT c.id AS conversation_id,r.prompt,r.provider,r.model,r.effort,$3 AS budget,
+    let Some(mut a) = sqlx::query_as::<_, Assignment>(
+        "SELECT c.id AS conversation_id,c.owner_login AS login,c.project_id AS project,q.started_by,r.prompt,r.provider,r.model,r.effort,$3 AS budget,
             r.lead_policy AS policy,coalesce(r.resume IN ('limit','switch'),false) AS settled,
             r.role_message IS NOT NULL AS woken,
             EXISTS(SELECT FROM question_answers qa WHERE qa.run_id=r.id AND qa.place='woke') AS answered
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN ops_requests q ON q.run_id=r.id JOIN operators o ON o.login=c.owner_login
-         WHERE r.id=$1 AND c.role='OPS' AND c.project_id IS NULL AND c.owner_login=$2
-           AND r.kind='ask' AND r.setup_grant IS NULL",
+         WHERE r.id=$1 AND c.role='OPS' AND r.kind='ask'
+           AND ((c.project_id IS NULL AND c.owner_login=$2 AND r.setup_grant IS NULL)
+             OR EXISTS(SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=c.owner_login
+                AND m.role='admin' AND m.grant_id=r.setup_grant))",
     )
     .bind(id)
     .bind(LOCAL)
     .bind(crate::compaction::HISTORY_BYTES)
-    .fetch_one(&app.db)
-    .await?;
-    let profile = connections::profile(app, LOCAL).await?;
+    .fetch_optional(&app.db)
+    .await?
+    else {
+        anyhow::bail!("Project access removed")
+    };
+    let login = a.login.clone();
+    let login = login.as_str();
+    let server = a.project.is_none();
+    let profile = connections::profile(app, login).await?;
     // After a cut the saved receipts say what is done, and the note says what
     // may be half done.
     let cut = crate::resume::load(app, id).await?;
@@ -508,12 +677,12 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         && cut.is_none()
     {
         let home = profile.as_deref();
-        let Some(lead) = models::reserve::route(app, id, LOCAL, home, policy).await? else {
+        let Some(lead) = models::reserve::route(app, id, login, home, policy).await? else {
             return Ok(());
         };
         a.lead = lead.into();
     }
-    if !models::defaults::reachable(app, LOCAL, profile.as_deref(), &a.lead.lead()).await {
+    if !models::defaults::reachable(app, login, profile.as_deref(), &a.lead.lead()).await {
         // Keep the original goal available when the owner returns after login.
         let mut ledger = operations::Ledger::default();
         ledger.stop(&format!(
@@ -523,37 +692,44 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         return finish(app, id, ledger.receipt()).await;
     }
     let (history, mut stats) = history::replay(app, id, a.conversation_id, a.budget).await?;
-    // Only the owner's own words select public guide excerpts.
-    let docs = if a.woken || a.answered {
+    // Only the person's own words select public guide excerpts.
+    let docs = if a.woken || a.answered || a.started_by != "owner" {
         None
     } else {
         crate::doc_context::prepare(app, id, "OPS", &a.prompt).await?
     };
     // Messages from admins that woke no one, and threads waiting on DevOps.
     let mut inbox = crate::messages::inbox(app, id).await?;
-    let questions = crate::questions::Grant::new(app, LOCAL, None, a.conversation_id, id, "OPS");
+    let questions =
+        crate::questions::Grant::new(app, login, a.project, a.conversation_id, id, "OPS");
     inbox += &crate::questions::read(app, id).await?;
     inbox += &crate::questions::reminder(&questions).await?;
     let label = if a.woken && !a.answered {
         crate::messages::LABEL
+    } else if matches!(a.started_by.as_str(), "box" | "request") && !a.answered {
+        "Current task (from the server, not the owner):"
     } else {
         "Current operator request:"
     };
-    let mut skills = vec!["manage-fleet".to_owned()];
+    let mut skills = Vec::new();
+    if server {
+        skills.push("manage-fleet".to_owned());
+    }
     if let Some(guide) = &docs {
         guide.record(&mut stats, &mut skills);
     }
     let docs = docs.map(|guide| guide.text).unwrap_or_default();
     sqlx::query(
-        "UPDATE runs SET context_stats=$2,skills=$3,progress='Reviewing the server'
+        "UPDATE runs SET context_stats=$2,skills=$3,progress=CASE WHEN $4 THEN 'Reviewing the server' ELSE 'Reviewing the project''s machines' END
         WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id",
     )
     .bind(id)
     .bind(stats)
     .bind(skills)
+    .bind(server)
     .fetch_one(&app.db)
     .await?;
-    app.private_changed(LOCAL);
+    app.private_changed(login);
     // DevOps carries the request to its end: after each operation the host
     // hands its receipt back for the next step, until the model answers, a
     // step fails, the owner cancels or the step ceiling is reached. No clock
@@ -564,6 +740,15 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         if step > 1 && !still_running(app, id).await? {
             break;
         }
+        // A project's machine can change between two steps, also by this turn.
+        sqlx::query(
+            "UPDATE runs r SET machine_id=p.machine_id,environment_revision=p.environment_revision
+             FROM projects p WHERE r.id=$1 AND p.id=$2",
+        )
+        .bind(id)
+        .bind(a.project)
+        .execute(&app.db)
+        .await?;
         let context = match operations::snapshot(app, id, ledger.taken).await {
             Ok(context) => context,
             // A later step keeps the receipts already saved.
@@ -582,8 +767,20 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             )
         };
         let prompt = format!(
-            "Subfloor. Role OPS. You are the server owner's DevOps agent. The host carries out the operations you choose.\n\nmanage-fleet\n{fleet}\n{depth}{guide}{advice}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{note}{label}\n{request}",
-            fleet = skills::body(include_str!("../skills/manage-fleet/SKILL.md")),
+            "Subfloor. Role OPS. {who} The host carries out the operations you choose.\n\n{fleet}\n{depth}{guide}{advice}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{note}{label}\n{request}",
+            who = if server {
+                "You are the server owner's DevOps agent."
+            } else {
+                "You are DevOps for one project, in a chat with one of its admins."
+            },
+            fleet = if server {
+                format!(
+                    "manage-fleet\n{}",
+                    skills::body(include_str!("../skills/manage-fleet/SKILL.md"))
+                )
+            } else {
+                PROJECT.to_owned()
+            },
             depth = jobs::DEPTH,
             guide = jobs::communication(),
             advice = jobs::SETUP_ADVICE,
@@ -601,21 +798,21 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             .bind(id)
             .execute(&app.db)
             .await?;
-            app.private_changed(LOCAL);
+            app.private_changed(login);
         }
         // Keep DevOps isolated from projects, native sessions, delegation and
         // steering. Codex, Claude Code and OpenCode can request a public guide
         // or research from the host.
         let lead_research = Some(research::tool::Grant::new(
             app,
-            LOCAL,
+            login,
             id,
             a.conversation_id,
-            None,
+            a.project,
         ));
         let opencode = if a.lead.provider == "opencode" {
             let model = a.lead.model.as_deref();
-            Some(opencode::Launch::new(app, LOCAL, None, model, None).await?)
+            Some(opencode::Launch::new(app, login, a.project, model, None).await?)
         } else {
             None
         };
@@ -655,7 +852,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             pictures: Vec::new(),
             rules: None,
         };
-        let result = match jobs::dispatch_operations(app, id, LOCAL, &job, &mut stop).await {
+        let result = match jobs::dispatch_operations(app, id, login, &job, &mut stop).await {
             Ok(result) => result,
             // Goes on later (src/jobs.rs).
             Err(e) if crate::resume::stopping() || e.is::<crate::runner::limits::Limited>() => {

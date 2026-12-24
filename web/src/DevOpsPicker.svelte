@@ -9,8 +9,10 @@
   import { Button, Checkbox } from './lib/ui'
 
   // `standard` is the role's default, where the server has one.
-  let { current, next, saved, own, standard, saving, apply, close }: {
+  let { current, next, saved, own, standard, saving, keep = true, apply, close }: {
     current?: Lead; next?: Next; saved: Lead | null; own: boolean; standard?: { lead: Lead | null; fallback: Fallback | null }; saving: boolean
+    /** The choice can be kept for new chats: the server owner's only. */
+    keep?: boolean
     apply: (choice: Lead | undefined, save: boolean) => void; close: () => void
   } = $props()
   let provider = $state<Provider>(untrack(() => current?.provider ?? 'claude'))
@@ -33,7 +35,7 @@
     <LeadFields role="OPS" search bind:provider bind:model bind:effort inherited={models.host(provider)} source="the server"/>
     {#if issue}<p class="small warn" role="status">{issue}</p>{/if}
     <p class="small dim">Your next send shares recent chat history.</p>
-    <Checkbox bind:checked={save}>Also use for new DevOps chats</Checkbox>
+    {#if keep}<Checkbox bind:checked={save}>Also use for new DevOps chats</Checkbox>{/if}
     <div class="actions">
       <Button disabled={standard ? !standard.lead : !saved} onclick={() => standard ? apply(undefined, save) : apply(saved!, false)}>Use default</Button>
       <Button variant="primary" disabled={!!issue} onclick={() => apply({ provider, model: model.trim() || null, effort: effort || null }, save)}>Apply to chat</Button>

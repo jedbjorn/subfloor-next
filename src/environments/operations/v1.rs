@@ -396,7 +396,7 @@ pub(super) fn findings(list: &[String]) -> String {
     text
 }
 
-async fn cancelled(app: &App, run: Uuid) -> bool {
+pub(super) async fn cancelled(app: &App, run: Uuid) -> bool {
     sqlx::query_scalar::<_, bool>(
         "SELECT cancel_requested OR status<>'running' FROM runs WHERE id=$1",
     )
@@ -415,7 +415,7 @@ impl Session<'_> {
         .bind(text)
         .execute(&self.app.db)
         .await;
-        self.app.private_changed(LOCAL);
+        self.app.private_changed(&self.login);
     }
 
     /// Save a receipt for a step that changed nothing in the database.

@@ -294,7 +294,8 @@ pub async fn blocked(app: &App, machine: Uuid, stop: &Stop) -> sqlx::Result<()> 
     sqlx::query(
         "UPDATE test_boxes SET state='needs_look',operation=NULL,
             power=CASE WHEN $4='unknown' THEN 'unknown' ELSE power END,
-            look=jsonb_build_object('reason',$2::text,'operation',$3::text,'at',extract(epoch FROM now())::bigint),
+            look=jsonb_build_object('reason',$2::text,'operation',$3::text,'at',extract(epoch FROM now())::bigint)
+                ||CASE WHEN state='needs_look' AND look ? 'devops' THEN jsonb_build_object('devops',look->'devops') ELSE '{}' END,
             cleanup=jsonb_build_object('result',$2::text,'at',extract(epoch FROM now())::bigint),revision=revision+1
          WHERE machine_id=$1",
     )

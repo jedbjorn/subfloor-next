@@ -49,6 +49,8 @@ export type TestBox = {
   look: null | { reason: keyof typeof lookWords; residue?: string[]; more?: number
     credentials?: string[]; note?: string | null; operation?: string; at?: number }
   revision: number
+  /** It needs a look, and DevOps is on it. */
+  devops?: boolean
   account?: string
   /** Snapshot boxes only: last seen power and the image a take starts from. */
   power?: keyof typeof powerWords
@@ -69,6 +71,7 @@ export function boxState(box: TestBox) {
     return h.other ? 'Another project · ' + h.minutes_left + ' min left'
       : ['In use', h.role, h.title, h.minutes_left + ' min left'].filter(Boolean).join(' · ')
   }
+  if (box.state === 'needs_look' && box.devops) return 'DevOps is cleaning it'
   return { idle: 'Idle', needs_look: 'Needs a look', paused: 'Paused', in_use: 'In use' }[box.state]
 }
 

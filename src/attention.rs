@@ -159,6 +159,26 @@ fn research_items(not_ready: bool) -> Vec<Item> {
 /// One red item per test box that needs a look: changes left after a run,
 /// saved credentials, a box the host could not check, or a snapshot box
 /// whose reset stopped or has an unknown outcome.
+/// What waits for the owner in DevOps itself: a connection to approve, or a
+/// question it asked.
+fn devops_items(approvals: i64, questions: i64) -> Vec<Item> {
+    [
+        ("trust-approval", approvals),
+        ("devops-question", questions),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(source, _)| Item {
+        area: "devops",
+        source,
+        level: Level::Amber,
+        until: None,
+        project: None,
+        since: None,
+    })
+    .collect()
+}
+
 fn box_items(reasons: &[String]) -> Vec<Item> {
     reasons
         .iter()
@@ -270,6 +290,12 @@ pub(crate) async fn items(app: &App, login: &str, local: bool) -> Vec<Item> {
     if owner && let Ok(reasons) = crate::environments::boxes::looks(app).await {
         items.extend(box_items(&reasons));
     }
+    if owner
+        && let Ok(approvals) = crate::environments::trust::waiting(app).await
+        && let Ok(questions) = crate::questions::devops(app).await
+    {
+        items.extend(devops_items(approvals, questions));
+    }
     // Add-on components are kept by the host; only the owner can act on them.
     if owner && let Ok(sources) = crate::components::attention(app).await {
         items.extend(component_items(&sources));
@@ -311,6 +337,18 @@ mod tests {
     }
     fn levels(items: &[Item]) -> Vec<(&'static str, &'static str, Level)> {
         items.iter().map(|i| (i.area, i.source, i.level)).collect()
+    }
+
+    #[test]
+    fn devops_waits_show_once_each() {
+        assert!(devops_items(0, 0).is_empty());
+        assert_eq!(
+            levels(&devops_items(2, 3)),
+            [
+                ("devops", "trust-approval", Level::Amber),
+                ("devops", "devops-question", Level::Amber)
+            ]
+        );
     }
 
     #[test]

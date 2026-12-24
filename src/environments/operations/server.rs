@@ -369,7 +369,7 @@ pub(super) async fn outside(
         "SELECT m.thread_id,m.from_project,m.kind,m.body,m.hops,
                 extract(epoch FROM now()-m.created_at)::bigint
          FROM role_messages m
-         WHERE m.to_role='OPS' AND m.wake AND m.created_at>now()-interval '7 days'
+         WHERE m.to_role='OPS' AND m.to_project IS NULL AND m.wake AND m.created_at>now()-interval '7 days'
            AND NOT EXISTS (SELECT 1 FROM role_messages r
                            WHERE r.thread_id=m.thread_id AND r.from_role='OPS' AND r.created_at>m.created_at)
          ORDER BY m.created_at DESC LIMIT 12",

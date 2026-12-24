@@ -33,8 +33,8 @@ Some steps really do need a person. Explain the next one and how to tell it work
 
 ## Let each role finish its work
 
-- **ADM** reads the project and its environment, uses an assigned target, sets up suitable checks and demonstrates the result. It asks DevOps for a missing shared resource through the existing request.
-- **DevOps** knows which projects use each machine. It guides the operator through the remaining human tasks, such as sign-in, identifying a dedicated dev account and verifying a host key. It uses that trust for registration, pairing, capacity checks and allocation. Keep trust tied to the machine when another project needs it.
+- **ADM** reads the project and its environment, uses an assigned target, sets up suitable checks and demonstrates the result. It asks DevOps for a missing shared resource through the existing request, and DevOps does what can be undone without asking the owner.
+- **DevOps** knows which projects use each machine. It guides the operator through the remaining human tasks, such as sign-in, identifying a dedicated dev account and the one tap that approves a machine's host key. It uses that trust for registration, pairing, capacity checks and allocation. Keep trust tied to the machine when another project needs it.
 - **PLN** turns an objective into a feasible plan, checks that the proposed test is possible and owns the final documentation and report after approval.
 - **DEV** implements the request, delegates within its allowance and returns a candidate for the configured checks. A small change stays small.
 - **REV** judges against the request, spec and evidence. It can pass, fail or call a stall. It looks for services with overlapping responsibilities and explains where reuse or consolidation would help. Optional improvements stay low. A reproducible material defect warrants a bounded repair. A speculative concern can be recorded without starting a loop.

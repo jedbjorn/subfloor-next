@@ -227,6 +227,21 @@ def exercise(h, project, *, through_acceptance=False):
     sink.mode = "ok"
     print("✓ Blocked fix, bounded errors and timeouts, responsive steering and no replay after interruption", flush=True)
 
+    # DevOps has no project: its question reaches the phone of an owner who
+    # opted in anywhere, once, and opens its chat.
+    count = len(sink.requests)
+    asking = {"question": "Which computer should run the checks?", "options": [{"label": "The desk"}, {"label": "The shelf"}]}
+    turn = ask("ops/runs", {"prompt": "Set up checks SF_ASK " + json.dumps({"steps": [{"questions": [asking]}]}) + " END",
+                            "request_id": str(uuid.uuid4())})
+    for _ in range(100):
+        if len(sink.requests) > count:
+            break
+        time.sleep(.05)
+    assert [r["message"] for r in sink.requests[count:]] == ["DevOps has a question"], (turn, sink.requests[count:])
+    assert sink.requests[-1]["click"] == f"https://{h.HOST}/?ops=1" and "desk" not in json.dumps(sink.requests)
+    assert any(i["source"] == "devops-question" for i in ask("attention")["items"])
+    print("✓ A question of DevOps reaches the owner's phone once, without its words", flush=True)
+
     hold, turn = queue(10)
     cancel(turn)
     cancel(hold)
@@ -257,7 +272,7 @@ def exercise(h, project, *, through_acceptance=False):
     change(True)
     cancel(hold)
     h.wait_for(turn, "blocked", pid)
-    assert len(sink.requests) == 9 and settings()["last"] is None
+    assert len(sink.requests) == 10 and settings()["last"] is None
     print("✓ Cancellation, opt-out, recipient rotation and maintenance-policy fences", flush=True)
 
     # Model the process stopping between terminal commit and a durable claim.
@@ -272,7 +287,7 @@ def exercise(h, project, *, through_acceptance=False):
     h.stop()
     h.sql("DROP TRIGGER defer_claim ON maintenance_notifications")
     h.launch()
-    assert settings()["last"] is None and len(sink.requests) == 9
+    assert settings()["last"] is None and len(sink.requests) == 10
     h.sql("""CREATE TRIGGER defer_claim BEFORE INSERT ON maintenance_notifications
                 FOR EACH ROW EXECUTE FUNCTION defer_claim()""")
     _, turn = start(15)
@@ -284,9 +299,9 @@ def exercise(h, project, *, through_acceptance=False):
         if (settings()["last"] or {}).get("status") == "accepted":
             break
         time.sleep(.05)
-    assert len(sink.requests) == 10 and sink.requests[-1]["click"].endswith(turn["id"])
+    assert len(sink.requests) == 11 and sink.requests[-1]["click"].endswith(turn["id"])
     restart()
-    assert settings()["last"]["status"] == "accepted" and len(sink.requests) == 10
+    assert settings()["last"]["status"] == "accepted" and len(sink.requests) == 11
     check(16, "failed")
     print("✓ Crash before claim, independent approval verification and restart deduplication", flush=True)
 
@@ -329,7 +344,7 @@ def exercise(h, project, *, through_acceptance=False):
     restart()
     assert settings()["availability"] == "unconfigured"
     change(False)
-    assert not settings()["enabled"] and len(sink.requests) == 11
+    assert not settings()["enabled"] and len(sink.requests) == 12
     print("✓ Former owner, origin, admin role and missing profile all prevent stale delivery", flush=True)
 
 

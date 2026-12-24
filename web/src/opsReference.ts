@@ -66,7 +66,7 @@ export function machineRows(machines: ServerMachine[], devices: Device[] | undef
       : device?.online ? ['connected', 'Online']
       : ['waiting', 'Not checked']
     const box = m.box && m.box.state !== 'idle' &&
-      [boxStates[m.box.state], { in_use: 'Box in use', needs_look: 'Box needs a look', paused: 'Box paused' }[m.box.state]] as [StatusState, string]
+      [m.box.devops ? 'working' : boxStates[m.box.state], { in_use: 'Box in use', needs_look: m.box.devops ? 'DevOps is cleaning it' : 'Box needs a look', paused: 'Box paused' }[m.box.state]] as [StatusState, string]
     const work = m.in_flight > 0 && ['working', m.in_flight + ' running'] as [StatusState, string]
     const status = combine(reach, box, work, m.paused && ['waiting', 'Paused', m.pause_note || undefined],
       m.queued > 0 && ['waiting', m.queued + ' queued'])
@@ -134,8 +134,10 @@ function thread(wait: MessageWait): WaitAction | undefined {
  * order. On DevOps: a turn a project admin's message woke, and machine
  * requests with no offer yet.
  */
-export function waiting(checkin: CheckIn | undefined, requests: PendingRequest[], packs: Pack[]) {
-  const you: WaitRow[] = []
+export function waiting(checkin: CheckIn | undefined, requests: PendingRequest[], packs: Pack[], machines: { id: string; name: string }[] = []) {
+  // Its card is in the chat beside this list.
+  const you: WaitRow[] = machines.map(m => ({ key: 'trust:' + m.id, title: 'Connection to ' + m.name,
+    detail: 'DevOps wants the server to connect to it.', state: 'you', label: 'Needs your approval' }))
   const devops: WaitRow[] = []
   for (const pr of checkin?.merges ?? []) {
     you.push({ key: 'pr:' + pr.run_id, title: pr.project_name + ' · PR #' + pr.number,

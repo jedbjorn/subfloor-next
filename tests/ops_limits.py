@@ -1,0 +1,493 @@
+"""What DevOps does by itself, what needs the owner's tap, and what another
+admin's DevOps reaches: integration.py --ops-limits. Fake harness, tailnet,
+SSH and boxes only. Access is tested with other people's own requests."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import time
+import uuid
+
+import ops_admin
+import ops_fleet
+import testbox
+
+BENCH = "bench.example.ts.net"
+APPROVED = 'I approved the connection to "bench". Enroll it, check it, and go on with what it was for.'
+THIRD = "third@example.test"
+KEYS = ["ssh-ed25519 " + base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0 " + bytes([n]) * 32).decode() for n in (1, 2)]
+
+# Turns the owner did not write follow another label. Such a plan is named by
+# words its task contains.
+LABELS = r'''
+for label in ("Current task (from the server, not the owner):\n", "Current role message (from a role, not the operator):\n"):
+    if label in prompt:
+        request = prompt.rsplit(label, 1)[1]
+        saved = Path(__file__).with_name("fleet-plans.json")
+        request = next((k for k in json.loads(saved.read_text()) if k.startswith("~") and k[1:] in request), request)
+'''
+
+# One dev machine: what the server's SSH client was told, then the command in
+# a folder that acts as the account's home.
+SSH = r'''#!/usr/bin/python3 -I
+import json, os, sys
+from pathlib import Path
+here = Path(__file__).parent
+args = sys.argv[1:]
+with (here / "ssh.log").open("a") as log:
+    log.write(json.dumps(args) + "\n")
+option = lambda name: next((a.split("=", 1)[1] for a in args if a.startswith("-o" + name + "=")), "")
+known = Path(option("UserKnownHostsFile")).read_text().split(" ", 1)
+assert args[:2] == ["-F", "none"] and option("StrictHostKeyChecking") == "yes"
+assert option("GlobalKnownHostsFile") == "/dev/null" and option("HostKeyAlias") == known[0]
+if known[1].strip() != (here / "hostkey").read_text().strip():
+    sys.exit("Host key verification failed.")
+identity = Path(option("IdentityFile"))
+assert identity.stat().st_mode & 0o077 == 0 and option("User") == "sfdev"
+os.environ.update(HOME=str(here / "guest"), PATH="/usr/bin:/bin")
+os.execv("/bin/sh", ["/bin/sh", "-c", args[-1]])
+'''
+SCAN = '''#!/bin/sh
+here=$(dirname "$0")
+echo "$*" >> "$here/scan.log"
+echo "# comment"
+echo "host $(cat "$here/hostkey")"
+'''
+
+
+def install(h):
+    ops_fleet.install(h)
+    fake = Path(h.env["SF_CODEX"])
+    ops_admin.private_copy(fake, fake, 'answers = Path(os.environ["CODEX_HOME"]) / "ops-answers.json"', LABELS)
+    folder = h.state.parent / "bench"
+    (folder / "guest").mkdir(parents=True, mode=0o700)
+    for name, body in (("ssh", SSH), ("scan", SCAN)):
+        (folder / name).write_text(body)
+        (folder / name).chmod(0o700)
+    (folder / "hostkey").write_text(KEYS[0])
+    status = h.state.parent / "testbox/status.json"
+    net = json.loads(status.read_text())
+    net["Peer"]["bench"] = {"HostName": "bench", "DNSName": BENCH + ".", "OS": "linux", "Tags": ["tag:sf-test"],
+                            "Online": True, "TailscaleIPs": ["100.64.0.9"]}
+    status.write_text(json.dumps(net))
+    h.env.update(SF_DEV_SSH=str(folder / "ssh"), SF_SSH_KEYSCAN=str(folder / "scan"))
+
+
+class Ops:
+    """The scripted DevOps, asked as any person."""
+    def __init__(self, h):
+        self.h, self.plans = h, {}
+        self.log = h.fixture_home / "fleet-calls.jsonl"
+
+    def plan(self, request, *steps, **more):
+        self.plans[request] = {"steps": list(steps), **more}
+        (self.h.fixture_home / "fleet-plans.json").write_text(json.dumps(self.plans))
+
+    def forget(self, request):
+        """The next turn with this plan starts at its first step."""
+        rows = [r for r in self.calls() if r["request"] != request]
+        self.log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    def calls(self, request=None):
+        rows = [json.loads(s) for s in self.log.read_text().splitlines()] if self.log.exists() else []
+        return [r for r in rows if request is None or r["request"] == request]
+
+    def picture(self, request):
+        return json.loads(self.calls(request)[-1]["prompt"].rsplit("Current inventory\n", 1)[1].splitlines()[0])
+
+    def page(self, cid=None, remote=None, project=None, status=200):
+        query = "&".join(f"{k}={v}" for k, v in (("project", project), ("conversation_id", cid)) if v)
+        return self.h.request("ops" + ("?" + query if query else ""), remote=remote, status=status)
+
+    def send(self, prompt, remote=None, status=200, **more):
+        return self.h.request("ops/runs", {"prompt": prompt, "request_id": str(uuid.uuid4()), **more},
+                              remote=remote, status=status)
+
+    def wait(self, run, expected="complete", remote=None, project=None):
+        for _ in range(1500):
+            row = next(t for t in self.page(run["conversation_id"], remote, project)["turns"] if t["id"] == run["id"])
+            if row["status"] not in ("queued", "running"):
+                assert row["status"] == expected, row
+                return row
+            time.sleep(.04)
+        raise AssertionError(row)
+
+    def ask(self, prompt, *steps, expected="complete", remote=None, **more):
+        self.plan(prompt, *steps)
+        return self.wait(self.send(prompt, remote, **more), expected, remote, more.get("project"))
+
+    def woken(self, cause, count=1):
+        """The latest turn something other than the owner started."""
+        for _ in range(1500):
+            rows = json.loads(self.h.sql(f"""SELECT coalesce(json_agg(x),'[]') FROM (
+                SELECT r.id,r.conversation_id,r.status,r.answer,r.prompt FROM ops_requests q JOIN runs r ON r.id=q.run_id
+                WHERE q.started_by='{cause}' ORDER BY r.created_at) x"""))
+            if len(rows) >= count and rows[-1]["status"] not in ("queued", "running"):
+                return rows[-1]
+            time.sleep(.04)
+        raise AssertionError((cause, rows, self.h.sql("SELECT string_agg(status||' '||progress||' '||coalesce(answer,''),' | ') FROM runs "
+                                                      "WHERE created_at>now()-interval '2 minutes'")))
+
+
+def notes(h):
+    return {(i["area"], i["source"]) for i in h.request("attention")["items"]}
+
+
+def exercise(h, root):
+    api, sql = h.request, h.sql
+    ops = Ops(h)
+    trust(h, ops)
+    project = api("projects", {"name": "Calculator", "path": str(root), "verify": h.CHECK})
+    path = root.parent / "fresh"
+    fresh = api("projects", {"path": str(path), "create": True})
+    api("projects/" + fresh["id"], {**fresh, "name": "Invoices"})
+    h.membership("projects/" + project["id"], project["id"])
+    api(f"projects/{project['id']}/members", {"login": h.USER, "role": "admin"})
+    box = boxes(h, ops, project, fresh)
+    asked(h, ops, project, fresh, box)
+    admins(h, ops, project, fresh, box)
+
+
+def trust(h, ops):
+    api, sql = h.request, h.sql
+    folder, state = h.state.parent / "bench", h.state
+    entries = state / "trusted-devices"
+    shown = "SHA256:" + base64.b64encode(hashlib.sha256(
+        base64.b64decode(KEYS[0].split()[1])).digest()).decode().rstrip("=")
+
+    propose = {"action": "trust_device", "device": "#bench", "account": "sfdev"}
+    for account in ("root", "Administrator", "sfdev\n    ProxyCommand x", "-oX"):
+        ops.ask("Set up Bench as " + json.dumps(account), {**propose, "account": account}, expected="blocked")
+    ops.ask("Set up the release box", {**propose, "device": "#prodbox"}, expected="blocked")
+    assert not api("trust")["devices"]
+    done = ops.ask("Set up Bench for checks", propose, "Approve the connection to bench here and I go on.")
+    assert shown in done["answer"] and "Asked the owner to approve" in done["answer"], done
+    device, = api("trust")["devices"]
+    assert device["state"] == "pending" and device["fingerprint"] == shown and device["account"] == "sfdev"
+    # The host read the key at the device's tailnet address, by itself.
+    assert "100.64.0.9" in (folder / "scan.log").read_text()
+    assert ("devops", "trust-approval") in notes(h)
+
+    # A proposal gives access to nothing: no entry, no connection, no target.
+    assert not list(entries.iterdir()) and not (folder / "ssh.log").exists()
+    early = ops.ask("Enroll bench before anyone approved", {"action": "enroll", "target": "@bench"}, expected="blocked")
+    assert not list(entries.iterdir()) and not (folder / "ssh.log").exists(), early
+    # Nor can an operation approve it.
+    for op in ({"action": "approve_device", "device": "#bench"}, {**propose, "approved": True},
+               {**propose, "host_key": KEYS[0]}):
+        ops.ask("Approve it yourself " + json.dumps(op), op, expected="blocked")
+    one = "trust/" + device["id"]
+    approve = {"action": "approve", "fingerprint": shown}
+    for remote in (h.USER, THIRD):
+        api("trust", remote=remote, status=403)
+        api(one, approve, remote=remote, status=403)
+    # Only what the owner saw: another fingerprint, another key or a machine
+    # that lost its tag is not approved.
+    api(one, {**approve, "fingerprint": "SHA256:" + "A" * 43}, status=409)
+    api(one, {"action": "approve"}, status=422, raw=True)
+    (folder / "hostkey").write_text(KEYS[1])
+    assert "another host key" in api(one, approve, status=409)["error"]
+    (folder / "hostkey").write_text(KEYS[0])
+    net = state.parent / "testbox/status.json"
+    before = net.read_text()
+    changed = json.loads(before)
+    changed["Peer"]["bench"]["Tags"].append("tag:prod")
+    net.write_text(json.dumps(changed))
+    api(one, approve, status=409)
+    net.write_text(before)
+    assert not list(entries.iterdir()) and api("trust")["devices"][0]["state"] == "pending"
+
+    # The tap: DevOps goes on by itself in the same chat, pairs and checks.
+    ops.plan(APPROVED, {"action": "enroll", "target": "@bench"},
+             {"action": "check", "target": "@bench"}, "bench is ready.")
+    api(one, approve)
+    for _ in range(1500):
+        turn = ops.page(done["conversation_id"])["turns"][-1]
+        if turn["id"] != done["id"] and turn["status"] not in ("queued", "running"):
+            break
+        time.sleep(.04)
+    assert turn["status"] == "complete" and turn["answer"].endswith("bench is ready."), turn
+    machine = sql("SELECT id FROM dev_machines WHERE lower(address)='%s'" % BENCH)
+    pairing = folder / "guest/.config/subfloor-next/dev-machine"
+    assert pairing.read_text().strip() == machine
+    files = sorted(entries.iterdir())
+    assert len(files) == 2 and all(f.stat().st_mode & 0o777 == 0o600 for f in files)
+    assert entries.stat().st_mode & 0o777 == 0o700
+    assert api("trust")["devices"][0]["state"] == "approved" and ("devops", "trust-approval") not in notes(h)
+    api(one, approve, status=409)
+    # What the model reads has the name, never the connection.
+    for call in ops.calls():
+        for secret in (BENCH, "IdentityFile", str(state), "id_ed25519"):
+            assert secret not in call["prompt"], secret
+    # A machine that shows another key later is refused by the SSH client.
+    (folder / "hostkey").write_text(KEYS[1])
+    other = ops.ask("Check bench with its new key", {"action": "check", "target": "@bench"}, expected="blocked")
+    assert "host key" in other["answer"] and "authorized_keys" in other["answer"], other
+    (folder / "hostkey").write_text(KEYS[0])
+    # It holds across a restart, and the owner can take it back.
+    h.stop()
+    h.launch()
+    ops.ask("Check bench again", {"action": "check", "target": "@bench"}, "Checked.")
+    assert ops.picture("Check bench again")["targets"][-1]["trusted"]
+    calls = len((folder / "ssh.log").read_text().splitlines())
+    api(one, {"action": "remove"}, remote=h.USER, status=403)
+    api(one, {"action": "remove"})
+    assert not list(entries.iterdir()) and not api("trust")["devices"]
+    untrusted = ops.ask("Check bench once more", {"action": "check", "target": "@bench"}, expected="blocked")
+    assert "does not trust this machine" in untrusted["answer"]
+    assert not ops.picture("Check bench once more")["targets"][-1]["trusted"]
+    assert len((folder / "ssh.log").read_text().splitlines()) == calls, "no connection without the entry"
+    # Approved again, it is the machine it was. So is a device added without a connection.
+    for again in ("Set up Bench once more", "Set up the added Bench"):
+        if "added" in again:
+            api("trust/" + api("trust")["devices"][0]["id"], {"action": "remove"})
+            sql(f"UPDATE dev_machines SET runner='',revision=revision+1 WHERE id='{machine}'")
+        proposed = ops.ask(again, propose, "Approve it.")
+        ops.forget(APPROVED)
+        api("trust/" + api("trust")["devices"][0]["id"], approve)
+        for _ in range(1500):
+            turn = ops.page(proposed["conversation_id"])["turns"][-1]
+            if turn["id"] != proposed["id"] and turn["status"] not in ("queued", "running"):
+                break
+            time.sleep(.04)
+        assert turn["status"] == "complete" and turn["answer"].endswith("bench is ready."), turn
+        assert sql("SELECT string_agg(id::text,',') FROM dev_machines WHERE lower(address)='%s'" % BENCH) == machine
+    print("✓ DevOps proposes a machine, only the owner's tap on the shown host key connects it, then it is set up by itself",
+          flush=True)
+
+
+def boxes(h, ops, project, fresh):
+    """A run left something on a test box: DevOps cleans it without asking."""
+    api, sql = h.request, h.sql
+    machine = api(f"projects/{project['id']}/environments", {"action": "register", "machine": {
+        "name": "Test box", "kind": "tailscale", "address": testbox.BOX, "platform": "linux"}})["id"]
+    api(f"machines/{machine}/test-box", {"revision": 1})
+    box = testbox.Box(h, machine, project["id"], fresh["id"])
+    ops.plan("~left changes on the test box \"Test box\"",
+             {"action": "box_command", "target": "@Test box", "command": "ls \"$SF_BOX_ROOT/opt\""},
+             {"action": "box_command", "target": "@Test box", "command": "rm -r \"$SF_BOX_ROOT/opt/left\""},
+             {"action": "test_box", "target": "@Test box", "do": "recheck"},
+             "Removed /opt/left. Test box is back in use.")
+    # What `testbox` records as a dirty release, without a whole run.
+    dirty(h, box)
+    turn = ops.woken("box")
+    assert turn["status"] == "complete" and turn["answer"].endswith("back in use."), turn
+    assert "/opt/left" in turn["prompt"] and not (box.root / "opt/left").exists()
+    assert box.owner()["box"]["state"] == "idle", box.owner()["box"]
+    assert ("server", "test-box-changes") not in notes(h), "nothing waits for the owner"
+    assert "Done.\nleft\n" in turn["answer"], turn["answer"]
+    ran = sql(f"SELECT count(*) FROM machine_commands WHERE machine_id='{machine}'")
+    assert ran == "2", ran
+    assert ops.page()["conversations"][0]["title"] == "Clean up Test box"
+    print("✓ A box a run left something on is cleaned, checked and back in use without a question", flush=True)
+
+    # Not finished: now the owner sees it, once, and nothing starts again.
+    ops.plan("~left changes on the test box \"Test box\"", "I could not tell what /opt/left belongs to.")
+    ops.forget("~left changes on the test box \"Test box\"")
+    dirty(h, box)
+    ops.woken("box", 2)
+    assert ("server", "test-box-changes") in notes(h)
+    state = box.owner()["box"]
+    assert state["state"] == "needs_look" and not state.get("devops")
+    time.sleep(3)
+    assert sql("SELECT count(*) FROM ops_requests WHERE started_by='box'") == "2"
+    # An agent cannot use it meanwhile, and a command outside a clean-up is refused.
+    shutil.rmtree(box.root / "opt/left")
+    api(f"machines/{machine}/test-box/accept", {"revision": state["revision"]})
+    refused = ops.ask("Run a command on the idle box", {"action": "box_command", "target": "@bench", "command": "id"},
+                      expected="blocked")
+    assert "test box" in refused["answer"].lower(), refused
+    # A saved sign-in is a person's to remove: no DevOps turn, straight to the owner.
+    dirty(h, box, credentials=True)
+    time.sleep(3)
+    assert sql("SELECT count(*) FROM ops_requests WHERE started_by='box'") == "2"
+    assert ("server", "test-box-credentials") in notes(h)
+    shutil.rmtree(box.root / "opt/left", ignore_errors=True)
+    (box.home / ".netrc").unlink()
+    api(f"machines/{machine}/test-box/accept", {"revision": box.owner()["box"]["revision"]})
+    print("✓ What DevOps cannot finish, and any saved sign-in, waits for the owner", flush=True)
+    return box
+
+
+def dirty(h, box, credentials=False):
+    """A finished run's box as the release left it, with the change really there."""
+    (box.root / "opt/left").mkdir()
+    if credentials:
+        (box.home / ".netrc").write_text("machine example.test login a password b\n")
+    look = {"reason": "credentials" if credentials else "changes", "residue": ["File added: /opt/left"], "more": 0,
+            **({"credentials": ["~/.netrc"]} if credentials else {}), "note": None}
+    h.sql(f"UPDATE test_boxes SET state='needs_look',look='{json.dumps(look)}'::jsonb,revision=revision+1 "
+          f"WHERE machine_id='{box.machine}'")
+
+
+def asked(h, ops, project, fresh, box):
+    """A role or a project asked, not the owner: what can be undone is done."""
+    api, sql = h.request, h.sql
+    pid = project["id"]
+    ops.plan("~The project \"Calculator\" asks for a linux machine", {"action": "offer", "request": "r1", "target": "@Test box"},
+             "Offered Test box to Calculator.")
+    env = f"projects/{pid}/environments"
+    settings = next(e for e in api(env)["environments"] if e["id"] == box.machine)["settings_revision"]
+    api(env, {"action": "detach", "id": box.machine, "revision": settings})
+    api(env + "/request", {"action": "request", "revision": 0, "kind": "tailscale", "platform": "linux", "packs": [],
+                           "note": "Private request note"}, remote=h.USER)
+    turn = ops.woken("request")
+    assert turn["status"] == "complete" and "Offered" in turn["answer"], turn
+    assert api(env, remote=h.USER)["request"]["status"] == "offered"
+    assert all("Private request note" not in c["prompt"] for c in ops.calls())
+
+    # The owner's ADM asks for two things. One can be undone, the other needs
+    # the owner's own word; the turn goes on after the refusal.
+    message = "~Please pause Test box and forget bench"
+    ops.plan(message, {"action": "pause", "target": "@Test box"}, {"action": "forget_machine", "target": "@bench"},
+             {"action": "resume", "target": "@Test box"}, "Paused and resumed it. Forgetting bench needs the owner.")
+    grant = sql(f"SELECT grant_id FROM members WHERE project_id='{pid}' AND login='local'")
+    assert grant
+    send = "ROLE_MSG send " + json.dumps({"to": "DevOps", "kind": "request", "body": message[1:]})
+    api(f"projects/{pid}/runs", {"kind": "ask", "role": "ADM", "prompt": send})
+    turn = ops.woken("message")
+    assert "Paused new work" in turn["answer"] and "Resumed new work" in turn["answer"], turn
+    assert "Not done: this cannot be undone" in turn["answer"], turn
+    assert sql("SELECT count(*) FROM dev_machines WHERE lower(address)='%s'" % BENCH) == "1"
+    # The same in the owner's own words is done.
+    gone = ops.ask("Forget bench", {"action": "forget_machine", "target": "@bench"}, "Forgot it.")
+    assert "Not done" not in gone["answer"]
+    assert sql("SELECT count(*) FROM dev_machines WHERE lower(address)='%s'" % BENCH) == "0"
+
+    # A busy machine: DevOps waits for it instead of asking for another.
+    holder = sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
+                       VALUES ('{pid}','local','Installer check','DEV') RETURNING id)
+                     INSERT INTO runs(conversation_id,kind,prompt,status,started_at,dev,verify,machine_id)
+                       SELECT id,'build','Installer check','running',now(),'Local','',
+                              '00000000-0000-0000-0000-000000000001' FROM c RETURNING id""").splitlines()[0]
+    sql(f"""INSERT INTO box_leases(machine_id,holder_kind,run_id,project_id,login,role,why,phase,until,heartbeat_until,before)
+            SELECT machine_id,'run','{holder}','{pid}','local','DEV','installer check','held',
+                   now()+interval '20 minutes',now()+interval '1 hour',reference FROM test_boxes
+            WHERE machine_id='{box.machine}'""")
+    ops.plan("Wait for the box", {"action": "wait", "target": "@Test box"}, "It is free.")
+    run = ops.send("Wait for the box")
+    box.until(lambda: "Waiting for" in ops.page(run["conversation_id"])["turns"][-1]["progress"], "the wait to show")
+    sql(f"UPDATE runs SET status='failed',finished_at=now() WHERE id='{holder}'")
+    assert "is free now" in ops.wait(run)["answer"]
+    print("✓ A role's request is carried out as far as it can be undone, a machine request is answered, a busy box waited for",
+          flush=True)
+
+
+def admins(h, ops, project, fresh, box):
+    """Another admin's DevOps, from the outside."""
+    api, sql = h.request, h.sql
+    pid, other = project["id"], fresh["id"]
+    (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
+    private = api("projects/" + other + "/environments", {"action": "register", "machine": {
+        "name": "Hidden builder", "kind": "tailscale", "address": BENCH, "platform": "linux"}})["id"]
+    owners = ops.ask("What does this server run?", "Calculator and Invoices.")
+    mine = dict(project=pid)
+    page = ops.page(remote=h.USER, project=pid)
+    assert page["conversations"] == [] and page["turns"] == []
+
+    # No project, someone else's project, an unknown one, or the owner's chat.
+    ops.page(remote=h.USER, status=403)
+    for wrong in (other, str(uuid.uuid4())):
+        ops.page(remote=h.USER, project=wrong, status=404)
+        ops.send("Look around", remote=h.USER, project=wrong, status=404)
+    ops.send("Look around", remote=h.USER, status=403)
+    ops.page(project=pid, status=400)
+    ops.page(owners["conversation_id"], remote=h.USER, project=pid, status=404)
+    ops.send("Look around", remote=h.USER, conversation_id=owners["conversation_id"], status=404, **mine)
+    choice = {"provider": "codex", "model": None, "effort": None}
+    ops.send("Look around", remote=h.USER, choice=choice, save_choice=True, status=400, **mine)
+
+    # What it reads: this project's machines and nothing of the server.
+    turn = ops.ask("Which machines are there?", "Local and Test box.", remote=h.USER, **mine)
+    call = ops.calls("Which machines are there?")[-1]["prompt"]
+    picture = ops.picture("Which machines are there?")
+    assert picture["role"] == "OPS" and "server" not in picture, picture.keys()
+    names = {t.get("name", t["label"]) for t in picture["targets"]}
+    assert not names & {"Hidden builder"} and len(picture["targets"]) == 2, picture["targets"]
+    for secret in ("Hidden builder", BENCH, testbox.BOX, "sf-test", "Invoices", str(h.state), h.OWNER, h.USER,
+                   "manage-fleet", "read_repo", "server_update", "trust_device", "box_command", "What does this server run?",
+                   "prodbox", "Private request note"):
+        assert secret not in call, secret
+
+    # What it does: the closed list, on this project's own machines.
+    good = ops.ask("Restart our box", {"action": "check", "target": "@Test box"}, "Checked.", remote=h.USER, **mine)
+    assert good["status"] == "complete"
+    hidden = "m9"
+    refused = [
+        {"action": "pause", "target": "@Test box"}, {"action": "forget_machine", "target": "@Test box"},
+        {"action": "box_command", "target": "@Test box", "command": "id"}, {"action": "audit"},
+        {"action": "trust_device", "device": "d1", "account": "sfdev"}, {"action": "list_vms"},
+        {"action": "read_repo", "project": "p1"}, {"action": "server_update", "do": "check"},
+        {"action": "offer", "request": "r1", "target": "@Test box"}, {"action": "setup", "target": "local"},
+        {"action": "test_box", "target": "@Test box", "do": "release"},
+        {"action": "test_box", "target": "@Test box", "do": "retire"},
+        {"action": "message", "to": "p1", "kind": "info", "body": "Hello"},
+        {"action": "check", "target": hidden}, {"action": "add_device", "device": "d1"},
+        {"action": "pin_addon", "addon": "a1"}, {"action": "cli_update", "cli": "codex", "do": "check"},
+    ]
+    before = sql("SELECT md5(string_agg(m::text,'' ORDER BY m.id)) FROM (SELECT id,name,paused,pause_revision FROM dev_machines "
+                 "JOIN machine_maintenance ON machine_id=id) m")
+    for i, op in enumerate(refused):
+        row = ops.ask(f"Forbidden {i}", op, expected="blocked", remote=h.USER, **mine)
+        assert "Hidden" not in json.dumps(row) and BENCH not in json.dumps(row), row
+    after = sql("SELECT md5(string_agg(m::text,'' ORDER BY m.id)) FROM (SELECT id,name,paused,pause_revision FROM dev_machines "
+                "JOIN machine_maintenance ON machine_id=id) m")
+    assert before == after
+    print("✓ A project admin's DevOps reads and does only what its closed list and its own machines allow", flush=True)
+
+    # Private to that admin: not the owner's lists, not another admin's.
+    cid = turn["conversation_id"]
+    assert cid not in json.dumps(ops.page()) and cid not in json.dumps(api("check-in"))
+    ops.page(cid, status=404)
+    assert cid not in json.dumps(api("state?project=" + pid, remote=h.USER)["conversations"]), "not in the project's chats"
+    api(f"state?conversation={cid}&project={pid}", status=404)
+    api(f"projects/{pid}/runs", {"kind": "ask", "conversation_id": cid, "prompt": "x"}, remote=h.USER, status=404)
+    # Its own admin finds it in Check in, by project.
+    question = ops.ask("Ask me something", "Question for you: Which box?", remote=h.USER, **mine)
+    waits = [a for a in api("check-in", remote=h.USER)["asked"] if a["role"] == "OPS"]
+    assert waits and waits[0]["project_id"] == pid and waits[0]["conversation_id"] == question["conversation_id"], waits
+    assert ("devops", "devops-question") not in notes(h), "not the owner's"
+
+    # A request of the member's ADM reaches their own DevOps, not the server's.
+    server_turns = sql("SELECT count(*) FROM ops_requests q JOIN runs r ON r.id=q.run_id JOIN conversations c "
+                       "ON c.id=r.conversation_id WHERE c.project_id IS NULL")
+    ops.plan("~Check our box please", {"action": "check", "target": "@Test box"}, "Checked it.")
+    send = "ROLE_MSG send " + json.dumps({"to": "DevOps", "kind": "request", "body": "Check our box please"})
+    api(f"projects/{pid}/runs", {"kind": "ask", "role": "ADM", "prompt": send}, remote=h.USER)
+    for _ in range(1500):
+        rows = json.loads(sql("SELECT coalesce(json_agg(json_build_object('login',c.owner_login,'project',c.project_id,"
+                              "'status',r.status,'answer',r.answer)),'[]') FROM ops_requests q JOIN runs r ON r.id=q.run_id "
+                              "JOIN conversations c ON c.id=r.conversation_id WHERE r.prompt LIKE '%Check our box please%'"))
+        if rows and rows[0]["status"] not in ("queued", "running"):
+            break
+        time.sleep(.04)
+    assert rows and rows[0]["login"] == h.USER and rows[0]["project"] == pid and rows[0]["status"] == "complete", rows
+    assert server_turns == sql("SELECT count(*) FROM ops_requests q JOIN runs r ON r.id=q.run_id JOIN conversations c "
+                               "ON c.id=r.conversation_id WHERE c.project_id IS NULL")
+
+    # The role ends while a turn runs: nothing more happens, and the chats are gone.
+    ops.plan("Hold and restart", {"action": "check", "target": "@Test box"}, "Done.", hold=True)
+    held = ops.send("Hold and restart", remote=h.USER, **mine)
+    box.until(lambda: sql(f"SELECT status FROM runs WHERE id='{held['id']}'") == "running", "the held turn")
+    api(f"projects/{pid}/members", {"login": h.USER, "role": "user"})
+    (h.fixture_home / "fleet-release").touch()
+    for _ in range(1500):
+        status = sql(f"SELECT status||':'||setup_taken FROM runs WHERE id='{held['id']}'")
+        if status.split(":")[0] not in ("queued", "running"):
+            break
+        time.sleep(.04)
+    assert status in ("blocked:false", "failed:false", "cancelled:false"), status
+    ops.page(remote=h.USER, project=pid, status=403)
+    ops.page(cid, remote=h.USER, project=pid, status=403)
+    ops.send("Still there?", remote=h.USER, status=403, **mine)
+    assert cid not in json.dumps(api("check-in", remote=h.USER))
+    # Admin again is a new grant. A plain member and a stranger never get in.
+    api(f"projects/{pid}/members", {"login": h.USER, "role": "admin"})
+    ops.page(remote=h.USER, project=pid)
+    api(f"projects/{pid}/members", {"login": h.USER, "role": "remove"})
+    ops.page(remote=h.USER, project=pid, status=403)
+    ops.page(remote=THIRD, project=pid, status=403)
+    print("✓ Its chats are that admin's alone, and end with the role", flush=True)

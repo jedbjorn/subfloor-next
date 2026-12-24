@@ -1185,17 +1185,32 @@ fn check_setup(packs: &[String]) -> String {
     setup
 }
 
-/// The candidate's root lockfiles at `tree`, read and compared, never run.
+/// The candidate's lockfiles at `tree` with their paths, read and compared,
+/// never run. The outermost twenty: a repository can carry many examples.
 pub(super) async fn lockfiles(repo: &Path, tree: &str) -> Result<Vec<(String, String)>> {
+    let mut list = git::git(repo);
+    list.args(["ls-tree", "-r", "-z", "--name-only", tree]);
+    let listed = process::output(&mut list, 256 << 20).await?;
+    let mut paths: Vec<_> = listed
+        .split_terminator('\0')
+        .filter(|path| {
+            let mut parts = path.rsplit('/');
+            parts.next().is_some_and(|name| {
+                crate::components::browser::LOCKFILES.contains(&name)
+                    && parts.all(|folder| folder != "node_modules")
+            })
+        })
+        .collect();
+    paths.sort_by_key(|path| (path.matches('/').count(), *path));
     let mut files = Vec::new();
-    for name in crate::components::browser::LOCKFILES {
+    for path in paths.into_iter().take(20) {
         let mut cmd = git::git(repo);
-        cmd.args(["cat-file", "blob", &format!("{tree}:{name}")]);
+        cmd.args(["cat-file", "blob", &format!("{tree}:{path}")]);
         let (status, out, _) =
             process::execute(&mut cmd, &[], |p| process::capture(p, 64 << 20)).await?;
         if status.success() && !out.truncated {
             files.push((
-                name.to_owned(),
+                path.to_owned(),
                 String::from_utf8_lossy(&out.bytes).into_owned(),
             ));
         }
@@ -1203,42 +1218,33 @@ pub(super) async fn lockfiles(repo: &Path, tree: &str) -> Result<Vec<(String, St
     Ok(files)
 }
 
-/// A Local check with the Browser add-on: the project's Playwright must be
-/// the version whose browsers the host prepared.
-fn browser_matches(dir: &Path, packs: &[String]) -> Result<()> {
-    if !packs.iter().any(|p| p == "browser") {
-        return Ok(());
+/// The browsers of the Playwright a Local check's project uses, fetched when
+/// the host has prepared another version. None: the prepared ones fit.
+async fn project_browsers(
+    checkout: &git::Checkout,
+    tree: &str,
+    packs: &[String],
+) -> Result<Option<crate::components::browser::Prepared>> {
+    use crate::components::{browser, project_browsers};
+    if !packs.iter().any(|p| p == browser::PACK) {
+        return Ok(None);
     }
-    let files: Vec<_> = crate::components::browser::LOCKFILES
-        .iter()
-        .filter_map(|name| {
-            let path = dir.join(name);
-            let meta = std::fs::symlink_metadata(&path).ok()?;
-            (meta.is_file() && meta.len() <= 64 << 20)
-                .then(|| std::fs::read(&path).ok())
-                .flatten()
-                .map(|bytes| {
-                    (
-                        (*name).to_owned(),
-                        String::from_utf8_lossy(&bytes).into_owned(),
-                    )
-                })
-        })
-        .collect();
-    let prepared = crate::components::browser::local().map(|p| p.version);
-    ensure!(
-        !crate::components::browser::mismatch(prepared, &files),
-        "{}",
-        crate::components::browser::MISMATCH
-    );
-    Ok(())
+    let files = lockfiles(&checkout.path, tree).await?;
+    match project_browsers::wanted(browser::local().map(|p| p.version), &files) {
+        Some(version) => project_browsers::local(version).await.map(Some),
+        None => Ok(None),
+    }
 }
 
-// Set npm defaults inside the private Linux shell, including for named
+// Keep package managers offline and without install scripts, so they say so
+// at once. Set these inside the private Linux shell, including for named
 // checks and Live drive. Only the operator's saved script follows them.
 fn local_script(script: &str, bot_pr: bool) -> std::borrow::Cow<'_, str> {
     if bot_pr {
-        format!("export npm_config_ignore_scripts=true npm_config_offline=true\n{script}").into()
+        format!(
+            "export npm_config_ignore_scripts=true npm_config_offline=true YARN_ENABLE_SCRIPTS=0 CARGO_NET_OFFLINE=true UV_OFFLINE=1 PIP_NO_INDEX=1 GOPROXY=off\n{script}"
+        )
+        .into()
     } else {
         script.into()
     }
@@ -1259,6 +1265,7 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
     let (checkout, tree) = flat
         .as_ref()
         .map_or((checkout, tree), |f| (&f.checkout, f.tree.as_str()));
+    let browser = project_browsers(checkout, tree, packs).await?;
     let scratch = process::scratch()?;
     let dir = scratch.path().join("checkout");
     tokio::fs::create_dir(&dir).await?;
@@ -1268,8 +1275,7 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
         "The candidate copy changed."
     );
     authorized().await?;
-    browser_matches(&dir, packs)?;
-    let mut result = check_dev_mode(&dir, script, packs, true, &keep).await?;
+    let mut result = check_dev_mode(&dir, script, packs, true, &keep, browser).await?;
     if let Some(note) = flat.as_ref().and_then(git::Flat::note) {
         result.head += &note;
     }
@@ -1281,7 +1287,7 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
 
 async fn check_dev(cwd: &Path, script: &str, packs: &[String]) -> Result<(bool, String)> {
     let keep = Keep::loose(false);
-    let result = check_dev_mode(cwd, script, packs, false, &keep).await?;
+    let result = check_dev_mode(cwd, script, packs, false, &keep, None).await?;
     Ok(result.report(None, crate::full::WHOLE).await)
 }
 
@@ -1321,10 +1327,11 @@ async fn check_dev_mode(
     packs: &[String],
     isolated: bool,
     keep: &Keep<'_>,
+    browser: Option<crate::components::browser::Prepared>,
 ) -> Result<checks::Execution> {
     let scratch = process::scratch()?;
     let mut cmd = sandbox(cwd, &scratch, keep.online)?;
-    cmd.args(crate::components::browser::sandbox_args(packs)?);
+    cmd.args(crate::components::browser::sandbox_args(packs, browser)?);
     cmd.args(["--", "/bin/sh", "-e", "-s"]);
     let mut setup = check_setup(packs);
     // A red assertion is reviewable. A sandbox that never reached the

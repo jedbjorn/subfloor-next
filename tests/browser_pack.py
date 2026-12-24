@@ -11,6 +11,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -28,7 +29,7 @@ LIBRARIES = ("Chrome needs nss, atk, cups, libdrm, mesa (gbm), libxkbcommon, pan
 NO_START = "Chrome did not start on this machine. Install its pending system updates, then test again."
 RUNNER = ("This machine's dev runner cannot prepare the browsers. Replace it with this server's "
           "scripts/subfloor-dev-runner. A Mac needs Apple silicon.")
-MISMATCH = "The project's Playwright version has no prepared browsers."
+NO_BROWSERS = "Playwright 1.54.0, which this project uses, has no browsers the server can verify."
 FIRST_USE = "Hashed on its first download: Playwright publishes no checksums for its browsers."
 CHECKSUM = "The download did not match its checksum. Nothing was installed."
 UNREACHABLE = "Add-on downloads could not be reached. The installed version keeps working."
@@ -99,6 +100,13 @@ class Npm:
             "/ffmpeg/1011/ffmpeg-win64.zip": archive({"ffmpeg-win64.exe": TRUE}),
             "/winldd/1007/winldd-win64.zip": archive({"PrintDeps.exe": TRUE}),
         }
+        if tuple(map(int, version.split("."))) < (1, 57, 0):
+            # Playwright's own Chromium, before Chrome for Testing.
+            files = {
+                f"/chromium/{revision}/chromium-linux.zip": archive({"chrome-linux/chrome": TRUE}),
+                f"/chromium/{revision}/chromium-headless-shell-linux.zip": archive({"chrome-linux/headless_shell": TRUE}),
+                "/ffmpeg/1011/ffmpeg-linux.zip": files["/ffmpeg/1011/ffmpeg-linux.zip"],
+            }
         self.items[version] = dict(tgz=tgz, chrome=chrome, revision=revision, files=files,
                                    integrity=integrity or "sha512-" + base64.b64encode(hashlib.sha512(tgz).digest()).decode())
         return self.items[version]
@@ -135,7 +143,7 @@ class Npm:
                 # does: Chrome for Testing to Google's bucket, ffmpeg to its
                 # Microsoft host. Any other path is not found.
                 for pattern, target in ((r"/builds(/cft/.+)", "/chrome-for-testing-public"),
-                                        (r"/dbazure/download/playwright/builds(/(?:ffmpeg|winldd)/.+)", "/microsoft")):
+                                        (r"/dbazure/download/playwright/builds(/(?:chromium|ffmpeg|winldd)/.+)", "/microsoft")):
                     if (m := re.fullmatch(pattern, path)) and any(m[1] in i["files"] for i in npm.items.values()):
                         self.send_response(302)
                         self.send_header("Location", target + m[1] + "?sig=fixture")
@@ -371,21 +379,77 @@ def exercise(h, project, fresh):
     print("✓ A check and Live drive see the four variables and the read-only browser; proof is captured, "
           "the trace is not", flush=True)
 
-    # ---- The project's lockfile names another Playwright: one fixed message.
-    lock = {"lockfileVersion": 3, "packages": {"": {"devDependencies": {"@playwright/test": "1.57.0"}},
-                                               "node_modules/playwright-core": {"version": "1.57.0"}}}
-    (h.repo / "package-lock.json").write_text(json.dumps(lock))
+    # ---- The project's lockfile names another Playwright: it is fetched, beside the pin.
+    lock = {"lockfileVersion": 3, "packages": {"": {"devDependencies": {"@playwright/test": "1.56.0"}},
+                                               "node_modules/playwright-core": {"version": "1.56.0"}}}
     git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "core.hooksPath=/dev/null"]
-    subprocess.run(git + ["add", "package-lock.json"], cwd=h.repo, check=True)
-    subprocess.run(git + ["commit", "-qm", "Pin Playwright 1.57.0"], cwd=h.repo, check=True)
-    configure(local, ["linux", "browser"], verify=env_check + h.CHECK, live_drive="")
-    stopped = h.wait_for(call(url + "/runs", {"kind": "build", "prompt": "Correct addition"}), "blocked", timeout=120)
-    assert stopped["verification"].endswith("Cannot verify the local candidate. " + MISMATCH), stopped["verification"]
-    lock["packages"]["node_modules/playwright-core"]["version"] = "1.58.0"
-    (h.repo / "package-lock.json").write_text(json.dumps(lock))
-    subprocess.run(git + ["commit", "-qam", "Pin Playwright 1.58.0"], cwd=h.repo, check=True)
-    h.wait_for(call(url + "/runs", {"kind": "build", "prompt": "Correct addition"}), "verified", timeout=120)
-    print("✓ A project lockfile naming another Playwright stops the check with one fixed message", flush=True)
+    (h.repo / "web").mkdir()
+
+    def pin(version):
+        lock["packages"]["node_modules/playwright-core"]["version"] = version
+        (h.repo / "web/package-lock.json").write_text(json.dumps(lock))
+        subprocess.run(git + ["add", "web/package-lock.json"], cwd=h.repo, check=True)
+        subprocess.run(git + ["commit", "-qm", "Pin Playwright " + version], cwd=h.repo, check=True)
+
+    def built(expected="verified", **extra):
+        return h.wait_for(call(url + "/runs", {"kind": "build", "prompt": "Correct addition", **extra}), expected,
+                          timeout=120)
+
+    upstream.publish("1.56.0", "1185", "139.0.7258.5")
+    pin("1.56.0")
+    older = ('test "$PLAYWRIGHT_BROWSERS_PATH" = /opt/subfloor/browser/1.56.0\n'
+             'test "$SF_PLAYWRIGHT_VERSION" = 1.56.0\n'
+             'test "$SF_CHROME" = /opt/subfloor/browser/1.56.0/chromium-1185/chrome-linux/chrome\n'
+             '"$SF_CHROME" && test -f "$PLAYWRIGHT_BROWSERS_PATH/chromium_headless_shell-1185/INSTALLATION_COMPLETE"\n'
+             '! touch "$PLAYWRIGHT_BROWSERS_PATH/written" 2>/dev/null\n')
+    before = len(upstream.downloads)
+    # Only paths under the mount differ from what the drive above checked.
+    live = older + 'echo "Live result: chrome ran"\n'
+    configure(local, ["linux", "browser"], verify=older + h.CHECK, live_drive=live)
+    run = built(live_drive=True, selection={"provider": "claude", "workload": "medium", "model": "sonnet"},
+                reviewer={"provider": "codex", "workload": "big", "model": "standard"})
+    assert run["delivery"]["rounds"][-1]["drive"]["passed"], run["delivery"]["rounds"][-1]
+    assert upstream.downloads[before:].count("package 1.56.0") == 1 and len(upstream.downloads) == before + 4, \
+        upstream.downloads[before:]
+    projects = h.state / "components/browser-projects"
+    assert sorted(p.name for p in projects.iterdir()) == ["1.56.0"]
+    assert sorted(p.name for p in local_root.iterdir()) == ["1.58.0"], "the prepared version stays"
+    configure(local, ["linux", "browser"], verify=older + h.CHECK, live_drive="")
+    built()
+    assert len(upstream.downloads) == before + 4, "a kept version is not fetched again"
+    check()
+    assert (line()["installed"], line()["label"]) == ("1.58.0", "Ready"), line()
+
+    # The dev runner keeps it beside its own too, and says so.
+    configure(linux, ["linux", "browser"], verify=older.replace("/opt/subfloor/browser", str(
+        h.state / "dev-home/.config/subfloor-next/components/project-browsers")) + h.CHECK, activate=True)
+    sent = len(calls(h, platform="linux", operation="component"))
+    built()
+    built()
+    assert len(calls(h, platform="linux", operation="component")) == sent + 1
+    assert (remote / "chromium-1190/chrome-linux64/chrome").exists(), "the prepared version stays"
+    check(linux)
+    assert target(linux)["observation"]["project_browsers"] == ["1.56.0"], target(linux)["observation"]
+    assert line(linux)["installed"] == "1.58.0"
+    print("✓ A project lockfile naming another Playwright gets those browsers for its checks and Live drive, "
+          "fetched once and kept beside the prepared ones", flush=True)
+
+    # One that cannot be had says so, and the next check tries again.
+    pin("1.54.0")
+    configure(local, ["linux", "browser"], verify=h.CHECK, live_drive="")
+    stopped = built("blocked")
+    assert NO_BROWSERS in stopped["verification"], stopped["verification"]
+    # A version no check used for a month goes with the next one fetched.
+    marker = projects / "1.56.0/browser/1.56.0/.subfloor-component.json"
+    old = time.time() - 31 * 86400
+    os.utime(marker, (old, old))
+    upstream.publish("1.55.0", "1180", "138.0.7204.9")
+    pin("1.55.0")
+    built()
+    assert sorted(p.name for p in projects.iterdir()) == ["1.55.0"]
+    pin("1.58.0")
+    built()
+    print("✓ A version without browsers is named; one unused for a month is removed", flush=True)
 
     # ---- Missing system libraries: the setup test names what to install.
     chrome.chmod(0o755)
@@ -440,7 +504,7 @@ def exercise(h, project, fresh):
     folder = h.state / "windows-home/.config/subfloor-next/components/browser/1.58.0"
     assert (folder / "chromium-1190/chrome-win64/chrome.exe").read_bytes() == TRUE
     assert (folder / "winldd-1007/PrintDeps.exe").exists() and (folder / "winldd-1007/INSTALLATION_COMPLETE").exists()
-    assert sorted(p.name for p in (h.state / "components").iterdir() if p.name.startswith("playwright")) == \
+    assert sorted(p.name for p in (h.state / "components").iterdir() if p.name.startswith("playwright-browsers")) == \
         ["playwright-browsers", "playwright-browsers-windows"]
     receipt = test(win)
     assert receipt["status"] == "passed" and receipt["observed"] == "Playwright 1.58.0 / Chrome 140.0.7339.16", receipt

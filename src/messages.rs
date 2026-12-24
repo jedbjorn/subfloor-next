@@ -5,7 +5,9 @@
 //!
 //! Who may write to whom (see [`may`]):
 //! - PLN, DEV and REV to their project's ADM;
-//! - ADM to DevOps, and DevOps to the ADM of any project it manages;
+//! - ADM to DevOps, and DevOps to the ADM of any project it manages. The
+//!   server owner's ADM reaches the server's DevOps; another admin's ADM
+//!   reaches that admin's own DevOps of the project, which knows no other;
 //! - ADM to DEV only on a grant the operator gave in the ADM chat (a button or
 //!   the exact command `allow adm dev`): one message within 30 minutes;
 //! - a reply on a thread to the role that wrote it, waking it only when the
@@ -25,7 +27,8 @@
 //! Check in shows it until then.
 //!
 //! A woken turn is a read-only Ask: a message grants no authority the
-//! receiver's role and the operator did not already give.
+//! receiver's role and the operator did not already give. DevOps may do what
+//! can be undone for a message (src/environments/operations).
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
@@ -331,7 +334,13 @@ pub(crate) async fn send(
                 && (w.from_role != "ADM" || s.role != "OPS" || m.to_project == w.from_project)
         })
     };
+    // The server owner's DevOps has no project. Another admin's is their own.
+    let server = s.owner == LOCAL;
     let (to_role, to_project, to_conversation, owner) = match &reply {
+        // A thread from before this admin had a DevOps of their own.
+        Some(p) if p.from_role == "OPS" && p.from_project.is_none() && !server => {
+            (p.from_role.clone(), s.project, None, s.owner.clone())
+        }
         Some(p) => (
             p.from_role.clone(),
             p.from_project,
@@ -342,19 +351,14 @@ pub(crate) async fn send(
             let Some(role) = m.to_role.clone() else {
                 return Err("Not sent: name the role or the thread.".into());
             };
-            let project = if role == "OPS" {
+            let project = if role == "OPS" && server {
                 None
-            } else if s.role == "OPS" {
+            } else if s.role == "OPS" && server {
                 m.to_project
             } else {
                 s.project
             };
-            let owner = if role == "OPS" || s.role == "OPS" {
-                LOCAL.to_owned()
-            } else {
-                s.owner.clone()
-            };
-            (role, project, None, owner)
+            (role, project, None, s.owner.clone())
         }
     };
     // The chain. A reply against it may still inform, never wake.
@@ -388,6 +392,11 @@ pub(crate) async fn send(
     // Projects: a role writes within its own project; DevOps only to a
     // project the server owner belongs to, checked again here.
     match (&s.role[..], to_project) {
+        ("OPS", to) if s.project.is_some() => {
+            if to != s.project {
+                return Err(format!("Not sent: {}", refusal("OPS")));
+            }
+        }
         ("OPS", Some(p)) => {
             let member = sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS(SELECT FROM members WHERE project_id=$1 AND login=$2)",
@@ -441,10 +450,14 @@ pub(crate) async fn send(
     } else {
         let sent: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM role_messages WHERE wake AND created_at>now()-interval '1 hour'
-               AND (CASE WHEN $1='OPS' THEN from_role='OPS' ELSE from_conversation=$2 END)",
+               AND (CASE WHEN $1='OPS' THEN from_role='OPS' AND from_project IS NOT DISTINCT FROM $3
+                    AND from_conversation IN (SELECT id FROM conversations WHERE owner_login=$4)
+                    ELSE from_conversation=$2 END)",
         )
         .bind(&s.role)
         .bind(s.conversation)
+        .bind(s.project)
+        .bind(&s.owner)
         .fetch_one(&mut **tx)
         .await
         .map_err(fail)?;
@@ -701,8 +714,9 @@ fn who(role: &str, seat: Option<i32>, project: Option<&str>, reader: &Sender) ->
     if let Some(n) = seat {
         from += &format!(" {n}");
     }
-    // DevOps reads which project an admin wrote from.
+    // The server's DevOps reads which project an admin wrote from.
     if reader.role == "OPS"
+        && reader.project.is_none()
         && let Some(p) = project
     {
         from += &format!(" of {}", json!(p));
@@ -810,10 +824,12 @@ async fn wake_one(app: &App, id: Uuid) -> Result<bool> {
     let reachable = match m.to_project {
         Some(p) => {
             sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT FROM members WHERE project_id=$1 AND login=$2 FOR SHARE)",
+                "SELECT EXISTS(SELECT FROM members WHERE project_id=$1 AND login=$2
+                    AND ($3<>'OPS' OR role='admin') FOR SHARE)",
             )
             .bind(p)
             .bind(&m.owner_login)
+            .bind(&m.to_role)
             .fetch_one(&mut *tx)
             .await?
         }
@@ -830,11 +846,12 @@ async fn wake_one(app: &App, id: Uuid) -> Result<bool> {
     let conversation = match m.to_conversation {
         Some(c) => Some(c),
         None if m.to_role == "OPS" => sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM conversations WHERE owner_login=$1 AND role='OPS' AND project_id IS NULL
+            "SELECT id FROM conversations WHERE owner_login=$1 AND role='OPS' AND project_id IS NOT DISTINCT FROM $2
                AND closed_at IS NULL
              ORDER BY updated_at DESC,id DESC LIMIT 1",
         )
-        .bind(LOCAL)
+        .bind(&m.owner_login)
+        .bind(m.to_project)
         .fetch_optional(&mut *tx)
         .await?,
         None => sqlx::query_scalar::<_, Uuid>(
@@ -866,7 +883,21 @@ async fn wake_one(app: &App, id: Uuid) -> Result<bool> {
         .collect();
     let prompt = render(&mut tx, m.id).await?;
     let run = if m.to_role == "OPS" {
-        crate::ops::wake(&mut tx, app, conversation, &title, &prompt, Some(m.id)).await?
+        let place = crate::ops::Place {
+            login: m.owner_login.clone(),
+            project: m.to_project,
+        };
+        crate::ops::wake(
+            &mut tx,
+            app,
+            &place,
+            conversation,
+            &title,
+            &prompt,
+            Some(m.id),
+            crate::ops::Cause::Message,
+        )
+        .await?
     } else {
         let project = m
             .to_project

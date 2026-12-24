@@ -6,6 +6,7 @@ mod context;
 mod fleet;
 mod machines;
 mod message;
+mod pool;
 mod reply;
 mod server;
 #[cfg(test)]
@@ -28,7 +29,7 @@ use crate::{
 };
 use context::{Choice, Project, Registered, Request};
 pub(crate) use context::{Context, proposal, reference, snapshot};
-use reply::{Action, Proposal};
+use reply::{Action, BoxVerb, Proposal, Who};
 use serde_json::{Value, json};
 use server::{Handles, Known};
 use tokio::sync::watch;
@@ -113,6 +114,9 @@ struct Session<'a> {
     app: &'a App,
     run: Uuid,
     login: String,
+    who: Who,
+    /// A person asked for this, not a role, a test box or a machine request.
+    asked: bool,
     project: Option<Project>,
     request: Option<Request>,
     stop: watch::Receiver<bool>,
@@ -156,12 +160,16 @@ pub(crate) async fn step(
         requests,
         handles,
         loopback,
+        who,
+        asked,
         ..
     } = context;
     let mut session = Session {
         app,
         run,
         login,
+        who,
+        asked,
         project,
         request: None,
         stop: shutdown,
@@ -262,7 +270,7 @@ impl Session<'_> {
         sqlx::query("SELECT r.id FROM runs r JOIN conversations c ON r.conversation_id=c.id
             WHERE r.id=$1 AND c.owner_login=$2 AND c.project_id IS NOT DISTINCT FROM $3
               AND r.setup_grant IS NOT DISTINCT FROM $4
-              AND ((c.role='ADM' AND c.project_id IS NOT NULL AND r.setup_grant IS NOT NULL)
+              AND ((c.role IN ('ADM','OPS') AND c.project_id IS NOT NULL AND r.setup_grant IS NOT NULL)
                 OR (c.role='OPS' AND c.project_id IS NULL AND r.setup_grant IS NULL AND c.owner_login=$5))
               AND r.kind='ask' AND r.status='running' AND NOT r.cancel_requested AND NOT r.interrupted
               AND r.job_parent IS NULL AND NOT r.wake_on_jobs AND r.setup_taken=$6 FOR UPDATE OF r FOR SHARE OF c")
@@ -354,21 +362,15 @@ impl Session<'_> {
         requests: Vec<(String, Request)>,
         handles: Handles,
     ) -> Api<()> {
-        if !action.allowed(self.project.is_some(), self.login == LOCAL) {
+        if !action.allowed(self.who) {
             return Err(denied());
         }
-        if self.project.is_none() && !action.read_only() {
-            let woken = sqlx::query_scalar::<_, bool>(
-                "SELECT role_message IS NOT NULL FROM runs WHERE id=$1",
-            )
-            .bind(self.run)
-            .fetch_one(&self.app.db)
-            .await?;
-            if woken {
-                return Err(conflict(
-                    "No operation ran: a role's message is not the owner's request. Read, reply or report; the owner decides.",
-                ));
-            }
+        // What can be undone needs no one's word. The rest is the owner's
+        // own request, or their answer to a question.
+        if self.who == Who::Server && !self.asked && !action.undoable() {
+            return self
+                .note("Not done: this cannot be undone, so it needs the owner's own word. Ask the owner, or say what you would do.")
+                .await;
         }
         if let Action::Message {
             to,
@@ -399,7 +401,8 @@ impl Session<'_> {
                 return self.request_change(action).await;
             }
             Action::Setup(p) => &p.target,
-            Action::Check { target }
+            Action::Wait { target }
+            | Action::Check { target }
             | Action::Enroll { target }
             | Action::Attach { target }
             | Action::Offer { target, .. }
@@ -411,6 +414,15 @@ impl Session<'_> {
             .into_iter()
             .find(|c| &c.handle == target)
             .ok_or_else(|| bad("Choose an available dev target from the current inventory."))?;
+        if matches!(action, Action::Wait { .. }) {
+            return self.wait(&choice).await;
+        }
+        if matches!(action, Action::Offer { .. })
+            && !self.asked
+            && let Some(reason) = self.not_mine(&choice).await?
+        {
+            return self.note(reason).await;
+        }
         // An owner ADM can fulfill the project's matching outstanding
         // request in the same assignment, with all requested requirements.
         if self.project.is_some()
@@ -456,6 +468,19 @@ impl Session<'_> {
                 dev::validate_packs(&q.packs, &q.platform)?;
             }
             _ => {}
+        }
+        // A test box is checked at every take and needs no dev connection.
+        if choice.trust.is_none() && self.test_box_of(&choice, &handles).is_ok() {
+            match &action {
+                Action::Resume { .. } => {
+                    return self.maintenance(&choice, false, String::new()).await;
+                }
+                Action::Offer { note, .. } => return self.offer(&choice, note).await,
+                Action::Check { .. } => {
+                    return self.test_box(&choice, BoxVerb::Check, &handles).await;
+                }
+                _ => {}
+            }
         }
         let inspect_only = matches!(action, Action::Check { .. } | Action::Resume { .. });
         let probe = self.inspect(&mut choice, inspect_only).await?;

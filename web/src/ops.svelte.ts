@@ -10,6 +10,8 @@ export type Turn = Pick<Run, 'id' | 'conversation_id' | 'request_id' | 'prompt' 
   fallback?: Fallback | null
   /** The owner picked the model for this chat. */
   model_override?: boolean
+  /** What started it: the person, a role's message, a box to clean up or a machine request. */
+  started_by?: 'owner' | 'message' | 'box' | 'request'
 }
 /** One DevOps chat in the history list, with where its latest turn stands. */
 export interface Chat {
@@ -41,6 +43,7 @@ interface Submission {
   save_choice?: boolean
   standard?: boolean
   expected_default?: Lead | null
+  project?: string
 }
 interface Draft {
   prompt: string
@@ -61,9 +64,13 @@ function changed(expected: Lead | null | undefined, current: Lead | null) {
     expected.model !== current.model || expected.effort !== current.effort)
 }
 
-// DevOps drafts are private to the owner in this tab. The selected server
-// conversation is separate from the workspace project and its role history.
+// DevOps drafts are private to the person in this tab. The selected DevOps
+// conversation is separate from the workspace project's role history. The
+// server owner has one DevOps; another admin has one per project (`place`).
 class DevOps {
+  /** The project whose DevOps this is; empty for the server's. */
+  private place = ''
+  private stash: Record<string, Record<string, Draft>> = {}
   private drafts = $state<Record<string, Draft>>({})
   private selected = $state<string>()
   private reading?: AbortController
@@ -80,7 +87,7 @@ class DevOps {
   chat = $derived(this.selected ?? '')
   draft = $derived(this.drafts[this.selected ?? ''])
   /** Words or a sent turn not confirmed yet, in any chat. */
-  get unsent() { return Object.values(this.drafts).some(d => d.prompt.trim() || d.retry) }
+  get unsent() { return [this.drafts, ...Object.values(this.stash)].flatMap(d => Object.values(d)).some(d => d.prompt.trim() || d.retry) }
   turns = $derived(this.selected && this.page?.conversation_id === this.selected
     ? [...this.older, ...this.page.turns] : [])
   last = $derived(this.turns.at(-1))
@@ -109,8 +116,32 @@ class DevOps {
   drift = $derived(this.current && this.page && !this.draft?.retry &&
     (changed(this.draft?.expected, this.current) || changed(this.draft?.saving, this.page.choice)))
 
-  visit(id: string) {
-    if (!ws.data?.is_owner) return
+  /** Go to the DevOps the open project calls for. False when there is none. */
+  private settle(project?: string) {
+    const place = ws.data?.is_owner ? '' : project ?? (ws.opsPlace && ws.project?.id)
+    if (place === undefined) return false
+    if (place !== this.place) {
+      this.stash[this.place] = this.drafts
+      this.drafts = this.stash[place] ?? {}
+      delete this.stash[place]
+      this.place = place
+      this.selected = undefined
+      this.page = undefined
+      this.older = []
+      this.chats = []
+      this.error = ''
+    }
+    return true
+  }
+
+  private address(query: Record<string, string | undefined>) {
+    const params = new URLSearchParams({ ...this.place && { project: this.place } })
+    for (const [key, value] of Object.entries(query)) if (value) params.set(key, value)
+    return '/ops' + (params.size ? '?' + params : '')
+  }
+
+  visit(id: string, project?: string) {
+    if (!this.settle(project)) return
     // Drop the previous transcript immediately, even when revisiting a
     // scrolled chat. Keep each draft with its original conversation.
     this.selected = id
@@ -118,7 +149,7 @@ class DevOps {
     this.older = []
     this.error = ''
     if (this.visible) void this.read()
-    else ws.devOps()
+    else ws.devOps(project)
   }
 
   /** Open DevOps with a fixed prompt, unless a draft is already there. */
@@ -140,13 +171,15 @@ class DevOps {
     }
   }
 
-  async read(id = this.selected) {
-    if (!this.visible || !ws.data?.is_owner) return
+  /** `quiet` follows what the server started by itself: nothing on screen waits for it. */
+  async read(chat?: string, quiet = false) {
+    if (!this.visible || !this.settle() || (quiet && (this.loading || this.busy))) return
     this.reading?.abort()
+    const id = chat ?? this.selected
     const request = this.reading = new AbortController()
-    this.loading = true
+    this.loading = !quiet
     try {
-      const result = await api<Page>('/ops' + (id ? '?conversation_id=' + id : ''), undefined,
+      const result = await api<Page>(this.address({ conversation_id: id }), undefined,
         AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]))
       if (request.signal.aborted) return
       let next = id ?? result.conversation_id ?? ''
@@ -171,7 +204,7 @@ class DevOps {
       this.chats = result.conversations
       this.error = ''
     } catch (e) {
-      if (request.signal.aborted) return
+      if (request.signal.aborted || (quiet && !(e instanceof ApiError && e.status < 500))) return
       if (e instanceof ApiError && e.status < 500) {
         this.page = undefined
         this.older = []
@@ -187,7 +220,7 @@ class DevOps {
   async earlier() {
     const id = this.selected
     const before = this.turns[0]?.id
-    const result = await api<Page>('/ops?conversation_id=' + id + '&before=' + before, undefined, AbortSignal.timeout(15_000))
+    const result = await api<Page>(this.address({ conversation_id: id, before }), undefined, AbortSignal.timeout(15_000))
     if (this.selected !== id || this.turns[0]?.id !== before) return
     this.older = [...result.turns, ...this.older]
     return result.turns.length
@@ -218,14 +251,16 @@ class DevOps {
   }
 
   async send() {
-    if (!this.visible || !ws.data?.is_owner || ws.stale || this.drift || this.busy || this.loading ||
+    if (!this.visible || !ws.opsPlace || ws.stale || this.drift || this.busy || this.loading ||
       !this.model || this.running || !this.draft.prompt.trim()) return
     const origin = this.selected!
+    const drafts = this.drafts
     const draft = this.draft
     const body = draft.retry ?? {
       prompt: draft.prompt.trim(), request_id: crypto.randomUUID(),
       conversation_id: this.selected || null, choice: draft.choice, standard: draft.standard,
       expected_choice: draft.expected ?? this.current ?? this.model, save_choice: draft.saving !== undefined, expected_default: draft.saving ?? undefined,
+      project: this.place || undefined,
     }
     const post = () => api<{ conversation_id: string }>('/ops/runs', body, AbortSignal.timeout(20_000))
     this.busy = true
@@ -234,9 +269,9 @@ class DevOps {
         if ((e instanceof ApiError && e.status < 500) || !this.visible || ws.stale) throw e
         return post()
       })
-      this.drafts[origin] = { prompt: '' }
+      drafts[origin] = { prompt: '' }
       // Check in can open another conversation while the POST is in flight.
-      if (this.selected !== origin) return
+      if (this.drafts !== drafts || this.selected !== origin) return
       if (this.selected !== result.conversation_id) {
         this.selected = result.conversation_id
         this.older = []

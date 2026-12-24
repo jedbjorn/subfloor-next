@@ -10,7 +10,7 @@
   import Telescope from '@lucide/svelte/icons/telescope'
   import X from '@lucide/svelte/icons/x'
   import type { Project } from './api'
-  import { highest, levelLabels, projectSettingsLabel } from './attention'
+  import { devopsLabel, highest, levelLabels, projectSettingsLabel } from './attention'
   import { attention } from './attention.svelte'
   import Badge from './Badge.svelte'
   import { matches } from './search'
@@ -127,11 +127,16 @@
         target="_blank" rel="noopener noreferrer" onclick={close}>
         <Server size={17}/><span class="grow truncate">{location.host}</span><ChevronDown size={14}/>
       </a>
-      {#if ws.data?.is_owner}
-        <button class="entry" aria-current={ws.route.ops ? 'page' : undefined} onclick={() => { close(); ws.devOps() }}>
-          <MessagesSquare size={17}/> DevOps
+      {#if ws.opsPlace}
+        <button class="entry" aria-current={ws.route.ops ? 'page' : undefined} onclick={() => { close(); ws.devOps() }}
+          aria-describedby={levels.devops === 'none' ? undefined : 'devops-status'}>
+          <MessagesSquare size={17}/><span class="grow truncate">DevOps{ws.opsPlace === 'project' ? ' · ' + ws.project!.name : ''}</span>
+          {#if levels.devops !== 'none'}
+            <Badge kind="settings" level={levels.devops} decorative/>
+            <span id="devops-status" hidden>{devopsLabel(attention.items)}</span>
+          {/if}
         </button>
-        {#if ws.project}
+        {#if ws.data?.is_owner && ws.project}
           <button class="entry" onclick={serverMachines}><Server size={17}/> Server machines</button>
         {/if}
       {/if}
