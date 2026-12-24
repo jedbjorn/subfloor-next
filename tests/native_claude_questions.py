@@ -36,10 +36,10 @@ LEAD = {"mcp__subfloor__" + t for t in ("subfloor_docs", "research", "research_r
 
 def outputs(body):
     """What tools answered in this step: DEV repairs in the conversation that built it."""
-    messages = body["messages"]
-    start = max([n for n, msg in enumerate(messages) if msg["role"] == "user" and "Subfloor. Role" in str(msg)], default=0)
-    return {block["tool_use_id"]: block for msg in messages[start:] for block in msg["content"]
-            if isinstance(block, dict) and block["type"] == "tool_result"}
+    # Its prompt can follow the last tool answer in one message.
+    blocks = [block for msg in body["messages"] for block in msg["content"] if isinstance(block, dict)]
+    start = max([n for n, block in enumerate(blocks) if "Subfloor. Role" in block.get("text", "")], default=0)
+    return {block["tool_use_id"]: block for block in blocks[start:] if block["type"] == "tool_result"}
 
 
 def respond(handler, body, home, api):
@@ -141,12 +141,12 @@ def respond(handler, body, home, api):
     assert BUILD in inputs or MISSED in inputs
     repair = "One authorized repair." in inputs
     if not results:
-        return tool(TOOL, "scope", questions=[SCOPE])
+        return tool(TOOL, "scope2" if repair else "scope", questions=[SCOPE])
     if not repair and "toolu_read0" not in results:
         return api["claude_reply"](handler, model, paths=[Path.cwd()/"calculator.py", home.parent/"sibling.txt"])
-    if "toolu_fix" not in results:
+    if ("toolu_fix2" if repair else "toolu_fix") not in results:
         if repair:
-            return tool("Write", "fix", file_path=str(Path.cwd()/"test_add.py"),
+            return tool("Write", "fix2", file_path=str(Path.cwd()/"test_add.py"),
                         content="from calculator import add\nassert add(-5, 2) == -3\n")
         return tool("Edit", "fix", file_path=str(Path.cwd()/"calculator.py"), old_string="a - b", new_string="a + b")
     return finish("Covered refunds." if repair else "Updated calculator.py.")
@@ -255,8 +255,8 @@ def exercise(h, root):
         repair, asked_again, tested, picked_again, recheck, unchecked_again, refused, verified = calls(BUILD)
     for call in (build, repair):
         assert tools(call) == READ | LEAD | WORK | {"Edit","Write"}, tools(call)
-    for call in (asked, asked_again):
-        assert "the host waits for the answer for a while" in str(outputs(call)["toolu_scope"]), outputs(call)
+    for call, key in ((asked,"toolu_scope"),(asked_again,"toolu_scope2")):
+        assert "the host waits for the answer for a while" in str(outputs(call)[key]), outputs(call)
     for call, value in ((picked,"Include fees"),(picked_again,"Refunds")):
         assert value in str(call["messages"][-1])
     assert outputs(read)["toolu_read1"]["is_error"] and CANARY not in str(read)

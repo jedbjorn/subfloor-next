@@ -174,7 +174,7 @@ async fn questions(grant: &records::Grant, new: &Opening<'_>) -> sqlx::Result<(V
             WHERE i.owner_login=$1 AND i.project_id=$2 AND i.conversation_id<>$4
               AND coalesce(h.question,i.question) IS NOT NULL
          ) o LEFT JOIN work_labels l ON l.run_id=o.run_id AND l.number IS NOT NULL
-         ORDER BY at DESC,o.id LIMIT $5",
+         ORDER BY at DESC,o.who,o.id LIMIT $5",
     )
     .bind(login)
     .bind(project)
