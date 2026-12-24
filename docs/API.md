@@ -326,7 +326,7 @@ A Team member can start a fresh read-only consultation with `POST /runs` under t
 | GET `/docs/{doc_id}/reviews` | Current revision and up to 50 spec review attempts by the current operator, newest first. |
 | GET `/spec-reviews/{run_id}` | The operator’s exact reviewed version and answer, with the current revision when available. |
 | POST `/features` | Save a card including blockers and decision links. Cycles rejected. |
-| POST `/flags` | Create, update, resolve or reopen an issue. `priority` is `high`, `medium` or `low`; left out, it stays as it is (`medium` for a new flag). |
+| POST `/flags` | Create, update, resolve or reopen an issue. `priority` is `high`, `medium` or `low`, `next_up` is `you`, `agent` or `outside`, and `stream_id` files a flag without a feature. Each one left out stays as it is (`medium`, `agent` and no stream for a new flag). `/plan` adds `reported`: `fixed`, `duplicate` or null. |
 | POST `/streams` | Save a stream with name and purpose. |
 | POST `/split` | Parent ID and children with name, purpose and feature ID array under `features`. Transaction moves every card once. |
 | GET `/stream-splits/{run_id}` | The requesting operator’s planning result with `stream_id,number,name,stale,children`. A null draft leaves the recommendation in chat. |
