@@ -19,7 +19,7 @@ import tomllib
 import urllib.request
 
 sys.dont_write_bytecode = True
-from run_side_by_side import ROOT, finish, run
+from run_side_by_side import ROOT, finish, run, width
 
 NEWEST = 3
 # Old ones that stay in the test: alpha.3 has no owner token yet.
@@ -95,7 +95,7 @@ def main():
              "reviewed work across the upgrade": test("upgrade_review", newest),
              **{f"upgrade from {v}": test("upgrade", path) for v, path in archives.items()}}
     logs = ROOT / "target/upgrades"
-    return finish(run(tests, logs, len(tests)), logs, len(tests))
+    return finish(run(tests, logs, width()), logs, len(tests))
 
 
 if __name__ == "__main__":

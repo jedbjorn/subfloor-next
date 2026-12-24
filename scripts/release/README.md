@@ -14,6 +14,6 @@
 
 Then the app looks for secrets and private details, signs, publishes and compares. The updater needs the archive and the `.sha256` beside it.
 
-The test box is a Linux machine with what a source install needs ([INSTALL.md](../../INSTALL.md)), the desktop's build packages ([desktop](../../desktop/README.md)), Chromium, FFmpeg and Xvfb. It must allow user namespaces, which a sandbox on the server does not.
+The test box is a Linux machine with what a source install needs ([INSTALL.md](../../INSTALL.md)), the desktop's build packages ([desktop](../../desktop/README.md)), Chromium, FFmpeg and Xvfb. It must allow user namespaces, which a sandbox on the server does not. Keep its `/tmp` in memory, as most systems do: every test starts a database there.
 
 Each script also runs by hand from a checkout. `scripts/release/test-all vault "report --report-ui"` runs only those suites. A new suite gets a line in `tests/suites.txt`.
