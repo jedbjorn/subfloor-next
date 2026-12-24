@@ -1,5 +1,6 @@
 """Private ADM sessions against the disposable host, fake providers and a local runner transport."""
 import json
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -100,12 +101,13 @@ def private_copy(original, destination, line, code):
     source = Path(original).read_text()
     assert source.count(line) == 1
     result = source.replace(line, line + "\n" + code)
+    # A copy may run where nothing beside it is in sight, so it carries this.
+    asks = Path(__file__).with_name("fixture_questions.py").read_text()
+    result = re.sub(r"^( *)import fixture_questions$", lambda m: m[1] + "import types; fixture_questions = types.ModuleType('asks'); "
+                    f"exec({asks!r}, fixture_questions.__dict__)", result, flags=re.M)
     compile(result, str(destination), "exec")
     destination.write_text(result)
     destination.chmod(0o700)
-    # The copy runs from another folder and imports this beside itself.
-    beside = Path(__file__).with_name("fixture_questions.py")
-    (destination.parent / beside.name).write_bytes(beside.read_bytes())
 
 
 def provider(h):

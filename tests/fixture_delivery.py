@@ -149,7 +149,7 @@ def bot_pr(prompt, tree):
 
 
 def review(prompt):
-    assert "Only if you need an operator decision to proceed" not in prompt
+    assert "Use that line for nothing else" not in prompt
     if prompt.startswith("Subfloor. Role REV. Liberty check."):
         import fixture_yolo
         return fixture_yolo.check(prompt)
@@ -317,7 +317,7 @@ def review(prompt):
 
 def repair(prompt):
     assert prompt.startswith("Subfloor. Role DEV. One authorized repair.")
-    assert ("Only if you need an operator decision to proceed" in prompt) != ("YOLO is on for this work" in prompt)
+    assert ("Use that line for nothing else" in prompt) != ("YOLO is on for this work" in prompt)
     if "Dependabot PR #" in prompt:
         assert "Restore addition" in prompt and "private candidate" in prompt
         assert not any(name.startswith("SF_JOB") for name in os.environ)

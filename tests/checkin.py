@@ -49,8 +49,8 @@ def check(h, project, fresh, root):
             api("questions/submit", {"id": str(uuid.uuid4()), "conversation": None, "answers": [
                 {"id": q["id"], "choice": 0} for q in rows if q["project_id"] == pid]}, remote=remote)
         for _ in range(200):
-            if not api("check-in", remote=remote)["active"] and sql(
-                    "SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0":
+            if sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0" and not api(
+                    "check-in", remote=remote)["active"]:
                 return
             time.sleep(.1)
         raise AssertionError("an answer did not arrive")

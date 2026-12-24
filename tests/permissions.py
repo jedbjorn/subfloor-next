@@ -249,7 +249,7 @@ def check(h, project, fresh):
     assert row["commands"] == {"mode": "full", "source": "project"}, row["commands"]
     assert row["answer"].endswith(expected), row["answer"]
     logged = last(claude_log)
-    assert logged["mode"] == "manual" and logged["allow"] == ["Edit", "Write", "Bash", *BESIDE], logged
+    assert logged["mode"] == "dontAsk" and logged["allow"] == ["Edit", "Write", "Bash", *BESIDE], logged
     assert "Bash" in logged["tools"].split(","), logged
     row = wait(launch("Correct addition " + marker, CODEX), "verified", timeout=60)
     assert row["answer"].endswith(expected), row["answer"]
@@ -271,7 +271,7 @@ def check(h, project, fresh):
     row = wait(launch("Ask about sums", CLAUDE, kind="ask"), "complete")
     assert row["commands"] == {"mode": "full", "source": "project"}
     logged = last(claude_log)
-    assert logged["mode"] in ("manual", "dontAsk") and logged["allow"] == ["Bash", *BESIDE], logged
+    assert logged["mode"] == "dontAsk" and logged["allow"] == ["Bash", *BESIDE], logged
     assert "Bash" in logged["tools"].split(",") and not {"Edit", "Write"} & set(logged["tools"].split(",")), logged
     wait(launch("Ask about sums", CODEX, kind="ask"), "complete")
     assert last(codex_log)["sandbox"] == "danger-full-access" and last(codex_log)["approval"] == "never"
@@ -284,7 +284,7 @@ def check(h, project, fresh):
     server("full")
     row = wait(launch("Correct addition", CLAUDE), "verified", timeout=60)
     assert row["commands"] == {"mode": "full", "source": "server"}
-    assert last(claude_log)["mode"] == "manual"
+    assert last(claude_log)["mode"] == "dontAsk"
     choose("approve")
     row = wait(launch("Correct addition", CLAUDE), "verified", timeout=60)
     assert row["commands"] == {"mode": "approve", "source": "project"}

@@ -257,7 +257,9 @@ def exercise(h, project, fresh):
         held = turn("PLN", prompt + "\n" + unseen({**mini, "go": go}), cid=talk["conversation_id"])
         assert "launch" not in held and held["answer"].endswith(not_yet), (prompt, held["answer"])
     stopped = turn("PLN", "Go ahead.\n" + unseen({**mini, "go": "Go ahead"}) + "\nLAUNCH_FORM ask Which total?",
-                   cid=talk["conversation_id"], expect="blocked")
+                   cid=talk["conversation_id"])
+    assert stopped["asked"] == {"count": 1, "open": 1}
+    assert stopped["answer"].endswith("Mini-sprint not started: answer the question first."), stopped["answer"]
     assert "launch" not in stopped and count("kind<>'ask'") == runs, stopped
     # A model that fits nothing is said, instead of another one starting.
     wrong = turn("PLN", "Go ahead, DEV on huge.\n" + unseen({**mini, "go": "Go ahead", "seats": {"DEV": "huge"}}))

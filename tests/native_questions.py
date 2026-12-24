@@ -96,6 +96,9 @@ def respond(handler, body, home, command, api):
             return reply(handler, command(body, "sed -i 's/a - b/a + b/' calculator.py"))
         return finish("Chose the summary myself.")
     if model == "local-cancel":
+        if "The person went through your questions" in inputs:
+            assert "which was stopped:" in inputs and "Prepare the report headings." in inputs, inputs[-3000:]
+            return finish("The headings follow the answer.")
         if not results:
             return call(TOOL, "cancel", questions=[LAYOUT])
         return wait("cancel")
@@ -158,7 +161,7 @@ def exercise(h, root):
     def answer(turn, *values, stage=None):
         """Settles what the turn asked: a choice or the person's own words."""
         if stage:
-            row = h.await_input(turn, lambda r:r["progress"] == "DEV waits for your answer", 40)
+            row = h.await_input(turn, lambda r:r["progress"] == "DEV waits for your answer" and r["delivery"]["stage"] == stage, 40)
             assert row["delivery"]["stage"] == stage
             assert len(row["delivery"]["rounds"]) == (0 if stage=="development" else 1)
         rows = waiting(turn)
@@ -232,7 +235,7 @@ def exercise(h, root):
         assert "the host waits for the answer for a while" in str(outputs(call)["format"]), outputs(call)
     for call, value in [(picked,CHANGE),(picked_again,EXTRA)]:
         assert value in str(call["input"][-1])
-    assert ADVICE in str(outputs(asked)["consult"])
+    assert ADVICE in str(outputs(asked)["consult"]), outputs(asked)
     helper, denied = calls("local-helper")
     assert CHANGE not in str(helper) and EXTRA not in str(helper)
     review, rejected, inspected, recheck, refused, verified = calls("local-review")

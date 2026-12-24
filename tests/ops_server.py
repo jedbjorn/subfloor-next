@@ -12,7 +12,7 @@ CLAUDE = r'''
 if prompt.startswith("Subfloor. Role OPS."):
     import re
     # DevOps has the manual and research as daemon tools, and turns to use them.
-    assert daemon_tools == ["subfloor_docs", "research", "research_result"], daemon_tools
+    assert daemon_tools == ["subfloor_docs", "research", "research_result", "sf_question"], daemon_tools
     assert snapshot and "--no-session-persistence" in args and option("--max-turns") == "200"
     assert "--resume" not in args and "--model=sonnet" in args and "--effort=high" in args
     handle, = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)
@@ -212,7 +212,7 @@ def exercise(h, root):
     assert item["conversation_id"] == thread and item["questions"] == ["Which dedicated machine should I check?"]
     assert not ({"project_id", "project_name"} & item.keys())
     assert check_in(1, remote=h.OWNER)["asked"] == [item]
-    assert not api("questions", remote=h.USER)["questions"]
+    api("questions", remote=h.USER, status=403)
     api("check-in", remote="local", status=403)
     assert sql("SELECT count(*) FROM model_usage WHERE step='lead' AND run_id='%s'" % changed["id"]) == "1"
     print("✓ Ephemeral Codex and Claude leads, saved defaults, chat exceptions, stale clients and bounded handoff", flush=True)

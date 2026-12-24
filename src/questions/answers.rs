@@ -167,8 +167,9 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
     if last.as_ref().is_some_and(|l| l.busy) {
         return Ok(());
     }
-    let rows = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, bool, bool, Option<Uuid>)>(
-        "SELECT a.id,a.body,a.asked_run,coalesce(r.delivery IS NOT NULL,false),coalesce(r.setup_grant IS NOT NULL,false),r.role_message
+    let rows = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, bool, bool, Option<Uuid>, Option<String>)>(
+        "SELECT a.id,a.body,a.asked_run,coalesce(r.delivery IS NOT NULL,false),coalesce(r.setup_grant IS NOT NULL,false),r.role_message,
+            CASE WHEN r.answer='' OR r.status NOT IN ('complete','verified','blocked','failed') THEN left(r.prompt,4000) END
          FROM question_answers a LEFT JOIN runs r ON r.id=a.asked_run
          WHERE (a.id=$1 OR a.conversation_id=$2) AND a.delivered_at IS NULL AND a.run_id IS NULL
            AND (r.id IS NULL OR NOT (r.status IN ('queued','running') OR (r.status='blocked'
@@ -181,10 +182,12 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
     // As much as one message holds; the rest follows with the next turn.
     let mut prompt = String::new();
     let mut ids = Vec::new();
+    // A turn that was stopped is not in the chat's history: say what it was.
+    let mut stopped: Vec<String> = Vec::new();
     let (mut own, mut reviewed) = (false, false);
     // The answer gives the new turn no more than the turn that asked had.
     let (mut setup, mut message) = (true, None);
-    for (id, body, asked, delivered, granted, from) in rows {
+    for (id, body, asked, delivered, granted, from, request) in rows {
         if !prompt.is_empty() && prompt.len() + body.len() > 30_000 {
             break;
         }
@@ -197,9 +200,16 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
         reviewed |= delivered;
         setup &= granted;
         message = message.or(from);
+        if let Some(request) = request.filter(|r| !stopped.contains(r)) {
+            stopped.push(request);
+        }
     }
     if ids.is_empty() {
         return Ok(());
+    }
+    for request in &stopped {
+        prompt +=
+            &format!("\n\nYou asked while working on this request, which was stopped:\n{request}");
     }
     if reviewed {
         prompt += "\nThe work that asked this has ended. Check whether its result still fits the answer. If it does not, say what to change and offer to start it.";

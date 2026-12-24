@@ -44,6 +44,8 @@ class Provider(oc.Provider):
                 ASKED.set()
                 time.sleep(3)  # This stream should be cancelled by the answer.
             return [question(FORMAT, SECTIONS), NATIVE], "Went on without it."
+        if CANCEL in history and "The person went through your questions" in history:
+            return [], "The report follows the answer."
         if CANCEL in history:
             if any(m["role"] == "tool" for m in messages):
                 WAITING.set()
@@ -92,7 +94,7 @@ def exercise(h, repo):
 
     def answer(turn, *values, stage=None):
         if stage:
-            row = h.await_input(turn, lambda r:r["progress"] == "DEV waits for your answer", 40)
+            row = h.await_input(turn, lambda r:r["progress"] == "DEV waits for your answer" and r["delivery"]["stage"] == stage, 40)
             assert row["delivery"]["stage"] == stage
             assert len(row["delivery"]["rounds"]) == (0 if stage == "development" else 1)
         rows = waiting(turn)

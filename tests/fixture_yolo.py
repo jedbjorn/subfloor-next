@@ -25,7 +25,7 @@ def dev(prompt, answer):
     if ON not in prompt:
         # Without YOLO the same work stops to ask, as it always has.
         return answer + "\n" + QUESTION if "YOLO_ASK" in prompt else answer
-    assert "Only if you need an operator decision to proceed" not in prompt
+    assert "Use that line for nothing else" not in prompt
     assert "never ask for, read or handle a credential" in prompt
     items = []
     if "YOLO_ASK" in prompt:

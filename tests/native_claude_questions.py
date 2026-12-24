@@ -85,6 +85,8 @@ def respond(handler, body, home, api):
         if PROJECTIONS not in inputs:
             return hold("after")
         return finish("The units are unchanged.")
+    if CANCEL in inputs and "The person went through your questions" in inputs:
+        return finish("The report follows the answer.")
     if CANCEL in inputs:
         if not results:
             return tool(TOOL, "cancel", questions=[SECTIONS])
@@ -179,7 +181,7 @@ def exercise(h, root):
     def answer(turn, *values, stage=None):
         """Settles what the turn asked: (choice, comment) for each."""
         if stage:
-            row = h.await_input(turn, lambda r:r["progress"] == "DEV waits for your answer", 40)
+            row = h.await_input(turn, lambda r:r["progress"] == "DEV waits for your answer" and r["delivery"]["stage"] == stage, 40)
             assert row["delivery"]["stage"] == stage
             assert len(row["delivery"]["rounds"]) == (0 if stage=="development" else 1)
         rows = waiting(turn)
