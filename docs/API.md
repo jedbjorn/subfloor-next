@@ -210,7 +210,7 @@ type Question = {
 
 `POST /api/questions/submit` takes `{id,conversation?,answers,defer?}`. `id` is a fresh client UUID; the same submission again changes nothing. An answer is `{id,choice?,comment?}` with a zero-based choice, or `{id,agent:true,comment?}` to hand it back. `defer` is a list of `{id,comment?}`. `conversation` is the chat the operator is in. A question that is settled already returns 409, someone else's 404. The reply has the settled `questions`. A deferred question can still be answered, which resolves its flag. Display the text as plain text.
 
-A run carries `asked:{count,open}` for what it asked and `answers:[{id,place,created_ms,items}]` for what was sent back to it. `place` is `live`, `woke` or `read`. `GET /check-in` adds `asked`, one entry for each chat with open questions.
+A run carries `asked:{count,open}` for what it asked and `answers:[{id,place,delivered,created_ms,items}]` for what was sent back to it. `place` is `live`, `woke` or `read`. `GET /check-in` adds `asked`, one entry for each chat with open questions.
 
 `GET /api/held` lists stopped commands that wait for this operator while the agent holds. `POST /api/runs/{id}/held/{batch}` takes `{id,answers:[{choices:[n],text:""}]}` with the index of **Allow**, **Deny** or, where offered, **Always allow in this project**, or `{id,skip:true}`.
 

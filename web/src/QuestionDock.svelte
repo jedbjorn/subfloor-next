@@ -24,5 +24,7 @@
   .dock { position: relative; height: 0; z-index: 5; flex: none; padding-inline: var(--gutter) }
   .inner { margin-inline: auto; width: min(100%, 945px) }
   span { position: absolute; bottom: 2px; animation: sf-rise .28s var(--ease-out) }
+  /* It never lies on the last reply. */
+  :global(:is(section, main):has(.dock) [role="log"]) { padding-bottom: 52px }
   @keyframes sf-rise { from { opacity: 0; transform: translateY(6px) } }
 </style>

@@ -484,7 +484,7 @@ if "DECIDE_SUBMIT" in request:
     sys.dont_write_bytecode = True
     import fixture_decisions
     lead_research += fixture_decisions.lead(session, turn, prompt, resumed)
-if "SF_ASK {" in request:
+if can_ask:
     lead_research += fixture_questions.lead(request, prompt, machine_call)
 if "MACHINES {" in request or "CONSULT " in request:
     sys.dont_write_bytecode = True

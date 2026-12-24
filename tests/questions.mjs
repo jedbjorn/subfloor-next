@@ -1,9 +1,10 @@
 import { strict as assert } from 'node:assert'
+import { writeFileSync } from 'node:fs'
 
 // The panel beside the chat: it opens by itself on a desktop and never on a
 // phone, sends a section, pages a long list, carries earlier questions over
 // and answers a put-off one on the Flags page.
-export async function questions(page, browser, url, { project, short, long }, shot) {
+export async function questions(page, browser, url, { project, ready }, shot) {
   const api = async (path, body) => {
     const response = await fetch(url + '/api/' + path, body && {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -42,7 +43,7 @@ export async function questions(page, browser, url, { project, short, long }, sh
   const picture = async name => { await page.waitForTimeout(400); await shot(name) }
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  const first = await start(short)
+  const first = await start('Draft the finance report.')
   await page.goto(url + '/?conversation=' + first.conversation_id)
   await message.waitFor()
   await theme('Light')
@@ -91,6 +92,7 @@ export async function questions(page, browser, url, { project, short, long }, sh
   assert.equal(await submit.innerText(), 'Submit 2 · defer 1')
   await theme('Dark')
   await picture('questions-dark')
+  writeFileSync(ready, '')
   await submit.click()
   await panel.waitFor({ state: 'detached', timeout: 15000 }).catch(() => panel.waitFor({ state: 'hidden' }))
   const answers = page.getByRole('region', { name: 'Your answers' })
@@ -101,7 +103,7 @@ export async function questions(page, browser, url, { project, short, long }, sh
   console.log('✓ The panel opens beside a working agent, folds to its widget, keeps unsent answers and submits a section')
 
   // The Flags page answers a question that was put off, in place.
-  await page.goto(url + '/?project=' + project + '&tab=Flags')
+  await page.goto(url + '/?project=' + project + '&tab=flags')
   const flag = page.getByRole('article').filter({ hasText: 'Which currency do the totals use?' }).first()
   await button('Answer', flag).click()
   await flag.getByRole('button', { name: '3 of 3: Both' }).click()
@@ -112,7 +114,7 @@ export async function questions(page, browser, url, { project, short, long }, sh
   console.log('✓ A put-off question is answered from its flag, which resolves it')
 
   // A long list has pages. Next only moves; Submit sends the page.
-  const second = await start(long)
+  const second = await start('Plan the export.')
   await page.goto(url + '/?conversation=' + second.conversation_id)
   await panel.getByRole('button', { name: 'Questions 1 to 10, 10 open' }).waitFor()
   await fits(page, 'pages')

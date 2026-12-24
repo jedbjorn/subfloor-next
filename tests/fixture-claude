@@ -909,7 +909,7 @@ if "CONSULT " in request:
     sys.dont_write_bytecode = True
     import fixture_helpers
     lead_extra = fixture_helpers.consult(request, lead_call)
-if "SF_ASK {" in request:
+if can_ask:
     lead_extra += fixture_questions.lead(request, prompt, lead_call)
 if "report usage" in request:
     emit("rate_limit_event",rate_limit_info={"status":"allowed_warning","resetInfo":"discard-me",

@@ -117,10 +117,10 @@
     {#if q.status === 'answered'}
       {#if q.delivered}<Status state="done" label={role + ' has it'} size="dense"/>
       {:else}<Status state="waiting" label={'On its way to ' + role} size="dense"/>{/if}
-      <p class="answer">{answerWords(q)}{#if q.comment} <q>{q.comment}</q>{/if}</p>
+      <p class="answer">{answerWords(q)}{' '}{#if q.comment}<q>{q.comment}</q>{/if}</p>
     {:else if q.status === 'deferred'}
       <FlagIcon size={14} class="faint"/>
-      <p class="answer dim">Deferred{#if q.flag} · {@render flagLink()}{/if}</p>
+      <p class="answer dim">Deferred{#if q.flag}{' · '}{@render flagLink()}{/if}</p>
     {:else}
       <span></span>
       <p class="answer dim">Withdrawn by {role}. {q.reason ?? ''}</p>

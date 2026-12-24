@@ -98,7 +98,7 @@ $$;
 
 -- The answers a turn got, for its place in the chat.
 CREATE FUNCTION answer_items(turn uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$
-    SELECT jsonb_agg(jsonb_build_object('id',a.id,'place',a.place,'items',a.items,
+    SELECT jsonb_agg(jsonb_build_object('id',a.id,'place',a.place,'delivered',a.delivered_at IS NOT NULL,'items',a.items,
         'created_ms',run_ms(a.created_at)) ORDER BY a.created_at)
     FROM question_answers a WHERE a.run_id=turn
 $$;

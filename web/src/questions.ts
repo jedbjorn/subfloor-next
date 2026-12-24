@@ -42,6 +42,8 @@ export interface QuestionDraft { choice?: number; comment: string; way?: 'agent'
 export interface AnswerCard {
   id: string
   place: 'live' | 'woke' | 'read'
+  /** The agent took it in. */
+  delivered: boolean
   created_ms: number
   items: AnswerItem[]
 }

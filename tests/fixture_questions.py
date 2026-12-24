@@ -4,10 +4,12 @@ fixtures. `call(tool, args)` returns (ok, text).
 The operator request can carry `SF_ASK {"steps": [...]} END`. A step is the
 arguments of one call, or {"await": path} to go on when that file is there.
 With "dev": true only the first editing step of reviewed work asks, and with
-"repair": true each repair too.
+"repair": true each repair too. A request named in asks.json of the harness's
+home does the same without a word of it in the chat.
 A final answer with a line `Question for you: ...` asks it that way too, so
 older scripts keep their words."""
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -28,9 +30,11 @@ def without(names, prompt, fresh, prefix=""):
 
 
 def lead(request, prompt, call):
-    if "SF_ASK {" not in request:
+    kept = Path(os.environ.get("CODEX_HOME") or os.environ.get("CLAUDE_CONFIG_DIR") or ".", "asks.json")
+    if "SF_ASK {" in request:
+        script = json.loads(request.split("SF_ASK ", 1)[1].split(" END", 1)[0])
+    elif not kept.is_file() or not (script := json.loads(kept.read_text()).get(request.strip())):
         return ""
-    script = json.loads(request.split("SF_ASK ", 1)[1].split(" END", 1)[0])
     repair = "One authorized repair." in prompt[:120]
     if script.get("dev") and ("Role DEV" not in prompt[:80] or (repair and not script.get("repair"))):
         return ""

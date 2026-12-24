@@ -14,7 +14,7 @@
 <section class="exchange" aria-label={sent.length ? 'Your answers' : 'Deferred'}>
   <div class="head">
     <strong>{sent.length ? 'You answered ' + (card.items.length > sent.length ? sent.length + ' of ' + card.items.length : sent.length) : 'You deferred ' + put.length}</strong>
-    <Status state="done" label={roleName(role) + ' has it'} size="dense"/>
+    <Status state={card.delivered ? 'done' : 'waiting'} label={card.delivered ? roleName(role) + ' has it' : 'On its way to ' + roleName(role)} size="dense"/>
     <time datetime={at} title={timestamp(at, true)}>{timestamp(at)}</time>
   </div>
   {#if sent.length}
