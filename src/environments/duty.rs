@@ -8,16 +8,42 @@ use crate::{
     ops::{Cause, Place},
 };
 use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+};
 use uuid::Uuid;
 
-pub(crate) async fn tick(app: &App) -> anyhow::Result<()> {
-    let mut started = boxes(app).await?;
-    started |= requests(app).await?;
+pub(crate) async fn tick(app: &App) {
+    let mut started = done("the test boxes", boxes(app).await);
+    started |= done("the machine requests", requests(app).await);
     if started {
         app.changed();
         crate::scheduler::wake();
     }
-    Ok(())
+}
+
+/// Whether DevOps was started on `what`. A failure is tried again with the
+/// next tick, holds up nothing else and is logged once, until it changes.
+fn done(what: &str, result: anyhow::Result<bool>) -> bool {
+    static FAILED: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
+    let said = result.as_ref().err().map(|e| format!("{e:#}"));
+    if news(&mut FAILED.lock().unwrap(), what, said.as_deref())
+        && let Some(e) = said
+    {
+        eprintln!("Could not start DevOps on {what}: {e}");
+    }
+    result.unwrap_or(false)
+}
+
+fn news(failed: &mut HashMap<String, String>, what: &str, said: Option<&str>) -> bool {
+    match said {
+        Some(e) => failed.insert(what.into(), e.into()).as_deref() != Some(e),
+        None => {
+            failed.remove(what);
+            false
+        }
+    }
 }
 
 /// The latest chat for the same duty, when nothing runs in it.
@@ -39,7 +65,7 @@ async fn boxes(app: &App) -> anyhow::Result<bool> {
     .await?;
     let mut started = false;
     for machine in due {
-        started |= clean(app, machine).await?;
+        started |= done(&format!("test box {machine}"), clean(app, machine).await);
     }
     Ok(started)
 }
@@ -137,10 +163,19 @@ async fn requests(app: &App) -> anyhow::Result<bool> {
     .await?;
     let mut started = false;
     for project in due {
-        let mut tx = app.db.begin().await?;
-        // Only host-checked facts: the note is the project's own text, and
-        // stays where the owner reads it.
-        let Some((name, kind, platform, packs)) =
+        started |= done(
+            &format!("the machine request of project {project}"),
+            answer(app, project).await,
+        );
+    }
+    Ok(started)
+}
+
+async fn answer(app: &App, project: Uuid) -> anyhow::Result<bool> {
+    let mut tx = app.db.begin().await?;
+    // Only host-checked facts: the note is the project's own text, and
+    // stays where the owner reads it.
+    let Some((name, kind, platform, packs)) =
             sqlx::query_as::<_, (String, String, String, Vec<String>)>(
                 "SELECT p.name,q.kind,q.platform,q.packs FROM machine_requests q JOIN projects p ON p.id=q.project_id
                  WHERE q.project_id=$1 AND q.status='pending' AND q.devops_revision IS DISTINCT FROM q.revision
@@ -150,50 +185,59 @@ async fn requests(app: &App) -> anyhow::Result<bool> {
             .fetch_optional(&mut *tx)
             .await?
         else {
-            continue;
+            return Ok(false);
         };
-        let chat = sqlx::query_scalar::<_, Uuid>(CHAT)
-            .bind("request")
-            .bind(None::<Uuid>)
-            .fetch_optional(&mut *tx)
-            .await?;
-        let what = if kind == "vm" { "VM" } else { "machine" };
-        let with = if packs.is_empty() {
-            String::new()
-        } else {
-            format!(" with {}", packs.join(", "))
-        };
-        let prompt = format!(
-            "The project {} asks for a {platform} {what}{with}. Find it in pending and answer it: offer a fitting machine from the pool, also one that is busy now, because the project's work waits its turn. Only when none fits, ask the owner whether a new VM may be made.",
-            json!(name)
-        );
-        crate::ops::wake(
-            &mut tx,
-            app,
-            &Place::server(),
-            chat,
-            &format!("Machine for {name}")
-                .chars()
-                .take(78)
-                .collect::<String>(),
-            &prompt,
-            None,
-            Cause::Request,
-        )
+    let chat = sqlx::query_scalar::<_, Uuid>(CHAT)
+        .bind("request")
+        .bind(None::<Uuid>)
+        .fetch_optional(&mut *tx)
         .await?;
-        sqlx::query("UPDATE machine_requests SET devops_revision=revision WHERE project_id=$1")
-            .bind(project)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        started = true;
-    }
-    Ok(started)
+    let what = if kind == "vm" { "VM" } else { "machine" };
+    let with = if packs.is_empty() {
+        String::new()
+    } else {
+        format!(" with {}", packs.join(", "))
+    };
+    let prompt = format!(
+        "The project {} asks for a {platform} {what}{with}. Find it in pending and answer it: offer a fitting machine from the pool, also one that is busy now, because the project's work waits its turn. Only when none fits, ask the owner whether a new VM may be made.",
+        json!(name)
+    );
+    crate::ops::wake(
+        &mut tx,
+        app,
+        &Place::server(),
+        chat,
+        &format!("Machine for {name}")
+            .chars()
+            .take(78)
+            .collect::<String>(),
+        &prompt,
+        None,
+        Cause::Request,
+    )
+    .await?;
+    sqlx::query("UPDATE machine_requests SET devops_revision=revision WHERE project_id=$1")
+        .bind(project)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_is_logged_once_until_it_changes() {
+        let mut failed = HashMap::new();
+        assert!(news(&mut failed, "box a", Some("gone")));
+        assert!(!news(&mut failed, "box a", Some("gone")));
+        assert!(news(&mut failed, "box b", Some("gone")));
+        assert!(news(&mut failed, "box a", Some("busy")));
+        assert!(!news(&mut failed, "box a", None));
+        assert!(news(&mut failed, "box a", Some("busy")));
+    }
 
     #[test]
     fn a_box_task_lists_what_was_found_as_data() {

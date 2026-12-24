@@ -236,7 +236,7 @@ pub(crate) async fn helper_room() {
 pub(crate) enum Class {
     /// A person's own turn: Ask, a chat Build, ADM, DevOps.
     Interactive = 0,
-    /// A sprint or a reviewed Build, or a turn a role's message woke.
+    /// A sprint or a reviewed Build, or a turn a role's message or the server woke.
     Steps = 1,
     /// Maintenance and job follow-ups.
     Upkeep = 2,
@@ -502,7 +502,8 @@ struct Row {
 // before work launched after it, as when it held one turn throughout. The
 // units of a sprint go in the sprint's order, at the sprint's place. The
 // class is the envelope's: a step of a job follow-up or a maintenance turn
-// is background work, any other step is delivery, as is a role-woken turn.
+// is background work, any other step is delivery, as is a turn a role or the
+// server itself woke.
 const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_at)+i.position FROM runs s
             JOIN work_items i ON i.id=e.sprint_item WHERE s.id=e.sprint_run AND e.sprint_launched),
             run_ms(e.created_at)) AS created,c.project_id,
@@ -513,7 +514,8 @@ const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_a
             CASE WHEN r.seat=c.role THEN c.lane END) END AS previous,
         r.lane,r.provider,
         CASE WHEN e.job_parent IS NOT NULL OR EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=e.id) THEN 2
-             WHEN r.delivery IS NOT NULL OR r.kind IN ('sprint','step') OR r.role_message IS NOT NULL THEN 1
+             WHEN r.delivery IS NOT NULL OR r.kind IN ('sprint','step') OR r.role_message IS NOT NULL
+                 OR EXISTS(SELECT FROM ops_requests q WHERE q.run_id=r.id AND q.started_by IN ('box','request')) THEN 1
              ELSE 0 END AS class,
         r.parent_run IS NOT NULL AS step,
         r.parent_run IS NOT NULL AND r.status='queued' AND work_on_hold(e) AS on_hold,

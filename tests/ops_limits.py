@@ -325,6 +325,9 @@ def boxes(h, ops, project, fresh):
     ops.forget(words)
     dirty(h, box)
     box.until((h.fixture_home / "fleet-held").exists, "the held clean-up")
+    # What the server started by itself leaves the slot kept for a person free.
+    rows = (h.ROOT / "src/scheduler.rs").read_text().split('const SNAPSHOT: &str = "', 1)[1].split('";', 1)[0]
+    assert sql(f"SELECT s.class FROM ({rows}) s JOIN ops_requests q ON q.run_id=s.id WHERE q.started_by='box'") == "1"
     gate.touch()
     (h.fixture_home / "fleet-release").touch()
     box.until(gate.read_text, "the command to look at the box")
@@ -356,9 +359,18 @@ def asked(h, ops, project, fresh, box):
     env = f"projects/{pid}/environments"
     settings = next(e for e in api(env)["environments"] if e["id"] == box.machine)["settings_revision"]
     api(env, {"action": "detach", "id": box.machine, "revision": settings})
+    # A box the server cannot start DevOps on holds nothing else up.
+    broken = api(f"projects/{fresh['id']}/environments", {"action": "register", "machine": {
+        "name": "Broken box", "kind": "tailscale", "address": testbox.VMBOX, "platform": "linux"}})["id"]
+    sql(f"""CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'no turn for this box'; END $$;
+            CREATE TRIGGER refuse BEFORE INSERT ON ops_requests FOR EACH ROW WHEN (NEW.machine_id='{broken}') EXECUTE FUNCTION refuse();
+            INSERT INTO test_boxes SELECT (jsonb_populate_record(b,'{{"machine_id":"{broken}","state":"needs_look",
+              "look":{{"reason":"changes"}}}}')).* FROM test_boxes b WHERE machine_id='{box.machine}'""")
     api(env + "/request", {"action": "request", "revision": 0, "kind": "tailscale", "platform": "linux", "packs": [],
                            "note": "Private request note"}, remote=h.USER)
     turn = ops.woken("request")
+    assert sql(f"SELECT look ? 'devops' FROM test_boxes WHERE machine_id='{broken}'") == "f"
+    sql(f"DROP TRIGGER refuse ON ops_requests; DELETE FROM test_boxes WHERE machine_id='{broken}'")
     assert turn["status"] == "complete" and "Offered" in turn["answer"], turn
     assert api(env, remote=h.USER)["request"]["status"] == "offered"
     assert all("Private request note" not in c["prompt"] for c in ops.calls())

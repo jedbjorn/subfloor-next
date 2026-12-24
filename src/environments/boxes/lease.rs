@@ -110,9 +110,7 @@ pub async fn driver(app: App, mut stop: watch::Receiver<bool>) {
         if let Err(e) = tick(&app).await {
             eprintln!("Test box leases unavailable: {e}");
         }
-        if let Err(e) = crate::environments::duty::tick(&app).await {
-            eprintln!("Could not start DevOps on a test box or machine request: {e:#}");
-        }
+        crate::environments::duty::tick(&app).await;
         tokio::select! {
             _ = WAKE.notified() => {}
             _ = tokio::time::sleep(Duration::from_secs(2)) => {}

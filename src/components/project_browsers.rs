@@ -113,14 +113,33 @@ fn installed(reply: &Value, version: Version) -> bool {
         && reply["component"]["installed_version"] == version.to_string()
 }
 
+/// The unpacked copy, marked as used now.
+fn ready(root: &Path, version: Version) -> Option<Prepared> {
+    let prepared = browser::prepared_at(root).filter(|p| p.version == version)?;
+    let _ = std::fs::File::options()
+        .append(true)
+        .open(prepared.folder.join(browser::MARKER))
+        .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    Some(prepared)
+}
+
 /// Local's copy of one version, fetched when it is not there.
 pub async fn local(version: Version) -> Result<Prepared> {
-    let state = browser::state().context(browser::NOT_PREPARED)?;
+    local_in(browser::state().context(browser::NOT_PREPARED)?, version).await
+}
+
+async fn local_in(state: &Path, version: Version) -> Result<Prepared> {
     let kept = state.join("components/browser-projects");
     let root = kept.join(version.to_string()).join(browser::PACK);
+    // One that is there does not wait for another's download.
+    if let Some(prepared) = ready(&root, version) {
+        if let Ok(_one) = ONE.try_lock() {
+            prune(&kept, version).await;
+        }
+        return Ok(prepared);
+    }
     let _one = ONE.lock().await;
-    let ready = || browser::prepared_at(&root).filter(|p| p.version == version);
-    if ready().is_none() {
+    if ready(&root, version).is_none() {
         let c = component("linux")?;
         let (header, files) = fetched(state, &c, version, uuid::Uuid::nil()).await?;
         let reply =
@@ -134,12 +153,7 @@ pub async fn local(version: Version) -> Result<Prepared> {
             _ => bail!(unprepared(version)),
         }
     }
-    let prepared = ready().ok_or_else(|| unprepared(version))?;
-    let marker = prepared.folder.join(browser::MARKER);
-    let _ = std::fs::File::options()
-        .append(true)
-        .open(marker)
-        .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    let prepared = ready(&root, version).ok_or_else(|| unprepared(version))?;
     prune(&kept, version).await;
     Ok(prepared)
 }
@@ -201,6 +215,30 @@ pub async fn remote(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A download to another machine holds the lock for minutes.
+    #[tokio::test]
+    async fn prepared_browsers_do_not_wait_for_a_download() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = tempfile::tempdir().unwrap();
+        let version = Version::parse("1.57.0").unwrap();
+        let folder = state
+            .path()
+            .join("components/browser-projects/1.57.0/browser/1.57.0");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("chrome"), "").unwrap();
+        std::fs::set_permissions(
+            folder.join("chrome"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        let marker = json!({"id": browser::ID, "version": "1.57.0", "sha256": "c".repeat(64),
+            "chrome": "chrome", "chrome_version": "143.0.7499.4"});
+        std::fs::write(folder.join(browser::MARKER), marker.to_string()).unwrap();
+        let _download = ONE.lock().await;
+        let found = tokio::time::timeout(Duration::from_secs(30), local_in(state.path(), version));
+        assert_eq!(found.await.expect("waited").unwrap().version, version);
+    }
 
     #[test]
     fn the_newest_version_the_project_names_unless_it_is_prepared() {

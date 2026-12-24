@@ -394,7 +394,7 @@
               {machine.paused ? 'Resume' : 'Pause new work'}
             </Button>
             {#each trust.approved.filter(d => d.address.toLowerCase() === machine.address.toLowerCase()) as d (d.id)}
-              <button class="link dim" disabled={busy || !!trust.busy} title="The server can no longer connect to this machine. DevOps can propose it again."
+              <button class="link dim" disabled={busy || !!trust.busy} title={machine.box ? 'Ends the connection for checks and what runs over it. The test box stays in use.' : 'Ends the server’s connection and what runs over it. DevOps can propose it again.'}
                 onclick={() => trust.decide(d, 'remove')}>Take back connection</button>
             {/each}
             {#if machine.kind !== 'local'}

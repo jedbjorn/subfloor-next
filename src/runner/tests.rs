@@ -524,7 +524,9 @@ async fn both_providers_resume_exact_ids_and_report_only_native_compaction() {
     }
 }
 
-#[tokio::test]
+// On the runtime's own clock, which stands still while the processes are read:
+// a busy computer changes nothing.
+#[tokio::test(start_paused = true)]
 async fn a_silent_step_is_reported_and_only_a_clock_of_its_own_ends_it() {
     let (channel, mut shown) = mpsc::channel(16);
     let progress = Progress::new(channel, Default::default());
