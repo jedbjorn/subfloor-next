@@ -2,7 +2,7 @@ import type { ItemRef, WorkRef } from './references'
 import type { BotSource, Receipt } from './github'
 import type { Preset, Fallback, Lead } from './models.svelte'
 import type { TeamWork } from './teammates'
-import type { DeliveryDefaults } from './deliveryDefaults'
+import type { DeliveryDefaults, DeliveryPolicies } from './deliveryDefaults'
 import type { Timing } from './timing'
 import type { HelperReceipt } from './mixed'
 import type { ResearchReceipt } from './research'
@@ -673,6 +673,16 @@ export interface RoleDefaults {
   /** What to connect while a role has no usable model. */
   connect?: string
 }
+/** Where a value comes from: the project's own, the global one, or what this release suggests. */
+export type Source = 'project' | 'global' | 'suggested'
+export const sourceNames: Record<Source, string> = { project: 'Project', global: 'Global', suggested: 'Suggested' }
+/** What a project inherits of the settings only the server owner sets. */
+export interface ServerDefaults {
+  draft_prs: boolean
+  /** The team a new project starts with. */
+  team: Mode
+  sources: Record<'commands' | 'draft_prs' | 'team', Source>
+}
 export interface State {
   server_ms: number
   questions: number
@@ -685,7 +695,11 @@ export interface State {
   conversations: Thread[]
   presets: Preset[]
   delivery_defaults: DeliveryDefaults | null
+  /** The person's presets and delivery defaults for every project without its own. */
+  global_presets: Preset[]
+  global_delivery: DeliveryPolicies
   commands_default: CommandMode
+  server_defaults: ServerDefaults
   opencode?: OpenCodeProfile | null
   role_defaults?: RoleDefaults | null
   conversation_id: string | null

@@ -4,7 +4,7 @@
   import Check from '@lucide/svelte/icons/check'
   import ListChecks from '@lucide/svelte/icons/list-checks'
   import Pencil from '@lucide/svelte/icons/pencil'
-  import { api, ApiError, message, allRoles, type Role } from './api'
+  import { api, ApiError, message, allRoles, type Role, type Source } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { behind, models, initialSelection, workloads, providers, type Provider, type Workload } from './models.svelte'
   import { asFallback, chosen, codexEfforts, codexFamily, type ChosenLead } from './leadChoices'
@@ -14,14 +14,29 @@
   import Fallbacks from './Fallbacks.svelte'
   import PresetChoices from './PresetChoices.svelte'
   import Dialog from './Dialog.svelte'
+  import SourceLine from './SourceLine.svelte'
+
+  // In a project its own presets; in Global settings the person's presets for
+  // every project without its own.
+  let { global = false }: { global?: boolean } = $props()
+  let presets = $derived(global ? ws.data!.global_presets : ws.data!.presets)
+  /** The preset this screen itself saved, not one it inherits. */
+  function own(role: Role, workload: Workload) {
+    const preset = models.saved(role, workload, presets)
+    return preset && (global || preset.source !== 'global') ? preset : undefined
+  }
+  function source(role: Role, workload: Workload): Source {
+    if (own(role, workload)) return global ? 'global' : 'project'
+    return models.saved(role, workload, presets) ? 'global' : 'suggested'
+  }
 
   const names = { DEV: 'Development', PLN: 'Planning', REV: 'Review', ADM: 'Project admin' }
   let workload = $derived(ws.route.preset && Object.hasOwn(workloads, ws.route.preset)
     ? ws.route.preset as Workload : untrack(() => initialSelection(ws.role, ws.runs.at(-1)).workload))
-  let delivery = $state(!!devSetup.paused?.defaults)
+  let delivery = $state(untrack(() => !global && !!devSetup.paused?.defaults))
   let suggesting = $state(false)
   let result = $state('')
-  let editing = $state.raw<{ role: Role; workload: Workload; preview: ReturnType<typeof snapshot> }>()
+  let editing = $state.raw<{ role: Role; workload: Workload; preview?: ReturnType<typeof snapshot> }>()
   let provider = $state<Provider>('codex')
   let model = $state('')
   let effort = $state('')
@@ -39,18 +54,19 @@
   let saved = $state<Role>()
   let error = $state('')
 
+  // What the project itself has saved, which is what a save is checked against.
   function snapshot() {
-    return { project: ws.project!.id, user: ws.data!.user, presets: ws.data!.presets }
+    return { project: ws.project!.id, user: ws.data!.user, presets: ws.data!.presets.filter(p => p.source !== 'global') }
   }
 
   function choose(preset: Workload) {
     saved = undefined
-    ws.navigate({ settings: 'presets', preset })
+    ws.navigate(global ? { preset } : { settings: 'presets', preset })
   }
 
   function edit(role: Role) {
     // Without a saved preset the editor starts from the role's default models.
-    const preset = models.preset(role, workload)
+    const preset = models.preset(role, workload, presets)
     const fallback = preset?.fallback
     provider = preset?.provider ?? 'codex'
     fallbacks = fallback ? [fallback, ...fallback.more ?? []].map(chosen) : []
@@ -61,7 +77,7 @@
     saved = undefined
     error = ''
     result = ''
-    editing = { role, workload, preview: snapshot() }
+    editing = { role, workload, preview: global ? undefined : snapshot() }
   }
 
   async function save(reset: boolean) {
@@ -69,13 +85,14 @@
     busy = true
     error = ''
     const { role, workload, preview } = editing
-    const project = preview.project
+    const project = preview?.project
+    const choice = { role, workload, provider: reset ? 'codex' : provider,
+      model: reset ? null : model.trim() || null, effort: reset ? null : effort || null,
+      reset, fallback: reset ? null : asFallback(fallbacks, unknown) }
     try {
-      await api('/projects/' + project + '/presets', { preview, role, workload, provider: reset ? 'codex' : provider,
-        model: reset ? null : model.trim() || null, effort: reset ? null : effort || null,
-        reset, follow_latest: !reset && canFollow && following,
-        fallback: reset ? null : asFallback(fallbacks, unknown) })
-      if (project !== ws.project?.id) return
+      if (preview) await api('/projects/' + project + '/presets', { ...choice, preview, follow_latest: !reset && canFollow && following })
+      else await api('/defaults/presets', choice)
+      if (project && project !== ws.project?.id) return
       await ws.refresh()
       saved = role
       editing = undefined
@@ -86,7 +103,7 @@
   }
 </script>
 
-<section aria-label="Project model presets">
+<section aria-label={global ? 'Global model presets' : 'Project model presets'}>
   {#if suggesting}
     {#await import('./SuggestedPresets.svelte')}
       <p class="dim small">Loading suggestions…</p>
@@ -100,27 +117,31 @@
     <div class="row heading wrap">
       <h2 class="grow">Model presets</h2>
       <Button onclick={() => delivery = true}>Delivery defaults</Button>
-      {#if ws.data!.presets.length < 16}
+      {#if !global && ws.data!.presets.length < 16}
         <Button onclick={() => { saved = undefined; suggesting = true }}>
           <ListChecks size={15}/> Suggested presets
         </Button>
       {/if}
     </div>
     {#if result}<p class="good small row" role="status"><Check size={15}/>{result}</p>{/if}
-    <p class="page-note">Choose your leads for <strong>{ws.project!.name}</strong>. Existing chats keep their lead.</p>
-    {#if allRoles.some(role => models.missing(role, workload)) && ws.data?.role_defaults?.ready}
+    {#if global}
+      <p class="page-note">Your leads for every project without its own. Existing chats keep their lead.</p>
+    {:else}
+      <p class="page-note">Choose your leads for <strong>{ws.project!.name}</strong>. Existing chats keep their lead.</p>
+    {/if}
+    {#if allRoles.some(role => models.missing(role, workload, presets)) && ws.data?.role_defaults?.ready}
       <p class="small warn" role="status">{ws.data.role_defaults.connect}</p>
     {/if}
     <PresetChoices selected={workload} {choose}/>
     <Card class="roles">
       {#each allRoles as role}
-        {const lead = $derived(models.resolve(role, { workload }))}
-        {const preset = $derived(models.preset(role, workload))}
+        {const lead = $derived(models.resolve(role, { workload }, presets))}
+        {const preset = $derived(models.preset(role, workload, presets))}
         <div class="role">
           <div class="row"><b class="mono accent">{role}</b><h3>{names[role]}</h3>
           </div>
           <div class="lead">
-            {#if models.missing(role, workload)}
+            {#if models.missing(role, workload, presets)}
               <strong>{lead.label}</strong>
             {:else}
               <strong>{lead.expected.model ?? providers[lead.provider] + ' default'}</strong>
@@ -128,7 +149,7 @@
                 {#if preset?.follow_latest && lead.provider === 'codex'} · Following latest{/if}
               </small>
             {/if}
-            {const broken = $derived(models.missing(role, workload) ? undefined : lead.issue ?? models.issue(lead.provider, lead.model))}
+            {const broken = $derived(models.missing(role, workload, presets) ? undefined : lead.issue ?? models.issue(lead.provider, lead.model))}
             {#if broken}<small class="warn">{broken}</small>{/if}
             {#if lead.alternate?.standard}
               <small class="accent" title={'At ' + (ws.data?.reserve ?? 90) + '% usage, or when it is not available'}>Then {behind(lead.alternate).join(' → ')}</small>
@@ -142,8 +163,8 @@
           <div class="row buttons">
             {#if saved === role}
               <small class="row" role="status"><Status state="done" label="Saved" size="dense" written/></small>
-            {:else if !models.saved(role, workload)}
-              <small class="dim source">{ws.data?.role_defaults ? 'Default' : 'Host defaults'}</small>
+            {:else}
+              <SourceLine source={source(role, workload)}/>
             {/if}
             <Button aria-label={'Edit ' + role + ' preset'} onclick={() => edit(role)}><Pencil size={14}/> Edit</Button>
           </div>
@@ -154,7 +175,7 @@
   {/if}
 </section>
 {#if delivery}
-  <DeliveryDefaults close={ok => { delivery = false; if (ok) result = 'Delivery defaults saved' }}/>
+  <DeliveryDefaults {global} close={ok => { delivery = false; if (ok) result = 'Delivery defaults saved' }}/>
 {/if}
 {#snippet follow()}
   <div class="follow">
@@ -172,13 +193,13 @@
   <Dialog title={editing.role + ' · ' + workloads[editing.workload]} close={() => { if (!busy) editing = undefined }}>
     <form class="fields" onsubmit={e => { e.preventDefault(); void save(false) }}>
       <LeadFields role={editing.role} bind:provider bind:model bind:effort inherited={models.host(provider)} source="the host"/>
-      {#if provider === 'codex'}{@render follow()}{/if}
+      {#if !global && provider === 'codex'}{@render follow()}{/if}
       <Fallbacks role={editing.role} bind:leads={fallbacks} bind:unknown first={provider} inherit/>
-      {#if provider !== 'codex' && follower}{@render follow()}{/if}
+      {#if !global && provider !== 'codex' && follower}{@render follow()}{/if}
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="actions">
-        {#if models.saved(editing.role, editing.workload)}
-          <button type="button" class="link reset" disabled={busy} onclick={() => save(true)}>{ws.data?.role_defaults ? 'Back to default' : 'Use host defaults'}</button>
+        {#if own(editing.role, editing.workload)}
+          <button type="button" class="link reset" disabled={busy} onclick={() => save(true)}>{global ? 'Use suggested' : 'Use global default'}</button>
         {/if}
         <Button type="button" disabled={busy} onclick={() => editing = undefined}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={busy || !!issue}>Save preset</Button>

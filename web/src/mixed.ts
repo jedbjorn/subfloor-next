@@ -1,4 +1,4 @@
-import { models, providers, workloads, type Fallback, type Lead, type Workload } from './models.svelte'
+import { models, providers, workloads, type Fallback, type Lead, type Preset, type Workload } from './models.svelte'
 
 export type HelperChoice = {
   workload: Exclude<Workload, 'question'>
@@ -25,11 +25,11 @@ export type HelperReceipt = {
   })[]
 }
 
-export function helperChoices(): HelperChoice[] {
+export function helperChoices(from?: Preset[]): HelperChoice[] {
   const choices: HelperChoice[] = []
   for (const workload of ['quick', 'medium', 'big'] as const) {
-    if (!models.saved('DEV', workload)) continue
-    const { expected, expected_fallback } = models.request('DEV', { workload })
+    if (!models.saved('DEV', workload, from)) continue
+    const { expected, expected_fallback } = models.request('DEV', { workload }, from)
     choices.push({ workload, expected, expected_fallback })
   }
   return choices

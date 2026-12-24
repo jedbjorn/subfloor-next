@@ -16,6 +16,7 @@
   import DecisionSettings from './DecisionSettings.svelte'
   import ServerTurns from './ServerTurns.svelte'
   import CommandsDefault from './CommandsDefault.svelte'
+  import ServerDefaults from './ServerDefaults.svelte'
   import ProjectForm from './ProjectForm.svelte'
   import HelpLink from './HelpLink.svelte'
   import { api, message } from './api'
@@ -26,14 +27,14 @@
   import { attention } from './attention.svelte'
 
   let { global = false }: { global?: boolean } = $props()
-  type GlobalSection = 'general' | 'connections' | 'vault' | 'research' | 'server'
-  let globalSection = $state<GlobalSection>(ws.route.global === 'server' ? 'server' : ws.route.global === 'vault' ? 'vault' : 'general')
+  type GlobalSection = 'general' | 'defaults' | 'connections' | 'vault' | 'research' | 'server'
+  let globalSection = $state<GlobalSection>(ws.route.global && ws.route.global !== '1' ? ws.route.global : 'general')
   // An exposure finding's Rotate lands here while Global settings is open.
   $effect(() => { if (global && ws.route.global === 'vault') globalSection = 'vault' })
-  /** Server is in the address too: an update reloads the page and lands there again. */
+  /** Server and Defaults are in the address too: a reload lands there again, as an update's does. */
   function show(next: GlobalSection) {
     globalSection = next
-    ws.navigate({ global: next === 'server' ? 'server' : '1' })
+    ws.navigate({ global: next === 'server' || next === 'defaults' ? next : '1', preset: undefined })
   }
   /** A vault kind whose add form opens when Vault mounts, from Research → Add key. */
   let vaultAdd = $state<string>()
@@ -117,6 +118,7 @@
       <div class="page-tools">
         <Tabs label="Global settings sections">
           <NavItem pressed={globalSection === 'general'} onclick={() => show('general')}>General</NavItem>
+          <NavItem pressed={globalSection === 'defaults'} onclick={() => show('defaults')}>Defaults</NavItem>
           <NavItem pressed={globalSection === 'connections'} onclick={() => show('connections')}
             aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
           {#if vault}
@@ -136,6 +138,12 @@
     {/if}
     {#if section === 'presets'}
       <PresetEditor/>
+    {:else if section === 'defaults'}
+      <PresetEditor global/>
+      {#if ws.data!.is_owner}
+        <ServerDefaults/>
+        <CommandsDefault/>
+      {/if}
     {:else if section === 'github' && ws.project?.role === 'admin'}
       {#await import('./GitHubSettings.svelte')}
         <p class="dim" role="status">Opening GitHub settings…</p>
@@ -227,7 +235,6 @@
             </form>
           </Card>
           <ChatHistorySettings/>
-          {#if global && ws.data?.is_owner}<CommandsDefault/>{/if}
         </div>
       </div>
     {/if}
