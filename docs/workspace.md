@@ -37,6 +37,8 @@ To return to v1, let active Next work finish or stop it deliberately. Preserve c
 
 Select the **Subfloor logo** at the top left. Search by name or checkout path, then choose a project. In the same window, returning to a project brings back its last page and selected chat or draft. Save anything important before reloading or quitting.
 
+Projects are listed by when you last used them on this device. **Star** one to keep it on top. Stars stay in this browser or app.
+
 The drawer summarizes your work on this server. When several things are happening, the first matching indicator wins.
 
 | Indicator | What it means |
