@@ -277,6 +277,7 @@ pub(crate) fn routes() -> Router<App> {
     Router::new()
         .route("/api/projects/{id}/rules", get(show).post(save))
         .route("/api/projects/{id}/rules/{rule}/remove", post(remove))
+        .route("/api/projects/{id}/instruction-files", get(files))
         .route("/api/projects/{id}/instruction-files/sorted", post(sorted))
 }
 
@@ -297,13 +298,19 @@ async fn show(
     .bind(teammates::owner(&app))
     .fetch_all(&app.db)
     .await?;
-    // Only an admin can have the files gone through.
-    let files = if access(&app, project, &login, true).await.is_ok() {
-        project_guidance::waiting(&app, project, &login).await?
-    } else {
-        Vec::new()
-    };
-    Ok(Json(json!({"rules":rules,"files":files})))
+    Ok(Json(json!({"rules":rules})))
+}
+
+/// The project's instruction files nobody has gone through, for an admin.
+/// It looks into the repository, so a page asks once and not with every change.
+async fn files(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(project): Path<Uuid>,
+) -> Api {
+    access(&app, project, &login, true).await?;
+    let files = project_guidance::waiting(&app, project, &login).await?;
+    Ok(Json(json!({"files":files})))
 }
 
 #[derive(Deserialize)]

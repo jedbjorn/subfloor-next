@@ -330,9 +330,10 @@ A Team member can start a fresh read-only consultation with `POST /runs` under t
 | POST `/streams` | Save a stream with name and purpose. |
 | POST `/split` | Parent ID and children with name, purpose and feature ID array under `features`. Transaction moves every card once. |
 | GET `/stream-splits/{run_id}` | The requesting operator’s planning result with `stream_id,number,name,stale,children`. A null draft leaves the recommendation in chat. |
-| GET `/rules` | `{rules:[{id,body,proposed,changed_by,changed_at}],files:[name]}`. `changed_by` is null for a project's sole member. `files` names the repository's own instruction files nobody has gone through yet, for admins only. |
+| GET `/rules` | `{rules:[{id,body,proposed,changed_by,changed_at}]}`. `changed_by` is null for a project's sole member. |
 | POST `/rules` | Admin: `{id?,body}` adds a [project rule](workspace.md#project-rules) or replaces its text, up to 4 KiB. The ID of a proposal accepts it. |
 | POST `/rules/{rule_id}/remove` | Admin: `{}` removes a rule or dismisses a proposal. |
+| GET `/instruction-files` | Admin: `{files:[name]}`, the repository's own instruction files nobody has gone through yet. |
 | POST `/instruction-files/sorted` | Admin: `{}` says the instruction files need no more reading. |
 | POST `/decisions` | `{body,supersedes?}`. Admin publishes, user proposes. `POST /api/decisions/{id}/accept {}` accepts a proposal as admin. |
 | GET `/decisions/record` | For the current login: `{noted,submitted,undone,by_hand,undone_decisions:[{id,number,title,body,undone_at}]}`. |

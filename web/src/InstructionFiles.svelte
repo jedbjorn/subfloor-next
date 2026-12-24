@@ -2,7 +2,7 @@
   import FileText from '@lucide/svelte/icons/file-text'
   import { api, message } from './api'
   import { hasDraft, startDraft } from './drafts'
-  import { listed, loadRules } from './projectRules'
+  import { listed, loadFiles } from './projectRules'
   import { workspace as ws } from './workspace.svelte'
   import { Button } from './lib/ui'
 
@@ -11,19 +11,20 @@
   let files = $state.raw<string[]>([])
   let busy = $state(false)
   let error = $state('')
-  let project = $derived(ws.project!)
+  let id = $derived(ws.project!.id)
+  let admin = $derived(ws.project!.role === 'admin')
   $effect(() => {
-    ws.receivedAt
-    if (project.role !== 'admin') { files = []; return }
+    files = []
+    if (!admin) return
     const controller = new AbortController()
-    loadRules(project.id, controller.signal).then(found => files = found.files).catch(() => {})
+    loadFiles(id, controller.signal).then(found => files = found.files).catch(() => {})
     return () => controller.abort()
   })
   async function skip() {
     busy = true
     error = ''
     try {
-      await api('/projects/' + project.id + '/instruction-files/sorted', {})
+      await api('/projects/' + id + '/instruction-files/sorted', {})
       files = []
     } catch (e) {
       error = message(e)

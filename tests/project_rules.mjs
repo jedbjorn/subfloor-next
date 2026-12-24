@@ -97,7 +97,7 @@ export async function projectRules(page, browser, url, data, shot) {
   await page.getByRole('button', { name: 'Send message' }).click()
   assert.equal((await sent).postDataJSON().starter, 'read-instructions')
   for (let i = 0; i < 100; i++) {
-    const left = await (await page.request.get(url + '/api/projects/' + data.project + '/rules')).json()
+    const left = await (await page.request.get(url + '/api/projects/' + data.project + '/instruction-files')).json()
     if (!left.files.length) break
     assert(i < 99, 'the notice stays after ADM went through them')
     await page.waitForTimeout(200)

@@ -77,9 +77,12 @@ def exercise(h, project, fresh):
     def rules(remote=None):
         return api(url + "/rules", remote=remote)
 
+    def files():
+        return api(url + "/instruction-files")["files"]
+
     # ---- Nothing without a rule, and only an admin saves one.
     api(url + "/members", {"login": h.USER, "role": "user"})
-    assert rules() == {"rules": [], "files": []}
+    assert rules() == {"rules": []} and files() == []
     ask("What is here?")
     row, = given()
     assert not row["rules"] and "roject rules" not in row["prompt"].split("Current operator request:")[0], row["prompt"]
@@ -193,7 +196,8 @@ def exercise(h, project, fresh):
     (root / "CLAUDE.md").write_text("@AGENTS.md\n")
     ops_admin.git(root, "add", "AGENTS.md", "CLAUDE.md")
     ops_admin.git(root, "commit", "-qm", "Instruction files")
-    assert rules()["files"] == ["AGENTS.md"] and rules(h.USER)["files"] == []
+    assert files() == ["AGENTS.md"]
+    api(url + "/instruction-files", remote=h.USER, status=403)
     for selection in ALL:
         ask("What is here?", selection)
         row, = given()
@@ -202,13 +206,13 @@ def exercise(h, project, fresh):
     turn = ask("Go through them.", role="ADM", starter="read-instructions", request_id=str(uuid.uuid4()))
     row, = given()
     assert "AGENTS.md" in row["prompt"] and FILES not in row["prompt"] and "read-instructions" in turn["skills"]
-    assert rules()["files"] == [], "ADM went through them"
+    assert files() == [], "ADM went through them"
     api(url + "/runs", {"kind": "ask", "role": "ADM", "prompt": "x", "selection": CODEX, "starter": "read-instructions"},
         remote=h.USER, status=400)
     sql(f"UPDATE projects SET instructions_sorted_at=NULL WHERE id='{pid}'")
-    assert rules()["files"] == ["AGENTS.md"]
+    assert files() == ["AGENTS.md"]
     api(url + "/instruction-files/sorted", {})
-    assert rules()["files"] == []
+    assert files() == []
     assert ops_admin.git(root, "rev-parse", "HEAD") == before and ops_admin.git(root, "status", "--porcelain") == ""
     assert (root / "AGENTS.md").read_text() == FILES + "\n"
     print("✓ A repository's instruction files reach no turn, are offered to an admin once and stay as they are", flush=True)

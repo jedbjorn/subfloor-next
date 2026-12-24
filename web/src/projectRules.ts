@@ -12,14 +12,12 @@ export interface ProjectRule {
   changed_at: string
 }
 
-export interface ProjectRules {
-  rules: ProjectRule[]
-  /** Instruction files nobody has gone through yet. Admins only. */
-  files: string[]
-}
-
 export const loadRules = (project: string, signal?: AbortSignal) =>
-  api<ProjectRules>('/projects/' + project + '/rules', undefined, signal)
+  api<{ rules: ProjectRule[] }>('/projects/' + project + '/rules', undefined, signal)
+
+/** Instruction files nobody has gone through yet. Admins only. */
+export const loadFiles = (project: string, signal?: AbortSignal) =>
+  api<{ files: string[] }>('/projects/' + project + '/instruction-files', undefined, signal)
 
 /** "A", "A and B", "A, B and C". */
 export function listed(names: string[]) {
