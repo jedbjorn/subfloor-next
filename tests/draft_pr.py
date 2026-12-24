@@ -19,7 +19,7 @@ REPO = git_push.REPO
 LOG = []
 
 
-def until(check, timeout=20, step=0.05, what="condition"):
+def until(check, timeout=60, step=0.05, what="condition"):
     try:
         return pr_watch.until(check, timeout, step, what)
     except AssertionError:

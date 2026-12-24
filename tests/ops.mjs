@@ -7,7 +7,12 @@ import { pickModel, modelValue, runsOn } from './model_field.mjs'
 export async function operations(page, browser, url, { repo, guest, head, offline, trust, config }, shot) {
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
   const click = name => button(name).click()
-  const send = () => click('Send message')
+  const send = () => click('Send message').catch(async error => {
+    // A disabled button says why only in the text around it.
+    console.log('Composer:', await page.locator('form, .composer').allInnerTexts(),
+      await page.locator('textarea').evaluateAll(all => all.map(one => [one.value, one.disabled])))
+    throw error
+  })
   const trayCheckIn = () => page.evaluate(() => {
     window.dispatchEvent(new Event('subfloor:check-in'))
     return new Promise(requestAnimationFrame)
@@ -380,6 +385,8 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await prompt.fill('Check the other machine.')
   await send()
   await page.getByRole('complementary', { name: 'Questions from ADM, 1 open' }).getByText(/Which dev machine should I check/).waitFor()
+  // Words typed while the turn still runs wait for a tap once it has ended.
+  await page.getByText(/Live · Codex/).waitFor({ state: 'detached' })
   await prompt.fill('Steer machine setup')
   await count(2)
   await click('Check in')

@@ -14,7 +14,8 @@ def leave(prompt):
     arg, mode = found[-1]
     subprocess.Popen(["/bin/sh", "-c", f"sleep {arg} & setsid sleep {arg} & (setsid sh -c 'sleep {arg} & sleep {arg}' &)"],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(.5)
+    # Long enough for a busy machine to see all four before a turn that ends.
+    time.sleep(1.5 if mode == "ends" else .5)
     if mode == "stays":
         time.sleep(120)
     if mode == "pauses":

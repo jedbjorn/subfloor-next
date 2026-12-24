@@ -174,10 +174,21 @@ def exercise(h, project):
     r = done["delivery"]["rounds"][0]
     assert r["reviewer"] == {"provider": "claude", "model": "haiku", "effort": "low"} and r["route_reason"] == "switched by you"
     route(done, {"role": "REV", "provider": "claude", "model": "haiku"}, status=409)
+    def switching():
+        """A running step that has already written a file."""
+        def written():
+            return set((h.state / "worktrees").glob("*/partial.txt"))
+        before = written()
+        row = launch("Fix addition. SWITCH_HOLD")
+        h.await_input(row, lambda item: item["status"] == "running" and item["delivery"]["stage"] == "development")
+        end = time.monotonic() + 25
+        while not written() - before:
+            assert time.monotonic() < end, "the step wrote nothing"
+            time.sleep(.1)
+        return row
+
     # Stop the running step and continue it on the pick, in the same checkout.
-    row = launch("Fix addition. SWITCH_HOLD")
-    h.await_input(row, lambda item: item["status"] == "running" and item["delivery"]["stage"] == "development")
-    time.sleep(1)
+    row = switching()
     assert route(row, {"role": "DEV", "provider": "codex", "model": codex_model, "now": True}) == \
         {"ok": True, "stopping": True}
     done = wait(row, "verified", timeout=120)
@@ -185,9 +196,7 @@ def exercise(h, project):
     assert r["developer"]["provider"] == "codex" and r["dev_route_reason"] == "switched by you", r
     assert "partial.txt" in done["diff"] and not done["delivery"].get("paused")
     # OpenCode, from the vault's list, takes over a running Claude Code step.
-    row = launch("Fix addition. SWITCH_HOLD")
-    h.await_input(row, lambda item: item["status"] == "running" and item["delivery"]["stage"] == "development")
-    time.sleep(1)
+    row = switching()
     opencode_model = request("models/available")["opencode"]["models"][0]
     error = route(row, {"role": "REV", "provider": "opencode", "model": "demo/not-listed"}, status=400)["error"]
     assert "not in the current list" in error, error
