@@ -29,7 +29,7 @@ SELECT jsonb_build_object(
     WHERE d.project_id=$1 ORDER BY updated_at DESC,frozen,id) d),
  'flags',ARRAY(SELECT to_jsonb(t)||jsonb_build_object('number',n.number,
         'changed_by',credit(n.changed_by,n.changed_via,(SELECT sole_member($1)),$3))
-    FROM flags t JOIN flag_numbers n ON n.flag_id=t.id WHERE t.project_id=$1 ORDER BY updated_at DESC),
+    FROM flags t JOIN flag_numbers n ON n.flag_id=t.id WHERE t.project_id=$1 ORDER BY updated_at DESC,t.id),
  'runs',ARRAY(SELECT to_jsonb(r) FROM (
     SELECT r.id,r.feature_id,r.conversation_id,r.created_at,r.kind,r.status,w.work_ref,w.feature_ref
     FROM runs r JOIN conversations c ON r.conversation_id=c.id

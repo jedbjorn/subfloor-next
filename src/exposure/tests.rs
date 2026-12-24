@@ -111,6 +111,11 @@ fn findings_store() {
             .await
             .unwrap();
         template.close().await;
+        // A connection the pool gave up can outlive it. A copy needs none open.
+        sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname LIKE 'template\\_%' AND pid<>pg_backend_pid()")
+            .execute(&admin)
+            .await
+            .unwrap();
         let mut n = 0;
         let mut case = async || {
             n += 1;
