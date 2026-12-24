@@ -302,7 +302,7 @@ def check(h, project, fresh):
     assert asking["asked"] == {"count": 1, "open": 1} and "Which currency?" not in asking["answer"]
     asked, = [q for q in request("questions")["questions"] if q["run_id"] == asking["id"]]
     assert asked["question"] == "Which currency?" and asked["options"][0] == {"label": "Yes", "description": "", "recommended": True}
-    request("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": asked["id"], "choice": 1, "comment": "Euros"}]})
+    request("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": asked["id"], "version": asked["version"], "choice": 1, "comment": "Euros"}]})
     for _ in range(200):
         rows = request("state?conversation=" + asking["conversation_id"])["runs"]
         if len(rows) == 2 and all(r["status"] == "complete" for r in rows):

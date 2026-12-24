@@ -100,7 +100,7 @@ def exercise(h, repo):
         rows = waiting(turn)
         assert len(rows) == len(values) and "ses_" not in str(rows), rows
         api("questions/submit", {"id":str(uuid.uuid4()), "answers":[
-            dict(id=q["id"], choice=choice, comment=text) for q,(choice,text) in zip(rows,values)]})
+            dict(id=q["id"], version=q["version"], choice=choice, comment=text) for q,(choice,text) in zip(rows,values)]})
 
     run = ask(ASK)
     h.await_input(run, lambda r:ASKED.is_set() and r["input_open"])
@@ -127,7 +127,7 @@ def exercise(h, repo):
     api("runs/"+cancelled["id"]+"/cancel",{})
     stopped = h.wait_for(cancelled, "cancelled")
     assert stopped["asked"] == {"count":1,"open":1} and tools(calls(CANCEL)[0]) == tools(initial)
-    api("questions/submit", {"id":str(uuid.uuid4()), "answers":[dict(id=waiting(cancelled)[0]["id"], agent=True)]})
+    api("questions/submit", {"id":str(uuid.uuid4()), "answers":[dict(id=waiting(cancelled)[0]["id"], version=1, agent=True)]})
     print("✓ A stopped ADM turn keeps its question open", flush=True)
 
     refused = h.wait_for(ask(SECRET), "complete")

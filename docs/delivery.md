@@ -247,7 +247,7 @@ A planner, a reviewer and a YOLO sprint do not wait. A step that needs a sign-in
 ./scripts/subfloor cli answer Q57 2 --comment "Keep it short"
 ```
 
-Use `--you-decide` or `--defer` instead of a choice. The same list shows commands that wait for you, with the `allow` and `deny` lines to run.
+Use `--you-decide` or `--defer` instead of a choice. A question that the agent rewrote is called `Q57.2`, so an answer never goes to a wording you haven't seen. The same list shows commands that wait for you, with the `allow` and `deny` lines to run.
 
 ## Progress and private timing
 
@@ -321,7 +321,7 @@ With your word, the server merges when all of this holds at the PR's current hea
 
 Until then the line under the PR says what it waits on: **Waiting for REV** when you gave your word during the review, **Waiting for checks**, **Checks failed · waiting for green**, **Needs your approval on GitHub** or **Blocked on GitHub** (both in Check in; Subfloor never approves and never tries a blocked merge), **Blocked by a repository rule** with its name, **Behind the base branch** or **Conflicts with the base branch** (a sprint or mini-sprint is synced by itself; fix other work on GitHub), or **Head changed since approval · not merging**. Waiting never fails the work.
 
-After the merge the server deletes the `sf/` branch and fetches the default branch into `refs/subfloor/base/<branch>` without handing the token to anything that reads the project's Git settings. New worktrees start from there when the checkout is on that branch and its commit is part of it, so local commits are never skipped. A clean checkout on the default branch moves forward and the integration check runs on the merge commit by itself; turn this off with `cli merge PROJECT_ID --follow-checkout off`. A checkout with local changes, local commits, Git filters such as LFS, or on another branch is left alone with one line saying so.
+After the merge the server deletes the `sf/` branch and fetches the default branch into `refs/subfloor/base/<branch>` without handing the token to anything that reads the project's Git settings. New worktrees start from there when the checkout is on that branch and its commit is part of it, so local commits are never skipped. A clean checkout on the default branch moves forward and the integration check runs on the merge commit by itself, in a sprint once PLN has concluded; turn this off with `cli merge PROJECT_ID --follow-checkout off`. A checkout with local changes, local commits, Git filters such as LFS, or on another branch is left alone with one line saying so.
 
 When GitHub fails, the work that owns the PR carries on. Server errors and timeouts wait longer each time, up to an hour. A rate limit waits for GitHub's reset. A refused or missing PR stops reading until the project's GitHub connection changes or you choose **Check now**. Settings → GitHub then says why and since when, at once for lost access and after 30 minutes for an unreachable GitHub. A signed check, status or PR delivery passed to `maintenance import` only makes the next read happen now.
 

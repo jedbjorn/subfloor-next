@@ -968,7 +968,9 @@ async fn execute(
     };
     // Reviewed work checks its settings when it starts or resumes, as it
     // did before its steps were separate turns.
+    let merged = a.delivery.as_ref().is_some_and(|p| p.is_merged());
     if a.kind != "ask"
+        && !merged
         && cut.is_none()
         && step.is_none_or(|s| s.opening)
         && (!a.settings_current || !runner::dev::current(&a.packs, &a.pack_versions))
@@ -998,8 +1000,13 @@ async fn execute(
         let machine=sqlx::query_as::<_,runner::dev::Machine>(
             "SELECT m.* FROM dev_machines m JOIN projects p ON p.machine_id=m.id
              WHERE p.id=$1 AND m.id=$2 AND p.environment_revision=(SELECT environment_revision FROM runs WHERE id=$3)"
-        ).bind(a.project_id).bind(a.machine_id).bind(id).fetch_one(&app.db).await?;
-        Some(runner::dev::Remote {
+        ).bind(a.project_id).bind(a.machine_id).bind(id).fetch_optional(&app.db).await?;
+        // The conclusion of merged work can do without a machine that changed since.
+        ensure!(
+            machine.is_some() || merged,
+            "Dev settings changed. Review settings and retry."
+        );
+        machine.map(|machine| runner::dev::Remote {
             db: app.db.clone(),
             machine,
             project: a.project_id,

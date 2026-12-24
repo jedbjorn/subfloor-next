@@ -184,6 +184,28 @@ pub(crate) async fn record(
     Ok(())
 }
 
+/// Clean the places kept before `detect::clean` knew every issuer, once, on
+/// the first start after that update.
+pub(crate) async fn tidy(db: &PgPool) -> sqlx::Result<()> {
+    let old: Vec<(Uuid, Value)> =
+        sqlx::query_as("SELECT id,sightings FROM exposure_findings WHERE NOT tidy")
+            .fetch_all(db)
+            .await?;
+    for (id, mut places) in old {
+        for place in places.as_array_mut().into_iter().flatten() {
+            if let Some(detail) = place["detail"].as_str() {
+                place["detail"] = json!(detect::clean(detail, 80));
+            }
+        }
+        sqlx::query("UPDATE exposure_findings SET sightings=$2,tidy=true WHERE id=$1")
+            .bind(id)
+            .bind(places)
+            .execute(db)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Note texts the scanner skipped because it was busy.
 pub(crate) async fn unscanned(app: &App, scope: Scope, skipped: u32) -> sqlx::Result<()> {
     let place = resolve(&app.db, scope).await?;

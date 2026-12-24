@@ -205,6 +205,24 @@ pub(super) fn real(text: &str, path: &str) -> Vec<(&'static str, Range<usize>)> 
     found
 }
 
+/// Everything that begins like a key of any issuer here, whole or cut off,
+/// for text that is kept: taking out too much costs nothing there. A name
+/// such as `npm_config_cache` has only small letters and stays.
+pub(super) fn like(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    for issuer in ISSUERS {
+        for (at, _) in text.match_indices(issuer.prefix) {
+            let from = at + issuer.prefix.len();
+            let word = run(&text[from..], |b| url_safe(b) || matches!(b, b'.' | b'/'));
+            let keyed = |b: u8| b.is_ascii_digit() || b.is_ascii_uppercase();
+            if starts(text, at) && word.len() >= 8 && word.bytes().any(keyed) {
+                found.push(at..from + word.len());
+            }
+        }
+    }
+    found
+}
+
 /// A key starts at the start of a word: never inside a longer word, a path
 /// segment or a base64 body. An escaped `\n` or `\t` before it counts as a
 /// break, since source files hold keys inside string literals.

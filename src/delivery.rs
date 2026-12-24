@@ -404,12 +404,14 @@ macro_rules! current_query {
     LEFT JOIN current_maintenance a ON a.run_id=r.id AND r.delivery->>'maintenance_base' IS NOT NULL
     WHERE r.id=$1 AND r.status='running' AND NOT r.cancel_requested
       AND (r.delivery->>'maintenance_base' IS NULL OR a.run_id IS NOT NULL)
-      AND NOT EXISTS (SELECT FROM decisions d WHERE d.id=ANY(r.session_decisions) AND d.status<>'active')
-      AND p.machine_id=r.machine_id AND p.dev=r.dev
-      AND p.verify=r.verify AND p.environment_revision=r.environment_revision
-      AND e.named_checks=r.named_checks AND (r.named_checks='[]' OR
-          (e.verify,e.packs,e.pack_versions,e.revit_year)=(r.verify,r.packs,r.pack_versions,r.revit_year))
-      AND (r.delivery->>'live_drive' IS NULL OR r.delivery->>'live_drive'=p.live_drive)
+      -- Merged work only needs its conclusion: nothing is checked or built any more.
+      AND (r.delivery->>'merged' IS NOT NULL OR (
+          NOT EXISTS (SELECT FROM decisions d WHERE d.id=ANY(r.session_decisions) AND d.status<>'active')
+          AND p.machine_id=r.machine_id AND p.dev=r.dev
+          AND p.verify=r.verify AND p.environment_revision=r.environment_revision
+          AND e.named_checks=r.named_checks AND (r.named_checks='[]' OR
+              (e.verify,e.packs,e.pack_versions,e.revit_year)=(r.verify,r.packs,r.pack_versions,r.revit_year))
+          AND (r.delivery->>'live_drive' IS NULL OR r.delivery->>'live_drive'=p.live_drive)))
     FOR NO KEY UPDATE OF r ",
             $project,
             " OF p FOR SHARE OF m"
@@ -458,6 +460,11 @@ impl Plan {
     /// Whether this Build is a mini-sprint.
     pub(crate) fn is_mini(&self) -> bool {
         self.agreed
+    }
+
+    /// It is on the default branch: what is left is PLN's conclusion.
+    pub(crate) fn is_merged(&self) -> bool {
+        self.merged.is_some()
     }
 }
 
@@ -584,7 +591,7 @@ impl Sprint<'_> {
         }
         // Confirm the approved tree before the transaction: the project row
         // is not held across this Git work. Only this run writes its worktree.
-        if status == "verified" {
+        if status == "verified" && !self.plan.is_merged() {
             runner::confirm_delivery(job, candidate).await?;
         }
         let mut tx = self.app.db.begin().await?;
@@ -660,8 +667,17 @@ impl Sprint<'_> {
                 snapshot.publish(&mut tx, self.id).await?;
             }
         }
+        // The check of its merge waited for the work to end.
+        sqlx::query(
+            "UPDATE merges m SET next_follow_at=now() FROM pull_requests p
+             WHERE p.id=m.pull_request AND p.run_id=$1 AND m.state='merged' AND m.followed_at IS NULL",
+        )
+        .bind(self.id)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         crate::github::draft::wake();
+        crate::github::merge::wake();
         Ok(())
     }
 

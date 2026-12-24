@@ -322,7 +322,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
     await page.waitForFunction(() => document.querySelector('[aria-label="Message DevOps"]').disabled)
     // The person's message does not settle the question; an answer does.
     const { questions } = await api('questions?ops=true')
-    await api('questions/submit', { id: crypto.randomUUID(), answers: [], defer: [{ id: questions.find(q => q.conversation_id === first.conversation_id).id }] })
+    await api('questions/submit', { id: crypto.randomUUID(), answers: [], defer: [{ id: questions.find(q => q.conversation_id === first.conversation_id).id, version: 1 }] })
     await count(1)
     assert.equal(opsCalls.at(-1).conversation_id, first.conversation_id)
     await trayCheckIn()

@@ -159,7 +159,41 @@ fn findings_store() {
         rotation_closes_and_handled_reopens(case().await).await;
         who_sees_and_handles(case().await).await;
         steps_mark_their_envelope_and_titles_are_cleaned(case().await).await;
+        places_kept_before_are_cleaned_once(case().await).await;
     });
+}
+
+async fn places_kept_before_are_cleaned_once(c: Case) {
+    let run = c.run(ALICE, Some(c.project), "deploy").await;
+    c.see(run, GITHUB, "777777777777", "shell").await;
+    c.see(run, GITHUB, "888888888888", "shell").await;
+    let key = format!("{}-{}", "glpat", "x7Kq2mVb9TzR4wLcY8nD");
+    // As the version before kept it, and a row of this one beside it.
+    c.exec(&format!(
+        "UPDATE exposure_findings SET tidy=fingerprint<>'777777777777',
+            sightings=jsonb_set(sightings,'{{0,detail}}',to_jsonb('deploy {key} now'::text))"
+    ))
+    .await;
+    tidy(&c.app.db).await.unwrap();
+    let details: Vec<String> = sqlx::query_scalar(
+        "SELECT sightings#>>'{0,detail}' FROM exposure_findings WHERE tidy ORDER BY fingerprint",
+    )
+    .fetch_all(&c.app.db)
+    .await
+    .unwrap();
+    assert_eq!(details[0], "deploy … now");
+    assert!(
+        details[1].contains(&key),
+        "cleaned once, not at every start"
+    );
+    let kept: Value = sqlx::query_scalar(
+        "SELECT sightings->0 FROM exposure_findings WHERE fingerprint='777777777777'",
+    )
+    .fetch_one(&c.app.db)
+    .await
+    .unwrap();
+    assert_eq!(kept["run"], json!(run));
+    assert_eq!(kept["surface"], "shell");
 }
 
 async fn repeats_collapse_with_the_last_ten_places(c: Case) {

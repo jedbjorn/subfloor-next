@@ -203,7 +203,7 @@ The operator's run includes `mixed_helpers:{choices,calls}`. Each call carries `
 
 ```ts
 type Question = {
-  id:string, number:number, project_id?:string, project_name?:string, role:Role, conversation_id?:string, chat?:string,
+  id:string, number:number, version:number, project_id?:string, project_name?:string, role:Role, conversation_id?:string, chat?:string,
   run_id?:string, list:number, position:number, topic:string, question:string, was?:string,
   options:{label:string,description?:string,recommended?:boolean}[],
   status:'open'|'answered'|'deferred'|'withdrawn', choice?:number, comment?:string, handed_back?:boolean,
@@ -212,7 +212,7 @@ type Question = {
 }
 ```
 
-`POST /api/questions/submit` takes `{id,conversation?,answers,defer?}`. `id` is a fresh client UUID; the same submission again changes nothing. An answer is `{id,choice?,comment?}` with a zero-based choice, or `{id,agent:true,comment?}` to hand it back. `defer` is a list of `{id,comment?}`. `conversation` is the chat the operator is in. A question that is settled already returns 409, someone else's 404. The reply has the settled `questions`. A deferred question can still be answered, which resolves its flag. Display the text as plain text.
+`POST /api/questions/submit` takes `{id,conversation?,answers,defer?}`. `id` is a fresh client UUID; the same submission again changes nothing. An answer is `{id,version,choice?,comment?}` with a zero-based choice, or `{id,version,agent:true,comment?}` to hand it back. `defer` is a list of `{id,version,comment?}`. `version` is the one the person saw; it goes up when the agent rewrites the question or its choices. If one differs, the reply is 409 and nothing is saved: read the questions again. `conversation` is the chat the operator is in. A question that is settled already returns 409, someone else's 404. The reply has the settled `questions`. A deferred question can still be answered, which resolves its flag. Display the text as plain text.
 
 A run carries `asked:{count,open}` for what it asked and `answers:[{id,place,delivered,created_ms,items}]` for what was sent back to it. `place` is `live`, `woke` or `read`. `GET /check-in` adds `asked`, one entry for each chat with open questions.
 

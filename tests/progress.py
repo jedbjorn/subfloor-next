@@ -369,7 +369,7 @@ def check(request, sql, wait, during, root, user, cli):
         open_one, = [q for q in request("questions")["questions"] if q["run_id"] == pending["id"]]
         time.sleep(.3)
         request("questions/submit", {"id": str(uuid.uuid4()), "answers": [
-            {"id": open_one["id"], "choice": 0, "comment": "Keep headings compact"}]})
+            {"id": open_one["id"], "version": open_one["version"], "choice": 0, "comment": "Keep headings compact"}]})
         during(pending, lambda r: r["progress"] != "DEV waits for your answer")
     done = wait(pending, "verified")
     clock = done["timing"]

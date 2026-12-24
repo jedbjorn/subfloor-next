@@ -295,20 +295,35 @@ def exercise(h, project, fresh):
             time.sleep(.05)
         return run
 
-    def passes_on(run, text):
+    def passes_on(run, text, answers=None):
         number = sql(f"SELECT number FROM work_labels WHERE run_id='{run['id']}'")
-        return turn("PLN", "MANAGE_DIRECTIVE " + json.dumps([{"do": "tell", "sprint": int(number), "text": text}]),
+        return turn("PLN", "MANAGE_DIRECTIVE " + json.dumps([{"do": "tell", "sprint": int(number), "text": text, **({"question": answers} if answers else {})}]),
                     selection={"provider": "claude", "model": "sonnet", "workload": "medium"})["answer"]
 
     for ask, text in ((steered, "Go ahead, finish now"), (question, "Go ahead and finish now"), (question, "Go ahead, finish now")):
         run = quick(ask, text)
-        passed = passes_on(run, text)
-        assert ": DEV " in passed, passed
+        asked = ask == question and "Q" + sql(f"SELECT number FROM waiting_questions WHERE run_id='{run['id']}'")
+        passed = passes_on(run, text, asked)
+        assert (": DEV has your answer." if asked else ": DEV gets it in the turn") in passed, passed
         held = finished(run, expect="verified", timeout=60)
         assert "launch" not in held and held["answer"].endswith(not_yet), (text, held["answer"])
     assert sql("SELECT count(*) FROM run_inputs WHERE passed_on") == "1"
     assert sql("SELECT count(*) FROM question_answers WHERE passed_on AND place='live'") == "2"
     assert sql("SELECT count(*) FROM questions WHERE status='answered' AND choice=1") == "1"
+    # Without a question named it is a message like any other, however many are open.
+    (h.fixture_home / "asks.json").write_text(json.dumps({question: {"dev": True, "steps": [{"questions": [
+        {"question": q, "options": [{"label": "Yes"}, {"label": "No"}]} for q in ("Wide?", "Long?")][:n]} for n in (1, 2)]}}))
+    run = quick(question, "Go ahead")
+    until = time.monotonic() + 20
+    while sql(f"SELECT count(*) FROM waiting_questions WHERE run_id='{run['id']}'") != "3":
+        assert time.monotonic() < until, "it never asked all"
+        time.sleep(.05)
+    assert passes_on(run, "Yes", "Q99999").endswith("Nothing changed. That is not an open question there.")
+    assert ": DEV gets it in the turn" in passes_on(run, "Use the metric system and finish now")
+    held = finished(run, expect="verified", timeout=60)
+    assert sql(f"SELECT count(*) FROM waiting_questions WHERE run_id='{run['id']}'") == "3" and "launch" not in held
+    assert sql(f"SELECT passed_on FROM run_inputs WHERE run_id='{run['id']}'") == "t"
+    sql(f"DELETE FROM questions WHERE run_id='{run['id']}'")
     run = quick(steered, "Go ahead, finish now")
     api("runs/" + run["id"] + "/steer", {"id": str(uuid.uuid4()), "body": "Go ahead, finish now"})
     own = finished(run, expect="verified", timeout=60)

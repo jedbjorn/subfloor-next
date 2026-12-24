@@ -1,5 +1,5 @@
 import { api, ApiError, message } from './api'
-import { answered, submission, type Question, type QuestionDraft } from './questions'
+import { answered, current, submission, type Question, type QuestionDraft } from './questions'
 import { compact } from './viewport.svelte'
 
 function stored<T>(key: string, fallback: T): T {
@@ -19,10 +19,22 @@ class Drafts {
     this.all = stored('sf-answers/' + user, {})
   }
   set(q: Question, change: Partial<QuestionDraft>) {
-    const next: QuestionDraft = { ...(this.all[q.id] ?? { comment: '' }), ...change, project: q.project_id }
+    const next: QuestionDraft = { ...(current(q, this.all[q.id]) ?? { comment: '' }), ...change, project: q.project_id, version: q.version }
     if (next.way || next.choice !== undefined || next.comment) this.all[q.id] = next
     else delete this.all[q.id]
     this.save()
+  }
+  /** Let go of picks made on a question that was rewritten since. */
+  follow(questions: Question[]) {
+    let changed = false
+    for (const q of questions) {
+      const [old, now] = [this.all[q.id], current(q, this.all[q.id])]
+      if (old === now) continue
+      changed = true
+      if (now) this.all[q.id] = now
+      else delete this.all[q.id]
+    }
+    if (changed) this.save()
   }
   drop(ids: string[]) {
     for (const id of ids) delete this.all[id]
@@ -49,12 +61,14 @@ export class Questions {
   /** The role whose questions to show once the next project is read. */
   private wanted?: string
   private seen = ''
+  private project?: string
   private request?: AbortController
 
   /** Read again when the server says that a question changed. */
   sync(user: string, project: string | undefined, mark: string) {
     drafts.open(user)
     const scope = user + '/' + (project ?? 'ops')
+    this.project = project
     if (scope !== this.scope) {
       this.flush()
       this.scope = scope
@@ -78,6 +92,7 @@ export class Questions {
       const { questions } = await api<{ questions: Question[] }>('/questions?' + (project ? 'project=' + project : 'ops=true'),
         undefined, AbortSignal.any([request.signal, AbortSignal.timeout(15000)]))
       if (request.signal.aborted) return
+      drafts.follow(questions)
       this.items = questions
       // What was settled elsewhere has no unsent answer any more. A deferred
       // one can still be answered from its flag.
@@ -149,7 +164,8 @@ export class Questions {
       return true
     } catch (e) {
       this.error = e instanceof ApiError && e.status < 500 ? message(e) : 'Couldn’t confirm. Your answers are still here.'
-      this.seen = ''
+      // It may have changed or been settled meanwhile: show how it is now.
+      void this.read(this.project)
       return false
     } finally { this.busy = false }
   }

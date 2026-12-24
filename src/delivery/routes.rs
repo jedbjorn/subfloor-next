@@ -60,7 +60,7 @@ pub(crate) async fn offer(
     project: Uuid,
     turn: Uuid,
 ) -> anyhow::Result<Option<Offer>> {
-    let sprints = sqlx::query_as::<_, (i32, String, Value, Value, Value, Value, bool, String)>(
+    let sprints = sqlx::query_as::<_, (i32, String, Value, Value, Value, Value, bool, String, Option<Value>)>(
         "SELECT w.number,w.title,coalesce(r.delivery,'null'),coalesce((SELECT jsonb_agg(jsonb_build_array(o.role,o.unit,o.provider,o.model,o.set_by)
                 ORDER BY o.created_at) FROM route_overrides o WHERE o.run_id=r.id),'[]'),
             -- Units with runs of their own wait at a limit by themselves.
@@ -75,7 +75,9 @@ pub(crate) async fn offer(
                 FROM work_items i LEFT JOIN runs u ON u.id=i.unit_run
                 LEFT JOIN LATERAL (SELECT fields FROM run_questions WHERE run_id=u.id AND status='pending'
                     ORDER BY created_at DESC LIMIT 1) q ON true
-                WHERE i.run_id=r.id),'[]'),r.on_hold,w.label
+                WHERE i.run_id=r.id),'[]'),r.on_hold,w.label,
+            (SELECT jsonb_agg('Q'||q.number||': '||left(q.body,300) ORDER BY q.created_at,q.position) FROM questions q
+                WHERE q.conversation_id=r.conversation_id AND q.status='open')
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN work_labels w ON w.run_id=r.id
          WHERE c.project_id=$1 AND c.owner_login=$2 AND r.sprint_run IS NULL
@@ -104,7 +106,7 @@ pub(crate) async fn offer(
     };
     let active: Vec<Value> = sprints
         .iter()
-        .map(|(number, title, plan, picks, waiting, units, on_hold, label)| {
+        .map(|(number, title, plan, picks, waiting, units, on_hold, label, asked)| {
             let pause = |p: &Value| {
                 json!({"seat":p["seat"],"unit":p["unit"],"provider":p["provider"],
                     "until":p["reset_at"].as_i64().map(clock)})
@@ -117,7 +119,7 @@ pub(crate) async fn offer(
             json!({"sprint":number,"kind":label,"title":title,"stage":plan["stage"],"paused":on_hold,"paused_at_limit":(!paused.is_empty()).then_some(paused),
                 "preset":{"PLN":lead(&plan["planner"]),"DEV":lead(&plan["rounds"][0]["developer"]),
                     "REV":lead(&plan["reviewer"])},
-                "picks":picks,"units":units})
+                "picks":picks,"units":units,"open_questions":asked})
         })
         .collect();
     let mut lists = serde_json::Map::new();
@@ -275,8 +277,13 @@ impl Offer {
                     out.join(" and ")
                 )
             }
-            Act::Tell { unit, text, .. } => {
-                let done = manage::tell(app, &self.login, id, *unit, text)
+            Act::Tell {
+                unit,
+                text,
+                question,
+                ..
+            } => {
+                let done = manage::tell(app, &self.login, id, *unit, text, question.as_ref())
                     .await
                     .map_err(why)?;
                 format!(
@@ -391,6 +398,6 @@ impl Offer {
     }
 }
 
-const ACTS: &str = r#"When it asks you to act on this work, reply the same way with "manage" in place of "route": a list of {"do":"pause","sprint":N,"unit":U} (no unit: all of it), {"do":"resume",…} (also to keep going after review rounds), {"do":"order","sprint":N,"units":[U,…]} (what starts first), {"do":"skip","sprint":N,"unit":U} (go on without a stuck unit and what needs it), {"do":"tell","sprint":N,"unit":U,"text":"…"} (answer or steer DEV, in the operator's sense). Changing the spec stays theirs, and so does merging, except what starting it already allowed."#;
+const ACTS: &str = r#"When it asks you to act on this work, reply the same way with "manage" in place of "route": a list of {"do":"pause","sprint":N,"unit":U} (no unit: all of it), {"do":"resume",…} (also to keep going after review rounds), {"do":"order","sprint":N,"units":[U,…]} (what starts first), {"do":"skip","sprint":N,"unit":U} (go on without a stuck unit and what needs it), {"do":"tell","sprint":N,"unit":U,"text":"…"} (steer DEV, in the operator's sense; add "question":"Q57" only when the text answers that open question of DEV). Changing the spec stays theirs, and so does merging, except what starting it already allowed."#;
 const NOTHING: &str = "Nothing changed.";
 const UNAVAILABLE: &str = "The server could not save it. Try again.";

@@ -1248,6 +1248,8 @@ struct Follow {
     owner: String,
     bound: Option<String>,
     revision: Option<i64>,
+    /// PLN's conclusion comes after the merge, so the work is still open.
+    unfinished: bool,
 }
 
 /// After a merge, in order and each once: delete the `sf/` branch, fetch
@@ -1257,7 +1259,8 @@ async fn follow(app: &App, id: Uuid) -> anyhow::Result<()> {
     let Some(f) = sqlx::query_as::<_, Follow>(
         "SELECT m.id,m.project_id,p.run_id,m.merge_sha,p.branch,p.number,p.repository,
             m.base_sha,p.base_sha AS pr_base,m.branch_deleted,m.checkout,m.integration,pj.path,
-            pj.follow_checkout,c.owner_login AS owner,g.repository AS bound,g.revision
+            pj.follow_checkout,c.owner_login AS owner,g.repository AS bound,g.revision,
+            r.status IN ('queued','running') OR (r.status='blocked' AND r.delivery->>'stage'='limited') AS unfinished
          FROM merges m JOIN pull_requests p ON p.id=m.pull_request
          JOIN projects pj ON pj.id=m.project_id
          JOIN runs r ON r.id=p.run_id JOIN conversations c ON c.id=r.conversation_id
@@ -1367,6 +1370,20 @@ async fn follow(app: &App, id: Uuid) -> anyhow::Result<()> {
     if !matches!(checkout.as_str(), "updated" | "current") || f.integration.is_some() {
         return done(app, &f, None).await;
     }
+    // The check is for the work as it ended, on a machine that is free of it.
+    // The end of the work looks here again (`delivery`).
+    if f.unfinished {
+        sqlx::query(
+            "UPDATE merges SET note=$2,next_follow_at=now()+$3*interval '1 second' WHERE id=$1",
+        )
+        .bind(f.id)
+        .bind("Integration check waits for the conclusion")
+        .bind(watch::secs(FOLLOW_RETRY))
+        .execute(&app.db)
+        .await?;
+        changed(app, f.project_id).await;
+        return Ok(());
+    }
     let head = crate::runner::acceptance::head(&f.path, &f.merge_sha).await;
     // The integration check is for the merge commit itself: a checkout with
     // later commits on top, or a base that moved past the merge, waits for
@@ -1420,10 +1437,11 @@ async fn done(app: &App, f: &Follow, note: Option<&str>) -> anyhow::Result<()> {
 async fn later(app: &App, f: &Follow, note: &str) -> anyhow::Result<()> {
     sqlx::query(
         "UPDATE merges SET note=$2,
-            followed_at=CASE WHEN extract(epoch FROM now()-merged_at)>$4 THEN now() END,
-            next_follow_at=CASE WHEN extract(epoch FROM now()-merged_at)>$4 THEN NULL
-                ELSE now()+$3*interval '1 second' END
-         WHERE id=$1",
+            followed_at=CASE WHEN tried>$4 THEN now() END,
+            next_follow_at=CASE WHEN tried>$4 THEN NULL ELSE now()+$3*interval '1 second' END
+         FROM (SELECT m.id AS merge,extract(epoch FROM now()-greatest(m.merged_at,r.finished_at)) AS tried
+             FROM merges m JOIN pull_requests p ON p.id=m.pull_request JOIN runs r ON r.id=p.run_id) t
+         WHERE id=$1 AND merge=id",
     )
     .bind(f.id)
     .bind(note)

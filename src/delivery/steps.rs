@@ -356,7 +356,7 @@ impl Sprint<'_> {
         let checks = (self.plan.planner.is_some() && !self.plan.agreed)
             || self.plan.live_drive.is_some()
             || self.plan.maintenance_base.is_some();
-        if checks && (self.opening || *next == Next::Plan) {
+        if checks && !self.plan.is_merged() && (self.opening || *next == Next::Plan) {
             self.probe = Some(self.inspect(job).await?);
         }
         Ok(())
@@ -469,9 +469,11 @@ impl Sprint<'_> {
                 }
                 let last = self.plan.rounds.len().saturating_sub(1);
                 let saved = self.saved_candidate(last).await?;
-                runner::confirm_delivery(job, &saved).await?;
-                if self.plan.merged.is_none() && self.checks_first().await? {
-                    return Ok(());
+                if !self.plan.is_merged() {
+                    runner::confirm_delivery(job, &saved).await?;
+                    if self.checks_first().await? {
+                        return Ok(());
+                    }
                 }
                 self.conclude(job, &saved, stop).await
             }

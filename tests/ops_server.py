@@ -251,7 +251,7 @@ def exercise(h, root):
         assert cid not in json.dumps(api("check-in", remote=user))
     assert check_in(1)["asked"] == [waits]
     assert not check_in(0, remote=h.USER)["recent"]
-    given = lambda: {"id": str(uuid.uuid4()), "answers": [{"id": waits["ids"][0], "choice": 0}]}
+    given = lambda: {"id": str(uuid.uuid4()), "answers": [{"id": waits["ids"][0], "version": 1, "choice": 0}]}
     api("questions/submit", given(), remote=h.USER, status=404)
 
     # Several turns run at once now; the rest of this fixture checks queueing behind one

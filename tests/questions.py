@@ -19,12 +19,12 @@ def script(*steps, **more):
 
 
 def answer(item, choice=None, comment=""):
-    return {"id": item["id"], "choice": choice, "comment": comment}
+    return {"id": item["id"], "version": item["version"], "choice": choice, "comment": comment}
 
 
 def submission(*answers, defer=(), conversation=None):
     return {"id": str(uuid.uuid4()), "conversation": conversation, "answers": list(answers),
-            "defer": [{"id": item["id"], "comment": ""} for item in defer]}
+            "defer": [{"id": item["id"], "version": item["version"], "comment": ""} for item in defer]}
 
 
 class Person:
@@ -176,7 +176,7 @@ def check(h, project, fresh, root):
     other = wait(other, "complete")["answer"]
     assert "Still open with the person" not in other and other.count("Round per line?") == 1, other
     assert "Other roles and stopped work wait for the person:" in other
-    me.send({"id": rounding["id"], "agent": True}, conversation=turn["conversation_id"])
+    me.send({"id": rounding["id"], "version": rounding["version"], "agent": True}, conversation=turn["conversation_id"])
     woken = me.after(turn)
     assert woken["answers"][0]["items"][0]["way"] == "agent" and len(me.turns(first["conversation_id"])) == 1
     note = told("claude")[-1]
@@ -198,6 +198,13 @@ def check(h, project, fresh, root):
     assert "Refused: Give “Alone?” 2 to 4 choices." in done["answer"] and secret not in json.dumps(me.listed())
     kept, *rest = me.open()
     assert kept["question"] == "Daily, weekly or monthly?" and kept["was"] == "Daily or weekly?" and kept["number"] == daily["number"]
+    # An answer to the wording from before is none to this one, and nothing beside it is sent.
+    assert (daily["version"], kept["version"]) == (1, 2)
+    for given in ([answer(daily, 1)], [{"id": daily["id"], "version": 1, "agent": True}], [answer(rest[0], 0), answer(daily, 0)]):
+        reply = api("questions/submit", submission(*given), status=409)
+        assert "changed. Look at it again before you" in reply["error"], reply
+    api("questions/submit", submission(defer=[daily]), status=409)
+    assert len(me.open()) == 1 + len(rest)
     for q in rest:
         me.send(answer(q, comment="No"))
         me.after(turn, 2)

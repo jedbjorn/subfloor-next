@@ -170,7 +170,7 @@ def exercise(h, root):
         rows = waiting(turn)
         assert len(rows) == len(values), rows
         api("questions/submit", {"id":str(uuid.uuid4()), "answers":[
-            {"id":q["id"], **({"choice":v} if isinstance(v,int) else {"comment":v})} for q,v in zip(rows,values)]})
+            {"id":q["id"], "version":q["version"], **({"choice":v} if isinstance(v,int) else {"comment":v})} for q,v in zip(rows,values)]})
 
     def ask(prompt, **extra):
         return api(url+"/runs", {"kind":"ask", "prompt":prompt,
@@ -217,7 +217,7 @@ def exercise(h, root):
     api("runs/"+cancel["id"]+"/cancel",{})
     stopped = h.wait_for(cancel,"cancelled")
     assert stopped["asked"] == {"count":1,"open":1}
-    api("questions/submit", {"id":str(uuid.uuid4()), "answers":[{"id":waiting(cancel)[0]["id"], "agent":True}]})
+    api("questions/submit", {"id":str(uuid.uuid4()), "answers":[{"id":waiting(cancel)[0]["id"], "version":1, "agent":True}]})
     print("✓ A stopped Codex turn keeps its question open", flush=True)
 
     helper, dev = lead("local-helper"), lead("local-build")

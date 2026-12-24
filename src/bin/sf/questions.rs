@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 #[derive(clap::Args)]
 pub(super) struct Answer {
-    /// The question's number from questions, such as Q57
+    /// The question's number from questions, such as Q57, or Q57.2 once it was rewritten
     question: String,
     /// The number of your choice
     #[arg(required_unless_present_any = ["comment", "you_decide", "defer"])]
@@ -28,7 +28,7 @@ async fn fetch(req: RequestBuilder) -> Result<Value> {
         200 => Ok(res.json().await?),
         400 | 413 => bail!("Choose one of the listed answers, or write a shorter comment."),
         403 | 404 => bail!("Unavailable. Check the server and the ID."),
-        409 => bail!("This is settled already. Check the chat."),
+        409 => bail!("This is settled already, or it changed. Check the list."),
         _ => bail!("Unconfirmed. Check the chat before retrying."),
     }
 }
@@ -37,6 +37,7 @@ async fn fetch(req: RequestBuilder) -> Result<Value> {
 struct Question {
     id: Uuid,
     number: i64,
+    version: i32,
     role: String,
     #[serde(default)]
     project_name: String,
@@ -82,6 +83,15 @@ fn place(parts: &[&str]) -> String {
 }
 
 impl Question {
+    /// What the list calls it and `answer` takes: a rewritten question has a
+    /// new name, so an answer never goes to a wording nobody saw.
+    fn name(&self) -> String {
+        match self.version {
+            1 => format!("Q{}", self.number),
+            n => format!("Q{}.{n}", self.number),
+        }
+    }
+
     fn show(&self) {
         let role = if self.role == "OPS" {
             "DevOps"
@@ -89,8 +99,8 @@ impl Question {
             &self.role
         };
         println!(
-            "Q{} · {}",
-            self.number,
+            "{} · {}",
+            self.name(),
             place(&[&self.project_name, role, &self.chat])
         );
         println!("  {}", single_line(&self.question));
@@ -118,7 +128,10 @@ pub(super) async fn list(client: &Client, base: &str, raw: bool) -> Result<()> {
         // controls or bidi overrides embedded in arbitrary project/chat names.
         use std::fmt::Write;
         let mut out = String::new();
-        let all = json!({"questions":questions,"held":held});
+        // One list of all that waits, as ever: a command has `fields`, a
+        // question its `number`.
+        let mut all = held.as_array().cloned().unwrap_or_default();
+        all.extend(questions.as_array().cloned().unwrap_or_default());
         for unit in serde_json::to_string(&all)?.encode_utf16() {
             if (32..=126).contains(&unit) {
                 out.push(unit as u8 as char);
@@ -153,20 +166,20 @@ pub(super) async fn list(client: &Client, base: &str, raw: bool) -> Result<()> {
     }
     if let Some(first) = questions.first() {
         println!(
-            "\nanswer Q{} 1 --comment \"…\", or --you-decide, or --defer. Keep secrets out.",
-            first.number
+            "\nanswer {} 1 --comment \"…\", or --you-decide, or --defer. Keep secrets out.",
+            first.name()
         );
     }
     Ok(())
 }
 
 /// What `answer` sends for one question.
-fn body(answer: &Answer, id: Uuid, choices: usize) -> Result<Value> {
+fn body(answer: &Answer, id: Uuid, version: i32, choices: usize) -> Result<Value> {
     let comment = answer.comment.clone().unwrap_or_default();
     Ok(if answer.defer {
-        json!({"id":Uuid::new_v4(),"defer":[{"id":id,"comment":comment}]})
+        json!({"id":Uuid::new_v4(),"defer":[{"id":id,"version":version,"comment":comment}]})
     } else if answer.you_decide {
-        json!({"id":Uuid::new_v4(),"answers":[{"id":id,"agent":true,"comment":comment}]})
+        json!({"id":Uuid::new_v4(),"answers":[{"id":id,"version":version,"agent":true,"comment":comment}]})
     } else {
         let choice = answer
             .choice
@@ -180,23 +193,30 @@ fn body(answer: &Answer, id: Uuid, choices: usize) -> Result<Value> {
                     })
             })
             .transpose()?;
-        json!({"id":Uuid::new_v4(),"answers":[{"id":id,"choice":choice,"comment":comment}]})
+        json!({"id":Uuid::new_v4(),"answers":[{"id":id,"version":version,"choice":choice,"comment":comment}]})
     })
 }
 
 impl Answer {
     pub(super) async fn submit(self, client: &Client, base: &str) -> Result<()> {
-        let number: i64 = self
-            .question
-            .trim_start_matches(['Q', 'q'])
-            .parse()
+        let name = self.question.trim_start_matches(['Q', 'q']);
+        let (number, version) = name.split_once('.').unwrap_or((name, "1"));
+        let (number, version) = number
+            .parse::<i64>()
+            .ok()
+            .zip(version.parse::<i32>().ok())
             .context("Name a question from the list, such as Q57.")?;
         let questions = serde_json::from_value::<Vec<Question>>(open(client, base).await?)?;
         let question = questions
             .iter()
             .find(|q| q.number == number)
             .context("This question is not open. Check the list.")?;
-        let body = body(&self, question.id, question.options.len())?;
+        ensure!(
+            question.version == version,
+            "This question changed. It is {} now: check the list.",
+            question.name()
+        );
+        let body = body(&self, question.id, version, question.options.len())?;
         // The same submission again changes nothing.
         let url = format!("{base}/questions/submit");
         let mut receipt = fetch(client.post(&url).json(&body)).await;
@@ -264,16 +284,16 @@ mod tests {
             defer,
         };
         let id = Uuid::new_v4();
-        let sent = body(&make(Some(2), Some("Soon"), false, false), id, 3).unwrap();
+        let sent = body(&make(Some(2), Some("Soon"), false, false), id, 2, 3).unwrap();
         assert_eq!(
             sent["answers"][0],
-            json!({"id":id,"choice":1,"comment":"Soon"})
+            json!({"id":id,"version":2,"choice":1,"comment":"Soon"})
         );
-        assert!(body(&make(Some(4), None, false, false), id, 3).is_err());
-        assert!(body(&make(Some(0), None, false, false), id, 3).is_err());
-        let sent = body(&make(None, None, true, false), id, 3).unwrap();
+        assert!(body(&make(Some(4), None, false, false), id, 1, 3).is_err());
+        assert!(body(&make(Some(0), None, false, false), id, 1, 3).is_err());
+        let sent = body(&make(None, None, true, false), id, 1, 3).unwrap();
         assert_eq!(sent["answers"][0]["agent"], true);
-        let sent = body(&make(None, None, false, true), id, 3).unwrap();
+        let sent = body(&make(None, None, false, true), id, 1, 3).unwrap();
         assert_eq!(sent["defer"][0]["id"], json!(id));
     }
 }

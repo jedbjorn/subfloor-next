@@ -190,7 +190,7 @@ def exercise(h, root):
         rows = waiting(turn)
         assert len(rows) == len(values), rows
         api("questions/submit", {"id":str(uuid.uuid4()), "answers":[
-            dict(id=q["id"], choice=choice, comment=text) for q,(choice,text) in zip(rows,values)]})
+            dict(id=q["id"], version=q["version"], choice=choice, comment=text) for q,(choice,text) in zip(rows,values)]})
 
     first = ask(ASK)
     steer(first, "before", BEFORE)
@@ -233,7 +233,7 @@ def exercise(h, root):
     api("runs/"+cancelled["id"]+"/cancel",{})
     stopped = h.wait_for(cancelled,"cancelled")
     assert stopped["asked"] == {"count":1,"open":1} and len(waiting(cancelled)) == 1
-    api("questions/submit", {"id":str(uuid.uuid4()), "answers":[dict(id=waiting(cancelled)[0]["id"], agent=True)]})
+    api("questions/submit", {"id":str(uuid.uuid4()), "answers":[dict(id=waiting(cancelled)[0]["id"], version=1, agent=True)]})
     print("✓ A stopped turn keeps its question open",flush=True)
 
     dev = dict(selection, workload="medium")

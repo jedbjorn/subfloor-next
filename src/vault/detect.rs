@@ -323,10 +323,12 @@ pub(crate) fn allow_digest(repository: &str, value: &str) -> String {
         .collect()
 }
 
-/// `text` with every finding replaced by `…`, whitespace folded, at most
-/// `max` characters: safe to keep as "where it appeared".
+/// `text` with every finding and everything that begins like a key replaced
+/// by `…`, whitespace folded, at most `max` characters: safe to keep as
+/// "where it appeared".
 pub(crate) fn clean(text: &str, max: usize) -> String {
     let mut ranges: Vec<Range<usize>> = detect(text).into_iter().map(|h| h.range).collect();
+    ranges.extend(issuers::like(text));
     ranges.sort_by_key(|r| r.start);
     let mut out = String::with_capacity(text.len().min(max * 4));
     let mut done = 0;
@@ -766,6 +768,32 @@ mod tests {
         assert!(!cleaned.contains(&github()) && !cleaned.contains("Hunter2"));
         assert!(cleaned.starts_with("cat … | grep"), "{cleaned}");
         assert_eq!(clean("a  b\n c", 3), "a …");
+    }
+
+    #[test]
+    fn a_kept_command_shows_no_key_of_any_issuer() {
+        // Whole, and cut off as an earlier version kept it.
+        for (prefix, rest) in [
+            ("glpat", "-x7Kq2mVb9TzR4wLcY8nD"),
+            ("sk_live", "_51Hq8xKv2LmPz7RtYw3NbCd"),
+            ("npm", "_a8Fk2Lm9Qx4Tz7Vb1Nc6Rd3Hs5Jw0Gy2Pe"),
+            ("hf", "_QwErTyUiOpAsDfGhJkLzXcVbNmQwErTyUi"),
+            ("dop_v1", "_4f9a2c7e1b8d"),
+        ] {
+            let key = format!("{prefix}{rest}");
+            let cut = &key[..prefix.len() + 10];
+            for text in [
+                format!("deploy --token={key} now"),
+                format!("git clone https://oauth2:{key}@example.com/a.git"),
+                format!("export KEY='{cut}"),
+            ] {
+                let kept = clean(&text, 80);
+                assert!(!kept.contains(&rest[..9]), "{kept}");
+                assert_eq!(clean(&kept, 80), kept);
+            }
+        }
+        let plain = "npm_config_cache=x npm ci && hf_hub_download sk-learn-contrib SG.md";
+        assert_eq!(clean(plain, 80), plain);
     }
 
     #[test]

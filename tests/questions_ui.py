@@ -16,6 +16,9 @@ def check(h, project, fresh, root):
             question("Which currency do the totals use?", "Currency", [{"label": "Euro"}, {"label": "Dollar"}, {"label": "Both"}])]}, {"await": str(ready)}]},
         "Plan the export.": {"steps": [{"questions": [
             question(f"Which rule applies to column {n} of the export?", f"Column {n}") for n in range(1, 13)]}]},
+        "Turn the choices of column 12 around.": {"steps": [{"questions": [
+            question("Which rule applies to column 12 of the export?", "Column 12", [{"label": "Full details"}, {"label": "Summary first"}],
+                     replaces="Q15")]}]},
     }
     (Path(h.env["CODEX_HOME"]) / "asks.json").write_text(json.dumps(asks))
     data = {"project": project["id"], "ready": str(ready)}

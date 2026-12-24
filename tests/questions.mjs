@@ -165,6 +165,21 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   assert.equal(await widget.count(), 0)
   console.log('✓ A new chat of the same role shows what is open from earlier chats')
 
+  // The agent turns the choices of a question around: the pick on it goes, the words stay.
+  await page.goto(url + '/?conversation=' + second.conversation_id)
+  await card('Question 12, Column 12').getByRole('button', { name: /^2 of 2: Full details/ }).click()
+  await card('Question 12, Column 12').getByLabel('Comment on question 12').fill('As in the contract')
+  await card('Question 11, Column 11').getByRole('button', { name: /^1 of 2/ }).click()
+  await start('Turn the choices of column 12 around.')
+  await card('Question 12, Column 12').getByRole('button', { name: /^2 of 2: Summary first/ }).waitFor()
+  assert.equal(await card('Question 12, Column 12').locator('.opt[aria-pressed=true]').count(), 0)
+  assert.equal(await card('Question 12, Column 12').getByLabel('Comment on question 12').inputValue(), 'As in the contract')
+  assert.equal(await card('Question 11, Column 11').locator('.opt[aria-pressed=true]').count(), 1)
+  await picture('questions-changed')
+  await card('Question 12, Column 12').getByLabel('Comment on question 12').fill('')
+  await card('Question 11, Column 11').getByRole('button', { name: /^1 of 2/ }).click()
+  console.log('✓ A rewritten question lets go of the pick made on the old one')
+
   // A phone: only the widget until the person opens it, then the whole chat.
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   const issues = []

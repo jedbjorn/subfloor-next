@@ -241,7 +241,7 @@ def launch_trial(env, script, bus, daemon, screen, window, wait_until, hide, mai
         prompt = "Which dev machine should I check?"
 
         def settle(row):
-            api("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": q, "choice": 0} for q in row["ids"]]})
+            api("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": q, "version": 1, "choice": 0} for q in row["ids"]]})
 
         ops = api("ops/runs", {"request_id": str(uuid.uuid4()),
                                "prompt": "Prepare a dev machine\nCHECK_IN_QUESTION " + prompt})
@@ -258,8 +258,9 @@ def launch_trial(env, script, bus, daemon, screen, window, wait_until, hide, mai
         check_drawer(screen, first, prompt, wait_until,
                      filename="desktop-trial-ops.png")
         settle(row)
-        wait_until(lambda: api("status")["running"] == 0)
-        assert api("status") == {"running": 0, "action_needed": 0}
+        # The answer wakes the chat a moment later.
+        wait_until(lambda: api("status") == {"running": 0, "action_needed": 0}
+                   and pilot.host.sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0")
         assert "asked" not in api("check-in")
         hide(target)
         print("✓ Trial tray opened an open DevOps question on an empty server", flush=True)

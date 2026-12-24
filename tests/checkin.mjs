@@ -358,7 +358,7 @@ try {
   assert.equal(await row('Adjust discount limits').count(), 0)
   const { questions: [open] } = await api('questions?project=' + other)
   assert.equal(open.run_id, ask.id)
-  await api('questions/submit', {id:crypto.randomUUID(), answers:[], defer:[{id:open.id}]})
+  await api('questions/submit', {id:crypto.randomUUID(), answers:[], defer:[{id:open.id, version:open.version}]})
   await panel.getByText('No questions waiting.').waitFor()
   console.log('✓ Reviewed build, mode, empty composer, exact set-aside and dismissal across reloads')
 

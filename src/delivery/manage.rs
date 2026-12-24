@@ -9,7 +9,7 @@ use axum::{
     extract::{Path, State as Shared},
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -40,6 +40,10 @@ pub(super) enum Act {
         #[serde(default)]
         unit: Option<i32>,
         text: String,
+        /// The open question this answers, such as "Q57". Left out, it is a
+        /// message like any other.
+        #[serde(default)]
+        question: Option<Value>,
     },
 }
 
@@ -331,14 +335,15 @@ async fn listener(app: &App, login: &str, id: Uuid, unit: Option<i32>) -> Api<Op
 }
 
 /// Pass a message on to DEV, marked as not the person's own writing: as the
-/// answer to its open question, into the turn that runs, or as a new turn of
-/// a unit that stopped.
+/// answer to the open question PLN names, into the turn that runs, or as a
+/// new turn of a unit that stopped.
 pub(super) async fn tell(
     app: &App,
     login: &str,
     id: Uuid,
     unit: Option<i32>,
     text: &str,
+    question: Option<&Value>,
 ) -> Api<&'static str> {
     let text = text.trim();
     if text.is_empty() {
@@ -355,7 +360,8 @@ pub(super) async fn tell(
             "Only you can allow a command. Answer it in its chat.",
         ));
     }
-    if questions::pass_on(app, login, to.run, text).await? {
+    if let Some(question) = question {
+        questions::pass_on(app, login, to.run, question, text).await?;
         return Ok("DEV has your answer.");
     }
     if to.status == "running" && to.open {
@@ -417,7 +423,6 @@ pub(super) async fn resume(app: &App, login: &str, id: Uuid, unit: Option<i32>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
 
     #[test]
     fn a_new_order_keeps_what_each_unit_needs() {
@@ -441,6 +446,7 @@ mod tests {
         let act = |v: Value| serde_json::from_value::<Act>(v);
         assert_eq!(act(json!({"do":"pause","sprint":3})).unwrap().sprint(), 3);
         assert!(act(json!({"do":"tell","sprint":3,"unit":2,"text":"EUR"})).is_ok());
+        assert!(act(json!({"do":"tell","sprint":3,"text":"EUR","question":"Q57"})).is_ok());
         for bad in [
             json!({"do":"merge","sprint":3}),
             json!({"do":"pause"}),

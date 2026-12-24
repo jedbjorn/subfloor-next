@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { answerWords, cardLine, flagWords, pages, plan, split, submission, submitLabel, type Question, type QuestionDraft } from '../src/questions.ts'
+import { answerWords, cardLine, current, flagWords, pages, plan, split, submission, submitLabel, type Question, type QuestionDraft } from '../src/questions.ts'
 
 const make = (n: number, over: Partial<Question> = {}): Question => ({
-  id: 'q' + n, number: n, role: 'PLN', conversation_id: 'here', list: 1, position: n, topic: '', question: 'Question ' + n + '?',
+  id: 'q' + n, number: n, version: 1, role: 'PLN', conversation_id: 'here', list: 1, position: n, topic: '', question: 'Question ' + n + '?',
   options: [{ label: 'A', recommended: true }, { label: 'B' }], status: 'open', created_ms: n, ...over,
 })
 const many = (n: number) => Array.from({ length: n }, (_, i) => make(i + 1))
@@ -43,9 +43,17 @@ test('Submit sends the section and puts off the rest, never an untouched earlier
 test('a submission carries choice, comment, or that the agent decides', () => {
   const q = many(3)
   const body = submission([q[0], q[1]], [q[2]], { q1: draft({ choice: 1, comment: ' Soon ' }), q2: draft({ way: 'agent' }) }, 'here')
-  assert.deepEqual(body.answers, [{ id: 'q1', choice: 1, comment: 'Soon' }, { id: 'q2', agent: true, comment: '' }])
-  assert.deepEqual(body.defer, [{ id: 'q3', comment: '' }])
+  assert.deepEqual(body.answers, [{ id: 'q1', version: 1, choice: 1, comment: 'Soon' }, { id: 'q2', version: 1, agent: true, comment: '' }])
+  assert.deepEqual(body.defer, [{ id: 'q3', version: 1, comment: '' }])
   assert.equal(body.conversation, 'here')
+})
+
+test('a rewritten question lets go of the pick and keeps the words', () => {
+  const q = make(1, { version: 2 })
+  assert.deepEqual(current(q, draft({ choice: 1, version: 2 })), draft({ choice: 1, version: 2 }))
+  assert.equal(current(q, draft({ choice: 1, version: 1 })), undefined)
+  assert.equal(current(q, draft({ way: 'agent', version: 1 })), undefined)
+  assert.deepEqual(current(q, draft({ choice: 1, comment: 'Soon', version: 1, project: 'p' })), { comment: 'Soon', project: 'p', version: 2 })
 })
 
 test('an answer reads as the choice, or who decides', () => {

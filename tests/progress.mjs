@@ -262,7 +262,7 @@ export async function progress(page, url, { project, active, old, recent }, shot
     const mine = questions.filter(q => q.run_id === id)
     assert.equal(mine.length, 1)
     const reply = await page.request.post(url + '/api/questions/submit',
-      { data: { id: randomUUID(), answers: [{ id: mine[0].id, choice: 0 }] } })
+      { data: { id: randomUUID(), answers: [{ id: mine[0].id, version: mine[0].version, choice: 0 }] } })
     assert(reply.ok())
   }
   const waiting = card('Choose a report layout')

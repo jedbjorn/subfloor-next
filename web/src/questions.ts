@@ -7,6 +7,8 @@ export interface Question {
   id: string
   /** What agents call it: Q57. */
   number: number
+  /** Counts up when an agent rewrites it. An answer names the one it was given to. */
+  version: number
   project_id?: string
   role: string
   /** The chat that asked, unless it is deleted. */
@@ -36,7 +38,13 @@ export interface Question {
 }
 
 /** What the person has put in and not sent. */
-export interface QuestionDraft { choice?: number; comment: string; way?: 'agent' | 'defer'; project?: string }
+export interface QuestionDraft { choice?: number; comment: string; way?: 'agent' | 'defer'; project?: string; version?: number }
+
+/** The draft for a question as it reads now. A pick made on an earlier wording is gone; the person's own words stay. */
+export function current(q: Pick<Question, 'version'>, d?: QuestionDraft): QuestionDraft | undefined {
+  if (!d || d.version === q.version) return d
+  return d.comment ? { comment: d.comment, project: d.project, version: q.version } : undefined
+}
 
 /** Part of a turn: what the person sent back. */
 export interface AnswerCard {
@@ -116,9 +124,9 @@ export function submission(send: Question[], defer: Question[], drafts: Record<s
   return {
     id: crypto.randomUUID(), conversation: conversation ?? null,
     answers: send.map(q => drafts[q.id].way === 'agent'
-      ? { id: q.id, agent: true, comment: comment(q) }
-      : { id: q.id, choice: drafts[q.id].choice ?? null, comment: comment(q) }),
-    defer: defer.map(q => ({ id: q.id, comment: comment(q) })),
+      ? { id: q.id, version: q.version, agent: true, comment: comment(q) }
+      : { id: q.id, version: q.version, choice: drafts[q.id].choice ?? null, comment: comment(q) }),
+    defer: defer.map(q => ({ id: q.id, version: q.version, comment: comment(q) })),
   }
 }
 

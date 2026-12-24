@@ -47,7 +47,7 @@ def check(h, project, fresh, root):
         assert len(rows) == count, rows
         for pid in {q["project_id"] for q in rows}:
             api("questions/submit", {"id": str(uuid.uuid4()), "conversation": None, "answers": [
-                {"id": q["id"], "choice": 0} for q in rows if q["project_id"] == pid]}, remote=remote)
+                {"id": q["id"], "version": q["version"], "choice": 0} for q in rows if q["project_id"] == pid]}, remote=remote)
         for _ in range(200):
             if sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0" and not api(
                     "check-in", remote=remote)["active"]:
@@ -136,7 +136,7 @@ def check(h, project, fresh, root):
     api(url + "/members", {"login": h.USER, "role": "user"})
     assert api("check-in", remote=h.USER) == empty
     assert api("state", remote=h.USER)["questions"] == 0
-    api("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": private[0]["ids"][0], "choice": 0}]},
+    api("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": private[0]["ids"][0], "version": 1, "choice": 0}]},
         remote=h.USER, status=404)
     invitation, = api("state", remote=h.USER)["invitations"]
     api("invitations/" + invitation["id"], {"action": "join"}, remote=h.USER)

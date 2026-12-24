@@ -1,6 +1,6 @@
 //! What the person does with a question: answer it, hand it back or put it
 //! off as a flag. A submission is saved whole before any agent hears of it.
-use super::{Choice, clip, wake_soon};
+use super::{Choice, clip, number, wake_soon};
 use crate::{
     Api, App,
     auth::Operator,
@@ -84,6 +84,7 @@ struct Submission {
 #[serde(deny_unknown_fields)]
 struct Given {
     id: Uuid,
+    version: i32,
     choice: Option<usize>,
     #[serde(default)]
     comment: String,
@@ -96,6 +97,7 @@ struct Given {
 #[serde(deny_unknown_fields)]
 struct Later {
     id: Uuid,
+    version: i32,
     #[serde(default)]
     comment: String,
 }
@@ -109,6 +111,7 @@ enum Way {
 #[derive(sqlx::FromRow)]
 struct Asked {
     id: Uuid,
+    version: i32,
     number: i64,
     project_id: Option<Uuid>,
     role: String,
@@ -126,7 +129,7 @@ struct Asked {
     asked_on: String,
 }
 
-const ASKED: &str = "SELECT q.id,q.number,q.project_id,q.role,q.conversation_id,
+const ASKED: &str = "SELECT q.id,q.version,q.number,q.project_id,q.role,q.conversation_id,
         (SELECT title FROM conversations WHERE id=q.conversation_id) AS chat,q.run_id,
         (SELECT f.id FROM features f WHERE f.id=q.feature_id AND f.project_id=q.project_id) AS feature_id,
         q.topic,q.body,q.options,q.status,q.submission,q.flag_id,q.missed_at IS NOT NULL AS missed,
@@ -154,29 +157,34 @@ async fn submit(
     submission(&app, &login, s, false).await
 }
 
-/// The person's words for DEV, given to their planner: the answer to the one
-/// question this run has open. False when it asked nothing.
-pub(crate) async fn pass_on(app: &App, login: &str, run: Uuid, text: &str) -> Api<bool> {
-    let open = sqlx::query_as::<_, (Uuid, Db<Vec<Choice>>)>(
-        "SELECT q.id,q.options FROM waiting_questions q WHERE q.run_id=$1 AND q.owner_login=$2 ORDER BY q.created_at",
+/// The person's words for DEV, given to their planner: the answer to the
+/// open question of this work's chat that the planner names.
+pub(crate) async fn pass_on(
+    app: &App,
+    login: &str,
+    run: Uuid,
+    question: &Value,
+    text: &str,
+) -> Api<()> {
+    let gone = || conflict("That is not an open question there.");
+    let n = number(question).ok_or_else(gone)?;
+    let (id, version, options) = sqlx::query_as::<_, (Uuid, i32, Db<Vec<Choice>>)>(
+        "SELECT q.id,q.version,q.options FROM questions q JOIN waiting_questions w ON w.id=q.id
+         WHERE q.number=$1 AND q.owner_login=$2
+           AND q.conversation_id=(SELECT conversation_id FROM runs WHERE id=$3)",
     )
-    .bind(run)
+    .bind(n)
     .bind(login)
-    .fetch_all(&app.db)
-    .await?;
-    let [(id, options)] = open.as_slice() else {
-        return match open.is_empty() {
-            true => Ok(false),
-            false => Err(conflict(
-                "DEV asked several questions. Answer them in its chat.",
-            )),
-        };
-    };
+    .bind(run)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(gone)?;
     let choice = options
         .iter()
         .position(|o| o.label.trim().eq_ignore_ascii_case(text.trim()));
     let given = Given {
-        id: *id,
+        id,
+        version,
         choice,
         comment: if choice.is_none() {
             text.into()
@@ -197,7 +205,7 @@ pub(crate) async fn pass_on(app: &App, login: &str, run: Uuid, text: &str) -> Ap
         true,
     )
     .await?;
-    Ok(true)
+    Ok(())
 }
 
 /// `passed_on`: another role answers for the person, in its own words.
@@ -210,10 +218,10 @@ async fn submission(app: &App, login: &str, s: Submission, passed_on: bool) -> A
             (false, choice) if choice.is_some() || !text.is_empty() => Way::Answer(choice),
             _ => return Err(bad("Choose an answer or write a comment.")),
         };
-        ways.push((a.id, way, text));
+        ways.push((a.id, way, text, a.version));
     }
     for d in &s.defer {
-        ways.push((d.id, Way::Defer, comment(&d.comment)?));
+        ways.push((d.id, Way::Defer, comment(&d.comment)?, d.version));
     }
     let ids: Vec<Uuid> = ways.iter().map(|w| w.0).collect();
     let distinct: std::collections::HashSet<_> = ids.iter().collect();
@@ -242,10 +250,20 @@ async fn submission(app: &App, login: &str, s: Submission, passed_on: bool) -> A
             "These questions are unavailable. Refresh and try again.".into(),
         ));
     }
+    // An answer to another wording, or to choices that stood elsewhere, is
+    // no answer to this one. Nothing is sent, so the person looks first.
+    let changed = |q: &Asked| ways.iter().any(|w| w.0 == q.id && w.3 != q.version);
+    if rows.iter().any(|q| q.status == "open" && changed(q)) {
+        return Err(conflict(if ids.len() == 1 {
+            "This question changed. Look at it again before you answer."
+        } else {
+            "A question changed. Look at it again before you send."
+        }));
+    }
     let mut settled: Vec<(Asked, Value)> = Vec::new();
     let mut repeated = false;
     for q in rows {
-        let (_, way, text) = ways.iter().find(|w| w.0 == q.id).expect("asked by id");
+        let (_, way, text, _) = ways.iter().find(|w| w.0 == q.id).expect("asked by id");
         if q.submission == Some(s.id) {
             repeated = true;
             continue;
@@ -266,7 +284,7 @@ async fn submission(app: &App, login: &str, s: Submission, passed_on: bool) -> A
     tx.commit().await?;
     app.changed();
     app.private_changed(login);
-    for (_, _, text) in ways.iter().filter(|w| !w.2.is_empty()) {
+    for (_, _, text, _) in ways.iter().filter(|w| !w.2.is_empty()) {
         seen(
             At::new("chat message", Direction::Person).scope(Scope {
                 project,
@@ -553,6 +571,7 @@ mod tests {
     fn asked(missed: bool) -> Asked {
         Asked {
             id: Uuid::new_v4(),
+            version: 1,
             number: 57,
             project_id: None,
             role: "PLN".into(),

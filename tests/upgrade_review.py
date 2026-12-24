@@ -96,7 +96,10 @@ def exercise(h, project):
 
 
 def check(previous, candidate):
-    with tempfile.TemporaryDirectory(prefix="subfloor-reviewed-upgrade-") as work:
+    # Not below /tmp: a harness has a /tmp of its own, so the stand-ins would lose the modules beside them.
+    cache = Path.home() / ".cache"
+    cache.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="subfloor-reviewed-upgrade-", dir=cache) as work:
         root = Path(work)
         launch = unpack(previous, root / "previous")
         unpack(candidate, root / "candidate")

@@ -337,7 +337,7 @@ def exercise(h, project, fresh):
             SELECT c.project_id,c.owner_login,c.role,c.id,r.id,1+(SELECT count(*) FROM questions WHERE run_id=r.id),'Colour','Which colour?','[]'
             FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id='{run["id"]}' RETURNING id""").splitlines()[0]
         request("questions/submit", {"id": str(uuid.uuid4()), "conversation": run["conversation_id"], "defer": [],
-                                     "answers": [{"id": qid, "choice": None, "comment": words}]})
+                                     "answers": [{"id": qid, "version": 1, "choice": None, "comment": words}]})
         return qid
 
     def told(home, *marks):
@@ -382,6 +382,10 @@ def exercise(h, project, fresh):
     assert merged()[before:] == [n] and git("show", "main:docs/CLAUDE.md") == "Asked for."
     time.sleep(1)
     assert sql(f"SELECT count(*) FROM runs WHERE conversation_id='{run['conversation_id']}' AND parent_run IS NULL") == "1"
+    # Its own check ran for the merge commit once PLN was done.
+    check = until(lambda: sql(f"SELECT status||' '||commit_id FROM acceptance_checks WHERE run_id='{run['id']}' AND status IN ('passed','failed','blocked')"),
+                  what="the check after the merge")
+    assert check == "passed " + git("rev-parse", "main"), (check, sql("SELECT note,checkout FROM merges ORDER BY merged_at DESC LIMIT 1"))
     print("✓ A late answer to the planner reaches the units that start after it and REV, also once the work was approved."
           " An instruction file the task asked for is merged with the rest.", flush=True)
 
@@ -407,12 +411,15 @@ def exercise(h, project, fresh):
     browse("overlaps", run)
     time.sleep(1)
     assert len(merged()) == before and current(run)["delivery"]["stage"] == "merging"
+    # A decision it was built on is replaced as well. What is merged still gets its conclusion.
+    sql(f"""WITH d AS (INSERT INTO decisions(project_id,author,body,status) VALUES('{project["id"]}','local','Notes are short.','superseded') RETURNING id)
+        UPDATE runs SET session_decisions=session_decisions||(SELECT id FROM d) WHERE id='{run["id"]}'""")
     allow(n)
     until(lambda: merged()[before:] == [n], what="the click merges it")
     until(lambda: "line 3 of the sprint" in (shared := git("show", "main:shared.txt")) and "line seven" in shared, what="both on main")
-    until(lambda: current(run)["status"] != "running", 60, "the end")
+    assert finished(run, 90)["delivery"]["stage"] == "concluded"
     request(path, {**project, "mode": "small"})
-    print("✓ Work that cannot follow a default branch with the same files waits for the click on its pull request.", flush=True)
+    print("✓ Work that cannot follow a default branch with the same files waits for the click on its pull request, and PLN concludes it.", flush=True)
 
     # ---- A stuck unit does not hold the others, and the sprint can go on without it
     run = sprint(unit("Asking note", ask="Shall I use capitals?", write={"asking.txt": "a\n"}),

@@ -19,8 +19,8 @@ def check(h, project):
 
     def listed():
         rows = json.loads(cli("questions", "--json").stdout)
-        assert rows["held"] == []
-        return rows["questions"]
+        assert isinstance(rows, list) and all("number" in row for row in rows), rows
+        return rows
 
     assert cli("questions").stdout.strip() == "Nothing waits for you."
     assert listed() == []
@@ -32,7 +32,7 @@ def check(h, project):
     title = "Reçus 水\x1b[2J\u202e\nFriday"
     h.sql(f"UPDATE conversations SET title='{title}' WHERE id='{turn['conversation_id']}'")
     human, machine = cli("questions").stdout, cli("questions", "--json").stdout
-    assert json.loads(machine)["questions"][0]["chat"] == title
+    assert json.loads(machine)[0]["chat"] == title
     assert not any(c in human + machine for c in ("\x1b", "\u202e"))
     layout, period, currency, readers = [f"Q{q['number']}" for q in listed()]
     for label in (f"{layout} · {project['name']} · DEV · Reçus 水 [2J Friday", "How should the report open?",
@@ -45,6 +45,11 @@ def check(h, project):
     cli("answer", "Q99999", "1", ok=False)
     cli("answer", "layout", "1", ok=False)
     assert len(listed()) == 4
+    # A rewritten question has a new name, and the old one answers nothing.
+    h.sql(f"UPDATE questions SET body='How should it end?' WHERE number={layout[1:]}")
+    assert f"It is {layout}.2 now" in cli("answer", layout, "2", ok=False).stderr
+    assert f"{layout}.2 · " in cli("questions").stdout and len(listed()) == 4
+    layout += ".2"
     assert cli("answer", layout, "2", "--comment", "Keep it short").stdout.strip() == "Sent."
     assert cli("answer", period.lower(), "--comment", "From April through June").stdout.strip() == "Sent."
     assert cli("answer", currency, "--you-decide").stdout.strip() == "Sent."
@@ -52,6 +57,7 @@ def check(h, project):
     assert "not open" in cli("answer", layout, "1", ok=False).stderr
     assert listed() == []
     rows = {f"Q{q['number']}": q for q in me.listed()}
+    layout = layout.split(".")[0]
     assert (rows[layout]["choice"], rows[layout]["comment"]) == (1, "Keep it short")
     assert rows[period]["comment"] == "From April through June" and rows[currency]["handed_back"]
     assert rows[readers]["status"] == "deferred"
