@@ -810,6 +810,8 @@ struct Refusal {
     since: i64,
     admin: bool,
     mine: bool,
+    /// Why DEV left private details in, its units' included.
+    answers: sqlx::types::Json<Vec<Answer>>,
 }
 
 /// The short handle Allow takes: enough to tell the findings of one refusal
@@ -821,7 +823,7 @@ fn key(finding: &Finding) -> Option<&str> {
 impl Refusal {
     /// What a person sees. A vault entry's name goes to its owner only, as
     /// everywhere else.
-    fn view(&self, login: &str, answers: &[Answer]) -> Value {
+    fn view(&self, login: &str) -> Value {
         let findings: Vec<Value> = self
             .findings
             .iter()
@@ -838,7 +840,8 @@ impl Refusal {
             let mut digests = a.findings.iter().map(|f| &f.digest);
             digests.any(|d| self.findings.iter().any(|f| f.digest == *d)) && !a.reason.is_empty()
         };
-        let reasons: Vec<&str> = answers
+        let reasons: Vec<&str> = self
+            .answers
             .iter()
             .filter(held)
             .map(|a| a.reason.as_str())
@@ -859,7 +862,10 @@ async fn visible(db: &PgPool, login: &str, run: Option<Uuid>) -> sqlx::Result<Ve
     sqlx::query_as(
         "SELECT x.id,x.run_id,x.project_id,p.name AS project_name,c.id AS conversation_id,
                 x.repository,x.findings,floor(extract(epoch FROM x.created_at))::bigint AS since,
-                m.role='admin' AS admin,c.owner_login=$1 AS mine
+                m.role='admin' AS admin,c.owner_login=$1 AS mine,
+                coalesce((SELECT jsonb_path_query_array(jsonb_agg(y.answers ORDER BY u.created_at,u.id),'$[*][*]')
+                    FROM github_replaced y JOIN runs u ON u.id=y.run_id
+                    WHERE u.id=x.run_id OR u.sprint_run=x.run_id),'[]') AS answers
          FROM github_refusals x JOIN projects p ON p.id=x.project_id
          JOIN runs r ON r.id=x.run_id JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=x.project_id AND m.login=$1
@@ -877,20 +883,14 @@ async fn visible(db: &PgPool, login: &str, run: Option<Uuid>) -> sqlx::Result<Ve
 
 /// For Check in.
 pub(crate) async fn waiting_on(db: &PgPool, login: &str) -> sqlx::Result<Vec<Value>> {
-    let mut found = Vec::new();
-    for refusal in visible(db, login, None).await? {
-        found.push(refusal.view(login, &answered(db, refusal.run_id).await?));
-    }
-    Ok(found)
+    let rows = visible(db, login, None).await?;
+    Ok(rows.iter().map(|r| r.view(login)).collect())
 }
 
 /// For the run's own page, or null.
 pub(super) async fn view(db: &PgPool, login: &str, run: Uuid) -> sqlx::Result<Value> {
     let rows = visible(db, login, Some(run)).await?;
-    let Some(refusal) = rows.first() else {
-        return Ok(Value::Null);
-    };
-    Ok(refusal.view(login, &answered(db, run).await?))
+    Ok(rows.first().map_or(Value::Null, |r| r.view(login)))
 }
 
 async fn one(app: &App, login: &str, run: Uuid) -> Api<Refusal> {
