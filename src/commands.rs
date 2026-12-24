@@ -194,30 +194,25 @@ fn late(question: &str) -> String {
     )
 }
 
-/// Whether this turn is the one that follows the person's late yes to what
-/// `question` begins with. The words alone prove nothing: the question has
-/// to have run out in this chat.
-pub(crate) async fn allowed_later(job: &crate::runner::Job, question: &str) -> sqlx::Result<bool> {
+/// Whether this turn is the one that follows the person's late yes to exactly
+/// this command. The words alone prove nothing: the question has to have run
+/// out in this chat.
+pub(crate) async fn allowed_later(job: &crate::runner::Job, command: &str) -> sqlx::Result<bool> {
     let Some(inbox) = &job.inbox else {
         return Ok(false);
     };
-    let asked: Vec<String> = sqlx::query_scalar(
-        "SELECT q.fields#>>'{0,question}' FROM runs r
-         JOIN run_questions q ON q.conversation_id=r.conversation_id AND q.run_id<>r.id
-         JOIN runs b ON b.id=q.run_id AND b.question_set_aside
-         WHERE r.id=$1 AND q.status='expired'
-           AND q.fields#>>'{0,header}'='Command'",
+    let (prompt, asked) = sqlx::query_as::<_, (String, Vec<String>)>(
+        "SELECT r.prompt,ARRAY(SELECT q.fields#>>'{0,question}' FROM run_questions q
+             JOIN runs b ON b.id=q.run_id AND b.question_set_aside
+             WHERE q.conversation_id=r.conversation_id AND q.run_id<>r.id AND q.status='expired'
+               AND q.fields#>>'{0,header}'='Command' AND q.fields#>>'{0,command}'=$2)
+         FROM runs r WHERE r.id=$1",
     )
     .bind(inbox.run)
-    .fetch_all(&inbox.app.db)
+    .bind(command)
+    .fetch_one(&inbox.app.db)
     .await?;
-    let prompt: String = sqlx::query_scalar("SELECT prompt FROM runs WHERE id=$1")
-        .bind(inbox.run)
-        .fetch_one(&inbox.app.db)
-        .await?;
-    Ok(asked
-        .iter()
-        .any(|q| prompt == late(q) && (q == question || q.starts_with(&format!("{question} (")))))
+    Ok(asked.iter().any(|question| prompt == late(question)))
 }
 
 /// Keep the person's "always" for this command in the turn's project.

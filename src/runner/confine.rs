@@ -623,7 +623,9 @@ pub(crate) fn wrap(
 /// Make one folder writable in a sandbox that is already running, for a
 /// write the person allowed. `pid` is Bubblewrap's own process. The folder is
 /// bound over itself with everything mounted below it, so the credential
-/// mask, the Git data and the turn's settings in it stay as they are.
+/// mask, the Git data and the turn's settings in it stay as they are. Its
+/// path has no links left: one put there since the person was asked is
+/// refused.
 pub(crate) fn allow(pid: u32, folder: &Path) -> Result<()> {
     use std::os::unix::{ffi::OsStrExt, process::CommandExt};
     const NS_GET_USERNS: u64 = 0xb701;
@@ -649,23 +651,35 @@ pub(crate) fn allow(pid: u32, folder: &Path) -> Result<()> {
                 _ => Err(std::io::Error::last_os_error()),
             };
             let none = std::ptr::null();
-            let path = target.as_ptr();
+            let here = c".".as_ptr();
+            let enter = || {
+                let mut how: libc::open_how = std::mem::zeroed();
+                how.flags = (libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) as u64;
+                how.resolve = libc::RESOLVE_NO_SYMLINKS;
+                let fd = libc::syscall(
+                    libc::SYS_openat2,
+                    libc::AT_FDCWD,
+                    target.as_ptr(),
+                    &how,
+                    size_of::<libc::open_how>(),
+                ) as libc::c_int;
+                done(fd.min(0))?;
+                done(libc::fchdir(fd))
+            };
             done(libc::setns(owner.as_raw_fd(), libc::CLONE_NEWUSER))?;
             done(libc::setns(mounts.as_raw_fd(), libc::CLONE_NEWNS))?;
-            done(libc::mount(
-                path,
-                path,
-                none,
-                libc::MS_BIND | libc::MS_REC,
-                none.cast(),
-            ))?;
+            enter()?;
+            let bind = libc::MS_BIND | libc::MS_REC;
+            done(libc::mount(here, here, none, bind, none.cast()))?;
+            // Again, now into the new mount.
+            enter()?;
             let mut now: libc::statvfs = std::mem::zeroed();
-            done(libc::statvfs(path, &mut now))?;
+            done(libc::statvfs(here, &mut now))?;
             // Only read-only is taken away.
             let keep = now.f_flag & (libc::ST_NOSUID | libc::ST_NODEV | libc::ST_NOEXEC);
             done(libc::mount(
                 std::ptr::null(),
-                path,
+                here,
                 none,
                 libc::MS_REMOUNT | libc::MS_BIND | keep,
                 none.cast(),
@@ -736,6 +750,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         allow(child.id(), &root.join("open")).unwrap();
+        // The folder was swapped for a link after the person saw its name.
+        std::os::unix::fs::symlink(root.join("shut"), root.join("work/swapped")).unwrap();
+        assert!(allow(child.id(), &root.join("work/swapped")).is_err());
         std::fs::write(root.join("work/go"), "").unwrap();
         let out = child.wait_with_output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "../open/late\nend\n");

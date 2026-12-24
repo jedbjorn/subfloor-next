@@ -929,7 +929,8 @@ while True:
         perm_note += " Shell " + "; ".join(done.stdout.split("\n")).strip("; ") + "."
     late = "The person allowed this command in Check in: OpenCode wants to run: write in "
     if "PERM_OUTSIDE " in request or late in request:
-        folder = request.split(late if late in request else "PERM_OUTSIDE ", 1)[1].split()[0]
+        named = request.split(late if late in request else "PERM_OUTSIDE ", 1)[1]
+        folder = named.split('"')[1] if named.startswith('"') else named.split()[0]
 
         def write(place):
             return subprocess.run([config["shell"], "-c", f"echo note > '{place}/note.txt'"], capture_output=True).returncode == 0

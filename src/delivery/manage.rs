@@ -99,7 +99,8 @@ pub(crate) async fn set_skip(
     Ok(Json(json!({"ok":true,"units":out})))
 }
 
-/// The person's unfinished work, its row held.
+/// The person's unfinished work, its row held. Blocked work goes on only at a
+/// usage limit or after its review rounds; any other has ended.
 async fn mine(
     tx: &mut Transaction<'_, Postgres>,
     login: &str,
@@ -110,7 +111,8 @@ async fn mine(
          JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
          WHERE r.id=$1 AND c.owner_login=$2 AND r.conducted AND NOT r.cancel_requested
-           AND r.status IN ('queued','running','blocked') FOR UPDATE OF r FOR SHARE OF c,m",
+           AND (r.status IN ('queued','running') OR (r.status='blocked'
+                AND r.delivery->>'stage' IN ('limited','escalated'))) FOR UPDATE OF r FOR SHARE OF c,m",
     )
     .bind(id)
     .bind(login)
@@ -146,29 +148,6 @@ pub(super) async fn hold(app: &App, login: &str, id: Uuid, unit: Option<i32>, on
     tx.commit().await?;
     app.private_changed(login);
     crate::conductor::parallel::wake();
-    crate::scheduler::wake();
-    Ok(())
-}
-
-/// End the work for good, as Cancel on its card does. Work that waits for the
-/// person's answer or at a usage limit runs nothing, so it ends at once.
-pub(super) async fn cancel(app: &App, login: &str, id: Uuid) -> Api<()> {
-    let waiting: Option<Uuid> = sqlx::query_scalar(
-        "UPDATE runs r SET cancel_requested=true,status='cancelled',question=NULL,progress='Cancelled'
-         FROM conversations c JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
-         WHERE c.id=r.conversation_id AND r.id=$1 AND c.owner_login=$2 AND r.status='blocked'
-           AND NOT r.cancel_requested AND r.delivery->>'stage' IN ('limited','escalated') RETURNING r.id",
-    )
-    .bind(id)
-    .bind(login)
-    .fetch_optional(&app.db)
-    .await?;
-    if waiting.is_none() {
-        return crate::api::cancel_run(app, login, id).await;
-    }
-    crate::conductor::parallel::stop_units(app, id).await?;
-    app.changed();
-    app.private_changed(login);
     crate::scheduler::wake();
     Ok(())
 }

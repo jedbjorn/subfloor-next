@@ -233,6 +233,15 @@ def check(h, project, fresh):
         assert row["question"] == asks and " Kept to the checkout." in row["answer"] and not noted(), row
         done = wait(api(f"runs/{turn['id']}/command", {"allow": True}), "verified", timeout=60)
         assert " Wrote outside." in done["answer"] and noted(), done["answer"]
+        # It counts for that folder alone, not for one whose name begins the same.
+        longer = folder.parent / "notes (old)"
+        longer.mkdir()
+        turn = launch(f"Correct addition PERM_OUTSIDE \"{longer}\" END", OPENCODE)
+        question(turn, asks.replace(str(folder), str(longer)))
+        wait(turn, "blocked", timeout=90)
+        later = api(f"runs/{turn['id']}/command", {"allow": True})
+        question(later, asks)
+        assert wait(later, "blocked", timeout=90)["question"] == asks and not noted()
     print("✓ OpenCode in Approve for me asks to write outside its checkout: one folder, once, for good or later", flush=True)
 
     # ---- Full access on the project: no approvals, no harness sandbox, the

@@ -160,7 +160,7 @@ impl<'a> Folders<'a> {
             return Ok(());
         }
         let what = format!("write in {}", folder.display());
-        if crate::commands::allowed_later(job, &approval::wants("OpenCode", &what)).await? {
+        if crate::commands::allowed_later(job, &what).await? {
             self.grant(cli, folder, Some(call));
             return Ok(());
         }

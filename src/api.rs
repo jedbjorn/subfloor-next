@@ -1360,7 +1360,8 @@ pub(crate) async fn cancel_run(app: &App, login: &str, id: Uuid) -> Api<()> {
         status=CASE status WHEN 'running' THEN 'running' ELSE 'cancelled' END
         FROM conversations c
         WHERE c.id=runs.conversation_id AND c.owner_login=$1 AND runs.id=$2
-          AND (status IN ('queued','running') OR (status='blocked' AND resume_at IS NOT NULL))
+          AND (status IN ('queued','running') OR (status='blocked'
+               AND (resume_at IS NOT NULL OR runs.delivery->>'stage'='escalated')))
           AND (EXISTS(SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=c.owner_login)
                OR (c.project_id IS NULL AND c.role='OPS' AND c.owner_login=$3))
         RETURNING runs.conversation_id")

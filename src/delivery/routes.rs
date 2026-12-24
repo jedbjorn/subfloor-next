@@ -278,7 +278,9 @@ impl Offer {
                 )
             }
             Act::Cancel { .. } => {
-                manage::cancel(app, &self.login, id).await.map_err(why)?;
+                crate::api::cancel_run(app, &self.login, id)
+                    .await
+                    .map_err(why)?;
                 format!("{label} #{number} is cancelled. What it built so far stays in its chat.")
             }
             Act::Tell {
