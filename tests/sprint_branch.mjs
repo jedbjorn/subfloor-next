@@ -46,6 +46,12 @@ try {
       if (process.env.SF_SCREENSHOTS)
         await page.screenshot({ path: `${process.env.SF_SCREENSHOTS}/sprint-${name}-${part}-${theme.toLowerCase()}${suffix}.png`, animations: 'disabled' })
     }
+    if (name === 'concluded') {
+      await page.goto(origin + '/api/runs/' + run + '/report')
+      for (const text of ['Seen working', 'Unit 3']) await page.getByText(text).first().waitFor()
+      if (process.env.SF_SCREENSHOTS)
+        await page.screenshot({ path: `${process.env.SF_SCREENSHOTS}/sprint-report-${theme.toLowerCase()}${suffix}.png`, fullPage: true })
+    }
     await page.close()
   }
 } finally {
