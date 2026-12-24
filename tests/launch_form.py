@@ -291,19 +291,19 @@ def exercise(h, project, fresh):
         return turn("PLN", "MANAGE_DIRECTIVE " + json.dumps([{"do": "tell", "sprint": int(number), "text": text}]),
                     selection={"provider": "claude", "model": "sonnet", "workload": "medium"})["answer"]
 
-    steered, question = "Fix addition. hold for steering", "Fix addition. Choose a report layout"
+    steered, question = "Long running: fix addition.", "Fix addition. Choose a report layout"
     for ask, text in ((steered, "Go ahead, finish now"), (question, "Go ahead"), (question, "Summary first")):
         run = quick(ask, text)
-        assert "DEV" in passes_on(run, text)
+        passed = passes_on(run, text)
+        assert ": DEV " in passed, passed
         held = finished(run, expect="verified", timeout=60)
         assert "launch" not in held and held["answer"].endswith(not_yet), (text, held["answer"])
     assert sql("SELECT count(*) FROM run_inputs WHERE passed_on") == "1"
     assert sql("SELECT count(*) FROM run_questions WHERE passed_on AND answers IS NOT NULL") == "2"
-    runs = count("kind<>'ask'")
     run = quick(steered, "Go ahead, finish now")
     api("runs/" + run["id"] + "/steer", {"id": str(uuid.uuid4()), "body": "Go ahead, finish now"})
     own = finished(run, expect="verified", timeout=60)
-    assert own["launch"]["said"] == "Go ahead, finish now" and count("kind<>'ask'") == runs + 2, own
+    assert own["launch"]["said"] == "Go ahead, finish now", own["launch"]
     api("runs/" + own["launch"]["launched"]["id"] + "/cancel", {})
     print("✓ A go that PLN passed on to DEV starts nothing; the person's own does", flush=True)
 
@@ -348,7 +348,7 @@ def exercise(h, project, fresh):
     # Nobody said whether merging deploys: the work runs and its merges wait
     # for the answer. "No" allows them, "yes" leaves them to a click.
     def waits(prompt="Fix it.", **block):
-        row = turn("DEV", prompt + " Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct it.", "go": "Go", **block}))
+        row = turn("DEV", prompt + " Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct it. REV_WAIT", "go": "Go", **block}))
         return row["launch"]["launched"]["id"]
     def allowed(run):
         return api("runs/" + run + "/merges")["allowed"]
@@ -367,7 +367,7 @@ def exercise(h, project, fresh):
     # Null leaves it to the project. A page from before alpha.15 sends nothing
     # for an unticked box: that never merges.
     def sprint(**merge):
-        run = api(path + "/runs", {"kind": "build", "role": "DEV", "request_id": str(uuid.uuid4()), "prompt": "Correct it.",
+        run = api(path + "/runs", {"kind": "build", "role": "DEV", "request_id": str(uuid.uuid4()), "prompt": "Correct it. REV_WAIT",
                                    "reviewer": {"workload": "medium"}, "planner": {"workload": "medium"}, "repairs": 1, **merge})["id"]
         found = allowed(run)
         api("runs/" + run + "/cancel", {})

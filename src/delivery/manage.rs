@@ -201,7 +201,8 @@ struct Listener {
     stage: Option<String>,
     open: bool,
     active: Option<i32>,
-    round: i32,
+    /// None for a quick fix, which has no review rounds.
+    round: Option<i32>,
     part: bool,
     project: Uuid,
     chat: Uuid,
