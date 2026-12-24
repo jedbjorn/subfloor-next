@@ -68,7 +68,12 @@ def tray_items(bus, daemon, client, items, status):
 
 def click(items, label):
     menu, key = items[label]
-    menu.Event(key, "clicked", dbus.Int32(0, variant_level=1), dbus.UInt32(0))
+    try:
+        menu.Event(key, "clicked", dbus.Int32(0, variant_level=1), dbus.UInt32(0))
+    except dbus.DBusException as error:
+        # Quit may end the app before it answers the click.
+        if not label.startswith("Quit ") or error.get_dbus_name() != "org.freedesktop.DBus.Error.NoReply":
+            raise
 
 
 def check_menu(items, title, status):

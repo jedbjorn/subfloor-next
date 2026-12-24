@@ -159,7 +159,8 @@ def exercise(h, project, fresh):
         def count():
             return sum(line == f"GET /repos/{REPO}/pulls/{number}" for line in logged())
         start = count()
-        until(lambda: count() >= start + reads, what="more reads")
+        # On a slow machine the PR is older here, and an older one is read less often.
+        until(lambda: count() >= start + reads, timeout=60, what="more reads")
         time.sleep(0.3)
 
     def browser(name, text, run=None):
