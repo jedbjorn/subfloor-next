@@ -134,7 +134,7 @@ async function configureChecks() {
   await button('Review and Live drive').click()
   await dialog.getByText(sequence).waitFor()
   await button('Cancel', dialog).click()
-  await page.goto(projectURL + '&draft=PLN')
+  await page.goto(projectURL + '&tab=sprints')
   await button('Start sprint').click()
   await moreOptions(dialog)
   await dialog.getByText(sequence).waitFor()

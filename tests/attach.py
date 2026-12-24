@@ -289,6 +289,10 @@ def browse(h, project, fresh):
     (root / "docs").mkdir(exist_ok=True)
     (root / "docs/price-list.csv").write_text("class,price\nYoga,12\n")
     (root / "docs/week-overlap.png").write_bytes(png(320, 200, (90, 140, 230)))
+    # One name begins the other.
+    (root / "notes").mkdir()
+    (root / "notes/list.txt").write_text("the list")
+    (root / "notes/list.txt.bak").write_text("the old list")
     for title, status, spec in (("Booking calendar: week view", "next", True), ("Waitlist for full classes", "near_term", True),
                                 ("Loose idea", "brainstorm", False)):
         feature = api(path + "/features", {"title": title, "status": status, "summary": title + ", from the first week.",

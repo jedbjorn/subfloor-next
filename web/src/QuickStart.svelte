@@ -20,6 +20,7 @@
   let dropping = $state(false)
   let told = $state(false)
   let top = $state<number>()
+  let middle = $state<number>()
   let list = $derived(card.key === 'start-sprint')
   let specs = $derived(list ? readySpecs(ws.plan, active) : [])
   let picked = $derived(specs.find(s => s.id === draft.pick))
@@ -28,7 +29,8 @@
 
   onMount(() => {
     // It opens where the hand is: over the cards.
-    top = document.querySelector('.intro h2')?.getBoundingClientRect().top
+    const over = document.querySelector('.intro h2')?.getBoundingClientRect()
+    if (over) [top, middle] = [over.top, over.left + over.width / 2]
     dialog.showModal()
     if (list && specs.length && !picked) dialog.querySelector<HTMLElement>('.opt')?.focus()
     else {
@@ -48,7 +50,7 @@
   const pick = (spec: { id: string }) => draft.pick = draft.pick === spec.id ? undefined : spec.id
 </script>
 
-<dialog bind:this={dialog} class={{ dropping, list: specs.length > 0 }} aria-labelledby={id} style:--top={top && top - 14 + 'px'}
+<dialog bind:this={dialog} class={{ dropping, list: specs.length > 0 }} aria-labelledby={id} style:--top={top && top - 14 + 'px'} style:--middle={middle && middle + 'px'}
   {@attach intake(() => files, on => dropping = on)}
   oncancel={e => { e.preventDefault(); close() }}
   onpointerdown={e => { if (e.target === dialog) { e.preventDefault(); close() } }}
@@ -94,7 +96,7 @@
 
 <style>
   dialog {
-    position: fixed; inset: 0 auto auto 50%; margin: 0; top: clamp(14px, var(--top, 18dvh), max(14px, calc(100dvh - 460px)));
+    --half: min(290px, 50% - 14px); position: fixed; inset: 0 auto auto clamp(var(--half) + 14px, var(--middle, 50%), 100% - var(--half) - 14px); margin: 0; top: clamp(14px, var(--top, 18dvh), max(14px, calc(100dvh - 460px)));
     transform: translateX(-50%); width: min(580px, calc(100% - 28px)); max-width: none; max-height: calc(100dvh - 28px); padding: 0; overflow: visible;
     background: var(--panel); color: var(--ink); border: 1px solid var(--edge); border-radius: 16px; box-shadow: var(--lit), var(--lift-2), 0 34px 80px -34px rgba(0, 0, 0, .55);
     animation: open .28s var(--ease-out); transform-origin: 50% 40%;

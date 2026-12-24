@@ -12,7 +12,7 @@
   import { attachments, intake } from './attach.svelte'
   import ClosedChat from './ClosedChat.svelte'
   import QuickStart from './QuickStart.svelte'
-  import { quickDraft } from './quickStart.svelte'
+  import { giveBack, quickDraft, type Lent } from './quickStart.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { draftKey, hasDraft, setupDraft } from './drafts'
   import { activeUnit, canSteer, liveRound, outcome, turnCount, unitLabel } from './delivery'
@@ -59,8 +59,12 @@
   let dropping = $state(false)
   let told = $state(false)
   // The quick start whose dialog is open.
-  let quick = $state.raw<{ card: StarterCard } & ReturnType<typeof quickDraft>>()
-  const arriving = untrack(() => !ws.thread) && performance.now() - ws.opened < 1000
+  let quick = $state.raw<{ card: StarterCard; lent: Lent } & ReturnType<typeof quickDraft>>()
+  const arriving = untrack(() => !ws.thread && performance.now() - ws.opened < 1000)
+  // A new chat takes what is typed from the first key on. On a phone that would raise the keyboard over the cards.
+  $effect(() => {
+    if (performance.now() - ws.opened < 1000 && untrack(() => !ws.thread && !compact.current)) input?.focus({ preventScroll: true })
+  })
   $effect(() => {
     const last = ws.runs.at(-1)
     if (last?.id !== draft.last) {
@@ -355,7 +359,11 @@
       draft.wake = false
       draft.helpers = undefined
       draft.review = undefined
-      if (creating) delete ws.drafts[key]
+      if (creating) {
+        delete ws.drafts[key]
+        // What was refused stays in sight, in the chat that just began.
+        if (ws.route.conversation) attachments(draftKey(ws.role, ws.route.conversation), ws.project!.id).from(files)
+      }
       edit('')
     } catch (e) {
       // Only the frozen retry may use an unconfirmed permission.
@@ -400,16 +408,24 @@
     }
     const words = draft.prompt.trim()
     if (next.opens === 'now') return void start(next, withSkill(next, words))
-    // What stands in the box goes along into the dialog.
+    // What stands in the box goes along into the dialog, and comes back when that is closed.
     const opened = quickDraft(key, next.key)
+    const lent = { own: opened.draft.text.trim(), words, literal: !!draft.literal, files: files.items.map(i => i.key) }
     if (words) {
-      opened.draft.text = [opened.draft.text.trim(), words].filter(Boolean).join('\n\n')
+      opened.draft.text = [lent.own, words].filter(Boolean).join('\n\n')
       edit('')
     }
     ask()
     draft.starter = undefined
     opened.files.from(files)
-    quick = { card: next, ...opened }
+    quick = { card: next, lent, ...opened }
+  }
+
+  // The project's own instruction files, from the line under the ADM cards.
+  function bring() {
+    const next = starterCard('ADM', true, 'read-instructions')!
+    if (draft.starter === next.key) input.focus()
+    else choose(next)
   }
 
   function begins(next: StarterCard) {
@@ -446,7 +462,12 @@
   }
 
   async function leave() {
-    const at = quick?.card.key
+    const { card, draft: saved, files: added, lent } = quick!
+    const at = card.key
+    const { box, card: own } = giveBack(saved.text, lent)
+    saved.text = own
+    if (box) edit(box, !lent.literal)
+    files.from(added, lent.files)
     quick = undefined
     await tick()
     document.querySelector<HTMLElement>('[data-start="' + at + '"]')?.focus({ preventScroll: true })
@@ -476,7 +497,7 @@
           <button class="link" onclick={() => ws.navigate({ tab: 'Settings', settings: 'presets', preset: draft.selection.workload })}>Edit presets</button>
         </div>
       {/if}
-      {#if !draft.prompt.trim()}<InstructionFiles/>{/if}
+      {#if canManage}<div class={{ away: !!draft.prompt.trim() }}><InstructionFiles {bring}/></div>{/if}
       {/if}
     </div>
   </div>
@@ -607,7 +628,7 @@
           {/if}
         </Segmented>
         {@render attach()}
-        {#if ws.role === 'PLN' && team}
+        {#if ws.role === 'PLN' && team && ws.thread}
           <Button size="sm" class="sprint" disabled={busy || retarget || ws.stale || !!pending} onclick={() => sprint = {}}>
             <Play size={12}/><span>{launchKinds.sprint.start}</span>
           </Button>
@@ -719,6 +740,8 @@
   }
   @media (prefers-reduced-motion: reduce) { .arriving h2::after { content: none } }
   .preset-note { justify-content: center; gap: 14px; margin: 14px 0 }
+  /* Out of sight while someone writes, and nothing moves for it. */
+  .away { visibility: hidden }
   .composer { padding: 8px var(--gutter) 14px; overflow-y: auto }
   .notice .link, .live-status { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left }
   .moved .grow { flex-basis: 100% }

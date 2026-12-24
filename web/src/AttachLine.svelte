@@ -17,6 +17,8 @@
   let found = $state<Match[]>([])
   let at = $state(0)
   let request = 0
+  // What the suggestions belong to: a key pressed since makes them old.
+  let read = ''
   let list = $derived(files.missing ? files.missing.near ? [{ path: files.missing.near, folder: false }] : [] : found)
 
   $effect(() => {
@@ -28,6 +30,7 @@
 
   function quiet() {
     found = []
+    at = 0
     request++
   }
   async function typed(value: string) {
@@ -39,8 +42,10 @@
     if (mine !== request) return
     const next = await files.matches(value)
     if (mine !== request) return
+    read = value
     found = next.filter(m => m.path !== value)
-    at = 0
+    // What is typed is a file already: the others are one arrow key away, and Enter takes this one.
+    at = next.some(m => m.path === value && !m.folder) ? -1 : 0
   }
   function take(match: Match) {
     if (match.folder) {
@@ -55,8 +60,8 @@
     if (e.isComposing) return
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && list.length) {
       e.preventDefault()
-      at = (at + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length
-    } else if (e.key === 'Tab' && !e.shiftKey && list.length && files.path) {
+      at = e.key === 'ArrowDown' ? (at + 1) % list.length : (at > 0 ? at : list.length) - 1
+    } else if (e.key === 'Tab' && !e.shiftKey && list[at] && files.path) {
       e.preventDefault()
       const match = list[at]
       if (match.folder) void typed(match.path)
@@ -69,7 +74,7 @@
       // Never sends the message.
       e.preventDefault()
       e.stopPropagation()
-      const match = list[at]
+      const match = files.missing || read === files.path ? list[at] : undefined
       if (match) take(match)
       else {
         quiet()
@@ -94,7 +99,7 @@
   }}>
   <button type="button" class="icon clip" aria-label="Add files" title="Add files" {disabled} onclick={() => picker.click()}><Paperclip size={17}/></button>
   <input bind:this={field} class="path" type="text" role="combobox" aria-label="Path of a file on this machine" aria-expanded={list.length > 0}
-    aria-controls={id} aria-autocomplete="list" aria-activedescendant={list.length ? id + '-' + at : undefined} aria-invalid={!!files.missing}
+    aria-controls={id} aria-autocomplete="list" aria-activedescendant={list[at] ? id + '-' + at : undefined} aria-invalid={!!files.missing}
     placeholder={dropping ? 'Drop to add' : compact.current ? 'Paste, or type a path' : 'Drop or paste files, or type a path'}
     autocomplete="off" autocapitalize="off" spellcheck="false" {disabled} readonly={files.looking}
     value={files.path} oninput={e => void typed(e.currentTarget.value)} onkeydown={keys} onblur={quiet}>

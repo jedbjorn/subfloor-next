@@ -165,7 +165,7 @@ class Workspace {
   thread = $derived(this.route.draft ? undefined : this.data?.conversations.find(t => t.id === this.data?.conversation_id))
   role = $derived(this.thread?.role ?? this.route.draft ?? 'DEV')
   /** When New chat was last pressed, for the moment the new chat opens with. */
-  opened = -Infinity
+  opened = $state(-Infinity)
   private older = $state.raw<Run[]>([])
   runs = $derived(this.thread ? [...this.older, ...this.data!.runs] : [])
   // Only the selected conversation carries the fields. Board rows can

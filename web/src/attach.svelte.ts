@@ -32,7 +32,8 @@ export function size(bytes: number) {
 }
 /** The quiet line under a file's name. */
 export function about(file: { name: string; bytes: number; kind?: FileKind; bad?: string }) {
-  if (file.bad) return (file.bytes ? size(file.bytes) + ' · ' : '') + file.bad
+  // Rounded up: a file a little over the limit does not read as the limit itself.
+  if (file.bad) return (file.bytes ? (file.bytes < 1024 * 1024 ? size(file.bytes) : (Math.ceil(file.bytes / 1024 / 1024 * 10) / 10).toFixed(1) + ' MB') + ' · ' : '') + file.bad
   if (file.kind === 'raw') return size(file.bytes) + ' · passed on unread'
   return (file.kind === 'pdf' ? 'PDF' : names[ending(file.name)] ?? 'Text') + ' · ' + size(file.bytes)
 }
@@ -84,6 +85,8 @@ async function put(url: string, body: Blob) {
   return response.json()
 }
 
+// Which box holds an item now. One can move while its upload is under way.
+const holder = new Map<number, Attachments>()
 const release = (item: Item) => { if (item.src?.startsWith('blob:')) URL.revokeObjectURL(item.src) }
 
 let last = 0
@@ -106,10 +109,11 @@ export class Attachments {
     const all = [...this.items, ...items]
     // Pictures first, each in the order they came.
     this.items = [...all.filter(i => i.picture), ...all.filter(i => !i.picture)]
+    for (const item of items) holder.set(item.key, this)
   }
   // The array holds proxies: change the item it holds, not the one put in.
   private find(key: number) {
-    return this.items.find(i => i.key === key)
+    return holder.get(key)?.items.find(i => i.key === key)
   }
 
   add(files: Iterable<File>, pasted = false) {
@@ -194,6 +198,7 @@ export class Attachments {
     const item = this.find(key)
     if (!item) return
     this.items = this.items.filter(i => i.key !== key)
+    holder.delete(key)
     release(item)
     if (item.saved) void this.forget(item.saved.id)
     this.said = item.name + ' removed'
@@ -203,17 +208,23 @@ export class Attachments {
     return api('/files/' + id, null, undefined, 'DELETE').catch(() => {})
   }
 
-  /** They went with their message. */
+  /** They went with their message. What was refused stays, with its reason, until the person removes it. */
   sent(ids: string[]) {
-    const gone = (i: Item) => !!i.bad || ids.includes(i.saved?.id ?? '')
-    this.items.filter(gone).forEach(release)
+    const gone = (i: Item) => ids.includes(i.saved?.id ?? '')
+    for (const item of this.items.filter(gone)) {
+      holder.delete(item.key)
+      release(item)
+    }
     this.items = this.items.filter(i => !gone(i))
   }
 
-  /** Take over what another place holds: a card opened over the message box, or its start. */
-  from(other: Attachments) {
-    this.insert(other.items)
-    other.items = []
+  /** Take over what another place holds: a card opened over the message box, or its start. `keys`: only those. */
+  from(other: Attachments, keys?: number[]) {
+    const mine = (i: Item) => !keys || keys.includes(i.key)
+    const items = other.items.filter(mine)
+    other.items = other.items.filter(i => !mine(i))
+    this.insert(items)
+    if (keys) return
     other.path = ''
     other.missing = undefined
   }
@@ -233,7 +244,7 @@ export function attachments(key: string, project: string) {
   if (!found) kept.set(key, found = new Attachments(project))
   return found
 }
-export const holdsFiles = () => [...kept.values()].some(a => a.items.length)
+export const holdsFiles = () => [...kept.values()].some(a => a.ready.length)
 /** Drafts moved to a new scope: the same person in the same project. */
 export function moveAttachments(from: string, to: string) {
   for (const [key, files] of [...kept]) {
