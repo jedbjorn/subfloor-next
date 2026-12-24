@@ -167,8 +167,8 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
     if last.as_ref().is_some_and(|l| l.busy) {
         return Ok(());
     }
-    let rows = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, bool)>(
-        "SELECT a.id,a.body,a.asked_run,coalesce(r.delivery IS NOT NULL,false)
+    let rows = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, bool, bool, Option<Uuid>)>(
+        "SELECT a.id,a.body,a.asked_run,coalesce(r.delivery IS NOT NULL,false),coalesce(r.setup_grant IS NOT NULL,false),r.role_message
          FROM question_answers a LEFT JOIN runs r ON r.id=a.asked_run
          WHERE (a.id=$1 OR a.conversation_id=$2) AND a.delivered_at IS NULL AND a.run_id IS NULL
            AND (r.id IS NULL OR NOT (r.status IN ('queued','running') OR (r.status='blocked'
@@ -182,7 +182,9 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
     let mut prompt = String::new();
     let mut ids = Vec::new();
     let (mut own, mut reviewed) = (false, false);
-    for (id, body, asked, delivered) in rows {
+    // The answer gives the new turn no more than the turn that asked had.
+    let (mut setup, mut message) = (true, None);
+    for (id, body, asked, delivered, granted, from) in rows {
         if !prompt.is_empty() && prompt.len() + body.len() > 30_000 {
             break;
         }
@@ -193,6 +195,8 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
         ids.push(id);
         own |= last.as_ref().is_some_and(|l| Some(l.id) == asked);
         reviewed |= delivered;
+        setup &= granted;
+        message = message.or(from);
     }
     if ids.is_empty() {
         return Ok(());
@@ -202,7 +206,16 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
     }
     let run = match due.project_id {
         None => {
-            crate::ops::wake(&mut tx, app, due.conversation_id, &due.title, &prompt, None).await?
+            // Woken by a role's message, it only read: it still does.
+            crate::ops::wake(
+                &mut tx,
+                app,
+                due.conversation_id,
+                &due.title,
+                &prompt,
+                message,
+            )
+            .await?
         }
         Some(project) => {
             // A Build that asked goes on as a Build; anything else as an Ask.
@@ -210,19 +223,17 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
                 && last
                     .as_ref()
                     .is_some_and(|l| l.kind == "build" && !l.delivered);
-            let turn = |kind: &str| match (&last, due.conversation_id) {
-                (Some(l), Some(chat)) => {
-                    let workload = l.workload.clone().unwrap_or_else(|| "medium".into());
-                    let selection = Selection::continuing(workload, l.id);
-                    let turn = Turn::follow_up(chat, kind.into(), prompt.clone(), selection);
-                    // An admin's answer lets ADM go on with its setup.
-                    if due.role == "ADM" {
-                        turn.by_person()
-                    } else {
-                        turn
+            let turn = |kind: &str| {
+                let turn = match (&last, due.conversation_id) {
+                    (Some(l), Some(chat)) => {
+                        let workload = l.workload.clone().unwrap_or_else(|| "medium".into());
+                        let selection = Selection::continuing(workload, l.id);
+                        Turn::follow_up(chat, kind.into(), prompt.clone(), selection)
                     }
-                }
-                _ => Turn::answered(&due.role, prompt.clone()),
+                    _ => Turn::answered(&due.role, prompt.clone()),
+                };
+                // ADM that asked during its setup goes on with it.
+                if setup { turn.by_person() } else { turn }
             };
             let rid = Uuid::new_v4();
             let login = &due.owner_login;

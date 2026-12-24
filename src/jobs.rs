@@ -784,7 +784,7 @@ async fn context(
             instructions.push_str(&guide.text);
         }
         instructions.push_str(&dynamic);
-        let label = if a.woken {
+        let label = if a.woken && !a.answered {
             crate::messages::LABEL
         } else {
             "Current operator request:"

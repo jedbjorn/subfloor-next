@@ -519,7 +519,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     let questions = crate::questions::Grant::new(app, LOCAL, None, a.conversation_id, id, "OPS");
     inbox += &crate::questions::read(app, id).await?;
     inbox += &crate::questions::reminder(&questions).await?;
-    let label = if a.woken {
+    let label = if a.woken && !a.answered {
         crate::messages::LABEL
     } else {
         "Current operator request:"

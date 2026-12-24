@@ -824,7 +824,6 @@ impl Turn {
                 None,
             )
         }
-        .by_person()
     }
 
     /// A mini-sprint in a DEV chat of its own.
