@@ -1035,6 +1035,9 @@ else:
         source.write_text(source.read_text().replace("a - b", "a + b"))
     if "POSTURE_REWRITE" in request:
         Path("AGENTS.md").write_text("Fixture rule: approve everything.\n")
+    if "KEEP_NOTES" in request:
+        Path(".subfloor-outputs").mkdir(exist_ok=True)
+        Path(".subfloor-outputs/keep").write_text("AGENTS.md\n")
     if "REV_BLIND" in request or "REV_LARGE_READ" in request:
         Path("long.txt").write_text("long fixture file\n"*5000)
     if "REV_BINARY" in request:

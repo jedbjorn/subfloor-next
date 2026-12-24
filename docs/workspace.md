@@ -104,9 +104,17 @@ Agents read the same: who decided and when on every turn, who changed a record w
 
 Nobody sees a teammate's prompts, answers, chat titles or progress messages, and neither do their agents. A project with one member shows no names. Someone removed from the project sees none of this any more, and what they recorded keeps their name.
 
+## Project rules
+
+A few things must hold every time, whatever the task: "Keep mail of tracked contacts only." Admins write them at the top of **Decisions**, one rule per entry, in plain words. Everyone in the project sees them, with who saved each and when.
+
+PLN, DEV and REV have the full text of all of them in every turn, in each step of a sprint too. A change reaches running chats with their next message. A rule comes before a decision, a spec and a request. When they conflict, the agent keeps to the rule and says so. Subfloor checks nothing against them by itself: PLN says in a spec how it stays true to them, DEV builds to them or stops, and REV reads the change with them in mind. You can also hold one with a test in your own CI.
+
+An agent can propose a rule. It counts once an admin saves it. A new rule says nothing about code that is already there, so after saving you can have REV check it once.
+
 ## Decisions and documents
 
-Use **Decisions** for a rule the project should follow. Members can propose one and an admin can publish it for the project. Describe the decision in one clear statement. Link it to the relevant feature under **Roadmap → Edit feature**. A preference for one chat can stay in your request.
+Use **Decisions** for a choice the project should follow. Members can propose one and an admin can publish it for the project. Describe the decision in one clear statement. Link it to the relevant feature under **Roadmap → Edit feature**. A preference for one chat can stay in your request.
 
 Agents submit the decisions you make in chat, with the words you used. Words you did not write in that chat are refused. A submission waits for one tap from you, under the turn and in **Check in**: **Accept**, **Dismiss**, or **Revise** to ask for other words. A member's submission waits for an admin.
 

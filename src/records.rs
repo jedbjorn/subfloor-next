@@ -3,7 +3,7 @@
 //! retired too), decisions in every status, flags, the shared records of
 //! concluded deliveries and the skills this turn may load.
 //! `update_project_record` opens, adds to and resolves flags, moves and adds
-//! features, saves documents and records decisions.
+//! features, saves documents, records decisions and proposes project rules.
 //!
 //! Scope is the run's project under its owner's membership, checked on every
 //! call: numbers resolve inside that project only, no chat text is read and

@@ -7,9 +7,10 @@
 //! auto reviewer; one that reaches this host goes to the person in Check in.
 //! Full access runs with no sandbox and no approvals. An Ask and a review do
 //! the same on a host whose files stay read-only (confine.rs), a review in a
-//! fresh thread without the account's skills or instructions. In an Ask
-//! Codex's sandbox writes only the temporary folder: workspace-write would
-//! first create files in the checkout, which no Ask can.
+//! fresh thread. No turn takes the account's or the repository's own skills,
+//! instructions or agent roles (inspection.rs). In an Ask Codex's
+//! sandbox writes only the temporary folder: workspace-write would first
+//! create files in the checkout, which no Ask can.
 use super::approval;
 use super::{
     Job, Progress, Reply,
