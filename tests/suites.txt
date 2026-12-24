@@ -2,6 +2,7 @@
 # One line is one run: a suite's flag without --, and further flags after it.
 # "default" is the run without a flag, "pilot" is tests/pilot.py.
 # scripts/release/test-all runs them side by side. A new suite gets a line here.
+# Not here: browser-only is part of browser, reviewed-upgrade runs from tests/upgrade_review.py.
 update
 browser
 permissions
@@ -153,6 +154,7 @@ legacy
 steering
 vault-ui
 native-mixed
+revoke
 bridge
 context
 diagnostics-ui
