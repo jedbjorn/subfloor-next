@@ -391,7 +391,7 @@
 
 <style>
   :global(.asked) ol { list-style: none; padding: 0; margin: 4px 0; display: grid; gap: 4px }
-  :global(.asked) li { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  :global(.asked) li { font-size: 13px; font-weight: 500; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere }
   .scope { margin-bottom: 18px }
   .alert { margin-bottom: 12px }
   section { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px }
