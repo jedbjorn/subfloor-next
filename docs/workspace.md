@@ -79,7 +79,7 @@ The note is only a pointer. What is worth keeping belongs in the project's recor
 
 ## Find the right conversation
 
-In **Chats**, choose a role and select **New chat**. Each chat keeps its own history. A new chat knows [where the last one stopped](#pick-up-where-you-left-off). Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-questions) for an agent's questions or **Reply in chat** if reviewed work stopped. To dismiss a recent issue, check its box or open it.
+In **Chats**, choose a role and select **New chat**, then [a preset or a model](models.md#choose-a-lead). Each chat keeps its own history. A new chat knows [where the last one stopped](#pick-up-where-you-left-off). Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-questions) for an agent's questions or **Reply in chat** if reviewed work stopped. To dismiss a recent issue, check its box or open it.
 
 | What you need | Where to start |
 | --- | --- |
@@ -90,7 +90,7 @@ In **Chats**, choose a role and select **New chat**. Each chat keeps its own his
 | A working dev target | [ADM](admin.md#give-adm-a-setup-goal) as a project admin |
 | A shared machine | [DevOps](admin.md#give-devops-a-server-goal) as the server owner, or your project's machines as [its admin](admin.md#devops-for-project-admins) |
 
-Use the model name by the composer for a [one-off change](models.md#choose-a-lead). **Settings → Model presets** is where you set a lasting preference for a project, and **Global settings → Defaults** for all of them. These choices belong to your account.
+Use the button by the message box for a [one-off change](models.md#choose-a-lead). **Settings → Model presets** is where you set a lasting preference for a project, and **Global settings → Defaults** for all of them. These choices belong to your account.
 
 ## Add files to a chat
 

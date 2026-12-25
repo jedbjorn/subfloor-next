@@ -163,7 +163,7 @@ Checks U13 U14 O01 O06 P05 P06 D18
 ## Set up Quality once
 
 1. In **Settings → Model presets → Delivery defaults** choose **Use Quality for quick and medium**. Add **Live drive** to either workload if it should exercise the running candidate. Select **Save defaults**. Your choice follows your account in this project.
-2. In an empty DEV chat, choose **UI fix or bug**, or **Build** and **Medium feature** under the composer. The line below shows the delivery choice. Describe the change and send. The new quick fix appears on the board.
+2. In an empty DEV chat, choose **UI fix or bug**, or **Build** and then **Medium feature** from the button by the message box. The line below shows the delivery choice. Describe the change and send. The new quick fix appears on the board.
 3. If a check or scenario is missing, choose **Open Admin**. Tell ADM what success looks like. Return to your draft once ADM has tested the settings. An existing ADM draft stays intact.
 4. **Live drive** includes automatic repairs. You can change the delivery options for one request. For example, use **Direct this time** if you want to proceed without independent review.
 
@@ -554,7 +554,7 @@ Checks U07 W07 W08 W09 W10 Q05
 2. To change one role, pick a workload in **Model presets** and choose **Edit** beside DEV, ADM, REV or PLN. Set the provider, model and effort, then **Save preset**. These choices belong to your login on this project.
 3. Optional fallbacks, tried in order, can switch a new turn when reported usage reaches the reserve, 90% unless the owner moves it. Past it, **Go over** lets one turn or launch continue. Check the age below each reading. **Unknown** keeps the primary. The preset says whether a fallback with unknown usage may run. The host can pause if neither provider is eligible.
 4. Open **Settings → General → Chat history** to inspect the last dispatch. Compatible sessions continue without an eight-turn reset. Long handoffs may shorten older exchanges, and long chats [compact](models.md#compact-a-long-chat) on their own. Saved chat history remains available. Open **Status** for recent usage by role and any provider switch.
-5. To try another lead in the current conversation, use the model name below the composer.
+5. To try another lead in the current conversation, use the button by the message box.
 
 Checks M01 M03 M04 M05 M06 M07 M09 M10 M11
 
@@ -583,15 +583,15 @@ Checks M04 M05 M06 M07 M19
 
 ## Change the model for one chat
 
-1. Open a chat and select the lead under the composer. Search by role, workload, provider or model name. You can try a model even if this role has no preset for it.
-2. Select a match or enter a supported model ID for Codex or Claude Code. Check the effort and choose **Apply to chat**. The choice sticks for later sends and suspends automatic fallback. Other chats keep their defaults.
+1. Open a chat and select the button under the message box. It names the preset and model, and opens the four presets. **New chat** offers the same choice.
+2. Take a preset with one click. For a specific model, choose **Provider**, **Model** and **Effort** under **or a specific model**, then **Use this model**. That choice sticks for later sends and suspends automatic fallback. Other chats keep their defaults.
 3. You can choose a model while the old one is running. Steering still goes to the active lead. On the next send, a new provider receives the relevant chat history, including accepted corrections and final answers. Tool calls and private reasoning stay out of the handoff.
-4. Choose **Follow preset** to use the current preset and its fallback again. DevOps has its own server choice. Only tick **Also use for new DevOps chats** if you want to save it.
+4. Choose a preset card to follow that preset and its fallback again. DevOps has its own server choice. Only tick **Also use for new DevOps chats** if you want to save it.
 
 Checks M02 M07 M08 M19 W07 U07
 
-![Planner presets and other leads](preview/model-picker.png)
-![Search the Codex catalog](preview/model-picker-phone.png)
+![Presets, or a specific model](preview/model-picker.png)
+![The same on a phone](preview/model-picker-phone.png)
 ![Change provider during a turn](preview/model-switch-phone.png)
 ![DevOps before the first project](preview/ops-model-phone.png)
 
