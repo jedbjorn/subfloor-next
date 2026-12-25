@@ -128,7 +128,8 @@
               {#if !ws.stale}
                 {const activity = $derived(levels.activity[p.id] ?? 'none')}
                 {const tokens = $derived(levels.projectSettings[p.id] ?? 'none')}
-                {const files = $derived(levels.projectEvidence[p.id] ?? 'none')}
+                <!-- A question for you comes before files, also files about to go. -->
+                {const files = $derived(activity === 'amber' ? 'none' : levels.projectEvidence[p.id] ?? 'none')}
                 {#if files !== 'none' && highest(files, tokens, activity) === files}
                   <Badge kind="settings" level={files} label="Files will be deleted"/>
                 {:else if tokens !== 'none' && highest(tokens, activity) === tokens && tokens !== activity}

@@ -34,6 +34,13 @@ def check(h, project, fresh):
     w.later(days=4, hours=12)
     assert [(i["evidence"]["title"], i["level"]) for i in w.due()] == [("Export", "red"), ("Totals", "amber")], w.due()
     before = w.digests("Totals")
+    # A question waits in the project while its files are about to go.
+    waiting = w.sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
+            VALUES ('{project["id"]}','local','Waits','PLN') RETURNING id)
+            INSERT INTO runs(conversation_id,kind,prompt,status,question,finished_at,dev,verify)
+            SELECT id,'ask','Totals','blocked','Which way?',now(),'Local','' FROM c RETURNING id""").splitlines()[0]
+    browser("asked")
+    api(f"runs/{waiting}/set-aside", {})
     browser("due")
 
     folder = Path(os.environ["HOME"]) / "Subfloor evidence" / project["name"] / f"{w.number('Totals')} Totals"
@@ -42,3 +49,4 @@ def check(h, project, fresh):
     assert all(f["moved"] and not f["there"] for f in w.files("Totals"))
     assert all(f["there"] and not f["moved"] for f in w.files("Export")), "Only the moved card's files"
     print("✓ Move all from the feature put the files, unchanged, in the folder it named", flush=True)
+    browser("refresh")

@@ -12,7 +12,7 @@ SELECT jsonb_build_object(
     'feature',feature_reference($1,f.id),
     'files',coalesce((SELECT jsonb_agg(
             output_info(x.id,x.name,x.kind,x.expires_at,x.kept_at,x.drive_round,x.size,x.finished)
-            || jsonb_build_object('run_id',x.run_id,'conversation_id',x.conversation_id)
+            || jsonb_build_object('run_id',x.run_id,'conversation_id',x.conversation_id,'ran_at',x.created_at)
         ORDER BY x.created_at,x.name,x.id) FROM files x),'[]'),
     -- Null while the work goes on.
     'deletes_at',(SELECT nullif(min(expires_at),'infinity') FROM files WHERE moved_to IS NULL))

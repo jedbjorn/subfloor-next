@@ -39,7 +39,7 @@ Select the **Subfloor logo** at the top left. Search by name or checkout path, t
 
 Projects are listed by when you last used them on this device. **Star** one to keep it on top. Stars stay in this browser or app.
 
-The drawer summarizes your work on this server. When several things are happening, the first matching indicator wins.
+The drawer summarizes your work on this server, with one sign per project. A question for you or a recent issue comes before the file reminder. Otherwise red comes before amber, and an amber or red sign before blue and green.
 
 | Indicator | What it means |
 | --- | --- |
@@ -47,7 +47,7 @@ The drawer summarizes your work on this server. When several things are happenin
 | Blue activity | Work is running or queued. You can switch projects and let it continue. A queued turn says what it waits for: a seat, memory or a free turn. |
 | Green check | Work finished successfully within the last 24 hours. Review the result before you deploy. |
 | No badge | No current work or recent result to show. |
-| Amber or red triangle | A project token expires soon or has a problem. Open the project's **Settings → Tokens**. |
+| Amber asterisk or red stop sign | A feature's files will be deleted within three days (amber) or one day (red), or a project token expires soon or has a problem. Point at the sign to read which. The files are listed in [Check in](delivery.md#evidence-of-a-feature); tokens are under the project's **Settings → Tokens**. |
 
 Open the **Status** gauge for the current project's repository. **Repository** opens the linked remote. For a local checkout without a supported web address, choose **Copy path** to copy its path on the server.
 
