@@ -10,4 +10,4 @@ For a trusted built deck run `sc media pack-deck DECK/dist --output OUT/slides.h
 
 Keep the pipeline’s `Family-OFL.txt` beside each font in `assets/fonts/`. For DM Mono, Instrument Sans, Instrument Serif and Manrope the packer embeds each recognized notice; search the packed HTML for `data-sc-font-notice` to see them. Add the text for custom fonts yourself.
 
-Return [Open slides](slides.html) using the staged name. Keep the staging folder flat. The deck expires after seven days, so say where to revise it. Keep requested PDF or ZIP exports in an authorized location.
+Return [Open slides](slides.html) using the staged name. Keep the staging folder flat. The deck expires after seven days, or for work on a feature seven days after it is done, so say where to revise it. Keep requested PDF or ZIP exports in an authorized location.
