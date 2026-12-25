@@ -1,9 +1,7 @@
 MD Converter for Subfloor Next
 
 Source https://github.com/jedbjorn/md-converter
-Tree 6a4aa9d6099f407f1f939ed28300ca57fb797fb5
-This is a git tree, not a commit: upstream has not yet committed the light and
-dark palettes. It is based on commit 889e6f6f456678d192e5d2fa12778e856e4ff8e6.
+Revision 308e24bf0956d2c0b22a6b3b1768376ced8f2739
 
 Subfloor ships a local, read-only adaptation. It uses the original Svelte
 document and deck layouts, parser extensions, navigation, style tokens, CSS
@@ -21,7 +19,7 @@ document follows the app's appearance. The upstream editor, export and network
 tools are excluded.
 
 To update the snapshot under web/src/vendor/md-converter, review changes
-from the pinned tree in a separate clean checkout. Copy only matching
+from the pinned revision in a separate clean checkout. Copy only matching
 files from upstream src/lib and src/themes. The navigation module is now
 TypeScript. Preserve the adaptations above, the strict HTML allowlist and
 the removal of remote font links. Review CSS and artwork before shipping.
