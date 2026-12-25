@@ -689,8 +689,16 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
             let (db, run) = (&grant.reader().0.db, grant.run());
             let lasting = job.kind != "review";
             Some(
-                crate::benchmarks::open(db, &grant.bench, run, &places, aside.is_some(), lasting)
-                    .await,
+                crate::benchmarks::open(
+                    db,
+                    &grant.bench,
+                    run,
+                    job.session,
+                    &places,
+                    aside.is_some(),
+                    lasting,
+                )
+                .await,
             )
         }
         _ => None,

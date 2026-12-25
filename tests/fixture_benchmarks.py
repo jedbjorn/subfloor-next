@@ -2,6 +2,7 @@
 the request says what to leave in the benchmarks folder it was told about and
 what to ask the records. Its answer says what it was told and got back."""
 import json
+import os
 import re
 import sys
 import time
@@ -11,8 +12,13 @@ from pathlib import Path
 def lead(session, turn, request, prompt):
     order = json.loads(next(line for line in request.splitlines() if line.startswith("BENCH {"))[6:])
     told = re.findall(r"put each result you test or measure in (\S+?)/feature-<number>", prompt)
-    assert len(told) == 1, "Every turn with a shell is told the folder once"
-    folder = Path(told[0])
+    assert len(told) <= 1, "A turn is told the folder once at most"
+    # A real session remembers what it was told; this one keeps it in its home.
+    memory = Path(os.environ["CODEX_HOME"]) / f"fixture-benchmarks-{session}"
+    if told:
+        memory.write_text(told[0])
+    assert memory.exists(), "A session with a shell was told the folder"
+    folder = Path(memory.read_text())
     assert (folder / "README.md").read_text().startswith("# Benchmarks"), folder
     for path, text in order.get("write", {}).items():
         (folder / path).parent.mkdir(parents=True, exist_ok=True)
@@ -33,4 +39,4 @@ def lead(session, turn, request, prompt):
                 "id": turn, "status": "failed", "error": {"message": "The model gave up."}}}}), flush=True)
         sys.exit(1)
     notes = [line for line in prompt.splitlines() if line.startswith("Not recorded: ")]
-    return "\nBENCH " + json.dumps({"folder": told[0], "notes": notes, "results": results})
+    return "\nBENCH " + json.dumps({"folder": str(folder), "told": bool(told), "notes": notes, "results": results})
