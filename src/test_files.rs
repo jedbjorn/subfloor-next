@@ -466,14 +466,25 @@ pub(crate) async fn commit(
         return Err(bad(&format!("{path} {problem}.")));
     }
     let _one = CHANGING.lock().await;
-    // What can collide with it begins with the same folder or name.
-    let top = path.split('/').next().unwrap_or(path);
+    // What can collide with it: a file named like a folder on its way or like
+    // itself, and one file below each of those names, as all below one folder
+    // spell it alike. Not every file beside it: an import has thousands.
+    let way: Vec<String> = path
+        .match_indices('/')
+        .map(|(at, _)| at)
+        .chain([path.len()])
+        .map(|end| path[..end].to_lowercase())
+        .collect();
     let taken = sqlx::query_as::<_, (String, String)>(
-        "SELECT path,sha256 FROM test_files WHERE project_id=$1
-           AND (lower(path)=lower($2) OR starts_with(lower(path),lower($2)||'/'))",
+        "SELECT f.path,f.sha256 FROM unnest($2::text[]) w(name)
+           JOIN test_files f ON f.project_id=$1 AND f.folded=w.name
+         UNION ALL
+         SELECT f.path,f.sha256 FROM unnest($2::text[]) w(name)
+           CROSS JOIN LATERAL (SELECT path,sha256 FROM test_files
+             WHERE project_id=$1 AND folded>w.name||'/' AND folded<w.name||'0' LIMIT 1) f",
     )
     .bind(project.id)
-    .bind(top)
+    .bind(&way)
     .fetch_all(&project.db)
     .await?;
     let mut names = Names::default();
@@ -512,8 +523,8 @@ pub(crate) async fn commit(
     .map_err(|e| failed("Could not save a test file", e))?;
     if kept != Kept::Same {
         sqlx::query(
-            "INSERT INTO test_files(project_id,path,size,sha256,added_by,added_via)
-             VALUES($1,$2,$3,$4,$5,$6)
+            "INSERT INTO test_files(project_id,path,folded,size,sha256,added_by,added_via)
+             VALUES($1,$2,$7,$3,$4,$5,$6)
              ON CONFLICT(project_id,path) DO UPDATE SET size=excluded.size,sha256=excluded.sha256,
                added_by=excluded.added_by,added_via=excluded.added_via,added_at=now()",
         )
@@ -523,6 +534,7 @@ pub(crate) async fn commit(
         .bind(&sha256)
         .bind(by)
         .bind(via)
+        .bind(path.to_lowercase())
         .execute(&project.db)
         .await?;
     }

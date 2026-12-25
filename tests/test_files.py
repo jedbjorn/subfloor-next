@@ -185,6 +185,13 @@ def exercise(h, project, fresh):
         assert f"Not added: loose/{longer}: " in said and "is longer than 200 characters" in said, said
         assert "Added 2, already there 1." in said and "Not added: 6." in said, said
         assert "loose/zz.txt" in names() and f"loose/{longest}" in names(), said
+    # Also below a folder: its case, a file where a folder is and the reverse.
+    put(h, pid, "deep/Inner/one.rfa", b"x")
+    for bad in ["deep/inner/two.rfa", "Deep/other.rfa", "deep/Inner/ONE.rfa", "deep", "deep/Inner",
+                "deep/Inner/one.rfa/two"]:
+        put(h, pid, bad, b"x", status=400)
+    put(h, pid, "deep/Inner two/one.rfa", b"x")
+    sf("rm", pid, "deep")
     # A file that differs from the one there is left as it was.
     (fams / "Door.rfa").write_text("door changed")
     said = sf("add", pid, str(fams), fails=True)
