@@ -51,6 +51,11 @@ impl Connections {
         self.active.read().unwrap().clone()
     }
 
+    /// Nothing has named a server yet.
+    pub fn unchosen(&self) -> bool {
+        env::var_os("SUBFLOOR_URL").is_none() && !self.file.exists()
+    }
+
     pub fn workspace(&self, url: &Url) -> bool {
         browser_url(url) && url.origin() == self.active().origin()
     }
@@ -83,8 +88,13 @@ impl Connections {
             }
             let connections = self.clone();
             let handle = app.clone();
-            let origin = serde_json::to_string(self.active().as_str()).unwrap();
-            let native_login = cfg!(target_os = "linux");
+            // Before a Mac has a server, the default address is not one to list.
+            let origin = if cfg!(target_os = "macos") && self.unchosen() {
+                "\"\"".to_owned()
+            } else {
+                serde_json::to_string(self.active().as_str()).unwrap()
+            };
+            let native_login = cfg!(any(target_os = "linux", target_os = "macos"));
             let window =
                 WebviewWindowBuilder::new(&app, "servers", WebviewUrl::App(PICKER[1..].into()))
                     .title("Subfloor · Servers")
@@ -99,6 +109,19 @@ impl Connections {
                             if !cli.is_file() || super::login::terminal(&cli, &["up"], None).is_err() {
                                 if let Some(window) = handle.get_webview_window("servers") {
                                     let _ = window.eval("document.querySelector('#sign-in-note').textContent='Install Tailscale if needed, then run tailscale up locally.'");
+                                }
+                            }
+                            return false;
+                        }
+                        #[cfg(target_os = "macos")]
+                        if url.as_str().strip_prefix(BUNDLED) == Some("/servers/tailscale") {
+                            let opened = std::process::Command::new("/usr/bin/open")
+                                .args(["-a", "Tailscale"])
+                                .status()
+                                .is_ok_and(|status| status.success());
+                            if !opened {
+                                if let Some(window) = handle.get_webview_window("servers") {
+                                    let _ = window.eval("document.querySelector('#sign-in-note').textContent='Install the Tailscale app from tailscale.com/download, then sign in there.'");
                                 }
                             }
                             return false;

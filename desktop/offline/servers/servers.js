@@ -1,7 +1,10 @@
 // Bundled in the desktop's local-only picker and the browser build. Never
 // exchange bookmark lists, credentials or route parameters between origins.
 const desktop = typeof window.__SUBFLOOR_ORIGIN__ === 'string'
-const current = new URL(desktop ? window.__SUBFLOOR_ORIGIN__ : location.origin).origin
+const mac = desktop && navigator.userAgent.includes('Macintosh')
+// The Mac app names none until one is chosen.
+const current = desktop && !window.__SUBFLOOR_ORIGIN__ ? ''
+  : new URL(desktop ? window.__SUBFLOOR_ORIGIN__ : location.origin).origin
 const storage = 'subfloor.servers.v1'
 const list = document.querySelector('ul')
 const form = document.querySelector('form')
@@ -11,7 +14,9 @@ if (desktop && window.__TAILSCALE_LOGIN__) {
   const signin = document.querySelector('#sign-in')
   signin.hidden = false
   signin.onclick = () => {
-    document.querySelector('#sign-in-note').textContent = 'Finish signing in to Tailscale in the local terminal.'
+    document.querySelector('#sign-in-note').textContent = mac
+      ? 'Sign in with your invited login in the Tailscale app.'
+      : 'Finish signing in to Tailscale in the local terminal.'
   }
 }
 const note = document.querySelector('#note')
@@ -41,7 +46,7 @@ try {
     if (origin === address(origin) && typeof name === 'string') saved.set(origin, name.slice(0, 64))
   }
 } catch { warn('Could not read saved servers on this device.') }
-if (!saved.has(current)) saved.set(current, new URL(current).host)
+if (current && !saved.has(current)) saved.set(current, new URL(current).host)
 
 function element(tag, text) {
   const item = document.createElement(tag)
@@ -87,3 +92,7 @@ form.onsubmit = e => {
   add.focus()
 }
 render()
+if (mac && !saved.size) {
+  document.querySelector('#description').textContent = 'Add your Subfloor server by its https Tailscale address.'
+  add.onclick()
+}

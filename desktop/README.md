@@ -1,8 +1,27 @@
 # Subfloor desktop
 
-The first release targets Linux. Native macOS and Windows clients are planned for a later milestone.
+The desktop client runs on Linux and on [a Mac](#mac). A Windows client is planned for a later milestone.
 
-Subfloor's Tauri window displays the same Svelte workspace the host serves to browsers. The client includes a connection page, a server chooser and tray controls. The Linux host owns the daemon, database, worktrees, jobs and web assets.
+Subfloor's Tauri window displays the same Svelte workspace the host serves to browsers. The client includes a connection page, a server chooser and tray controls. On a Mac the tray icon sits in the menu bar. The Linux host owns the daemon, database, worktrees, jobs and web assets.
+
+## Mac
+
+The Mac app connects to a Subfloor server on Linux. The server does not run on a Mac. It needs Apple silicon and is built for macOS 11.3 or later; it has been tried on macOS 26 only.
+
+1. Open `Subfloor-<version>-macos-arm64.dmg` and drag **Subfloor** onto **Applications**. [Build the image](#build-and-package) on a Mac; releases don't publish one yet.
+2. Open Subfloor. It is signed without an Apple Developer ID and not notarized, so macOS blocks a downloaded copy the first time and says **“Subfloor” Not Opened**. To allow it:
+   - Choose **Done**, not **Move to Trash**.
+   - Open **System Settings → Privacy & Security** and, under **Security**, choose **Open Anyway** beside Subfloor.
+   - Choose **Open Anyway** again and enter an administrator’s name and password.
+
+   Or run `xattr -d com.apple.quarantine /Applications/Subfloor.app` once before opening it.
+3. The first start opens the server chooser. Add your server by its `https` Tailscale address, then choose **Switch**. Sign this Mac in with the Tailscale app first; **Connect this device** opens it.
+
+Closing the window hides it. The Dock icon, opening Subfloor again or **Show Subfloor** in the menu bar brings it back; **Quit Subfloor** or Command-Q ends it. Click the menu bar icon for its menu. The usual Edit and Window shortcuts work.
+
+Downloads go to `Downloads/Subfloor`, including files you sent with a message. Saving the same name twice keeps both files. If macOS asks whether Subfloor may use the Downloads folder, allow it.
+
+To update, quit Subfloor and copy the new app over the old one. To remove it, move it to the Trash.
 
 ## Read the tray
 
@@ -36,7 +55,7 @@ To remove a launcher, unpin it and delete that row’s current file and any hidd
 
 ## Save files on Linux
 
-Select **Download** in the viewer or use the download control in Docs, Review or Timing. The client places completed files in a private `Subfloor` folder inside the desktop’s configured Downloads directory. On systems without a configured destination it uses `$HOME/Downloads/Subfloor`. The app shows a short success or failure notice. Saving the same name twice keeps both files.
+Select **Download** in the viewer, use the download control in Docs, Review or Timing, or click a file sent with a message. The client places completed files in a private `Subfloor` folder inside the desktop’s configured Downloads directory. On systems without a configured destination it uses `$HOME/Downloads/Subfloor`. The app shows a short success or failure notice. Saving the same name twice keeps both files.
 
 The client saves the file without opening it. A deck can contain JavaScript. Preview it in Subfloor's sandbox before considering a separate copy. If the machine cannot play an authorized video, you can still download the file. Browser downloads follow the browser’s own settings. The server’s proof expiry does not remove any local copies you save.
 
@@ -61,6 +80,8 @@ The browser version also offers a server chooser from the header, with **Open** 
 The Linux package includes the host, CLI and tray app. A project can use a separate dev machine. See [dev runner setup](https://jedbjorn.github.io/subfloor-next/help/tailscale.html#4-pair-the-dev-runner) for those requirements.
 
 ## Build and package
+
+On a Mac with the Xcode command line tools, Rust and Node.js, `scripts/release/build-mac` makes the `.dmg` and its `.sha256` in `dist/`, and names what is missing.
 
 Install the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for the target OS and a current stable Rust toolchain. The client has its own Cargo workspace. Run these commands from `desktop/`.
 

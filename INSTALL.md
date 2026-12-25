@@ -8,6 +8,8 @@ On a Linux machine on your tailnet, from a clone or the extracted archive:
 
 It installs missing packages (Tailscale included), builds, starts the server and pairs it with your tailnet. Everything that needs root is asked for once, with one sudo password. The last line is the address to open, or `Issue: …` saying what to do; the line before it says what to do once it is open.
 
+The server runs on Linux only. A Mac connects to it with the [Mac app](desktop/README.md#mac) or a browser.
+
 | Flag | Meaning |
 | --- | --- |
 | `--yes` | Confirm the install and the owner login; no questions |

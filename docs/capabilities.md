@@ -41,7 +41,7 @@ The Linux host builds as one Rust package with two binaries. The Tauri client ha
 | Progress and timing | `src/progress.rs`, `web/src/Progress.svelte`, `web/src/Timeline.svelte` | Durable phase timeline, server-timed board, per-operator comparable history, preserved starting and PLN forecasts, private calibration report |
 | Markdown reader | `src/markdown.rs`, `web/src/converter/` | Bundled original MD Converter renderer, personal document/deck profiles and style, temporary authenticated Markdown file lifecycle |
 | v1 transfer | `scripts/subfloor-v1-export`, `src/legacy.rs`, `web/src/LegacyImport.svelte`, `src/environments/operations/v1.rs` | Explicit completed backup export, bounded preview, knowledge import with IDs and relationships, current-decision activation opt-in, receipt/retry/undo while pristine, newer exports of the same project, project skills switched off, `sf import-v1`, `sf clear-v1-decisions`, `sf clear-v1-flags`. DevOps finds, adds, exports, secret-checks and imports v1 projects on the server through host operations |
-| Desktop and web UI | `desktop/`, `web/src/App.svelte`, `web/src/workspace.svelte.ts` | Linux tray, saved server chooser, browser/desktop/phone views and live refresh, per-origin private state |
+| Desktop and web UI | `desktop/`, `web/src/App.svelte`, `web/src/workspace.svelte.ts` | Linux tray, Mac app, saved server chooser, browser/desktop/phone views and live refresh, per-origin private state |
 | CLI | `src/bin/sf.rs` | Local operator commands, optional role handoff selections, machine inventory, round patch, verified Git bundle, report and timing retrieval on the same HTTP API |
 
 ## Can Next replace v1 for a project?
