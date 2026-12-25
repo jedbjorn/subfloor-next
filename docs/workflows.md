@@ -39,10 +39,10 @@ Checks U04 S03 S04 U08 W06
 1. Select the **Subfloor logo** at the top left. Search by project name or checkout path. Pick a project to switch. Return to it in this window to pick up your chat or draft.
 2. An amber exclamation takes priority over blue activity and a green check. [Check in](#check-in-across-projects) takes you to the exact chat. Check **Jobs** for failed commands. Green means your work finished successfully in the last 24 hours.
 3. To open the current repository, choose **Status → Repository**. For a local checkout, **Copy path** gives you the path on the server.
-4. Choose **Global settings** from the drawer for personal preferences and connections. Project model presets stay in the project's **Settings** tab.
+4. Choose **Global settings** from the drawer for personal preferences and connections. Its **Defaults** set models, delivery, team size and command access once for every project. Change a project that differs in its **Settings**, where **Use global default** gives it back. **Commands** is **Approve for me** or **Full access**.
 5. Keep your provider keys in **Global settings → Vault** and one project's in its **Settings → Tokens**. They serve your own runs; the server owner also keeps project tokens such as GitHub there. Use **Rotate** to change a value. See the [token vault](workspace.md#token-vault).
 
-Checks S01 U15 U16 U17 M10 M11 S11
+Checks S01 U15 U16 U17 M10 M11 S11 U18 M21
 
 ![Personal project activity](preview/project-drawer.png)
 ![Project drawer on a phone](preview/project-drawer-phone.png)
@@ -225,12 +225,12 @@ Checks V07 D12 D14 V05 V19
 
 ## Set up Live drive
 
-1. As a project admin, choose **Admin → Environments → Configure** on the dev target. Save a **Verification command** such as `python3 -B -m unittest discover` for a Python suite. Local checks run in an isolated copy of the project with the server's network. CI is optional.
+1. As a project admin, choose **Admin → Environments → Configure** on the dev target. Save a **Verification command** such as `python3 -B -m unittest discover` for a Python suite. Local checks run in an isolated copy of the project with the server's network. CI is optional. Files the tests need that stay out of Git go under **Admin → Test files**; checks and the Live drive read them in `SF_TEST_FILES`.
 2. Add a **Live drive script** or adapt **Use HTTP example**. Start the candidate, exercise a behavior, log the result and exit nonzero on failure. For example, compare the token totals in a running dashboard with the session records from two projects.
 3. Write any proof images or videos directly into the directory named by `SF_PROOF_DIR`. The host collects them all after each round. Choose **Save changes**, then **Check** the environment.
 4. **Live drive** includes REV and automatic repairs. A repairable failed interaction goes back to DEV. The host checks and drives the new candidate on the same dev target. REV needs a passing drive to approve it.
 
-Checks D12 D14 V07 V08 V14
+Checks D12 D14 V07 V08 V14 D21
 
 ![Live drive script](preview/live-drive-configure.png)
 ![Ask ADM to set it up](preview/delivery-drive-admin-phone.png)
@@ -262,9 +262,9 @@ Checks V11 V23 P09 P10
 4. DEV builds it in a new chat, REV reviews it, and PLN sums up the result and saves the spec and docs.
 5. Try the other cards: PLN writes a spec or starts a sprint on one that is ready. DEV fixes what you show it. REV audits data leaks or memory. ADM sweeps the flags, adds a machine or sets up the project.
 
-You can also ignore the cards and write.
+You can also ignore the cards and write. Any chat takes files: drop, choose or paste them. Closing the chat deletes them and keeps their names.
 
-Checks W25 W24 W17
+Checks W25 W24 W17 W27
 
 ## Take new work to PLN
 
@@ -297,8 +297,9 @@ Checks W24 W05 W17 Q05
 1. In a Team project with a saved dev check, use the number on a Roadmap card. Without acceptance criteria PLN writes them first. The number stays with the feature when you move it.
 2. In an idle chat, type **sprint. feature 42. go** with your number. **/sprint #42** works too. Add **with live drive** or **without live drive** for a one-off exception. The composer shows the feature, target, role presets, repair allowance and maximum turns. **Customize** lets you change this assignment.
 3. Send once. The sprint opens in a new DEV chat. With GitHub connected its PR merges once it is approved, verified and its checks pass, unless [merging deploys to a server](delivery.md#merge-a-pull-request-subfloor-opened); choose **Pause merges** on the sprint card to keep it for yourself. It takes the scope from the feature, including linked decisions and specs. The original conversation stays separate. If the title matches several cards, choose the number first. A running agent still receives live steering.
+4. To have it deliver without stopping to ask, turn on **YOLO** in **Start sprint** or a Build's review options. **Review run → Liberties taken** then lists the choices it made for you.
 
-Checks W21 W22 W06 W07 Q05
+Checks W21 W22 W06 W07 Q05 V24
 
 ![One instruction](preview/sprint-go-chat.png)
 ![From a phone](preview/sprint-go-phone.png)
@@ -384,7 +385,7 @@ Checks W19 W20
 3. Choose **Save offline** while proof is available. Media of a feature goes [seven days after its work is done](delivery.md#evidence-of-a-feature), other media after 72 hours unless you keep it. The server keeps the findings and receipts. Keep your downloaded copy private. **Project docs** and **Frozen spec** open the records PLN published to members.
 4. Use **Download patch** and run `git apply --check change.patch` at its base with the downloaded filename. Request fresh checks if the target or tree has changed. You decide what to apply, merge and release.
 
-Checks V06 V18 V19 V20 D16 U14
+Checks V06 V18 V19 V20 D16 U14 V25
 Example sprint-sample
 
 ![PLN summary](preview/sprint-summary.png)
