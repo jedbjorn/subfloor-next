@@ -25,7 +25,8 @@ assert.deepEqual(used, new Set(previews.keys()))
 assert.ok(used.size && offline === rebuilt, 'Served assets must reconstruct the complete offline guide')
 const expected = read('docs/requirements.md').split('\n')
   .filter(line => /^\| [A-Z]+\d+ \|/.test(line))
-  .map(line => line.slice(1, -1).split('|').map(cell => cell.trim()))
+  // A reader sees bold and code, not their Markdown marks.
+  .map(line => line.slice(1, -1).split('|').map(cell => cell.trim().replace(/\*\*|`/g, '')))
 const originalRows = read('docs/research/v1-feature-parity.md').split('\n').filter(line => line.startsWith('| '))
 const evidence = originalRows.length - 2 * originalRows.filter(line => /^\| ---/.test(line)).length
 const { chromium } = createRequire(file('web/package.json'))('playwright-core')
