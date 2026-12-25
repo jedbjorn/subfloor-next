@@ -1,7 +1,7 @@
 {
   "name": "subfloor-next",
   "private": true,
-  "version": "0.4.0-alpha.24",
+  "version": "0.4.0-alpha.25",
   "license": "EUPL-1.2",
   "type": "module",
   "scripts": {
