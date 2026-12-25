@@ -37,6 +37,8 @@ mod research;
 mod sprint;
 #[path = "sf/tailnet.rs"]
 mod tailnet;
+#[path = "sf/test_files.rs"]
+mod test_files;
 #[path = "sf/vault.rs"]
 mod vault;
 
@@ -175,6 +177,9 @@ enum Action {
     Github(github::Settings),
     /// Pair this server with your Tailscale login and route HTTPS to it
     Tailnet(tailnet::Command),
+    /// A project's test files: inputs its tests need that stay outside Git
+    #[command(subcommand)]
+    TestFiles(test_files::Command),
     /// Keep provider tokens and other secrets sealed on this server (owner only)
     #[command(subcommand)]
     Vault(vault::Command),
@@ -870,6 +875,7 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         Action::Vault(command) => return command.execute(&client, &base).await,
+        Action::TestFiles(command) => return command.execute(&client, &base).await,
         Action::ImportV1(command) => return command.execute(&client, &base).await,
         Action::ClearV1Decisions(command) => return command.execute(&client, &base).await,
         Action::ClearV1Flags(command) => return command.execute(&client, &base).await,

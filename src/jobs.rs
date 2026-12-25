@@ -1105,6 +1105,7 @@ async fn execute(
         rules: None,
         author: crate::attribution::turn(&app.db, step.map_or(id, |s| s.id)).await?,
         timeout: None,
+        test_files: None,
     };
     // The one place a turn or a conducted step gets its command access.
     // YOLO work (the envelope's `yolo` flag; `id` is the envelope here) runs
@@ -1399,6 +1400,7 @@ async fn execute(
         crate::rules::seat(&a.role, &a.kind)
             .map(|seat| crate::rules::Rules::new(app, a.project_id, seat)),
     );
+    job.test_files = Some(crate::test_files::Turn::of(app, a.project_id).await?);
     // Matches the guidance context() added for this assignment.
     job.lead_research = (split.is_none()
         && !bot_pr

@@ -6,6 +6,7 @@ import os
 import subprocess
 import uuid
 from pathlib import Path
+import test_files
 
 DEV = {"provider": "codex", "workload": "big", "model": "standard"}
 REV = {"provider": "claude", "workload": "medium", "model": "sonnet"}
@@ -466,8 +467,12 @@ def checks(w, h):
     h.wait_for(run, "verified", timeout=150)
     got = w.benchmarks()
     assert got["check-time"]["feature"] == got["drive-time"]["feature"] == number, got
-    for name, extra in (("stopped-check", {"verify": write("stopped-check") + "\nsleep 60", "live_drive": ""}),
-                        ("stopped-drive", {"verify": h.CHECK, "live_drive": write("stopped-drive") + "\nsleep 60"})):
+    # Also with the project's test files there.
+    test_files.put(h, w.pid, "input.txt", b"made-up input")
+    read = 'test -r "$SF_TEST_FILES/input.txt"\n'
+    for name, extra in (
+            ("stopped-check", {"verify": read + write("stopped-check") + "\nsleep 60", "live_drive": ""}),
+            ("stopped-drive", {"verify": h.CHECK, "live_drive": read + write("stopped-drive") + "\nsleep 60"})):
         configure(**extra)
         run = w.api(w.url + "/runs", {"kind": "build", "prompt": "Exercise the calculator",
                                       "live_drive": bool(extra["live_drive"]), "feature_id": w.cards["Measured"],
@@ -481,6 +486,7 @@ def checks(w, h):
         w.until(f"SELECT count(*) FROM benchmarks WHERE name='{name}'", "1")
         assert w.ended(run)["status"] == "cancelled"
     configure(verify=h.CHECK, live_drive="")
+    w.api(f"{w.url}/test-files?path=input.txt", {}, method="DELETE")
     print("✓ What a check and a Live drive measured is read from the copy they ran in, also when "
           "they are stopped", flush=True)
 

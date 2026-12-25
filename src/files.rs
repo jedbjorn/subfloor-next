@@ -315,14 +315,14 @@ fn typed(raw: &str, project: &str) -> Option<PathBuf> {
 
 /// What a typed path may reach: what this person's agents can read on this
 /// computer, and of the server's own state only the checkouts of their chats.
-struct Reach {
+pub(crate) struct Reach {
     hidden: confine::Hidden,
     state: PathBuf,
     own: Vec<PathBuf>,
 }
 
 impl Reach {
-    async fn of(app: &App, login: &str) -> Api<Self> {
+    pub(crate) async fn of(app: &App, login: &str) -> Api<Self> {
         let profile = crate::connections::profile(app, login)
             .await
             .map_err(|_| missing())?;
@@ -356,7 +356,7 @@ impl Reach {
 
     /// The regular file at `path`, already open: what is checked is what is
     /// read, whatever happens to the path meanwhile.
-    fn file(&self, path: &FsPath) -> Option<File> {
+    pub(crate) fn file(&self, path: &FsPath) -> Option<File> {
         let file = File::options()
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOCTTY)
@@ -364,6 +364,11 @@ impl Reach {
             .ok()?;
         let real = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
         (file.metadata().ok()?.is_file() && self.allows(&real)).then_some(file)
+    }
+
+    /// Whether the names in `folder` may be read.
+    pub(crate) fn folder(&self, folder: &FsPath) -> bool {
+        folder.canonicalize().is_ok_and(|real| self.allows(&real))
     }
 
     /// The names in `folder` a person can choose, folders marked.
@@ -558,7 +563,7 @@ async fn view(
     crate::api::ok()
 }
 
-fn encoded(name: &str) -> String {
+pub(crate) fn encoded(name: &str) -> String {
     name.bytes()
         .map(|b| match b {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_' => (b as char).to_string(),

@@ -275,6 +275,7 @@ impl Check {
         let mut snapshot=Snapshot::stage(self.path()?,self.base()?,self.tree()?,packs,remote,bot_pr).await
             .context("Could not stage the exact tree. Check local Git objects and the 64 MiB snapshot limit.")?;
         snapshot.measured = measured.clone();
+        snapshot.tests = Some(crate::test_files::Project::of(app, self.project_id));
         authorized(&app.db, self.id).await?;
         self.stage(app, "Running the saved dev check…").await?;
         let unavailable = if self.machine_id == environments::HERE {

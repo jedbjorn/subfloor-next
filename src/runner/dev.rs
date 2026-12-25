@@ -692,6 +692,7 @@ impl Machine {
                         "Paired dev runner is online."
                     },"named_checks":v["named_checks"]==1,"runner_version":version,"pack_versions":versions,
                     "test_packs":tests,"setup_test":v["setup_test"] == true && version.is_some(), "revit_years":years,
+                    "test_files":v["test_files"] == 1,
                     "legacy":v.get("pack_versions").is_none() && v.get("runner_version").is_none()})
             }
             Ok(Ok(_)) => {
@@ -751,6 +752,47 @@ impl Machine {
             t.current(state)?;
         }
         Ok(value)
+    }
+
+    /// The runner's `files` operation: the list of a project's test files,
+    /// then the objects it asked for, in that order.
+    pub(crate) async fn sync_files(
+        &self,
+        state: &Path,
+        project: Uuid,
+        list: Vec<u8>,
+        objects: &[(PathBuf, u64)],
+    ) -> Result<Value> {
+        let target = self.preflight(state).await?;
+        let header = json!({"protocol":1,"operation":"files","machine":self.id,"project":project,
+            "bytes":list.len()});
+        let mut data = serde_json::to_vec(&header)?;
+        data.push(b'\n');
+        data.extend_from_slice(&list);
+        let mut cmd = match &target {
+            Some(t) => t.ssh(state, self, false)?,
+            None => self.manual_ssh(state).await?,
+        };
+        // A reply can name thousands of missing files.
+        let send = process::stream(&mut cmd, data, objects, 4 * 1024 * 1024);
+        let (status, out, sent) = enroll::while_granted(target.as_ref(), state, send).await?;
+        ensure!(
+            status.success() && !out.truncated,
+            "Runner did not return a bounded response"
+        );
+        let mut value: Value = serde_json::from_slice(&out.bytes)?;
+        ensure!(
+            value["protocol"] == 1
+                && value["machine"] == self.id.to_string()
+                && value["platform"] == self.platform
+                && value["files"]["ready"].is_boolean(),
+            "Wrong dev runner identity"
+        );
+        ensure!(sent, "The runner closed its input early");
+        if let Some(t) = &target {
+            t.current(state)?;
+        }
+        Ok(value["files"].take())
     }
 
     /// The caller has already checked the target, binding and status. A
@@ -982,6 +1024,25 @@ impl Remote {
                 None => ensure!(has("browser"), "{}", component::NOT_PREPARED),
             }
         }
+        // The machine gets the test files before the check starts, or the
+        // check does not start and says which machine could not.
+        let name: String = sqlx::query_scalar("SELECT name FROM dev_machines WHERE id=$1")
+            .bind(m.id)
+            .fetch_one(&self.db)
+            .await?;
+        let project =
+            crate::test_files::Project::new(self.db.clone(), self.state.clone(), self.project);
+        let tests = crate::test_files::to_runner(
+            &self.state,
+            m,
+            &name,
+            &project,
+            &checkout.path,
+            tree,
+            probe["test_files"] == true,
+            None,
+        )
+        .await?;
         let pack = checkout.export(tree).await?;
         let target = m.preflight(&self.state).await?;
         // Reconfirm the grant just before any project bytes leave the server.
@@ -1019,6 +1080,9 @@ impl Remote {
         }
         if let Some(version) = browser {
             header["browser"] = json!(version.to_string());
+        }
+        if tests.is_some() {
+            header["test_files"] = json!(true);
         }
         if let Some(round) = round {
             header["operation"] = json!("drive");

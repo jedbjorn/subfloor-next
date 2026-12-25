@@ -237,8 +237,14 @@ async fn run(
     mut stop: watch::Receiver<bool>,
 ) -> Result<(&'static str, Option<i32>)> {
     let scratch = process::scratch()?;
-    let mut cmd =
-        runner::background_command(Path::new(&task.repo), &task.tree, &task.argv, &scratch).await?;
+    let mut cmd = runner::background_command(
+        Path::new(&task.repo),
+        &task.tree,
+        &task.argv,
+        &scratch,
+        &crate::test_files::Project::of(app, task.project_id),
+    )
+    .await?;
     if *stop.borrow() {
         return Ok((STOPPED, None));
     }

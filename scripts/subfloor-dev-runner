@@ -53,6 +53,12 @@ BROWSERS = PAIR.with_name("components") / "browser"
 PROJECT_BROWSERS = BROWSERS.with_name("project-browsers")
 BROWSER_MOUNT = "/opt/subfloor/browser"
 MARKER = ".subfloor-component.json"
+# A project's test files: inputs its tests need, as the server delivered them.
+# Kept between runs, one copy of each content, with the folder a run reads.
+TEST_FILES = PAIR.with_name("test-files")
+TEST_MOUNT = "/opt/subfloor/test-files"
+MAX_LIST = 16 * 1024 * 1024
+SPARE = 512 * 1024 * 1024
 PLAIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 DOTTED = re.compile(r"[0-9]{1,10}(?:\.[0-9]{1,10}){0,5}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -391,7 +397,7 @@ def sandbox_observation():
     print(json.dumps(result))
 
 
-def linux_sandbox(root, repo=None, browser=None):
+def linux_sandbox(root, repo=None, browser=None, tests=None):
     # Same private home, PID tree, filesystem and loopback as the local runner.
     passwd = root / "passwd"
     passwd.write_text(f"subfloor:x:{os.getuid()}:{os.getgid()}:Dev checks:/home/subfloor:/bin/sh\n")
@@ -411,13 +417,16 @@ def linux_sandbox(root, repo=None, browser=None):
         mount = f"{BROWSER_MOUNT}/{browser['version']}"
         command += ["--ro-bind", browser["folder"], mount]
         env.update(browser_env(mount, browser))
+    if tests:
+        command += ["--ro-bind", str(tests), TEST_MOUNT]
+        env["SF_TEST_FILES"] = TEST_MOUNT
     command += ["--chdir", "/workspace", "--"]
     return command, env
 
 
-def sandbox_drive(request, repo, root):
+def sandbox_drive(request, repo, root, tests):
     browser = check_browser(request) if "browser" in request["packs"] else None
-    command, env = linux_sandbox(root, repo, browser)
+    command, env = linux_sandbox(root, repo, browser, tests)
     command += ["/usr/bin/python3", "-I", "-c", Path(__file__).read_text(), "--observe"]
     room = proof_room(request)
     with tempfile.TemporaryFile(dir=root) as data:
@@ -650,6 +659,128 @@ def first_error(log):
             if "ERROR:" in line:
                 return line[line.index("ERROR:"):][:200]
     return ""
+
+
+def test_files_folder(project):
+    require(str(uuid.UUID(project)) == project)
+    return TEST_FILES / project[:8]
+
+
+def listed_path(path):
+    """A plain name inside the folder, as the server already requires."""
+    return (type(path) is str and 0 < len(path) <= 180 and not any(c in path for c in "\\:\0")
+            and all(part not in ("", ".", "..") for part in path.split("/")))
+
+
+def discard(path):
+    """Remove one of the copies, read-only as they are."""
+    if path.is_dir() and not path.is_symlink():
+        os.chmod(path, 0o700)
+        for item in path.iterdir():
+            discard(item)
+        path.rmdir()
+    elif path.exists() or path.is_symlink():
+        if SYSTEM == "windows" and not path.is_symlink():
+            os.chmod(path, stat.S_IWRITE)
+        path.unlink()
+
+
+def holds(path, sha256):
+    """Whether this copy is still the file it was received as."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest() == sha256
+
+
+def show_files(view, store, wanted):
+    """Make view hold exactly these files, linked and read only. What is
+    already right is left as it is."""
+    view.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folders = {"/".join(path.split("/")[:n]) for path in wanted for n in range(1, path.count("/") + 1)}
+
+    def prune(folder, prefix):
+        os.chmod(folder, 0o700)
+        for item in list(folder.iterdir()):
+            name = prefix + item.name
+            if item.is_dir() and not item.is_symlink() and name in folders:
+                prune(item, name + "/")
+            elif not (name in wanted and not item.is_symlink() and item.is_file()
+                      and os.path.samefile(item, store / wanted[name])):
+                discard(item)
+
+    prune(view, "")
+    for path, sha256 in wanted.items():
+        target = view / path
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.link(store / sha256, target)
+            os.chmod(target, stat.S_IREAD)
+    for sha256 in set(wanted.values()):
+        os.chmod(store / sha256, stat.S_IREAD)
+    if SYSTEM != "windows":
+        for folder in [*sorted(folders, reverse=True), ""]:
+            os.chmod(view / folder, 0o500)
+
+
+def sync_files(request):
+    """Bring this account's copy of a project's test files up to what the
+    server names: drop what the project no longer has, hash what is about to
+    be used, receive only what is missing."""
+    require(set(request) == {"protocol", "operation", "machine", "project", "bytes"}
+            and type(request["bytes"]) is int and 0 < request["bytes"] <= MAX_LIST)
+    folder = test_files_folder(request["project"])
+    data = sys.stdin.buffer.read(request["bytes"])
+    require(len(data) == request["bytes"])
+    body = json.loads(data)
+    sizes, wanted = {}, {}
+    for path, size, sha256, take in body["files"]:
+        require(listed_path(path) and type(size) is int and size >= 0
+                and type(sha256) is str and SHA256.fullmatch(sha256))
+        sizes[sha256] = size
+        if take:
+            wanted[path] = sha256
+    if not sizes:
+        # The project has none any more: none stay here.
+        require(not body["send"] and not sys.stdin.buffer.read(1))
+        discard(folder)
+        return dict(ready=True, missing=[], path="")
+    store = folder / "s"
+    store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for sha256 in body["send"]:
+        require(sha256 in sizes)
+        part = store / f"part-{uuid.uuid4().hex[:8]}"
+        matched = receive(sizes[sha256], sha256, part)
+        require(matched is not None)
+        if matched:
+            discard(store / sha256)
+            part.rename(store / sha256)
+        else:
+            part.unlink()
+    require(not sys.stdin.buffer.read(1))
+    missing = [sha256 for sha256 in sorted(set(wanted.values())) if not holds(store / sha256, sha256)]
+    for item in store.iterdir():
+        if item.name not in sizes or item.name in missing:
+            discard(item)
+    free = shutil.disk_usage(store).free
+    if missing:
+        needed = sum(sizes[sha256] for sha256 in missing)
+        return dict(ready=False, missing=missing, needed=needed, free=free, room=free > needed + SPARE)
+    view = folder / "files"
+    show_files(view, store, wanted)
+    return dict(ready=True, missing=[], path=str(view), needed=0, free=free, room=True)
+
+
+def check_files(request):
+    """The folder this check reads its test files from, synced just before."""
+    if "test_files" not in request:
+        return None
+    folder = test_files_folder(request["project"]) / "files"
+    require(request["test_files"] is True and folder.is_dir())
+    return folder
 
 
 def install_component(request, root):
@@ -944,6 +1075,7 @@ def verify(request, revit, root):
     require(0 < request["bytes"] <= MAX_PACK and 0 < len(request["script"].encode()) <= 8192)
     data = sys.stdin.buffer.read(request["bytes"])
     require(len(data) == request["bytes"])
+    tests = check_files(request)
     repo = root / "workspace"
     repo.mkdir()
     env = check_environment(root)
@@ -960,7 +1092,7 @@ def verify(request, revit, root):
 
     drive = request["operation"] == "drive"
     if drive and SYSTEM == "linux":
-        observation = sandbox_drive(request, repo, root)
+        observation = sandbox_drive(request, repo, root, tests)
         git("add", "-A", "--", ".")
         return dict(observation=observation, unchanged=git("write-tree").strip().decode() == tree)
 
@@ -972,6 +1104,8 @@ def verify(request, revit, root):
                    env=env, cwd=root, check=True, timeout=30)
         if "revit" in request["packs"]:
             env["REVIT_EXE"] = str(revit)
+        if tests:
+            env["SF_TEST_FILES"] = str(tests)
         if "browser" in request["packs"]:
             browser = check_browser(request)
             env.update(browser_env(browser["folder"], browser))
@@ -1055,7 +1189,13 @@ def main():
     require(len(header)<=65536 and header.endswith(b"\n"))
     request=json.loads(header)
     require(request["protocol"]==1 and request["machine"]==PAIR.read_text().strip())
-    require(request["operation"] in ("status", "verify", "drive", "test", "component"))
+    require(request["operation"] in ("status", "verify", "drive", "test", "component", "files"))
+    if request["operation"] == "files":
+        # Beside a running check: it has its own folder and receives nothing
+        # that check is reading.
+        print(json.dumps(dict(protocol=1, machine=request["machine"], platform=SYSTEM,
+                              files=sync_files(request))))
+        return
     tools,installs=capabilities()
     versions = PACK_VERSIONS.get(SYSTEM, {})
     # macOS verification still supports both services. Setup tests need a
@@ -1084,6 +1224,7 @@ def main():
         result={"machine":request["machine"],"protocol":1,"platform":SYSTEM,"ready":ready,
                 "busy":not free,"tools":tools,"live_drive":int(live),
                 "runner_version":RUNNER_VERSION,"pack_versions":versions,"named_checks":1,
+                "test_files":1,
                 "test_packs":tests,"setup_test":bool(tests),"revit_years":sorted(installs)}
         if SYSTEM == "windows" and request["operation"] == "status" and ready:
             with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch, ignore_cleanup_errors=True) as tmp:

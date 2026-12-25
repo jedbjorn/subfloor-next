@@ -130,6 +130,8 @@ pub(crate) struct Snapshot {
     /// What its checks and drive leave: the caller's, who records it however
     /// they end.
     pub(crate) measured: crate::benchmarks::Bench,
+    /// The project whose test files its checks get.
+    pub(crate) tests: Option<crate::test_files::Project>,
 }
 
 impl Snapshot {
@@ -160,6 +162,7 @@ impl Snapshot {
                 packs,
                 bot_pr,
                 measured: Default::default(),
+                tests: None,
             });
         }
         let mut cmd = bundle::object_command(Path::new(path)).await?;
@@ -216,6 +219,7 @@ impl Snapshot {
             packs,
             bot_pr,
             measured: Default::default(),
+            tests: None,
         })
     }
 
@@ -251,6 +255,7 @@ impl Snapshot {
     ) -> Result<(bool, String)> {
         let mut keep = super::Keep::loose(self.remote.is_some() || !self.bot_pr);
         keep.bench = Some(&self.measured);
+        keep.tests = self.tests.as_ref();
         let result = if let Some(remote) = &self.remote {
             remote
                 .verify(&self.checkout, &self.tree, script, &self.packs, mode, &keep)
@@ -288,6 +293,7 @@ impl Snapshot {
             self.remote.as_ref(),
             Some(drive::Guard::Acceptance(&app.db, id)),
             Some(&self.measured),
+            self.tests.as_ref(),
         )
         .await?;
         crate::acceptance::authorized(&app.db, id).await?;

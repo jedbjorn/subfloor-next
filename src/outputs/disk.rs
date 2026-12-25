@@ -153,6 +153,7 @@ pub(super) async fn report(
         }
     }
     report["database_bytes"] = json!(database);
+    report["test_file_bytes"] = json!(crate::test_files::stored(&app.db).await?);
     report["state_available_bytes"] = json!(available);
     report["worktrees"] = json!({
         "count":count, "measured":measured.len(), "largest":largest,

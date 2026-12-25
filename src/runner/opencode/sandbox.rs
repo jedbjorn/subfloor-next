@@ -217,6 +217,7 @@ impl Launch {
             room.chat,
             view.as_ref(),
             confine::cli_sign_ins("HOME", None),
+            job.test_files(),
         ))
         .arg(&self.forwarder)
         .arg(forward::ARG)

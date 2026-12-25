@@ -104,6 +104,7 @@ impl Fixture {
             model: Some("sample".into()),
             effort: Some("high".into()),
             timeout: Some(Duration::from_secs(10)),
+            test_files: None,
         }
     }
 }

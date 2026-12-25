@@ -32,12 +32,14 @@ impl Copy {
         &self.dir
     }
 
-    /// One step. `files` are the built files, read-only at `/release`.
+    /// One step. `files` are the built files, read-only at `/release`, and
+    /// `tests` the project's test files, for test steps only.
     pub(crate) fn command(
         &self,
         script: &str,
         env: &[(&str, String)],
         files: Option<&Path>,
+        tests: Option<&crate::test_files::Set>,
     ) -> Result<Command> {
         let mut cmd = super::sandbox(&self.dir, &self.scratch, true)?;
         for (name, value) in env {
@@ -50,6 +52,9 @@ impl Copy {
                 "RELEASE_FILES",
                 "/release",
             ]);
+        }
+        if let Some(tests) = tests {
+            cmd.args(tests.sandbox_args());
         }
         cmd.args(["--", "/bin/sh", "-eu", "-c", script]);
         Ok(cmd)

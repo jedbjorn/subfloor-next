@@ -121,6 +121,8 @@ pub struct Job {
     pub rules: Option<crate::rules::Rules>,
     /// Who its own Git commits are by, as `Name <address>` (attribution.rs).
     pub author: Option<String>,
+    /// The project's test files (test_files.rs).
+    pub test_files: Option<crate::test_files::Turn>,
 }
 
 impl Job {
@@ -146,9 +148,20 @@ impl Job {
         }
     }
 
-    /// All project rules, for the harness's system slot.
+    /// All project rules, for the harness's system slot, and for the same
+    /// roles the line that says the project has test files.
     pub(crate) fn system(&self) -> Option<String> {
-        self.rules.as_ref()?.system()
+        let rules = self.rules.as_ref()?.system();
+        let tests = self.test_files.as_ref().and_then(|t| t.line());
+        match (rules, tests) {
+            (Some(rules), Some(tests)) => Some(format!("{rules}\n{tests}")),
+            (rules, tests) => rules.or(tests),
+        }
+    }
+
+    /// The folder this turn's `SF_TEST_FILES` names.
+    pub(crate) fn test_files(&self) -> Option<&Path> {
+        self.test_files.as_ref()?.view.as_deref()
     }
 
     /// The seat whose rules this job's turns get, messages into them too.
@@ -1311,6 +1324,7 @@ pub async fn background_command(
     tree: &str,
     argv: &[String],
     scratch: &scratch::Scratch,
+    tests: &crate::test_files::Project,
 ) -> Result<tokio::process::Command> {
     let dir = scratch.path().join("checkout");
     tokio::fs::create_dir(&dir).await?;
@@ -1324,6 +1338,9 @@ pub async fn background_command(
         .map_or((repo, tree), |f| (f.checkout.path.as_path(), &f.tree));
     git::task_copy(repo, tree, &dir).await?;
     let mut cmd = sandbox(&dir, scratch, true)?;
+    if let Some(tests) = tests.all().await? {
+        cmd.args(tests.sandbox_args());
+    }
     cmd.arg("--").args(argv);
     Ok(cmd)
 }
@@ -1342,6 +1359,18 @@ fn check_setup(packs: &[String]) -> String {
         setup.push_str(include_str!("runner/postgres.sh"));
     }
     setup
+}
+
+/// The text of a tracked file at `tree`, or None where it has none.
+pub(crate) async fn tracked(repo: &Path, tree: &str, path: &str) -> Result<Option<String>> {
+    let mut cmd = git::git(repo);
+    cmd.args(["cat-file", "blob", &format!("{tree}:{path}")]);
+    let (status, out, _) =
+        process::execute(&mut cmd, &[], |p| process::capture(p, 1 << 20)).await?;
+    ensure!(!out.truncated, "{path} is too large to read");
+    Ok(status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.bytes).into_owned()))
 }
 
 /// The candidate's lockfiles at `tree` with their paths, read and compared,
@@ -1432,6 +1461,10 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
         .as_ref()
         .map_or((checkout, tree), |f| (&f.checkout, f.tree.as_str()));
     let browser = project_browsers(checkout, tree, packs).await?;
+    let tests = match keep.tests {
+        Some(project) => project.checks(&checkout.path, tree).await?,
+        None => None,
+    };
     let scratch = process::scratch()?;
     let dir = scratch.path().join("checkout");
     tokio::fs::create_dir(&dir).await?;
@@ -1445,7 +1478,7 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
     let _left = keep
         .bench
         .and_then(|bench| Some(bench.reading(crate::benchmarks::folder(&dir)?)));
-    let mut result = check_dev_mode(&dir, script, packs, true, &keep, browser).await?;
+    let mut result = check_dev_mode(&dir, script, packs, true, &keep, browser, tests).await?;
     if let Some(note) = flat.as_ref().and_then(git::Flat::note) {
         result.head += &note;
     }
@@ -1457,7 +1490,7 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
 
 async fn check_dev(cwd: &Path, script: &str, packs: &[String]) -> Result<(bool, String)> {
     let keep = Keep::loose(false);
-    let result = check_dev_mode(cwd, script, packs, false, &keep, None).await?;
+    let result = check_dev_mode(cwd, script, packs, false, &keep, None, None).await?;
     Ok(result.report(None, crate::full::WHOLE).await)
 }
 
@@ -1468,6 +1501,8 @@ struct Keep<'a> {
     online: bool,
     /// Takes what the check measured.
     bench: Option<&'a crate::benchmarks::Bench>,
+    /// Whose test files the check gets.
+    tests: Option<&'a crate::test_files::Project>,
 }
 
 impl<'a> Keep<'a> {
@@ -1478,6 +1513,7 @@ impl<'a> Keep<'a> {
             name: String::new(),
             online,
             bench: None,
+            tests: None,
         }
     }
 
@@ -1491,6 +1527,7 @@ impl<'a> Keep<'a> {
             name: files.map_or_else(|| name.clone(), |f| f.name(&name)),
             online: !job.bot_pr,
             bench: job.records.as_ref().map(|grant| &grant.bench),
+            tests: job.test_files.as_ref().map(|t| &t.project),
         }
     }
 }
@@ -1502,10 +1539,14 @@ async fn check_dev_mode(
     isolated: bool,
     keep: &Keep<'_>,
     browser: Option<crate::components::browser::Prepared>,
+    tests: Option<crate::test_files::Set>,
 ) -> Result<checks::Execution> {
     let scratch = process::scratch()?;
     let mut cmd = sandbox(cwd, &scratch, keep.online)?;
     cmd.args(crate::components::browser::sandbox_args(packs, browser)?);
+    if let Some(tests) = &tests {
+        cmd.args(tests.sandbox_args());
+    }
     cmd.args(["--", "/bin/sh", "-e", "-s"]);
     let mut setup = check_setup(packs);
     // A red assertion is reviewable. A sandbox that never reached the

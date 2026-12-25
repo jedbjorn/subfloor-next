@@ -800,7 +800,8 @@ impl Caller {
         if held != machine {
             return Err(conflict("This run holds another test box."));
         }
-        Ok((target, self.layer(machine).await?))
+        let prefix = self.layer(machine, &target).await?;
+        Ok((target, prefix))
     }
 
     /// A command went on after the host last heard of it.
@@ -810,9 +811,10 @@ impl Caller {
         }
     }
 
-    /// The pack layer's variables, written by the host before the agent's
-    /// words.
-    async fn layer(&self, machine: Uuid) -> Api<String> {
+    /// The variables the host writes before the agent's words: the pack
+    /// layer's, and where the project's test files are.
+    async fn layer(&self, machine: Uuid, target: &Target) -> Api<String> {
+        let tests = self.test_files(machine, target).await?;
         let layer = sqlx::query_scalar::<_, Option<Value>>(
             "SELECT pack_layer FROM box_leases WHERE machine_id=$1 AND run_id=$2",
         )
@@ -821,7 +823,7 @@ impl Caller {
         .fetch_optional(&self.app.db)
         .await?
         .flatten();
-        Ok(layer
+        let browser = layer
             .as_ref()
             .and_then(|l| {
                 let version = l["browser"]
@@ -830,7 +832,30 @@ impl Caller {
                 let chrome = l["chrome"].as_str()?;
                 Some(crate::components::browser::box_env(version, chrome))
             })
-            .unwrap_or_default())
+            .unwrap_or_default();
+        Ok(browser + &tests)
+    }
+
+    /// The box gets the test files before the command runs, or the command
+    /// does not run and says why. Nothing for a project without them.
+    async fn test_files(&self, machine: Uuid, target: &Target) -> Api<String> {
+        let (_, _, worktree) = self.facts().await?;
+        let given = crate::test_files::to_box(
+            machine,
+            target,
+            &crate::test_files::Project::of(&self.app, self.project),
+            std::path::Path::new(&worktree),
+            "HEAD",
+            Some(self.run),
+        )
+        .await
+        .map_err(|e| {
+            eprintln!("Test files for a test box: {e:#}");
+            conflict(&e.to_string())
+        })?;
+        Ok(given.map_or_else(String::new, |path| {
+            format!("export {}=\"{path}\"; ", crate::test_files::VARIABLE)
+        }))
     }
 
     async fn uncertain(&self, machine: Uuid, kind: &str) -> Api<()> {
@@ -854,14 +879,21 @@ impl Caller {
         if timeout.is_some_and(|t| t < 1) {
             return Err(bad("Timeout must be at least 1 second."));
         }
+        let outlives = || conflict("The lease ends before this timeout. Extend it first.");
         let (machine, target, seconds_left) = self.holding().await?;
+        if timeout.is_some_and(|t| seconds_left < t) {
+            return Err(outlives());
+        }
+        let prefix = self.layer(machine, &target).await?;
+        // A first send of the test files can take long: the lease is read again.
+        let (held, _, seconds_left) = self.holding().await?;
+        if held != machine {
+            return Err(conflict("This run holds another test box."));
+        }
         let timeout = timeout.unwrap_or(seconds_left.max(1));
         if seconds_left < timeout {
-            return Err(conflict(
-                "The lease ends before this timeout. Extend it first.",
-            ));
+            return Err(outlives());
         }
-        let prefix = self.layer(machine).await?;
         let command = transport::agent_command(&argv);
         let name = sqlx::query_scalar::<_, String>("SELECT name FROM dev_machines WHERE id=$1")
             .bind(machine)

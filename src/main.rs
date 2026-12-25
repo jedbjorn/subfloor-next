@@ -71,6 +71,7 @@ mod team;
 mod teammates;
 #[cfg(test)]
 mod test_db;
+mod test_files;
 mod vault;
 
 use anyhow::{Context, Result, ensure};
@@ -346,6 +347,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(skills::routes())
         .merge(sharing::routes())
         .merge(team::routes())
+        .merge(test_files::routes())
         .merge(vault::routes())
         .route("/api/conversations/{cid}/turns", get(api::older))
         .route("/api/status", get(api::status))
