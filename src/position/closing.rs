@@ -334,6 +334,7 @@ async fn attempt(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()>
 /// taken away in the runner (`Job::closing`).
 async fn job(app: &App, chat: &Chat) -> Result<Job> {
     let login = &chat.owner_login;
+    crate::worktrees::open(app, chat.conversation_id).await?;
     let tree = app
         .cfg
         .state

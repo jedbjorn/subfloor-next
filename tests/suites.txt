@@ -61,6 +61,7 @@ attach-ui
 position
 position-ui
 sprint-branch
+worktrees
 private-details
 launch-form
 native-steering --native-helpers --native-units

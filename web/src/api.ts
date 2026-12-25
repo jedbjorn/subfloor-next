@@ -513,6 +513,14 @@ export function historyStats(stats?: Run['context_stats']) {
 
 type PublishedRecord = Omit<ItemRef, 'title'> & { title: string | null }
 
+export type Leftover = {
+  id: string
+  saved: boolean
+  count: number
+  size: number
+  files: { path: string; size: number; dropped: boolean }[]
+  at_ms: number
+}
 export interface Run extends WorkRefs {
   delivery_documents?: { spec: PublishedRecord & { revision: number }; doc: PublishedRecord } | null
   delivery_flags?: PublishedRecord[] | null
@@ -600,6 +608,8 @@ export interface Run extends WorkRefs {
   packs: string[]
   worktree: string
   worktree_may_be_newer: boolean
+  /** What was still in the worktree when the server cleared it after the merge. */
+  leftovers?: Leftover[]
   /** A spec of the feature changed after launch. The work keeps its launch scope. */
   spec_changed?: boolean
   outputs: Output[]

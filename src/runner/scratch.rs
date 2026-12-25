@@ -136,7 +136,7 @@ impl Directory {
 /// Remove a folder an agent worked in. It can hold folders without write
 /// permission (Go's module cache makes them), and what a cancelled turn
 /// started can still be ending.
-fn remove(path: &Path) -> std::io::Result<()> {
+pub(super) fn remove(path: &Path) -> std::io::Result<()> {
     let mut wait = 0;
     loop {
         match fs::remove_dir_all(path) {

@@ -26,6 +26,7 @@ mod documentation;
 pub(crate) mod drive;
 pub(crate) mod follow;
 mod git;
+pub(crate) mod keep;
 mod lead_tools;
 #[cfg(test)]
 pub(crate) use lead_tools::tests::job as test_job;

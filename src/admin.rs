@@ -101,6 +101,8 @@ async fn overview(
             WHERE conversation_id=c.id AND kind IN ('build','sprint') AND worktree<>''
             ORDER BY created_at DESC LIMIT 1
          ) r ON true
+         -- One the server cleared away is no worktree any more.
+         WHERE NOT EXISTS (SELECT FROM worktree_states w WHERE w.conversation_id=c.id AND w.restored_at IS NULL)
          ORDER BY r.created_at DESC LIMIT $3",
     )
     .bind(id)

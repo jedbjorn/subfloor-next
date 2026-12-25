@@ -32,6 +32,7 @@ merge_test = False
 draft_pr_test = False
 parallel_test = False
 sprint_branch_test = False
+worktrees_test = False
 member_keys_test = False
 release_test = False
 teammates_test = False
@@ -212,7 +213,7 @@ def sql(stmt):
 
 def launch():
     global daemon
-    if diagnostics_test or vault_test or git_push_test or boundary_test or private_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or member_keys_test or release_test or {"--testbox","--testbox-ui","--test-files"} & set(sys.argv):
+    if diagnostics_test or vault_test or git_push_test or boundary_test or private_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or worktrees_test or member_keys_test or release_test or {"--testbox","--testbox-ui","--test-files"} & set(sys.argv):
         with (state.parent / ("diagnostics.log" if diagnostics_test else "daemon.log")).open("ab") as log:
             daemon = subprocess.Popen(["scripts/subfloor","serve"], env=env, stdout=log, stderr=log)
     else:
@@ -1883,6 +1884,10 @@ def exercise(root):
         import sprint_branch
         sprint_branch.exercise(sys.modules[__name__], project, fresh)
         return
+    if worktrees_test:
+        import worktrees
+        worktrees.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--git-handoff" in sys.argv:
         import git_handoff
         git_handoff.exercise(sys.modules[__name__], project)
@@ -2402,6 +2407,9 @@ if __name__=="__main__":
     sprint_branch_test = "--sprint-branch" in sys.argv
     if sprint_branch_test and len(sys.argv) != 2:
         sys.exit("Run the disposable sprint branch fixture separately.")
+    worktrees_test = "--worktrees" in sys.argv
+    if worktrees_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable worktree cleanup fixture separately.")
     member_keys_test = "--member-keys" in sys.argv
     if member_keys_test and len(sys.argv) != 2:
         sys.exit("Run the disposable member keys fixture separately.")
@@ -2436,7 +2444,7 @@ if __name__=="__main__":
     with scratch.folder("subfloor-", dir="/var/tmp" if NATIVE else None) as tmp:
         fake_opencode = "--opencode" in sys.argv or "--attach" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--leftovers" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv or "--project-rules" in sys.argv or "--ssh-broker" in sys.argv or "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv or "--position" in sys.argv or member_keys_test
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
-        fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or private_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or member_keys_test or release_test or "--github" in sys.argv or "--github-ui" in sys.argv
+        fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or private_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or worktrees_test or member_keys_test or release_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
         isolated = setup_test or teammates_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or launch_form_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--flags" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv or "--local-access" in sys.argv or "--test-files" in sys.argv or "--test-files-ui" in sys.argv
         # Move all writes into the server account's home: a disposable one.
@@ -2560,7 +2568,7 @@ if __name__=="__main__":
             import github_pr
             env.update(SF_GH=str(Path(tmp)/"fixture-gh"), GH_CONFIG_DIR=str(Path(tmp)/"gh"))
             github_pr.install(sys.modules[__name__])
-            if git_push_test or boundary_test or private_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or member_keys_test or release_test:
+            if git_push_test or boundary_test or private_test or pr_watch_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or worktrees_test or member_keys_test or release_test:
                 import git_push
                 git_push.install(sys.modules[__name__])
             if release_test:
@@ -2572,9 +2580,11 @@ if __name__=="__main__":
             if merge_test:
                 import merge
                 merge.install(sys.modules[__name__])
-            if draft_pr_test or parallel_test or sprint_branch_test:
+            if draft_pr_test or parallel_test or sprint_branch_test or worktrees_test:
                 import draft_pr
                 draft_pr.install(sys.modules[__name__])
+            if worktrees_test:
+                env["SF_TEST_HOLD_WORKTREES"]="1"
         env.update(SF_TERMINAL=str(state/"fake-terminal"))
         if os.environ.get("SF_TEST_WEB"):
             env["SF_WEB"]=os.environ["SF_TEST_WEB"]

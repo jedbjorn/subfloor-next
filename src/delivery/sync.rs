@@ -406,6 +406,7 @@ async fn take_up(app: &App, id: Uuid, tree: &str, moved: Moved, line: &str) -> R
     let Some((_, worktree, _)) = found else {
         return Ok(false);
     };
+    crate::worktrees::open_for(app, id).await?;
     if !runner::worktree_is(Path::new(&worktree), tree).await {
         return Ok(false);
     }

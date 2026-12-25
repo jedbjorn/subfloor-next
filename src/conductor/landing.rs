@@ -29,6 +29,7 @@ pub(super) async fn tend(app: &App, id: Uuid, due: Due) -> Result<()> {
         super::advance_one(app, id).await?;
         return Ok(());
     }
+    crate::worktrees::open_for(app, id).await?;
     let project = parallel::project(app, id).await?;
     let (repo, own) = (
         PathBuf::from(&project.path),

@@ -689,6 +689,7 @@ async fn close(
         .await?;
     tx.commit().await?;
     unlink(&app, gone).await;
+    crate::worktrees::wake();
     app.private_changed(&login);
     crate::api::ok()
 }

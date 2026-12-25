@@ -8,7 +8,7 @@ use tokio::{fs, process::Command};
 
 // refs/worktree/ is private to each linked worktree, so an agent commit
 // or a later change to the operator's HEAD doesn't move our starting point.
-const BASE: &str = "refs/worktree/subfloor-base";
+pub(super) const BASE: &str = "refs/worktree/subfloor-base";
 
 /// Who makes the commits of the host's own.
 pub(super) const AUTHOR: [&str; 4] = [
@@ -42,7 +42,7 @@ pub(super) fn git(path: &Path) -> Command {
     cmd
 }
 
-async fn query(dir: &Path, args: &[&str]) -> Result<String> {
+pub(super) async fn query(dir: &Path, args: &[&str]) -> Result<String> {
     let value = process::output(git(dir).args(args), 16384).await?;
     Ok(value.strip_suffix('\n').unwrap_or(&value).to_owned())
 }
@@ -144,13 +144,13 @@ const NOTES: [&str; 10] = [
     ":(top,icase)rules.md",
 ];
 /// New files of those names that the task itself asked for, one path a line.
-const KEEP: &str = ".subfloor-outputs/keep";
+pub(super) const KEEP: &str = ".subfloor-outputs/keep";
 /// The same from the host, in the worktree's own Git folder: what it brought
 /// in with a tree, so work that was agreed elsewhere is never left out here.
 const BROUGHT: &str = "subfloor-keep";
 
 /// Where this worktree has its `BROUGHT`.
-async fn brought(path: &Path) -> Result<std::path::PathBuf> {
+pub(super) async fn brought(path: &Path) -> Result<std::path::PathBuf> {
     let admin = query(path, &["rev-parse", "--absolute-git-dir"]).await?;
     Ok(Path::new(&admin).join(BROUGHT))
 }
@@ -260,7 +260,7 @@ impl Flat {
 }
 
 /// The submodule links of a tree: commit and path.
-async fn links(repo: &Path, tree: &str) -> Result<Vec<(String, String)>> {
+pub(super) async fn links(repo: &Path, tree: &str) -> Result<Vec<(String, String)>> {
     ensure!(object_id(tree), "Invalid tree");
     let mut cmd = git(repo);
     cmd.args(["ls-tree", "-r", "-z", tree]);
@@ -278,7 +278,7 @@ async fn links(repo: &Path, tree: &str) -> Result<Vec<(String, String)>> {
         .collect())
 }
 
-fn object_id(id: &str) -> bool {
+pub(super) fn object_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -438,7 +438,7 @@ async fn files(repo: &Path, tree: &str, dir: &Path) -> Result<()> {
 /// fetched commit already contains HEAD, so every commit of the operator's
 /// is in it: from there. Otherwise HEAD itself, as before any merge. The
 /// operator's branch and files are never touched.
-async fn start(repo: &Path) -> Result<String> {
+pub(super) async fn start(repo: &Path) -> Result<String> {
     let head = query(repo, &["rev-parse", "--verify", "HEAD^{commit}"])
         .await
         .context("Create an initial commit before building a candidate")?;

@@ -113,6 +113,11 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
           ||jsonb_strip_nulls(jsonb_build_object('decision',
               CASE WHEN w.kind='decision' AND w.action<>'same' THEN decision_submission_item(w.item_id,$3) END)) ORDER BY w.id)
  FROM run_record_writes w WHERE $4 IS NULL AND w.run_id=page.id AND w.project_id=$2
+),'leftovers',(
+ -- What was still in the worktree when its merged work was cleared away.
+ SELECT jsonb_agg(jsonb_build_object('id',l.id,'saved',l.patch IS NOT NULL,'count',l.count,'size',l.size,
+          'files',l.files,'at_ms',run_ms(l.saved_at)) ORDER BY l.saved_at)
+ FROM worktree_leftovers l WHERE $4 IS NULL AND l.run_id=page.id
 ),'role_messages',CASE WHEN $4 IS NULL THEN role_message_items(page.id,$3) END
  -- What the role proposed to start in this turn (`launch`).
  ,'launch',CASE WHEN $4 IS NULL THEN launch_proposal_item(page.id) END

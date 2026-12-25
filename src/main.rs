@@ -74,6 +74,7 @@ mod teammates;
 mod test_db;
 mod test_files;
 mod vault;
+mod worktrees;
 
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -385,6 +386,7 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/runs/{id}/activity", get(api::activity))
         .route("/api/runs/{id}/steer", post(steering::send))
         .route("/api/runs/{id}/patch", get(api::patch))
+        .route("/api/runs/{id}/leftovers/{leftover}", get(api::leftover))
         .route("/api/runs/{id}/bundle", get(runner::bundle::download))
         .route("/api/runs/{id}/report", get(report::open))
         .route("/api/projects/{id}/decisions", post(api::decide))
@@ -628,6 +630,7 @@ async fn daemon() -> Result<()> {
     tokio::spawn(github::watch::worker(app.clone(), stop.clone()));
     tokio::spawn(github::merge::worker(app.clone(), stop.clone()));
     tokio::spawn(github::draft::worker(app.clone(), stop.clone()));
+    tokio::spawn(worktrees::worker(app.clone(), stop.clone()));
     tokio::spawn(conductor::parallel::worker(app.clone(), stop.clone()));
     tokio::spawn(messages::worker(app.clone(), stop.clone()));
     tokio::spawn(questions::worker(app.clone(), stop.clone()));
