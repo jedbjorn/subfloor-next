@@ -94,17 +94,21 @@ try {
   await replacing.getByRole('button', { name: 'Replace' }).click()
   await report.getByText('Added 0, replaced 1.').waitFor()
 
-  // Remove asks first and takes a folder whole.
+  // Remove asks first and takes a folder whole. What was replaced is not said
+  // after that next action.
   await page.getByRole('button', { name: 'Remove samples', exact: true }).click()
   const removing = page.getByRole('dialog', { name: 'Remove this folder?' })
   await removing.getByText('samples/ · 1 file · 3.0 MB').waitFor()
-  await views('remove', async () => {
-    await page.getByRole('button', { name: 'Remove samples', exact: true }).click()
-    await removing.waitFor()
-  })
+  await report.getByText('Added 0, replaced 1.').waitFor()
   await removing.getByRole('button', { name: 'Remove', exact: true }).click()
   await row('samples').waitFor({ state: 'detached' })
+  assert.equal(await report.count(), 0, 'the report of an earlier action is gone')
   await page.getByText(/^5 files/).waitFor()
+  await views('remove', async () => {
+    await page.getByRole('button', { name: 'Remove scans', exact: true }).click()
+    await removing.waitFor()
+  })
+  await removing.getByRole('button', { name: 'Cancel' }).click()
   assert.deepEqual(issues, [])
 } catch (e) {
   if (process.env.SF_SCREENSHOTS) for (const [n, p] of browser.contexts().flatMap(c => c.pages()).entries())

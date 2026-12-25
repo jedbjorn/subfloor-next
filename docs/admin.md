@@ -241,13 +241,16 @@ Some tests need files that do not belong in Git: Revit families and models, larg
 
 Open **Admin → Test files** to add files or a folder, replace or download a file, write a note on a file or folder, and remove. For many files, use the server’s terminal. Adding a folder keeps its tree and skips what is already there, so it can be repeated:
 
+```sh
+./scripts/subfloor cli projects
+./scripts/subfloor cli test-files add PROJECT_ID ~/families
+./scripts/subfloor cli test-files list PROJECT_ID
+./scripts/subfloor cli test-files get PROJECT_ID families --output .
+./scripts/subfloor cli test-files note PROJECT_ID families "What the door tests open"
+./scripts/subfloor cli test-files rm PROJECT_ID families
 ```
-./scripts/subfloor cli test-files add PROJECT ~/families
-./scripts/subfloor cli test-files list PROJECT
-./scripts/subfloor cli test-files get PROJECT families --output .
-./scripts/subfloor cli test-files note PROJECT families "What the door tests open"
-./scripts/subfloor cli test-files rm PROJECT families
-```
+
+Replace `PROJECT_ID` with the project’s UUID from the first command.
 
 Whatever is found and not added is named with the reason, and the command exits non-zero: a link, a name that is refused, a file or folder that cannot be read, or another file already there under the same name (remove that one first, or use **Replace** on the screen). The rest is added.
 

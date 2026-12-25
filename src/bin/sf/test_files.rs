@@ -19,11 +19,22 @@ const LONG: Duration = Duration::from_secs(24 * 3600);
 #[derive(clap::Subcommand)]
 pub(super) enum Command {
     /// List a project's test files, sizes, notes and who added them
-    List { project: Uuid },
+    List {
+        /// The project's ID, from `cli projects`
+        #[arg(value_name = "PROJECT_ID")]
+        project: Uuid,
+    },
     /// Add a file or folder, keeping its tree. What is there already is skipped
-    Add { project: Uuid, path: PathBuf },
+    Add {
+        /// The project's ID, from `cli projects`
+        #[arg(value_name = "PROJECT_ID")]
+        project: Uuid,
+        path: PathBuf,
+    },
     /// Save a test file or folder to this computer
     Get {
+        /// The project's ID, from `cli projects`
+        #[arg(value_name = "PROJECT_ID")]
         project: Uuid,
         name: String,
         #[arg(long, default_value = ".")]
@@ -31,12 +42,19 @@ pub(super) enum Command {
     },
     /// Write the note of a test file or folder; an empty one removes it
     Note {
+        /// The project's ID, from `cli projects`
+        #[arg(value_name = "PROJECT_ID")]
         project: Uuid,
         name: String,
         text: String,
     },
     /// Remove a test file or folder for good (admins)
-    Rm { project: Uuid, name: String },
+    Rm {
+        /// The project's ID, from `cli projects`
+        #[arg(value_name = "PROJECT_ID")]
+        project: Uuid,
+        name: String,
+    },
 }
 
 impl Command {
