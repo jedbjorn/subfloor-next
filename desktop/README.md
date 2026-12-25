@@ -9,7 +9,12 @@ Subfloor's Tauri window displays the same Svelte workspace the host serves to br
 The Mac app connects to a Subfloor server on Linux. The server does not run on a Mac. It needs Apple silicon and is built for macOS 11.3 or later; it has been tried on macOS 26 only.
 
 1. Open `Subfloor-<version>-macos-arm64.dmg` and drag **Subfloor** onto **Applications**. [Build the image](#build-and-package) on a Mac; releases don't publish one yet.
-2. Open Subfloor. It is signed without an Apple Developer ID and not notarized, so macOS blocks a downloaded copy the first time. Open **System Settings → Privacy & Security** and choose **Open Anyway**, or run `xattr -d com.apple.quarantine /Applications/Subfloor.app` once.
+2. Open Subfloor. It is signed without an Apple Developer ID and not notarized, so macOS blocks a downloaded copy the first time and says **“Subfloor” Not Opened**. To allow it:
+   - Choose **Done**, not **Move to Trash**.
+   - Open **System Settings → Privacy & Security** and, under **Security**, choose **Open Anyway** beside Subfloor.
+   - Choose **Open Anyway** again and enter an administrator’s name and password.
+
+   Or run `xattr -d com.apple.quarantine /Applications/Subfloor.app` once before opening it.
 3. The first start opens the server chooser. Add your server by its `https` Tailscale address, then choose **Switch**. Sign this Mac in with the Tailscale app first; **Connect this device** opens it.
 
 Closing the window hides it. The Dock icon, opening Subfloor again or **Show Subfloor** in the menu bar brings it back; **Quit Subfloor** or Command-Q ends it. Click the menu bar icon for its menu. The usual Edit and Window shortcuts work.

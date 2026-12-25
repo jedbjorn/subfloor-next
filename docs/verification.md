@@ -12,11 +12,20 @@ The runner tests below use disposable fixtures. Record real machine results sepa
 
 ## Mac client
 
-The app was built on macOS 26 on Apple silicon with `scripts/release/build-mac`, installed from the `.dmg` into Applications and started there. The first start showed the server chooser and the menu bar icon, a second launch showed the same window, and an Apple event quit it. The server was two disposable Linux hosts behind reverse tunnels, not a tailnet address.
+The app was built on macOS 26 on Apple silicon with `scripts/release/build-mac`. The `.dmg` was marked as a download, and the app was dragged from it onto Applications and driven with real mouse clicks and key presses. The server was two disposable Linux hosts with a scripted provider behind reverse tunnels, not a tailnet address.
 
-The test login may not click through System Events, so nothing was clicked or typed by hand. A temporary build, which is not in the repository, ran scripts in the app's own pages and performed its menu items. With it, the app chose and switched servers, opened a project, sent a message to a scripted lead and showed a deck and Markdown. It saved outputs, a sent file, a patch, Markdown and CSV exports, kept both copies of a repeated name and refused other origins, routes, types and missing files. Copy, cut, paste and undo worked from the Edit menu. The menu bar menu opened with its counts and dot; close, full screen close, reopen, all three ways to quit, an outside link and a paused server behaved as described in [the desktop guide](../desktop/README.md#mac).
+macOS blocked the first opening. The steps in [the desktop guide](../desktop/README.md#mac) led to an administrator password prompt, where the run stopped. The app was then opened after removing the download mark with `xattr`.
 
-Not tried: real clicks and keystrokes, so also a click on a download link, the Dock icon and the menu's key equivalents; the Gatekeeper and Downloads prompts; dropping files; signing in with the Tailscale app, which that Mac does not have; a paired `https` server; and any macOS before 26.
+- The first start showed the server chooser. Typing an address and choosing **Switch** connected. A second server was added, chosen and left again.
+- A project was opened and a typed message got its reply.
+- Clicks saved an output, a sent file, a Markdown export and the timing CSV to Downloads/Subfloor with the notice. Saving a name twice kept both files. macOS asked for no folder permission.
+- Command-C, V, X, A and Z worked in the message box. After Command-W, Command-H and Command-M the Dock icon brought the window back, as did **Show Subfloor** after Command-H, Command-M and a full screen close.
+- The menu bar menu's **Show**, **Check in**, **Switch server**, **Reload** and **Quit** worked, as did Command-Q and a second launch.
+- A file dragged from Finder onto the message box was attached, and a roadmap card was dragged to another column.
+- With the server stopped, the open page stayed and the menu said it was unavailable. A start without it showed the connection page. Both reconnected.
+- A help link opened in the default browser. **Connect this device** said to install the Tailscale app, which that Mac does not have.
+
+Not tried: opening past the password prompt, signing in with the Tailscale app, a paired `https` server, clicks on patch, bundle and sprint report saves, and any macOS before 26.
 
 ## Linux test results
 
