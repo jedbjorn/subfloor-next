@@ -29,6 +29,7 @@ pub(in crate::runner) async fn compact(spec: &Compaction) -> Result<Compact> {
         "CLAUDE_CONFIG_DIR",
         spec.profile.as_deref(),
         None,
+        None,
     )?;
     cmd.env("XDG_RUNTIME_DIR", runtime.path())
         .env("TMPDIR", scratch.path())

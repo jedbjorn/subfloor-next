@@ -12,7 +12,7 @@ WITH mine AS MATERIALIZED (
 ), matches AS (
     SELECT * FROM mine WHERE ($3::text IS NULL OR kind=$3)
       AND ($4::text IS NULL OR ($4='kept' AND kept_at IS NOT NULL)
-        OR ($4='expiring' AND kept_at IS NULL) OR ($4='day' AND soon))
+        OR ($4='expiring' AND kept_at IS NULL AND expires_at<'infinity') OR ($4='day' AND soon))
 ), page AS (
     SELECT * FROM matches
     ORDER BY CASE WHEN $5='size' THEN size END DESC,
@@ -35,5 +35,5 @@ SELECT jsonb_build_object(
         'kept_bytes',coalesce(sum(size) FILTER(WHERE kept_at IS NOT NULL),0),
         'day_count',count(*) FILTER(WHERE soon),
         'day_bytes',coalesce(sum(size) FILTER(WHERE soon),0),
-        'next_expiry',min(expires_at) FILTER(WHERE kept_at IS NULL)) FROM mine))
+        'next_expiry',min(expires_at) FILTER(WHERE kept_at IS NULL AND expires_at<'infinity')) FROM mine))
 FROM members WHERE project_id=$1 AND login=$2

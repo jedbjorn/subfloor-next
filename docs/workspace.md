@@ -231,6 +231,7 @@ Inside the drawer each project keeps its own badge, and **Global settings** show
 - **GitHub signed out**: red for the server owner. A CLI that is not installed is not a notification.
 - **Vault tokens**: amber when your reminder to rotate has come and in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its **Settings → Tokens** section.
 - **Research**: amber when the chosen web client cannot be used: its key is missing, rejected, or the vault is locked.
+- **Files to be deleted**: amber three days and red one day before a feature's [evidence](delivery.md#evidence-of-a-feature) goes. It marks the project, not Global settings, and **Check in** lists it.
 - **Exposed secrets**: red for each secret seen in an agent's context until it is handled; the count in the header opens **Check in**. See [Exposure notices](#token-vault).
 
 Members see only their own Claude Code sign-in ending and their own vault keys, never the owner's. Sign-in status is checked again at most every five minutes, or whenever you open **Connections**.

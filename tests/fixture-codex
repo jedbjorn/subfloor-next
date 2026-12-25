@@ -464,6 +464,11 @@ reply(frame, turn={"id":turn})
 if "LEAVE:" in prompt:
     import fixture_leftovers
     fixture_leftovers.leave(prompt)
+bench_said = ""
+if "\nBENCH {" in "\n" + request and not reviewing:
+    sys.dont_write_bytecode = True
+    import fixture_benchmarks
+    bench_said = fixture_benchmarks.lead(session, turn, request, prompt)
 # Not the titles of active work that PLN is told about after the request.
 _asked = prompt.split("\nActive work. You manage")[0]
 if "HOLD:" in _asked:
@@ -521,11 +526,11 @@ if snapshot:
             "arguments":{"query":"admin#live-drive"}}}), flush=True)
         refused = json.loads(sys.stdin.readline())
         assert refused["id"] == 83 and refused["error"]["code"] == -32601
-lead_research = ""
+lead_research = bench_said
 if "RESEARCH_" in request:
     sys.dont_write_bytecode = True
     import fixture_research
-    lead_research = fixture_research.lead(session, turn, request, prompt)
+    lead_research += fixture_research.lead(session, turn, request, prompt)
 if "RECORDS_" in request:
     sys.dont_write_bytecode = True
     import fixture_records
@@ -834,6 +839,10 @@ elif request.startswith("Show the calculator fix in a deck and a short demo"):
     dest = Path(re.search(r"\.subfloor-outputs/[0-9a-f-]+", prompt).group())
     answer = media.publish(dest, Path(os.environ["CODEX_HOME"]))
 else:
+    if "TESTFILES " in request:
+        sys.dont_write_bytecode = True
+        import fixture_test_files
+        fixture_test_files.agent(request, params.get("developerInstructions", ""), lead_caller(session, turn, 3000))
     if "TESTBOX " in request:
         sys.dont_write_bytecode = True
         import fixture_testbox

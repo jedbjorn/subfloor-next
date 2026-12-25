@@ -13,6 +13,7 @@
 //! (`planning::save_*_in`, `decisions`), so validation, numbering, revisions,
 //! conflicts and the admin rule for decisions are the app's; each leaves a
 //! receipt on the turn (`run_record_writes`). A harness only carries the calls (`lead_tools`).
+mod benchmarks;
 mod read;
 pub(crate) use read::{cut, page};
 mod work;
@@ -82,6 +83,8 @@ pub(crate) struct Grant {
     feature: Option<Uuid>,
     /// A step of reviewed work, which only reads.
     step: bool,
+    /// This turn's benchmarks folder, and what was found in it.
+    pub(crate) bench: crate::benchmarks::Bench,
 }
 
 impl Grant {
@@ -92,6 +95,15 @@ impl Grant {
             chat: None,
             run: Some(self.run),
         }
+    }
+
+    pub(crate) fn run(&self) -> Uuid {
+        self.run
+    }
+
+    /// The role of the chat this turn belongs to.
+    pub(crate) fn role(&self) -> &str {
+        &self.role
     }
 
     /// Whose records these are, for the live facts of a new chat.
@@ -121,6 +133,7 @@ impl Grant {
             role: role.to_owned(),
             feature,
             step: false,
+            bench: Default::default(),
         }
     }
 }
@@ -233,10 +246,10 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
     let mut specs = vec![Spec {
         name: READ,
         description:
-            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, project rules, this person's own work (sprints, mini-sprints and quick fixes: state, result and patch), and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Long answers come in pages."
+            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, benchmarks (current results of what was tested or measured), project rules, this person's own work (sprints, mini-sprints and quick fixes: state, result and patch), and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Long answers come in pages."
                 .into(),
         schema: json!({"type":"object","properties":{
-            "kind":{"type":"string","enum":["stream","feature","document","decision","flag","report","rule","work","skill"]},
+            "kind":{"type":"string","enum":["stream","feature","document","decision","flag","report","rule","work","skill","benchmark"]},
             "number":{"type":"integer","description":"Read this item in full."},
             "name":{"type":"string","description":"Skill name, with kind skill."},
             "query":{"type":"string","description":"Words to search for, at most 256 bytes."},

@@ -20,6 +20,8 @@ decision-learning
 merge
 compaction
 testbox
+test-files
+test-files-ui
 pr-watch
 checks
 plan-first
@@ -111,6 +113,8 @@ specs-ui
 work-labels
 legacy-ui
 maintenance
+evidence
+evidence-ui
 outputs
 local-access
 converter-ui

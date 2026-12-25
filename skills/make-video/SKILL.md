@@ -8,4 +8,4 @@ On this computer run `sc media check`. Add `--plugins ROOT` only for an operator
 
 Play the final file and review joins, captions, audio, screens, metadata, redactions and seeking. Report what you could not check. Put it in this turn's .subfloor-outputs directory (OUT) with `sc media video CUT.mp4 --output OUT/demo.mp4`, which checks file type and size only. Keep the directory flat.
 
-Return [Watch demo](demo.mp4) using the staged name and say where to revise the cut. Published videos expire after 72 hours, so mention Download when a lasting copy matters.
+Return [Watch demo](demo.mp4) using the staged name and say where to revise the cut. Published videos expire after 72 hours, or for work on a feature seven days after it is done, so mention Download when a lasting copy matters.

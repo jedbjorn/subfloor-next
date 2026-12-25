@@ -39,6 +39,9 @@ pub(super) struct Observation {
     tcp: Option<u64>,
     files: Vec<(String, String)>,
     omitted: bool,
+    /// Benchmarks the scenario left, `[path, base64]`. None from older runners.
+    #[serde(default)]
+    benchmarks: Vec<(String, String)>,
 }
 
 // The delivery transaction already holds the run and its grants. Lock the
@@ -136,6 +139,8 @@ pub(crate) async fn run(
         round,
         job.remote.as_ref(),
         None,
+        job.records.as_ref().map(|grant| &grant.bench),
+        job.test_files.as_ref().map(|t| &t.project),
     )
     .await?;
     confirm(&checkout, candidate).await?;
@@ -148,6 +153,7 @@ pub(super) enum Guard<'a> {
     Baseline(&'a super::baseline::Lease<'a>),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn observe(
     checkout: &git::Checkout,
     tree: &str,
@@ -156,6 +162,8 @@ pub(super) async fn observe(
     round: usize,
     remote: Option<&super::dev::Remote>,
     guard: Option<Guard<'_>>,
+    measured: Option<&crate::benchmarks::Bench>,
+    tests: Option<&crate::test_files::Project>,
 ) -> Result<Observation> {
     let observed = if let Some(remote) = remote {
         let lease = match guard {
@@ -172,6 +180,10 @@ pub(super) async fn observe(
             .as_ref()
             .map_or((checkout, tree), |f| (&f.checkout, f.tree.as_str()));
         let browser = super::project_browsers(checkout, tree, packs).await?;
+        let tests = match tests {
+            Some(project) => project.checks(&checkout.path, tree).await?,
+            None => None,
+        };
         let scratch = super::scratch::drive()?;
         let dir = scratch.path().join("checkout");
         fs::create_dir(&dir).await?;
@@ -185,8 +197,14 @@ pub(super) async fn observe(
                 Guard::Baseline(lease) => lease.authorized().await?,
             }
         }
+        // A drive here that is stopped sends nothing back: read its copy.
+        let _left =
+            measured.and_then(|bench| Some(bench.reading(crate::benchmarks::folder(&dir)?)));
         let mut cmd = sandbox(&dir, &scratch, false)?;
         cmd.args(crate::components::browser::sandbox_args(packs, browser)?);
+        if let Some(tests) = &tests {
+            cmd.args(tests.sandbox_args());
+        }
         cmd.args([
             "--ro-bind-try",
             "/etc/fonts",
@@ -270,6 +288,9 @@ pub(super) async fn record(
     round: usize,
     acceptance: Option<Uuid>,
 ) -> Result<Receipt> {
+    let measured = crate::benchmarks::Bench::default();
+    measured.sent(&observed.benchmarks);
+    crate::benchmarks::store(&app.db, &measured, run_id, "DEV").await;
     let files = media(&mut observed)?;
     let (proofs, skipped) = outputs::proofs(app, run_id, round, files, acceptance).await?;
     let omitted = observed.omitted || skipped;

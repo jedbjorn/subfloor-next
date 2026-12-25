@@ -235,6 +235,34 @@ Replace `PROJECT_ID` and `MACHINE_ID` with the UUIDs from these listings. For ch
 
 Omitted configuration options preserve the saved values. Specifying one or more `--pack` options replaces the list. Use `--clear-packs` to remove every requirement, `--live-drive ""` to clear the scenario or `--verify ""` to clear the check. Use `--revit-year ""` to clear the year. `env configure --activate` applies the change and selects that environment for dev.
 
+## Test files
+
+Some tests need files that do not belong in Git: Revit families and models, large samples, files under someone else’s licence. Keep them as the project’s **test files**. They stay until someone removes them. They are not evidence, they never expire, and Subfloor never commits, pushes or releases them.
+
+Open **Admin → Test files** to add files or a folder, replace or download a file, write a note on a file or folder, and remove. For many files, use the server’s terminal. Adding a folder keeps its tree and skips what is already there, so it can be repeated:
+
+```
+./scripts/subfloor cli test-files add PROJECT ~/families
+./scripts/subfloor cli test-files list PROJECT
+./scripts/subfloor cli test-files get PROJECT families --output .
+./scripts/subfloor cli test-files note PROJECT families "What the door tests open"
+./scripts/subfloor cli test-files rm PROJECT families
+```
+
+Whatever is found and not added is named with the reason, and the command exits non-zero: a link, a name that is refused, a file or folder that cannot be read, or another file already there under the same name (remove that one first, or use **Replace** on the screen). The rest is added.
+
+Members of the project can read and add; admins replace and remove. Agents list them with `sc test-files list` and add one with `sc test-files add FILE --note "..."`. They replace or remove one only when you ask in that chat. PLN, DEV and REV are told that the project has test files, how many and where.
+
+Names are relative paths that also work on Windows: no `\ : * ? " < > |`, no reserved names, at most 200 characters. Links are not followed. Each content is kept once in the server’s state folder. **Admin → Server → Output storage** shows the space they take, and adding is refused when the disk would run nearly full. The database backup an update makes does not hold them; an update leaves them alone. Back them up with the state folder.
+
+### Where tests find them
+
+`SF_TEST_FILES` names the folder in an agent’s commands, in verification and Live drive on the server, on a paired dev machine and on a test box, and in release test steps. It is unset when the project has no test files. The files are the originals and read-only: a test that changes one copies it first.
+
+A paired machine or a test box keeps its copy between runs and receives only new or changed files, by SHA-256. A paired machine keeps them in `~/.sf-tests`, close to the home folder so that long names fit on Windows. A paired machine checks each file against its SHA-256 before a check uses it, so a changed copy is replaced; an agent’s later commands in the same run do not check again unless the project’s files changed. Removed files leave the machine at its next run. A machine that cannot get them, because its runner is older than 1.7.0 or it has no room, is named before the check starts, and the check does not run. An agent’s own command on a paired machine still runs, and says first that `SF_TEST_FILES` is not set; a test box refuses the command and says why.
+
+For a large set, track `.subfloor/test-files` in the repository with the folders the project’s checks need, one per line. Without it a machine gets all of them.
+
 ## Run several checks on one candidate
 
 [Configure on a phone](preview/checks-configure-phone.png) · [Compare both rounds](preview/checks-build.png)

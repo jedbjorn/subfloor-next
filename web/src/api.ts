@@ -217,9 +217,14 @@ export interface Output {
   name: string
   kind: 'image' | 'video' | 'markdown' | 'deck'
   url: string
-  expires_at: string
+  /** Null for evidence of work that still goes on. */
+  expires_at: string | null
   expired: boolean
   size: number
+  /** A file of work on a feature: no Keep, it goes after the work ends. */
+  evidence: boolean
+  /** Where the server owner moved it, in their home folder. */
+  moved_to: string | null
   kept_at: string | null
   drive_round: number | null
   can_keep: boolean

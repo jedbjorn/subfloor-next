@@ -18,6 +18,7 @@
   import TeamWork from './TeamWork.svelte'
   import { documentLabel, featureLabel, reference, streamLabel } from './references'
   import StreamHints from './StreamHints.svelte'
+  import Evidence from './Evidence.svelte'
 
   let { feature, initial, close }: { feature?: Feature; initial: FeatureStatus; close: () => void } = $props()
   let editing = $state(untrack(() => ws.route.feature === 'new'))
@@ -182,6 +183,7 @@
           {/if}
           {#if feature.summary}<Markdown text={feature.summary}/>{/if}
         </div>
+        {#key feature.id}<Evidence project={ws.project!.id} feature={feature.id} open/>{/key}
         <TeamWork feature items={ws.data!.team_work.filter(w => w.feature?.id === feature.id)}/>
         {#if feature.criteria}
           <section><h3>Acceptance criteria</h3><Markdown text={feature.criteria}/></section>

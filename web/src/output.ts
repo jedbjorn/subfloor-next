@@ -20,5 +20,15 @@ export function fileDate(date: string) {
 }
 
 export function unavailable(file: Output) {
-  return file.expired || (!file.kept_at && Date.parse(file.expires_at) <= now())
+  return file.expired || (!file.kept_at && !!file.expires_at && Date.parse(file.expires_at) <= now())
+}
+
+/** What happens to a file, in one short line. */
+export function retention(file: Output) {
+  if (file.moved_to) return 'Moved to ' + file.moved_to
+  if (file.kept_at) return 'Kept'
+  if (!file.expires_at) return 'Stays while the work goes on'
+  const date = fileDate(file.expires_at)
+  if (unavailable(file)) return (file.evidence ? 'Deleted ' : 'Expired ') + date
+  return (file.evidence ? 'Deleted on ' : 'Expires ') + date
 }

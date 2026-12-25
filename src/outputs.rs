@@ -165,6 +165,11 @@ async fn keep(
         return Ok(Json(current));
     }
     if request.keep {
+        if current["evidence"] == true {
+            return Err(conflict(
+                "Evidence of a feature has no Keep. Download a copy.",
+            ));
+        }
         if current["expired"] == true {
             return Err(gone());
         }
@@ -346,6 +351,7 @@ pub(crate) fn aside(chat: Uuid) -> Option<PathBuf> {
 
 /// Remove it when nothing is left in it.
 pub(crate) async fn clear_aside(folder: &FsPath) {
+    crate::benchmarks::unused(folder);
     let _ = fs::remove_dir(folder.join(".subfloor-outputs")).await;
     let _ = fs::remove_dir(folder).await;
 }

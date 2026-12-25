@@ -389,6 +389,10 @@ Connection endpoints include `GET /api/connections` (redacted status; `claude_ex
 
 Read `checks` on a direct run, a reviewed delivery round or an integration result. Each receipt has `label`, `status`, `checked_ms`, `duration_ms` and `tree`. The time is in milliseconds since the Unix epoch. Status can be `passed`, `failed`, `blocked` or `skipped`. A skipped check has no duration. The first result is Verification. Receipts share their parent target and round. A run with a single command or an interrupted sequence can have no additional receipts. Use the actual outcome and saved evidence. Output text cannot certify a pass. The combined log is capped at 64 KiB; a longer output is shortened there and says so.
 
+### Test files
+
+`GET /api/projects/{id}/test-files` returns `{files,notes,count,bytes}`; each file has `path`, `size`, `sha256`, `added_at` and `by`. `PUT` with `?path=` takes the file as the request body and returns `outcome`: `added`, `same` or `replaced`. Other content under an existing name needs `&replace=true` from a project admin. `DELETE ?path=` removes a file or folder (admin). `POST …/test-files/note` takes `{path,note}`; an empty note removes it. `GET …/test-files/content?path=` downloads one file. See [test files](admin.md#test-files).
+
 ### Versioned add-ons
 
 The environment and server catalogs include each pack's version and the behavior its setup check covers. Enabling a pack records a version for the selected project and machine. Pass a pack ID in `update_pack` when you intend to move that one requirement to the bundled version. For Revit use a four-digit year to choose an installed release or an empty string to remove the year. Inspect the result after configuring.
@@ -490,10 +494,12 @@ The owner's project entry in `GET /maintenance` includes `notify:{revision,enabl
 
 ## Media and MD Converter
 
-`Output` includes `id`, `name`, `kind:'image'|'video'|'markdown'|'deck'`, authorized `url`, original `expires_at`, `expired`, byte `size` (0 after expiry), `kept_at` and `drive_round` (both nullable), `can_keep` and `deadline_passed`. Use `expired` to decide if the file is gone. A kept file can outlive its original deadline. The default lifetime is 72 hours for images and video, seven days for Markdown and standalone decks. The browser sanitizes Markdown and runs decks in a network-disabled iframe. Live drive keeps a strict 24-hour limit on up to 8 supported files totaling 8 MiB per round. See [Admin](admin.md#live-drive).
+`Output` includes `id`, `name`, `kind:'image'|'video'|'markdown'|'deck'`, authorized `url`, original `expires_at`, `expired`, byte `size` (0 after expiry), `kept_at` and `drive_round` (both nullable), `can_keep` and `deadline_passed`. Use `expired` to decide if the file is gone. A kept file can outlive its original deadline. The default lifetime is 72 hours for images and video, seven days for Markdown and standalone decks. Files of a sprint or Build on a feature carry `evidence:true`: `expires_at` is null while the work goes on and seven days after it is done, `can_keep` is false, and `moved_to` names the copy of a moved file. The browser sanitizes Markdown and runs decks in a network-disabled iframe. Live drive keeps a strict 24-hour limit on up to 8 supported files totaling 8 MiB per round. See [Admin](admin.md#live-drive).
 
 `GET /projects/{id}/outputs` accepts optional `kind`, `status=kept|expiring|day`, `sort=recent|expires|size`, `offset` and `limit` (1–50, default 40). Omit status for all live files. Expiring covers all unkept files and day covers the next 24 hours. Results default to most recent run first. Other orders start with the next deadline or largest file.
 
+- `GET /projects/{id}/features/{feature}/evidence` returns the caller's own `{feature,files,deletes_at,folder?}` for that feature; `folder` only for the server owner. `POST` to the same path plus `/move` takes `{}` from the server owner and returns `{moved,failed,folder}`.
+- `POST /projects/{id}/benchmarks` imports `{files:[{path,text,modified}]}` (base64 text, at most 100), for project admins. Agents read benchmarks through `project_records` with `kind:'benchmark'`.
 - `items` extends each output with `run_id`, `conversation_id`, `run_kind` and `created_at` (run time). `total` is the filtered count before paging.
 - `usage` covers the caller's whole selected project before filtering. It includes `count`, `bytes`, `kept_count`, `kept_bytes`, `day_count`, `day_bytes` and `next_expiry` (nullable).
 - `GET /outputs/usage` returns `bytes`, `limit`, `kept_bytes` and `kept_limit` across the server. These include stored bytes waiting for the next cleanup.

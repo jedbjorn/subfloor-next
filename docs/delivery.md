@@ -277,7 +277,7 @@ A concluded sprint carries both comparisons into its HTML report under **Executi
 
 From the board or chat, open **Review changes** or **Review run**. Inspect the base and candidate tree IDs, actual role/provider choices, round-specific verification, live receipts and findings. An earlier round stays available after later edits and a repaired tree gets distinct evidence. Download its Git patch from the round when available. If settings have changed or another turn has changed the worktree, use the historical patch and evidence and request a new check on the current candidate before relying on it.
 
-A quick fix may show **Check passed**. A reviewed Build can end at **Review approved** and a mini-sprint at **Mini-sprint concluded**. **Sprint concluded** requires an approved final candidate and the successful PLN closeout. At that point **Open report** displays the private, printable HTML report and **Save offline** downloads a self-contained copy with proofs still available. **Project docs** and **Frozen spec** open the shared records. Model narrative is rendered as safe text inside a host-generated report. Original media expires 72 hours after publication unless you keep it. The report retains the findings and receipt and indicates expired proof. Offline copies preserve captured media and belong to the operator. Keep them private. See the [sample sprint report](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) for a replay of a v1 analytics requirement with simulated roles, local checks and Firefox captures.
+A quick fix may show **Check passed**. A reviewed Build can end at **Review approved** and a mini-sprint at **Mini-sprint concluded**. **Sprint concluded** requires an approved final candidate and the successful PLN closeout. At that point **Open report** displays the private, printable HTML report and **Save offline** downloads a self-contained copy with proofs still available. **Project docs** and **Frozen spec** open the shared records. Model narrative is rendered as safe text inside a host-generated report. Media of a feature goes [seven days after its work is done](#evidence-of-a-feature); other media expires 72 hours after publication unless you keep it. The report retains the findings and receipt and says which proof is gone. Offline copies preserve captured media and belong to the operator. Keep them private. See the [sample sprint report](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) for a replay of a v1 analytics requirement with simulated roles, local checks and Firefox captures.
 
 The report pairs the private sprint number with the frozen spec title. The feature keeps the number and name it had when you started the sprint. Related specs, docs and flags show the numbers and titles they had at publication. Renaming a card or editing the guide later leaves the original labels in the report. The offline copy excludes the original chat prompt and opens without a server.
 
@@ -562,13 +562,31 @@ The [tap action](https://docs.ntfy.sh/publish/#click-action) reveals your privat
 
 ## Keep a finished output
 
-By default, published screenshots and videos last 72 hours. Markdown and standalone decks last seven days. The report keeps the result after proof expires. A downloaded offline report can preserve the proof it included at download time.
+By default, published screenshots and videos last 72 hours. Markdown and standalone decks last seven days. Files of work on a feature follow [their own rule](#evidence-of-a-feature). The report keeps the result after proof expires. A downloaded offline report can preserve the proof it included at download time.
 
-Open **Docs → My outputs**. Review sizes and upcoming expiries, filter the list or open a file from its original conversation. Use **Keep** on a finished image, video, Markdown file or deck you want to retain. The existing private link continues to work for your login while you have project access. Live drive proofs always expire. Download any you want to keep. A packed deck includes its embedded files. A separate link in a Markdown document still follows the other file's own deadline.
+Open **Docs → My outputs**. Review sizes and upcoming expiries, filter the list or open a file from its original conversation. Use **Keep** on a finished image, video, Markdown file or deck you want to retain. The existing private link continues to work for your login while you have project access. Live drive proofs have no Keep. Download any you want. A packed deck includes its embedded files. A separate link in a Markdown document still follows the other file's own deadline.
 
 **Release** returns the file to its original deadline. After that deadline, release immediately removes the stored file, so download first and confirm only when ready. The transcript and report stay intact. Removing a member blocks access while preserving their kept files. Those files still count against the allowance. For a planned handoff, the member should download wanted copies and release unneeded files before leaving.
 
 The server allows 10 GB of published data, with at most 5 GB held by Keep across all projects. The owner changes both in **Global settings → Server**. The host owner can [check disk usage](admin.md#check-disk-usage). This measures file payloads. PostgreSQL, local checkouts and provider sessions can take additional disk space. Cleanup releases expired bytes for reuse in the database. The size of database files on disk may remain unchanged.
+
+## Evidence of a feature
+
+A sprint, mini-sprint or Build on a feature publishes screenshots, videos and other files that show the feature does what its spec says. They stay while the work goes on. Seven days start when a sprint freezes the spec or the card is shipped or dropped, and then the files are deleted. Reopening the card before that clears the date. A frozen spec from an import, or a document that is no spec, starts nothing. Files of a chat, and of work on no feature, keep the times above.
+
+Three days and one day before, **Check in** lists the feature under **Files to be deleted**, and the project's badge and the header count point there. **Open** shows the files, their sizes and the date, as the feature and its spec do. Once they have a date, **Move all**, for the server owner, saves them to `~/Subfloor evidence/<project>/<feature>/` on the server, checks each copy and then releases the stored one. Nothing there is overwritten. Only moving saves a file: downloading does not stop the deletion, and there is no Keep. Members download what they want of their own files. Reports and receipts stay and say that a file has gone.
+
+## Benchmarks
+
+Agents put each result they test or measure in one Markdown file in the workspace, `benchmarks/feature-62/spec-45/search-20000-families.md`. The file name is what was measured, the content is whatever the project needs, under headings. The folder ignores itself, so Git never holds it. A project with its own `benchmarks` folder gets `.subfloor-benchmarks` instead.
+
+The server reads new and changed files after a turn, a check or a Live drive, and adds the commit, run and time. The newest result of a name is current. Earlier ones go seven days after the work that made them is done. The current one stays. When the card is dropped, the name falls back to the last result other work set.
+
+Ask an agent "how are we on search": it reads the current results through the project records. There is no screen for them. Results measured before come in from a folder of the same layout, dated by each file's modification time; an older file never replaces a newer result.
+
+```sh
+./scripts/subfloor cli benchmarks import PROJECT_ID ~/old-benchmarks
+```
 
 ## Create a presentation or video
 

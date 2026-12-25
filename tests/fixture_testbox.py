@@ -22,14 +22,44 @@ def take():
     return held
 
 
+def test_files_scenario(take, save, wait):
+    """The project's test files on a held box: read, never written, kept
+    between commands, and gone once the project drops them."""
+    take()
+    read = 'cat "$SF_TEST_FILES/fams/Door.rfa"; echo; echo "$SF_TEST_FILES"; ls "$SF_TEST_FILES"'
+    # Two commands at once, while the box gets the files for the first time.
+    both = [subprocess.Popen(["sc", "box", "run", "--json", "--", "sh", "-c", read], text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+    both = [(proc, proc.communicate(timeout=300)) for proc in both]
+    record = {"both": [{**json.loads(out or "{}"), "exit": proc.returncode, "error": err}
+                       for proc, (out, err) in both],
+              "first": sc("run", "--", "sh", "-c", read),
+              "write": sc("run", "--", "sh", "-c", 'echo x >> "$SF_TEST_FILES/fams/Door.rfa"', status=None)}
+    save("first", record)
+    wait("changed")
+    record = {"second": sc("run", "--", "sh", "-c", 'cat "$SF_TEST_FILES/fams/Door.rfa"; ls -R "$SF_TEST_FILES"')}
+    record["release"] = sc("release")
+    save("second", record)
+
+
 def agent(request):
     scenario, folder = re.search(r"TESTBOX (\w+) (\S+)", request).groups()
     out = Path(folder)
     record = {}
 
-    def save(name):
-        (out / (name + ".json")).write_text(json.dumps(record))
+    def save(name, found=None):
+        (out / (name + ".json")).write_text(json.dumps(record if found is None else found))
 
+    def wait(name):
+        for _ in range(300):
+            if (out / name).exists():
+                return
+            time.sleep(0.1)
+        raise AssertionError("no " + name)
+
+    if scenario == "testfiles":
+        test_files_scenario(take, save, wait)
+        return
     if scenario == "hold":
         record["take"] = take()
         record["list"] = sc("list")

@@ -5,6 +5,7 @@ mod attention;
 mod attribution;
 mod auth;
 mod background;
+mod benchmarks;
 mod blocks;
 mod checkin;
 mod commands;
@@ -19,6 +20,7 @@ mod diagnostics;
 mod doc_context;
 pub mod docs;
 mod environments;
+mod evidence;
 mod exposure;
 mod files;
 mod flags;
@@ -69,6 +71,7 @@ mod team;
 mod teammates;
 #[cfg(test)]
 mod test_db;
+mod test_files;
 mod vault;
 
 use anyhow::{Context, Result, ensure};
@@ -316,9 +319,11 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(background::routes())
         .merge(releases::routes())
         .merge(components::routes())
+        .merge(benchmarks::routes())
         .merge(connections::routes())
         .merge(diagnostics::routes())
         .merge(environments::routes())
+        .merge(evidence::routes())
         .merge(exposure::routes())
         .merge(files::routes())
         .merge(decisions::routes())
@@ -342,6 +347,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(skills::routes())
         .merge(sharing::routes())
         .merge(team::routes())
+        .merge(test_files::routes())
         .merge(vault::routes())
         .route("/api/conversations/{cid}/turns", get(api::older))
         .route("/api/status", get(api::status))
@@ -631,6 +637,7 @@ async fn daemon() -> Result<()> {
             tokio::time::sleep(Duration::from_secs(15)).await;
             resume::alive(&mut lock, false).await?;
             outputs::expire(&app).await?;
+            evidence::expire(&app).await;
             diagnostics::expire(&app).await?;
             app.markdown.maintain(&app.db).await?;
             background::expire(&app).await?;

@@ -9,6 +9,7 @@ import time
 import uuid
 
 from git_handoff import git, snapshot
+import test_files
 
 
 def approve(h, project):
@@ -254,6 +255,26 @@ def check_queue(h, project, run):
             break
         time.sleep(.05)
     assert not list((h.state / "runner-scratch").iterdir())
+    # A cancelled check or Live drive measured what it measured, from the
+    # project's test files, which it reads and cannot change.
+    test_files.put(h, project["id"], "input.txt", b"made-up input")
+    ask(f"projects/{project['id']}/features", {"title": "Measured", "status": "next"})
+    number = h.sql(f"SELECT max(number) FROM feature_numbers WHERE project_id='{project['id']}'")
+    measure = lambda name: (f"mkdir -p benchmarks/feature-{number}\n"
+                            'if (echo x >> "$SF_TEST_FILES/input.txt") 2>/dev/null; then exit 1; fi\n'
+                            f'cat "$SF_TEST_FILES/input.txt" > benchmarks/feature-{number}/{name}.md\nsleep 60')
+    for name, verify, drive in (("integrated", measure("integrated"), ""), ("driven", h.CHECK, measure("driven"))):
+        settings(h, project, verify, drive)
+        start(h, run)
+        end = time.monotonic() + 30
+        while not list(h.state.rglob(name + ".md")):
+            assert time.monotonic() < end, "It wrote nothing: " + name
+            time.sleep(.1)
+        ask(url + "/cancel", {"id": ask(url)["checks"][0]["id"]})
+        wait(h, run, "cancelled")
+        body = h.sql(f"SELECT body FROM benchmark_current WHERE project_id='{project['id']}' AND name='{name}'")
+        assert body == "made-up input", (name, body)
+    ask(f"projects/{project['id']}/test-files?path=input.txt", {}, method="DELETE")
     settings(h, project, named=[])
     print("✓ Replay, machine use, pauses, drift, cancellation, graceful shutdown and crash cleanup", flush=True)
 

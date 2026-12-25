@@ -23,7 +23,7 @@ test('project activity maps into the shared levels', () => {
 test('the drawer rolls up projects and settings', () => {
   const clear = rollup({ a: 'idle', b: 'idle' }, [])
   assert.deepEqual(clear, { drawer: 'none', settings: 'none', areas: { connections: 'none', vault: 'none', research: 'none', server: 'none' },
-    activity: { a: 'none', b: 'none' }, projectSettings: {}, projectTokens: {}, projectGithub: {}, server: 'none', exposure: 'none', devops: 'none' })
+    activity: { a: 'none', b: 'none' }, projectSettings: {}, projectTokens: {}, projectGithub: {}, server: 'none', exposure: 'none', devops: 'none', evidence: 'none', projectEvidence: {} })
   assert.equal(rollup({ a: 'running', b: 'finished' }, []).drawer, 'blue')
   assert.equal(rollup({ a: 'finished' }, []).drawer, 'green')
 
@@ -122,4 +122,14 @@ test('what waits in DevOps shows on its entry and in the drawer', () => {
   assert.equal(levels.server, 'none')
   assert.equal(devopsLabel([question]), 'DevOps has a question')
   assert.equal(devopsLabel([question, { ...question, source: 'trust-approval' }]), 'A machine waits for your approval')
+})
+
+test('files about to be deleted are a project reminder, not a settings one', () => {
+  const due: AttentionItem = { area: 'evidence', source: 'evidence-expiry', level: 'red', until: 1, project: 'a',
+    evidence: { feature: 'f', number: 1, title: 'Export', files: 2, bytes: 10 } }
+  const levels = rollup({ a: 'idle' }, [due])
+  assert.equal(levels.drawer, 'red')
+  assert.equal(levels.evidence, 'red')
+  assert.deepEqual(levels.projectEvidence, { a: 'red' })
+  assert.deepEqual(levels.projectSettings, {})
 })

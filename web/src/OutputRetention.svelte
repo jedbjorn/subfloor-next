@@ -1,7 +1,7 @@
 <script lang="ts">
   import Dialog from './Dialog.svelte'
   import { api, message, timestamp, type Output } from './api'
-  import { fileDate, fileSize } from './output'
+  import { fileDate, fileSize, retention } from './output'
   import { workspace as ws } from './workspace.svelte'
   import { Button } from './lib/ui'
 
@@ -9,6 +9,7 @@
   let busy = $state(false)
   let error = $state('')
   let confirmation = $state.raw<Output>()
+  // Null for evidence of work that still goes on.
   let date = $derived(file.kept_at ?? file.expires_at)
 
   function choose() {
@@ -42,23 +43,25 @@
   <div class="grow">
     <div class="row wrap">
       {#if viewer}<span title={file.size.toLocaleString() + ' bytes'}>{fileSize(file.size)}</span>{/if}
-      <time datetime={date} title={timestamp(date, true)} aria-live="polite">
-        {file.kept_at ? 'Kept' : 'Expires'} {fileDate(date)}
-      </time>
+      {#if date}
+        <time datetime={date} title={timestamp(date, true)} aria-live="polite">
+          {file.evidence ? retention(file) : (file.kept_at ? 'Kept ' : 'Expires ') + fileDate(date)}
+        </time>
+      {:else}<span aria-live="polite">{retention(file)}</span>{/if}
     </div>
-    {#if file.kind === 'markdown' && viewer}<p>Keep linked files separately.</p>{/if}
-    {#if file.kept_at && viewer && !file.deadline_passed}<p>Release restores expiry on {fileDate(file.expires_at)}.</p>{/if}
+    {#if file.kind === 'markdown' && viewer && !file.evidence}<p>Keep linked files separately.</p>{/if}
+    {#if file.kept_at && viewer && !file.deadline_passed}<p>Release restores expiry on {fileDate(file.expires_at!)}.</p>{/if}
     {#if file.drive_round}
       <p>Live drive · Round {file.drive_round}</p>
     {/if}
-    {#if !file.can_keep}
+    {#if !file.can_keep && !file.evidence}
       <p>Keep after the run ends.</p>
     {/if}
   </div>
   {#if file.can_keep}
     <Button class="keep" disabled={busy || ws.stale} onclick={choose}
       title={!file.kept_at ? 'Keep this file privately' : file.deadline_passed ? 'Release removes this file permanently' :
-        'Return to normal expiry on ' + timestamp(file.expires_at, true)}>
+        'Return to normal expiry on ' + timestamp(file.expires_at!, true)}>
       {busy ? 'Saving…' : file.kept_at ? 'Release' : 'Keep'}
     </Button>
   {/if}
@@ -71,7 +74,7 @@
     <div class="fields">
       <div>
         <h3>{original.name}</h3>
-        <p class="dim small">Original expiry · {fileDate(original.expires_at)}</p>
+        <p class="dim small">Original expiry · {fileDate(original.expires_at!)}</p>
       </div>
       <p>Release deletes the file immediately and permanently. The run stays.</p>
       <div class="actions">

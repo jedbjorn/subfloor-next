@@ -381,7 +381,7 @@ Checks W19 W20
 
 1. **Check passed** means the saved command succeeded. **Review approved** adds REV’s judgment. **Sprint concluded** requires approval and successful PLN closeout. Only a concluded full sprint has the private report. With a Roadmap card, a passed Live drive ships it; otherwise choose **Ship it** or **Keep open** in the chat or **Check in**.
 2. In **Review run**, choose **Open report**. Compare the candidate IDs, check logs and proof for each round. In this replay of Subfloor v1 Sprint #38, two projects share a session ID. The first dashboard drops a session. The repair restores all 4 sessions and 48,000 tokens. The role replies and data are simulated. The saved checks and Firefox captures are real.
-3. Choose **Save offline** while proof is available. Media expires after 72 hours unless you keep it. The server keeps the findings and receipts. Keep your downloaded copy private. **Project docs** and **Frozen spec** open the records PLN published to members.
+3. Choose **Save offline** while proof is available. Media of a feature goes [seven days after its work is done](delivery.md#evidence-of-a-feature), other media after 72 hours unless you keep it. The server keeps the findings and receipts. Keep your downloaded copy private. **Project docs** and **Frozen spec** open the records PLN published to members.
 4. Use **Download patch** and run `git apply --check change.patch` at its base with the downloaded filename. Request fresh checks if the target or tree has changed. You decide what to apply, merge and release.
 
 Checks V06 V18 V19 V20 D16 U14
@@ -647,7 +647,7 @@ Checks R08
 
 1. Choose **Docs → document**. It opens in MD Converter; the eye button switches to Quick preview and **Open in MD Converter** switches back. Switch between **Document** and **Deck**. Use the contents or slide controls to navigate. The local, read-only viewer removes its temporary file on close and keeps the original in the database.
 2. In **Settings → General → Appearance → MD Converter**, choose a profile and one of 14 styles. Choose **Save preferences**. Chat Markdown always opens in MD Converter. The settings follow your account across projects. Quick preview has separate reading preferences.
-3. Open a chat attachment to zoom an image, seek a video or view a standalone HTML deck. By default, images and videos expire after 72 hours. Markdown and decks last seven days.
+3. Open a chat attachment to zoom an image, seek a video or view a standalone HTML deck. By default, images and videos expire after 72 hours. Markdown and decks last seven days. Files of work on a feature [stay until that work is done](delivery.md#evidence-of-a-feature).
 4. For a reply or Markdown file, choose **Save to Docs → Save document**. This publishes a durable copy to members. Chats, run outputs and usage remain personal in the app.
 
 Checks O01 O02 O03 O04 O06 P05
@@ -673,7 +673,7 @@ Checks O01 O05 O06
 ## Save a finished file
 
 1. Open **Docs → My outputs**. These are your private files from the selected project. See how much is kept and how much expires in the next 24 hours. Filter by type, switch to **Kept** or sort **Largest first**. Open a filename to preview or use its run link to see how it was made.
-2. Select **Keep** on a finished file you want to retain at the same link. Keep any separate files referenced by Markdown individually. Live drive proof can be kept the same way.
+2. Select **Keep** on a finished file you want to retain at the same link. Keep any separate files referenced by Markdown individually. A feature's files and Live drive proof have no Keep.
 3. **Release** restores the original deadline. If it has passed, you’ll need to confirm permanent removal. Your messages and reports remain.
 4. The owner can check totals in **Admin → Server**. Kept files share a 5 GB allowance inside the 10 GB server limit. Change both in **Global settings → Server**. Both measure stored data. Neither reserves disk space.
 

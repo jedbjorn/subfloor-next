@@ -460,6 +460,7 @@ fn job(root: &Path) -> Job {
         model: None,
         effort: None,
         timeout: Some(Duration::from_secs(10)),
+        test_files: None,
     }
 }
 

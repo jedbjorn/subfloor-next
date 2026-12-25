@@ -69,7 +69,7 @@
         title={!hasCheck || !hasDrive ? 'Set up dev environment for Live drive' : undefined}
         onchange={e => { choice.drive = e.currentTarget.checked; if (choice.drive) review(true) }}>Live drive</Checkbox>
       {#if hasDrive}
-        <details><summary>Saved scenario · Proof expires in 24h</summary><code>{project.live_drive}</code></details>
+        <details><summary>Saved scenario · Proof goes after 72h; a feature’s, 7 days after it is done</summary><code>{project.live_drive}</code></details>
       {/if}
       {#if !hasDrive || !hasCheck}<DevSetup {pause}/>{/if}
     </section>

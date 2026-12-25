@@ -25,6 +25,7 @@
   import InstructionText from './InstructionText.svelte'
   import { instructionFile } from './instructions'
   import Eye from '@lucide/svelte/icons/eye'
+  import Evidence from './Evidence.svelte'
   import { Button, GroupLabel } from './lib/ui'
 
   let { docs }: { docs: PlanDoc[] } = $props()
@@ -168,6 +169,9 @@
           <Button onclick={() => edit = {doc: full!}}><Copy size={14}/> New draft</Button>
         </div>
       {/if}
+      {#if full.kind === 'spec' && full.feature_id}
+        {#key full.feature_id}<div class="of-spec"><Evidence project={ws.project!.id} feature={full.feature_id}/></div>{/key}
+      {/if}
       {#key key}
         {#if instructionFile(full.title)}
           <div class="read plain"><InstructionText text={full.body}/></div>
@@ -244,6 +248,8 @@
   .details .link { max-width: 100%; font-size: 12px; white-space: normal; text-align: left }
   .history { border-bottom: 1px solid var(--line); padding: 12px var(--gutter); background: var(--selection) }
   .history p { margin-top: 3px; line-height: 1.4 }
+  .of-spec { max-height: 40dvh; overflow-y: auto }
+  .of-spec:not(:empty) :global(details) { border-bottom: 1px solid var(--line); padding: 10px var(--gutter) }
   .back { display: none }
   @media (max-width: 860px) {
     .back { display: flex }

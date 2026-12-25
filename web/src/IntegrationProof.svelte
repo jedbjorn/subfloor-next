@@ -32,13 +32,13 @@
   {#if drive.omitted}<p class="warn">Some proof files could not be collected.</p>{/if}
   {#each drive.proofs as proof}
     {const expired = $derived(proof.expires_at && Date.parse(proof.expires_at) <= now())}
-    {#if proof.available && proof.expires_at && !expired}
+    {#if proof.available && !expired}
       <div class="row wrap">
         <a href={'/api/outputs/' + proof.id} download={proof.name}><Download size={14}/> {proof.name}</a>
-        <span class="dim small">Expires {timestamp(proof.expires_at, true)}</span>
+        <span class="dim small">{proof.expires_at ? 'Expires ' + timestamp(proof.expires_at, true) : 'Stays while the work goes on'}</span>
       </div>
     {:else}
-      <p class="dim">{proof.name} · {expired ? 'Expired' : 'Unavailable'}</p>
+      <p class="dim">{proof.name} · {proof.moved ? 'Moved off the server' : expired ? 'Expired' : 'Unavailable'}</p>
     {/if}
   {:else}
     <p class="small dim">No proof files captured.</p>

@@ -49,6 +49,8 @@ pub(crate) struct TestBox {
     machine: Uuid,
     pub name: String,
     target: Target,
+    /// The folder of the project's test files on the box, once given.
+    tests: std::sync::OnceLock<String>,
     _beat: Beat,
 }
 
@@ -124,6 +126,7 @@ pub(crate) async fn take(
                     machine,
                     name,
                     target: Target { account, address },
+                    tests: Default::default(),
                     _beat: beat,
                 }));
             }
@@ -170,6 +173,15 @@ impl TestBox {
         if !matches!(put.outcome, Outcome::Exited(0)) {
             return Ok(false);
         }
+        // The test steps read the project's test files; a box that cannot
+        // get them stops the release and says why.
+        let tests = crate::test_files::Project::of(&self.app, self.project);
+        if let Some(path) =
+            crate::test_files::to_box(self.machine, &self.target, &tests, repo, commit, None)
+                .await?
+        {
+            let _ = self.tests.set(path);
+        }
         let dir = transport::work_dir(self.project);
         for file in files {
             let name = file.file_name().context("file name")?.to_string_lossy();
@@ -204,7 +216,11 @@ impl TestBox {
         for (name, value) in env {
             line += &format!(" {name}={}", transport::quote(value));
         }
-        line += " RELEASE_FILES=\"$PWD/.subfloor-release\" && exec /bin/sh -eu -c ";
+        line += " RELEASE_FILES=\"$PWD/.subfloor-release\"";
+        if let Some(tests) = self.tests.get() {
+            line += &format!(" {}=\"{tests}\"", crate::test_files::VARIABLE);
+        }
+        line += " && exec /bin/sh -eu -c ";
         line += &transport::quote(script);
         let ran = transport::run(
             &self.target,

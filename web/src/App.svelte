@@ -199,7 +199,7 @@
       {#if canCheck}
         <HeaderCount blocked={stopped} you={questions} blockedLabel={stopped + (stopped === 1 ? ' needs attention now' : ' need attention now')}
           youLabel={questions + (questions === 1 ? ' question for you' : ' questions for you')}
-          onselect={kind => { if (kind === 'you' || attention.levels.exposure !== 'none') checking = true; else navigation = true }}/>
+          onselect={kind => { if (kind === 'you' || attention.levels.exposure !== 'none' || attention.levels.evidence !== 'none') checking = true; else navigation = true }}/>
         <Button size="sm" class={['check-in', {waiting: questions > 0}]} aria-label="Check in" aria-haspopup="dialog"
           aria-expanded={checking} aria-describedby={questions ? 'question-count' : undefined}
           title="Check in on this server" onclick={() => checking = true}>
@@ -293,6 +293,10 @@
         {#if ws.route.admin === 'Maintenance'}
           <Deferred label="maintenance" load={() => import('./Maintenance.svelte')}>
             {#snippet children(Maintenance)}<Maintenance/>{/snippet}
+          </Deferred>
+        {:else if ws.route.admin === 'Test files'}
+          <Deferred label="test files" load={() => import('./TestFiles.svelte')}>
+            {#snippet children(TestFiles)}<TestFiles/>{/snippet}
           </Deferred>
         {:else if ws.route.admin === 'Import from v1' && ws.data.is_owner}
           <Deferred label="the importer" load={() => import('./LegacyImport.svelte')}>

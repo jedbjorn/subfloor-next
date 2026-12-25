@@ -3,7 +3,7 @@
 import type { ProjectBadge } from './api'
 
 export type Level = 'red' | 'amber' | 'blue' | 'green' | 'none'
-export type Area = 'connections' | 'vault' | 'research' | 'tokens' | 'server' | 'github' | 'exposure' | 'devops'
+export type Area = 'connections' | 'vault' | 'research' | 'tokens' | 'server' | 'github' | 'exposure' | 'devops' | 'evidence'
 /** One settings-level item from GET /api/attention. */
 export type AttentionItem = {
   area: Area
@@ -13,6 +13,8 @@ export type AttentionItem = {
   project?: string
   /** When the condition began (Unix seconds), for "since 14:02". */
   since?: number
+  /** Area evidence: one feature's files, deleted at `until`. */
+  evidence?: { feature: string; number: number; title: string; files: number; bytes: number }
 }
 
 const rank: Record<Level, number> = { none: 0, green: 1, blue: 2, amber: 3, red: 4 }
@@ -56,6 +58,9 @@ export type Rollup = {
   devops: Level
   /** Secrets seen in an agent's context, not yet handled (Check in). */
   exposure: Level
+  /** Feature files about to be deleted (Check in), and the same per project. */
+  evidence: Level
+  projectEvidence: Record<string, Level>
 }
 
 /** A newer server version: shown with the version card in Global settings, which needs no project. */
@@ -87,6 +92,8 @@ export function rollup(badges: Record<string, ProjectBadge>, items: AttentionIte
   let server: Level = 'none'
   let exposure: Level = 'none'
   let devops: Level = 'none'
+  let evidence: Level = 'none'
+  const projectEvidence: Record<string, Level> = {}
   for (const [id, badge] of Object.entries(badges)) activity[id] = projectLevel(badge)
   for (const item of items) {
     if (update(item)) {
@@ -98,6 +105,9 @@ export function rollup(badges: Record<string, ProjectBadge>, items: AttentionIte
       devops = highest(devops, item.level)
     } else if (item.area === 'server') {
       server = highest(server, item.level)
+    } else if (item.area === 'evidence') {
+      evidence = highest(evidence, item.level)
+      if (item.project) projectEvidence[item.project] = highest(projectEvidence[item.project], item.level)
     } else if (item.project) {
       projectSettings[item.project] = highest(projectSettings[item.project], item.level)
       const own = item.area === 'github' ? projectGithub : projectTokens
@@ -107,8 +117,8 @@ export function rollup(badges: Record<string, ProjectBadge>, items: AttentionIte
       settings = highest(settings, item.level)
     }
   }
-  const drawer = highest(settings, server, exposure, devops, ...Object.values(activity), ...Object.values(projectSettings))
-  return { drawer, settings, areas, activity, projectSettings, projectTokens, projectGithub, server, exposure, devops }
+  const drawer = highest(settings, server, exposure, devops, evidence, ...Object.values(activity), ...Object.values(projectSettings))
+  return { drawer, settings, areas, activity, projectSettings, projectTokens, projectGithub, server, exposure, devops, evidence, projectEvidence }
 }
 
 /** The words for a project's settings badge in the drawer. */

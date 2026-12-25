@@ -86,7 +86,7 @@ pub(super) async fn report(
            'day_count',count(*) FILTER (WHERE period='day'),
            'later_bytes',coalesce(sum(size) FILTER (WHERE period='later'),0),
            'later_count',count(*) FILTER (WHERE period='later'),
-           'next_expiry',min(expires_at) FILTER (WHERE period IN ('day','later')))
+           'next_expiry',min(expires_at) FILTER (WHERE period IN ('day','later') AND expires_at<'infinity'))
          FROM files",
     )
     .bind(limits.files())
@@ -153,6 +153,7 @@ pub(super) async fn report(
         }
     }
     report["database_bytes"] = json!(database);
+    report["test_file_bytes"] = json!(crate::test_files::stored(&app.db).await?);
     report["state_available_bytes"] = json!(available);
     report["worktrees"] = json!({
         "count":count, "measured":measured.len(), "largest":largest,

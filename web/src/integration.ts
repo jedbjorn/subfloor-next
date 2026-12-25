@@ -30,7 +30,7 @@ export type Check = Source & {
   passed: boolean | null; log: string
   checks?: CheckReceipt[]
   drive: (Omit<DriveReceipt, 'proofs'> & {
-    proofs: (DriveReceipt['proofs'][number] & { expires_at: string | null; available: boolean })[]
+    proofs: (DriveReceipt['proofs'][number] & { expires_at: string | null; available: boolean; moved?: boolean })[]
   }) | null
   current: boolean; stale: string | null
   decisions: { id: string; decision: Decision; confirmed_at: string }[]

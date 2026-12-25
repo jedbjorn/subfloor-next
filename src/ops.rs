@@ -852,6 +852,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             pictures: Vec::new(),
             rules: None,
             author: None,
+            test_files: None,
         };
         let result = match jobs::dispatch_operations(app, id, login, &job, &mut stop).await {
             Ok(result) => result,

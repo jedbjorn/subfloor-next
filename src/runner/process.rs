@@ -108,6 +108,7 @@ pub(crate) fn harness(
     config_dir: &str,
     profile: Option<&Path>,
     ask: Option<&super::confine::ReadOnly>,
+    tests: Option<&Path>,
 ) -> Result<Command> {
     let mut cmd = provider(Path::new(super::confine::BWRAP), cwd, config_dir, profile)?;
     cmd.args(super::confine::wrap(
@@ -119,9 +120,13 @@ pub(crate) fn harness(
             super::confine::native(config_dir, profile),
         ]
         .concat(),
+        tests,
     ))
     .arg(executable);
     super::confine::no_ssh(&mut cmd);
+    if let Some(tests) = tests {
+        cmd.env(crate::test_files::VARIABLE, tests);
+    }
     Ok(cmd)
 }
 
@@ -227,6 +232,18 @@ pub(super) fn read_only(
 
 /// Let an Ask write the folder it leaves files for the person in.
 pub(super) fn hand_out(job: &super::Job, view: &mut super::confine::ReadOnly) {
+    // Results are left there by every role, in a turn that changes nothing too.
+    if let Some(grant) = &job.records {
+        let folders = grant.bench.folders();
+        match aside(job) {
+            Some(_) => view.copies.extend(
+                folders
+                    .into_iter()
+                    .map(|f| (f, crate::benchmarks::ASIDE.into())),
+            ),
+            None => view.writable.extend(folders),
+        }
+    }
     if let Some(folder) = handout(job) {
         match aside(job) {
             Some(_) => view.aside = folder.parent().map(Path::to_owned),
@@ -264,7 +281,11 @@ pub(super) fn supplied(cwd: &Path) -> Result<Vec<std::path::PathBuf>> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(cwd)? {
         let entry = entry?;
-        if entry.file_name() != super::WORK {
+        let name = entry.file_name();
+        if name != super::WORK
+            && name != crate::benchmarks::FOLDER
+            && name != crate::benchmarks::OTHER
+        {
             found.push(entry.path());
         }
     }
@@ -537,15 +558,7 @@ pub(crate) async fn stream(
     files: &[(std::path::PathBuf, u64)],
     limit: usize,
 ) -> Result<(ExitStatus, Capture, bool)> {
-    let mut sources = Vec::new();
-    for (file, size) in files {
-        let source = tokio::fs::File::open(file).await?;
-        ensure!(
-            source.metadata().await?.len() == *size,
-            "the file changed size"
-        );
-        sources.push((source, *size));
-    }
+    let files = files.to_vec();
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -558,7 +571,9 @@ pub(crate) async fn stream(
     let send = async move {
         let sent = async {
             stdin.write_all(&header).await?;
-            for (source, size) in sources {
+            // One open at a time: a first send can be thousands of files.
+            for (file, size) in files {
+                let source = tokio::fs::File::open(file).await?;
                 let mut body = tokio::io::AsyncReadExt::take(source, size);
                 if tokio::io::copy(&mut body, &mut stdin).await? != size {
                     return Ok(false);

@@ -127,6 +127,11 @@ pub(crate) struct Snapshot {
     pub(super) remote: Option<Remote>,
     packs: Vec<String>,
     bot_pr: bool,
+    /// What its checks and drive leave: the caller's, who records it however
+    /// they end.
+    pub(crate) measured: crate::benchmarks::Bench,
+    /// The project whose test files its checks get.
+    pub(crate) tests: Option<crate::test_files::Project>,
 }
 
 impl Snapshot {
@@ -156,6 +161,8 @@ impl Snapshot {
                 remote,
                 packs,
                 bot_pr,
+                measured: Default::default(),
+                tests: None,
             });
         }
         let mut cmd = bundle::object_command(Path::new(path)).await?;
@@ -211,6 +218,8 @@ impl Snapshot {
             remote,
             packs,
             bot_pr,
+            measured: Default::default(),
+            tests: None,
         })
     }
 
@@ -244,17 +253,13 @@ impl Snapshot {
         mode: super::dev::Verification<'_>,
         limit: usize,
     ) -> Result<(bool, String)> {
+        let mut keep = super::Keep::loose(self.remote.is_some() || !self.bot_pr);
+        keep.bench = Some(&self.measured);
+        keep.tests = self.tests.as_ref();
         let result = if let Some(remote) = &self.remote {
             remote
-                .verify(
-                    &self.checkout,
-                    &self.tree,
-                    script,
-                    &self.packs,
-                    mode,
-                    &super::Keep::loose(true),
-                )
-                .await?
+                .verify(&self.checkout, &self.tree, script, &self.packs, mode, &keep)
+                .await
         } else {
             let script = super::local_script(script, self.bot_pr);
             super::verify_copy(
@@ -262,11 +267,12 @@ impl Snapshot {
                 &self.tree,
                 &script,
                 &self.packs,
-                super::Keep::loose(!self.bot_pr),
+                keep,
                 async || crate::acceptance::authorized(&app.db, id).await.map(|_| ()),
             )
-            .await?
+            .await
         };
+        let result = result?;
         Ok(result.report(None, limit).await)
     }
 
@@ -286,6 +292,8 @@ impl Snapshot {
             1,
             self.remote.as_ref(),
             Some(drive::Guard::Acceptance(&app.db, id)),
+            Some(&self.measured),
+            self.tests.as_ref(),
         )
         .await?;
         crate::acceptance::authorized(&app.db, id).await?;

@@ -9,6 +9,8 @@ use uuid::Uuid;
 
 #[path = "sf/acceptance.rs"]
 mod acceptance;
+#[path = "sf/benchmarks.rs"]
+mod benchmarks;
 #[path = "sf/diagnostics.rs"]
 mod diagnostics;
 #[path = "../docs.rs"]
@@ -35,6 +37,8 @@ mod research;
 mod sprint;
 #[path = "sf/tailnet.rs"]
 mod tailnet;
+#[path = "sf/test_files.rs"]
+mod test_files;
 #[path = "sf/vault.rs"]
 mod vault;
 
@@ -173,6 +177,9 @@ enum Action {
     Github(github::Settings),
     /// Pair this server with your Tailscale login and route HTTPS to it
     Tailnet(tailnet::Command),
+    /// A project's test files: inputs its tests need that stay outside Git
+    #[command(subcommand)]
+    TestFiles(test_files::Command),
     /// Keep provider tokens and other secrets sealed on this server (owner only)
     #[command(subcommand)]
     Vault(vault::Command),
@@ -218,6 +225,9 @@ enum Action {
     ClearV1Decisions(legacy::Clear),
     /// Remove every flag a v1 import brought, open and resolved, but for --keep: a preview first
     ClearV1Flags(legacy::ClearFlags),
+    /// Import a project's benchmarks
+    #[command(subcommand)]
+    Benchmarks(benchmarks::Command),
     /// Show active decisions, conversations and sprint results
     Show {
         project: Uuid,
@@ -865,9 +875,11 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         Action::Vault(command) => return command.execute(&client, &base).await,
+        Action::TestFiles(command) => return command.execute(&client, &base).await,
         Action::ImportV1(command) => return command.execute(&client, &base).await,
         Action::ClearV1Decisions(command) => return command.execute(&client, &base).await,
         Action::ClearV1Flags(command) => return command.execute(&client, &base).await,
+        Action::Benchmarks(command) => return command.execute(&client, &base).await,
         Action::Research(command) => return command.execute(&client, &base).await,
         Action::Acceptance { run, command } => acceptance::build(&client, &base, run, command),
         Action::Pr { run, open: true, .. } => {
