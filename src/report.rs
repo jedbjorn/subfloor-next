@@ -1,4 +1,4 @@
-//! A read-only view of committed sprint receipts. Scripts, prompts,
+//! A read-only view of committed sprint and mini-sprint receipts. Scripts, prompts,
 //! working paths, provider sessions and private chat context stay out of it.
 use crate::{Api, App, auth::Operator, missing, outputs, progress};
 use axum::{
@@ -81,7 +81,10 @@ pub async fn open(
     };
     let html = report.render(policy, rounds);
     let disposition = if download {
-        format!("attachment; filename=\"subfloor-sprint-{id}.html\"")
+        format!(
+            "attachment; filename=\"subfloor-{}-{id}.html\"",
+            report.noun()
+        )
     } else {
         "inline".into()
     };
@@ -492,7 +495,7 @@ fn comparison(label: &str, forecast: &Value) -> String {
     row
 }
 
-fn timing(clock: &Value) -> String {
+fn timing(clock: &Value, mini: bool) -> String {
     let history = &clock["initial"];
     let planner = &clock["planner"];
     let samples = clock["samples"].as_u64().unwrap_or_default();
@@ -505,7 +508,12 @@ fn timing(clock: &Value) -> String {
         String::new()
     };
     if history.is_null() && planner.is_null() {
-        return format!("<p class='note'>No historical or PLN estimates recorded. {sparse}</p>");
+        let kinds = if mini {
+            "historical"
+        } else {
+            "historical or PLN"
+        };
+        return format!("<p class='note'>No {kinds} estimates recorded. {sparse}</p>");
     }
     let mut source = "History · From start".to_string();
     if let Some(samples) = history["samples"].as_u64() {
@@ -523,7 +531,11 @@ fn timing(clock: &Value) -> String {
 <th scope="col">Estimate</th><th scope="col">Actual</th><th scope="col">Result</th></tr></thead>
 <tbody>{}{}</tbody></table>"#,
         comparison(&source, history),
-        comparison("PLN · After planning", planner)
+        if mini {
+            String::new()
+        } else {
+            comparison("PLN · After planning", planner)
+        }
     )
 }
 
@@ -589,6 +601,13 @@ fn card(html: &mut String, card: &Value) {
     *html += &format!("<p class='byline'>{line}</p>");
 }
 
+fn footer(noun: &str) -> String {
+    format!(
+        r##"<footer><span>Private {noun} report</span><a href="#top">Back to top ↑</a></footer>
+</main></body></html>"##
+    )
+}
+
 struct Report<'a> {
     id: Uuid,
     run: &'a Value,
@@ -597,13 +616,28 @@ struct Report<'a> {
 }
 
 impl Report<'_> {
+    /// A mini-sprint's spec was agreed before launch: PLN did not plan it.
+    fn mini(&self) -> bool {
+        self.run["delivery"]["agreed"] == true
+    }
+
+    fn noun(&self) -> &'static str {
+        if self.mini() { "mini-sprint" } else { "sprint" }
+    }
+
     fn render(&self, policy: &str, rounds: &[Value]) -> String {
         let r = self.run;
         let d = &r["delivery"];
         let id = self.id;
         // The private board title can contain part of the chat prompt. Bind the
         // sprint number to its published, frozen name in both report formats.
-        let title = reference("Sprint", &r["work_number"], &r["title"]);
+        let noun = self.noun();
+        let (name, kind) = if self.mini() {
+            ("Mini-sprint", "Mini-sprint report")
+        } else {
+            ("Sprint", "Sprint report")
+        };
+        let title = reference(name, &r["work_number"], &r["title"]);
         let feature = match (r["feature_id"].as_str(), r["feature_label"].as_str()) {
             (Some(id), Some(_)) => format!(
                 r#"<p class="byline">{}</p>"#,
@@ -628,10 +662,10 @@ impl Report<'_> {
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="{policy}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} · Subfloor sprint report</title>
+<title>{title} · Subfloor {noun} report</title>
 <style>{}</style></head>
 <body><main id="top">
-<header><div class="brand">{} Subfloor <span>Sprint report</span></div>
+<header><div class="brand">{} Subfloor <span>{kind}</span></div>
 <nav>{controls}</nav></header>
 <section class="intro">
 <div class="line"><span class="overline">{}</span><span>{}</span></div>
@@ -661,8 +695,7 @@ impl Report<'_> {
             part_totals(&mut html, items(&d["parts"]));
             parts(&mut html, d);
             self.records(&mut html);
-            html += r##"<footer><span>Private sprint report</span><a href="#top">Back to top ↑</a></footer>
-</main></body></html>"##;
+            html += &footer(noun);
             return html;
         }
         let count = rounds.len();
@@ -708,8 +741,8 @@ impl Report<'_> {
                 );
             }
         }
-        html += r##"</section><footer><span>Private sprint report</span><a href="#top">Back to top ↑</a></footer>
-</main></body></html>"##;
+        html += "</section>";
+        html += &footer(noun);
         html
     }
 
@@ -953,15 +986,30 @@ Tree <code>{}</code></div>"#,
             *html += &document(&guide, &r["doc_title"], &r["guide"]);
         } else {
             *html += &format!(
-                "<h3>{guide}</h3><p>The guide has changed since this sprint. See Docs for the current revision.</p>"
+                "<h3>{guide}</h3><p>The guide has changed since this {}. See Docs for the current revision.</p>",
+                self.noun()
             );
         }
+        // A mini-sprint had no planning turn. Its rounds' base is a commit,
+        // not the checkout it started from, so no starting tree is shown.
+        let (planned, start) = if self.mini() {
+            Default::default()
+        } else {
+            (
+                format!(
+                    "PLN plan · {} &nbsp; ",
+                    ran(&d["plan"]["planner"], &d["plan"]["route_reason"])
+                ),
+                format!(
+                    "<br>\nStarting tree <code>{}</code>",
+                    escape(&d["plan"]["tree"])
+                ),
+            )
+        };
         *html += &format!(
             r#"<div class="execution"><h3>Execution</h3><div class="note">
-PLN plan · {} &nbsp; PLN conclusion · {}<br>
-{} · Environment {} · {} accepted updates<br>
-Starting tree <code>{}</code></div>{}</div></section>"#,
-            ran(&d["plan"]["planner"], &d["plan"]["route_reason"]),
+{planned}PLN conclusion · {}<br>
+{} · Environment {} · {} accepted updates{start}</div>{}</div></section>"#,
             ran(
                 &d["conclusion"]["planner"],
                 &d["conclusion"]["route_reason"]
@@ -969,8 +1017,7 @@ Starting tree <code>{}</code></div>{}</div></section>"#,
             escape(&r["target"]),
             r["environment"].as_u64().unwrap_or_default(),
             r["updates"].as_u64().unwrap_or_default(),
-            escape(&d["plan"]["tree"]),
-            timing(&r["timing"])
+            timing(&r["timing"], self.mini())
         );
     }
 }

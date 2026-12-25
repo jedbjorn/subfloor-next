@@ -25,8 +25,11 @@ SELECT jsonb_build_object(
     'status',r.status,'cancel_requested',r.cancel_requested,'job_wake',r.job_wake,
     'timing',run_clock(r) || jsonb_build_object('waits',operator_waits(r.id,r.conversation_id)),
     'delivery',jsonb_build_object(
-        'stage','concluded','planner',r.delivery#>'{plan,planner}',
-        'plan',(r.delivery->'plan')-'spec'-'reason','conclusion',r.delivery->'conclusion',
+        'stage','concluded','agreed',r.delivery->'agreed',
+        -- A mini-sprint's plan is JSON null: its planner only concludes.
+        'planner',CASE WHEN r.delivery->>'agreed'='true' THEN r.delivery->'planner' ELSE r.delivery#>'{plan,planner}' END,
+        'plan',CASE WHEN jsonb_typeof(r.delivery->'plan')='object' THEN (r.delivery->'plan')-'spec'-'reason' END,
+        'conclusion',r.delivery->'conclusion',
         'live_drive',CASE WHEN r.delivery->>'live_drive' IS NOT NULL THEN true END,
         'repairs',r.delivery->'repairs',
         'units',r.delivery->'units','max_units',r.delivery->'max_units',
@@ -53,12 +56,18 @@ JOIN documents spec ON spec.id=d.spec_id AND spec.project_id=p.id AND spec.froze
 JOIN documents guide ON guide.id=d.doc_id AND guide.project_id=p.id
 LEFT JOIN document_numbers sn ON sn.project_id=p.id AND sn.document_id=spec.id
 LEFT JOIN document_numbers gn ON gn.project_id=p.id AND gn.document_id=guide.id
-WHERE r.id=$1 AND c.owner_login=$2 AND r.kind='sprint' AND r.status='verified'
+WHERE r.id=$1 AND c.owner_login=$2 AND r.status='verified'
   AND r.finished_at IS NOT NULL AND NOT r.cancel_requested AND NOT r.interrupted
   AND (r.delivery->>'parallel'='true' OR (named_checks_sound(r.named_checks,r.delivery#>'{rounds,-1}')
   AND (r.named_checks='[]' OR r.review_fingerprint=reviewed_version(r)
       OR (r.review_fingerprint IS NULL AND r.diff=''))))
-  AND r.delivery->>'stage'='concluded' AND r.delivery#>>'{plan,feasible}'='true'
-  AND r.delivery#>>'{plan,spec}'=spec.body
+  AND r.delivery->>'stage'='concluded'
+  -- The frozen spec is the one the work was built to: PLN's plan for a sprint.
+  -- A mini-sprint's was agreed before launch, unless PLN corrected it since.
+  AND CASE r.kind
+      WHEN 'sprint' THEN r.delivery#>>'{plan,feasible}'='true' AND r.delivery#>>'{plan,spec}'=spec.body
+      WHEN 'build' THEN r.delivery->>'agreed'='true'
+          AND spec.body=coalesce(r.delivery#>>'{respecs,-1,spec}',r.prompt)
+  END
   AND r.delivery#>>'{conclusion,spec_id}'=d.spec_id::text
   AND r.delivery#>>'{conclusion,doc_id}'=d.doc_id::text

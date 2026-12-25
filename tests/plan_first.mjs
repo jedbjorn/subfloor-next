@@ -123,5 +123,11 @@ export async function planFirst(page, url, data, shot) {
   await review.getByText('Mini-sprint concluded').first().waitFor()
   await review.getByText('The calculator now adds both inputs.').first().waitFor()
   await looks('concluded')
+  const opened = page.context().waitForEvent('page')
+  await review.getByRole('link', { name: 'Open report' }).click()
+  const report = await opened
+  await report.locator('h1').waitFor()
+  assert.match(await report.locator('h1').innerText(), /^Mini-sprint #\d+ · \S/)
+  await report.close()
   console.log('✓ The Roadmap plans first without a spec and starts directly with one, also in Solo; PLN\'s conclusion shows')
 }

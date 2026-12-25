@@ -156,6 +156,24 @@ def exercise(h, project, fresh):
     assert frozen == "Add both inputs", frozen
     said = seen()
     assert said.startswith("Subfloor. Role PLN. Conclusion of a mini-sprint.") and "Add both inputs" in said
+    # Its report is the owner's alone, inline and saved.
+    report = f"runs/{run['id']}/report"
+    api(path + "/members", {"login": h.USER, "role": "user"})
+    for suffix in ("", "?download=true"):
+        page = api(report + suffix, raw=True)[1].decode()
+        assert "<title>Mini-sprint #" in page and "Subfloor mini-sprint report</title>" in page, page[:600]
+        assert "<span>Mini-sprint report</span>" in page and "<span>Private mini-sprint report</span>" in page
+        assert "The calculator now adds both inputs." in page and "Add both inputs" in page
+        assert "PLN conclusion · " in page and "PLN plan" not in page and "Starting tree" not in page
+        assert "After planning" not in page and "Sprint report" not in page
+        api(report + suffix, remote=h.USER, status=404)
+    # A spec PLN corrected on the way is the one frozen, and no other text passes for it.
+    sql(f"UPDATE runs SET prompt='Add them' WHERE id='{run['id']}'")
+    api(report, status=404)
+    sql(f"""UPDATE runs SET delivery=jsonb_set(delivery,'{{respecs}}',
+            '[{{"round":1,"spec":"Add both inputs","changes":"Both."}}]') WHERE id='{run['id']}'""")
+    assert b"Mini-sprint report" in api(report, raw=True)[1]
+    sql(f"UPDATE runs SET prompt='Add both inputs',delivery=delivery-'respecs' WHERE id='{run['id']}'")
     # PLN's word on the whole needs its own approval: a planned Build without REV is refused.
     api(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "x", "selection": CODEX, "planner": CODEX}, status=400)
     print("✓ A mini-sprint is DEV, REV and PLN's conclusion: its request is the saved spec", flush=True)
@@ -194,6 +212,9 @@ def exercise(h, project, fresh):
     assert told(planned) == f"Mini-sprint #{refs[2]['number']} · Add both inputs"
     for run in (quick, checked, planned):
         wait(run, "verified", timeout=120)
+    for run in (quick, checked):
+        api(f"runs/{run['id']}/report", status=404)
+        api(f"runs/{run['id']}/report?download=true", status=404)
     prompts = [json.loads(line)["prompt"] for line in logs[0].read_text().splitlines()]
     assert any(told(quick) in prompt for prompt in prompts), prompts
     print("✓ A Build from DEV is a quick fix, reviewed or not; PLN's is a mini-sprint; one series of numbers", flush=True)
