@@ -346,7 +346,7 @@
 {#if checking && canCheck}
   <Dialog title="Check in" drawer close={() => checking = false}>
     {#snippet actions()}
-      <button class="icon" aria-label="Refresh check-in" title="Refresh check-in" onclick={() => ws.refresh()}>
+      <button class="icon" aria-label="Refresh check-in" title="Refresh check-in" onclick={() => { void ws.refresh(); attention.refresh(true) }}>
         <RefreshCw size={16}/>
       </button>
     {/snippet}

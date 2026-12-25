@@ -3,13 +3,15 @@
   import { api, message, type Output } from './api'
   import { fileDate, fileSize } from './output'
   import { workspace as ws } from './workspace.svelte'
+  import { attention } from './attention.svelte'
   import { Button } from './lib/ui'
 
   // The evidence files of one feature: what they are, when they go, and
   // the one action that saves them. `open` unfolds it once they have a date, and
   // it stays so to say where they were moved.
   let { project, feature, open = false }: { project: string; feature: string; open?: boolean } = $props()
-  type View = { files: Output[]; deletes_at: string | null; folder?: string }
+  // Runs name their files alike, so each row says when its run was.
+  type View = { files: (Output & { ran_at: string })[]; deletes_at: string | null; folder?: string }
   type Moved = { moved: unknown[]; failed: { id: string; name: string; error: string }[] }
   let view = $state.raw<View>()
   let busy = $state(false)
@@ -40,6 +42,8 @@
     finally {
       busy = false
       round++
+      // Check in and the signs drop their reminder now, not at the next read.
+      attention.refresh(true)
     }
   }
 </script>
@@ -65,10 +69,10 @@
           <div class="grow">
             {#if file.moved_to}
               <span>{file.name}</span>
-              <p class="dim small">Moved to {file.moved_to}</p>
+              <p class="dim small">{fileDate(file.ran_at)} · Moved to {file.moved_to}</p>
             {:else}
               <a href={ws.outputLink(file.id)} data-output={file.id}>{file.name}</a>
-              <p class="dim small">{fileSize(file.size)}</p>
+              <p class="dim small">{fileDate(file.ran_at)} · {fileSize(file.size)}</p>
             {/if}
           </div>
           {#if !file.moved_to}

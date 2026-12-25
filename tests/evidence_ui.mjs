@@ -42,6 +42,13 @@ async function shots(label) {
 }
 const evidence = scope => scope.locator('details.evidence')
 const card = feature => url + '/?project=' + project + '&tab=roadmap&feature=' + feature
+const nav = page.getByRole('dialog', { name: 'Navigation' })
+const row = nav.getByRole('button').filter({ has: page.getByText(name, { exact: true }) })
+const checkIn = page.getByRole('dialog', { name: 'Check in' })
+const reminders = checkIn.getByRole('region', { name: 'Files to be deleted' })
+const reminder = title => reminders.getByRole('article').filter({ hasText: title })
+// Far inside the 15 s that pass between ordinary reads of what needs attention.
+const atOnce = { state: 'detached', timeout: 4000 }
 
 try {
   if (phase === 'open') {
@@ -55,22 +62,34 @@ try {
     assert.equal(await view.getByRole('button', { name: 'Move all' }).count(), 0, 'No date, no Move all')
     await shots('held')
     console.log('✓ A feature with open work shows its files folded, with no date')
+  } else if (phase === 'asked') {
+    await page.goto(url + '/?project=' + project)
+    await page.locator('#workspace-home').click()
+    await row.getByRole('img', { name: 'Needs attention', exact: true }).waitFor()
+    assert.equal(await row.getByRole('img', { name: 'Files will be deleted' }).count(), 0)
+    console.log('✓ A waiting question shows in the project list, ahead of files about to go')
+  } else if (phase === 'refresh') {
+    await page.goto(url + '/?project=' + project)
+    await page.getByRole('button', { name: 'Check in', exact: true }).click()
+    await reminder('Export').waitFor()
+    // The files leave from elsewhere; Refresh says so at once.
+    const moved = await page.request.post(`${url}/api/projects/${project}/features/${exportCard}/evidence/move`, { data: {} })
+    assert(moved.ok())
+    await checkIn.getByRole('button', { name: 'Refresh check-in' }).click()
+    await reminder('Export').waitFor(atOnce)
+    console.log('✓ Refresh in Check in reads the reminders again')
   } else {
     await page.goto(url + '/?project=' + project)
     // The header counts the reminder that has a day left, and opens Check in.
     const red = page.locator('[data-count=blocked]')
     await red.waitFor()
     await page.locator('#workspace-home').click()
-    const nav = page.getByRole('dialog', { name: 'Navigation' })
-    const row = nav.getByRole('button').filter({ has: page.getByText(name, { exact: true }) })
     await row.locator('.badge.settings.red').waitFor()
     await row.getByRole('img', { name: 'Files will be deleted', exact: true }).waitFor()
     await shots('drawer')
     await nav.getByRole('button', { name: 'Close' }).click()
 
     await red.click()
-    const checkIn = page.getByRole('dialog', { name: 'Check in' })
-    const reminders = checkIn.getByRole('region', { name: 'Files to be deleted' })
     await reminders.getByRole('article').nth(1).waitFor()
     const text = await reminders.innerText()
     assert.match(text, /Export[\s\S]*4 files · [\d.]+ (B|KiB|MiB) · deleted on [\s\S]*Totals[\s\S]*4 files/)
@@ -84,6 +103,8 @@ try {
     assert.equal(await view.getAttribute('open'), '', 'Unfolded once there is a date')
     for (const file of names) {
       await view.getByRole('link', { name: file, exact: true }).waitFor()
+      // Each row says when its run was, so files of one name can be told apart.
+      await view.getByRole('listitem').filter({ hasText: file }).getByText(/\d{1,2}:\d{2}.* · [\d.]+ (B|KiB|MiB)/).waitFor()
       assert.match(await view.getByRole('link', { name: 'Download ' + file }).getAttribute('href'), /^\/api\/outputs\//)
     }
     await view.getByText('Downloading does not stop the deletion.', { exact: false }).waitFor()
@@ -105,13 +126,18 @@ try {
     assert.equal(await view.getByRole('button', { name: 'Move all' }).count(), 0)
     assert.equal(await view.getByText(/deleted on /).count(), 0)
     assert.equal(await view.getByRole('link').count(), 0)
+
+    // Its reminder is gone at once, without a reload; the other card's stays.
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    await page.getByRole('button', { name: 'Check in', exact: true }).click()
+    await reminder('Export').waitFor()
+    await reminder('Totals').waitFor(atOnce)
+    assert.equal(await reminders.getByRole('article').count(), 1)
+    await page.goto(card(totals))
+    await view.getByText('Moved to ~/Subfloor evidence/' + name + '/', { exact: false }).nth(3).waitFor({ state: 'attached' })
+    if (await view.getAttribute('open') === null) await view.locator('summary').click()
     await shots('moved')
 
-    // Its reminder is gone; the other card's stays.
-    await page.goto(url + '/?project=' + project)
-    await page.locator('[data-count=blocked]').click()
-    await reminders.getByRole('article').filter({ hasText: 'Export' }).waitFor()
-    assert.equal(await reminders.getByRole('article').count(), 1)
     await page.goto(card(exportCard))
     await evidence(dialog).getByText(/deleted on /).waitFor()
     console.log('✓ Drawer, header and Check in remind; the reminder opens the files, sizes, date and Move all')
