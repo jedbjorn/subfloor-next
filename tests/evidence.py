@@ -533,6 +533,17 @@ def lifetime(w, h):
     w.later(days=7, hours=1)
     w.swept()
     assert startup() == (1, "100"), startup()
+    # A card still open after its seven days is not done: what was done stays.
+    w.card("Third open")
+    results("Third open", 400)
+    w.sql(f"SELECT evidence_start('{w.cards['Third open']}')")
+    w.later(days=7, hours=1)
+    w.swept()
+    assert startup() == (2, "400"), startup()
+    w.status("Third open", "retired")
+    w.later(days=7, hours=1)
+    w.swept()
+    assert startup() == (1, "100"), startup()
     print("✓ Earlier runs go seven days after their work ends, a reopened card keeps them, and dropped "
           "work, also two at once, falls back to the result of work that is done", flush=True)
 

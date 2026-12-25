@@ -167,11 +167,14 @@ $$;
 
 -- Whether a run that is not the current result still stays: the work that made
 -- it goes on, or it is the newest result of work that is done, which work that
--- is dropped falls back to.
+-- is dropped falls back to. An open card is not done, its seven days over or not.
 CREATE FUNCTION benchmark_held(run uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
     SELECT evidence_pending(r.feature_id) OR r.id=(
-        SELECT id FROM benchmark_runs WHERE benchmark_id=r.benchmark_id AND NOT evidence_pending(feature_id)
-        ORDER BY measured_at DESC,seq DESC LIMIT 1)
+        SELECT p.id FROM benchmark_runs p WHERE p.benchmark_id=r.benchmark_id
+            AND NOT evidence_pending(p.feature_id)
+            AND NOT EXISTS(SELECT FROM features f WHERE f.id=p.feature_id
+                AND f.status NOT IN ('shipped','retired'))
+        ORDER BY p.measured_at DESC,p.seq DESC LIMIT 1)
     FROM benchmark_runs r WHERE r.id=run
 $$;
 
