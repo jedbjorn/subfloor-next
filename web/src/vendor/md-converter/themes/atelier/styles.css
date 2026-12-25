@@ -13,8 +13,16 @@ body {
 	line-height: 1.75;
 	-webkit-font-smoothing: antialiased;
 	background-image:
-		radial-gradient(ellipse at top left, rgba(201, 169, 97, 0.04) 0%, transparent 50%),
-		radial-gradient(ellipse at bottom right, rgba(181, 114, 67, 0.03) 0%, transparent 50%);
+		radial-gradient(
+			ellipse at top left,
+			color-mix(in srgb, var(--accent) 4%, transparent) 0%,
+			transparent 50%
+		),
+		radial-gradient(
+			ellipse at bottom right,
+			color-mix(in srgb, var(--class2) 3%, transparent) 0%,
+			transparent 50%
+		);
 }
 
 .layout {

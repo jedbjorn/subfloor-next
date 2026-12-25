@@ -1,3 +1,17 @@
+:root {
+	--glow: 0 0 24px;
+	--halo: 100%;
+	--code-bg: #000;
+	--vignette: rgba(0, 0, 0, 0.4);
+}
+/* Glowing type smears on a pale screen. Panels keep a faint halo. */
+:root[data-mode='light'] {
+	--glow: 0 0 0;
+	--halo: 30%;
+	--code-bg: var(--bg-3);
+	--vignette: color-mix(in srgb, var(--rule) 35%, transparent);
+}
+
 * {
 	box-sizing: border-box;
 	margin: 0;
@@ -22,8 +36,8 @@ body::before {
 	pointer-events: none;
 	background: repeating-linear-gradient(
 		0deg,
-		rgba(0, 255, 159, 0.015) 0px,
-		rgba(0, 255, 159, 0.015) 1px,
+		color-mix(in srgb, var(--accent) 1.5%, transparent) 0px,
+		color-mix(in srgb, var(--accent) 1.5%, transparent) 1px,
 		transparent 1px,
 		transparent 3px
 	);
@@ -36,7 +50,7 @@ body::after {
 	position: fixed;
 	inset: 0;
 	pointer-events: none;
-	background: radial-gradient(ellipse at center, transparent 0%, rgba(0, 0, 0, 0.4) 100%);
+	background: radial-gradient(ellipse at center, transparent 0%, var(--vignette) 100%);
 	z-index: 0;
 }
 
@@ -89,7 +103,7 @@ body::after {
 	letter-spacing: -0.03em;
 	line-height: 1;
 	color: var(--accent);
-	text-shadow: 0 0 24px rgba(0, 255, 159, 0.4);
+	text-shadow: var(--glow) color-mix(in srgb, var(--accent) 40%, transparent);
 	text-transform: lowercase;
 }
 
@@ -135,7 +149,7 @@ body::after {
 	color: var(--accent);
 	background: var(--bg-3);
 	border-left-color: var(--accent);
-	box-shadow: inset 0 0 24px rgba(0, 255, 159, 0.06);
+	box-shadow: inset 0 0 24px color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
 .tab-nav button.active .tab-num {
@@ -230,12 +244,12 @@ h1 {
 	letter-spacing: -0.04em;
 	margin-bottom: 24px;
 	color: var(--text);
-	text-shadow: 0 0 40px rgba(197, 200, 209, 0.1);
+	text-shadow: 0 0 40px color-mix(in srgb, var(--text) 10%, transparent);
 }
 
 h1 .accent-char {
 	color: var(--accent);
-	text-shadow: 0 0 24px rgba(0, 255, 159, 0.6);
+	text-shadow: var(--glow) color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
 .lede {
@@ -392,7 +406,7 @@ ol li::before {
 .task-checkbox.done {
 	background: var(--accent);
 	border-color: var(--accent);
-	box-shadow: 0 0 8px rgba(0, 255, 159, 0.5);
+	box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent);
 }
 .task-checkbox.done::after {
 	content: '✓';
@@ -492,7 +506,7 @@ figcaption::before {
 
 /* CODE BLOCKS */
 pre {
-	background: #000;
+	background: var(--code-bg);
 	color: var(--accent);
 	padding: 20px 24px;
 	overflow-x: auto;
@@ -502,7 +516,7 @@ pre {
 	margin: 24px 0;
 	border: 1px solid var(--rule);
 	border-left: 3px solid var(--accent);
-	box-shadow: 0 0 24px rgba(0, 255, 159, 0.06);
+	box-shadow: 0 0 24px color-mix(in srgb, var(--accent) 6%, transparent);
 	position: relative;
 }
 
@@ -534,22 +548,22 @@ pre code {
 .callout-class1 {
 	border-left-color: var(--class1);
 	background: color-mix(in srgb, var(--class1) 8%, var(--bg-2));
-	box-shadow: -8px 0 24px -8px var(--class1);
+	box-shadow: -8px 0 24px -8px color-mix(in srgb, var(--class1) var(--halo), transparent);
 }
 .callout-class2 {
 	border-left-color: var(--class2);
 	background: color-mix(in srgb, var(--class2) 8%, var(--bg-2));
-	box-shadow: -8px 0 24px -8px var(--class2);
+	box-shadow: -8px 0 24px -8px color-mix(in srgb, var(--class2) var(--halo), transparent);
 }
 .callout-class3 {
 	border-left-color: var(--class3);
 	background: color-mix(in srgb, var(--class3) 8%, var(--bg-2));
-	box-shadow: -8px 0 24px -8px var(--class3);
+	box-shadow: -8px 0 24px -8px color-mix(in srgb, var(--class3) var(--halo), transparent);
 }
 .callout-class4 {
 	border-left-color: var(--class4);
 	background: color-mix(in srgb, var(--class4) 8%, var(--bg-2));
-	box-shadow: -8px 0 24px -8px var(--class4);
+	box-shadow: -8px 0 24px -8px color-mix(in srgb, var(--class4) var(--halo), transparent);
 }
 
 .callout-label {
@@ -651,19 +665,19 @@ pre code {
 
 .stat-card.class1 .stat-value {
 	color: var(--class1);
-	text-shadow: 0 0 24px rgba(0, 255, 159, 0.4);
+	text-shadow: var(--glow) color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .stat-card.class2 .stat-value {
 	color: var(--class2);
-	text-shadow: 0 0 24px rgba(255, 46, 151, 0.4);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class2) 40%, transparent);
 }
 .stat-card.class3 .stat-value {
 	color: var(--class3);
-	text-shadow: 0 0 24px rgba(255, 184, 0, 0.4);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class3) 40%, transparent);
 }
 .stat-card.class4 .stat-value {
 	color: var(--class4);
-	text-shadow: 0 0 24px rgba(0, 180, 255, 0.4);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class4) 40%, transparent);
 }
 
 .stat-label {
@@ -706,22 +720,22 @@ pre code {
 .linear-step.class1 {
 	border-color: var(--class1);
 	color: var(--class1);
-	box-shadow: 0 0 16px -4px var(--class1);
+	box-shadow: 0 0 16px -4px color-mix(in srgb, var(--class1) var(--halo), transparent);
 }
 .linear-step.class2 {
 	border-color: var(--class2);
 	color: var(--class2);
-	box-shadow: 0 0 16px -4px var(--class2);
+	box-shadow: 0 0 16px -4px color-mix(in srgb, var(--class2) var(--halo), transparent);
 }
 .linear-step.class3 {
 	border-color: var(--class3);
 	color: var(--class3);
-	box-shadow: 0 0 16px -4px var(--class3);
+	box-shadow: 0 0 16px -4px color-mix(in srgb, var(--class3) var(--halo), transparent);
 }
 .linear-step.class4 {
 	border-color: var(--class4);
 	color: var(--class4);
-	box-shadow: 0 0 16px -4px var(--class4);
+	box-shadow: 0 0 16px -4px color-mix(in srgb, var(--class4) var(--halo), transparent);
 }
 
 .linear-step:not(:last-child)::after {

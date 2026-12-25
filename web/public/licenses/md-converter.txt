@@ -1,7 +1,9 @@
 MD Converter for Subfloor Next
 
 Source https://github.com/jedbjorn/md-converter
-Revision 7b9167fa4b8e1ff264f114eb0e36b9c8410411ef
+Tree 6a4aa9d6099f407f1f939ed28300ca57fb797fb5
+This is a git tree, not a commit: upstream has not yet committed the light and
+dark palettes. It is based on commit 889e6f6f456678d192e5d2fa12778e856e4ff8e6.
 
 Subfloor ships a local, read-only adaptation. It uses the original Svelte
 document and deck layouts, parser extensions, navigation, style tokens, CSS
@@ -14,18 +16,21 @@ uses the HTML sandbox unless the engine blocks the parent's own event
 listeners there, as WebKitGTK does. The compatibility check runs on an
 empty frame before any Markdown is requested.
 The diagram and Mermaid fences remain readable as source. Typography falls
-back to system fonts. The upstream editor, export and network tools are
-excluded.
+back to system fonts. Every style has a light and a dark palette, and the
+document follows the app's appearance. The upstream editor, export and network
+tools are excluded.
 
 To update the snapshot under web/src/vendor/md-converter, review changes
-from the pinned revision in a separate clean checkout. Copy only matching
+from the pinned tree in a separate clean checkout. Copy only matching
 files from upstream src/lib and src/themes. The navigation module is now
 TypeScript. Preserve the adaptations above, the strict HTML allowlist and
 the removal of remote font links. Review CSS and artwork before shipping.
-Update the revision and license here, then run npm run check and npm run
-build in web and python3 -B tests/integration.py --converter-ui at the repo
-root with SF_TEST_WEB pointing to that build. Add --converter-desktop for
-the Linux WebKit test under Xvfb.
+Update the pin and license here and
+regenerate THIRD_PARTY_NOTICES.txt with scripts/third-party-notices.py. Then
+run npm run check and npm run build in web and python3 -B
+tests/integration.py --converter-ui at the repo root with SF_TEST_WEB
+pointing to that build. Add --converter-desktop for the Linux WebKit test
+under Xvfb.
 
 MIT License
 

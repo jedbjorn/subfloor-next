@@ -343,7 +343,7 @@ The thinking animation follows the active role. The label tells you whether work
 
 ## MD Converter
 
-Choose **Settings → General → Appearance → MD Converter**. Use **Document** for reading and **Deck** for slides. Choose a style and select **Save preferences**. The same account uses these choices across projects on this server.
+Choose **Settings → General → Appearance → MD Converter**. Use **Document** for reading and **Deck** for slides. Choose a style and select **Save preferences**. Every style has a light and a dark palette: the document follows the app’s **Light** or **Dark** appearance, also while it is open. The same account uses these choices across projects on this server.
 
 Markdown files from chat and **My outputs**, and documents and specs selected in **Docs**, always open in MD Converter. **Quick preview** shows the plain view, with its own reading preferences. Opening or styling a Markdown file leaves the original content intact.
 

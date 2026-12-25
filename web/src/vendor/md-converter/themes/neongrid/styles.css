@@ -1,5 +1,14 @@
 :root {
 	--glow: 0 0 12px;
+	--halo: 0 0 12px;
+	--bright: #fff;
+	--code-bg: #070411;
+}
+/* Glowing type smears on a pale page. Panels keep their halo. */
+:root[data-mode='light'] {
+	--glow: 0 0 0;
+	--bright: var(--text);
+	--code-bg: var(--bg-3);
 }
 
 * {
@@ -27,8 +36,16 @@ body::before {
 	z-index: 0;
 	pointer-events: none;
 	background:
-		radial-gradient(900px 500px at 80% -5%, rgba(255, 45, 149, 0.16), transparent 60%),
-		radial-gradient(800px 500px at 10% 0%, rgba(45, 226, 255, 0.12), transparent 60%);
+		radial-gradient(
+			900px 500px at 80% -5%,
+			color-mix(in srgb, var(--class1) 16%, transparent),
+			transparent 60%
+		),
+		radial-gradient(
+			800px 500px at 10% 0%,
+			color-mix(in srgb, var(--class2) 12%, transparent),
+			transparent 60%
+		);
 }
 
 /* Perspective floor grid */
@@ -84,8 +101,8 @@ body::after {
 	font-size: 28px;
 	line-height: 1;
 	letter-spacing: -0.02em;
-	color: #fff;
-	text-shadow: var(--glow) rgba(255, 45, 149, 0.5);
+	color: var(--bright);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class1) 50%, transparent);
 }
 
 .brand-sub {
@@ -95,7 +112,7 @@ body::after {
 	text-transform: uppercase;
 	color: var(--class2);
 	margin-top: 12px;
-	text-shadow: var(--glow) rgba(45, 226, 255, 0.4);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class2) 40%, transparent);
 }
 
 .tab-nav {
@@ -130,7 +147,7 @@ body::after {
 
 .tab-nav button.active {
 	color: var(--accent);
-	text-shadow: var(--glow) rgba(255, 45, 149, 0.5);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class1) 50%, transparent);
 }
 .tab-nav button.active::before {
 	content: '';
@@ -141,7 +158,7 @@ body::after {
 	width: 3px;
 	height: 20px;
 	background: var(--accent);
-	box-shadow: var(--glow) var(--accent);
+	box-shadow: var(--halo) var(--accent);
 }
 
 .tab-num {
@@ -188,8 +205,8 @@ h1 {
 	line-height: 1;
 	letter-spacing: -0.02em;
 	margin-bottom: 8px;
-	color: #fff;
-	text-shadow: var(--glow) rgba(255, 45, 149, 0.6);
+	color: var(--bright);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class1) 60%, transparent);
 }
 
 .eyebrow {
@@ -199,7 +216,7 @@ h1 {
 	text-transform: uppercase;
 	color: var(--class2);
 	margin-bottom: 12px;
-	text-shadow: var(--glow) rgba(45, 226, 255, 0.5);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class2) 50%, transparent);
 }
 
 .lede {
@@ -220,7 +237,7 @@ h3 {
 	text-transform: uppercase;
 	color: var(--accent);
 	margin: 54px 0 16px;
-	text-shadow: var(--glow) rgba(255, 45, 149, 0.5);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class1) 50%, transparent);
 }
 h3::after {
 	content: '';
@@ -236,7 +253,7 @@ p {
 }
 p strong {
 	font-weight: 600;
-	color: #fff;
+	color: var(--bright);
 }
 p em {
 	font-style: italic;
@@ -249,11 +266,11 @@ a {
 	color: var(--class2);
 	text-decoration: none;
 	border-bottom: 1px solid var(--class2);
-	text-shadow: var(--glow) rgba(45, 226, 255, 0.4);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class2) 40%, transparent);
 }
 a:hover {
-	color: #fff;
-	border-bottom-color: #fff;
+	color: var(--bright);
+	border-bottom-color: var(--bright);
 }
 
 code {
@@ -307,7 +324,7 @@ ol li::marker {
 }
 .task-checkbox.done {
 	background: var(--class4);
-	box-shadow: var(--glow) var(--class4);
+	box-shadow: var(--halo) var(--class4);
 }
 .task-checkbox.done::after {
 	content: '✓';
@@ -357,7 +374,7 @@ blockquote {
 	border-left: 3px solid var(--class2);
 	background: var(--bg-2);
 	border-radius: 0 8px 8px 0;
-	box-shadow: var(--glow) rgba(45, 226, 255, 0.12);
+	box-shadow: var(--halo) color-mix(in srgb, var(--class2) 12%, transparent);
 }
 blockquote p:last-child {
 	margin-bottom: 0;
@@ -392,7 +409,7 @@ figcaption {
 
 /* CODE BLOCKS */
 pre {
-	background: #070411;
+	background: var(--code-bg);
 	color: var(--text);
 	padding: 18px;
 	overflow-x: auto;
@@ -421,25 +438,25 @@ pre code {
 .callout-class1 {
 	border-color: var(--class1);
 	box-shadow:
-		var(--glow) rgba(255, 45, 149, 0.25),
+		var(--halo) color-mix(in srgb, var(--class1) 25%, transparent),
 		inset 3px 0 0 var(--class1);
 }
 .callout-class2 {
 	border-color: var(--class2);
 	box-shadow:
-		var(--glow) rgba(45, 226, 255, 0.22),
+		var(--halo) color-mix(in srgb, var(--class2) 22%, transparent),
 		inset 3px 0 0 var(--class2);
 }
 .callout-class3 {
 	border-color: var(--class3);
 	box-shadow:
-		var(--glow) rgba(255, 225, 77, 0.2),
+		var(--halo) color-mix(in srgb, var(--class3) 20%, transparent),
 		inset 3px 0 0 var(--class3);
 }
 .callout-class4 {
 	border-color: var(--class4);
 	box-shadow:
-		var(--glow) rgba(124, 255, 94, 0.2),
+		var(--halo) color-mix(in srgb, var(--class4) 20%, transparent),
 		inset 3px 0 0 var(--class4);
 }
 
@@ -485,24 +502,24 @@ pre code {
 	font-size: 34px;
 	line-height: 1;
 	color: var(--class2);
-	text-shadow: var(--glow) rgba(45, 226, 255, 0.5);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class2) 50%, transparent);
 	overflow-wrap: anywhere;
 }
 .stat-card.class1 .stat-value {
 	color: var(--class1);
-	text-shadow: var(--glow) rgba(255, 45, 149, 0.5);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class1) 50%, transparent);
 }
 .stat-card.class2 .stat-value {
 	color: var(--class2);
-	text-shadow: var(--glow) rgba(45, 226, 255, 0.5);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class2) 50%, transparent);
 }
 .stat-card.class3 .stat-value {
 	color: var(--class3);
-	text-shadow: var(--glow) rgba(255, 225, 77, 0.45);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class3) 45%, transparent);
 }
 .stat-card.class4 .stat-value {
 	color: var(--class4);
-	text-shadow: var(--glow) rgba(124, 255, 94, 0.45);
+	text-shadow: var(--glow) color-mix(in srgb, var(--class4) 45%, transparent);
 }
 
 .stat-label {
@@ -540,19 +557,19 @@ pre code {
 }
 .linear-step.class1 {
 	border-color: var(--class1);
-	box-shadow: var(--glow) rgba(255, 45, 149, 0.3);
+	box-shadow: var(--halo) color-mix(in srgb, var(--class1) 30%, transparent);
 }
 .linear-step.class2 {
 	border-color: var(--class2);
-	box-shadow: var(--glow) rgba(45, 226, 255, 0.3);
+	box-shadow: var(--halo) color-mix(in srgb, var(--class2) 30%, transparent);
 }
 .linear-step.class3 {
 	border-color: var(--class3);
-	box-shadow: var(--glow) rgba(255, 225, 77, 0.28);
+	box-shadow: var(--halo) color-mix(in srgb, var(--class3) 28%, transparent);
 }
 .linear-step.class4 {
 	border-color: var(--class4);
-	box-shadow: var(--glow) rgba(124, 255, 94, 0.28);
+	box-shadow: var(--halo) color-mix(in srgb, var(--class4) 28%, transparent);
 }
 .linear-step:not(:last-child)::after {
 	content: '↓';
@@ -597,7 +614,7 @@ pre code {
 	font-family: var(--font-display);
 	font-weight: 700;
 	font-size: 16px;
-	color: #fff;
+	color: var(--bright);
 }
 
 /* ─── scrollbars (themed) ───────────────────────────────
