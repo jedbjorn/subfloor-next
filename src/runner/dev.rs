@@ -760,13 +760,12 @@ impl Machine {
         &self,
         state: &Path,
         project: Uuid,
-        view: &str,
         list: Vec<u8>,
         objects: &[(PathBuf, u64)],
     ) -> Result<Value> {
         let target = self.preflight(state).await?;
         let header = json!({"protocol":1,"operation":"files","machine":self.id,"project":project,
-            "view":view,"bytes":list.len()});
+            "bytes":list.len()});
         let mut data = serde_json::to_vec(&header)?;
         data.push(b'\n');
         data.extend_from_slice(&list);
@@ -1035,7 +1034,6 @@ impl Remote {
             &project,
             &checkout.path,
             tree,
-            "c",
             probe["test_files"] == true,
         )
         .await?;
@@ -1078,7 +1076,7 @@ impl Remote {
             header["browser"] = json!(version.to_string());
         }
         if tests.is_some() {
-            header["test_files"] = json!("c");
+            header["test_files"] = json!(true);
         }
         if let Some(round) = round {
             header["operation"] = json!("drive");

@@ -195,12 +195,8 @@ def test_files(args):
     action = args.action
     if action == "add":
         body = {"source": str(Path(args.path).resolve()), "replace": args.replace}
-        if args.to:
-            body["to"] = args.to
         if args.note:
             body["note"] = args.note
-    elif action == "note":
-        body = {"path": args.name, "note": args.text}
     elif action == "remove":
         body = {"path": args.name}
     else:
@@ -215,7 +211,7 @@ def test_files(args):
         if not result["count"]:
             print("This project has no test files.")
             return 0
-        print(f'{result["count"]} files, {result["bytes"]} bytes, in $SF_TEST_FILES ({result["folder"]})')
+        print(f'{result["count"]} files, {result["bytes"]} bytes, in $SF_TEST_FILES')
         for path, text in sorted(result["notes"].items()):
             print(f"  {path}: {clean(text)}")
         for item in result["files"]:
@@ -224,10 +220,8 @@ def test_files(args):
         print(f'{result["path"]}: added {result["added"]}, already there {result["same"]}, replaced {result["replaced"]}')
         for item in result["refused"]:
             print(f'  refused: {clean(item["reason"])}')
-        if result["folder"]:
-            print(f'In $SF_TEST_FILES from the next turn or command; now at {result["folder"]}')
-    elif action == "note":
-        print(f'Noted on {result["noted"]}')
+        if not os.environ.get("SF_TEST_FILES"):
+            print("SF_TEST_FILES is set from your next turn.")
     else:
         print(f'Removed {result["removed"]} files, {result["bytes"]} bytes')
     return 1 if action == "add" and result["refused"] else 0
@@ -432,20 +426,16 @@ def main():
     verbs = inputs.add_subparsers(required=True, dest="action")
     for action, help_text in (("list", "show them, their notes and the folder that holds them"),
                               ("add", "add a file or folder, so a test can count on it"),
-                              ("note", "say what a file or folder is for; empty text removes the note"),
                               ("remove", "remove one for good; only when the person asks for it")):
         p = verbs.add_parser(action, help=help_text, description=help_text)
         p.add_argument("--json", action="store_true", help="machine-readable output")
         if action == "add":
             p.add_argument("path", help="a file or folder here; a folder keeps its tree")
-            p.add_argument("--to", help="the folder of the test files it goes into")
             p.add_argument("--note", help="what it is or which test needs it")
             p.add_argument("--replace", action="store_true",
                            help="replace files that differ; only when the person asks for it")
-        if action in ("note", "remove"):
+        if action == "remove":
             p.add_argument("name", help="a path from sc test-files list")
-        if action == "note":
-            p.add_argument("text")
     releases = tools.add_parser("release", help="publish this project on GitHub (agent turns only)")
     verbs = releases.add_subparsers(required=True, dest="action")
     for action, help_text in (("help", "how a project says how it is built, tested and packaged"),

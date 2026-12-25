@@ -1,11 +1,11 @@
 //! The screen's and `sf test-files`' requests. Members read and add; only an
 //! admin replaces or removes.
-use super::{Incoming, Names, Project, commit, listing, note, path_problem, remove};
+use super::{Incoming, Project, commit, listing, note, remove};
 use crate::{Api, ApiError, App, api::access, auth::Operator, bad, missing};
 use axum::{
     Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, Extension, Path, Query, State},
+    extract::{Extension, Path, Query, State},
     http::{HeaderMap, HeaderValue, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -21,11 +21,6 @@ pub(crate) fn routes() -> Router<App> {
         .route(
             "/api/projects/{id}/test-files",
             get(list).put(upload).delete(delete),
-        )
-        .route(
-            "/api/projects/{id}/test-files/plan",
-            // A large set names many files.
-            post(plan).layer(DefaultBodyLimit::max(16 << 20)),
         )
         .route("/api/projects/{id}/test-files/note", post(write_note))
         .route("/api/projects/{id}/test-files/content", get(download))
@@ -45,16 +40,8 @@ async fn list(
     Extension(Operator(login)): Actor,
     Path(id): Path<Uuid>,
 ) -> Api {
-    let admin = sqlx::query_scalar::<_, bool>(
-        "SELECT role='admin' FROM members WHERE project_id=$1 AND login=$2",
-    )
-    .bind(id)
-    .bind(&login)
-    .fetch_one(&app.db)
-    .await?;
-    let mut listing = listing(&app, id).await?;
-    listing["admin"] = json!(admin);
-    Ok(Json(listing))
+    access(&app, id, &login, false).await?;
+    Ok(Json(listing(&app, id).await?))
 }
 
 /// The body is the file, as large as it is.
@@ -67,10 +54,6 @@ async fn upload(
     body: Body,
 ) -> Api {
     access(&app, id, &login, q.replace).await?;
-    // Refused before the bytes, where that can be told.
-    if let Some(problem) = path_problem(&q.path) {
-        return Err(bad(&format!("{} {problem}.", q.path)));
-    }
     let expected = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok()?.parse().ok())
@@ -88,53 +71,6 @@ async fn upload(
     app.changed();
     Ok(Json(
         json!({"path":q.path,"size":size,"sha256":sha256,"outcome":kept}),
-    ))
-}
-
-#[derive(Deserialize)]
-struct Planned {
-    path: String,
-    sha256: String,
-}
-
-#[derive(Deserialize)]
-struct Plan {
-    files: Vec<Planned>,
-}
-
-/// What an addition of these files would do, before any byte is sent.
-async fn plan(
-    State(app): State<App>,
-    Extension(Operator(login)): Actor,
-    Path(id): Path<Uuid>,
-    Json(plan): Json<Plan>,
-) -> Api {
-    access(&app, id, &login, false).await?;
-    let there = Project::of(&app, id).entries().await?;
-    let mut names = Names::default();
-    for file in &there {
-        names.add(&file.path);
-    }
-    let there: std::collections::HashMap<_, _> =
-        there.into_iter().map(|f| (f.path, f.sha256)).collect();
-    let (mut add, mut same, mut changed, mut refused) = (vec![], vec![], vec![], vec![]);
-    for file in plan.files {
-        if let Some(problem) = path_problem(&file.path)
-            .map(str::to_owned)
-            .or_else(|| names.problem(&file.path))
-        {
-            refused.push(json!({"path":file.path,"reason":problem}));
-            continue;
-        }
-        names.add(&file.path);
-        match there.get(&file.path) {
-            Some(sha256) if *sha256 == file.sha256 => same.push(file.path),
-            Some(_) => changed.push(file.path),
-            None => add.push(file.path),
-        }
-    }
-    Ok(Json(
-        json!({"add":add,"same":same,"changed":changed,"refused":refused}),
     ))
 }
 

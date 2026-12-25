@@ -855,6 +855,7 @@ mod tests {
             dirs: vec!["/home/someone/.config/gh".into(), "/state/profiles".into()],
             files: vec!["/state/vault.key".into()],
             own: Some("/state/profiles/member".into()),
+            shown: None,
             empty: vec!["/home/someone/.mozilla".into()],
             inner: vec!["/state/profiles/member/.codex/agents".into()],
         };

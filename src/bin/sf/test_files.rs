@@ -1,9 +1,10 @@
 //! A project's test files from this computer's disk, in bulk. Adding a folder
 //! keeps its tree and sends only what is not there yet.
 use super::{Client, Context, Result, Uuid, Value, json, request};
-use anyhow::{bail, ensure};
+use anyhow::ensure;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -18,19 +19,7 @@ pub(super) enum Command {
     /// List a project's test files, sizes, notes and who added them
     List { project: Uuid },
     /// Add a file or folder, keeping its tree. What is there already is skipped
-    Add {
-        project: Uuid,
-        path: PathBuf,
-        /// The folder among the test files to put it in
-        #[arg(long)]
-        to: Option<String>,
-        /// A note on the added file or folder
-        #[arg(long)]
-        note: Option<String>,
-        /// Replace files that are there with other content (admins)
-        #[arg(long)]
-        replace: bool,
-    },
+    Add { project: Uuid, path: PathBuf },
     /// Save a test file or folder to this computer
     Get {
         project: Uuid,
@@ -53,13 +42,7 @@ impl Command {
         let url = |project: Uuid| format!("{base}/projects/{project}/test-files");
         match self {
             Self::List { project } => print(&list(client, &url(project)).await?),
-            Self::Add {
-                project,
-                path,
-                to,
-                note,
-                replace,
-            } => add(client, &url(project), &path, to, note, replace).await,
+            Self::Add { project, path } => add(client, &url(project), &path).await,
             Self::Get {
                 project,
                 name,
@@ -138,112 +121,62 @@ fn hash(path: &Path) -> Result<String> {
     }
 }
 
-async fn add(
-    client: &Client,
-    url: &str,
-    path: &Path,
-    to: Option<String>,
-    note: Option<String>,
-    replace: bool,
-) -> Result<()> {
-    let full = path
-        .canonicalize()
-        .with_context(|| format!("Cannot read {}", path.display()))?;
+async fn add(client: &Client, url: &str, path: &Path) -> Result<()> {
     ensure!(
         !path.is_symlink(),
         "{} is a link. Name the file or folder itself.",
         path.display()
     );
+    let full = path
+        .canonicalize()
+        .with_context(|| format!("Cannot read {}", path.display()))?;
     let name = full
         .file_name()
         .and_then(|n| n.to_str())
         .context("Name a file or folder inside another folder.")?;
-    let target = match to.as_deref().unwrap_or_default().trim_matches('/') {
-        "" => name.to_owned(),
-        folder => format!("{folder}/{name}"),
-    };
-    let (found, left) = walk(&full, target.clone())?;
-    let mut planned = Vec::new();
-    for (from, name) in &found {
-        planned.push(json!({"path":name,"sha256":hash(from)?}));
-    }
-    let plan: Value = request(
-        client
-            .post(format!("{url}/plan"))
-            .timeout(LONG)
-            .json(&json!({"files":planned})),
-    )
-    .await?
-    .json()
-    .await?;
-    let names = |key: &str| -> Vec<&str> {
-        plan[key]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect()
-    };
-    let (new, same, changed) = (names("add"), names("same"), names("changed"));
-    let send: std::collections::HashSet<&str> = new
-        .iter()
-        .chain(changed.iter().filter(|_| replace))
-        .copied()
-        .collect();
-    let mut sent = 0u64;
-    for (from, name) in found.iter().filter(|f| send.contains(f.1.as_str())) {
-        let file = tokio::fs::File::open(from)
-            .await
-            .with_context(|| format!("Cannot read {}", from.display()))?;
-        let size = file.metadata().await?.len();
-        request(
-            client
-                .put(url)
-                .query(&[("path", name.as_str()), ("replace", &replace.to_string())])
-                .header(reqwest::header::CONTENT_LENGTH, size)
-                .timeout(LONG)
-                .body(reqwest::Body::from(file)),
-        )
-        .await
-        .with_context(|| format!("{name} was not added"))?;
-        sent += size;
-    }
-    let there = !same.is_empty() || !send.is_empty();
-    if let Some(note) = note.filter(|_| there) {
-        request(
-            client
-                .post(format!("{url}/note"))
-                .json(&json!({"path":target,"note":note})),
-        )
-        .await?;
-    }
-    let replaced = if replace { changed.len() } else { 0 };
-    println!(
-        "Added {}, replaced {replaced}, already there {} ({sent} bytes sent).",
-        new.len(),
-        same.len()
-    );
+    let (found, left) = walk(&full, name.to_owned())?;
     for path in &left {
         println!("Left out, not a plain file: {}", path.display());
     }
-    for refused in plan["refused"].as_array().into_iter().flatten() {
-        println!(
-            "Refused: {} {}",
-            refused["path"].as_str().unwrap_or_default(),
-            refused["reason"].as_str().unwrap_or_default()
-        );
-    }
-    let mut kept = 0;
-    if !replace {
-        for name in &changed {
-            println!("Not replaced, it differs from the one there: {name}");
-            kept += 1;
+    let listing = list(client, url).await?;
+    let there: HashMap<&str, &str> = listing["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| Some((f["path"].as_str()?, f["sha256"].as_str()?)))
+        .collect();
+    let (mut added, mut same, mut differ) = (0, 0, 0);
+    for (from, name) in &found {
+        match there.get(name.as_str()) {
+            Some(sha256) if *sha256 == hash(from)? => same += 1,
+            Some(_) => {
+                println!("Not added, another file is there: {name}");
+                differ += 1;
+            }
+            None => {
+                let file = tokio::fs::File::open(from)
+                    .await
+                    .with_context(|| format!("Cannot read {}", from.display()))?;
+                let size = file.metadata().await?.len();
+                request(
+                    client
+                        .put(url)
+                        .query(&[("path", name)])
+                        .header(reqwest::header::CONTENT_LENGTH, size)
+                        .timeout(LONG)
+                        .body(reqwest::Body::from(file)),
+                )
+                .await
+                .with_context(|| format!("{name} was not added"))?;
+                added += 1;
+            }
         }
     }
-    let refused = plan["refused"].as_array().map_or(0, Vec::len);
-    if refused + kept > 0 {
-        bail!("Some files were not added.");
-    }
+    println!("Added {added}, already there {same}.");
+    ensure!(
+        differ == 0,
+        "Remove a file first to add another in its place."
+    );
     Ok(())
 }
 

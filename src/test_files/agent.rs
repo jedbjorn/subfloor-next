@@ -22,16 +22,11 @@ pub(crate) enum Request {
     Add {
         /// An absolute path to a file or folder.
         source: String,
-        /// The folder it goes into; none for the top.
-        #[serde(default)]
-        to: Option<String>,
         #[serde(default)]
         note: Option<String>,
         #[serde(default)]
         replace: bool,
     },
-    #[serde(rename = "test_files_note")]
-    Note { path: String, note: String },
     #[serde(rename = "test_files_remove")]
     Remove { path: String },
 }
@@ -49,26 +44,17 @@ impl Caller {
         match request {
             Request::List => {
                 access(&self.app, self.project, &self.login, false).await?;
-                let mut all = listing(&self.app, self.project).await?;
-                all["folder"] = self.folder(&project).await?;
-                Ok(all)
+                listing(&self.app, self.project).await
             }
             Request::Add {
                 source,
-                to,
                 note: text,
                 replace,
             } => {
                 access(&self.app, self.project, &self.login, replace).await?;
-                let done = self.add(&project, &source, to, replace, text).await?;
+                let done = self.add(&project, &source, replace, text).await?;
                 self.app.changed();
                 Ok(done)
-            }
-            Request::Note { path, note: text } => {
-                access(&self.app, self.project, &self.login, false).await?;
-                note(&project, &path, &text).await?;
-                self.app.changed();
-                Ok(json!({"noted":path}))
             }
             Request::Remove { path } => {
                 access(&self.app, self.project, &self.login, true).await?;
@@ -79,19 +65,10 @@ impl Caller {
         }
     }
 
-    async fn folder(&self, project: &Project) -> Api<Value> {
-        let view = project.view().await.map_err(|e| {
-            eprintln!("Test files: {e:#}");
-            bad("The test files folder could not be prepared.")
-        })?;
-        Ok(json!(view))
-    }
-
     async fn add(
         &self,
         project: &Project,
         source: &str,
-        to: Option<String>,
         replace: bool,
         text: Option<String>,
     ) -> Api<Value> {
@@ -101,11 +78,7 @@ impl Caller {
             .and_then(|n| n.to_str())
             .filter(|_| source.is_absolute())
             .ok_or_else(|| bad("Name a file or folder to add."))?;
-        let to = to.unwrap_or_default();
-        let target = match to.trim_matches('/') {
-            "" => name.to_owned(),
-            folder => format!("{folder}/{name}"),
-        };
+        let target = name.to_owned();
         let via: Option<String> = sqlx::query_scalar("SELECT role FROM conversations WHERE id=$1")
             .bind(self.conversation)
             .fetch_optional(&self.app.db)
@@ -152,10 +125,7 @@ impl Caller {
         {
             note(project, &target, &text).await?;
         }
-        Ok(
-            json!({"path":target,"added":added,"same":same,"replaced":replaced,
-            "refused":refused,"folder":self.folder(project).await?}),
-        )
+        Ok(json!({"path":target,"added":added,"same":same,"replaced":replaced,"refused":refused}))
     }
 }
 

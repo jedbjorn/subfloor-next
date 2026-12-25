@@ -625,7 +625,6 @@ async fn daemon() -> Result<()> {
     // After jobs::recover: leases of runs the restart ended are released
     // with the cleanup check, and interrupted host work resumes.
     tokio::spawn(environments::boxes::driver(app.clone(), stop.clone()));
-    tokio::spawn(test_files::tidy(app.clone()));
     let maintenance = async {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;

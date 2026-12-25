@@ -185,7 +185,6 @@ impl Grant {
                 &crate::test_files::Project::of(&self.app, self.project),
                 std::path::Path::new(&repo),
                 "HEAD",
-                "a",
                 true,
             )
             .await

@@ -32,16 +32,18 @@ def agent(request, rules, call):
         record["list"] = sc("list")
     if "CHANGE" in request:
         # The turn's own checkout, which the host can read.
-        made = Path("fixture.rfa")
+        folder = Path("made")
+        folder.mkdir()
+        made = folder / "fixture.rfa"
         made.write_text("made by the agent")
-        record["add"] = sc("add", str(made), "--to", "made", "--note", "Input for the addition test")
-        record["again"] = sc("add", str(made), "--to", "made")
+        record["add"] = sc("add", str(folder), "--note", "Input for the addition test")
+        record["again"] = sc("add", str(folder))
         made.write_text("another")
-        record["differs"] = sc("add", str(made), "--to", "made", status=1)
-        sc("note", "made", "Made in a test turn")
+        record["differs"] = sc("add", str(folder), status=1)
         record["noted"] = sc("list")["notes"]
         record["removed"] = sc("remove", "made")
         made.unlink()
+        folder.rmdir()
     if "MACHINE_RUN" in request:
         record["machine"] = call("run_on_machine", {"machine": "Dev guest", "wait_seconds": 30,
                                                  "command": 'cat "$SF_TEST_FILES/fams/Door.rfa"'})

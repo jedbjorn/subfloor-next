@@ -99,12 +99,13 @@ def exercise(h, project, fresh):
     (fams / "Window.rfa").write_text(WINDOW)
     (work / "samples").mkdir()
     (work / "samples/big model.rvt").write_bytes(os.urandom(2 * MIB))
-    assert "Added 2, replaced 0, already there 0" in sf("add", pid, str(fams), "--note", "Revit families")
-    assert "Added 0, replaced 0, already there 2 (0 bytes sent)" in sf("add", pid, str(fams))
+    assert "Added 2, already there 0." in sf("add", pid, str(fams))
+    assert "Added 0, already there 2." in sf("add", pid, str(fams))
+    sf("note", pid, "fams", "Revit families")
     assert "Added 1" in sf("add", pid, str(work / "samples"))
     assert names() == ["fams/Door.rfa", "fams/Window.rfa", "samples/big model.rvt"]
     listed = api(base)
-    assert listed["count"] == 3 and listed["notes"] == {"fams": "Revit families"} and listed["admin"]
+    assert listed["count"] == 3 and listed["notes"] == {"fams": "Revit families"}
     assert listed["bytes"] == len(DOOR) + len(WINDOW) + 2 * MIB
     stored = h.state / "test-files/objects" / sha(DOOR)
     assert stored.read_text() == DOOR and stored.stat().st_mode & 0o777 == 0o400
@@ -124,7 +125,13 @@ def exercise(h, project, fresh):
     (loose / "what?.txt").write_text("no")
     (loose / "link").symlink_to("/etc/hostname")
     said = sf("add", pid, str(loose), fails=True)
-    assert "Refused: loose/what?.txt" in said and "Left out, not a plain file" in said and "Added 1" in said, said
+    assert "loose/what?.txt was not added" in said and "character Windows does not allow" in said, said
+    assert "Left out, not a plain file" in said and "loose/ok.txt" in names(), said
+    # A file that differs from the one there is left as it was.
+    (fams / "Door.rfa").write_text("door changed")
+    said = sf("add", pid, str(fams), fails=True)
+    assert "Not added, another file is there: fams/Door.rfa" in said and "already there 1" in said, said
+    (fams / "Door.rfa").write_text(DOOR)
     # Other content under a name needs a replace.
     put(h, pid, "fams/Door.rfa", b"other", status=409)
     sf("rm", pid, "loose")
@@ -139,7 +146,7 @@ def exercise(h, project, fresh):
     put(h, other, "x.txt", b"x", remote=h.USER, status=404)
     api(f"projects/{other}/test-files?path=x.txt", {}, remote=h.USER, method="DELETE", status=404)
     api(f"projects/{pid}/members", {"login": h.USER, "role": "user"})
-    assert api(base, remote=h.USER)["admin"] is False
+    assert len(names(h.USER)) == 3
     assert put(h, pid, "member.txt", b"from a member", remote=h.USER)["outcome"] == "added"
     put(h, pid, "member.txt", b"changed", remote=h.USER, replace=True, status=403)
     api(base + "?path=member.txt", {}, remote=h.USER, method="DELETE", status=403)
@@ -157,7 +164,7 @@ def exercise(h, project, fresh):
     with (large / "scan.e57").open("wb") as f:
         for _ in range(LARGE // MIB):
             f.write(block)
-    assert f"({LARGE} bytes sent)" in sf("add", pid, str(large))
+    assert "Added 1" in sf("add", pid, str(large))
     sf("get", pid, "large", "--output", str(out))
     assert (out / "large/scan.e57").stat().st_size == LARGE
     grew = peak(pid_server) - before
@@ -197,7 +204,7 @@ def exercise(h, project, fresh):
 
     # A tracked list narrows what the checks get.
     (repo / ".subfloor").mkdir(exist_ok=True)
-    (repo / ".subfloor/test-files").write_text("# What the checks need.\nfams/\n")
+    (repo / ".subfloor/test-files").write_text("fams/\n")
     git("add", ".subfloor/test-files")
     git("commit", "-qm", "List the test files the checks need")
     narrow = f'{h.CHECK}\ntest -f "$SF_TEST_FILES/fams/Door.rfa"\ntest ! -e "$SF_TEST_FILES/samples"\necho narrowed'
@@ -228,10 +235,10 @@ def exercise(h, project, fresh):
     assert seen["door"] == DOOR and seen["wrote"] is False, seen
     assert seen["beside"] == [pid], seen["beside"]
     assert len(seen["told"]) == 1 and "This project has 3 test files" in seen["told"][0], seen["told"]
-    assert seen["list"]["count"] == 3 and seen["list"]["folder"] == seen["folder"]
+    assert seen["list"]["count"] == 3
     assert seen["add"]["added"] == 1 and seen["again"]["same"] == 1, seen
     assert "other content" in seen["differs"]["refused"][0]["reason"], seen["differs"]
-    assert seen["noted"]["made"] == "Made in a test turn" and seen["removed"]["removed"] == 1
+    assert seen["noted"]["made"] == "Input for the addition test" and seen["removed"]["removed"] == 1
     assert names() == ["fams/Door.rfa", "fams/Window.rfa", "samples/big model.rvt"]
     print("✓ An agent is told in one line, reads them read-only, adds with a note and removes when asked", flush=True)
 
@@ -272,12 +279,12 @@ os.execv(runner, [runner])
     paired = f'{h.CHECK}\n{READS}\necho at=$SF_TEST_FILES\nls "$SF_TEST_FILES"'
     configure(peer, paired, drive, packs=["linux"])
     done = run(**sprint)
-    assert "read-the-test-files" in done["verification"] and f"at={copy / 'c'}" in done["verification"]
+    assert "read-the-test-files" in done["verification"] and f"at={copy / 'files'}" in done["verification"]
     assert "Remote dev check" in done["verification"]
     driven(done)
     first = objects(copy / "s")
     assert set(first) == {sha(DOOR), sha(WINDOW), sha((work / "samples/big model.rvt").read_bytes())}
-    assert (copy / "c/fams/Door.rfa").stat().st_mode & 0o222 == 0
+    assert (copy / "files/fams/Door.rfa").stat().st_mode & 0o222 == 0
     print("✓ A paired runner's verification and Live drive read them, read only", flush=True)
 
     # Only what changed is sent; what was removed leaves the machine; a
@@ -292,7 +299,7 @@ os.execv(runner, [runner])
     second = objects(copy / "s")
     assert set(second) == {sha(DOOR), sha("window v2")}, second
     assert door.read_text() == DOOR and second[sha(DOOR)] != first[sha(DOOR)], "replaced"
-    assert not (copy / "c/samples").exists() and (copy / "c/fams/Window.rfa").read_text() == "window v2"
+    assert not (copy / "files/samples").exists() and (copy / "files/fams/Window.rfa").read_text() == "window v2"
     run()
     assert objects(copy / "s") == second, "nothing sent again"
     print("✓ Only changed files are sent, removed ones leave the machine, a changed copy is replaced", flush=True)
@@ -301,7 +308,6 @@ os.execv(runner, [runner])
     seen = turn("MACHINE_RUN")
     ok, said = seen["machine"] if isinstance(seen["machine"], list) else (False, seen["machine"])
     assert ok and DOOR in said and "exit code 0" in said, seen["machine"]
-    assert (copy / "a/fams/Door.rfa").read_text() == DOOR
     print("✓ An agent's command on a paired machine reads them", flush=True)
 
     # A runner that cannot keep them is named; the check does not run without.
@@ -340,7 +346,7 @@ def windows(h, home):
     def files(listing, send=(), data=b""):
         listed = json.dumps({"files": listing, "send": list(send)}).encode()
         head = json.dumps({"protocol": 1, "operation": "files", "machine": machine, "project": project,
-                           "view": "c", "bytes": len(listed)}).encode()
+                           "bytes": len(listed)}).encode()
         found = subprocess.run(
             ["/usr/bin/python3", "-I", str(h.ROOT / "tests/fixture_windows_runner.py"),
              str(h.ROOT / "scripts/subfloor-dev-runner"), str(home), str(home / "log")],
@@ -364,7 +370,7 @@ def windows(h, home):
     # A name that leaves the folder is refused by the runner as well.
     listed = json.dumps({"files": [["../out", 1, sha("x"), True]], "send": []}).encode()
     head = json.dumps({"protocol": 1, "operation": "files", "machine": machine, "project": project,
-                       "view": "c", "bytes": len(listed)}).encode()
+                       "bytes": len(listed)}).encode()
     bad = subprocess.run(
         ["/usr/bin/python3", "-I", str(h.ROOT / "tests/fixture_windows_runner.py"),
          str(h.ROOT / "scripts/subfloor-dev-runner"), str(home), str(home / "log")],

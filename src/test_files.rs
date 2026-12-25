@@ -239,22 +239,10 @@ impl Project {
 
 /// The names in a `.subfloor/test-files`, one a line.
 fn listed(text: &str) -> Vec<String> {
-    let mut roots: Vec<String> = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
-            line.trim_start_matches("./")
-                .trim_end_matches('/')
-                .to_owned()
-        })
-        .collect();
-    roots.sort();
-    roots.dedup();
-    // One inside another adds nothing.
-    let all = roots.clone();
-    roots.retain(|root| !all.iter().any(|other| other != root && below(root, other)));
-    roots
+    text.lines()
+        .map(|line| line.trim().trim_end_matches('/').to_owned())
+        .filter(|line| !line.is_empty())
+        .collect()
 }
 
 fn below(path: &str, root: &str) -> bool {
@@ -407,8 +395,6 @@ pub(crate) struct Incoming {
     temp: tempfile::NamedTempFile,
     hash: Sha256,
     size: u64,
-    /// Where the disk was last looked at.
-    looked: u64,
 }
 
 impl Incoming {
@@ -429,19 +415,12 @@ impl Incoming {
             temp,
             hash: Sha256::new(),
             size: 0,
-            looked: 0,
         })
     }
 
     pub(crate) fn push(&mut self, part: &[u8]) -> Api<()> {
         self.hash.update(part);
         self.size += part.len() as u64;
-        if self.size - self.looked > 64 << 20 {
-            self.looked = self.size;
-            if let Some(folder) = self.temp.path().parent() {
-                room(folder, 0)?;
-            }
-        }
         self.temp
             .write_all(part)
             .map_err(|e| failed("Could not save a test file", e))
@@ -660,35 +639,6 @@ pub(crate) async fn stored(db: &PgPool) -> sqlx::Result<i64> {
     .await
 }
 
-/// After a stop in the middle of a change: unfinished uploads and contents no
-/// file names leave.
-pub(crate) async fn tidy(app: App) {
-    let project = Project::of(&app, Uuid::nil());
-    let _one = CHANGING.lock().await;
-    let Ok(found) = fs::read_dir(project.objects()) else {
-        return;
-    };
-    let named: HashSet<String> = match sqlx::query_scalar("SELECT sha256 FROM test_files")
-        .fetch_all(&app.db)
-        .await
-    {
-        Ok(rows) => rows.into_iter().collect(),
-        Err(e) => {
-            eprintln!("Could not tidy the test files: {e}");
-            return;
-        }
-    };
-    for entry in found.flatten() {
-        if !entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| named.contains(name))
-        {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -756,8 +706,7 @@ mod tests {
 
     #[test]
     fn the_list_narrows_to_its_folders() {
-        let roots =
-            listed("# what the checks need\nfamilies/\n\n./samples/small\nfamilies/doors\n");
+        let roots = listed("families/\n\nsamples/small\n");
         assert_eq!(roots, ["families", "samples/small"]);
         assert!(below("families/a.rfa", "families") && below("families", "families"));
         assert!(!below("families2/a", "families"));

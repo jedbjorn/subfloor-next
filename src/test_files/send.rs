@@ -32,8 +32,7 @@ fn list(set: &Set, send: &[String]) -> Result<Vec<u8>> {
 
 /// Give a paired dev machine the files a checkout of `tree` in `repo` needs
 /// and name the folder it reads them from. None: the project has none, and the
-/// machine keeps none. `view` keeps what checks see (`c`) apart from an
-/// agent's own commands (`a`).
+/// machine keeps none.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn to_runner(
     state: &Path,
@@ -42,7 +41,6 @@ pub(crate) async fn to_runner(
     project: &Project,
     repo: &Path,
     tree: &str,
-    view: &str,
     supported: bool,
 ) -> Result<Option<String>> {
     let failed = || {
@@ -54,7 +52,7 @@ pub(crate) async fn to_runner(
         if holds_copy(project, machine.id).await? {
             let none = serde_json::to_vec(&json!({"files":[],"send":[]}))?;
             machine
-                .sync_files(state, project.id, view, none, &[])
+                .sync_files(state, project.id, none, &[])
                 .await
                 .with_context(failed)?;
             forget_copy(project, machine.id).await?;
@@ -68,7 +66,7 @@ pub(crate) async fn to_runner(
     // Recorded first: a copy cut off half way is still one to remove later.
     record_copy(project, machine.id).await?;
     let reply = machine
-        .sync_files(state, project.id, view, list(&set, &[])?, &[])
+        .sync_files(state, project.id, list(&set, &[])?, &[])
         .await
         .with_context(failed)?;
     if let Some(path) = ready(&reply) {
@@ -97,7 +95,7 @@ pub(crate) async fn to_runner(
         objects.push((project.object(sha256), u64::try_from(file.size)?));
     }
     let reply = machine
-        .sync_files(state, project.id, view, list(&set, &send)?, &objects)
+        .sync_files(state, project.id, list(&set, &send)?, &objects)
         .await
         .with_context(failed)?;
     ready(&reply).map(Some).with_context(failed)
@@ -131,16 +129,6 @@ async fn forget_copy(project: &Project, machine: Uuid) -> sqlx::Result<()> {
         .execute(&project.db)
         .await?;
     Ok(())
-}
-
-/// The box's own words are for the server's log only.
-fn said(name: &str, ran: &transport::Ran) -> String {
-    eprintln!(
-        "Test files on {name}: {:?} {}",
-        ran.outcome,
-        ran.stderr.trim()
-    );
-    format!("{name} did not get this project's test files.")
 }
 
 fn ready(reply: &Value) -> Option<String> {
@@ -274,7 +262,7 @@ pub(crate) async fn to_box(
     // Recorded first: a copy cut off half way is still one to remove later.
     record_copy(project, machine).await?;
     let ran = transport::exec(target, &check, list.clone().into_bytes(), 4 << 20, wait).await?;
-    ensure!(ran.outcome == Outcome::Exited(0), said(&name, &ran));
+    ensure!(ran.outcome == Outcome::Exited(0), failed());
     if ran.stdout.lines().any(|line| line == "ready") {
         return Ok(Some(OnBox { path, holds }));
     }
@@ -313,7 +301,7 @@ pub(crate) async fn to_box(
     let receive = format!("(\nd=\"{folder}\"\n{RECEIVE})");
     let wait = Duration::from_secs(900 + (needed >> 20));
     let ran = transport::exec_files(target, &receive, &files, 4096, wait).await?;
-    ensure!(ran.outcome == Outcome::Exited(0), said(&name, &ran));
+    ensure!(ran.outcome == Outcome::Exited(0), failed());
     let ran = transport::exec(target, &check, list.into_bytes(), 4 << 20, wait).await?;
     ensure!(
         ran.outcome == Outcome::Exited(0) && ran.stdout.lines().any(|line| line == "ready"),

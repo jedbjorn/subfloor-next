@@ -19,26 +19,24 @@
   // The inputs a project's tests need that stay outside Git. Admins see them here;
   // members and agents reach them with `sf` and `sc`.
   type Item = { path: string; size: number; added_at: string; by: string | null }
-  type Listing = { files: Item[]; notes: Record<string, string>; count: number; bytes: number; admin: boolean }
+  type Listing = { files: Item[]; notes: Record<string, string>; count: number; bytes: number }
   type Node = { name: string; path: string; size: number; count: number; file?: Item; below: Map<string, Node> }
   type Row = { node: Node; depth: number; open: boolean }
   type Upload = { path: string; file: File }
-  type Report = { added: number; same: number; replaced: number; refused: string[]; differs: Upload[] }
+  type Report = { added: number; same: number; replaced: number; refused: string[] }
 
   let project = $derived(ws.project!)
   let base = $derived('/projects/' + project.id + '/test-files')
   let data = $state.raw<Listing>()
   let error = $state('')
-  let query = $state('')
   let closed = new SvelteSet<string>()
   let progress = $state('')
   let report = $state.raw<Report>()
   let noting = $state.raw<Node>()
   let note = $state('')
   let removing = $state.raw<Node>()
-  let replacing = $state.raw<{ path: string; file: File }>()
+  let replacing = $state.raw<Upload>()
   let busy = $state(false)
-  let into = ''
   let target = ''
   let filesInput: HTMLInputElement
   let folderInput: HTMLInputElement
@@ -63,11 +61,8 @@
 
   let rows = $derived.by(() => {
     const top: Node = { name: '', path: '', size: 0, count: 0, below: new Map() }
-    const term = query.trim().toLowerCase()
     for (const item of data?.files ?? []) {
       const parts = item.path.split('/')
-      if (term && !item.path.toLowerCase().includes(term) && !parts.some((_, at) =>
-        data!.notes[parts.slice(0, at + 1).join('/')]?.toLowerCase().includes(term))) continue
       let at = top
       parts.forEach((name, index) => {
         let next = at.below.get(name)
@@ -86,7 +81,7 @@
       const entries = [...node.below.values()].sort((a, b) =>
         Number(!!a.file) - Number(!!b.file) || a.name.localeCompare(b.name))
       for (const next of entries) {
-        const open = !next.file && (!!term || !closed.has(next.path))
+        const open = !next.file && !closed.has(next.path)
         found.push({ node: next, depth, open })
         if (open) walk(next, depth + 1)
       }
@@ -95,10 +90,6 @@
     return found
   })
 
-  function pick(input: HTMLInputElement, folder: string) {
-    into = folder
-    input.click()
-  }
   async function put(upload: Upload, replace: boolean) {
     const response = await fetch('/api' + base + '?path=' + encodeURIComponent(upload.path) + (replace ? '&replace=true' : ''), {
       method: 'PUT', body: upload.file, headers: { 'Content-Type': 'application/octet-stream' },
@@ -114,13 +105,12 @@
     busy = true
     error = ''
     report = undefined
-    const done: Report = { added: 0, same: 0, replaced: 0, refused: [], differs: [] }
+    const done: Report = { added: 0, same: 0, replaced: 0, refused: [] }
     try {
       for (const [at, upload] of uploads.entries()) {
         progress = 'Adding ' + (at + 1) + ' of ' + uploads.length + ': ' + upload.path
         const result = await put(upload, replace)
         if (result.outcome) done[result.outcome] += 1
-        else if (!replace && result.reason.includes('other content')) done.differs.push(upload)
         else done.refused.push(result.reason)
       }
     } catch (e) {
@@ -136,8 +126,7 @@
     const input = event.currentTarget as HTMLInputElement
     const picked = [...input.files ?? []]
     input.value = ''
-    const prefix = into ? into + '/' : ''
-    void send(picked.map(file => ({ path: prefix + (file.webkitRelativePath || file.name), file })))
+    void send(picked.map(file => ({ path: file.webkitRelativePath || file.name, file })))
   }
   function choseReplacement(event: Event) {
     const input = event.currentTarget as HTMLInputElement
@@ -169,11 +158,11 @@
   const toggle = (path: string) => closed.has(path) ? closed.delete(path) : closed.add(path)
 </script>
 
-<WorkspacePage title="Project admin" search="Search test files" bind:query>
+<WorkspacePage title="Project admin">
   {#snippet actions()}
     {#if project.role === 'admin'}
-      <Button disabled={busy} onclick={() => pick(folderInput, '')}><FolderPlus size={14}/> Add folder</Button>
-      <Button variant="primary" disabled={busy} onclick={() => pick(filesInput, '')}><FilePlus size={14}/> Add files</Button>
+      <Button disabled={busy} onclick={() => folderInput.click()}><FolderPlus size={14}/> Add folder</Button>
+      <Button variant="primary" disabled={busy} onclick={() => filesInput.click()}><FilePlus size={14}/> Add files</Button>
     {/if}
   {/snippet}
   <AdminNav/>
@@ -191,10 +180,6 @@
       <div class="small report" role="status">
         <span>Added {done.added}{done.replaced ? ', replaced ' + done.replaced : ''}{done.same ? ', already there ' + done.same : ''}.</span>
         {#each done.refused as reason}<span class="bad">{reason}</span>{/each}
-        {#if done.differs.length}
-          <span>{files(done.differs.length)} {done.differs.length === 1 ? 'differs' : 'differ'} from what is there: {done.differs.map(d => d.path).join(', ')}</span>
-          <div><Button size="sm" disabled={busy} onclick={() => send(done.differs, true)}>Replace</Button></div>
-        {/if}
       </div>
     {/if}
     {#if !data}
@@ -236,9 +221,6 @@
                     aria-label={'Download ' + node.path} title="Download"><Download size={15}/></a>
                   <button class="icon" disabled={busy} aria-label={'Replace ' + node.path} title="Replace"
                     onclick={() => { target = node.path; replaceInput.click() }}><FileUp size={15}/></button>
-                {:else}
-                  <button class="icon" disabled={busy} aria-label={'Add files to ' + node.path} title="Add files here"
-                    onclick={() => pick(filesInput, node.path)}><FilePlus size={15}/></button>
                 {/if}
                 <button class="icon" aria-label={'Note on ' + node.path} title="Note"
                   onclick={() => { error = ''; note = data!.notes[node.path] ?? ''; noting = node }}><StickyNote size={15}/></button>
@@ -246,8 +228,6 @@
                   onclick={() => { error = ''; removing = node }}><Trash2 size={15}/></button>
               </div>
             </li>
-          {:else}
-            <li class="dim">No test files match.</li>
           {/each}
         </ul>
       </Card>
@@ -304,7 +284,7 @@
   .hidden { display: none }
   .total { margin: 0 0 8px }
   .progress, .report { margin: 0 0 var(--section-gap); overflow-wrap: anywhere }
-  .report { display: grid; gap: 6px; justify-items: start }
+  .report { display: grid; gap: 6px }
   ul { margin: 0; padding: 4px 0; list-style: none }
   li {
     display: flex; align-items: center; gap: 10px; min-height: 42px;
