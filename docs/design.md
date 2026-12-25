@@ -9,7 +9,7 @@ hand-roll a button, card, tab or label, and do not write a colour value in a com
 - Text is `--ink`, `--soft`, `--dim`. `--faint` is for timestamps, placeholders and other meta, never body text. It holds 4.5:1 on every resting surface. A hovered, chosen or current row turns its `--faint` text into `--dim` by itself (the rule is in `app.css`), so do not restate it per screen.
 - Blue (`--blue`, text `--blue-text`) is the accent: the primary action, the chosen item, links, role codes.
 - Sunset (`--sunset`) is light and progress: the lit slab, the progress line, a role with work in hand, NEXT. It is not a status.
-- Amber and red (`--amber`, `--danger`) are for status only. Green is defined (`--ok`) and not used for status.
+- Amber and red (`--amber`, `--danger`) are for status only. Green is defined (`--ok`) and not used for status. A pull request is the exception: it has its own quiet pastels (`--pr-*`), with green for ready to merge and purple for merged. Use them nowhere else.
 - Surfaces that carry text are solid. Only the mark and the scrim behind an overlay are see-through.
 - Both themes come from the same tokens. Check anything new in Dark and Light.
 
@@ -57,6 +57,7 @@ exported from the library's `index.ts`.
 | Component | Use it for |
 | --- | --- |
 | `Status` | Every status. Give it a `state`; it draws the glyph or the sign and names it for a screen reader. `label` replaces the default words. `written` writes the words beside the mark. `embedded` inside a row that is itself a button or a link. |
+| `GitIcon` | Whether work reached GitHub. Its states, names and colours are in `lib/ui/gitStates.ts`. It stands in for the check of finished work. |
 | `SlideOut`, `Sign` | A sign and its label, for a sign that is not one of the states. |
 | `HeaderCount` | The count in the header: one sign per kind present with the number inside, blocked first. The shape of each kind is a prop. |
 | `correction`, `playCorrection` | The correction gesture, as an attachment keyed on a value or a call. |
