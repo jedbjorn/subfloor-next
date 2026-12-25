@@ -102,6 +102,7 @@ type Run = {
 | GET `/outputs/{id}` | Authorized media/Markdown/HTML download with range support for media. Expired bytes return 410. |
 | GET `/projects/{id}/outputs` | A page of the caller's live files in this project, with personal totals and upcoming expiry. |
 | GET, POST `/server/limits` | Server owner: `files_gb`, `kept_gb` and `reserve` (percent, 50 to 100 in steps of 5). |
+| GET `/server/analytics` | Server owner: token analytics over all projects. Query `project` (an ID, `devops` or `none`), `harness`, `model`, `days` (7) and `tz` (the reader's time zone, UTC). Returns `project_count`, `projects`, `harnesses`, `models`, `older`, `favorites`, `panels` (`features`, `specs`, `docs`: `total` and the newest five) and `sessions`, one per seat, chat, harness and day, with `started`, `ended` and `spans` in milliseconds. Chat titles are only the owner's own. |
 | POST `/server/defaults` | Server owner: `draft_prs?` and `team?` (`solo`, `small`, `large`) for all projects; null goes back to the suggested value, a field left out stays. `GET /state` gives everyone `server_defaults:{draft_prs,team,sources:{draft_prs,team,commands}}`. |
 | GET, POST `/server/commands` | Server owner: `mode` (`approve`, `full`) for projects without their own; `POST {mode:null}` goes back to Approve for me. |
 | POST `/runs/{id}/over-reserve` | The person who sent it lets this one turn or launch go over the usage reserve. |

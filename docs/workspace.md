@@ -329,6 +329,12 @@ Choose **Research** in the navigation drawer to start research without a lead an
 
 Every role can research, in chats, Builds and each step of a sprint, and DevOps too: when you ask for it, or when the work truly needs current outside facts. Nobody has to approve it. The agent picks a size: **quick** for one fact or a short comparison (up to 8 searches, 15 pages and 5 minutes), **deep** for many sources (your usual size). For a simple lookup an agent uses its own web search instead. A lead starts at most 10 runs per turn and reads each report as untrusted data with numbered sources. A long report reaches it in pages, the answer first. The run appears under the turn and in **Check in** while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, **Save to Docs** or **Follow up**. When a provider gains research, an open chat on it starts one fresh session on its next turn, with the chat history replayed.
 
+## Token analytics
+
+The server owner sees what all projects used in **Global settings → Token analytics**: tokens by kind, agents per day, a chart, each role's favorite model, the peak day, shipped features and specs, outstanding docs and each day's sessions. Narrow it by **Project**, **Harness** and **Model**, and pick **1W**, **1M**, **3M** or **6M**; **More** adds 7 days. **Av. / Shell** divides by the shells at work each day, **Shell Hours** by the hours their turns ran.
+
+It counts what Subfloor records for turns, sprint steps, compactions, closing notes, research and helpers. A session is what one seat did in one chat with one harness on one day. You see your own chat titles; another member's sessions show without one. A sprint records one count for each kind of step, so review rounds after the third and repairs after the second add none.
+
 ## Appearance and motion
 
 For light mode, choose **Settings → General → Appearance → App theme → Light**, then **Save preferences**. Choose **Dark** or **System** the same way. The setting follows your account across projects on this server.
