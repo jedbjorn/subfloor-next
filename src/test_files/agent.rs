@@ -1,7 +1,7 @@
 //! `sc test-files` in an agent's turn: list, add with a note, and, on the
 //! person's instruction, replace or remove. A file is read only where the
 //! agent could read it itself (`files::Reach`).
-use super::{Incoming, Kept, Project, commit, listing, note, remove};
+use super::{Incoming, Kept, Project, commit, listing, note, remove, walk::walk};
 use crate::{Api, App, api::access, bad, files::Reach};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -44,6 +44,7 @@ impl Caller {
         match request {
             Request::List => {
                 access(&self.app, self.project, &self.login, false).await?;
+                self.link(&project).await?;
                 listing(&self.app, self.project).await
             }
             Request::Add {
@@ -65,6 +66,14 @@ impl Caller {
         }
     }
 
+    /// The folder a running turn reads shows what was added meanwhile.
+    async fn link(&self, project: &Project) -> Api<()> {
+        project.view().await.map(drop).map_err(|e| {
+            eprintln!("Test files: {e:#}");
+            bad("The test files folder could not be prepared.")
+        })
+    }
+
     async fn add(
         &self,
         project: &Project,
@@ -83,14 +92,17 @@ impl Caller {
             .bind(self.conversation)
             .fetch_optional(&self.app.db)
             .await?;
-        let found = {
+        let (found, left) = {
             let (source, target) = (source.clone(), target.clone());
             tokio::task::spawn_blocking(move || walk(&source, target))
                 .await
                 .map_err(|_| bad("The folder could not be read."))?
         };
         let (mut added, mut same, mut replaced) = (0, 0, 0);
-        let mut refused = Vec::new();
+        let mut refused: Vec<Value> = left
+            .into_iter()
+            .map(|(path, reason)| json!({"path":path,"reason":reason}))
+            .collect();
         let reach = Arc::new(Reach::of(&self.app, &self.login).await?);
         for (from, path) in found {
             let taken = {
@@ -117,7 +129,10 @@ impl Caller {
                 Ok(Kept::Added) => added += 1,
                 Ok(Kept::Same) => same += 1,
                 Ok(Kept::Replaced) => replaced += 1,
-                Err(e) => refused.push(json!({"path":path,"reason":e.1})),
+                Err(e) => {
+                    let reason = e.1.strip_prefix(&format!("{path} ")).unwrap_or(&e.1);
+                    refused.push(json!({"path":path,"reason":reason}));
+                }
             }
         }
         if added + same + replaced > 0
@@ -125,36 +140,16 @@ impl Caller {
         {
             note(project, &target, &text).await?;
         }
+        self.link(project).await?;
         Ok(json!({"path":target,"added":added,"same":same,"replaced":replaced,"refused":refused}))
     }
 }
 
-/// The files at `source` with the names they get, links left out.
-fn walk(source: &Path, target: String) -> Vec<(PathBuf, String)> {
-    let mut found = Vec::new();
-    let mut next = vec![(source.to_owned(), target)];
-    while let Some((path, name)) = next.pop() {
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_dir() => {
-                for entry in fs::read_dir(&path).into_iter().flatten().flatten() {
-                    if let Some(part) = entry.file_name().to_str() {
-                        next.push((entry.path(), format!("{name}/{part}")));
-                    }
-                }
-            }
-            // A link, or nothing there, is said so when it is taken.
-            _ => found.push((path, name)),
-        }
-    }
-    found.sort();
-    found
-}
-
-/// A copy of the file at `from`, if the agent may read it and it is no link.
+/// A copy of the file at `from`, if the agent may read it.
 fn take(reach: &Reach, from: &Path, project: &Project) -> Api<Incoming> {
-    let unreadable = || bad("Not a file you can read. Links are not added.");
-    if !fs::symlink_metadata(from).is_ok_and(|m| m.is_file()) {
-        return Err(unreadable());
+    let unreadable = || bad("cannot be read by you here");
+    if let Err(e) = fs::File::open(from) {
+        return Err(bad(&format!("cannot be read: {e}")));
     }
     let mut file = reach.file(from).ok_or_else(unreadable)?;
     let size = file.metadata().map_or(0, |m| m.len());

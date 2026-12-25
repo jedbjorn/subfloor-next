@@ -186,6 +186,7 @@ impl Grant {
                 std::path::Path::new(&repo),
                 "HEAD",
                 true,
+                Some(self.run),
             )
             .await
         };

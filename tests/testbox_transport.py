@@ -68,6 +68,19 @@ if drop.exists():
     sys.stdout.buffer.write(proc.stdout[: len(proc.stdout) // 2])
     print("Connection to " + host + " closed by remote host.", file=sys.stderr)
     sys.exit(255)
+slow = HERE / "slow-send"
+if slow.exists() and "head -c" in command:
+    # A large first send: its bytes arrive with time between them.
+    slow.unlink()
+    data = sys.stdin.buffer.read()
+    proc = subprocess.Popen(["/bin/sh", "-c", command], cwd=home, env=env, stdin=subprocess.PIPE)
+    at = data.index(b"\n") + 2
+    proc.stdin.write(data[:at])
+    proc.stdin.flush()
+    time.sleep(3)
+    proc.stdin.write(data[at:])
+    proc.stdin.close()
+    sys.exit(proc.wait())
 os.chdir(home)
 # A session of its own, as on a real box: ending the client only closes its input.
 os.execve("/usr/bin/setsid", ["setsid", "--wait", "/bin/sh", "-c", command], env)

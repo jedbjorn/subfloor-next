@@ -5,6 +5,8 @@ on the paired machine through the machine tools."""
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 
 
@@ -38,13 +40,41 @@ def agent(request, rules, call):
         made.write_text("made by the agent")
         record["add"] = sc("add", str(folder), "--note", "Input for the addition test")
         record["again"] = sc("add", str(folder))
+        record["there"] = Path(root, "made/fixture.rfa").read_text()
         made.write_text("another")
         record["differs"] = sc("add", str(folder), status=1)
         record["noted"] = sc("list")["notes"]
         record["removed"] = sc("remove", "made")
         made.unlink()
         folder.rmdir()
+        # What cannot be added is named, with why.
+        odd = Path("odd")
+        (odd / "closed").mkdir(parents=True)
+        (odd / "good.txt").write_text("fine")
+        (odd / "link").symlink_to("good.txt")
+        open(os.path.join(os.fsencode(odd), b"bad\xff.txt"), "wb").close()
+        (odd / "closed").chmod(0)
+        record["odd"] = sc("add", str(odd), status=1)
+        record["said"] = subprocess.run(["sc", "test-files", "add", str(odd)], capture_output=True, text=True,
+                                        timeout=120).stdout
+        sc("remove", "odd")
+        (odd / "closed").chmod(0o700)
+        shutil.rmtree(odd)
+    def on_machine(wait=30):
+        return call("run_on_machine", {"machine": "Dev guest", "wait_seconds": wait,
+                                       "command": 'cat "$SF_TEST_FILES/fams/Door.rfa"; echo; ls "$SF_TEST_FILES"'})
+
     if "MACHINE_RUN" in request:
-        record["machine"] = call("run_on_machine", {"machine": "Dev guest", "wait_seconds": 30,
-                                                 "command": 'cat "$SF_TEST_FILES/fams/Door.rfa"'})
+        record["machine"] = [on_machine(), on_machine()]
+        later = Path("later")
+        later.write_text("added between two commands")
+        sc("add", str(later))
+        record["machine"].append(on_machine())
+        sc("remove", "later")
+        later.unlink()
+    if "TWO" in request:
+        # Both are on their way before either has ended.
+        started = [on_machine(0), on_machine(0)]
+        record["two"] = [call("machine_output", {"id": int(re.search(r"Command (\d+)", said)[1]),
+                                                 "wait_seconds": 60}) for _, said in started]
     (out / "agent.json").write_text(json.dumps(record))

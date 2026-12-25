@@ -2,13 +2,21 @@
 server, on a paired dev runner and on a test box, in an agent's turn, and on
 the Windows path of the runner. Small made-up files in disposable folders; the
 runner, the box and every connection are fixtures."""
+import argparse
+import contextlib
 import hashlib
+import importlib.machinery
+import importlib.util
+import io
 import http.client
 import json
 import os
 from pathlib import Path
+import re
+import resource
 import shutil
 import subprocess
+import sys
 import time
 from urllib.parse import quote
 import uuid
@@ -46,6 +54,29 @@ def put(h, project, path, data, remote=None, status=200, replace=False, size=Non
     conn.close()
     assert res.status == status, (path, status, res.status, body[:300])
     return json.loads(body)
+
+
+def box_waits(h):
+    """How long `sc box run` waits for the host, with a timeout and without."""
+    sys.dont_write_bytecode = True
+    loader = importlib.machinery.SourceFileLoader("sc_tool", str(h.ROOT / "scripts/sc"))
+    sc = importlib.util.module_from_spec(importlib.util.spec_from_loader("sc_tool", loader))
+    loader.exec_module(sc)
+    waited = []
+    sc.AGENT = True
+    sc.agent = lambda action, body, wait=40: waited.append(wait) or {"state": "exited", "exit_code": 0}
+    with contextlib.redirect_stdout(io.StringIO()):
+        for timeout in (1, None):
+            sc.box(argparse.Namespace(action="run", argv=["--", "true"], timeout=timeout, json=True))
+    return waited
+
+
+def drop(folder):
+    """A machine's copy, read-only as its folders are."""
+    for path in [folder, *folder.rglob("*")]:
+        if path.is_dir():
+            path.chmod(0o700)
+    shutil.rmtree(folder)
 
 
 def server_pid(h):
@@ -122,23 +153,40 @@ def exercise(h, project, fresh):
     loose = work / "loose"
     loose.mkdir()
     (loose / "ok.txt").write_text("fine")
-    (loose / "what?.txt").write_text("no")
     (loose / "link").symlink_to("/etc/hostname")
+    os.mkfifo(loose / "pipe")
+    open(os.path.join(os.fsencode(loose), b"bad\xff.txt"), "wb").close()
+    (loose / "closed").mkdir()
+    (loose / "closed/inside").write_text("unseen")
+    (loose / "closed").chmod(0)
+    left = ["loose/link: is a link", "loose/pipe: is not a plain file",
+            "loose/bad\ufffd.txt: its name is not valid UTF-8", "loose/closed: cannot be read: Permission denied"]
     said = sf("add", pid, str(loose), fails=True)
-    assert "loose/what?.txt was not added" in said and "character Windows does not allow" in said, said
-    assert "Left out, not a plain file" in said and "loose/ok.txt" in names(), said
+    assert all("Not added: " + line in said for line in left), said
+    assert "Added 1, already there 0." in said and "Not added: 4." in said, said
+    # A name the server refuses is named too, and the rest still goes.
+    (loose / "what?.txt").write_text("no")
+    (loose / "zz.txt").write_text("after it")
+    said = sf("add", pid, str(loose), fails=True)
+    assert "Not added: loose/what?.txt: " in said and "character Windows does not allow" in said, said
+    assert "Added 1, already there 1." in said and "loose/zz.txt" in names(), said
+    (loose / "closed").chmod(0o700)
     # A file that differs from the one there is left as it was.
     (fams / "Door.rfa").write_text("door changed")
     said = sf("add", pid, str(fams), fails=True)
-    assert "Not added, another file is there: fams/Door.rfa" in said and "already there 1" in said, said
+    assert "Not added: fams/Door.rfa: another file is there" in said and "already there 1" in said, said
     (fams / "Door.rfa").write_text(DOOR)
     # Other content under a name needs a replace.
     put(h, pid, "fams/Door.rfa", b"other", status=409)
     sf("rm", pid, "loose")
     assert names() == ["fams/Door.rfa", "fams/Window.rfa", "samples/big model.rvt"]
     assert not list((h.state / "test-files/objects").glob("incoming-*"))
-    print("✓ Names that escape the folder, clash or do not work on Windows are refused; links are left out",
+    print("✓ Names that escape the folder, clash or do not work on Windows are refused; whatever is left out is named",
           flush=True)
+
+    short, open_ended = box_waits(h)
+    assert short == open_ended > 86400, (short, open_ended)
+    print("✓ sc box run waits for the host as long with --timeout as without", flush=True)
 
     # Members read and add, admins remove. The person is a member of this
     # project only: the other one's test files are not there for them.
@@ -238,6 +286,11 @@ def exercise(h, project, fresh):
     assert seen["list"]["count"] == 3
     assert seen["add"]["added"] == 1 and seen["again"]["same"] == 1, seen
     assert "other content" in seen["differs"]["refused"][0]["reason"], seen["differs"]
+    assert seen["there"] == "made by the agent", "in the turn's folder at once"
+    odd = {r["path"]: r["reason"] for r in seen["odd"]["refused"]}
+    assert odd == {"odd/link": "is a link", "odd/bad\ufffd.txt": "its name is not valid UTF-8",
+                   "odd/closed": "cannot be read: Permission denied (os error 13)"}, odd
+    assert seen["odd"]["added"] == 1 and "not added: odd/link: is a link" in seen["said"], seen["said"]
     assert seen["noted"]["made"] == "Input for the addition test" and seen["removed"]["removed"] == 1
     assert names() == ["fams/Door.rfa", "fams/Window.rfa", "samples/big model.rvt"]
     print("✓ An agent is told in one line, reads them read-only, adds with a note and removes when asked", flush=True)
@@ -246,8 +299,10 @@ def exercise(h, project, fresh):
     state = h.state
     old = state.parent / "old-runner"
     ssh = state.parent / "paired-ssh"
+    ops, slow = state.parent / "files-ops", state.parent / "slow-send"
+    files_ops = lambda: ops.read_text().splitlines() if ops.exists() else []
     ssh.write_text(f"""#!/usr/bin/python3
-import os, subprocess, sys
+import json, os, subprocess, sys, time
 from pathlib import Path
 if "-G" in sys.argv:
     print("hostname devbox")
@@ -256,16 +311,38 @@ command, runner = sys.argv[-1], {str(h.ROOT / "scripts/subfloor-dev-runner")!r}
 os.environ["HOME"] = {str(state / "dev-home")!r}
 if command != "subfloor-dev-runner":
     os.execv("/bin/sh", ["sh", "-c", command])
+data = sys.stdin.buffer.read()
+line, rest = data.split(b"\\n", 1)
+header = json.loads(line)
+if header["operation"] == "files":
+    sent = len(json.loads(rest[:header["bytes"]])["send"])
+    with open({str(ops)!r}, "a") as log:
+        log.write(f"files {{sent}}\\n")
+    slow = Path({str(slow)!r})
+    if sent and slow.exists():
+        # A large first send: its bytes arrive with time between them.
+        slow.unlink()
+        proc = subprocess.Popen([runner], stdin=subprocess.PIPE)
+        at = len(line) + 1 + header["bytes"] + 1
+        proc.stdin.write(data[:at])
+        proc.stdin.flush()
+        time.sleep(3)
+        proc.stdin.write(data[at:])
+        proc.stdin.close()
+        sys.exit(proc.wait())
+found = subprocess.run([runner], input=data, stdout=subprocess.PIPE)
 if Path({str(old)!r}).exists():
-    found = subprocess.run([runner], input=sys.stdin.buffer.read(), stdout=subprocess.PIPE)
-    sys.stdout.buffer.write(found.stdout.replace(b'"test_files": 1, ', b''))
-    sys.exit(found.returncode)
-os.execv(runner, [runner])
+    found.stdout = found.stdout.replace(b'"test_files": 1, ', b'')
+sys.stdout.buffer.write(found.stdout)
+sys.exit(found.returncode)
 """)
     ssh.chmod(0o700)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (1024, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
     h.stop()
     h.env["SF_DEV_SSH"] = str(ssh)
     h.launch()
+    limits = Path(f"/proc/{server_pid(h)}/limits").read_text()
+    assert re.search(r"Max open files\s+1024\s", limits), limits
     guest = state / "dev-home"
     config = state / "dev_ssh_config"
     config.write_text("fixture only")
@@ -304,11 +381,37 @@ os.execv(runner, [runner])
     assert objects(copy / "s") == second, "nothing sent again"
     print("✓ Only changed files are sent, removed ones leave the machine, a changed copy is replaced", flush=True)
 
-    # An agent's own command on the paired machine.
+    # An agent's own command on the paired machine: hashed once a run, and
+    # again only when the files changed.
+    before = len(files_ops())
     seen = turn("MACHINE_RUN")
-    ok, said = seen["machine"] if isinstance(seen["machine"], list) else (False, seen["machine"])
-    assert ok and DOOR in said and "exit code 0" in said, seen["machine"]
-    print("✓ An agent's command on a paired machine reads them", flush=True)
+    for ok, said in seen["machine"]:
+        assert ok and DOOR in said and "exit code 0" in said, seen["machine"]
+    assert "later" in seen["machine"][2][1] and "later" not in seen["machine"][1][1], seen["machine"]
+    assert files_ops()[before:] == ["files 0", "files 0", "files 1"], files_ops()[before:]
+    print("✓ An agent's command on a paired machine reads them; unchanged, the next one sends and hashes nothing",
+          flush=True)
+
+    # Two commands while the machine gets them for the first time.
+    drop(copy)
+    slow.touch()
+    before = len(files_ops())
+    seen = turn("TWO")
+    for ok, said in seen["two"]:
+        assert ok and DOOR in said and "exit code 0" in said and "not set" not in said, seen["two"]
+    assert not slow.exists() and files_ops()[before:] == ["files 0", "files 2"], files_ops()[before:]
+    print("✓ A second command waits for the first send and finds everything there", flush=True)
+
+    # Many small files, with the server at the usual limit of 1024 open files.
+    many = work / "many"
+    many.mkdir()
+    for n in range(1500):
+        (many / f"f{n:04}.txt").write_text(f"small file {n}")
+    assert "Added 1500, already there 0." in sf("add", pid, str(many))
+    configure(peer, 'test "$(ls "$SF_TEST_FILES/many" | wc -l)" = 1500 && echo all-arrived', packs=["linux"])
+    assert "all-arrived" in run()["verification"]
+    api(base + "?path=many", {}, method="DELETE")
+    print("✓ A first send of 1500 files to a paired runner stays within 1024 open files", flush=True)
 
     # A runner that cannot keep them is named; the check does not run without.
     old.touch()
@@ -392,7 +495,9 @@ def box(h, project, fresh, sf, work, local, configure):
     api(f"machines/{machine}/test-box", {"revision": 1})
     held = testbox.Box(h, machine, pid, fresh["id"])
     assert "Added 2" in sf("add", pid, str(work / "fams"))
+    assert "Added 1500" in sf("add", pid, str(work / "many"))
     configure(local, h.CHECK)
+    (held.folder / "slow-send").touch()
     run = held.start("testfiles")
     try:
         first = held.record("first")
@@ -402,6 +507,9 @@ def box(h, project, fresh, sf, work, local, configure):
     out = first["first"]["output"]["stdout"].split("\n")
     folder = held.home / ".cache/subfloor/test-files" / pid.replace("-", "")[:12]
     assert out[0] == DOOR and out[1] == str(folder / "files") and "fams" in out, out
+    for both in first["both"]:
+        assert both["exit"] == 0 and DOOR in both["output"]["stdout"], first["both"]
+    assert not (held.folder / "slow-send").exists()
     assert first["write"]["exit"] != 0, "a box command cannot change the original"
     assert (folder / "files/fams/Door.rfa").read_text() == DOOR
     log = held.folder / "ssh.log"
@@ -415,5 +523,5 @@ def box(h, project, fresh, sf, work, local, configure):
     assert sent() == 1, "nothing is sent again"
     assert second["release"]["result"] == "clean", second["release"]
     held.finished(run)
-    print("✓ A test box gets them before a command, read only, only once, and drops a removed one; "
-          "its cleanup check stays clean", flush=True)
+    print("✓ A test box gets 1502 files within 1024 open files, once for two commands at once, read only, "
+          "and drops a removed one; its cleanup check stays clean", flush=True)

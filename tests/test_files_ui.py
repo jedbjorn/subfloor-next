@@ -3,7 +3,7 @@ project's Admin, driven in a browser with small made-up files."""
 import json
 import subprocess
 
-from test_files import put
+from test_files import put, sha
 
 
 def check(h, project, fresh):
@@ -25,6 +25,7 @@ def check(h, project, fresh):
     assert [f["path"] for f in listed["files"]] == [
         "Table.rfa", "fams/Door.rfa", "fams/Window.rfa", "scans/readme.txt", "scans/site/floor plan.pdf"], listed
     assert listed["notes"] == {"fams": "Revit families the door tests open", "Table.rfa": "For the table test"}
-    assert (h.state / "test-files" / pid / "fams/Door.rfa").read_text() == "door v2"
+    door = next(f for f in listed["files"] if f["path"] == "fams/Door.rfa")
+    assert door["sha256"] == sha("door v2"), door
     print("✓ The screen adds files and a folder, replaces, notes, downloads and removes; "
           "light and dark, wide and narrow", flush=True)

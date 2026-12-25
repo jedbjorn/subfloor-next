@@ -542,15 +542,7 @@ pub(crate) async fn stream(
     files: &[(std::path::PathBuf, u64)],
     limit: usize,
 ) -> Result<(ExitStatus, Capture, bool)> {
-    let mut sources = Vec::new();
-    for (file, size) in files {
-        let source = tokio::fs::File::open(file).await?;
-        ensure!(
-            source.metadata().await?.len() == *size,
-            "the file changed size"
-        );
-        sources.push((source, *size));
-    }
+    let files = files.to_vec();
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -563,7 +555,9 @@ pub(crate) async fn stream(
     let send = async move {
         let sent = async {
             stdin.write_all(&header).await?;
-            for (source, size) in sources {
+            // One open at a time: a first send can be thousands of files.
+            for (file, size) in files {
+                let source = tokio::fs::File::open(file).await?;
                 let mut body = tokio::io::AsyncReadExt::take(source, size);
                 if tokio::io::copy(&mut body, &mut stdin).await? != size {
                     return Ok(false);

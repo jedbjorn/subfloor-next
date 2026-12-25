@@ -1035,6 +1035,7 @@ impl Remote {
             &checkout.path,
             tree,
             probe["test_files"] == true,
+            None,
         )
         .await?;
         let pack = checkout.export(tree).await?;

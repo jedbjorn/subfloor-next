@@ -27,6 +27,7 @@ use uuid::Uuid;
 mod agent;
 mod api;
 mod send;
+mod walk;
 
 pub(crate) use agent::{Caller, Request};
 pub(crate) use api::routes;
@@ -496,11 +497,19 @@ pub(crate) async fn commit(
     };
     let size = incoming.size as i64;
     let object = project.object(&sha256);
-    // The same content again repairs a copy that was damaged.
+    // The same content again repairs a copy that was damaged. It is on the
+    // disk before a row names it.
     let temp = incoming.temp;
-    fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o400))
-        .and_then(|()| temp.persist(&object).map(drop).map_err(|e| e.error))
-        .map_err(|e| failed("Could not save a test file", e))?;
+    let whole = temp.as_file().try_clone();
+    tokio::task::spawn_blocking(move || {
+        whole?.sync_all()?;
+        fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o400))?;
+        temp.persist(&object).map(drop).map_err(|e| e.error)
+    })
+    .await
+    .map_err(io::Error::other)
+    .and_then(|done| done)
+    .map_err(|e| failed("Could not save a test file", e))?;
     if kept != Kept::Same {
         sqlx::query(
             "INSERT INTO test_files(project_id,path,size,sha256,added_by,added_via)
@@ -520,10 +529,7 @@ pub(crate) async fn commit(
     if let Some(old) = old.filter(|old| **old != sha256) {
         forget(project, old).await?;
     }
-    project
-        .link()
-        .await
-        .map_err(|e| failed("Could not link a test file", format!("{e:#}")))?;
+    // The folder of links is made when it is next used, not for every file.
     Ok(kept)
 }
 

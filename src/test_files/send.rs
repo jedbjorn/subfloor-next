@@ -1,7 +1,12 @@
 //! Bringing a machine's copy of a project's test files up to date: it gets
 //! only what is new or changed, by SHA-256, and drops what is gone.
 
-use std::{collections::HashSet, path::Path, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::{Arc, LazyLock, Mutex},
+    time::Duration,
+};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -18,6 +23,24 @@ use crate::runner::{
 const SPARE: u64 = 512 << 20;
 const SHORT: Duration = Duration::from_secs(120);
 
+/// One send to a machine at a time: a second one waits, and finds it there.
+async fn alone(machine: Uuid) -> tokio::sync::OwnedMutexGuard<()> {
+    static SENDING: LazyLock<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>> =
+        LazyLock::new(Default::default);
+    let one = SENDING.lock().unwrap().entry(machine).or_default().clone();
+    one.lock_owned().await
+}
+
+/// The last send into a paired machine's folder of a project: for which run,
+/// of which list, and where it is.
+struct Given {
+    run: Option<Uuid>,
+    list: String,
+    path: String,
+}
+
+static GIVEN: LazyLock<Mutex<HashMap<(Uuid, Uuid), Given>>> = LazyLock::new(Default::default);
+
 /// The list a machine gets: every file of the project, so that it keeps no
 /// other, each marked with whether this work needs it.
 fn list(set: &Set, send: &[String]) -> Result<Vec<u8>> {
@@ -33,6 +56,9 @@ fn list(set: &Set, send: &[String]) -> Result<Vec<u8>> {
 /// Give a paired dev machine the files a checkout of `tree` in `repo` needs
 /// and name the folder it reads them from. None: the project has none, and the
 /// machine keeps none.
+///
+/// With `run`, an agent's command: what that run was last given stays unless
+/// the files changed. Without, a check: the machine hashes every file.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn to_runner(
     state: &Path,
@@ -42,13 +68,17 @@ pub(crate) async fn to_runner(
     repo: &Path,
     tree: &str,
     supported: bool,
+    run: Option<Uuid>,
 ) -> Result<Option<String>> {
     let failed = || {
         format!(
             "{name} did not get this project's test files. Check that its dev runner is current and the machine reachable."
         )
     };
+    let _one = alone(machine.id).await;
+    let key = (machine.id, project.id);
     let Some(set) = project.checks(repo, tree).await? else {
+        GIVEN.lock().unwrap().remove(&key);
         if holds_copy(project, machine.id).await? {
             let none = serde_json::to_vec(&json!({"files":[],"send":[]}))?;
             machine
@@ -63,13 +93,33 @@ pub(crate) async fn to_runner(
         supported,
         "{name} cannot get this project's test files: its dev runner is too old. Replace subfloor-dev-runner on the dev account with this server's scripts/subfloor-dev-runner, then check the machine."
     );
+    let asked = list(&set, &[])?;
+    let digest = super::hex(&Sha256::digest(&asked));
+    if run.is_some()
+        && let Some(given) = GIVEN.lock().unwrap().get(&key)
+        && given.run == run
+        && given.list == digest
+    {
+        return Ok(Some(given.path.clone()));
+    }
+    // What the folder holds is not known until this send has ended.
+    GIVEN.lock().unwrap().remove(&key);
+    let given = |path: &str| {
+        let given = Given {
+            run,
+            list: digest.clone(),
+            path: path.to_owned(),
+        };
+        GIVEN.lock().unwrap().insert(key, given);
+    };
     // Recorded first: a copy cut off half way is still one to remove later.
     record_copy(project, machine.id).await?;
     let reply = machine
-        .sync_files(state, project.id, list(&set, &[])?, &[])
+        .sync_files(state, project.id, asked, &[])
         .await
         .with_context(failed)?;
     if let Some(path) = ready(&reply) {
+        given(&path);
         return Ok(Some(path));
     }
     ensure!(
@@ -98,7 +148,9 @@ pub(crate) async fn to_runner(
         .sync_files(state, project.id, list(&set, &send)?, &objects)
         .await
         .with_context(failed)?;
-    ready(&reply).map(Some).with_context(failed)
+    let path = ready(&reply).with_context(failed)?;
+    given(&path);
+    Ok(Some(path))
 }
 
 async fn holds_copy(project: &Project, machine: Uuid) -> sqlx::Result<bool> {
@@ -201,16 +253,45 @@ while read -r sha size; do
 done
 "#;
 
-/// A test box's copy, as its shell names it.
-pub(crate) struct OnBox {
-    pub path: String,
-    /// What it holds: unchanged, a later command need not sync again.
-    pub holds: String,
+/// Give the box of `machine` the files a checkout of `tree` in `repo` needs
+/// and name the folder it reads them from. None: the project has none, and the
+/// box keeps none. With `run`, an agent's command on the box it holds: what the
+/// lease was given stays unless the files changed.
+pub(crate) async fn to_box(
+    machine: Uuid,
+    target: &Target,
+    project: &Project,
+    repo: &Path,
+    tree: &str,
+    run: Option<Uuid>,
+) -> Result<Option<String>> {
+    let _one = alone(machine).await;
+    let held = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT test_files FROM box_leases WHERE machine_id=$1 AND run_id=$2",
+    )
+    .bind(machine)
+    .bind(run)
+    .fetch_optional(&project.db)
+    .await?
+    .flatten();
+    let given = sync_box(machine, target, project, repo, tree, held.as_deref()).await?;
+    sqlx::query("UPDATE box_leases SET test_files=$3 WHERE machine_id=$1 AND run_id=$2")
+        .bind(machine)
+        .bind(run)
+        .bind(given.as_ref().map(|g| g.holds.as_str()))
+        .execute(&project.db)
+        .await?;
+    Ok(given.map(|g| g.path))
 }
 
-/// Give the box of `machine` the files a checkout of `tree` in `repo` needs.
-/// None: the project has none, and the box keeps none.
-pub(crate) async fn to_box(
+/// A test box's copy, as its shell names it.
+struct OnBox {
+    path: String,
+    /// What it holds: unchanged, a later command need not sync again.
+    holds: String,
+}
+
+async fn sync_box(
     machine: Uuid,
     target: &Target,
     project: &Project,

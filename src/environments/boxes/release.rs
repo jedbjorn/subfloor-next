@@ -176,11 +176,11 @@ impl TestBox {
         // The test steps read the project's test files; a box that cannot
         // get them stops the release and says why.
         let tests = crate::test_files::Project::of(&self.app, self.project);
-        if let Some(given) =
+        if let Some(path) =
             crate::test_files::to_box(self.machine, &self.target, &tests, repo, commit, None)
                 .await?
         {
-            let _ = self.tests.set(given.path);
+            let _ = self.tests.set(path);
         }
         let dir = transport::work_dir(self.project);
         for file in files {

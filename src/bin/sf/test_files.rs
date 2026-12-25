@@ -1,6 +1,8 @@
 //! A project's test files from this computer's disk, in bulk. Adding a folder
 //! keeps its tree and sends only what is not there yet.
 use super::{Client, Context, Result, Uuid, Value, json, request};
+#[path = "../../test_files/walk.rs"]
+mod walk;
 use anyhow::ensure;
 use sha2::{Digest, Sha256};
 use std::{
@@ -79,34 +81,6 @@ async fn list(client: &Client, url: &str) -> Result<Value> {
     Ok(request(client.get(url)).await?.json().await?)
 }
 
-/// The files below `path` with their names among the test files, and what was
-/// left out because it is no plain file.
-fn walk(path: &Path, name: String) -> Result<(Vec<(PathBuf, String)>, Vec<PathBuf>)> {
-    let (mut found, mut left) = (Vec::new(), Vec::new());
-    let mut next = vec![(path.to_owned(), name)];
-    while let Some((path, name)) = next.pop() {
-        let meta = fs::symlink_metadata(&path)
-            .with_context(|| format!("Cannot read {}", path.display()))?;
-        if meta.is_dir() {
-            for entry in
-                fs::read_dir(&path).with_context(|| format!("Cannot read {}", path.display()))?
-            {
-                let entry = entry?;
-                match entry.file_name().to_str() {
-                    Some(part) => next.push((entry.path(), format!("{name}/{part}"))),
-                    None => left.push(entry.path()),
-                }
-            }
-        } else if meta.is_file() {
-            found.push((path, name));
-        } else {
-            left.push(path);
-        }
-    }
-    found.sort_by(|a, b| a.1.cmp(&b.1));
-    Ok((found, left))
-}
-
 fn hash(path: &Path) -> Result<String> {
     let mut file =
         fs::File::open(path).with_context(|| format!("Cannot read {}", path.display()))?;
@@ -133,11 +107,8 @@ async fn add(client: &Client, url: &str, path: &Path) -> Result<()> {
     let name = full
         .file_name()
         .and_then(|n| n.to_str())
-        .context("Name a file or folder inside another folder.")?;
-    let (found, left) = walk(&full, name.to_owned())?;
-    for path in &left {
-        println!("Left out, not a plain file: {}", path.display());
-    }
+        .context("Name a file or folder inside another folder, with a UTF-8 name.")?;
+    let (found, mut left) = walk::walk(&full, name.to_owned());
     let listing = list(client, url).await?;
     let there: HashMap<&str, &str> = listing["files"]
         .as_array()
@@ -145,39 +116,51 @@ async fn add(client: &Client, url: &str, path: &Path) -> Result<()> {
         .flatten()
         .filter_map(|f| Some((f["path"].as_str()?, f["sha256"].as_str()?)))
         .collect();
-    let (mut added, mut same, mut differ) = (0, 0, 0);
-    for (from, name) in &found {
-        match there.get(name.as_str()) {
-            Some(sha256) if *sha256 == hash(from)? => same += 1,
-            Some(_) => {
-                println!("Not added, another file is there: {name}");
-                differ += 1;
-            }
-            None => {
-                let file = tokio::fs::File::open(from)
-                    .await
-                    .with_context(|| format!("Cannot read {}", from.display()))?;
-                let size = file.metadata().await?.len();
-                request(
-                    client
-                        .put(url)
-                        .query(&[("path", name)])
-                        .header(reqwest::header::CONTENT_LENGTH, size)
-                        .timeout(LONG)
-                        .body(reqwest::Body::from(file)),
-                )
-                .await
-                .with_context(|| format!("{name} was not added"))?;
-                added += 1;
-            }
+    let (mut added, mut same) = (0, 0);
+    for (from, name) in found {
+        match put(client, url, &from, &name, there.get(name.as_str()).copied()).await {
+            Ok(true) => added += 1,
+            Ok(false) => same += 1,
+            Err(e) => left.push((name, format!("{e:#}"))),
         }
     }
     println!("Added {added}, already there {same}.");
-    ensure!(
-        differ == 0,
-        "Remove a file first to add another in its place."
-    );
+    for (name, why) in &left {
+        println!("Not added: {name}: {why}");
+    }
+    ensure!(left.is_empty(), "Not added: {}.", left.len());
     Ok(())
+}
+
+/// Send one file, unless it is there already (false).
+async fn put(
+    client: &Client,
+    url: &str,
+    from: &Path,
+    name: &str,
+    there: Option<&str>,
+) -> Result<bool> {
+    if let Some(sha256) = there {
+        ensure!(
+            hash(from)? == sha256,
+            "another file is there under this name; remove that one first"
+        );
+        return Ok(false);
+    }
+    let file = tokio::fs::File::open(from)
+        .await
+        .context("cannot be read")?;
+    let size = file.metadata().await?.len();
+    request(
+        client
+            .put(url)
+            .query(&[("path", name)])
+            .header(reqwest::header::CONTENT_LENGTH, size)
+            .timeout(LONG)
+            .body(reqwest::Body::from(file)),
+    )
+    .await?;
+    Ok(true)
 }
 
 async fn get(client: &Client, url: &str, name: &str, output: &Path) -> Result<()> {

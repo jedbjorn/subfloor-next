@@ -15,6 +15,7 @@ import uuid
 HERE = Path(__file__).resolve().parent
 AGENT = HERE.name == ".subfloor-jobs"
 QUEUE = (HERE / "queue").resolve()
+BOX_WAIT = 7 * 24 * 3600
 
 
 def agent(action, body, wait=40):
@@ -91,7 +92,10 @@ def box(args):
         argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
         if not argv:
             raise SystemExit("supply -- COMMAND [ARG ...]")
-        result = ask("box_run", {"argv":argv, "timeout":args.timeout}, (args.timeout or 86400) + 90)
+        # The host ends the command at its own limit or the lease's. Before it, a
+        # first send of the project's test files can take longer than --timeout,
+        # and a command this gave up on would still run.
+        result = ask("box_run", {"argv":argv, "timeout":args.timeout}, BOX_WAIT)
         code = {"exited":result.get("exit_code", 1), "timed_out":124}.get(result["state"], 125)
     elif action == "put":
         result = ask("box_put", {}, 900)
@@ -219,7 +223,7 @@ def test_files(args):
     elif action == "add":
         print(f'{result["path"]}: added {result["added"]}, already there {result["same"]}, replaced {result["replaced"]}')
         for item in result["refused"]:
-            print(f'  refused: {clean(item["reason"])}')
+            print(f'  not added: {clean(item["path"])}: {clean(item["reason"])}')
         if not os.environ.get("SF_TEST_FILES"):
             print("SF_TEST_FILES is set from your next turn.")
     else:

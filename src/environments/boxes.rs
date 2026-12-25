@@ -839,14 +839,6 @@ impl Caller {
     /// The box gets the test files before the command runs, or the command
     /// does not run and says why. Nothing for a project without them.
     async fn test_files(&self, machine: Uuid, target: &Target) -> Api<String> {
-        let held = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT test_files FROM box_leases WHERE machine_id=$1 AND run_id=$2",
-        )
-        .bind(machine)
-        .bind(self.run)
-        .fetch_optional(&self.app.db)
-        .await?
-        .flatten();
         let (_, _, worktree) = self.facts().await?;
         let given = crate::test_files::to_box(
             machine,
@@ -854,21 +846,15 @@ impl Caller {
             &crate::test_files::Project::of(&self.app, self.project),
             std::path::Path::new(&worktree),
             "HEAD",
-            held.as_deref(),
+            Some(self.run),
         )
         .await
         .map_err(|e| {
             eprintln!("Test files for a test box: {e:#}");
             conflict(&e.to_string())
         })?;
-        sqlx::query("UPDATE box_leases SET test_files=$3 WHERE machine_id=$1 AND run_id=$2")
-            .bind(machine)
-            .bind(self.run)
-            .bind(given.as_ref().map(|g| g.holds.as_str()))
-            .execute(&self.app.db)
-            .await?;
-        Ok(given.map_or_else(String::new, |g| {
-            format!("export {}=\"{}\"; ", crate::test_files::VARIABLE, g.path)
+        Ok(given.map_or_else(String::new, |path| {
+            format!("export {}=\"{path}\"; ", crate::test_files::VARIABLE)
         }))
     }
 
@@ -893,14 +879,21 @@ impl Caller {
         if timeout.is_some_and(|t| t < 1) {
             return Err(bad("Timeout must be at least 1 second."));
         }
+        let outlives = || conflict("The lease ends before this timeout. Extend it first.");
         let (machine, target, seconds_left) = self.holding().await?;
-        let timeout = timeout.unwrap_or(seconds_left.max(1));
-        if seconds_left < timeout {
-            return Err(conflict(
-                "The lease ends before this timeout. Extend it first.",
-            ));
+        if timeout.is_some_and(|t| seconds_left < t) {
+            return Err(outlives());
         }
         let prefix = self.layer(machine, &target).await?;
+        // A first send of the test files can take long: the lease is read again.
+        let (held, _, seconds_left) = self.holding().await?;
+        if held != machine {
+            return Err(conflict("This run holds another test box."));
+        }
+        let timeout = timeout.unwrap_or(seconds_left.max(1));
+        if seconds_left < timeout {
+            return Err(outlives());
+        }
         let command = transport::agent_command(&argv);
         let name = sqlx::query_scalar::<_, String>("SELECT name FROM dev_machines WHERE id=$1")
             .bind(machine)
