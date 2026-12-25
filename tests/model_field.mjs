@@ -36,3 +36,28 @@ export async function runsOn(control, expected, never) {
   }
   throw new Error(`Expected ${expected}${never ? ' and not ' + never : ''}, but the control says: ${said}`)
 }
+
+// A model control opens one dialog: the four presets, and below them a specific model (web/src/ModelPicker.svelte).
+export const presetNames = { big: 'Something big', medium: 'Medium feature', quick: 'Quick fix', question: 'Ask a question' }
+
+/** Opens the dialog of a model control, named as its button. */
+export async function openModels(scope, control = 'Choose lead model') {
+  await scope.getByRole('button', { name: control, exact: true }).click()
+  const dialog = (scope.page?.() ?? scope).getByRole('dialog', { name: control, exact: true })
+  await dialog.waitFor()
+  return dialog
+}
+
+export async function pickPreset(scope, workload, control) {
+  const dialog = await openModels(scope, control)
+  await dialog.getByRole('button', { name: presetNames[workload], exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+}
+
+/** New chat offers the choice over the draft. Escape keeps the usual preset. */
+export async function keepUsual(page) {
+  const dialog = page.getByRole('dialog', { name: 'Choose lead model', exact: true })
+  await dialog.waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+}

@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel, modelValue, pickPreset } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
 
 // Runs against the real candidate, saved HTTP interaction and optional browser
@@ -163,7 +163,7 @@ export async function roleFlow(page, browser, shot) {
     await setDrive(interaction)
     await newChat()
     await button('Build').click()
-    await page.getByLabel('Workload', { exact: true }).selectOption('quick')
+    await pickPreset(page, 'quick')
     assert.equal(await button('Build').getAttribute('aria-pressed'), 'true')
     assert.equal(await options.getAttribute('aria-pressed'), 'false')
     await prompt.fill('Check addition directly and through the local calculator.')
@@ -180,7 +180,7 @@ export async function roleFlow(page, browser, shot) {
     await button('Choose REV model').click()
     await dialog.getByRole('combobox', { name: 'Provider' }).selectOption('claude')
     await pickModel(dialog, 'sonnet')
-    await button('Apply to build').click()
+    await button('Use this model').click()
     await dialog.getByText('About 8 model turns for a typical 4 review rounds').waitFor()
     await shot('build-live-drive')
     await page.setViewportSize({ width: 390, height: 844 })

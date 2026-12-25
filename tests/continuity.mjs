@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue, runsOn } from './model_field.mjs'
+import { pickModel, modelValue, runsOn, keepUsual, pickPreset } from './model_field.mjs'
 
 // Run only in browser.mjs against the disposable repository and both fixture CLIs.
 export async function continuity(page, shot) {
@@ -43,8 +43,9 @@ export async function continuity(page, shot) {
 
     await button('Feature #2 · Add calculator UI').click()
     await button('Chat with DEV').click()
+    await keepUsual(page)
     await button('Ask').click()
-    await page.getByLabel('Workload', { exact: true }).selectOption('question')
+    await pickPreset(page, 'question')
     await runsOn(lead, /Codex/)
     const first = 'Trace the addition helper from the calculator screen.'
     const second = 'Which arithmetic operation is under test?'
@@ -66,8 +67,8 @@ export async function continuity(page, shot) {
     await page.getByRole('combobox', { name: 'Provider' }).selectOption('claude')
     await pickModel(page, 'sonnet')
     await field('Reasoning effort').selectOption('medium')
-    await button('Apply to chat').click()
-    await runsOn(lead, /Sonnet - medium \| Configured.*Claude Code.*sonnet.*medium/s)
+    await button('Use this model').click()
+    await runsOn(lead, /^Sonnet medium.*Claude Code.*sonnet.*medium/s)
     const switched = await ask('repeat context for this feature', 2)
     await switched.getByText('Model switched', { exact: true }).waitFor()
     const context = await switched.locator('.markdown').innerText()
@@ -83,7 +84,7 @@ export async function continuity(page, shot) {
     await button('View chat').click()
     await transcript.getByText('Model switched', { exact: true }).waitFor()
     assert.equal(new URL(page.url()).searchParams.get('conversation'), conversation)
-    await runsOn(lead, /Sonnet - medium \| Configured/)
+    await runsOn(lead, /^Sonnet medium/)
     assert.equal(await transcript.locator('article').count(), 3)
     await shot('continuity')
     console.log('✓ Light theme, native resume, provider switch with history and linked scope, persisted lead selection')

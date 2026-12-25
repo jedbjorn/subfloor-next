@@ -180,6 +180,8 @@ class Workspace {
   role = $derived(this.thread?.role ?? this.route.draft ?? 'DEV')
   /** When New chat was last pressed, for the moment the new chat opens with. */
   opened = $state(-Infinity)
+  /** A person asked for a new chat: the model choice opens over it, once. */
+  asked = $state(false)
   private older = $state.raw<Run[]>([])
   runs = $derived(this.thread ? [...this.older, ...this.data!.runs] : [])
   // Only the selected conversation carries the fields. Board rows can
@@ -453,6 +455,12 @@ class Workspace {
     // The person's last chat with this role writes down where it stopped, in
     // the background. The new one is open either way.
     if (this.project) void api('/projects/' + this.project.id + '/new-chat', { role: draft }).catch(() => {})
+  }
+
+  /** New chat as the person's own click. Quick starts, links and hand-offs bring their preset and use `newChat`. */
+  askNewChat(draft: Role, context?: string) {
+    this.newChat(draft, context)
+    this.asked = true
   }
 
   outputLink(output: string) {

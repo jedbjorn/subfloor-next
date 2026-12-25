@@ -15,7 +15,6 @@
   let { doc, reviews, close }: { doc: SavedDoc; reviews: () => void; close: () => void } = $props()
   const key = untrack(() => [ws.data!.user, ws.project!.id, 'spec-review', doc.id].join('/'))
   let selection = $state(initialSelection('REV'))
-  let editing = $state(false)
   let busy = $state(false)
   let error = $state('')
   let pending = $derived(ws.pending[key])
@@ -25,7 +24,6 @@
     if (pending) return
     if (current?.revision !== doc.revision || current.retired || current.frozen || current.kind !== 'spec')
       return 'This spec changed or is unavailable. Reopen it.'
-    if (editing) return 'Apply or cancel the model edit before sending.'
     return models.resolve('REV', selection).issue
   })
 
@@ -60,7 +58,7 @@
         <h3>REV · Ask</h3>
         <p class="dim small">Ask REV privately about gaps in this revision and how to test it.</p>
       </div>
-      <ModelPicker role="REV" inlineChat bind:selection bind:editing/>
+      <ModelPicker role="REV" inlineChat bind:selection/>
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
     {/if}
     {#if issue}<p class="warn small" role="status">{issue}</p>{/if}

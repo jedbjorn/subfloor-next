@@ -89,8 +89,8 @@
       <p class="warn" role="alert">Settings or items changed. Close this dialog and review the latest records.</p>
     {:else if choice.kind === 'lead'}
       {#if !warning}<p>DEV handles fixes across projects.</p>{/if}
-      <LeadFields role="DEV" bind:provider bind:model bind:effort/>
-      <Fallbacks role="DEV" bind:leads={fallbacks} bind:unknown first={provider}/>
+      <LeadFields bind:provider bind:model bind:effort/>
+      <Fallbacks bind:leads={fallbacks} bind:unknown first={provider}/>
       {#if model && !/^[a-z0-9][^\s]*$/i.test(model.trim())}
         <p class="warn">Enter a model ID starting with a letter or number, without spaces.</p>
       {/if}

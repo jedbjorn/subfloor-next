@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue, runsOn } from './model_field.mjs'
+import { pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
 
 // Start after Solo onboarding. This test edits preferences without running a CLI.
 export async function models(page, shot) {
@@ -22,7 +22,7 @@ export async function models(page, shot) {
   page.on('request', monitor)
   try {
     await message.fill(draft)
-    await page.getByLabel('Workload', { exact: true }).selectOption('quick')
+    await pickPreset(page, 'quick')
     assert.equal(await button('Ask').getAttribute('aria-pressed'), 'true')
     assert.equal(await page.locator('.shell > header').getByText('Connected', { exact: true }).count(), 0)
     assert.equal(await page.locator('.shell > header').getByText('Reconnecting', { exact: true }).count(), 0)
@@ -94,19 +94,18 @@ export async function models(page, shot) {
     await shot('model-presets')
     await button('Chats').click()
     assert.equal(await message.inputValue(), draft)
-    assert.equal(await page.getByLabel('Workload', { exact: true }).inputValue(), 'quick')
+    assert.match(await lead.innerText(), /^Quick fix · /)
     assert(await button('Send message').isDisabled())
     await button('Use current settings').click()
     await runsOn(lead, /Claude Code.*high/)
-    await runsOn(lead, /\| Default.*Your preset.*Then owner-model/s)
+    await runsOn(lead, /^Quick fix · .*Then owner-model/s)
     await lead.click()
     await provider.selectOption('codex')
     await effort.selectOption('medium')
-    await button('Apply to chat').click()
+    await button('Use this model').click()
     await runsOn(lead, /Codex.*medium/)
-    await runsOn(lead, /medium \| Configured/, /Then/)
-    await lead.click()
-    await button('Follow preset').click()
+    await runsOn(lead, /medium/, /Then|Quick fix/)
+    await pickPreset(page, 'quick')
     await runsOn(lead, /Claude Code.*high/)
     await button('Settings').click()
     await button('Model presets').click()
@@ -120,7 +119,7 @@ export async function models(page, shot) {
     await button('Chats').click()
     await runsOn(lead, /Codex/)
     await button('Use current settings').click()
-    await page.getByLabel('Workload', { exact: true }).selectOption('question')
+    await pickPreset(page, 'question')
     assert.equal(await message.inputValue(), draft)
     await message.fill('')
     assert.deepEqual(forbidden, [])

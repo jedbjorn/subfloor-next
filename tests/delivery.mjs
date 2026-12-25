@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel, modelValue, keepUsual, openModels, pickPreset } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
 
 // Runs after the linked calculator spec and the Small team project have been set up.
@@ -35,6 +35,7 @@ export async function delivery(page, browser, shot) {
     await button('Roadmap').click()
     await button('Feature #2 · Add calculator UI').click()
     await button('Plan with PLN').click()
+    await keepUsual(page)
     const feature = new URL(page.url()).searchParams.get('context')
     assert(feature)
     await field('Message').fill('Plan a calculator correction. We also discussed a later billing redesign.')
@@ -60,13 +61,18 @@ export async function delivery(page, browser, shot) {
     assert(await dialog.getByRole('checkbox', { name: 'Automatic repair' }).isChecked())
     assert.match(await dialog.innerText(), /About 10 model turns for a typical 4 review rounds/)
     assert.match(await dialog.innerText(), /Asks you after 5 rounds/)
-    await field('REV workload').selectOption('medium')
-    await button('Choose REV model').click()
-    assert(await dialog.getByRole('button', { name: 'Start sprint' }).isDisabled())
+    await pickPreset(page, 'medium', 'Choose REV model')
+    // The model dialog sits over the form: neither its Close nor Ctrl+Enter starts the sprint.
+    const picker = await openModels(page, 'Choose REV model')
+    await page.keyboard.press('Control+Enter')
+    await picker.getByRole('button', { name: 'Close', exact: true }).click()
+    await picker.waitFor({ state: 'hidden' })
+    assert.equal(runs.length, 1)
+    await openModels(page, 'Choose REV model')
     await dialog.getByRole('combobox', { name: 'Provider' }).selectOption('claude')
     await pickModel(page, 'sonnet')
     await field('Reasoning effort').selectOption('medium')
-    await button('Apply to sprint').click()
+    await button('Use this model').click()
     await shot('delivery-launch')
     await page.setViewportSize({ width: 320, height: 720 })
     await fits('dialog[open] .body, dialog[open] form')

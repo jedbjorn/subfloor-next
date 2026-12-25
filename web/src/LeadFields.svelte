@@ -1,21 +1,24 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import type { Role } from './api'
-  import { models, providers, type Provider, type Workload } from './models.svelte'
+  import { models, providers, type Provider } from './models.svelte'
   import { optionText, updatedAgo } from './modelList'
   import { efforts } from './leadChoices'
   import LeadSearch from './LeadSearch.svelte'
   import { Field } from './lib/ui'
-  let { role, provider = $bindable(), model = $bindable(''), effort = $bindable(''), inherited, source, alternate,
-    search = false, workload, chat = false }:
-    { role: Role | 'OPS'; provider: Provider; model: string; effort: string; inherited?: { model: string; effort: string };
-      source?: string; /** What a fallback is called: its own fields, set apart. */ alternate?: string; search?: boolean; workload?: Workload; chat?: boolean } = $props()
+  let { provider = $bindable(), model = $bindable(''), effort = $bindable(''), inherited, source, alternate,
+    search = false, plain = false }:
+    { provider: Provider; model: string; effort: string; inherited?: { model: string; effort: string };
+      source?: string; /** What a fallback is called: its own fields, set apart. */ alternate?: string
+      /** DevOps: every model in one searchable list above the fields. */ search?: boolean
+      /** The model dialog: no model description, and a long OpenCode list is searched in its field. */ plain?: boolean } = $props()
   const id = $props.id()
   // Never a valid model ID, so it cannot collide with a listed one.
   const OTHER = ' other'
   let profile = $derived(models.opencode)
   let available = $derived(profile?.status === 'configured')
   let ids = $derived(profile?.models ?? [])
+  let query = $state('')
+  let matches = $derived(ids.filter(id => query.toLowerCase().trim().split(/\s+/).every(word => id.toLowerCase().includes(word))))
   let issue = $derived(models.issue(provider, model))
   let list = $derived(models.list(provider))
   let listed = $derived(list?.models ?? [])
@@ -28,7 +31,12 @@
   let loading = $derived(provider !== 'opencode' && models.listing[provider])
   let input = $state<HTMLInputElement>()
 
-  onMount(() => { void models.loadAvailable() })
+  // The project header normally has the cache already. OPS can open before the first
+  // project exists. The host reads a CLI's list only when its cached copy is old.
+  onMount(() => {
+    if (!models.data || models.error) void models.read()
+    void models.loadAvailable()
+  })
   // A provider change from outside, such as the fallback slot, starts over.
   let typedFor = provider
   $effect.pre(() => {
@@ -38,10 +46,10 @@
     }
   })
 
-  function choose(next: Provider, id = '', level = '') {
+  function choose(next: Provider, id = '') {
     provider = next
     model = id
-    effort = level
+    effort = ''
     typing = false
   }
 
@@ -73,8 +81,7 @@
 </script>
 
 {#if search}
-  <LeadSearch {role} {workload} {chat} {provider} model={model.trim() || inherited?.model || ''}
-    effort={effort || inherited?.effort || ''} {choose}/>
+  <LeadSearch {provider} model={model.trim() || inherited?.model || ''} {choose}/>
 {/if}
 <div class={['fields', { alternate: !!alternate, search }]}>
     <Field dense={search} label="Provider">
@@ -88,11 +95,16 @@
     </Field>
   {#if provider === 'opencode'}
     {#if available}
-      <Field dense={search} label="Model ID" class="model opencode">
-        <select required aria-label={alternate ? named('model') : 'Model ID'} bind:value={model} onchange={() => { effort = '' }}>
+      <Field dense={search} label="Model ID" class="model opencode" for={id + '-model'}>
+        {#if plain && ids.length > 10}
+          <input type="search" aria-label="Search models" placeholder="Search models" bind:value={query}
+            autocapitalize="off" autocomplete="off" spellcheck="false" onkeydown={e => { if (e.key === 'Enter') e.preventDefault() }}/>
+        {/if}
+        <select id={id + '-model'} required aria-label={alternate ? named('model') : 'Model ID'} bind:value={model} onchange={() => { effort = '' }}
+          size={query ? 6 : undefined}>
           <option value="" disabled>Choose provider/model</option>
-          {#each ids as value}<option value={value}>{value}</option>{/each}
-          {#if model && !ids.includes(model)}<option value={model} disabled>{model} · Unavailable</option>{/if}
+          {#each matches as value}<option value={value}>{value}</option>{/each}
+          {#if model && !matches.includes(model)}<option value={model} disabled={!ids.includes(model)}>{model}{ids.includes(model) ? '' : ' · Unavailable'}</option>{/if}
         </select>
         {#if model.length > 24}<small>{model}</small>{/if}
       </Field>
@@ -127,7 +139,7 @@
           onkeydown={e => { if (e.key === 'Enter') e.preventDefault() }}
           oninput={() => { effort = '' }}/>
         {#if trimmed.length > 24}<small>{trimmed}</small>{/if}
-      {:else if shown?.description}
+      {:else if shown?.description && !plain}
         <small>{shown.description}</small>
       {/if}
       <div class="status small" role="status">

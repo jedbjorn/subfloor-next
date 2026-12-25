@@ -85,7 +85,7 @@ export async function units(page, browser, url, { project, title, question }, sh
     await button('Choose ' + role + ' model').click()
     await dialog.getByLabel('Provider').selectOption('claude')
     await pickModel(dialog, 'sonnet')
-    await button('Apply to sprint').click()
+    await button('Use this model').click()
   }
   await fits()
   await shot('units-launch')
@@ -156,7 +156,7 @@ export async function units(page, browser, url, { project, title, question }, sh
     await message(phone).fill(draft)
     await button('Choose lead model', phone).click()
     await phone.getByLabel('Provider').selectOption('claude')
-    await button('Apply to chat', phone).click()
+    await button('Use this model', phone).click()
     await live(phone, 3)
     await phone.context().setOffline(true)
     await phone.getByText(/Showing last known activity/).waitFor()

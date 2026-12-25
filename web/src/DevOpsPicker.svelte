@@ -32,7 +32,7 @@
         {#if standard.fallback}<div>Then {behind(standard.fallback).join(', ')}</div>{/if}
       {/if}
     </div>
-    <LeadFields role="OPS" search bind:provider bind:model bind:effort inherited={models.host(provider)} source="the server"/>
+    <LeadFields search bind:provider bind:model bind:effort inherited={models.host(provider)} source="the server"/>
     {#if issue}<p class="small warn" role="status">{issue}</p>{/if}
     <p class="small dim">Your next send shares recent chat history.</p>
     {#if keep}<Checkbox bind:checked={save}>Also use for new DevOps chats</Checkbox>{/if}

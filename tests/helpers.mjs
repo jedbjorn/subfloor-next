@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel, modelValue, pickPreset } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, data] = process.argv.slice(2)
@@ -92,10 +92,10 @@ try {
   assert(await mixed.isVisible())
   await wake.uncheck()
   await button('Build').click()
-  await page.getByLabel('Workload', { exact: true }).selectOption('big')
+  await pickPreset(page, 'big')
   await button('Choose lead model').click()
   await pickModel(page, 'lead')
-  await button('Apply to chat').click()
+  await button('Use this model').click()
   await mixed.click()
   assert(await allow.isDisabled())
   assert.equal(await dialog.getByRole('checkbox').count(), 3)
@@ -161,7 +161,7 @@ try {
   await size(320,680)
   await shot('phone-retry')
   await size(430,932)
-  await page.getByLabel('Workload', { exact:true }).selectOption('medium')
+  await pickPreset(page, 'medium')
   await retry.click()
   await ticket.getByText('Quick fix running', { exact:true }).waitFor()
   assert.equal(await mixed.count(), 0)
@@ -209,7 +209,7 @@ try {
   await size(1366,920)
   await page.goto(fresh(project))
   await button('Build').click()
-  await page.getByLabel('Workload', { exact: true }).selectOption('question')
+  await pickPreset(page, 'question')
   await message.fill('Correct the sum and add a regression test. MIXED-SERIES REV_TWO')
   await authorize(/Quick fix/, /Medium feature/)
   await button('Review and Live drive').click()

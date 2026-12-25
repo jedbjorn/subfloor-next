@@ -1,6 +1,4 @@
-import type { Role } from './api'
-import { models, workloads, type Lead, type Preset, type Provider, type Workload } from './models.svelte'
-import { workspace as ws } from './workspace.svelte'
+import { models, type Lead, type Provider } from './models.svelte'
 import { effortChoices } from './modelList'
 
 /** A lead as its fields hold it: empty is not chosen. */
@@ -41,37 +39,19 @@ export function choiceIssue(provider: Provider, model: string, effort: string, i
   }
 }
 
-type Choice = { provider: Provider; model: string; effort: string; sources: string[]; label?: string }
+type Choice = { provider: Provider; model: string; sources: string[]; label?: string }
 
-// Use only the open project's personal presets and the selected chat.
-// Usage.recent can include other projects, even projects with identical names.
-export function leadChoices(role: Role | 'OPS', workload?: Workload, chat = false) {
+// What DevOps can choose from: the server's own models. No project's presets or chats.
+export function leadChoices() {
   const options = new Map<string, Choice>()
   const profile = models.opencode
   const manual = profile?.status === 'configured' ? profile.models : []
-  function add(lead: Lead, source: string) {
-    const { provider, model } = lead
-    if (!model || (provider === 'opencode' && !manual.includes(model))) return
-    const effort = lead.effort && efforts(provider, model).includes(lead.effort) ? lead.effort : ''
-    const key = [provider, model, effort].join(' ')
-    const option = options.get(key)
-    if (!option) options.set(key, { provider, model, effort, sources: [source] })
-    else if (!option.sources.includes(source)) option.sources.push(source)
-  }
-  if (role !== 'OPS') {
-    const rank = (p: Preset) => p.role !== role ? 2 : p.workload !== workload ? 1 : 0
-    for (const preset of [...ws.data!.presets].sort((a, b) => rank(a) - rank(b))) {
-      const source = preset.role + ' · ' + workloads[preset.workload]
-      add(preset, source)
-      if (preset.fallback) add(preset.fallback, source + ' fallback')
-    }
-    if (chat) for (const run of [...ws.runs].reverse()) add(run, 'This chat')
-  }
-  // Avoid a second row for a model already listed with a saved effort.
   function offer(provider: Provider, model: string, source: string) {
-    const matches = [...options.values()].filter(o => o.provider === provider && o.model === model)
-    if (!matches.length) add({ provider, model, effort: null }, source)
-    else for (const option of matches) if (!option.sources.includes(source)) option.sources.push(source)
+    if (!model) return
+    const key = provider + ' ' + model
+    const option = options.get(key)
+    if (!option) options.set(key, { provider, model, sources: [source] })
+    else if (!option.sources.includes(source)) option.sources.push(source)
   }
   const host = models.host('codex')
   if (host.model !== 'Codex default') offer('codex', host.model, 'Host')

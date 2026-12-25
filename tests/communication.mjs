@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+import { keepUsual } from './model_field.mjs'
 import { openHelp } from './help.mjs'
 
 export async function communication(page, url, data, shot) {
@@ -119,6 +120,7 @@ export async function communication(page, url, data, shot) {
   assert.equal(new URL(feature).searchParams.get('conversation'), data.build)
   await page.setViewportSize({ width: 390, height: 844 })
   await button('Chat with DEV').click()
+  await keepUsual(page)
   await button('Docs').click()
   await page.getByRole('button', { name: /Spec #1 · Invoice totals/ }).click()
   const fromDraft = page.url()

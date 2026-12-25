@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
-import { pickModel, modelValue, runsOn } from './model_field.mjs'
+import { pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
 import { grouping } from './grouping.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
@@ -129,12 +129,11 @@ try {
   await submit('Close')
   await shot(page, 'stream-board')
   await click(ask)
-  await field(page, 'PLN workload').selectOption('medium')
+  await pickPreset(page, 'medium', 'Choose PLN model')
   await runsOn(button(page, 'Choose PLN model'), /planning-fixture/)
   await submit('Choose PLN model')
   await pickModel(page, 'split-test')
-  assert(await button(page, 'Send').isDisabled())
-  await submit('Apply to chat')
+  await submit('Use this model')
   await shot(page, 'stream-ask')
   assert.equal(requests.length, 0)
   const release = Promise.withResolvers()

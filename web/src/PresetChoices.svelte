@@ -6,7 +6,8 @@
   import { workloads, type Workload } from './models.svelte'
   import { ChoiceCards } from './lib/ui'
 
-  let { selected, choose }: { selected: Workload; choose: (workload: Workload) => void } = $props()
+  // `focus`: in a dialog, focus starts on the chosen one.
+  let { selected, choose, focus = false }: { selected?: Workload; choose: (workload: Workload) => void; focus?: boolean } = $props()
   const icons = { big: Layers, medium: Blocks, quick: Zap, question: MessageCircleQuestionMark }
   const lines = {
     big: 'Complex, multi-step work',
@@ -19,4 +20,4 @@
   }))
 </script>
 
-<ChoiceCards label="Model presets" {choices} value={selected} {choose}/>
+<ChoiceCards label="Model presets" {choices} value={selected} {focus} {choose}/>

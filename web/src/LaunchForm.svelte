@@ -96,7 +96,6 @@
     }
   }
   let v = $state<LaunchValues>(untrack(() => resume?.values ?? initial()))
-  let editing = $state({ DEV: false, REV: false, PLN: false })
   let more = $state(false)
   $effect(() => { mergeSettings.load(project.id, true) })
 
@@ -120,7 +119,6 @@
     if (!v.chosen.DEV) v.selection = usual('DEV', kind)
     if (!v.chosen.REV) v.reviewer = usual('REV', kind)
     if (!v.chosen.PLN) v.planner = usual('PLN', kind)
-    editing = { DEV: false, REV: false, PLN: false }
   }
   function choose(seat: 'DEV' | 'REV' | 'PLN', selection: Selection) {
     v.chosen[seat] = true
@@ -177,7 +175,6 @@
       return 'This chat has a newer turn. Review it before starting.'
     if (changed) return 'Settings changed. Check the current choices.'
     if (setup) return hasCheck ? 'Live drive needs a saved scenario.' : 'Review needs a saved dev check.'
-    if (editing.DEV || (review && editing.REV) || (planning && editing.PLN)) return 'Apply or cancel the model edit before starting.'
     const route = lead.issue ?? (review ? models.resolve('REV', v.reviewer).issue : undefined) ??
       (planning ? models.resolve('PLN', v.planner).issue : undefined)
     if (route) return route
@@ -254,13 +251,14 @@
 {#snippet seat(name: 'DEV' | 'REV' | 'PLN', selection: Selection)}
   <div class="seat">
     <RoleCode code={name}/>
-    <ModelPicker role={name} {sprint} build={!sprint} action bind:selection={() => selection, s => choose(name, s)}
-      bind:editing={editing[name]} previous={name === 'DEV' && target.conversation ? ws.runs.at(-1) : undefined}/>
+    <ModelPicker role={name} {sprint} build={!sprint} bind:selection={() => selection, s => choose(name, s)}
+      previous={name === 'DEV' && target.conversation ? ws.runs.at(-1) : undefined}/>
   </div>
 {/snippet}
 
 <svelte:window onkeydown={e => {
-  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !pending) { e.preventDefault(); void submit() }
+  // Not while the model dialog is open over the form.
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !pending && !(e.target as Element).closest?.('.picker dialog')) { e.preventDefault(); void submit() }
 }}/>
 
 <div class="launch">
@@ -348,9 +346,9 @@
       <div class="options">
         {#if sprint}
           <Checkbox checked={planning} disabled={(!hasCheck && !planning) || wake}
-            onchange={e => { editing.PLN = false; setPlan(e.currentTarget.checked) }}>Plan and conclude with PLN</Checkbox>
+            onchange={e => setPlan(e.currentTarget.checked)}>Plan and conclude with PLN</Checkbox>
           <Checkbox checked={v.review} disabled={(!hasCheck && !v.review) || wake}
-            onchange={e => { editing.REV = false; setReview(e.currentTarget.checked) }}>Independent review with REV</Checkbox>
+            onchange={e => setReview(e.currentTarget.checked)}>Independent review with REV</Checkbox>
         {/if}
         {#if review}
           <Checkbox checked={!!v.repairs} onchange={e => v.repairs = e.currentTarget.checked ? 1 : 0}>Automatic repair</Checkbox>
@@ -402,7 +400,7 @@
 
 <style>
   .launch { display: contents }
-  .launch :global(dialog) { width: min(620px, 94vw) }
+  .launch > :global(dialog) { width: min(620px, 94vw) }
   .fields { gap: 16px; overflow-wrap: anywhere }
   .head { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px }
   .summary { font-size: 14px; color: var(--ink); line-height: 1.45 }

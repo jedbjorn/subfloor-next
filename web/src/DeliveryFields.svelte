@@ -11,14 +11,12 @@
     maxUnits: UnitLimit
     reviewer: Selection
     planner: Selection
-    editingRev: boolean
-    editingPln: boolean
     /** YOLO: deliver without stopping to ask. */
     yolo: boolean
   }
   export function initialReview(full: boolean): ReviewChoice {
     return {
-      review: full, plan: full, drive: false, repairs: 1, maxUnits: 1, editingRev: false, editingPln: false, yolo: false,
+      review: full, plan: full, drive: false, repairs: 1, maxUnits: 1, yolo: false,
       planner: { workload: 'big' }, reviewer: { workload: 'big' },
     }
   }
@@ -48,7 +46,6 @@
     if (!enabled) {
       choice.plan = choice.drive = choice.yolo = false
       choice.maxUnits = 1
-      choice.editingRev = choice.editingPln = false
     }
   }
 </script>
@@ -82,7 +79,7 @@
       <Checkbox disabled={!hasCheck && !choice.review} checked={choice.review}
         onchange={e => review(e.currentTarget.checked)}>Independent review with REV</Checkbox>
       {#if choice.review}
-        <ModelPicker role="REV" bind:selection={choice.reviewer} build bind:editing={choice.editingRev}/>
+        <ModelPicker role="REV" bind:selection={choice.reviewer} build/>
         <Checkbox checked={!!choice.repairs}
           onchange={e => choice.repairs = e.currentTarget.checked ? 1 : 0}>Automatic repair</Checkbox>
         <span class="dim small">{choice.repairs ? `Repairs until REV approves. Asks you after ${rounds} rounds, then every 3.` : 'Stops at the first request for changes.'}</span>

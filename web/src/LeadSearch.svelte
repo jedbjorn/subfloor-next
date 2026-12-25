@@ -1,16 +1,15 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
   import Search from '@lucide/svelte/icons/search'
   import Check from '@lucide/svelte/icons/check'
-  import type { Role } from './api'
-  import { models, providers, type FamilyRefresh as RefreshReceipt, type Provider, type Workload } from './models.svelte'
+  import { models, providers, type FamilyRefresh as RefreshReceipt, type Provider } from './models.svelte'
   import { leadChoices } from './leadChoices'
   import FamilyRefresh from './FamilyRefresh.svelte'
   import { compact } from './viewport.svelte'
 
-  let { role, workload, chat, provider, model, effort, choose }: {
-    role: Role | 'OPS'; workload?: Workload; chat: boolean; provider: Provider; model: string; effort: string
-    choose: (provider: Provider, model: string, effort: string) => void
+  // DevOps: every model its server offers, in one searchable list.
+  let { provider, model, choose }: {
+    provider: Provider; model: string
+    choose: (provider: Provider, model: string) => void
   } = $props()
   let query = $state('')
   let refreshed = $state.raw<RefreshReceipt>()
@@ -18,21 +17,13 @@
     && !models.list('codex')?.models.length && !models.listing.codex)
   let search: HTMLInputElement
   let list: HTMLDivElement
-  let options = $derived(leadChoices(role, workload, chat))
+  let options = $derived(leadChoices())
   let results = $derived.by(() => {
     const terms = query.toLowerCase().trim().split(/\s+/)
     return options.filter(option => {
-      const text = [providers[option.provider], option.model, option.label, option.effort, ...option.sources].join(' ').toLowerCase()
+      const text = [providers[option.provider], option.model, option.label, ...option.sources].join(' ').toLowerCase()
       return terms.every(term => text.includes(term))
     })
-  })
-
-  // The project header normally has the cache already. OPS can open before
-  // the first project exists. The host reads a CLI's list only when its
-  // cached copy is old.
-  onMount(() => {
-    if (!models.data || models.error) void models.read()
-    void models.loadAvailable()
   })
 
   function navigate(event: KeyboardEvent, index: number) {
@@ -52,23 +43,21 @@
 <div class="catalog">
   <div class="search">
     <Search size={16}/>
-    <input type="search" aria-label="Search models" placeholder={compact.current || role === 'OPS' ? 'Search models' : 'Search by model, provider or role'}
+    <input type="search" aria-label="Search models" placeholder="Search models"
       bind:this={search} bind:value={query} data-focus={!compact.current || undefined}
       autocomplete="off" autocapitalize="off" spellcheck="false"
       onkeydown={e => navigate(e, -1)} oninput={() => { list.scrollTop = 0 }}/>
   </div>
   <div class="results" role="group" aria-label="Model choices" bind:this={list}>
     {#each results as option, i}
-      {const selected = $derived(provider === option.provider && model === option.model && (!option.effort || effort === option.effort))}
+      {const selected = $derived(provider === option.provider && model === option.model)}
       <button type="button" aria-pressed={selected} tabindex={i ? -1 : 0}
-        onkeydown={e => navigate(e, i)} onclick={() => choose(option.provider, option.model, option.effort)}>
+        onkeydown={e => navigate(e, i)} onclick={() => choose(option.provider, option.model)}>
         <span class="grow">
           <strong>{option.model}</strong>
           <small>{[option.label, ...option.sources].filter(Boolean).join(' · ')}</small>
         </span>
-        <span class="provider">{providers[option.provider]}
-          {#if option.effort}<small>{option.effort} effort</small>{/if}
-        </span>
+        <span class="provider">{providers[option.provider]}</span>
         {#if selected}<Check size={16}/>{/if}
       </button>
     {:else}

@@ -120,7 +120,7 @@
       <ListChecks size={16}/> <span class="jobs-title">Jobs</span>
       {#if ws.project!.active_jobs}<span class="mono accent">{ws.project!.active_jobs}</span>{/if}
     </Button>
-    <Button variant="primary" onclick={() => open(selectedRole || 'DEV')}><Plus size={16}/> New chat</Button>
+    <Button variant="primary" onclick={() => ws.askNewChat(selectedRole || 'DEV')}><Plus size={16}/> New chat</Button>
   {/snippet}
   {#if ws.syncMessage}
     <div class="sync-notice row small warn" role="status">
