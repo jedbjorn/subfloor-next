@@ -28,6 +28,9 @@ pub(crate) fn routes() -> Router<App> {
 
 type Actor = Extension<Operator>;
 
+/// The largest file sent in one piece.
+const SMALL: i64 = 1 << 20;
+
 #[derive(Deserialize)]
 struct Named {
     path: String,
@@ -117,26 +120,34 @@ async fn download(
             .bind(&q.path)
             .fetch_one(&app.db)
             .await?;
-    let file = tokio::fs::File::open(Project::of(&app, id).object(&sha256))
+    let mut file = tokio::fs::File::open(Project::of(&app, id).object(&sha256))
         .await
         .map_err(|_| missing())?;
-    let parts = futures_util::stream::unfold(file, |mut file| async move {
-        let mut part = vec![0; 64 * 1024];
-        match file.read(&mut part).await {
-            Ok(0) => None,
-            Ok(n) => {
-                part.truncate(n);
-                Some((Ok(part), file))
+    // A small file leaves with its headers. Streamed, its bytes would wait for
+    // the client to acknowledge those, some 40 ms a file.
+    let body = if size <= SMALL {
+        let mut all = Vec::new();
+        file.read_to_end(&mut all).await.map_err(|_| missing())?;
+        Body::from(all)
+    } else {
+        Body::from_stream(futures_util::stream::unfold(file, |mut file| async move {
+            let mut part = vec![0; 64 * 1024];
+            match file.read(&mut part).await {
+                Ok(0) => None,
+                Ok(n) => {
+                    part.truncate(n);
+                    Some((Ok(part), file))
+                }
+                Err(e) => Some((Err(e), file)),
             }
-            Err(e) => Some((Err(e), file)),
-        }
-    });
+        }))
+    };
     let name = q.path.rsplit('/').next().unwrap_or_default();
     let disposition = format!(
         "attachment; filename*=UTF-8''{}",
         crate::files::encoded(name)
     );
-    let mut response = Body::from_stream(parts).into_response();
+    let mut response = body.into_response();
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
