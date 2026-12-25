@@ -322,6 +322,20 @@ def host_pull(root, method, route):
     if (root / "github-down").exists():
         print("error connecting to api.github.com", file=sys.stderr)
         sys.exit(1)
+    if (root / "gh-no-login").exists():
+        print("To get started with GitHub CLI, please run:  gh auth login", file=sys.stderr)
+        sys.exit(4)
+    # The repositories this sign-in may push to (git_status.py).
+    named = re.fullmatch(r"/repos/([\w-]+/[\w.-]+)", route)
+    if named and (root / "can-push.json").exists():
+        assert method == "GET"
+        name = json.loads((root / "can-push.json").read_text()).get(named.group(1).lower())
+        if name is None:
+            answer(404, {}, {"message": "Not Found"})
+        else:
+            answer(200, {}, {"id": 1, "full_name": name or named.group(1), "default_branch": "main", "private": True,
+                             "url": f"https://api.github.com/repos/{name}", "permissions": {"push": bool(name), "pull": True}})
+        return True
     listed = json.loads(pulls.read_text()) if pulls.exists() else []
     for pull in listed:
         # A PR's head is its branch: a later push moves it.
@@ -417,6 +431,27 @@ def host_pull(root, method, route):
     return False
 
 
+def open_pulls(root, body, listed):
+    """The one question about a repository's open pull requests: those of
+    pulls.json, and what open-pulls.json has by repository."""
+    assert "mutation" not in body["query"] and set(body["variables"]) == {"owner", "name"}, body
+    name = body["variables"]["owner"] + "/" + body["variables"]["name"]
+    nodes = [{"number": p["number"], "title": p["title"], "isDraft": p["draft"], "headRefOid": p["head"]["sha"],
+              "mergeStateStatus": "UNKNOWN", "author": {"login": "example"}, "statusCheckRollup": None,
+              "latestOpinionatedReviews": {"nodes": []}} for p in listed if p["state"] == "open" and name == REPO]
+    extra = root / "open-pulls.json"
+    more = json.loads(extra.read_text()).get(name, {}) if extra.exists() else {}
+    if more.get("error"):
+        print("HTTP/2.0 200 OK\r\n")
+        print(json.dumps({"data": {"repository": None}, "errors": [{"type": more["error"], "message": "no"}]}))
+        print("gh: no", file=sys.stderr)
+        sys.exit(1)
+    nodes += more.get("nodes", [])
+    print("HTTP/2.0 200 OK\r\n")
+    print(json.dumps({"data": {"repository": {"nameWithOwner": name, "pullRequests": {
+        "totalCount": len(nodes) + more.get("beyond", 0), "nodes": nodes}}}}))
+
+
 def merging(root, method, route, listed, pulls, remote):
     """The host's merge (merge.py): mark ready, merge by squash with the
     expected head, delete its sf/ branch, and the commits it reads back.
@@ -440,6 +475,9 @@ def merging(root, method, route, listed, pulls, remote):
     if route == "graphql":
         assert method == "POST"
         body = json.loads(sys.stdin.read())
+        if body["query"].startswith("query("):
+            open_pulls(root, body, listed)
+            return True
         assert set(body) == {"query", "variables"} and set(body["variables"]) == {"id"}, body
         assert body["query"].startswith("mutation($id:ID!){markPullRequestReadyForReview(")
         with (root / "watch.lock").open("a") as lock:

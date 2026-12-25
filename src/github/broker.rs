@@ -85,7 +85,7 @@ pub(crate) enum Write<'a> {
         kept: &'a str,
     },
     /// Mark a draft PR ready for review: one fixed GraphQL mutation on the
-    /// node ID GitHub gave for that PR. Nothing else goes to GraphQL.
+    /// node ID GitHub gave for that PR. No other change goes to GraphQL.
     MarkReady {
         node: &'a str,
     },
@@ -132,9 +132,26 @@ pub(crate) enum Write<'a> {
     },
 }
 
-/// The one GraphQL document the host ever sends.
+/// The one GraphQL change the host ever sends.
 const MARK_READY: &str = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id})\
 {pullRequest{number isDraft repository{nameWithOwner}}}}";
+
+/// The one GraphQL question it asks: the open pull requests with what decides
+/// how each stands, in one call where REST needs three for each of them.
+const OPEN_PULLS: &str = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){\
+nameWithOwner pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){\
+totalCount nodes{number title isDraft headRefOid mergeStateStatus author{login} \
+statusCheckRollup{state} latestOpinionatedReviews(first:20){nodes{state commit{oid}}}}}}}";
+
+/// What the server's GitHub sign-in may do with a repository.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Access {
+    /// Push to it, under the name GitHub has for it now.
+    Push(String),
+    /// Not even see it, or only read it.
+    NoPush,
+    SignedOut,
+}
 
 /// Where a write goes: a fixed path in the bound repository, or GraphQL.
 #[derive(Debug, PartialEq)]
@@ -777,16 +794,64 @@ impl Repository<'_> {
     }
 
     async fn watched_page(&self, path: &str) -> Result<Answer, Failure> {
+        let args = arguments("GET", false, &self.route(path));
+        self.sorted(args, &[], Duration::from_secs(8)).await
+    }
+
+    /// The repository's open pull requests, the last changed first: at most
+    /// 50 rows and how many there are.
+    pub(crate) async fn open_pulls(&self) -> Result<(Vec<Value>, i64), Failure> {
+        let (owner, name) = self.name.split_once('/').ok_or(Failure::AccessLost)?;
+        let ask = serde_json::json!({
+            "query": OPEN_PULLS, "variables": { "owner": owner, "name": name },
+        });
+        let args = arguments("POST", true, "graphql");
+        let mut answer = self
+            .sorted(args, ask.to_string().as_bytes(), Duration::from_secs(20))
+            .await?
+            .value;
+        listing(self.name, &mut answer)
+    }
+
+    /// Whether this sign-in may push to the repository. Asked before there
+    /// is a connection, so there is no binding to recheck.
+    pub(crate) async fn access(&self) -> Result<Access, Failure> {
+        if !valid_repository(self.name) {
+            return Ok(Access::NoPush);
+        }
+        let mut cmd = self.command().await;
+        cmd.0.args(arguments("GET", false, &self.route("")));
+        let raw = timeout(
+            Duration::from_secs(8),
+            process::execute(&mut cmd.0, &[], |pipe| process::capture(pipe, 1024 * 1024)),
+        )
+        .await;
+        cmd.finish().await;
+        let Ok(Ok((_, out, err))) = raw else {
+            return Err(Failure::Unreachable);
+        };
+        usable(
+            &String::from_utf8_lossy(&out.bytes),
+            &String::from_utf8_lossy(&err.bytes),
+        )
+    }
+
+    async fn sorted(
+        &self,
+        args: Vec<String>,
+        input: &[u8],
+        wait: Duration,
+    ) -> Result<Answer, Failure> {
         match self.bound(None).await {
             Ok(true) => {}
             Ok(false) => return Err(Failure::AccessLost),
             Err(_) => return Err(Failure::Unreachable),
         }
         let mut cmd = self.command().await;
-        cmd.0.args(arguments("GET", false, &self.route(path)));
+        cmd.0.args(args);
         let raw = timeout(
-            Duration::from_secs(8),
-            process::execute(&mut cmd.0, &[], |pipe| {
+            wait,
+            process::execute(&mut cmd.0, input, |pipe| {
                 process::capture(pipe, 4 * 1024 * 1024)
             }),
         )
@@ -1038,6 +1103,58 @@ fn append(whole: &mut Value, page: Value) -> Result<()> {
         _ => anyhow::bail!("missing list"),
     }
     Ok(())
+}
+
+/// The open pull requests in a GraphQL answer about exactly this repository.
+/// GraphQL says 200 also when it refuses.
+fn listing(repository: &str, answer: &mut Value) -> Result<(Vec<Value>, i64), Failure> {
+    let refused = |kind: &str| {
+        answer["errors"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|e| e["type"] == kind))
+    };
+    if refused("RATE_LIMITED") {
+        return Err(Failure::RateLimited(None));
+    }
+    if refused("NOT_FOUND") || refused("FORBIDDEN") {
+        return Err(Failure::AccessLost);
+    }
+    let found = &mut answer["data"]["repository"];
+    match found["nameWithOwner"].as_str() {
+        Some(name) if name.eq_ignore_ascii_case(repository) => {}
+        // It has another name now: the connection does not hold.
+        Some(_) => return Err(Failure::AccessLost),
+        None => return Err(Failure::Unreachable),
+    }
+    let total = found["pullRequests"]["totalCount"].as_i64();
+    match (found["pullRequests"]["nodes"].take(), total) {
+        (Value::Array(rows), Some(total)) => Ok((rows, total)),
+        _ => Err(Failure::Unreachable),
+    }
+}
+
+/// What GitHub's answer about a repository says of this sign-in.
+fn usable(raw: &str, stderr: &str) -> Result<Access, Failure> {
+    let reply = match answered(raw, stderr) {
+        Ok(reply) => reply,
+        // `gh` without a sign-in never asks GitHub.
+        Err(Failure::AccessLost) => return Ok(Access::SignedOut),
+        Err(failure) => return Err(failure),
+    };
+    let may = &reply.body["permissions"];
+    match (reply.status, reply.body["full_name"].as_str()) {
+        (200, Some(name))
+            if valid_repository(name)
+                && may["push"] == true
+                && reply.body["archived"] != true
+                && reply.body["disabled"] != true =>
+        {
+            Ok(Access::Push(name.into()))
+        }
+        (200 | 403 | 404 | 451, _) => Ok(Access::NoPush),
+        (401, _) => Ok(Access::SignedOut),
+        _ => Err(Failure::Unreachable),
+    }
 }
 
 /// The watcher reads a pull request by number and its head's checks. It
@@ -1304,6 +1421,54 @@ mod tests {
             (update.0, update.1, update.3),
             ("PATCH", Target::Repo("pulls/7".into()), 200)
         );
+    }
+
+    #[test]
+    fn only_a_sign_in_that_may_push_connects() {
+        let answer = |status: u16, body: &str| format!("HTTP/2.0 {status} X\r\nA: b\r\n\r\n{body}");
+        let repo = |push: bool, archived: bool| {
+            answer(
+                200,
+                &format!(
+                    r#"{{"full_name":"Example/Calculator","archived":{archived},"permissions":{{"push":{push}}}}}"#
+                ),
+            )
+        };
+        let push = Access::Push("Example/Calculator".into());
+        assert_eq!(usable(&repo(true, false), ""), Ok(push));
+        assert_eq!(usable(&repo(false, false), ""), Ok(Access::NoPush));
+        assert_eq!(usable(&repo(true, true), ""), Ok(Access::NoPush));
+        assert_eq!(usable(&answer(200, "{}"), ""), Ok(Access::NoPush));
+        assert_eq!(usable(&answer(404, "{}"), ""), Ok(Access::NoPush));
+        assert_eq!(usable(&answer(401, "{}"), ""), Ok(Access::SignedOut));
+        let hint = "To get started with GitHub CLI, please run:  gh auth login";
+        assert_eq!(usable("", hint), Ok(Access::SignedOut));
+        assert_eq!(usable("", "no route"), Err(Failure::Unreachable));
+        assert_eq!(usable(&answer(502, ""), ""), Err(Failure::Unreachable));
+    }
+
+    #[test]
+    fn the_open_pull_requests_are_one_fixed_question_about_one_repository() {
+        assert!(OPEN_PULLS.starts_with("query(") && !OPEN_PULLS.contains("mutation"));
+        let whole = || {
+            serde_json::json!({"data":{"repository":{"nameWithOwner":"Example/Calculator",
+            "pullRequests":{"totalCount":60,"nodes":[{"number":7}]}}}})
+        };
+        let (rows, total) = listing(REPO, &mut whole()).unwrap();
+        assert_eq!((rows.len(), total), (1, 60));
+        assert_eq!(
+            listing("example/other", &mut whole()),
+            Err(Failure::AccessLost)
+        );
+        for (kind, failure) in [
+            ("NOT_FOUND", Failure::AccessLost),
+            ("FORBIDDEN", Failure::AccessLost),
+            ("RATE_LIMITED", Failure::RateLimited(None)),
+            ("OTHER", Failure::Unreachable),
+        ] {
+            let mut no = serde_json::json!({"data":{"repository":null},"errors":[{"type":kind}]});
+            assert_eq!(listing(REPO, &mut no), Err(failure), "{kind}");
+        }
     }
 
     #[test]

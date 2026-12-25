@@ -220,6 +220,7 @@ Open **Check in** from the app header or the Linux tray. The drawer covers the p
 - **Questions for you** includes [open questions](#answer-questions) of every role and leads that have stopped. **Answer in chat** opens the chat that asked with its questions. For a stopped lead, choose **Reply in chat** to read the conversation. Sending starts a new paid request. Check any partial change in **Review** before choosing the next assignment.
 - **Active** opens a running or queued assignment. Use **Steer** while its lead is taking live input.
 - **Recent issues** shows blocked and failed turns from the last 24 hours. Open the chat or review to check the reason, evidence and next step. Opening it, or checking the box beside its name, dismisses it on all your devices. Background commands have their own **Jobs** view.
+- **Pull requests** comes last and lists every open one of the project's repository, also those nobody opened through Subfloor. **All projects** groups them by project. Finished work of yours without a pull request stands first. An entry leads to GitHub; one from your own chat also opens the chat. The list is at most about a minute old when you open the drawer. When GitHub doesn't answer, the last list stays, with the time it was read.
 
 Reviewed work stops only for a sign-in from you. Its last reply then ends with a line beginning `Question for you:`. Stopping preserves any partial candidate. The host skips further handoffs and records no successful timing outcome for the blocked turn. Once you queue another turn in that chat, the question leaves the drawer. **Set aside** hides one question while keeping the original answer in chat. Opening the drawer, setting a question aside or walking away starts no work.
 
@@ -292,7 +293,7 @@ Subfloor cleans up temporary check, live-drive and inspection resources and proc
 The server clears a chat's worktree away without a question or an agent turn. The chat, its patches, reports and outputs stay as they are, and the next turn gets its folder back at the same path.
 
 - **Merged work**: right after the merge, once the integration check and PLN's conclusion are through. A pull request merged on GitHub counts, and so does work you merged by hand when its approved files are a commit of the local default branch. The units of a sprint and its private branch go too. The next turn starts from the current default branch.
-- **Other work**: when you close the chat, or after seven days without a turn. The server first saves its state, checks that the saved patch gives exactly the same files, and puts them back when the chat goes on. A chat's saved work has no end date.
+- **Other work**: when you close the chat, or after seven days without a turn. The server first saves its state, checks that the saved patch gives exactly the same files, and puts them back when the chat goes on or you open a pull request. A chat's saved work has no end date.
 
 Changes in merged work that are neither in the merge nor in the run's patch are saved as one patch for 30 days: download it in **Review**. Over 64 MiB, or with a value of the vault in it, they go, and Review names the files with their sizes. Other work over that size, or with a Git repository or changed submodule of its own inside, keeps its worktree. Ignored files such as dependencies, build output and `.env` files are never saved: install or create them again. A commit on no branch is kept, a staged state is not.
 
@@ -418,7 +419,7 @@ The key stays the same from release to release; its fingerprint is under **Setti
 
 CI starts **Off**. A project can plan, build, review, verify and export the candidate without connecting to GitHub. Connect when you want Subfloor to open the PRs, unreviewed drafts included, or compare an existing PR with it. Subfloor writes only its own `sf/` branches and PRs, and merges one only on your word. Repository rules stay with GitHub.
 
-1. The server owner first reviews access with the project. At the server, open **Settings → GitHub** and enter the exact `owner/repository` on GitHub.com. The server uses its operator's GitHub CLI. Connecting lets project members check PR numbers for their own approved runs, including private repository metadata and enabled check names and results. The owner should grant this only to a team entitled to those details.
+1. A project whose folder has a GitHub.com `origin` [connects by itself](#how-a-project-connects). Otherwise the server owner opens **Settings → GitHub** at the server and enters the exact `owner/repository` on GitHub.com. The server uses its operator's GitHub CLI. A connection lets project members check PR numbers for their own approved runs, including private repository metadata and enabled check names and results. The owner should add only people entitled to those details, or disconnect the repository.
 2. In your approved run, open **Git handoff → Existing PR**. Once you have a PR for that work, enter its number and choose **Check PR**. Opening the panel reads stored information. An explicit check uses the [GitHub CLI API](https://cli.github.com/manual/gh_api) to read the [pull request](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) and [head commit](https://docs.github.com/en/rest/commits/commits#get-a-commit). The host reads the PR again to detect changes during the check.
 3. Look at the time, the result and the base and tree IDs. A match needs an open, non-draft PR in the same repository, so mark a Subfloor draft ready first. The current base must match the approved base, and so must the head commit's sole parent. On a PR Subfloor opened, its own commits from earlier rounds may lie between. The head's tree must match the reviewed tree. Any other multi-commit branch, moved base, fork or edited result needs a different handoff or a new verification.
 4. For CI, the project admin can switch from **Off** to **Advisory** or **Required**. Advisory reports available results without blocking an otherwise matching handoff. Required uses up to 16 selected checks and blocks readiness on a missing, pending, unsuccessful, ambiguous or unknown required result. The project still handles its own repository rules. To pick real names and identifiers, save **Advisory** first. After checking a PR, select **Edit project CI → Required**. Choose **Require** beside each intended check, then **Save project CI** and **Refresh PR**. Changing the settings invalidates older readings.
@@ -439,6 +440,29 @@ The local CLI uses the same saved connection and private run receipts. The IDs a
 ./scripts/subfloor cli pr RUN_ID
 ./scripts/subfloor cli github PROJECT_ID --disconnect
 ```
+
+### How a project connects
+
+When a project is added, and once for earlier projects that never had a connection, the server reads the `origin` remote of the project's folder. It connects the repository if it is on GitHub.com and the server's `gh` sign-in may push to it. The settings are those of a connection by hand: CI is off and the merge question is open. **Settings → General** and **Settings → GitHub** then say **Found in the project folder**. Nothing is pushed for work that finished earlier.
+
+Otherwise the project stays unconnected, and **Settings → GitHub** says why: no GitHub remote, no push access, not signed in, or GitHub didn't answer. The server looks again when you open the project or its pull requests, at most every few minutes. Connecting by hand works as before.
+
+An existing connection never changes by itself, even if the remote does. A repository you disconnect stays disconnected. Once a project has other members, the server keeps the name it read first, because their agents can write to the folder's Git settings. If you add a remote after that, connect it by hand.
+
+### Whether a chat's work is merged
+
+In the chat list, a Git icon takes the place of the check once a chat with changes is finished. A chat that works, waits for you or is blocked keeps its own status, with the icon beside it.
+
+| Icon | Meaning |
+| --- | --- |
+| Yellow | Not settled: a draft, not reviewed, checks waiting or running, merge conflicts, behind or blocked, new commits since approval, or GitHub can't be read. Also approved work with no pull request. |
+| Red | A check failed. |
+| Green | Reviewed, and the checks passed or there are none. Ready to merge. |
+| Purple | Merged. |
+| Grey | Closed without merging. |
+| No colour, with a red X | The project isn't connected to GitHub. Select it to connect. |
+
+With several pull requests, the icon shows the most serious one that isn't merged. Point at it for the list, or select it to keep the list open; each entry leads to GitHub. **No pull request** leads to **Git handoff**, where you open one. Work you merged outside Subfloor counts as merged once its exact approved tree is on the default branch the server's checkout knows.
 
 ## Verify the integrated commit on dev
 

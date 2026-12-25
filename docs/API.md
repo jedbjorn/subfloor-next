@@ -38,11 +38,11 @@ type Role = 'DEV' | 'ADM' | 'PLN' | 'REV'
 type Project = {
   id:string, name:string, path:string, mode:'solo'|'small'|'large', role:'admin'|'user', shared:boolean,
   dev:string, machine_id:string, environment_revision:number, verify:string, live_drive:string,
-  plan_revision:number, active_jobs:number, seats:Seat[]
+  plan_revision:number, active_jobs:number, seats:Seat[], github:object
 }
 // Open and draining seats. A draining seat takes no new turns and closes once its work ends.
 type Seat = { role:'PLN'|'DEV'|'REV', lane:number, state:'open'|'draining', busy:boolean }
-type Thread = { id:string, title:string, updated_at:string, role:Role, lane:number|null, status:Status, kind:Kind, preview:string, question?:string, live_question_id?:string }
+type Thread = { id:string, title:string, updated_at:string, role:Role, lane:number|null, status:Status, kind:Kind, preview:string, question?:string, live_question_id?:string, git?:object }
 type State = {
   server_ms:number, is_owner:boolean, user:string, model:string, effort:string,
   projects:Project[], project_id:string|null, invitations:object[], presets:object[], questions:number,
@@ -80,7 +80,7 @@ type Run = {
 | Method and path | Request and result |
 | --- | --- |
 | GET `/status` | `{running:number,action_needed:number}` for the operator's active/attention counts, including jobs. |
-| GET `/check-in` | Returns `{questions,active,recent,totals}` for the operator’s latest turns across current memberships. The server owner also receives their private DevOps turns before or after creating a project. Each list has up to 100 entries with run, project and conversation IDs, project name, title, role, kind, status, progress, optional question, update time and cancellation request. For `role=OPS`, `project_id` and `project_name` are absent for the server's DevOps and set for a project admin's own. Use the `conversation_id` with `/ops`. The totals cover all matches. Recent issues cover the last 24 hours. `merges` lists pull requests whose merge waits on the person: `wait` is `approval` or `blocked` (on GitHub) or `yours` (their word here), then with the sprint's `unit` and `starts`, the units that wait for it. |
+| GET `/check-in` | Returns `{questions,active,recent,totals}` for the operator’s latest turns across current memberships. The server owner also receives their private DevOps turns before or after creating a project. Each list has up to 100 entries with run, project and conversation IDs, project name, title, role, kind, status, progress, optional question, update time and cancellation request. For `role=OPS`, `project_id` and `project_name` are absent for the server's DevOps and set for a project admin's own. Use the `conversation_id` with `/ops`. The totals cover all matches. Recent issues cover the last 24 hours. Pull requests come from [`GET /pull-requests`](#github-handoff-and-ci). `merges` lists pull requests whose merge waits on the person: `wait` is `approval` or `blocked` (on GitHub) or `yours` (their word here), then with the sprint's `unit` and `starts`, the units that wait for it. |
 | POST `/runs/{id}/set-aside` | `{}` hides this operator’s stopped question on the named run, or dismisses that run’s failed or blocked turn from Check in, including an owner’s OPS turn. Idempotent. It keeps the run and does not affect a newer question or failure, or dispatch work. |
 | GET `/questions` | This operator's [questions](#questions) from agents. |
 | POST `/questions/submit` | Answers, hands back or defers questions, once per submission ID. |
@@ -437,10 +437,13 @@ Pausing blocks new Builds and sprints with HTTP 409. Previously accepted work ca
 
 ## GitHub handoff and CI
 
-All reads of the local API use the current membership. Opening settings or a receipt reads only local state. Subfloor reads GitHub on an explicit check.
+All reads of the local API use the current membership. Opening settings or a receipt reads only local state. Subfloor reads GitHub on an explicit check, for the pull requests it opened, for the open ones in Check in, and to connect a project.
 
 - `GET /projects/{id}/github` returns `{revision,repository,ci,required,can_bind,can_edit}`. The server owner can connect a repository by `owner/repo`. A project admin can edit CI on a connected project. `POST` to the same route with the saved `revision`, `repository`, `ci` and `required`. Set the repository to an empty string, CI to off and requirements to an empty array to disconnect.
 - CI modes are `off`, `advisory` and `required`. Required mode takes 1–16 distinct entries in `required`, otherwise leave it empty. Each has `source:"check"|"status"`, numeric `issuer` (app or creator ID) and exact `name`.
+- A project whose checkout names a GitHub.com `origin` the server's sign-in may push to connects by itself, unless it was disconnected. Each project in `GET /state` has `github:{repository,adopted,found,reason?}`: the connected repository or an empty string, whether it came from the checkout, what the checkout names, and why there is no connection (`no_remote`, `no_access`, `signed_out`, `unreachable` or `disconnected`).
+- `GET /pull-requests?project={id}` returns `{projects:[{id,name,github,work,pulls,more,read_at,reading,problem}]}`, without `project` for all of the caller's projects. `pulls` are the repository's open pull requests, up to 50, with `more` counting the rest: `number,title,url,author,state,draft,reviewed,head_moved,checks,mergeable,problem`, and `conversation_id` for one from the caller's own chat. `work` is the caller's approved work without a pull request. The answer comes from the server's cache; `reading` says a new read is under way, and `wait=true` waits for it. `problem` is `{kind,since}` while GitHub can't be read.
+- A conversation in `GET /state` has `git:{pulls?,work?}` when its work changed files. `pulls` has the same fields plus `run`. `work` is `{run,stands}` for the latest finished work without a pull request: `changed`, `approved` or `merged` (its approved tree is on the default branch the checkout knows).
 - `GET /runs/{id}/github` returns `{settings,base,tree,receipt,previous}` to the owner of the approved run. Base and tree are the approved local IDs. The last checked PR and an earlier one, when present, are private receipts.
 - `POST /runs/{id}/github` accepts `{revision,number,expected}` with the project settings revision, PR number and displayed receipt ID (null on first use). Check or replace a PR explicitly. Refresh on a conflict. Receipts include `id,number,checked_ms,stale,ready,result,head,tree,base,ci,checks`. The time is in Unix milliseconds. Treat an old or interrupted check as historical. Readiness is an observation at the recorded time. It grants no merge authority.
 - `GET /runs/{id}/github/open` returns `{pull_request,repository,blocked,watch}` to the owner of the approved run. `blocked` is a one-line reason when the repository isn't on GitHub or isn't connected. `POST` with `{}` pushes the approved tree to a new `sf/` branch and opens a draft PR, unless the server did so before review. `pull_request` holds `repository,number,url,branch,head,base,tree,draft,state,opened_at`. A second call returns the stored PR without calling GitHub. A refused push, a signed-out `gh` or a branch holding other commits returns 409 with one line and stores nothing.

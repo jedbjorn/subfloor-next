@@ -9,7 +9,13 @@
 //! one finds the folder in place or waits here until it is.
 mod shared;
 
-use crate::{App, conductor::parallel, github::watch::secs, runner, runner::keep, vault::scrub};
+use crate::{
+    App,
+    conductor::parallel,
+    github::watch::secs,
+    runner::{self, follow, keep},
+    vault::scrub,
+};
 use anyhow::{Context, Result, ensure};
 use sqlx::PgPool;
 use std::{
@@ -148,6 +154,23 @@ pub(crate) async fn open_for(app: &App, run: Uuid) -> Result<Opened> {
     open(app, chat).await
 }
 
+/// Before a pull request for work whose files were saved and cleared away:
+/// put them back, for whatever GitHub's checks and people ask next. Work that
+/// is merged has nothing to put back.
+pub(crate) async fn put_back(app: &App, run: Uuid) -> Result<()> {
+    let saved: Option<Uuid> = sqlx::query_scalar(
+        "SELECT s.conversation_id FROM worktree_states s JOIN runs r ON r.conversation_id=s.conversation_id
+         WHERE r.id=$1 AND s.restored_at IS NULL AND s.tree IS NOT NULL",
+    )
+    .bind(run)
+    .fetch_optional(&app.db)
+    .await?;
+    if let Some(chat) = saved {
+        open(app, chat).await?;
+    }
+    Ok(())
+}
+
 /// What the database says about a chat that has a folder.
 #[derive(sqlx::FromRow, Clone)]
 struct Facts {
@@ -262,9 +285,9 @@ struct Memory {
     /// Folders it could not clear away: when to try again, and how often it did.
     later: HashMap<Uuid, (Instant, u32)>,
     /// By run: where the default branch was, and the commit with its tree.
-    seen: HashMap<Uuid, (String, Option<String>)>,
+    seen: HashMap<Uuid, (Vec<String>, Option<String>)>,
     /// In this look: where each project's default branch is.
-    tips: HashMap<PathBuf, String>,
+    heads: HashMap<PathBuf, Vec<String>>,
 }
 
 impl Memory {
@@ -280,21 +303,21 @@ impl Memory {
         let (Some(base), Some(tree)) = (base, tree) else {
             return Ok(None);
         };
-        let tips = match self.tips.get(repo) {
-            Some(tips) => tips.clone(),
+        let heads = match self.heads.get(repo) {
+            Some(heads) => heads.clone(),
             None => {
-                let tips = keep::default_tips(repo).await;
-                self.tips.insert(repo.to_owned(), tips.clone());
-                tips
+                let heads = follow::default_heads(repo).await?;
+                self.heads.insert(repo.to_owned(), heads.clone());
+                heads
             }
         };
         if let Some((then, found)) = self.seen.get(&run)
-            && *then == tips
+            && *then == heads
         {
             return Ok(found.clone());
         }
-        let found = keep::landed(repo, &tips, base, tree).await?;
-        self.seen.insert(run, (tips, found.clone()));
+        let found = keep::landed(repo, &heads, base, tree).await?;
+        self.seen.insert(run, (heads, found.clone()));
         Ok(found)
     }
 
@@ -330,7 +353,7 @@ pub(crate) async fn worker(app: App, mut stop: watch::Receiver<bool>) {
 }
 
 async fn look(app: &App, memory: &mut Memory) -> Result<()> {
-    memory.tips.clear();
+    memory.heads.clear();
     let root = folder(app);
     // Names of our own only; whatever else is there is not ours.
     let mut chats = Vec::new();

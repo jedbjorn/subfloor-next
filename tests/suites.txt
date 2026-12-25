@@ -107,6 +107,7 @@ report --report-ui
 teammates-ui
 github-ui
 github-boundary
+git-status
 converter-ui --converter-desktop
 fleet
 report

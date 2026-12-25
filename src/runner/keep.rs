@@ -358,63 +358,25 @@ pub(crate) async fn let_go(repo: &Path, chat: &str) -> Result<()> {
     Ok(())
 }
 
-/// The refs that say where the default branch is, by what this clone knows.
-async fn tips(repo: &Path) -> Vec<String> {
-    let name = match follow::default_branch(repo).await {
-        Some(name) => name,
-        None => {
-            let mut found = String::new();
-            for name in ["main", "master"] {
-                if tree(repo, &format!("refs/heads/{name}")).await.is_some() {
-                    found = name.to_owned();
-                    break;
-                }
-            }
-            if found.is_empty() {
-                let head = query(repo, &["symbolic-ref", "-q", "HEAD"]).await;
-                found = head
-                    .ok()
-                    .and_then(|h| h.strip_prefix("refs/heads/").map(str::to_owned))
-                    .unwrap_or_default();
-            }
-            found
-        }
-    };
-    let mut tips = Vec::new();
-    for tip in [
-        follow::base_ref(&name),
-        format!("refs/remotes/origin/{name}"),
-        format!("refs/heads/{name}"),
-    ] {
-        let args = ["rev-parse", "--verify", "-q", &format!("{tip}^{{commit}}")];
-        if let Ok(commit) = query(repo, &args).await
-            && !tips.contains(&commit)
-        {
-            tips.push(commit);
-        }
-    }
-    tips
-}
-
-/// Where the default branch is, in one text that changes when it moves.
-pub(crate) async fn default_tips(repo: &Path) -> String {
-    tips(repo).await.join(" ")
-}
-
 /// The commit of the default branch since `base` whose tree is `tree`: work
-/// that was merged by hand, whatever its commits became.
+/// that was merged by hand, whatever its commits became. `heads` are those of
+/// `follow::default_heads`, as for the Git icon of a chat. The icon then goes
+/// by commit times (`follow::trees`), which is quick for a whole list. That
+/// is not enough to remove files by: a clock can be wrong, and work that goes
+/// back to an earlier state has the tree of a commit it started from. So this
+/// takes only commits that are not behind the work's own base.
 pub(crate) async fn landed(
     repo: &Path,
-    tips: &str,
+    heads: &[String],
     base: &str,
     tree: &str,
 ) -> Result<Option<String>> {
-    if tips.is_empty() {
+    if heads.is_empty() {
         return Ok(None);
     }
     let mut log = git(repo);
     log.args(["log", "--format=%T %H", "--max-count=5000"])
-        .args(tips.split(' '))
+        .args(heads)
         .arg(format!("^{base}"));
     let lines = process::output(&mut log, LIST).await?;
     Ok(lines
@@ -429,12 +391,15 @@ pub(crate) async fn landed(
 pub(crate) async fn fresh(repo: &Path, path: &Path, landed: &str) -> Result<()> {
     let mut from = git::start(repo).await?;
     if !follow::ancestor(repo, landed, &from).await.unwrap_or(false) {
-        for tip in tips(repo).await {
-            if follow::ancestor(repo, landed, &tip).await.unwrap_or(false) {
-                from = tip;
-                break;
+        // The furthest of those that have the merge.
+        let mut found: Option<String> = None;
+        for head in follow::default_heads(repo).await? {
+            let behind = found.as_deref().unwrap_or(landed);
+            if follow::ancestor(repo, behind, &head).await.unwrap_or(false) {
+                found = Some(head);
             }
         }
+        from = found.unwrap_or(from);
     }
     git::place(repo, path, &from).await
 }

@@ -5,7 +5,8 @@
   import type { GitHubSettings } from './github'
   import GitHubCI from './GitHubCI.svelte'
   import NeverPost from './NeverPost.svelte'
-  import { Button, Card, Checkbox, Field } from './lib/ui'
+  import { Button, Card, Checkbox, Field, GitIcon } from './lib/ui'
+  import { ADOPTED, reasons } from './gitWork'
   import { mergeSettings } from './mergeSettings.svelte'
   import MergeQuestion from './MergeQuestion.svelte'
   import { attention } from './attention.svelte'
@@ -14,7 +15,10 @@
   import SourceLine from './SourceLine.svelte'
 
   let settings = $state.raw<GitHubSettings>()
-  let repository = $state('')
+  let link = $derived(ws.project!.github)
+  // What the project folder names stands there already, until the person types.
+  let typed = $state<string>()
+  let repository = $derived(typed ?? link.found)
   let valid = $derived(/^(?!.*--.*\/)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/i.test(repository))
   let disconnecting = $state<number>()
   let busy = $state(false)
@@ -66,7 +70,7 @@
       settings = await api<GitHubSettings>(path, {
         revision: settings.revision, repository: repo, ci: 'off', required: [],
       })
-      repository = ''
+      typed = undefined
       disconnecting = undefined
       notice = repo ? 'Repository connected. CI is off.' : 'Repository disconnected.'
     } catch (e) { error = message(e) }
@@ -84,6 +88,7 @@
       {#if unread}<p class="warn" role="status">{unread}</p>{/if}
       {#if settings.repository}
         <code>https://github.com/{settings.repository}</code>
+        {#if link.adopted}<p class="dim small">{ADOPTED}</p>{/if}
         {#if mergeSettings.github}
           <div class="row wrap">
             <Checkbox class="grow" bind:checked={mergeSettings.draft_prs} disabled={busy || ws.stale || !mergeSettings.can_edit}
@@ -102,15 +107,18 @@
           <p class="dim small">Publishing a release or package does not count. {mergeSettings.merge_deploys ? 'A sprint leaves its finished PR for you to merge.' : 'A sprint merges its verified PR once its checks pass.'}</p>
           {/if}
         {/if}
-      {:else if settings.can_bind}
+      {:else}
+        {#if link.reason && link.reason !== 'disconnected'}<p class="row"><GitIcon state="off" decorative/> <span>{reasons[link.reason]}</span></p>{/if}
+        {#if settings.can_bind}
         <Field label="GitHub.com repository">
-          <input bind:value={repository} placeholder="owner/repository"
+          <input bind:value={() => repository, value => typed = value} placeholder="owner/repository"
             autocomplete="off" spellcheck="false" disabled={busy}/>
         </Field>
         {#if valid}
           <code>https://github.com/{repository}</code>
         {:else if repository}
           <p class="warn">Use owner/repository.</p>
+        {/if}
         {/if}
       {/if}
       {#if settings.can_bind && disconnecting !== settings.revision}

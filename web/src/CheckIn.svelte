@@ -13,6 +13,7 @@
   import { roleName, stalledLine } from './roleMessages'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
+  import OpenPulls from './OpenPulls.svelte'
   import { Button, Card, Checkbox, RoleCode, Status } from './lib/ui'
   import { cardLine, launchKinds } from './launchOptions'
   import QuestionTime from './QuestionTime.svelte'
@@ -439,6 +440,7 @@
       {/each}
     </section>
   {/if}
+  <OpenPulls {leave}/>
 {:else if error}
   <p class="alert" role="alert">{error}</p>
   <Button onclick={() => ws.refresh()}>Try again</Button>

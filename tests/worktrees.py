@@ -28,7 +28,7 @@ def tree_of(folder):
     found = {}
     for path in sorted(folder.rglob("*")):
         name = str(path.relative_to(folder))
-        if name == ".git" or name.startswith((".subfloor-outputs", "build/")) or path.is_dir() and not path.is_symlink():
+        if name == ".git" or name.startswith((".subfloor-outputs", "build/", "benchmarks/")) or path.is_dir() and not path.is_symlink():
             continue
         found[name] = ("link", os.readlink(path)) if path.is_symlink() else (
             bool(path.stat().st_mode & stat.S_IXUSR), path.read_bytes())
@@ -132,6 +132,16 @@ def exercise(h, project, fresh):
         row = sql(f"SELECT row_to_json(s) FROM (SELECT * FROM worktree_states WHERE conversation_id='{run['conversation_id']}') s")
         return json.loads(row) if row else None
 
+    def icon(run):
+        """What the chat's Git icon goes by: its pull requests, and work without one."""
+        chat = next(c for c in request("state?conversation=" + run["conversation_id"])["conversations"] if c["id"] == run["conversation_id"])
+        git_ = chat.get("git", {})
+        return [p["state"] for p in git_.get("pulls", [])], git_.get("work", {}).get("stands")
+
+    def connect(repository):
+        revision = request(path + "/github")["revision"]
+        request(path + "/github", {"repository": repository, "ci": "off", "required": [], "revision": revision})
+
     def chat_refs(run):
         return git("for-each-ref", "--format=%(refname)", "refs/subfloor/chat/" + run["conversation_id"]).splitlines()
 
@@ -209,6 +219,7 @@ def exercise(h, project, fresh):
     # The checkout moved forward beside them.
     assert git("rev-parse", "HEAD") == sha and (repo / "shared/agreed.md").read_text() == "agreed\n"
     assert not git("status", "--porcelain", "--untracked-files=no")
+    assert icon(first) == (["merged"], None), icon(first)
     # What was there for reading still is.
     old_patch = request(f"runs/{first['id']}/patch", raw=True)[1]
     assert b"+first" in old_patch and applies(old_patch, base) == approved
@@ -365,7 +376,7 @@ def exercise(h, project, fresh):
     print("✓ A merged sprint leaves no worktree of its own or its units, and no private branch.", flush=True)
 
     unmerged(**{k: v for k, v in locals().items() if k in (
-        "h built work ask current folder gone tidy looks hold held go close older state chat_refs until git sql repo home root land request path").split()})
+        "h built work ask current folder gone tidy looks hold held go close older state chat_refs until git sql repo home root land request path icon connect remote").split()})
 
     # ---- Nothing that is not the server's was touched
     assert (mine / "draft.txt").read_text() == "mine\n" and inside.is_dir() and {mine, inside} <= set(listed())
@@ -388,7 +399,7 @@ def exercise(h, project, fresh):
 
 
 def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held, go, close, older, state, chat_refs,
-             until, git, sql, repo, home, root, land, request, path):
+             until, git, sql, repo, home, root, land, request, path, icon, connect, remote):
     def dirty(run):
         """Every kind of change Git can have, beside the candidate."""
         place = folder(run)
@@ -465,6 +476,45 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     ask(run)
     assert git("rev-parse", "HEAD", at=folder(run)) == git("rev-parse", "refs/worktree/subfloor-base", at=folder(run)) == sha
     print("✓ Work merged after its worktree was saved goes on from the merge.", flush=True)
+
+    # ---- GitHub was connected later: the icon, "Open pull request", and what was merged meanwhile
+    connect("")
+    run, elsewhere, saved = (built({f"{name}.txt": name + "\n"}) for name in ("unsent", "elsewhere", "saved"))
+    was = dirty(run)
+    for one in (run, saved):
+        close(one)
+        tidy(one)
+        assert icon(one) == ([], "approved"), icon(one)
+    # Someone brought two of them to GitHub's default branch, and this clone does not know.
+    commit = git("rev-parse", "refs/heads/main")
+    for one in (elsewhere, saved):
+        # Each began at the same commit, so the second does not hold the first.
+        commit = git("commit-tree", one["delivery"]["rounds"][-1]["tree"], "-p", commit, "-m", "Brought by hand")
+    git_push.git("--git-dir", str(remote), "fetch", "-q", str(repo), commit + ":refs/heads/main")
+    looks()
+    assert folder(elsewhere).is_dir() and state(saved)["landed"] is None
+    connect(REPO)
+    looks()
+    git("update-ref", "refs/remotes/origin/main", commit)
+    tidy(elsewhere)
+    until(lambda: state(saved)["landed"] and state(saved)["patch"] is None, what="the late merge on record")
+    for one in (elsewhere, saved):
+        until(lambda: icon(one) == ([], "merged"), what="purple without a folder")
+    # The other has no pull request yet. Opening one puts its files back first.
+    assert icon(run) == ([], "approved") and gone(run)
+    assert request(f"runs/{run['id']}/github/open")["blocked"] is None and gone(run), "looking restores nothing"
+    pull = request(f"runs/{run['id']}/github/open", {}, timeout=60)["pull_request"]
+    assert pull["number"] and icon(run) == (["open"], None), icon(run)
+    same(run, was)
+    older(run, "interval '2 hours'")
+    tidy(run)
+    assert icon(run) == (["open"], None), icon(run)
+    # A review of it, too, has the files as they were.
+    ask(run, "Review it")
+    same(run, was)
+    git("update-ref", "-d", "refs/remotes/origin/main")
+    print("✓ The Git icon is right without a worktree. Work merged before GitHub was connected is found later, and"
+          " opening a pull request or a review puts the files back first.", flush=True)
 
     # ---- Seven quiet days, also with a question that waits
     run = built({"quiet.txt": "quiet\n"})

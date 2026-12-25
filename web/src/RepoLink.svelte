@@ -51,7 +51,7 @@
       <ExternalLink size={14} aria-hidden="true"/>Repository
     </a>
   {:else if result}
-    <button class="link action" title="Copy the repository path on the Subfloor host" onclick={copy}>
+    <button class="link action" title="Copy the project folder’s path on the server" onclick={copy}>
       <Copy size={14} aria-hidden="true"/><span aria-live="polite">{copied ? 'Copied' : 'Copy path'}</span>
     </button>
     {#if copyFailed}<span class="dim small manual" role="status">{project.path}</span>{/if}
