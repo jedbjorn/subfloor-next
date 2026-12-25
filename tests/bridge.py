@@ -94,8 +94,10 @@ def exercise(h, project, fresh):
     call("invitations/" + invite["id"], {"action": "join"}, remote=h.USER)
     assert call(env)["request"] is None and call(env)["request_revision"] == 9
     call(edit, {**blocked, "revision": 8}, status=409)
-    assert sql("SELECT count(*) FROM conversations") == "0"
-    assert sql("SELECT count(*) FROM runs") == "0"
+    # DevOps may answer an open request by itself. Nothing else starts a turn or a chat.
+    own = "SELECT q.run_id FROM ops_requests q WHERE q.started_by IS NOT NULL"
+    assert sql(f"SELECT count(*) FROM runs WHERE id NOT IN ({own})") == "0"
+    assert sql(f"SELECT count(*) FROM conversations WHERE id NOT IN (SELECT conversation_id FROM runs WHERE id IN ({own}))") == "0"
     print("✓ Typed CLI, blocked answer, new request, cancellation, stale changes and removal across rejoin", flush=True)
 
     def register(name, address, platform="linux", runner=""):
