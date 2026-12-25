@@ -4,7 +4,7 @@ Subfloor keeps ordinary chat lightweight. **Sprints** is the shared workspace's 
 
 ## Delivery defaults
 
-In **Settings → Model presets → Delivery defaults**, choose how you want work delivered in this project. The server remembers the choice for your account across devices.
+In **Settings → Model presets → Delivery defaults**, choose how you want work delivered in this project. The server remembers the choice for your account across devices. Set it once for all projects under **Global settings → Defaults**. Each workload, the sprint and the review rounds say where they come from, and **Use global default** gives a project's own back. See [defaults for every project](workspace.md#set-defaults-for-every-project).
 
 Start in **Solo** with an Ask, then use a **Direct** Quick fix on a small, well-understood change. Set up a reliable dev check with ADM and switch quick or medium work to **Quality** once it passes reliably. For larger features with saved acceptance criteria, try a Team sprint with one DEV unit. Add **Live drive** when your dev target has a working scenario for the behavior you want to observe.
 
@@ -219,7 +219,7 @@ Open **Check in** from the app header or the Linux tray. The drawer covers the p
 
 - **Questions for you** includes [open questions](#answer-questions) of every role and leads that have stopped. **Answer in chat** opens the chat that asked with its questions. For a stopped lead, choose **Reply in chat** to read the conversation. Sending starts a new paid request. Check any partial change in **Review** before choosing the next assignment.
 - **Active** opens a running or queued assignment. Use **Steer** while its lead is taking live input.
-- **Recent issues** shows blocked and failed turns from the last 24 hours. Open the chat or review to check the reason, evidence and next step. Background commands have their own **Jobs** view.
+- **Recent issues** shows blocked and failed turns from the last 24 hours. Open the chat or review to check the reason, evidence and next step. Opening it, or checking the box beside its name, dismisses it on all your devices. Background commands have their own **Jobs** view.
 
 Reviewed work stops only for a sign-in from you. Its last reply then ends with a line beginning `Question for you:`. Stopping preserves any partial candidate. The host skips further handoffs and records no successful timing outcome for the blocked turn. Once you queue another turn in that chat, the question leaves the drawer. **Set aside** hides one question while keeping the original answer in chat. Opening the drawer, setting a question aside or walking away starts no work.
 
@@ -319,7 +319,7 @@ Slow CI never holds up a review. Approved work ends as approved while checks sti
 
 If a push doesn't work, the review goes on and the chip says why: **Draft PR waiting · GitHub didn't answer** is tried again by itself; **Draft PR held · possible secret found** or **private details found** waits for you in Check in. A restart continues with the same commit and PR.
 
-For a public repository or paid CI minutes, a project admin can turn off **Open a draft PR before review** under **Settings → GitHub**. Then nothing leaves before the approval, and failed checks are yours to act on.
+For a public repository or paid CI minutes, a project admin can turn off **Open a draft PR before review** under **Settings → GitHub**, and the server owner for every project under **Global settings → Defaults**. The project's own choice wins. Then nothing leaves before the approval, and failed checks are yours to act on.
 
 ### Take an approved result into Git
 
@@ -349,7 +349,7 @@ The push uses the project's vault `github` token when there is one, otherwise th
 
 For other ways, choose **Download bundle** for an approved independent review. A sprint with PLN also needs to have concluded. The server checks its approval record, reconstructs the recorded candidate from the saved patch and its base, checks the complete tree ID, and creates a single commit whose parent is that base. A newer edit in the conversation stays out of the bundle. You can still inspect an earlier round or download an ordinary patch separately.
 
-The Linux desktop saves bundles in `Downloads/Subfloor/`. If a download fails, try the host CLI with a new filename. Run `./scripts/subfloor cli bundle RUN_ID --output NEW_FILENAME` from the extracted release on the server.
+The desktop app saves bundles in `Downloads/Subfloor/`. If a download fails, try the host CLI with a new filename. Run `./scripts/subfloor cli bundle RUN_ID --output NEW_FILENAME` from the extracted release on the server.
 
 The bundle needs a local copy of the original base commit. It contains one ref named `refs/heads/subfloor-reviewed`. It names [the agents that made it](#who-made-a-commit), with `Subfloor Next` as committer. It is unsigned. Keep this file private like the repository itself. Downloading leaves the host’s source repository and worktree unchanged.
 

@@ -10,6 +10,7 @@ import { compact } from './viewport.svelte'
 import type { Launch, Policy } from './deliveryDefaults'
 import type { SprintCommand } from './sprintGo'
 import { moveAttachments } from './attach.svelte'
+import { used } from './projectOrder'
 
 export const tabs = ['Chats', 'Sprints', 'Roadmap', 'Docs', 'Flags', 'Decisions', 'Admin', 'Settings'] as const
 export type Tab = typeof tabs[number]
@@ -23,8 +24,9 @@ type Location = {
   integration?: '1'
   output?: string
   ops?: '1'
-  /** Global settings; 'server' opens its Server section (kept across the reload after an update), 'vault' the vault. */
-  global?: '1' | 'server' | 'vault'
+  /** Global settings; 'server' opens its Server section (kept across the reload after an update), 'vault' the vault,
+   * 'defaults' the Defaults. */
+  global?: '1' | 'server' | 'vault' | 'defaults'
   /** A vault entry whose Rotate opens (from an exposure finding). */
   rotate?: string
   research?: '1'
@@ -133,7 +135,7 @@ function readLocation(): Location {
     output: params.get('output') || undefined,
     ops: params.get('ops') === '1' ? '1' : undefined,
     global: params.get('ops') === '1' ? undefined : params.get('global') === '1' ? '1' : params.get('global') === 'server' ? 'server'
-      : params.get('global') === 'vault' ? 'vault' : undefined,
+      : params.get('global') === 'vault' ? 'vault' : params.get('global') === 'defaults' ? 'defaults' : undefined,
     rotate: params.get('rotate') || undefined,
     research: params.get('research') === '1' && params.get('ops') !== '1' && !params.get('global') ? '1' : undefined,
     run: params.get('research') === '1' ? params.get('run') || undefined : undefined,
@@ -148,10 +150,19 @@ function href(route: Location) {
   return '?' + params
 }
 
+/** The link the person opened the app with. A reload only shows again what was there, and
+    the app fills in the address of the project the server fell back to. */
+function openedLink() {
+  if ((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type !== 'navigate') return
+  const route = readLocation()
+  return route.project || route.conversation || route.review || route.output ? route : undefined
+}
+
 class Workspace {
   data = $state.raw<State>()
   receivedAt = $state(0)
   route = $state.raw<Location>(readLocation())
+  private link = openedLink()
   plan = $state.raw<Plan>(emptyPlan)
   private listening = $state(false)
   stale = $state(false)
@@ -305,6 +316,12 @@ class Workspace {
       }
       this.receivedAt = receivedAt
       this.data = data
+      if (this.link) {
+        // A link to a project that is not there lands on another one.
+        const { project, conversation, review, output } = this.link
+        if (data.project_id && (conversation || review || output || project === data.project_id)) used(data.user, data.project_id)
+        this.link = undefined
+      }
       if (this.previousViews.size) {
         const accessible = new Set(data.projects.map(p => p.id))
         for (const id of this.previousViews.keys()) if (!accessible.has(id)) this.previousViews.delete(id)
@@ -348,6 +365,8 @@ class Workspace {
   }
 
   private routeTo(next: Location) {
+    // Going to another project is the person using it.
+    if (this.data && next.project && next.project !== this.route.project) used(this.data.user, next.project)
     // Remember the underlying page in this window. A project switch should
     // return to the selected chat or draft without reopening a dialog.
     if (!this.loading && !this.error && this.route.project && this.route.project !== next.project) {
@@ -498,6 +517,7 @@ class Workspace {
 
   async send(key: string, assignment: Assignment | Submission, { fromPreview = false } = {}) {
     const project = this.project!.id
+    used(this.data!.user, project)
     // On the first chat in a project a live receipt can populate the
     // background conversation while the operator is still outside Chats.
     const dedicated = fromPreview || assignment.spec_review || assignment.stream_split

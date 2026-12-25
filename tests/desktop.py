@@ -33,6 +33,12 @@ def exercise(port, project, request, wait_for, await_input):
              for item in job["outputs"]}
     display(port, "--workspace-downloads", job["id"], json.dumps(files))
     print("✓ Desktop deck navigation, video playback, exact output bytes, document and private timing CSV downloads", flush=True)
+    prices = b"item,euros\nroof,12\n"
+    (Path(project["path"]) / "price list.csv").write_bytes(prices)
+    sent = request(path + "/files/path", {"path": "price list.csv"})
+    wait_for(request(path + "/runs", {"kind": "ask", "prompt": "Check these prices.", "files": [sent["id"]]}), "complete")
+    display(port, "--sent-file", sent["name"], hashlib.sha256(prices).hexdigest())
+    print("✓ Desktop saved a file sent with a message from its chat", flush=True)
     display(port, "--tray")
     print("✓ Linux regular and trial trays on one bus, counts, hide, restore, second launch, reload, server picker, quit and install again", flush=True)
 
@@ -164,6 +170,10 @@ def interact(executable):
         if "--workspace-downloads" in sys.argv:
             import downloads
             downloads.workspace(workspace, reader, press, shot, wait_until, x11, sys.argv[-2], json.loads(sys.argv[-1]))
+            return
+        if "--sent-file" in sys.argv:
+            import downloads
+            downloads.sent(workspace, press, shot, wait_until, *sys.argv[-2:])
             return
         if "--converter" in sys.argv:
             import converter_ui

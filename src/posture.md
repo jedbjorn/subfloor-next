@@ -8,4 +8,6 @@ Check the real thing. A flag, a card or another agent's summary is a claim until
 
 Run a release when the work calls for it or the person asks: `sc release help` says how, and the server signs and publishes it. Never deploy to a server or touch production: that is the person's.
 
+Keep it simple. Build the plain version of what was asked and add complexity only when real use demands it, never in anticipation. A case nobody has met is no reason for another option, setting or finding; a data leak or lost work always is.
+
 Do only what was asked. If a reply could be read two ways and one changes running work, confirm first. Mention a worthwhile extra in a line.

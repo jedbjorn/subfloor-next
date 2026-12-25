@@ -12,6 +12,8 @@
 | Upgrade | on a test box | `scripts/release/test-upgrade`: installs over the last release, and upgrades copies of five earlier ones with the records they hold |
 | All suites | on a test box | `scripts/release/test-all`: every line of `tests/suites.txt` side by side, the timing-sensitive ones alone at the end |
 
+The Mac app is not one of these steps: run `scripts/release/build-mac` on an Apple silicon Mac, from a checkout of the released commit. It leaves `Subfloor-<version>-macos-arm64.dmg` and its `.sha256` in `dist/`; nothing publishes them yet.
+
 Then the app looks for secrets and private details, signs, publishes and compares. The updater needs the archive and the `.sha256` beside it.
 
 The test box is a Linux machine with what a source install needs ([INSTALL.md](../../INSTALL.md)), the desktop's build packages ([desktop](../../desktop/README.md)), Chromium, FFmpeg and Xvfb. It must allow user namespaces, which a sandbox on the server does not. Keep its `/tmp` in memory, as most systems do: every test starts a database there.

@@ -2,7 +2,7 @@
 //! Approve for me (the shell is on; the harness's own
 //! reviewer or sandbox stops risky commands and the host asks the person)
 //! and Full access (no command approvals, no harness sandbox). A project
-//! chooses one or follows the server default. In both, the credential mask
+//! chooses one or follows the global default. In both, the credential mask
 //! (runner/confine.rs), the vault and the key proxy stay, an Ask
 //! cannot write project files (runner/confine.rs) and a review cannot write
 //! the candidate it judges. The runners apply the mode per harness.
@@ -75,7 +75,7 @@ impl Access {
 }
 
 /// The one place the effective mode is decided: YOLO work, else the
-/// project's choice, else the server default.
+/// project's choice, else the global default.
 pub fn resolve(project: Option<Mode>, server: Mode, force_full: bool) -> Access {
     if force_full {
         Access {
@@ -95,10 +95,12 @@ pub fn resolve(project: Option<Mode>, server: Mode, force_full: bool) -> Access 
     }
 }
 
+/// The global mode, else the suggested one (`Mode::default`).
 pub async fn server_default(db: &sqlx::PgPool) -> sqlx::Result<Mode> {
-    let mode: Option<String> = sqlx::query_scalar("SELECT mode FROM command_settings")
+    let mode = sqlx::query_scalar::<_, Option<String>>("SELECT mode FROM command_settings")
         .fetch_optional(db)
-        .await?;
+        .await?
+        .flatten();
     Ok(mode.as_deref().and_then(Mode::parse).unwrap_or_default())
 }
 
@@ -148,7 +150,7 @@ pub fn guidance(mode: Mode) -> &'static str {
     }
 }
 
-// ---------- The server default (Global settings) ----------
+// ---------- The global default (Global settings → Defaults) ----------
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -334,7 +336,9 @@ async fn show(State(app): State<App>, Extension(Operator(login)): Extension<Oper
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Choice {
-    mode: String,
+    /// Null goes back to the suggested mode.
+    #[serde(deserialize_with = "Option::deserialize")]
+    mode: Option<String>,
 }
 
 async fn set(
@@ -345,25 +349,28 @@ async fn set(
     if login != LOCAL {
         return Err(denied());
     }
-    let mode =
-        Mode::parse(&choice.mode).ok_or_else(|| bad("Choose Approve for me or Full access."))?;
+    let chosen = choice
+        .mode
+        .as_deref()
+        .map(|m| Mode::parse(m).ok_or_else(|| bad("Choose Approve for me or Full access.")))
+        .transpose()?;
     sqlx::query("UPDATE command_settings SET mode=$1")
-        .bind(mode.as_str())
+        .bind(chosen.map(Mode::as_str))
         .execute(&app.db)
         .await?;
     app.changed();
-    Ok(Json(json!({"mode": mode})))
+    Ok(Json(json!({"mode": chosen.unwrap_or_default()})))
 }
 
-/// A project's choice from an edit: absent or null follows the server default.
+/// A project's choice from an edit: absent or null follows the global default.
 pub fn project_choice(value: &Value) -> crate::Api<Option<&'static str>> {
     match value {
         Value::Null => Ok(None),
         Value::String(s) => Mode::parse(s)
             .map(|m| Some(m.as_str()))
-            .ok_or_else(|| bad("Choose Approve for me, Full access or the server default.")),
+            .ok_or_else(|| bad("Choose Approve for me, Full access or the global default.")),
         _ => Err(bad(
-            "Choose Approve for me, Full access or the server default.",
+            "Choose Approve for me, Full access or the global default.",
         )),
     }
 }

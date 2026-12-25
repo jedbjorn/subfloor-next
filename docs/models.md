@@ -15,7 +15,7 @@ A role without a saved preset runs on the first model in its row that you can us
 - Astra and Sol run on Codex, Fable, Opus and Sonnet on Claude Code, Kimi and DeepSeek on [OpenCode with your key](#configure-opencode).
 - Each name is the newest version your own lists offer, from Kimi K3.1 Pro and DeepSeek 4.1 Flash up. For Kimi and DeepSeek that is what your vault keys list. Several keys with the same version: Ollama Cloud first, then the maker, then OpenRouter. A free variant is never chosen, because it may train on what it is sent.
 - A model without the named effort takes its nearest one.
-- **Settings → Model presets** shows each role's model and what stands behind it. **Edit** saves your own choice, which always wins, with its own fallbacks alone. **Back to default** drops it. DevOps has the same under its model.
+- **Settings → Model presets** shows each role's model and what stands behind it. **Edit** saves your own choice, which always wins, with its own fallbacks alone. **Use global default** drops it. Each row says whether it comes from the **Project**, your **Global** presets or is **Suggested**. DevOps has its own under its model.
 - With nothing connected, a role says what to connect.
 
 To have every role run on Codex with `SF_MODEL` and `SF_EFFORT` instead, start the server with `SF_DEFAULT_LEADS=host`.
@@ -30,7 +30,7 @@ The line under the message box names the model your next message runs on, its ef
 
 Select the effort where supported. **Apply to chat** pins the explicit model for subsequent sends and disables automatic fallback for this choice. **Follow preset**, or **Use default** without a saved one, restores that route. **Apply to sprint** changes that assignment. Choosing another model leaves saved defaults intact. A model change while an agent is working takes effect on a future turn.
 
-Open **Settings → Model presets**, pick a workload, then choose **Edit** beside DEV, ADM, REV or PLN. Select the lead and effort, and **Save preset**. Presets belong to your login on the selected project. Existing chats keep their lead and routing policy until you choose a new workload or follow the updated preset. In reviewed builds and sprints, DEV, REV and PLN each resolve their own role selection. The launch captures these selections and their authorized reserve policies. Every controlled model dispatch respects the recorded choice, including repairs and conclusion. A live update stays with the current DEV recipient. **Back to default** resets the selected role and workload to [its default models](#the-default-models).
+Open **Settings → Model presets**, pick a workload, then choose **Edit** beside DEV, ADM, REV or PLN. Select the lead and effort, and **Save preset**. Presets belong to your login. A project's preset wins for its role and workload. Without one, your preset under **Global settings → Defaults** applies, then the [default models](#the-default-models). The same goes for a chat another role's message opens. Existing chats keep their lead and routing policy until you choose a new workload or follow the updated preset. In reviewed builds and sprints, DEV, REV and PLN each resolve their own role selection. The launch captures these selections and their authorized reserve policies. Every controlled model dispatch respects the recorded choice, including repairs and conclusion. A live update stays with the current DEV recipient. **Use global default** resets the selected role and workload in the project, and **Use suggested** in **Global settings** goes back to [the default models](#the-default-models).
 
 The host resolves the selection when a run is queued. Explicit overrides inherit compatible fields from the preset, then the host defaults. `SF_MODEL` and `SF_EFFORT` fill in a Codex choice that leaves them open. Claude Code uses its own defaults unless you choose a model or effort. The installed CLI checks support at turn startup.
 
@@ -103,7 +103,7 @@ OpenCode runs on the server like Claude Code and Codex: in the chat's real check
 ## Set up the four workloads
 
 1. If you use Codex, check that your Codex list is current: choose **Refresh** under a Codex model field or **Status → Refresh Codex**. The suggestions use the saved list.
-2. Open **Settings → Model presets → Suggested presets** in the project. The action appears while any choices are missing. Choose **Codex**, **Claude Code** or **Both · usage reserve**. Check your login and the project name. [See the preview](preview/suggested-presets.png).
+2. Open **Settings → Model presets → Suggested presets** in the project. The action appears while any choices are missing. It leaves a role and workload with a global preset alone. Choose **Codex**, **Claude Code** or **Both · usage reserve**. Check your login and the project name. [See the preview](preview/suggested-presets.png).
 3. Check each model ID. Suggestions use the newest numbered Astra, Sol and Luna entries they recognize in your Codex list. You can enter different IDs. Each field suggests the IDs your harness lists. With Claude Code, the Opus, Sonnet and Fable aliases are filled in for you. Check that your account lists them or supply an exact ID. A blank field inherits that provider’s default. The installed harness checks support at launch.
 4. Review the primary, effort and optional alternate in each cell. For **Something big** with both providers, PLN starts with the Claude planning choice at high effort and has Astra high as the alternate. DEV starts with Astra high, with Opus high as the alternate. REV starts with Opus high and can use Astra medium. With both providers, the suggested REV is always of another AI family than DEV. Codex effort can change to match reported support. Check the preview before saving.
 5. Choose **Fill missing presets**. The update fills missing choices across all 16 combinations in one transaction. Existing choices marked **Kept** stay intact. If another tab changed a choice, review the updated preview first.
@@ -112,7 +112,7 @@ The setup leaves Solo or Team mode as it was. It starts no work and never change
 
 ## Follow the latest compatible model
 
-Open **Settings → Model presets** in the project. Edit a role and workload, then choose a numbered Codex model and an explicit effort. You can follow a compatible release for the primary or the Codex alternate. The option starts off. Saving keeps today's ID until you request a refresh.
+Open **Settings → Model presets** in the project. Edit a role and workload, then choose a numbered Codex model and an explicit effort. You can follow a compatible release for the primary or the Codex alternate. The option starts off. Global presets don't follow. Saving keeps today's ID until you request a refresh.
 
 Choose **Refresh Codex** in **Status** or in an empty model catalog. From the server CLI, `./scripts/subfloor cli usage --refresh` does the same. Refresh checks your enrolled presets across projects on this server. Reading the list for a model field updates the saved list but never moves a preset. Read the result for each upgrade, including its project, role, workload, previous ID and new ID. Another user's presets stay separate.
 
@@ -200,7 +200,7 @@ On an interactive terminal, the CLI shows the saved helper choices and asks you 
 
 ## Command access
 
-**Settings → General → Commands** sets how freely coding agents run commands in a project. A project admin picks one, or keeps **Use the server default**. The server owner sets that default under **Global settings → General → Commands**. Existing projects start on **Approve for me**.
+**Settings → General → Commands** sets how freely coding agents run commands in a project. A project admin picks one, or follows the [global default](workspace.md#set-defaults-for-every-project). The server owner sets that default under **Global settings → Defaults → Commands**. Without one it is **Approve for me**.
 
 | Mode | What agents do |
 | --- | --- |

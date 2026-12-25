@@ -103,8 +103,9 @@ def ask_after(project_id, rounds):
     """Review rounds without approval before the operator is asked whether to go on."""
     data = request("state?project=" + project_id)
     before = data["delivery_defaults"]
+    own = {part: before[part] for part, source in before["sources"].items() if source == "project"}
     request(f"projects/{project_id}/delivery-defaults", {"project": project_id, "user": data["user"],
-            "expected": before, "defaults": {**before, "review_rounds": rounds}})
+            "expected": before, "defaults": {**own, "review_rounds": rounds}})
 
 
 def await_input(turn, condition=lambda item: item["input_open"], timeout=15):
@@ -1628,6 +1629,14 @@ def exercise(root):
         import defaults
         defaults.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--global-defaults" in sys.argv:
+        import global_defaults
+        global_defaults.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--global-defaults-ui" in sys.argv:
+        import global_defaults_ui
+        global_defaults_ui.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--defaults-ui" in sys.argv:
         import defaults_ui
         defaults_ui.exercise(sys.modules[__name__], project, fresh)
@@ -1663,6 +1672,10 @@ def exercise(root):
     if "--role-starters" in sys.argv:
         import role_starters
         role_starters.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--project-stars" in sys.argv:
+        import project_stars
+        project_stars.exercise(sys.modules[__name__], project, fresh)
         return
     if "--docs" in sys.argv:
         import docs
@@ -2312,7 +2325,7 @@ if __name__=="__main__":
     sprint_go_test = "--sprint-go" in sys.argv or "--sprint-go-ui" in sys.argv
     if sprint_go_test and len(sys.argv) != 2:
         sys.exit("Run the disposable sprint command fixture separately.")
-    defaults_test = set(sys.argv) & {"--defaults", "--defaults-ui", "--select-model", "--model-list", "--families", "--families-ui"}
+    defaults_test = set(sys.argv) & {"--global-defaults", "--global-defaults-ui", "--defaults", "--defaults-ui", "--select-model", "--model-list", "--families", "--families-ui"}
     if defaults_test and len(sys.argv) != 2:
         sys.exit("Run each disposable delivery and model fixture separately.")
     references_test = set(sys.argv) & {"--references", "--references-ui", "--work-labels", "--work-labels-ui"}

@@ -23,7 +23,11 @@ export function behind(fallback: Fallback) {
   return [fallback, ...fallback.more ?? []].map(l => (l.model ?? providers[l.provider]).replace(/^.*\//, ''))
 }
 
-export interface Preset extends Lead { role: Role; workload: Workload; fallback: Fallback | null; follow_latest?: boolean }
+export interface Preset extends Lead {
+  role: Role; workload: Workload; fallback: Fallback | null; follow_latest?: boolean
+  /** The person's preset for every project. A project's own says nothing. */
+  source?: 'global'
+}
 export interface FamilyRefresh {
   checked_at: string
   catalog_available: boolean
@@ -203,13 +207,15 @@ class ModelSettings {
     }
   }
 
-  saved(role: Role, workload: Workload) {
-    return ws.data?.presets.find(p => p.role === role && p.workload === workload)
+  // `from`: the presets to look in. Without it, what the open project works
+  // with: its own, else the global ones. Global settings passes the latter.
+  saved(role: Role, workload: Workload, from = ws.data?.presets) {
+    return from?.find(p => p.role === role && p.workload === workload)
   }
 
   /** The preset a role uses: its own, or its default models, as `select` in src/models.rs does. */
-  preset(role: Role, workload: Workload): Preset | undefined {
-    const saved = this.saved(role, workload)
+  preset(role: Role, workload: Workload, from?: Preset[]): Preset | undefined {
+    const saved = this.saved(role, workload, from)
     if (saved) return saved
     const row = ws.data?.role_defaults?.roles[role]
     return row?.lead ? { role, workload, ...row.lead, fallback: row.fallback } : undefined
@@ -221,9 +227,9 @@ class ModelSettings {
   }
 
   /** Why a role without a saved preset has no model yet. */
-  missing(role: Role, workload: Workload) {
+  missing(role: Role, workload: Workload, from?: Preset[]) {
     const defaults = ws.data?.role_defaults
-    if (!defaults || this.preset(role, workload)) return
+    if (!defaults || this.preset(role, workload, from)) return
     return defaults.ready ? defaults.connect : 'Reading your models…'
   }
 
@@ -259,10 +265,10 @@ class ModelSettings {
     return { ...named(value), ...value.more?.length ? { more: value.more.map(named) } : {} }
   }
 
-  resolve(role: Role, selection: Selection) {
-    const saved = this.preset(role, selection.workload)
+  resolve(role: Role, selection: Selection, from?: Preset[]) {
+    const saved = this.preset(role, selection.workload, from)
     const previous = selection.previous
-    const missing = !previous && !selection.provider && this.missing(role, selection.workload)
+    const missing = !previous && !selection.provider && this.missing(role, selection.workload, from)
     if (missing) {
       const expected: Lead = { provider: 'codex', model: null, effort: null }
       return { provider: expected.provider, model: '', effort: 'default', expected, alternate: null, issue: missing,
@@ -283,7 +289,7 @@ class ModelSettings {
         issue: alternate && expected.model ? undefined : this.issue(provider, expected.model) }
     }
     // A default model without effort levels runs without one.
-    const own = !manual && !this.saved(role, selection.workload) && preset
+    const own = !manual && !this.saved(role, selection.workload, from) && preset
     const host = own ? { model: preset.model ?? '', effort: preset.effort ?? 'default' } : this.host(provider)
     const fallback = providers[provider] + ' default'
     // Keep a CLI default distinct from a requested model ID in dispatches.
@@ -300,9 +306,9 @@ class ModelSettings {
     return { provider, model, effort, label: label + ' · ' + effort + ' effort', expected, alternate }
   }
 
-  request(role: Role, selection: Selection): LeadRequest {
+  request(role: Role, selection: Selection, from?: Preset[]): LeadRequest {
     const { previous, ...choice } = selection
-    const { expected, alternate } = this.resolve(role, selection)
+    const { expected, alternate } = this.resolve(role, selection, from)
     return { ...choice, continue_from: previous?.id, expected, expected_fallback: alternate }
   }
 }

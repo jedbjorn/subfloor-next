@@ -37,6 +37,8 @@ To return to v1, let active Next work finish or stop it deliberately. Preserve c
 
 Select the **Subfloor logo** at the top left. Search by name or checkout path, then choose a project. In the same window, returning to a project brings back its last page and selected chat or draft. Save anything important before reloading or quitting.
 
+Projects are listed by when you last used them on this device. **Star** one to keep it on top. Stars stay in this browser or app.
+
 The drawer summarizes your work on this server. When several things are happening, the first matching indicator wins.
 
 | Indicator | What it means |
@@ -49,7 +51,25 @@ The drawer summarizes your work on this server. When several things are happenin
 
 Open the **Status** gauge for the current project's repository. **Repository** opens the linked remote. For a local checkout without a supported web address, choose **Copy path** to copy its path on the server.
 
-Choose **Global settings** in the drawer to change your theme, Markdown defaults or connections across projects on this server. It also shows [chat history](models.md#history-and-provider-changes) for the selected chat. Use the project's **Settings** tab for model presets, members and skills.
+Choose **Global settings** in the drawer to change your theme, Markdown defaults, [defaults for every project](#set-defaults-for-every-project) or connections across projects on this server. It also shows [chat history](models.md#history-and-provider-changes) for the selected chat. Use the project's **Settings** tab for model presets, members and skills.
+
+## Set defaults for every project
+
+**Global settings → Defaults** sets how work runs once, for all projects, and needs no open project. Change only the projects that differ. Each value is looked up by itself:
+
+1. the project's own setting, which **Use global default** clears;
+2. the global default, which **Use suggested** clears;
+3. what Subfloor suggests with this release.
+
+The screens say which applies: **Project**, **Global** or **Suggested**. A change to a global value reaches every project without its own at once. Work already running keeps what it started with.
+
+| Setting | Whose global value | What a project changes |
+| --- | --- | --- |
+| [Model presets](models.md#choose-a-lead) | Yours | One role and workload, under **Settings → Model presets** |
+| [Delivery and sprint defaults](delivery.md#delivery-defaults) | Yours | One workload, the sprint, or the review rounds |
+| [Draft PR before review](delivery.md#ci-and-review-at-the-same-time) | The server's, set by its owner | **Settings → GitHub** |
+| Team for new projects | The server's, set by its owner | The new project form. Existing projects never change |
+| [Commands](models.md#command-access) | The server's, set by its owner | **Settings → General** |
 
 ## Pick up where you left off
 
@@ -59,7 +79,7 @@ The note is only a pointer. What is worth keeping belongs in the project's recor
 
 ## Find the right conversation
 
-In **Chats**, choose a role and select **New chat**. Each chat keeps its own history. A new chat knows [where the last one stopped](#pick-up-where-you-left-off). Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-questions) for an agent's questions or **Reply in chat** if reviewed work stopped.
+In **Chats**, choose a role and select **New chat**. Each chat keeps its own history. A new chat knows [where the last one stopped](#pick-up-where-you-left-off). Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-questions) for an agent's questions or **Reply in chat** if reviewed work stopped. To dismiss a recent issue, check its box or open it.
 
 | What you need | Where to start |
 | --- | --- |
@@ -70,7 +90,7 @@ In **Chats**, choose a role and select **New chat**. Each chat keeps its own his
 | A working dev target | [ADM](admin.md#give-adm-a-setup-goal) as a project admin |
 | A shared machine | [DevOps](admin.md#give-devops-a-server-goal) as the server owner, or your project's machines as [its admin](admin.md#devops-for-project-admins) |
 
-Use the model name by the composer for a [one-off change](models.md#choose-a-lead). **Settings → Model presets** is where you set a lasting preference. These choices belong to your account in this project.
+Use the model name by the composer for a [one-off change](models.md#choose-a-lead). **Settings → Model presets** is where you set a lasting preference for a project, and **Global settings → Defaults** for all of them. These choices belong to your account.
 
 ## Add files to a chat
 
@@ -98,9 +118,9 @@ The server owner can add a project. Choose **Existing repo** and enter its path 
 
 Coming from original Subfloor? [Transfer your selected project knowledge](admin.md#transfer-v1-project-knowledge) before starting a conversation.
 
-**Solo** includes one PLN, one DEV and one REV chat seat, ADM, direct work, mini-sprints and independent review. Each role has its own turn, so a question to PLN need not wait for DEV. A team adds more seats and full sprints, even for one person: **Small team** has 1 PLN, 2 DEV and 1 REV, **Large team** 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose **Settings → General → Project mode**, then **Save changes**. Grow or shrink by switching mode. A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the role list to open project settings.
+**Solo** includes one PLN, one DEV and one REV chat seat, ADM, direct work, mini-sprints and independent review. Each role has its own turn, so a question to PLN need not wait for DEV. A team adds more seats and full sprints, even for one person: **Small team** has 1 PLN, 2 DEV and 1 REV, **Large team** 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose **Settings → General → Project mode**, then **Save changes**. Grow or shrink by switching mode. A new project starts with the [team set for new projects](#set-defaults-for-every-project). A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the role list to open project settings.
 
-**Settings → General → Commands** chooses **Approve for me** or **Full access** for the project, or follows the server default. See [command access](models.md#command-access).
+**Settings → General → Commands** chooses **Approve for me** or **Full access** for the project, or follows the [global default](#set-defaults-for-every-project). See [command access](models.md#command-access).
 
 Choose **Local** to check work on the server, or use an assigned dev machine. A known verification command is helpful. You can also ask [ADM to find and test it](admin.md#give-adm-a-setup-goal) after adding the project.
 

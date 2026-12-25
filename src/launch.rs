@@ -325,7 +325,9 @@ impl Facts {
                     EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>'') AS github,
                     {waits} AS waits,r.cancel_requested AS stopped,
                     coalesce((SELECT d.policies->'sprint' FROM delivery_defaults d
-                     WHERE d.project_id=p.id AND d.login=c.owner_login),'null') AS policy
+                     WHERE d.project_id=p.id AND d.login=c.owner_login),
+                     (SELECT g.policies->'sprint' FROM global_delivery_defaults g
+                     WHERE g.login=c.owner_login),'null') AS policy
              FROM runs r JOIN conversations c ON c.id=r.conversation_id
              JOIN projects p ON p.id=c.project_id WHERE r.id=$1",
         ))

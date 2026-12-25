@@ -24,6 +24,8 @@ h1 {
 div { animation: reveal 0s 1.5s backwards; }
 @keyframes reveal { from { visibility: hidden; } }
 p { color: #c1c1cc; }
+.mac, .on-mac .linux { display: none; }
+.on-mac .mac { display: block; }
 code { color: #ebebf0; }
 a {
   display: inline-block;

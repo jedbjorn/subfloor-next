@@ -269,7 +269,9 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await button('Apply to chat').click()
   await prompt.fill('Keep this pin')
   const current = await state()
-  const next = structuredClone(current.delivery_defaults)
+  // A save sends the project's own parts.
+  const next = Object.fromEntries(Object.entries(current.delivery_defaults.sources)
+    .filter(([, source]) => source === 'project').map(([part]) => [part, structuredClone(current.delivery_defaults[part])]))
   next.quick.repairs = 0
   await post(path + '/delivery-defaults', { user: current.user, project, expected: current.delivery_defaults, defaults: next })
   await button('Use current settings').waitFor()

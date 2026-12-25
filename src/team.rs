@@ -31,6 +31,15 @@ pub(crate) fn mode(value: &str) -> Api<&'static str> {
     }
 }
 
+/// The mode as a sentence names it.
+pub(crate) fn name(mode: &str) -> &'static str {
+    match mode {
+        "small" => "small team",
+        "large" => "large team",
+        _ => "solo",
+    }
+}
+
 /// Whether the mode is a team, with more seats and full sprints.
 pub(crate) fn is_team(mode: &str) -> bool {
     mode != "solo"

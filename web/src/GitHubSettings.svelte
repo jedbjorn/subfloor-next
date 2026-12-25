@@ -11,6 +11,7 @@
   import { attention } from './attention.svelte'
   import { githubNotice } from './attention'
   import { clock } from './prWatch'
+  import SourceLine from './SourceLine.svelte'
 
   let settings = $state.raw<GitHubSettings>()
   let repository = $state('')
@@ -46,13 +47,13 @@
     settings?.revision
     mergeSettings.load(ws.project!.id, true)
   })
-  async function set(key: 'draft_prs' | 'merge_deploys', on: boolean) {
+  async function set(key: 'draft_prs' | 'merge_deploys', on: boolean | null) {
     busy = true
     error = notice = ''
     try { await mergeSettings.save(ws.project!.id, { [key]: on }) }
     catch (e) {
       error = message(e)
-      mergeSettings[key] = !on
+      if (on !== null) mergeSettings[key] = !on
     }
     finally { busy = false }
   }
@@ -84,8 +85,13 @@
       {#if settings.repository}
         <code>https://github.com/{settings.repository}</code>
         {#if mergeSettings.github}
-          <Checkbox bind:checked={mergeSettings.draft_prs} disabled={busy || ws.stale || !mergeSettings.can_edit}
-            onchange={e => set('draft_prs', e.currentTarget.checked)}>Open a draft PR before review</Checkbox>
+          <div class="row wrap">
+            <Checkbox class="grow" bind:checked={mergeSettings.draft_prs} disabled={busy || ws.stale || !mergeSettings.can_edit}
+              onchange={e => set('draft_prs', e.currentTarget.checked)}>Open a draft PR before review</Checkbox>
+            <SourceLine source={mergeSettings.draft_prs_source} disabled={busy || ws.stale}
+              reset={mergeSettings.draft_prs_source === 'project' && mergeSettings.can_edit
+                ? () => set('draft_prs', null) : undefined}/>
+          </div>
           <p class="dim small">CI starts right away. The PR says “Not reviewed” until REV approves.</p>
           {#if mergeSettings.merge_deploys === null}
           <MergeQuestion/>

@@ -182,7 +182,7 @@ impl Sprint<'_> {
         Ok(self.plan.max_units > 1
             && initial.diff.is_empty()
             && sqlx::query_scalar::<_, bool>(
-                "SELECT p.mode<>'solo' AND p.draft_prs AND EXISTS(
+                "SELECT p.mode<>'solo' AND draft_prs_on(p.draft_prs) AND EXISTS(
                      SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>'')
                  FROM runs r JOIN conversations c ON c.id=r.conversation_id
                  JOIN projects p ON p.id=c.project_id WHERE r.id=$1",

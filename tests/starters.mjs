@@ -76,7 +76,7 @@ export async function starters(page, url, { project, custom, other, queued }, sh
   assert(await page.getByRole('heading', { name: 'Model presets' }).evaluate(el => el.getClientRects().length === 1 && el.offsetHeight < 40))
   await shot('presets-phone')
   await button('Edit ADM preset').click()
-  await button('Use host defaults').click()
+  await button('Use global default').click()
   await setup.waitFor()
   await setup.click()
   await button('Claude Code').click()

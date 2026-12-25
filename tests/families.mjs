@@ -339,7 +339,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
   await follow.check()
   await save()
   await button('Edit DEV preset').click()
-  assert.equal((await save('Use host defaults')).follow_latest, false)
+  assert.equal((await save('Use global default')).follow_latest, false)
   assert.equal(await preset('DEV'), undefined)
   console.log('✓ Stored status, no compatible updates, manual pin, opt-out and reset')
 }

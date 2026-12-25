@@ -115,7 +115,7 @@ export async function models(page, shot) {
     assert.equal(await provider.inputValue(), 'claude')
     await page.getByRole('region', { name: 'Fallback' }).waitFor()
     assert.equal(await modelValue(page, { fallback: true }), 'owner-model')
-    await button('Use host defaults').click()
+    await button('Use global default').click()
     await page.getByText('Saved', { exact: true }).waitFor()
     await button('Chats').click()
     await runsOn(lead, /Codex/)

@@ -172,26 +172,32 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     Ok(Json(result))
 }
 
+/// Hide a stopped question, or dismiss a failed or blocked turn from Check in.
 pub async fn set_aside(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
     Path(id): Path<Uuid>,
 ) -> Api {
-    // A delayed second tab may name a superseded question. Only ever
-    // update that exact run, never the chat's current or future turn.
+    // A delayed second tab may name a superseded question or failure. Only
+    // ever update that exact run, never the chat's current or future turn.
     let changed = sqlx::query_scalar::<_, bool>(
         "WITH owned AS (
-            SELECT r.id,r.question_set_aside FROM runs r JOIN conversations c ON r.conversation_id=c.id
-            WHERE r.id=$1 AND c.owner_login=$2 AND r.question IS NOT NULL
+            SELECT r.id,r.question IS NOT NULL AS asked,
+                CASE WHEN r.question IS NOT NULL THEN r.question_set_aside
+                     ELSE r.issue_dismissed IS NOT DISTINCT FROM r.finished_at END AS done
+            FROM runs r JOIN conversations c ON r.conversation_id=c.id
+            WHERE r.id=$1 AND c.owner_login=$2
+              AND (r.question IS NOT NULL OR r.status IN ('failed','blocked'))
               AND ((c.project_id IS NULL AND c.role='OPS' AND c.owner_login=$3)
                 OR EXISTS (SELECT FROM members m WHERE m.project_id=c.project_id
                            AND m.login=c.owner_login FOR SHARE))
             FOR UPDATE OF r
          ), dismissed AS (
-            UPDATE runs SET question_set_aside=true FROM owned
-            WHERE runs.id=owned.id AND NOT owned.question_set_aside
+            UPDATE runs SET question_set_aside=question_set_aside OR owned.asked,
+                issue_dismissed=CASE WHEN owned.asked THEN issue_dismissed ELSE finished_at END
+            FROM owned WHERE runs.id=owned.id AND NOT owned.done
          )
-         SELECT NOT question_set_aside FROM owned",
+         SELECT NOT done FROM owned",
     )
     .bind(id)
     .bind(&login)

@@ -50,6 +50,7 @@ Every role works from one short shared text (`src/posture.md`), in ordinary chat
 - What an agent starts ends with its turn. What it hands to Docker, systemd or tmux does not, so it stops what is no longer needed, and only what it started.
 - Check the real thing, not a report about it.
 - Run a release when the work calls for it or the person asks. Never deploy to a server or touch production.
+- Keep it simple. Build the plain version and add complexity when real use demands it, never in anticipation.
 - Do what was asked and nothing more.
 
 PLN and REV also read what makes a good design (`src/design.md`), in chat and in delivery. PLN puts it in the spec and REV looks for it:
