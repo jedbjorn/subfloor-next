@@ -1122,6 +1122,10 @@ if "ROLE_MSG" in prompt:
     answer = fixture_messages.final(prompt, request, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"))
 answer = fixture_questions.put(answer, prompt, can_ask, lead_call)
 spent = {"input_tokens": 23, "cache_read_input_tokens": 7, "output_tokens": 11, **context_usage}
+reports = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) / ".claude") / "reports"
+if reports.is_file():
+    with reports.open("a") as log:
+        log.write(json.dumps(spent) + "\n")
 print(json.dumps({
     "type": "result", "subtype": "success", "is_error": False, "result": answer,
     "session_id": session, "num_turns": 1,

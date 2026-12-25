@@ -218,7 +218,8 @@ Host dev evidence: {evidence}
             .await?;
         let mut found = None;
         // One reply that is not what was asked for gets a second try.
-        for again in ["", "\nAn earlier try did not end with that JSON object."] {
+        let tries = ["", "\nAn earlier try did not end with that JSON object."];
+        for (turn, again) in tries.into_iter().enumerate() {
             job.prompt = format!("{prompt}{again}");
             job.verifying = true;
             let round = &self.plan.rounds[attempt];
@@ -226,7 +227,7 @@ Host dev evidence: {evidence}
             let result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await;
             job.verifying = false;
             let result = result?;
-            self.record(job, "verification", &result, reason.as_deref())
+            self.record_try(job, "verification", turn, &result, reason.as_deref())
                 .await?;
             found = read(&result.answer, &candidate.tree);
             if found.is_some() {

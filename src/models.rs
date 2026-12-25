@@ -598,7 +598,7 @@ async fn read(State(app): State<App>, Extension(Operator(login)): Extension<Oper
             'route_reason',CASE WHEN u.route IS NULL THEN r.route_reason ELSE u.route->>'reason' END,
             'requested_model',CASE WHEN u.route IS NULL THEN r.model ELSE u.route->>'model' END,
             'requested_effort',CASE WHEN u.route IS NULL THEN r.effort ELSE u.route->>'effort' END,
-            'finished_at',r.finished_at,'usage',to_jsonb(u)-'run_id'-'step'-'route')
+            'finished_at',r.finished_at,'usage',to_jsonb(u)-'run_id'-'step'-'part'-'route')
          FROM runs r JOIN conversations c ON r.conversation_id=c.id
          LEFT JOIN projects p ON p.id=c.project_id
          LEFT JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
@@ -840,16 +840,17 @@ pub async fn record(
     id: Uuid,
     data: &Telemetry,
     step: &str,
+    part: &str,
     route: Option<Value>,
 ) -> sqlx::Result<()> {
-    record_in(&app.db, id, data, step, route).await
+    record_in(&app.db, id, data, step, part, route).await
 }
 
 /// Server DevOps calls its lead once per step of a request: one usage row
 /// for the turn, adding each step's tokens.
 pub(crate) async fn record_more(app: &App, id: Uuid, data: &Telemetry) -> sqlx::Result<()> {
     let query = sqlx::query(concat!("WITH usage AS (INSERT INTO model_usage(run_id,model,effort,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,step,peak_rss_kb,cache_write_input_tokens)
-        VALUES($1,$2,$3,$4,$5,$6,$7,'lead',$10,$11) ON CONFLICT (run_id,step) DO UPDATE SET
+        VALUES($1,$2,$3,$4,$5,$6,$7,'lead',$10,$11) ON CONFLICT (run_id,step,part) DO UPDATE SET
         input_tokens=CASE WHEN model_usage.input_tokens IS NULL AND EXCLUDED.input_tokens IS NULL THEN NULL
             ELSE coalesce(model_usage.input_tokens,0)+coalesce(EXCLUDED.input_tokens,0) END,
         cached_input_tokens=CASE WHEN model_usage.cached_input_tokens IS NULL AND EXCLUDED.cached_input_tokens IS NULL THEN NULL
@@ -873,14 +874,15 @@ pub(crate) async fn record_in<'e>(
     id: Uuid,
     data: &Telemetry,
     step: &str,
+    part: &str,
     route: Option<Value>,
 ) -> sqlx::Result<()> {
-    let query = sqlx::query(concat!("WITH usage AS (INSERT INTO model_usage(run_id,model,effort,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,step,route,peak_rss_kb,cache_write_input_tokens)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (run_id,step) DO NOTHING RETURNING 1), ", context_sql!()))
+    let query = sqlx::query(concat!("WITH usage AS (INSERT INTO model_usage(run_id,model,effort,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,step,route,peak_rss_kb,cache_write_input_tokens,part)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$17) ON CONFLICT (run_id,step,part) DO NOTHING RETURNING 1), ", context_sql!()))
         .bind(id).bind(&data.model).bind(&data.effort)
         .bind(data.input).bind(data.cached).bind(data.output).bind(data.reasoning).bind(step).bind(route)
         .bind(data.peak_rss_kb);
-    context_binds(query, data).execute(db).await?;
+    context_binds(query, data).bind(part).execute(db).await?;
     Ok(())
 }
 

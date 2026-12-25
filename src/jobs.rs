@@ -1490,7 +1490,7 @@ async fn execute(
     }
     let mut result = result?;
     job.pictures.clear();
-    if let Err(e) = crate::models::record(app, id, &result.telemetry, "lead", None).await {
+    if let Err(e) = crate::models::record(app, id, &result.telemetry, "lead", "", None).await {
         eprintln!("Failed to record usage for {id}: {e}");
     }
     if let Some(offer) = &routes

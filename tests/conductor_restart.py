@@ -160,9 +160,27 @@ def exercise(h, project):
 
     # 4. Waiting at a review check-in or paused at a usage limit: a restart
     # changes nothing, and the operator's go or the reset still continues.
+    # Its seven review rounds and six repairs also show that every turn's
+    # tokens count, and once when a restart begins a step again: the server
+    # dies after round 4's review recorded them, before the round was saved.
     h.ask_after(pid, 5)
+    reports = holds[1].parent / "reports"
+    reports.write_text("")
+    sql("""CREATE FUNCTION held_save() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN PERFORM pg_sleep(60); RETURN NEW; END $$""")
+    sql("""CREATE TRIGGER held_save BEFORE UPDATE OF delivery ON runs FOR EACH ROW
+           WHEN (NEW.delivery#>>'{rounds,3,verdict}' IS NOT NULL AND OLD.delivery#>>'{rounds,3,verdict}' IS NULL)
+           EXECUTE FUNCTION held_save()""")
     asked = request(runs, {"kind": "sprint", "prompt": "Cover additions. REV_ROUNDS", "selection": claude,
-                           "reviewer": codex})
+                           "reviewer": claude})
+    saving = until(lambda: sql("SELECT pid FROM pg_stat_activity WHERE wait_event='PgSleep'"),
+                   "round 4 was never saved", timeout=120)
+    h.crash()
+    sql(f"SELECT pg_terminate_backend({saving})")
+    assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{asked['id']}' AND step='recheck2'") == "2"
+    sql("DROP TRIGGER held_save ON runs")
+    sql("DROP FUNCTION held_save")
+    h.launch()
     asked = wait(asked, "blocked", timeout=120)
     assert asked["delivery"]["stage"] == "escalated" and len(asked["delivery"]["rounds"]) == 5
     h.stop()
@@ -173,6 +191,17 @@ def exercise(h, project):
     request(f"runs/{asked['id']}/escalation", {"choice": "go", "round": 5})
     done = wait(asked, "verified", timeout=120)
     assert len(done["delivery"]["rounds"]) == 7 and done["delivery"]["rounds"][-1]["verdict"] == "approved"
+    spent = [json.loads(line) for line in reports.read_text().splitlines()]
+    reports.unlink()
+    rows = sql(f"""SELECT string_agg(step||' '||n,',' ORDER BY step) FROM (SELECT step,count(*) AS n
+                   FROM model_usage WHERE run_id='{asked['id']}' GROUP BY step) by_step""")
+    assert rows == "lead 1,recheck 1,recheck2 5,repair 1,repair2 5,review 1", rows
+    # One turn more than rows: round 4's review ran twice and counts once.
+    assert len(spent) == 15 and all(report == spent[0] for report in spent), spent
+    total = sql(f"""SELECT sum(input_tokens),sum(cached_input_tokens),sum(output_tokens)
+                    FROM model_usage WHERE run_id='{asked['id']}'""")
+    assert total == "|".join(str((len(spent) - 1) * spent[0][k]) for k in
+                             ("input_tokens", "cache_read_input_tokens", "output_tokens")), (total, spent[0])
     limited = request(runs, {"kind": "sprint", "prompt": "Fix addition. LIMIT_DEV_CLAUDE_MID", "selection": claude,
                              "reviewer": codex})
     limited = wait(limited, "blocked", timeout=90)
@@ -190,6 +219,7 @@ def exercise(h, project):
     done = wait(limited, "verified", timeout=120)
     assert "partial.txt" in done["diff"] and len(done["delivery"]["rounds"]) == 1
     sql("UPDATE rate_windows SET reset_at=1 WHERE login='local'")
+    print("✓ Seven review rounds and six repairs counted every turn's tokens, a restarted review once", flush=True)
     print("✓ A restart at a review check-in or a usage-limit pause changed nothing; go and the reset continued", flush=True)
 
     # 5. Update when idle goes ahead between two steps: the next step waits

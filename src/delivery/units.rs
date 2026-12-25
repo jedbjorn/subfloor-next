@@ -490,20 +490,15 @@ impl Sprint<'_> {
         };
         let lead = unit.developer.as_ref().context("Missing DEV unit route")?;
         let route = json!({"provider":lead.provider,"model":lead.model,"effort":lead.effort,"reason":unit.route_reason});
+        let step = format!("unit{}", unit.id);
+        let part = self.part(&step, 0);
         let mut tx = self.app.db.begin().await?;
         sqlx::query(CURRENT)
             .bind(self.id)
             .fetch_optional(&mut *tx)
             .await?
             .context(STALE)?;
-        models::record_in(
-            &mut *tx,
-            self.id,
-            telemetry,
-            &format!("unit{}", unit.id),
-            Some(route),
-        )
-        .await?;
+        models::record_in(&mut *tx, self.id, telemetry, &step, &part, Some(route)).await?;
         self.checkpoint(&mut *tx, message, Some(candidate)).await?;
         self.sync_units(&mut tx).await?;
         tx.commit().await?;

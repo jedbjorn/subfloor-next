@@ -802,6 +802,29 @@ impl Sprint<'_> {
         result: &Outcome,
         reason: Option<&str>,
     ) -> Result<()> {
+        self.record_try(job, step, 0, result, reason).await
+    }
+
+    /// The usage row of a step's turn: its own for each step, as later review
+    /// rounds and repairs share a name, and the same one when a restart begins
+    /// the step again. `again` counts a second turn inside one step. The
+    /// `lead` stays one row a run.
+    fn part(&self, step: &str, again: usize) -> String {
+        match self.step.filter(|_| step != "lead") {
+            Some(id) if again > 0 => format!("{id}/{again}"),
+            Some(id) => id.to_string(),
+            None => String::new(),
+        }
+    }
+
+    async fn record_try(
+        &mut self,
+        job: &Job,
+        step: &str,
+        again: usize,
+        result: &Outcome,
+        reason: Option<&str>,
+    ) -> Result<()> {
         self.readings_saved &= result.readings_saved;
         self.plan.readings_lost |= !result.readings_saved;
         let route = (step != "lead").then(|| {
@@ -809,7 +832,8 @@ impl Sprint<'_> {
                 "provider": job.provider, "model": job.model, "effort": job.effort, "reason": reason
             })
         });
-        models::record(self.app, self.id, &result.telemetry, step, route).await?;
+        let part = self.part(step, again);
+        models::record(self.app, self.id, &result.telemetry, step, &part, route).await?;
         let session = result.session.context("Missing provider session.")?;
         ensure!(
             job.session == Some(session) || !self.sessions.contains(&session),
