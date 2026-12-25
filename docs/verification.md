@@ -491,6 +491,12 @@ Two projects used the same paired runner. The browser test changed a shared prer
 
 The macOS and Windows runner fixtures simulated system commands and installation layouts. Coverage included Xcode tools, Git and PowerShell, selection between installed Revit years, .NET and a round trip through a temporary add-in manifest. Testing on a real Mac or Windows desktop, authenticating to Autodesk and loading a project's add-in remain outstanding.
 
+## Test files
+
+The `--test-files` exercise ran the real Linux daemon on one computer with small made-up files. Verification and Live drive on the server read a file through `SF_TEST_FILES` in the Bubblewrap sandbox and could not change it. The bundled runner script ran the paired side over a test transport: it received only changed files, replaced a spoiled copy, dropped removed files, and an older runner was named. The test box and the model providers were fixtures. A 300 MB file was added and fetched without the server holding it in memory. `--test-files-ui` drove the screen in Chromium at 1920 and 640 px, light and dark.
+
+The Windows path ran under the runner’s Windows stand-in on Linux. A real Windows run follows after the release. A real test box and a real paired machine remain field tests.
+
 ## Imported production health summaries
 
 A disposable host used synthetic observations only. Both the CLI and the server rejected malformed exports, unknown fields and extra text. Only the local server owner with project admin access could retrieve summaries. Role changes and project removal revoked access. The tests compared adjacent windows, skipped an incomplete comparison and checked concurrent writes, restart, expiration and explicit clearing. The retained request records omitted payloads. Import and comparison produced no chat, model request or job. A separate browser test opened [the ADM draft](preview/diagnostics-draft.png), submitted it to an isolated stub once and recovered a lost response. No duplicate question appeared. Clearing the snapshots preserved other drafts.

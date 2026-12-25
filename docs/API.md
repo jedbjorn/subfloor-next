@@ -386,6 +386,10 @@ Connection endpoints include `GET /api/connections` (redacted status; `claude_ex
 
 Read `checks` on a direct run, a reviewed delivery round or an integration result. Each receipt has `label`, `status`, `checked_ms`, `duration_ms` and `tree`. The time is in milliseconds since the Unix epoch. Status can be `passed`, `failed`, `blocked` or `skipped`. A skipped check has no duration. The first result is Verification. Receipts share their parent target and round. A run with a single command or an interrupted sequence can have no additional receipts. Use the actual outcome and saved evidence. Output text cannot certify a pass. The combined log is capped at 64 KiB; a longer output is shortened there and says so.
 
+### Test files
+
+`GET /api/projects/{id}/test-files` returns `{files,notes,count,bytes}`; each file has `path`, `size`, `sha256`, `added_at` and `by`. `PUT` with `?path=` takes the file as the request body and returns `outcome`: `added`, `same` or `replaced`. Other content under an existing name needs `&replace=true` from a project admin. `DELETE ?path=` removes a file or folder (admin). `POST …/test-files/note` takes `{path,note}`; an empty note removes it. `GET …/test-files/content?path=` downloads one file. See [test files](admin.md#test-files).
+
 ### Versioned add-ons
 
 The environment and server catalogs include each pack's version and the behavior its setup check covers. Enabling a pack records a version for the selected project and machine. Pass a pack ID in `update_pack` when you intend to move that one requirement to the bundled version. For Revit use a four-digit year to choose an installed release or an empty string to remove the year. Inspect the result after configuring.
