@@ -148,7 +148,7 @@
     if (latest?.resume_ms && !latest.delivery && selection.model && !draft.prompt.trim() && !busy) return void carryOn(selection)
     change(() => {
       draft.selection = selection
-      draft.choseLead = true
+      draft.choseLead = draft.picked = true
     })
   }
 
@@ -374,7 +374,14 @@
     } finally { finish() }
   }
 
+  // Until the person picks one, a new chat's preset follows its mode. A Build
+  // starts as a quick fix, with that size's delivery default.
+  function follow(kind: 'ask' | 'build') {
+    if (!ws.thread && !draft.picked) draft.selection = { workload: kind === 'build' ? 'quick' : 'question' }
+  }
+
   function ask() {
+    if (draft.kind === 'build') follow('ask')
     draft.kind = 'ask'
     draft.review = draft.helpers = undefined
     draft.wake = false
@@ -384,6 +391,7 @@
   function authorizeBuild() {
     if (!canBuild || busy || pending || draft.kind === 'build') return
     change(() => {
+      follow('build')
       draft.kind = 'build'
       draft.starter = undefined
     })

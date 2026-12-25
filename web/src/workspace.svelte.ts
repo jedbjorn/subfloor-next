@@ -58,6 +58,8 @@ export type Draft = {
   feature?: string
   snapshot?: string
   choseLead?: boolean
+  /** The person picked the preset or model themselves: it no longer follows Ask or Build. */
+  picked?: boolean
   literal?: boolean
   sprint?: { command: SprintCommand; snapshot: string }
   retryText?: string

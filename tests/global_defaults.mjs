@@ -109,6 +109,9 @@ export async function globalDefaults(page, browser, url, { project, other }, sho
   await button('Save preset', dialog).click()
   await closed()
   await row('DEV', projectModels).getByText('opus', { exact: true }).waitFor()
+  // The row says where its value is from at once; Saved stands beside it and leaves.
+  await text('Project', row('DEV', projectModels)).waitFor({ timeout: 2000 })
+  await text('Saved', row('DEV', projectModels)).waitFor({ state: 'detached' })
   await at('&tab=settings&settings=presets&preset=medium')
   await text('Project', row('DEV', projectModels)).waitFor()
   await looks('project-presets', () => at('&tab=settings&settings=presets&preset=medium'))
@@ -116,6 +119,8 @@ export async function globalDefaults(page, browser, url, { project, other }, sho
   await button('Use global default', dialog).click()
   await closed()
   await row('DEV', projectModels).getByText('sonnet', { exact: true }).waitFor()
+  await text('Global', row('DEV', projectModels)).waitFor({ timeout: 2000 })
+  await text('Saved', row('DEV', projectModels)).waitFor()
 
   const delivery = async () => {
     await at('&tab=settings&settings=presets&preset=medium')
@@ -160,17 +165,29 @@ export async function globalDefaults(page, browser, url, { project, other }, sho
   // ---- Command access of the project, and a new project's form.
   await at('&tab=settings')
   const form = page.locator('.field').filter({ has: page.getByRole('group', { name: 'Commands', exact: true }) })
+  const commandsAre = async mode => {
+    for (let i = 0; (await state()).projects.find(p => p.id === project).commands !== mode; i++) {
+      assert.ok(i < 60, 'The project never stored ' + mode)
+      await page.waitForTimeout(250)
+    }
+  }
   await text('Suggested', form).waitFor()
   await button('Full access', form).click()
   await text('Project', form).waitFor()
+  await commandsAre('full')  // Stored by the click, without Save changes.
   await button('Use global default', form).click()
   await text('Suggested', form).waitFor()
+  await commandsAre(null)
   assert.equal(await button('Approve for me', form).getAttribute('aria-pressed'), 'true')
   await button('Full access', form).click()
+  await commandsAre('full')
   await looks('project-commands', async () => {
     await at('&tab=settings')
+    await text('Project', form).waitFor()
     await form.scrollIntoViewIfNeeded()
   })
+  await button('Use global default', form).click()
+  await commandsAre(null)
 
   await at('&tab=settings')
   await page.getByRole('button', { name: /^(Switch project|Open navigation)/ }).first().click()
