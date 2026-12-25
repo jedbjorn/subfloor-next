@@ -41,6 +41,8 @@ struct Args {
     /// Who a flag waits for, as the tool names them.
     next: Option<String>,
     duplicate_of: Option<Value>,
+    /// Redline pictures of this chat that belong with a spec.
+    redlines: Option<Vec<String>>,
 }
 
 impl Args {
@@ -189,7 +191,11 @@ fn said(r: &Receipt, label: &str, number: Option<i32>, title: &str) -> String {
     };
     let number = number.map_or_else(|| "(number unavailable)".to_owned(), |n| format!("#{n}"));
     let mut out = format!("{verb} {label} {number} · {title}");
-    if !r.detail.is_empty() && matches!(r.action, "moved" | "edited" | "noted" | "reported") {
+    // A document's detail matters to the agent only when redlines went with it.
+    if !r.detail.is_empty()
+        && (matches!(r.action, "moved" | "edited" | "noted" | "reported")
+            || r.detail.contains("redline"))
+    {
         out.push_str(&format!(" ({})", r.detail));
     }
     out.push_str(match r.action {
@@ -476,7 +482,7 @@ async fn save_document(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
             kind: "document",
             item: id,
             action: "saved",
-            detail: String::new(),
+            detail: redlines(g, tx, a, id).await?,
         });
     };
     let id = find(g, tx, "document", n).await?;
@@ -523,17 +529,46 @@ async fn save_document(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
         },
     )
     .await?;
-    match saved {
-        Saved::Changed(_) => Ok(Receipt {
-            kind: "document",
-            item: id,
-            action: "revised",
-            detail: format!("revision {revision} to {}", revision + 1),
-        }),
-        Saved::Unchanged(_) => Err(Stop::Same(format!(
-            "No change: document #{n} already reads so."
-        ))),
+    let attached = redlines(g, tx, a, id).await?;
+    let changed = match saved {
+        Saved::Changed(_) => format!("revision {revision} to {}", revision + 1),
+        Saved::Unchanged(_) if attached.is_empty() => {
+            return Err(Stop::Same(format!(
+                "No change: document #{n} already reads so."
+            )));
+        }
+        Saved::Unchanged(_) => String::new(),
+    };
+    Ok(Receipt {
+        kind: "document",
+        item: id,
+        action: "revised",
+        detail: [changed, attached]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+    })
+}
+
+/// Attach the named redlines to the saved spec, and say how many.
+async fn redlines(g: &Grant, tx: &mut Tx, a: &Args, spec: Uuid) -> Result<String, Stop> {
+    let Some(names) = a.redlines.as_ref().filter(|names| !names.is_empty()) else {
+        return Ok(String::new());
+    };
+    let ids = crate::files::redlines_named(tx, g.run, names)
+        .await
+        .map_err(crate::ApiError::from)?;
+    if ids.len() != names.len() {
+        return Err(Refused(
+            "Name redline pictures of this chat as they are in your files folder.".to_owned(),
+        ));
     }
+    crate::files::attach_spec(tx, &g.login, g.project, &ids, spec).await?;
+    Ok(match ids.len() {
+        1 => "1 redline attached".to_owned(),
+        n => format!("{n} redlines attached"),
+    })
 }
 
 const HINT: &str = "Not noted: it does not look like something lasting the person settled. It is kept, so it counts if they say it again.";

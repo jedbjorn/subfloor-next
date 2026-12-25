@@ -60,6 +60,7 @@ attach
 attach-ui
 position
 position-ui
+redline
 sprint-branch
 worktrees
 private-details

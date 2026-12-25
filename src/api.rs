@@ -283,7 +283,8 @@ pub async fn state(
             ) w ON w.conversation_id=c.id AND w.project_id=c.project_id AND w.owner_login=c.owner_login
         ) last_turn ON true
         CROSS JOIN LATERAL (SELECT nullif(count(*) FILTER (WHERE kind='picture'),0) AS pictures,
-            nullif(count(*) FILTER (WHERE kind<>'picture'),0) AS files FROM chat_files WHERE conversation_id=c.id) added
+            nullif(count(*) FILTER (WHERE kind<>'picture'),0) AS files FROM chat_files
+            WHERE conversation_id=c.id AND spec_id IS NULL) added
         ORDER BY c.updated_at DESC")
         .bind(&login).bind(pid).bind(selected).fetch_all(db).await?;
     if let Some(cid) = selected

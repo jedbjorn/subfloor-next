@@ -116,7 +116,8 @@ export class Attachments {
     return holder.get(key)?.items.find(i => i.key === key)
   }
 
-  add(files: Iterable<File>, pasted = false) {
+  /** `redline`: a picture the person marked up, which can be attached to a spec once sent. */
+  add(files: Iterable<File>, pasted = false, redline = false) {
     const items = [...files].map(file => {
       const time = new Date()
       const now = [time.getHours(), time.getMinutes()].map(n => String(n).padStart(2, '0')).join('.')
@@ -132,12 +133,12 @@ export class Attachments {
     this.insert(items.map(i => i.item))
     const bad = items.find(i => i.item.bad)
     this.said = bad ? bad.item.name + ' is over 25 MB and was not added' : items.length + (items.length === 1 ? ' file added' : ' files added')
-    for (const { item, file } of items) if (!item.bad) void this.upload(item.key, item.name, file)
+    for (const { item, file } of items) if (!item.bad) void this.upload(item.key, item.name, file, redline)
   }
 
-  private async upload(key: number, name: string, file: File) {
+  private async upload(key: number, name: string, file: File, redline: boolean) {
     try {
-      const saved: Saved = await put('/api/projects/' + this.project + '/files?name=' + encodeURIComponent(name), file)
+      const saved: Saved = await put('/api/projects/' + this.project + '/files?name=' + encodeURIComponent(name) + (redline ? '&redline=true' : ''), file)
       await this.settle(key, saved)
     } catch (e) {
       const item = this.find(key)
@@ -309,5 +310,8 @@ export function intake(to: () => Attachments | undefined, dropping: (on: boolean
     }
   }
 }
+/** Words on their way into a message box, by its draft key: the box adds them to what is there. */
+export const queued = $state<Record<string, string>>({})
+
 /** Only the first file someone adds in this window says when files go. */
 export const told = $state({ once: false })

@@ -246,6 +246,9 @@ export interface ChatFile {
   deleted?: true
   /** For a picture and a model that cannot see: who described it, or nobody (''). */
   sight?: string
+  /** A picture the person marked up, and the spec it is attached to. */
+  redline?: true
+  spec?: string
 }
 
 export interface LiveInput {

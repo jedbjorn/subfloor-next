@@ -438,6 +438,10 @@ def cut_turn(prompt, home, resumed, say, edit):
 
 
 request = prompt.split("Current operator request:\n")[-1]
+if "Redlines attached to this feature" in prompt:
+    sys.dont_write_bytecode = True
+    import fixture_files
+    fixture_files.seen(prompt, Path(os.environ["CODEX_HOME"]))
 if "PROBE_HARNESS" in request:
     sys.dont_write_bytecode = True
     import harness_probe

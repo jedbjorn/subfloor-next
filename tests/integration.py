@@ -1679,6 +1679,10 @@ def exercise(root):
         import role_starters
         role_starters.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--redline" in sys.argv:
+        import redline
+        redline.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--project-stars" in sys.argv:
         import project_stars
         project_stars.exercise(sys.modules[__name__], project, fresh)
@@ -2358,7 +2362,7 @@ if __name__=="__main__":
     messages_test = "--messages" in sys.argv
     if messages_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role message fixture separately.")
-    launch_form_test = bool(set(sys.argv) & {"--launch-form", "--launch-form-ui", "--role-starters", "--plan-first", "--attach", "--attach-ui"})
+    launch_form_test = bool(set(sys.argv) & {"--launch-form", "--launch-form-ui", "--role-starters", "--plan-first", "--attach", "--attach-ui", "--redline"})
     if launch_form_test and len(sys.argv) != 2:
         sys.exit("Run the disposable launch form fixture separately.")
     role_handoff_test = "--role-handoff-ui" in sys.argv
@@ -2655,6 +2659,9 @@ if __name__=="__main__":
         if "--role-starters" in sys.argv:
             import role_starters
             role_starters.install(sys.modules[__name__])
+        if "--redline" in sys.argv:
+            import redline
+            redline.install(sys.modules[__name__])
         if "--docs" in sys.argv:
             import docs
             docs.install(sys.modules[__name__])

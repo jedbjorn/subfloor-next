@@ -2,8 +2,9 @@
   import { onMount, type Snippet } from 'svelte'
   import X from '@lucide/svelte/icons/x'
 
-  let { title, close, children, large = false, drawer = false, actions, footer }: {
-    title: string; close: () => void; children: Snippet; large?: boolean; drawer?: boolean | 'left'; actions?: Snippet; footer?: Snippet
+  // `middle`: tools that stand in the middle of the title bar, between the title and the actions.
+  let { title, close, children, large = false, drawer = false, actions, footer, middle }: {
+    title: string; close: () => void; children: Snippet; large?: boolean; drawer?: boolean | 'left'; actions?: Snippet; footer?: Snippet; middle?: Snippet
   } = $props()
   let dialog: HTMLDialogElement
   // WebKit's search box keeps Escape to clear itself, even with nothing to clear.
@@ -37,13 +38,22 @@
   <div class="content">
     <div class="bar row">
       <h2 class="grow truncate" title={title}>{title}</h2>
-      {@render actions?.()}
-      <button class="icon" type="button" onclick={close} aria-label="Close" title="Close (Esc)"><X size={18}/></button>
+      {#if middle}
+        {@render middle()}
+        <div class="row end grow">{@render end()}</div>
+      {:else}
+        {@render end()}
+      {/if}
     </div>
     <div class="body">{@render children()}</div>
     {@render footer?.()}
   </div>
 </dialog>
+
+{#snippet end()}
+  {@render actions?.()}
+  <button class="icon" type="button" onclick={close} aria-label="Close" title="Close (Esc)"><X size={18}/></button>
+{/snippet}
 
 <style>
   dialog {
@@ -63,6 +73,8 @@
   dialog.large { width: min(1500px,96vw); height: 92dvh }
   .content { display: flex; flex-direction: column; max-height: calc(92dvh - 2px); height: 100% }
   .bar { padding: 12px 14px 12px 22px; border-bottom: 1px solid var(--line); flex: none }
+  /* The buttons keep their width: it is the title that gives way to the tools. */
+  .end { justify-content: flex-end; min-width: max-content }
   .body { flex: 1; padding: 22px; overflow: auto }
   .large > .content > .body { padding: 0; background: var(--canvas) }
   dialog.drawer {

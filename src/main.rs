@@ -626,6 +626,7 @@ async fn daemon() -> Result<()> {
     let checks = tokio::spawn(background::worker(app.clone(), stop.clone()));
     let releases = tokio::spawn(releases::worker(app.clone(), stop.clone()));
     tokio::spawn(research::worker(app.clone(), stop.clone()));
+    tokio::spawn(files::shredder(app.clone()));
     tokio::spawn(server_update::worker(app.clone(), stop.clone()));
     tokio::spawn(github::watch::worker(app.clone(), stop.clone()));
     tokio::spawn(github::found::worker(app.clone(), stop.clone()));

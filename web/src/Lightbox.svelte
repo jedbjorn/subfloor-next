@@ -5,10 +5,11 @@
   import Left from '@lucide/svelte/icons/chevron-left'
   import Right from '@lucide/svelte/icons/chevron-right'
   import { size } from './attach.svelte'
+  import AttachSpec from './AttachSpec.svelte'
 
   // A picture opened large: the chat dims, the picture takes the middle. Arrows go through the others of its message.
   let { items, start = 0, close }: {
-    items: { name: string; bytes: number; src: string }[]; start?: number; close: () => void
+    items: { name: string; bytes: number; src: string; redline?: { id: string; spec?: string } }[]; start?: number; close: () => void
   } = $props()
   // svelte-ignore state_referenced_locally
   let at = $state(start)
@@ -27,6 +28,8 @@
 
 <dialog bind:this={dialog} aria-label={item.name} oncancel={e => { e.preventDefault(); e.stopPropagation(); close() }}
   onkeydown={e => {
+    // Arrows in the spec list choose a spec.
+    if (e.target instanceof HTMLSelectElement) return
     if (items.length < 2 || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
     e.preventDefault()
     go(e.key === 'ArrowLeft' ? -1 : 1)
@@ -34,6 +37,7 @@
   <div class="bar">
     <b>{item.name}</b><small>{size(item.bytes)}{items.length > 1 ? ' · ' + (at + 1) + ' of ' + items.length : ''}</small>
     <span class="grow"></span>
+    {#if item.redline}{#key item.redline.id}<AttachSpec {...item.redline}/>{/key}{/if}
     <button type="button" class="icon" aria-label="Full screen" title="Full screen" onclick={full}><Maximize size={17}/></button>
     <!-- svelte-ignore a11y_autofocus -->
     <button type="button" class="icon" aria-label="Close" title="Close (Esc)" autofocus onclick={close}><X size={19}/></button>

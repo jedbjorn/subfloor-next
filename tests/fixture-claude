@@ -733,6 +733,10 @@ if small:
     assert snapshot and option("--max-turns") == "1"
 
 request = prompt.split("Current operator request:\n")[-1]
+if "Redlines attached to this feature" in prompt:
+    sys.dont_write_bytecode = True
+    import fixture_files
+    fixture_files.seen(prompt, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"))
 if (_config / "posture.log").is_file():
     _rules = option("--append-system-prompt-file") if "--append-system-prompt-file" in args else None
     with (_config / "posture.log").open("a") as _log:
