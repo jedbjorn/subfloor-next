@@ -444,6 +444,25 @@ def capture(w, h):
     assert w.ended(run)["status"] == "cancelled"
     print("✓ A turn that failed or was cancelled is read too", flush=True)
 
+    # Told once in a session: a follow-up is only what was typed, until a
+    # compaction may have dropped it or the chat moves to a worktree.
+    w.card("Told")
+    row, said = w.measure("Told")
+    assert said["told"] and said["folder"] == "/tmp/.subfloor-benchmarks", said
+    chat = row["conversation_id"]
+    assert not w.measure(chat=chat)[1]["told"]
+    assert not w.measure(chat=chat, say="native compact")[1]["told"]
+    assert w.measure(chat=chat)[1]["told"], "A compaction may have dropped it"
+    assert not w.measure(chat=chat)[1]["told"]
+    run = w.api(w.url + "/runs", {"kind": "build", "prompt": "Fix arithmetic\nBENCH {}", "conversation_id": chat})
+    built = h.wait_for(run, "verified", timeout=90)
+    said = json.JSONDecoder().raw_decode(built["answer"].split("\nBENCH ", 1)[1])[0]
+    assert said["told"] and said["folder"] == "benchmarks", said
+    row, said = w.measure(chat=chat)
+    assert said["folder"] == "benchmarks" and said["told"] != row["context_stats"]["resumed"], (said, row)
+    print("✓ The folder is told to a new session, again after a compaction and in a new working folder, "
+          "and not with a follow-up", flush=True)
+
 
 def checks(w, h):
     """A check and a Live drive leave results in the copy they run in."""

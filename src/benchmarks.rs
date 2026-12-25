@@ -93,8 +93,8 @@ pub(crate) fn unused(workspace: &Path) {
 /// real one is below the server's state, which no agent is told.
 pub(crate) const ASIDE: &str = "/tmp/.subfloor-benchmarks";
 
-/// What every role is told, in every harness. `at` is the folder as the agent
-/// reaches it.
+/// What every role is told, in every harness, once per session and again after
+/// a compaction. `at` is the folder as the agent reaches it.
 fn told(at: &str) -> String {
     format!(
         "Benchmarks: put each result you test or measure in {at}/feature-<number>/[spec-<number>/]<name of the thing measured>.md, use Markdown, use headings ({at}/README.md). When the question is how fast something is, or what to do or optimize next, call project_records with kind benchmark and a query; do not look through files, chats or old reports.\n"
@@ -175,12 +175,32 @@ impl Drop for Open {
     }
 }
 
+/// Whether `session` of this turn's chat or sprint was compacted since it last
+/// ran, and may have dropped what it was told.
+async fn compacted(db: &PgPool, run: Uuid, session: Uuid) -> bool {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT r.native_compacted FROM runs me
+         JOIN runs r ON r.conversation_id=me.conversation_id OR r.parent_run=me.id
+         WHERE me.id=$1 AND r.id<>me.id AND r.session_id=$2
+         ORDER BY r.created_at DESC,r.id DESC LIMIT 1",
+    )
+    .bind(run)
+    .bind(session)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(false)
+}
+
 /// Set up a turn that starts in `workspaces`, the first of which is where the
-/// agent is. `aside` says that folder is not its working folder.
+/// agent is, in `session` if it goes on in one. `aside` says that folder is not
+/// its working folder.
 pub(crate) async fn open(
     db: &PgPool,
     bench: &Bench,
     run: Uuid,
+    session: Option<Uuid>,
     workspaces: &[&Path],
     aside: bool,
     lasting: bool,
@@ -193,7 +213,15 @@ pub(crate) async fn open(
             Some(name) => name.to_string_lossy(),
             None => FOLDER.into(),
         };
-        line = told(&at);
+        // A session that goes on has read this, and a follow-up is only what
+        // was typed. Another model or working folder starts a new session.
+        let new = match session {
+            None => true,
+            Some(session) => compacted(db, run, session).await,
+        };
+        if new {
+            line = told(&at);
+        }
         // What was wrong last time is said once.
         let notes = sqlx::query_scalar::<_, String>(
             "DELETE FROM benchmark_notes n USING runs r
