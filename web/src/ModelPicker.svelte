@@ -8,7 +8,7 @@
   import type { Role, Run } from './api'
   import { nextLead } from './nextLead.svelte'
   import { modelName, whyPassed } from './nextModel'
-  import { behind, configured, describeLead, models, providers, workloads, type Lead, type Provider, type Selection } from './models.svelte'
+  import { behind, configured, describeLead, models, providers, workloads, type Lead, type Provider, type Selection, type Workload } from './models.svelte'
   import { Button } from './lib/ui'
 
   // One button names what is chosen. It opens the four presets, one click each, and below them a specific model.
@@ -41,10 +41,18 @@
     (!current.issue && !current.alternate && next?.passed[0] && whyPassed(next.passed[0])))
   let note = $derived(!inline && current.issue || problem)
   let switching = $derived(previous && next && (previous.provider !== runs.provider || previous.model !== runs.model))
-  function choose(choice: Selection) {
-    selection = choice
+  function close() {
     editing = false
     picked?.()
+  }
+  function choose(choice: Selection) {
+    selection = choice
+    close()
+  }
+  // Taking the marked preset changes nothing, so it is not a pick: Ask, Build and quick starts keep choosing theirs.
+  function preset(workload: Workload) {
+    if (!specific && !selection.previous && workload === selection.workload) return close()
+    choose({ workload })
   }
   function use() {
     if (issue || models.issue(provider, model)) return
@@ -76,7 +84,7 @@
   {#if editing}
     <Dialog {title} close={() => editing = false}>
       <div class="fields choice">
-        <PresetChoices focus selected={specific ? undefined : selection.workload} choose={workload => choose({ workload })}/>
+        <PresetChoices focus selected={specific ? undefined : selection.workload} choose={preset}/>
         {#if problem}<p class="small warn" role="status">{problem}</p>{/if}
         <p class="or small dim">or a specific model</p>
         <LeadFields plain bind:provider bind:model bind:effort {inherited}/>
