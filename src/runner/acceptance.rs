@@ -127,6 +127,9 @@ pub(crate) struct Snapshot {
     pub(super) remote: Option<Remote>,
     packs: Vec<String>,
     bot_pr: bool,
+    /// What its checks and drive leave: the caller's, who records it however
+    /// they end.
+    pub(crate) measured: crate::benchmarks::Bench,
 }
 
 impl Snapshot {
@@ -156,6 +159,7 @@ impl Snapshot {
                 remote,
                 packs,
                 bot_pr,
+                measured: Default::default(),
             });
         }
         let mut cmd = bundle::object_command(Path::new(path)).await?;
@@ -211,6 +215,7 @@ impl Snapshot {
             remote,
             packs,
             bot_pr,
+            measured: Default::default(),
         })
     }
 
@@ -244,9 +249,8 @@ impl Snapshot {
         mode: super::dev::Verification<'_>,
         limit: usize,
     ) -> Result<(bool, String)> {
-        let measured = crate::benchmarks::Bench::default();
         let mut keep = super::Keep::loose(self.remote.is_some() || !self.bot_pr);
-        keep.bench = Some(&measured);
+        keep.bench = Some(&self.measured);
         let result = if let Some(remote) = &self.remote {
             remote
                 .verify(&self.checkout, &self.tree, script, &self.packs, mode, &keep)
@@ -263,14 +267,6 @@ impl Snapshot {
             )
             .await
         };
-        let run =
-            sqlx::query_scalar::<_, uuid::Uuid>("SELECT run_id FROM acceptance_checks WHERE id=$1")
-                .bind(id)
-                .fetch_optional(&app.db)
-                .await?;
-        if let Some(run) = run {
-            crate::benchmarks::store(&app.db, &measured, run, "DEV").await;
-        }
         let result = result?;
         Ok(result.report(None, limit).await)
     }
@@ -291,6 +287,7 @@ impl Snapshot {
             1,
             self.remote.as_ref(),
             Some(drive::Guard::Acceptance(&app.db, id)),
+            Some(&self.measured),
         )
         .await?;
         crate::acceptance::authorized(&app.db, id).await?;

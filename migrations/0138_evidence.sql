@@ -166,20 +166,13 @@ CREATE FUNCTION evidence_pending(feature uuid) RETURNS boolean LANGUAGE sql STAB
 $$;
 
 -- Whether a run that is not the current result still stays: the work that made
--- it goes on, or later work that could yet be dropped would fall back to it.
+-- it goes on, or it is the newest result of work that is done, which work that
+-- is dropped falls back to.
 CREATE FUNCTION benchmark_held(run uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
-    SELECT EXISTS(SELECT FROM benchmark_runs r
-    CROSS JOIN LATERAL (
-        SELECT r.feature_id AS feature
-        UNION ALL
-        -- Work whose fallback this run is: the last one by anyone else.
-        SELECT p.feature_id FROM benchmark_runs p
-        WHERE p.benchmark_id=r.benchmark_id AND p.feature_id IS DISTINCT FROM r.feature_id
-            AND NOT EXISTS(SELECT FROM benchmark_runs n WHERE n.benchmark_id=r.benchmark_id
-                AND n.feature_id IS DISTINCT FROM p.feature_id
-                AND (n.measured_at,n.seq)>(r.measured_at,r.seq))
-    ) holder
-    WHERE r.id=run AND evidence_pending(holder.feature))
+    SELECT evidence_pending(r.feature_id) OR r.id=(
+        SELECT id FROM benchmark_runs WHERE benchmark_id=r.benchmark_id AND NOT evidence_pending(feature_id)
+        ORDER BY measured_at DESC,seq DESC LIMIT 1)
+    FROM benchmark_runs r WHERE r.id=run
 $$;
 
 -- Earlier runs nothing holds are deleted.
@@ -229,6 +222,8 @@ GROUP BY f.id
 HAVING max(s.updated_at)>(SELECT max(w.created_at) FROM runs w
     WHERE w.feature_id=f.id AND w.kind IN ('build','sprint') AND w.job_parent IS NULL);
 
-UPDATE outputs o SET expires_at=coalesce(c.started_at+interval '7 days','infinity')
+-- No file loses time through the update.
+UPDATE outputs o SET expires_at=CASE WHEN c.started_at IS NULL THEN 'infinity'
+    ELSE greatest(o.expires_at,c.started_at+interval '7 days') END
 FROM runs r LEFT JOIN evidence_countdowns c ON c.feature_id=r.feature_id
 WHERE r.id=o.run_id AND o.evidence;

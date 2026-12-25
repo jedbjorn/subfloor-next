@@ -54,8 +54,9 @@
     </summary>
     {#if here.length}
       <p class="dim small">
-        {#if view.deletes_at}Downloading does not stop the deletion.{:else}Deleted 7 days after the work is done.{/if}
-        {view.folder ? 'Move all saves them to ' + view.folder + '.' : 'Download what you want to keep.'}
+        {#if !view.deletes_at}Deleted 7 days after the work is done.
+        {:else if view.folder}Downloading does not stop the deletion. Move all saves them to {view.folder}.
+        {:else}Downloading does not stop the deletion. Download what you want to keep.{/if}
       </p>
     {/if}
     <ul>

@@ -52,6 +52,7 @@ try {
     await view.locator('summary').click()
     for (const file of names) await view.getByRole('link', { name: file, exact: true }).waitFor()
     await view.getByText('Deleted 7 days after the work is done.', { exact: false }).waitFor()
+    assert.equal(await view.getByRole('button', { name: 'Move all' }).count(), 0, 'No date, no Move all')
     await shots('held')
     console.log('✓ A feature with open work shows its files folded, with no date')
   } else {

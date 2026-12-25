@@ -492,7 +492,7 @@ The owner's project entry in `GET /maintenance` includes `notify:{revision,enabl
 `GET /projects/{id}/outputs` accepts optional `kind`, `status=kept|expiring|day`, `sort=recent|expires|size`, `offset` and `limit` (1–50, default 40). Omit status for all live files. Expiring covers all unkept files and day covers the next 24 hours. Results default to most recent run first. Other orders start with the next deadline or largest file.
 
 - `GET /projects/{id}/features/{feature}/evidence` returns the caller's own `{feature,files,deletes_at,folder?}` for that feature; `folder` only for the server owner. `POST` to the same path plus `/move` takes `{}` from the server owner and returns `{moved,failed,folder}`.
-- `POST /projects/{id}/benchmarks` imports `{files:[{path,text,modified}]}` (base64 text, at most 100) and `DELETE` removes `{name}`; both are for project admins. Agents read benchmarks through `project_records` with `kind:'benchmark'`.
+- `POST /projects/{id}/benchmarks` imports `{files:[{path,text,modified}]}` (base64 text, at most 100), for project admins. Agents read benchmarks through `project_records` with `kind:'benchmark'`.
 - `items` extends each output with `run_id`, `conversation_id`, `run_kind` and `created_at` (run time). `total` is the filtered count before paging.
 - `usage` covers the caller's whole selected project before filtering. It includes `count`, `bytes`, `kept_count`, `kept_bytes`, `day_count`, `day_bytes` and `next_expiry` (nullable).
 - `GET /outputs/usage` returns `bytes`, `limit`, `kept_bytes` and `kept_limit` across the server. These include stored bytes waiting for the next cleanup.

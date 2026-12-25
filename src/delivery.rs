@@ -878,9 +878,14 @@ impl Sprint<'_> {
         };
         let receipt = tokio::select! {
             biased;
-            error = revoked => return Err(error),
-            result = runner::drive::run(self.app, self.id, job, candidate, script, attempt + 1) => result?,
+            error = revoked => Err(error),
+            result = runner::drive::run(self.app, self.id, job, candidate, script, attempt + 1) => result,
         };
+        // A drive that failed or was cancelled measured what it measured.
+        if let Some(grant) = &job.records {
+            crate::benchmarks::store(&self.app.db, &grant.bench, self.id, "DEV").await;
+        }
+        let receipt = receipt?;
         current(self.app, self.id).await?;
         self.plan.rounds[attempt].drive = Some(receipt);
         Ok(())

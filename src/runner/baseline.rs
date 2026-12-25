@@ -411,6 +411,7 @@ impl Lease<'_> {
                 1,
                 snapshot.remote.as_ref(),
                 Some(drive::Guard::Baseline(self)),
+                None,
             )
             .await;
             self.authorized().await?;

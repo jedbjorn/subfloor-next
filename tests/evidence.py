@@ -172,7 +172,9 @@ def exercise(h, project, fresh):
     # ---- They are private.
     mine = w.view("Totals")
     assert [f["name"] for f in mine["files"]] == NAMES and mine["deletes_at"] is None, mine
-    assert mine["folder"] == f"~/Subfloor evidence/{project['name']}/{w.plan('Totals')['number']} Totals", mine
+    assert "folder" not in mine, "Move all is offered once the files have a date"
+    w.move("Totals", status=409)
+    w.held("Totals")
     theirs = w.view("Totals", remote=h.USER)
     assert theirs["files"] == [] and "folder" not in theirs, theirs
     api("outputs/" + proof["id"], remote=h.USER, status=404)
@@ -204,14 +206,29 @@ def exercise(h, project, fresh):
     w.status("Printing", "shipped")
     w.counting("Printing")
     rounding = len(w.files("Rounding"))
+    w.card("Stale")
+    w.build("Stale")
+    sql(f"""WITH d AS (INSERT INTO documents(project_id,feature_id,title,body,kind,frozen,updated_at)
+                  SELECT '{w.pid}','{w.cards['Stale']}',t,'x',k,true,now()-interval '30 days'
+                  FROM (VALUES('Stale spec','spec'),('Stale notes','doc')) v(t,k) RETURNING id,kind)
+        INSERT INTO delivery_documents(run_id,spec_id,doc_id)
+        SELECT r.id,s.id,n.id FROM runs r,d s,d n
+        WHERE r.feature_id='{w.cards['Stale']}' AND s.kind='spec' AND n.kind='doc';
+        UPDATE runs SET created_at=now()-interval '31 days' WHERE feature_id='{w.cards['Stale']}'""")
     upgrade(w, h)
+    # The update takes no time from a file.
+    saved = w.files("Stale")
+    assert w.countdown("Stale") == 1 and all(f["there"] and f["evidence"] for f in saved), saved
+    assert [round(f["days"]) for f in saved] == [3, 7, 3, 7], saved
+    # Seen. They would have their own reminders below.
+    sql(f"DELETE FROM outputs WHERE run_id IN (SELECT id FROM runs WHERE feature_id='{w.cards['Stale']}')")
     for title in ("Totals", "Export", "Old report", "Imported"):
         w.held(title)
         assert w.countdown(title) == 0
     assert w.countdown("Rounding") == 1
     frozen = float(sql("SELECT extract(epoch FROM c.started_at-s.updated_at) FROM evidence_countdowns c "
                        "JOIN runs r ON r.feature_id=c.feature_id JOIN delivery_documents d ON d.run_id=r.id "
-                       "JOIN documents s ON s.id=d.spec_id"))
+                       f"JOIN documents s ON s.id=d.spec_id WHERE c.feature_id='{w.cards['Rounding']}'"))
     assert frozen == 0, frozen
     w.counting("Rounding", count=rounding)
     old = w.files("Printing")
@@ -250,19 +267,32 @@ def exercise(h, project, fresh):
 
     # ---- Move all puts them in the server owner's folder.
     export = w.view("Export")
+    assert export["folder"] == f"~/Subfloor evidence/{project['name']}/{w.number('Export')} Export", export
     folder = home / export["folder"].removeprefix("~/")
+    # A sprint that waits, at a usage limit or for its person, has not ended: it still reads its own.
+    run = f"WHERE feature_id='{w.cards['Export']}' AND kind='build'"
+    for stage in ("limited", "escalated"):
+        sql(f"""UPDATE runs SET status='blocked',delivery='{{"stage":"{stage}","rounds":[]}}' {run}""")
+        waits = w.move("Export")
+        assert not waits["moved"] and len(waits["failed"]) == 4, (stage, waits)
+        w.counting("Export", days=5)
+    sql(f"UPDATE runs SET status='verified',delivery=NULL {run}")
+    assert not folder.exists()
     folder.mkdir(parents=True)
     (folder / "notes.md").write_text("mine, from before")
+    sql(f"""UPDATE outputs SET name=repeat('é',120)||'.webm' WHERE name='clip.webm' AND run_id IN
+        (SELECT id FROM runs {run})""")
+    long = "é" * 47 + ".webm"
     want = w.digests("Export")
     moved = w.move("Export")
     assert not moved["failed"] and len(moved["moved"]) == 4 and moved["folder"] == export["folder"], moved
     assert (folder / "notes.md").read_text() == "mine, from before", "Nothing is overwritten"
     got = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.iterdir() if p.name != "notes.md"}
-    assert got == {("notes-2.md" if name == "notes.md" else name): digest for name, digest in want.items()}, got
+    renamed = {"notes.md": "notes-2.md", "é" * 120 + ".webm": long}
+    assert got == {renamed.get(name, name): digest for name, digest in want.items()}, got
     assert all((folder / name).stat().st_mode & 0o777 == 0o600 for name in got)
     for f in w.files("Export"):
-        assert not f["there"] and f["moved"] == f"{export['folder']}/" + ("notes-2.md" if f["name"] == "notes.md"
-                                                                       else f["name"]), f
+        assert not f["there"] and f["moved"] == f"{export['folder']}/" + renamed.get(f["name"], f["name"]), f
         api("outputs/" + f["id"], status=410)
     shown = w.view("Export")
     assert [bool(f["moved_to"]) for f in shown["files"]] == [True] * 4 and shown["deletes_at"] is None, shown
@@ -436,8 +466,23 @@ def checks(w, h):
     h.wait_for(run, "verified", timeout=150)
     got = w.benchmarks()
     assert got["check-time"]["feature"] == got["drive-time"]["feature"] == number, got
+    for name, extra in (("stopped-check", {"verify": write("stopped-check") + "\nsleep 60", "live_drive": ""}),
+                        ("stopped-drive", {"verify": h.CHECK, "live_drive": write("stopped-drive") + "\nsleep 60"})):
+        configure(**extra)
+        run = w.api(w.url + "/runs", {"kind": "build", "prompt": "Exercise the calculator",
+                                      "live_drive": bool(extra["live_drive"]), "feature_id": w.cards["Measured"],
+                                      "selection": {"provider": "claude", "workload": "medium", "model": "sonnet"},
+                                      "reviewer": {"provider": "codex", "workload": "big", "model": "standard"}})
+        end = h.time.monotonic() + 90
+        while not list(h.state.rglob(name + ".md")):
+            assert h.time.monotonic() < end, "It wrote nothing: " + name
+            h.time.sleep(.2)
+        w.api(f"runs/{run['id']}/cancel", {})
+        w.until(f"SELECT count(*) FROM benchmarks WHERE name='{name}'", "1")
+        assert w.ended(run)["status"] == "cancelled"
     configure(verify=h.CHECK, live_drive="")
-    print("✓ What a check and a Live drive measured is read from the copy they ran in", flush=True)
+    print("✓ What a check and a Live drive measured is read from the copy they ran in, also when "
+          "they are stopped", flush=True)
 
 
 def lifetime(w, h):
@@ -472,8 +517,24 @@ def lifetime(w, h):
     w.swept()
     assert runs() == (1, "600"), runs()
     assert w.benchmarks()["latency"]["feature"] == a and "only-here" not in w.benchmarks()
+    for title in ("Done", "First open", "Second open"):
+        w.card(title)
+    results = lambda title, ms: w.measure(title, {f"feature-{w.number(title)}/startup.md": f"# Startup\n{ms} ms\n"})
+    startup = lambda: (w.benchmarks()["startup"]["runs"], w.benchmarks()["startup"]["body"].split()[-2])
+    results("Done", 100)
+    w.status("Done", "shipped")
+    w.later(days=7, hours=1)
+    w.swept()
+    results("First open", 200)
+    results("Second open", 300)
+    assert startup() == (3, "300"), startup()
+    for title in ("First open", "Second open"):
+        w.status(title, "retired")
+    w.later(days=7, hours=1)
+    w.swept()
+    assert startup() == (1, "100"), startup()
     print("✓ Earlier runs go seven days after their work ends, a reopened card keeps them, and dropped "
-          "work falls back to the result before it", flush=True)
+          "work, also two at once, falls back to the result of work that is done", flush=True)
 
 
 def search(w, h):
@@ -511,9 +572,6 @@ def search(w, h):
     assert slowest < 1500, [ms for _, _, ms in said["results"]]
     print(f"✓ One lookup gives the latest result among 50 names and 450 runs (slowest {slowest} ms); "
           "no match or odd arguments give the short list", flush=True)
-    removed = w.measure(call=[["update_project_record", {"action": "remove_benchmark", "number": 200}]])[1]
-    assert removed["results"][0][0] and "API latency" in removed["results"][0][1], removed
-    assert "API latency" not in w.benchmarks()
 
 
 def imported(w, h, fresh):
@@ -530,7 +588,9 @@ def imported(w, h, fresh):
         os.utime(old / path, (now - age * day, now - age * day))
 
     put(f"feature-{totals}/search.md", "# Search\n900 ms, a year ago\n", 365)
-    put(f"feature-{report}/report-pages.md", "# Report pages\n12\n", 90)
+    pages = w.number("Printing")
+    put(f"feature-{pages}/report-pages.md", "# Report pages\n12\n", 90)
+    put(f"feature-{report}/dropped.md", "# Dropped\n1\n", 1)
     put("loose.md", "# Loose\n", 1)
     put("feature-999/nowhere.md", "# Nowhere\n", 1)
     put(f"feature-{totals}/leak.md", f"token {SECRET}\n", 1)
@@ -548,7 +608,9 @@ def imported(w, h, fresh):
     before = state()
     first = cli("import", w.pid, str(old))
     lines = {line.split()[1].rstrip(":"): line.split()[0] for line in first.splitlines()[:-1]}
-    assert lines == {f"feature-{totals}/search.md": "older", f"feature-{report}/report-pages.md": "added",
+    assert f"feature {report} was dropped" in first and "dropped" not in w.benchmarks(), first
+    assert lines == {f"feature-{totals}/search.md": "older", f"feature-{pages}/report-pages.md": "added",
+                     f"feature-{report}/dropped.md": "refused",
                      "loose.md": "refused", "feature-999/nowhere.md": "refused",
                      f"feature-{totals}/leak.md": "refused", f"feature-{totals}/picture.png": "refused"}, first
     got = w.benchmarks()["report-pages"]
@@ -557,15 +619,8 @@ def imported(w, h, fresh):
     assert state() == before, "An older result replaces nothing and no countdown moves"
     count = sql("SELECT count(*) FROM benchmark_runs")
     again = cli("import", w.pid, str(old))
-    assert "added" not in again and f"there    feature-{report}/report-pages.md" in again, again
+    assert "added" not in again and f"there    feature-{pages}/report-pages.md" in again, again
     assert sql("SELECT count(*) FROM benchmark_runs") == count
-    named = lambda project, **kwargs: w.api(f"projects/{project}/benchmarks", {"name": "report-pages"},
-                                            method="DELETE", **kwargs)
     w.api(f"{w.url}/benchmarks", {"files": []}, remote=h.USER, status=403)
-    named(w.pid, remote=h.USER, status=403)
-    named(fresh["id"], status=404)
-    assert "Removed report-pages" in cli("remove", w.pid, "Report-Pages")
-    assert "report-pages" not in w.benchmarks()
-    cli("remove", w.pid, "report-pages", ok=False)
-    print("✓ A folder of earlier results comes in dated by its files, once, never over a newer one; "
-          "an admin or the person's word removes one", flush=True)
+    print("✓ A folder of earlier results comes in dated by its files, once, never over a newer one, "
+          "and none for dropped work", flush=True)

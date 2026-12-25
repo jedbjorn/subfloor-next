@@ -106,13 +106,16 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx
             let _ = shutdown.changed().await;
         }
     };
+    let measured = crate::benchmarks::Bench::default();
     let result = tokio::select! {
         biased;
         // The row stays as it is: `recover` queues it again.
         _=interrupted=>return Ok(true),
         result=watch_check(&app.db,&check)=>result,
-        result=check.perform(app)=>result,
+        result=check.perform(app, &measured)=>result,
     };
+    // A check that failed or was cancelled measured what it measured.
+    crate::benchmarks::store(&app.db, &measured, check.run_id, "DEV").await;
     if let Err(e) = result {
         // Only our own operator-facing messages cross this boundary.
         let detail = if e.is::<sqlx::Error>() {
@@ -225,7 +228,7 @@ impl Check {
         ))
     }
 
-    async fn perform(&self, app: &App) -> Result<()> {
+    async fn perform(&self, app: &App, measured: &crate::benchmarks::Bench) -> Result<()> {
         let bot_pr = self.source.get("bot_pr").is_some();
         ensure!(!bot_pr || self.machine_id == environments::HERE, STALE);
         let head = authorized(&app.db, self.id).await?;
@@ -269,8 +272,9 @@ impl Check {
                 state: app.cfg.state.clone(),
             })
         };
-        let snapshot=Snapshot::stage(self.path()?,self.base()?,self.tree()?,packs,remote,bot_pr).await
+        let mut snapshot=Snapshot::stage(self.path()?,self.base()?,self.tree()?,packs,remote,bot_pr).await
             .context("Could not stage the exact tree. Check local Git objects and the 64 MiB snapshot limit.")?;
+        snapshot.measured = measured.clone();
         authorized(&app.db, self.id).await?;
         self.stage(app, "Running the saved dev check…").await?;
         let unavailable = if self.machine_id == environments::HERE {

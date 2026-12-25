@@ -139,6 +139,7 @@ pub(crate) async fn run(
         round,
         job.remote.as_ref(),
         None,
+        job.records.as_ref().map(|grant| &grant.bench),
     )
     .await?;
     confirm(&checkout, candidate).await?;
@@ -151,6 +152,7 @@ pub(super) enum Guard<'a> {
     Baseline(&'a super::baseline::Lease<'a>),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn observe(
     checkout: &git::Checkout,
     tree: &str,
@@ -159,6 +161,7 @@ pub(super) async fn observe(
     round: usize,
     remote: Option<&super::dev::Remote>,
     guard: Option<Guard<'_>>,
+    measured: Option<&crate::benchmarks::Bench>,
 ) -> Result<Observation> {
     let observed = if let Some(remote) = remote {
         let lease = match guard {
@@ -188,6 +191,9 @@ pub(super) async fn observe(
                 Guard::Baseline(lease) => lease.authorized().await?,
             }
         }
+        // A drive here that is stopped sends nothing back: read its copy.
+        let _left =
+            measured.and_then(|bench| Some(bench.reading(crate::benchmarks::folder(&dir)?)));
         let mut cmd = sandbox(&dir, &scratch, false)?;
         cmd.args(crate::components::browser::sandbox_args(packs, browser)?);
         cmd.args([

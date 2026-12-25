@@ -220,7 +220,7 @@ enum Action {
     ClearV1Decisions(legacy::Clear),
     /// Remove every flag a v1 import brought, open and resolved, but for --keep: a preview first
     ClearV1Flags(legacy::ClearFlags),
-    /// Import, list or remove a project's benchmarks
+    /// Import a project's benchmarks
     #[command(subcommand)]
     Benchmarks(benchmarks::Command),
     /// Show active decisions, conversations and sprint results

@@ -60,8 +60,8 @@ async fn show(
         .bind(&login)
         .fetch_one(&app.db)
         .await?;
-    // Only the server owner puts files on the server's disk.
-    if login == LOCAL {
+    // Only the server owner puts files on the server's disk, once they have a date.
+    if login == LOCAL && !view["deletes_at"].is_null() {
         let (name, card) = names(&app.db, project, feature).await?;
         view["folder"] = json!(format!("~/{FOLDER}/{name}/{card}"));
     }
@@ -104,8 +104,32 @@ pub(crate) async fn due(db: &PgPool, login: &str) -> sqlx::Result<Vec<Due>> {
     .await
 }
 
-/// A name that is one plain part of a path.
+/// A name that is one plain part of a path, a hundred bytes at most.
 fn part(text: &str) -> String {
+    short(&plain(text), 100)
+}
+
+/// A file's name: a long one loses the end of its stem and keeps its extension.
+fn file_part(text: &str) -> String {
+    let clean = plain(text);
+    match clean.rsplit_once('.') {
+        Some((stem, end)) if !stem.is_empty() && end.len() <= 20 => {
+            format!("{}.{end}", short(stem, 99 - end.len()))
+        }
+        _ => short(&clean, 100),
+    }
+}
+
+fn short(text: &str, limit: usize) -> String {
+    let text = text[..text.floor_char_boundary(limit)].trim_end();
+    if text.is_empty() {
+        "unnamed".into()
+    } else {
+        text.to_owned()
+    }
+}
+
+fn plain(text: &str) -> String {
     let clean: String = text
         .chars()
         .map(|c| match c {
@@ -114,13 +138,7 @@ fn part(text: &str) -> String {
             c => c,
         })
         .collect();
-    let clean = clean.trim().trim_matches('.').trim();
-    let clean = clean[..clean.floor_char_boundary(100)].trim_end();
-    if clean.is_empty() {
-        "unnamed".into()
-    } else {
-        clean.to_owned()
-    }
+    clean.trim().trim_matches('.').trim().to_owned()
 }
 
 /// The folder names of a project and one of its features.
@@ -191,8 +209,10 @@ fn write_new(folder: &FsPath, name: &str, bytes: &[u8]) -> std::io::Result<PathB
 #[serde(deny_unknown_fields)]
 struct MoveAll {}
 
-/// Move all the owner's files of a feature to their folder on the server.
-/// Each is written and verified before the stored copy is released.
+/// Move all the owner's files of a feature that have a deletion date to their
+/// folder on the server. Each is written and verified before the stored copy is
+/// released. Work that has not ended, running or waiting to go on, still reads
+/// its own.
 async fn move_all(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
@@ -204,10 +224,14 @@ async fn move_all(
         return Err(denied());
     }
     let files = sqlx::query_as::<_, (Uuid, String, bool)>(
-        "SELECT o.id,o.name,r.status IN ('queued','running') FROM outputs o
+        "SELECT o.id,o.name,r.status IN ('queued','running') OR r.status='blocked'
+            AND (r.resume_at IS NOT NULL OR r.reserve_held
+                OR coalesce(r.delivery->>'stage','') IN ('limited','escalated'))
+         FROM outputs o
          JOIN runs r ON r.id=o.run_id JOIN conversations c ON c.id=r.conversation_id
          WHERE r.feature_id=$2 AND c.project_id=$1 AND c.owner_login=$3 AND o.evidence
             AND o.bytes IS NOT NULL AND o.expires_at>statement_timestamp()
+            AND o.expires_at<'infinity'
          ORDER BY r.created_at,o.name,o.id",
     )
     .bind(project)
@@ -216,7 +240,9 @@ async fn move_all(
     .fetch_all(&app.db)
     .await?;
     if files.is_empty() {
-        return Err(conflict("There is no file left here to move."));
+        return Err(conflict(
+            "No file here has a deletion date to move it from.",
+        ));
     }
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -231,18 +257,17 @@ async fn move_all(
         )
     };
     let (mut moved, mut failed) = (Vec::new(), Vec::new());
-    for (id, name, running) in files {
+    for (id, name, open) in files {
         let mut not = |error: &str| failed.push(json!({"id":id,"name":name,"error":error}));
-        // A running sprint still reads its own proof.
-        if running {
-            not("Its work still runs.");
+        if open {
+            not("Its work has not ended.");
             continue;
         }
         let mut tx = app.db.begin().await?;
         // Held until the copy is written, so it is not deleted meanwhile.
         let Some(bytes) = sqlx::query_scalar::<_, Vec<u8>>(
             "SELECT bytes FROM outputs WHERE id=$1 AND bytes IS NOT NULL
-                AND expires_at>statement_timestamp() FOR UPDATE",
+                AND expires_at>statement_timestamp() AND expires_at<'infinity' FOR UPDATE",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -251,7 +276,7 @@ async fn move_all(
             not("It is no longer here.");
             continue;
         };
-        let (into, file) = (folder.clone(), part(&name));
+        let (into, file) = (folder.clone(), file_part(&name));
         let written = tokio::task::spawn_blocking(move || write_new(&into, &file, &bytes))
             .await
             .map_err(std::io::Error::other)
@@ -290,6 +315,9 @@ mod tests {
         assert_eq!(part(".."), "unnamed");
         assert_eq!(part(" .hidden. "), "hidden");
         assert!(part(&"é".repeat(200)).len() <= 100);
+        let long = file_part(&format!("{}.webm", "é".repeat(200)));
+        assert!(long.len() <= 100 && long.ends_with("é.webm"), "{long}");
+        assert_eq!(file_part("proof.png"), "proof.png");
         assert_eq!(numbered("proof.png", 1), "proof.png");
         assert_eq!(numbered("proof.png", 3), "proof-3.png");
         assert_eq!(numbered("proof", 2), "proof-2");

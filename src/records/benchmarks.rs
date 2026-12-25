@@ -164,18 +164,3 @@ fn headings(body: &str) -> String {
         .join(" / ");
     all[..all.floor_char_boundary(160)].to_owned()
 }
-
-/// The benchmark a person told an agent to remove.
-pub(super) async fn remove(g: &Grant, item: Option<i32>) -> Result<String, String> {
-    let item = item.ok_or("Send the benchmark's number.")?;
-    match crate::benchmarks::remove(&g.app.db, g.project, Some(item), None).await {
-        Ok(Some(name)) => Ok(format!(
-            "Removed benchmark #{item}, {name}, with all its runs."
-        )),
-        Ok(None) => Err(format!("No benchmark #{item} in this project.")),
-        Err(e) => {
-            eprintln!("Benchmark removal failed: {e}");
-            Err(UNAVAILABLE.to_owned())
-        }
-    }
-}

@@ -1441,13 +1441,11 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
         "The candidate copy changed."
     );
     authorized().await?;
-    let left = keep.bench.and_then(|_| crate::benchmarks::folder(&dir));
-    let ran = check_dev_mode(&dir, script, packs, true, &keep, browser).await;
     // A check that failed or was stopped measured what it measured.
-    if let Some((bench, folder)) = keep.bench.zip(left) {
-        bench.read(&folder);
-    }
-    let mut result = ran?;
+    let _left = keep
+        .bench
+        .and_then(|bench| Some(bench.reading(crate::benchmarks::folder(&dir)?)));
+    let mut result = check_dev_mode(&dir, script, packs, true, &keep, browser).await?;
     if let Some(note) = flat.as_ref().and_then(git::Flat::note) {
         result.head += &note;
     }

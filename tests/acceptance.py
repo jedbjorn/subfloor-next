@@ -254,6 +254,20 @@ def check_queue(h, project, run):
             break
         time.sleep(.05)
     assert not list((h.state / "runner-scratch").iterdir())
+    # A cancelled check measured what it measured.
+    ask(f"projects/{project['id']}/features", {"title": "Measured", "status": "next"})
+    number = h.sql(f"SELECT max(number) FROM feature_numbers WHERE project_id='{project['id']}'")
+    settings(h, project, f"mkdir -p benchmarks/feature-{number}\n"
+             f"echo '# Integrated' > benchmarks/feature-{number}/integrated.md\nsleep 60")
+    start(h, run)
+    command(h, run)
+    end = time.monotonic() + 30
+    while not list(h.state.rglob("integrated.md")):
+        assert time.monotonic() < end, "The check wrote nothing"
+        time.sleep(.1)
+    ask(url + "/cancel", {"id": ask(url)["checks"][0]["id"]})
+    wait(h, run, "cancelled")
+    assert h.sql("SELECT count(*) FROM benchmarks WHERE name='integrated'") == "1"
     settings(h, project, named=[])
     print("✓ Replay, machine use, pauses, drift, cancellation, graceful shutdown and crash cleanup", flush=True)
 

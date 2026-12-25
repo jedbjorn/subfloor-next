@@ -1,4 +1,4 @@
-//! Benchmarks measured before, and ones a person wants gone.
+//! Benchmarks measured before.
 use super::{Client, Context, Result, Uuid, Value, request};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
@@ -13,8 +13,6 @@ pub(super) enum Command {
     /// Each file is dated by its modification time; an older one never
     /// replaces a newer one
     Import { project: Uuid, folder: PathBuf },
-    /// Remove one benchmark, by its name, with all its runs
-    Remove { project: Uuid, name: String },
 }
 
 impl Command {
@@ -52,16 +50,6 @@ impl Command {
                     }
                 }
                 println!("{} files", found.len());
-            }
-            Self::Remove { project, name } => {
-                let req = client
-                    .delete(format!("{base}/projects/{project}/benchmarks"))
-                    .json(&json!({ "name": name }));
-                let removed = request(req).await?.json::<Value>().await?;
-                println!(
-                    "Removed {}",
-                    removed["removed"].as_str().unwrap_or_default()
-                );
             }
         }
         Ok(())

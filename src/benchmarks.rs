@@ -12,7 +12,7 @@ use crate::{
     Api, App,
     api::access,
     auth::Operator,
-    bad, missing,
+    bad,
     vault::{detect, scrub},
 };
 use axum::{
@@ -100,9 +100,14 @@ impl Bench {
         self.0.lock().expect("a turn's benchmarks").folders.clone()
     }
 
-    /// Read a folder now, before the copy it is in goes away.
-    pub(crate) fn read(&self, folder: &Path) {
-        self.keep("", folder);
+    /// Reads a copy's folder when this is dropped, before the copy goes: also
+    /// when what ran in it was stopped.
+    pub(crate) fn reading(&self, folder: PathBuf) -> Open {
+        Open {
+            bench: self.clone(),
+            folders: vec![folder],
+            lasting: false,
+        }
     }
 
     fn keep(&self, key: &str, folder: &Path) {
@@ -393,8 +398,9 @@ async fn take(db: &PgPool, source: &Source, file: &Found) -> sqlx::Result<Outcom
     let Some(number) = feature.or(source.feature) else {
         return refused("its path names no feature");
     };
-    let Some(feature) = sqlx::query_scalar::<_, Uuid>(
-        "SELECT feature_id FROM feature_numbers WHERE project_id=$1 AND number=$2",
+    let Some((feature, dropped)) = sqlx::query_as::<_, (Uuid, bool)>(
+        "SELECT f.id,f.status='retired' FROM feature_numbers n JOIN features f ON f.id=n.feature_id
+         WHERE n.project_id=$1 AND n.number=$2 FOR SHARE OF f",
     )
     .bind(source.project)
     .bind(number)
@@ -403,6 +409,10 @@ async fn take(db: &PgPool, source: &Source, file: &Found) -> sqlx::Result<Outcom
     else {
         return refused(&format!("there is no feature {number}"));
     };
+    // Its results would never be taken back again.
+    if dropped {
+        return refused(&format!("feature {number} was dropped"));
+    }
     let spec = match spec {
         Some(spec) => match sqlx::query_scalar::<_, Uuid>(
             "SELECT d.id FROM documents d JOIN document_numbers n ON n.document_id=d.id
@@ -472,30 +482,10 @@ async fn take(db: &PgPool, source: &Source, file: &Found) -> sqlx::Result<Outcom
     Ok(Outcome::Added)
 }
 
-/// Remove a benchmark with all its runs, on a person's word: by its number or
-/// its name. Its name, if the project has it.
-pub(crate) async fn remove(
-    db: &PgPool,
-    project: Uuid,
-    number: Option<i32>,
-    name: Option<&str>,
-) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar(
-        "DELETE FROM benchmarks WHERE project_id=$1 AND (number=$2 OR lower(name)=lower($3))
-         RETURNING name",
-    )
-    .bind(project)
-    .bind(number)
-    .bind(name)
-    .fetch_optional(db)
-    .await
-}
-
 pub fn routes() -> Router<App> {
     Router::new().route(
         "/api/projects/{id}/benchmarks",
         post(import)
-            .delete(forget)
             // A hundred files, as base64.
             .layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
     )
@@ -556,25 +546,6 @@ async fn import(
         .execute(&app.db)
         .await?;
     Ok(Json(json!(results)))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Named {
-    name: String,
-}
-
-async fn forget(
-    State(app): State<App>,
-    Extension(Operator(login)): Extension<Operator>,
-    UrlPath(project): UrlPath<Uuid>,
-    Json(input): Json<Named>,
-) -> Api {
-    access(&app, project, &login, true).await?;
-    let name = remove(&app.db, project, None, Some(&input.name))
-        .await?
-        .ok_or_else(missing)?;
-    Ok(Json(json!({ "removed": name })))
 }
 
 #[cfg(test)]

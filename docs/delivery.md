@@ -574,7 +574,7 @@ The server allows 10 GB of published data, with at most 5 GB held by Keep across
 
 A sprint, mini-sprint or Build on a feature publishes screenshots, videos and other files that show the feature does what its spec says. They stay while the work goes on. Seven days start when a sprint freezes the spec or the card is shipped or dropped, and then the files are deleted. Reopening the card before that clears the date. A frozen spec from an import, or a document that is no spec, starts nothing. Files of a chat, and of work on no feature, keep the times above.
 
-Three days and one day before, **Check in** lists the feature under **Files to be deleted**, and the project's badge and the header count point there. **Open** shows the files, their sizes and the date, as the feature and its spec do. **Move all**, for the server owner, saves them to `~/Subfloor evidence/<project>/<feature>/` on the server, checks each copy and then releases the stored one. Nothing there is overwritten. Only moving saves a file: downloading does not stop the deletion, and there is no Keep. Members download what they want of their own files. Reports and receipts stay and say that a file has gone.
+Three days and one day before, **Check in** lists the feature under **Files to be deleted**, and the project's badge and the header count point there. **Open** shows the files, their sizes and the date, as the feature and its spec do. Once they have a date, **Move all**, for the server owner, saves them to `~/Subfloor evidence/<project>/<feature>/` on the server, checks each copy and then releases the stored one. Nothing there is overwritten. Only moving saves a file: downloading does not stop the deletion, and there is no Keep. Members download what they want of their own files. Reports and receipts stay and say that a file has gone.
 
 ## Benchmarks
 
@@ -586,7 +586,6 @@ Ask an agent "how are we on search": it reads the current results through the pr
 
 ```sh
 ./scripts/subfloor cli benchmarks import PROJECT_ID ~/old-benchmarks
-./scripts/subfloor cli benchmarks remove PROJECT_ID search-20000-families
 ```
 
 ## Create a presentation or video
