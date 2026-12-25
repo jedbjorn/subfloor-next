@@ -120,6 +120,16 @@ def workspace(target, reader, press, shot, wait_until, x11, run, files):
     shot("save-timing", target)
 
 
+def sent(target, press, shot, wait_until, name, digest):
+    """Click a file in the chat whose message carried it."""
+    saved = Path(os.environ["HOME"]) / "Downloads" / "Subfloor" / name
+    press(f".*{re.escape(name)}.*", "link")
+    time.sleep(.5)
+    shot("save-sent", target)
+    wait_until(saved.is_file)
+    assert hashlib.sha256(saved.read_bytes()).hexdigest() == digest
+
+
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass

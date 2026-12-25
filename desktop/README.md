@@ -50,7 +50,7 @@ To remove a launcher, unpin it and delete that row’s current file and any hidd
 
 ## Save files on Linux
 
-Select **Download** in the viewer or use the download control in Docs, Review or Timing. The client places completed files in a private `Subfloor` folder inside the desktop’s configured Downloads directory. On systems without a configured destination it uses `$HOME/Downloads/Subfloor`. The app shows a short success or failure notice. Saving the same name twice keeps both files.
+Select **Download** in the viewer, use the download control in Docs, Review or Timing, or click a file sent with a message. The client places completed files in a private `Subfloor` folder inside the desktop’s configured Downloads directory. On systems without a configured destination it uses `$HOME/Downloads/Subfloor`. The app shows a short success or failure notice. Saving the same name twice keeps both files.
 
 The client saves the file without opening it. A deck can contain JavaScript. Preview it in Subfloor's sandbox before considering a separate copy. If the machine cannot play an authorized video, you can still download the file. Browser downloads follow the browser’s own settings. The server’s proof expiry does not remove any local copies you save.
 

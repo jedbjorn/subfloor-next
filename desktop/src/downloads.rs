@@ -64,11 +64,8 @@ fn attachment(server: &Url, url: &Url, name: &str) -> Option<Attachment> {
         return None;
     }
     let path = url.path().strip_prefix("/api/")?;
-    // Files sent with a message. The Mac app saves them too.
-    if let Some(id) = path
-        .strip_prefix("files/")
-        .filter(|_| cfg!(target_os = "macos"))
-    {
+    // Files sent with a message.
+    if let Some(id) = path.strip_prefix("files/") {
         if url.query().is_some() || !uuid(id) {
             return None;
         }
@@ -401,14 +398,10 @@ mod tests {
     }
 
     #[test]
-    fn sent_files_are_saved_on_the_mac() {
+    fn sent_files_are_saved() {
         let server = Url::parse("https://team.example/").unwrap();
         let url = server.join(&format!("api/files/{ID}")).unwrap();
         let file = |name| attachment(&server, &url, name);
-        if !cfg!(target_os = "macos") {
-            assert!(file("notes.txt").is_none());
-            return;
-        }
         for (name, saved) in [
             ("notes.txt", "notes.txt"),
             ("Makefile", "Makefile"),
