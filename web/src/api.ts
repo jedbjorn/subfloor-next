@@ -1,3 +1,4 @@
+import type { ChatGit, GitHubLink } from './gitWork'
 import type { ItemRef, WorkRef } from './references'
 import type { BotSource, Receipt } from './github'
 import type { Preset, Fallback, Lead } from './models.svelte'
@@ -38,6 +39,8 @@ export interface Project {
   live_drive: string
   role: 'admin' | 'user'
   shared: boolean
+  /** Where it stands with GitHub. */
+  github: GitHubLink
   /** Command access for agents; null follows the global default. */
   commands: CommandMode | null
 }
@@ -69,6 +72,8 @@ export interface Thread extends WorkRefs {
   lane?: number | null
   /** Its last turn waits on a usage limit and goes on by itself. */
   paused?: true
+  /** Its pull requests, and work without one. */
+  git?: ChatGit
   status: Status
   kind: Kind
   preview: string

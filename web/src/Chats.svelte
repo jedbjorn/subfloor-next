@@ -24,8 +24,10 @@
   import { pullRequests } from './pullRequests.svelte'
   import Deferred from './Deferred.svelte'
   import RunStatus from './RunStatus.svelte'
-  import { Button, QuickIcon, RoleCode, SectionLabel, Segmented, Status } from './lib/ui'
-  import { questionLabel } from './statusMap'
+  import GitWork from './GitWork.svelte'
+  import { Button, QuickIcon, RoleCode, SectionLabel, Segmented, Status, worstGit } from './lib/ui'
+  import { gitEntries } from './gitWork'
+  import { questionLabel, runState } from './statusMap'
   import { startedWith } from './starters'
   import { counted } from './attach.svelte'
   import JobPanel from './JobPanel.svelte'
@@ -180,6 +182,9 @@
             {#each threads as t (t.id)}
               {const preview = $derived(t.question ?? chatPreview(t.preview))}
               {const began = $derived(startedWith(t.starter))}
+              {const settled = $derived(!waiting(t) && runState(t.status) === 'done')}
+              {const git = $derived(!!worstGit(gitEntries(t.git, ws.project!.github).map(e => e.state)))}
+              <div class={['thread', git && (settled ? 'git' : 'git beside')]}>
               <button class="item" title={t.title} aria-current={!inbox && ws.thread?.id === t.id ? 'true' : undefined}
                 onclick={() => open(t.role, t.id)}>
                 <span class="row head">
@@ -187,7 +192,7 @@
                   <span class="grow">{t.work_ref ? workLabel(t) : t.title}</span>
                   {#if waiting(t) && !ws.stale}
                     <Status state="you" label={waiting(t)} embedded class={'status ' + t.status}/>
-                  {:else}
+                  {:else if !git || !settled}
                     <RunStatus status={t.status} paused={t.paused} embedded/>
                   {/if}
                 </span>
@@ -205,6 +210,8 @@
                   </span>
                 {/if}
               </button>
+              {#if git}<GitWork git={t.git} project={ws.project!} conversation={t.id} class="at-status"/>{/if}
+              </div>
             {:else}
               <p class="hint">{query ? 'No matching conversations.' : selectedRole ? 'No chats with ' + selectedRole + ' yet.' : 'Start a chat to see activity here.'}</p>
             {/each}
@@ -356,6 +363,14 @@
   .head :global(.qi) { margin: 1px -3px 0 0 }
   .chatbar :global(.qi) { margin-right: -3px }
   .chatbar :global(.close-chat) { flex: none }
+  /* The Git icon of a chat whose work reached GitHub, in the place of its settled check. It lies over
+     the row, which leaves room for it: a control inside another is out of reach for a keyboard. */
+  .thread { position: relative; --at: 13px; --end: 12px }
+  .thread.git .head { padding-right: 26px }
+  .thread.beside .head { padding-right: 0 }
+  .thread.beside .head > .grow { padding-right: 24px }
+  .thread :global(.at-status) { position: absolute; top: var(--at); right: var(--end) }
+  .thread.beside :global(.at-status) { right: calc(var(--end) + 28px) }
   .hint { margin: 18px 10px; font-size: 12px; line-height: 1.65; color: var(--faint) }
   section { flex: 1 }
   .chat-info { flex: none }
@@ -378,6 +393,7 @@
     .threads { padding: 0 }
     .item, .item[aria-current] { padding: 14px var(--gutter); margin: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; gap: 6px; font-size: 14px; font-weight: 560; box-shadow: none }
     .item small { order: -1 }
+    .thread { --at: 35px; --end: calc(var(--gutter) - 2px) }
   }
   @media (max-width: 600px) {
     .chatbar :global(.segments span), .feature small { display: none }

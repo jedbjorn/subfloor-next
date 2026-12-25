@@ -54,6 +54,16 @@
   --on-danger: #3a0810;
   --danger-rim: transparent;
   --danger-wash: rgba(255, 135, 144, 0.12);
+  /* Pull requests (GitIcon): a glyph on its pastel. Green and purple mean nothing else in the app. */
+  --pr-red: #ff8f97;
+  --pr-red-fill: #46252b;
+  --pr-yellow: #f0cb52;
+  --pr-yellow-fill: #403821;
+  --pr-green: #6bd3a0;
+  --pr-green-fill: #1f3d31;
+  --pr-purple: #b3a3de;
+  --pr-purple-fill: #302b41;
+  --pr-grey-fill: #2c2c34;
   /* The one translucent surface: it dims what is behind an overlay and carries no text. */
   --scrim: rgba(8, 8, 10, 0.74);
   /* Depth: a surface is a slab, lit on its top edge, with a thin edge underneath. */
@@ -434,6 +444,15 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
   --on-danger: #ffffff;
   --danger-rim: transparent;
   --danger-wash: rgba(185, 44, 58, 0.09);
+  --pr-red: #b02a37;
+  --pr-red-fill: #fbd8db;
+  --pr-yellow: #7a5200;
+  --pr-yellow-fill: #fdeaa6;
+  --pr-green: #146c43;
+  --pr-green-fill: #cdeeda;
+  --pr-purple: #6a56a5;
+  --pr-purple-fill: #e6e0f5;
+  --pr-grey-fill: #e4e6ec;
   --scrim: rgba(22, 26, 40, 0.62);
   --lit: inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --lift-1: 0 1px 0 rgba(25, 29, 43, 0.08), 0 6px 16px -10px rgba(25, 29, 43, 0.22);

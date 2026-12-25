@@ -8,9 +8,12 @@ mod compare;
 mod credential;
 pub(crate) mod dependabot;
 pub(crate) mod draft;
+pub(crate) mod found;
 mod maintenance;
 pub(crate) mod merge;
 mod open;
+pub(crate) mod overview;
+pub(crate) mod pulls;
 mod push;
 pub(crate) mod sync;
 pub(crate) mod watch;
@@ -56,6 +59,7 @@ pub fn routes() -> Router<App> {
             get(watch::show).post(watch::check),
         )
         .route("/api/projects/{id}/pull-requests", get(watch::project))
+        .route("/api/pull-requests", get(pulls::list))
         .route(
             "/api/projects/{id}/pull-requests/{number}/merge",
             post(merge::grant),
@@ -172,6 +176,7 @@ async fn configure(
         "INSERT INTO github_projects(project_id,revision,repository,ci,required)
          VALUES ($1,1,$2,$3,$4) ON CONFLICT(project_id) DO UPDATE SET
          revision=github_projects.revision+1, repository=$2, ci=$3, required=$4,
+         found=github_projects.found AND github_projects.repository=$2,
          private_at=CASE WHEN github_projects.repository=$2 THEN github_projects.private_at END,
          private=CASE WHEN github_projects.repository=$2 THEN github_projects.private END",
     )

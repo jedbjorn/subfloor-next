@@ -51,7 +51,8 @@ async function workspace() {
   await page.getByLabel('Message',{exact:true}).fill('Correct the addition bug and publish the verification notes.')
   await button('Send message').click()
   await button('Review changes').waitFor({timeout:20000})
-  await page.getByRole('img', { name: /^verified$/i }).first().waitFor()
+  // Finished work of a project without GitHub says so where its check was.
+  await page.locator('.threads [data-git=off]').first().waitFor()
   await shot('chat')
   await button('Review changes').click()
   await page.getByText('Download patch').waitFor()

@@ -414,7 +414,8 @@ Checks V07 V09 D14 D15 D16
 2. Under **Questions for you**, a countdown and **Answer in chat** mean the lead is still waiting. **Reply in chat** opens a stopped assignment. Check its partial changes before starting another request.
 3. Use **Set aside** for a stopped question. The original conversation stays available. Reading and setting aside questions use no model turns.
 4. Open **Active** to follow or steer ongoing work. **Recent issues** links to the latest blocked and failed turns from the last 24 hours. Background commands are in **Jobs**.
-5. Roles settle most questions between themselves, so you see an escalation only when a role needs you: its question is marked with who escalated it. A role that has already woken others 50 times in an hour wakes no one else until the hour has room, and one line names the receiver and the subject until the message is read. **Open chat** shows the thread; **Set aside** hides the line.
+5. **Pull requests** at the end lists every open pull request of this project or, with **All projects**, of all of yours, and finished work that has none. The [icons](delivery.md#whether-a-chats-work-is-merged) are those of the chat list.
+6. Roles settle most questions between themselves, so you see an escalation only when a role needs you: its question is marked with who escalated it. A role that has already woken others 50 times in an hour wakes no one else until the hour has room, and one line names the receiver and the subject until the message is read. **Open chat** shows the thread; **Set aside** hides the line.
 
 Checks S01 S08 U04 U07 U08 W12 D19
 
@@ -443,7 +444,7 @@ Checks U04 U07 U08 U11 W07
 
 ## Check a pull request and CI
 
-1. **Optional.** CI starts **Off**. A server owner can open **Settings → GitHub** locally and enter `owner/repo`. Review the access this gives every member before choosing **Connect repository**. GitHub reads use the server owner’s CLI account.
+1. **Optional.** CI starts **Off**. A project whose folder has a GitHub `origin` the server may push to [connects by itself](delivery.md#how-a-project-connects). Otherwise the server owner opens **Settings → GitHub** locally, enters `owner/repo` and chooses **Connect repository**. Review the access this gives every member. GitHub reads use the server owner’s CLI account.
 2. Open **Review → Git handoff → Existing PR** for an approved change. Enter the number of the PR you, your tools or Subfloor created. Choose **Check PR**. Subfloor compares the PR head’s tree and its place on the base with the reviewed tree and base, then checks that the PR stayed still.
 3. For CI, a project admin can switch to **Advisory** first and choose **Save project CI**. Check a PR. Under **Edit project CI → Required**, choose **Require** beside each needed result. Check the source and issuing app or creator. Save the settings and choose **Refresh PR**.
 4. Read the timestamp and any blockers. Required checks can prevent a ready handoff. Advisory checks remain visible. Refresh after changes. A matching snapshot grants no merge authority. Verify the merged result on dev.

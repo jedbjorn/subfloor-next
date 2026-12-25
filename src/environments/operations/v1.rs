@@ -505,6 +505,7 @@ impl Session<'_> {
             ),
         )
         .await?;
+        crate::github::found::ask(known.id);
         Ok(known)
     }
 

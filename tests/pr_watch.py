@@ -96,6 +96,14 @@ def exercise(h, project, fresh):
     def view(run):
         return request("runs/" + run["id"] + "/github/watch")
 
+    def icon(run, *keys):
+        """The same facts in the chat list, for the icon of the run's chat."""
+        listed = request("state?project=" + project["id"])["conversations"]
+        pull, = next(c for c in listed if c["id"] == run["conversation_id"])["git"]["pulls"]
+        assert pull["number"] == number and pull["run"] == run["id"] and pull["title"], pull
+        assert pull["url"] == f"https://github.com/{REPO}/pull/{number}", pull
+        return [pull[key] for key in keys]
+
     def check_now(run):
         return request("runs/" + run["id"] + "/github/watch", {})
 
@@ -163,6 +171,8 @@ def exercise(h, project, fresh):
     assert transitions(pr) == every
     current = view(run)
     assert current["checks"] == {"state": "green", "total": 1, "done": 1, "failing": []}, current
+    assert icon(run, "state", "draft", "reviewed", "head_moved", "problem") == ["open", True, True, False, None]
+    assert icon(run, "checks")[0]["state"] == "green"
     assert current["checked_at"] and current["draft"] and not current["head_moved"]
     print("✓ Pending, red and green are recorded once each with the head and failing names; repeats write nothing.",
           flush=True)
@@ -184,6 +194,7 @@ def exercise(h, project, fresh):
     since = item[0]["since"]
     assert abs(since * 1000 - view(run)["problem"]["since"]) < 1000
     assert len(lines(number, "unreachable")) == 1
+    assert icon(run, "problem")[0]["kind"] == "unreachable"
     script(number, [{"checks": [run_check("Tests")]}])
     time.sleep(10 * SCALE + 0.05)
     recovered = check_now(run)
@@ -296,6 +307,7 @@ def exercise(h, project, fresh):
     script(number, [{"head": moved, "checks": [run_check("Tests", conclusion="timed_out"), run_check("Lint")]}])
     ask(run, lambda v: v["checks"] == {"state": "red", "total": 1, "done": 1, "failing": ["Tests"]}, "required red")
     assert not [r for _, r in reads()[count:] if "/statuses" in r]
+    assert icon(run, "checks", "head_moved") == [{"state": "red", "total": 1, "done": 1, "failing": ["Tests"]}, True]
     policy("advisory")
     script(number, [{"head": moved, "checks": [run_check("Tests", conclusion="cancelled", id=5), run_check("Tests", id=9)],
                      "statuses": [{"context": "Lint", "state": "error"}]}])
@@ -306,7 +318,7 @@ def exercise(h, project, fresh):
     # Closed by hand, reopened, then merged by hand: recorded, and no longer read.
     script(number, [{"head": moved, "state": "closed"}])
     closed = ask(run, lambda v: v["state"] == "closed", "closed")
-    assert closed["next_check_at"] is None, closed
+    assert closed["next_check_at"] is None and icon(run, "state") == ["closed"], closed
     count = len(pull_reads(number))
     time.sleep(2)
     assert len(pull_reads(number)) == count
@@ -315,6 +327,7 @@ def exercise(h, project, fresh):
     reopened = check_now(run)
     assert reopened["state"] == "open" and not reopened["draft"] and reopened["mergeable"] == "clean", reopened
     until(lambda: view(run)["state"] == "merged", what="merged")
+    assert icon(run, "state") == ["merged"]
     count = len(pull_reads(number))
     time.sleep(2)
     assert len(pull_reads(number)) == count and view(run)["next_check_at"] is None
