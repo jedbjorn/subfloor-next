@@ -68,6 +68,27 @@ pub(crate) fn folder(workspace: &Path) -> Option<PathBuf> {
     })
 }
 
+/// Take away a folder nothing was put into, so that a chat's stand-in for a
+/// checkout goes with it.
+pub(crate) fn unused(workspace: &Path) {
+    for folder in [FOLDER, OTHER].map(|name| workspace.join(name)) {
+        let ours = std::fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir())
+            && std::fs::read_to_string(folder.join(".gitignore")).is_ok_and(|text| text == MARKER)
+            && std::fs::read_dir(&folder).is_ok_and(|mut list| {
+                list.all(|e| {
+                    e.is_ok_and(|e| {
+                        [".gitignore", "README.md"]
+                            .iter()
+                            .any(|n| e.file_name() == *n)
+                    })
+                })
+            });
+        if ours {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+}
+
 /// What every role is told, in every harness. `at` is the folder as the agent
 /// reaches it.
 fn told(at: &str) -> String {
