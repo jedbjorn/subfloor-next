@@ -142,6 +142,7 @@
     if (busy) return
     busy = true
     error = ''
+    report = undefined
     try {
       await action()
       then()
