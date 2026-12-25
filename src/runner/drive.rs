@@ -149,6 +149,7 @@ pub(super) enum Guard<'a> {
     Baseline(&'a super::baseline::Lease<'a>),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn observe(
     checkout: &git::Checkout,
     tree: &str,

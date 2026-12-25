@@ -393,7 +393,7 @@ impl Lease<'_> {
             steps.record("blocked. Check the project's Git objects and the 64 MiB snapshot limit.");
             return Ok(false);
         };
-        snapshot.tests = Some(crate::test_files::Project::of(&self.app, p.project));
+        snapshot.tests = Some(crate::test_files::Project::of(self.app, p.project));
         steps.phase = None;
         // Same validated, ordered plan as delivery. Stop at the first issue.
         // Never send a transcript or an arbitrary error back to the model.
