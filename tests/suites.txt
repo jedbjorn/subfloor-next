@@ -20,6 +20,7 @@ decision-learning
 merge
 compaction
 testbox
+test-files
 pr-watch
 checks
 plan-first

@@ -133,6 +133,16 @@ async fn forget_copy(project: &Project, machine: Uuid) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// The box's own words are for the server's log only.
+fn said(name: &str, ran: &transport::Ran) -> String {
+    eprintln!(
+        "Test files on {name}: {:?} {}",
+        ran.outcome,
+        ran.stderr.trim()
+    );
+    format!("{name} did not get this project's test files.")
+}
+
 fn ready(reply: &Value) -> Option<String> {
     (reply["ready"] == true)
         .then(|| reply["path"].as_str().map(str::to_owned))
@@ -258,12 +268,13 @@ pub(crate) async fn to_box(
         })
         .collect();
     let failed = || format!("{name} did not get this project's test files.");
-    let check = format!("d=\"{folder}\"\n{CHECK}");
+    // In a subshell, so that its `exit` cannot hide the host's marker.
+    let check = format!("(\nd=\"{folder}\"\n{CHECK})");
     let wait = Duration::from_secs(900);
     // Recorded first: a copy cut off half way is still one to remove later.
     record_copy(project, machine).await?;
     let ran = transport::exec(target, &check, list.clone().into_bytes(), 4 << 20, wait).await?;
-    ensure!(ran.outcome == Outcome::Exited(0), failed());
+    ensure!(ran.outcome == Outcome::Exited(0), said(&name, &ran));
     if ran.stdout.lines().any(|line| line == "ready") {
         return Ok(Some(OnBox { path, holds }));
     }
@@ -299,10 +310,10 @@ pub(crate) async fn to_box(
         size(needed),
         size(free)
     );
-    let receive = format!("d=\"{folder}\"\n{RECEIVE}");
+    let receive = format!("(\nd=\"{folder}\"\n{RECEIVE})");
     let wait = Duration::from_secs(900 + (needed >> 20));
     let ran = transport::exec_files(target, &receive, &files, 4096, wait).await?;
-    ensure!(ran.outcome == Outcome::Exited(0), failed());
+    ensure!(ran.outcome == Outcome::Exited(0), said(&name, &ran));
     let ran = transport::exec(target, &check, list.into_bytes(), 4 << 20, wait).await?;
     ensure!(
         ran.outcome == Outcome::Exited(0) && ran.stdout.lines().any(|line| line == "ready"),

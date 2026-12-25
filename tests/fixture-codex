@@ -834,6 +834,10 @@ elif request.startswith("Show the calculator fix in a deck and a short demo"):
     dest = Path(re.search(r"\.subfloor-outputs/[0-9a-f-]+", prompt).group())
     answer = media.publish(dest, Path(os.environ["CODEX_HOME"]))
 else:
+    if "TESTFILES " in request:
+        sys.dont_write_bytecode = True
+        import fixture_test_files
+        fixture_test_files.agent(request, params.get("developerInstructions", ""), lead_caller(session, turn, 3000))
     if "TESTBOX " in request:
         sys.dont_write_bytecode = True
         import fixture_testbox
