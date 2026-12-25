@@ -23,8 +23,12 @@ const INK = '#141418', PAPER = '#ffffff', CHOSEN = '#1c64e0'
 /** Takes words: a box, a circle, a shape or a piece of text. */
 export const labelled = (kind: Kind) => kind === 'box' || kind === 'circle' || kind === 'text' || SHAPES.includes(kind)
 const closed = (kind: Kind) => kind === 'box' || kind === 'circle' || SHAPES.includes(kind)
-/** One step of a mark's size, in picture pixels: a mark reads the same on a large picture as on a small one. */
-export const unit = (picture: Size) => Math.max(1, Math.max(picture.w, picture.h) / 1200)
+/** One step of a mark's size, in picture pixels: a mark reads the same on a large picture as on a small one. A long
+ *  strip counts as no longer than four of its short sides, and a small picture, shown larger, takes smaller steps. */
+export const unit = (picture: Size) => {
+  const long = Math.min(Math.max(picture.w, picture.h), 4 * Math.min(picture.w, picture.h))
+  return Math.max(Math.min(1, Math.max(.6, long / 640)), long / 1200)
+}
 const font = (size: number, weight = 600) => `${weight} ${size}px Inter, system-ui, sans-serif`
 const clamp = (n: number, low: number, high: number) => Math.min(Math.max(n, low), Math.max(low, high))
 
@@ -39,12 +43,34 @@ const grown = (r: Rect, w: number, h: number): Rect => {
   return { x: r.x - (nw - r.w) / 2, y: r.y - (nh - r.h) / 2, w: nw, h: nh }
 }
 
-export interface Frame { rect: Rect; label?: Rect; badge: Point }
+/** A number never covers words: where it would, it moves left of them, above, below or right. */
+function clear(at: Point, label: Rect, s: number, picture: Size): Point {
+  // The words themselves, inside the label's padding.
+  const words = { x: label.x + 5 * s, y: label.y + 4 * s, w: label.w - 10 * s, h: label.h - 8 * s }
+  const off = Math.hypot(at.x - clamp(at.x, words.x, words.x + words.w), at.y - clamp(at.y, words.y, words.y + words.h))
+  if (off >= 10 * s) return at
+  const room = (p: Point) => p.x >= 11 * s && p.x <= picture.w - 11 * s && p.y >= 11 * s && p.y <= picture.h - 11 * s
+  const mid = label.y + label.h / 2, start = clamp(label.x + 11 * s, 11 * s, picture.w - 11 * s)
+  return [{ x: label.x - 11 * s, y: mid }, { x: start, y: label.y - 11 * s },
+    { x: start, y: label.y + label.h + 11 * s }, { x: label.x + label.w + 11 * s, y: mid }].find(room) ?? at
+}
+
+/** `size`: of the words' letters. */
+export interface Frame { rect: Rect; label?: Rect; size: number; badge: Point }
 /** Where a mark is drawn. A box or a shape grows until its words fit, and stays on the picture. */
 export function frame(context: CanvasRenderingContext2D, mark: Mark, picture: Size): Frame {
   const s = unit(picture)
-  context.font = font(16 * s)
-  const size = mark.text ? { w: context.measureText(mark.text).width + 12 * s, h: 24 * s } : undefined
+  let letters = 16 * s
+  context.font = font(letters)
+  let written = mark.text ? context.measureText(mark.text).width : 0
+  // The words are read in full on any picture: where they do not fit across it, they are set smaller.
+  const across = Math.max(picture.w - 46 * s, picture.w / 2)
+  if (written > across) {
+    letters *= across / written
+    context.font = font(letters)
+    written = context.measureText(mark.text).width
+  }
+  const size = mark.text ? { w: written + 12 * s, h: letters * 1.5 } : undefined
   let rect = span(mark.at)
   let label: Rect | undefined
   const middle = (r: Rect, of: Size) => ({ x: r.x + (r.w - of.w) / 2, y: r.y + (r.h - of.h) / 2, ...of })
@@ -55,9 +81,12 @@ export function frame(context: CanvasRenderingContext2D, mark: Mark, picture: Si
   } else if (mark.kind === 'circle') {
     const c = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }
     let a = Math.max(rect.w / 2, 8 * s), b = Math.max(rect.h / 2, 8 * s)
-    if (size) {
-      const over = Math.hypot(size.w / 2 / a, size.h / 2 / b)
-      if (over > 1) { a *= over; b *= over }
+    if (size && Math.hypot(size.w / 2 / a, size.h / 2 / b) > 1) {
+      // Round the words: wider as far as the picture goes, then as much taller as that takes.
+      a = Math.max(a, Math.min(size.w * .71, picture.w / 2))
+      b = Math.max(b, size.h * .71)
+      const taken = (size.w / 2 / a) ** 2
+      if (taken + (size.h / 2 / b) ** 2 > 1) b = size.h / 2 / Math.sqrt(1 - taken)
     }
     rect = held({ x: c.x - a, y: c.y - b, w: a * 2, h: b * 2 }, picture)
     if (size) label = middle(rect, size)
@@ -77,11 +106,13 @@ export function frame(context: CanvasRenderingContext2D, mark: Mark, picture: Si
         : middle(rect, size)
     }
   }
+  if (label) label = held(label, picture)
   const at = mark.kind === 'pen' || mark.kind === 'line' || mark.kind === 'arrow' ? mark.at[0]
     : mark.kind === 'circle' ? { x: rect.x + rect.w * .146, y: rect.y + rect.h * .146 }
     : mark.kind === 'text' ? { x: rect.x - 11 * s, y: rect.y + rect.h / 2 }
     : { x: rect.x, y: rect.y }
-  return { rect, label, badge: { x: clamp(at.x, 11 * s, picture.w - 11 * s), y: clamp(at.y, 11 * s, picture.h - 11 * s) } }
+  const badge = { x: clamp(at.x, 11 * s, picture.w - 11 * s), y: clamp(at.y, 11 * s, picture.h - 11 * s) }
+  return { rect, label, size: letters, badge: label ? clear(badge, label, s, picture) : badge }
 }
 
 /** The card's header ends here. */
@@ -132,7 +163,7 @@ export function paint(context: CanvasRenderingContext2D, marks: Mark[], picture:
   context.textBaseline = 'middle'
   const frames = marks.map(mark => frame(context, mark, picture))
   marks.forEach((mark, i) => {
-    const { rect, label } = frames[i]
+    const { rect, label, size } = frames[i]
     if (mark.kind !== 'text') {
       context.setLineDash(mark.kind === 'group' ? [10 * s, 7 * s] : [])
       outline(context, mark, rect, s)
@@ -154,7 +185,7 @@ export function paint(context: CanvasRenderingContext2D, marks: Mark[], picture:
       context.lineWidth = 1.5 * s
       context.stroke()
       context.fillStyle = INK
-      context.font = font(16 * s)
+      context.font = font(size)
       context.textAlign = 'left'
       context.fillText(mark.text, label.x + 6 * s, label.y + label.h / 2 + s / 2)
     }
@@ -264,7 +295,8 @@ function wrap(context: CanvasRenderingContext2D, text: string, width: number) {
 export async function burn(image: HTMLImageElement, marks: Mark[], general: string) {
   await document.fonts.ready
   const picture = { w: image.naturalWidth, h: image.naturalHeight }
-  const s = unit(picture), pad = 14 * s, row = 23 * s
+  // The strip stays at a reading size under a small picture.
+  const s = Math.max(1, unit(picture)), pad = 14 * s, row = 23 * s
   const canvas = document.createElement('canvas')
   // A very small picture gets a margin so that its words can be read.
   canvas.width = Math.max(picture.w, 420)

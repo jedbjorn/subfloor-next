@@ -263,7 +263,7 @@ Checks V11 V23 P09 P10
 4. DEV builds it in a new chat, REV reviews it, and PLN sums up the result and saves the spec and docs.
 5. Try the other cards: PLN writes a spec or starts a sprint on one that is ready. DEV fixes what you show it. REV audits data leaks or memory. ADM sweeps the flags, adds a machine or sets up the project.
 
-You can also ignore the cards and write. Any chat takes files: drop, choose or paste them. Closing the chat deletes them and keeps their names. On a computer you can also open a picture an agent made, mark it up and choose **Add to chat**; open that redline to **Attach to spec**, and it stays until the spec is frozen.
+You can also ignore the cards and write. Any chat takes files: drop, choose or paste them. Closing the chat deletes them and keeps their names. On a computer you can also open a picture an agent made, mark it up and choose **Add to chat**; open that redline to **Attach to spec**, and it stays until that work is done: the spec frozen or retired, or the feature shipped.
 
 Checks W25 W24 W17 W27
 

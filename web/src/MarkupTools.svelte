@@ -22,8 +22,14 @@
       aria-pressed={markup.tool === kind} onclick={() => markup.tool = kind}><Icon size={16}/></button>
   {/each}
   <span class={['shapes', { on: shape }]} title={why || 'Shapes'}>
-    <Picker label="Shapes" value={shape} selected={shape ? NAMES[shape as Kind] : 'Shapes'} disabled={markup.full}
-      onchange={e => markup.tool = e.currentTarget.value as Kind}>
+    <!-- The select holds no choice, so that picking the same shape again is a choice too. -->
+    <Picker label="Shapes" value="" selected={shape ? NAMES[shape as Kind] : 'Shapes'} disabled={markup.full}
+      onchange={e => {
+        markup.tool = e.currentTarget.value as Kind
+        e.currentTarget.value = ''
+        // Left on the menu, typing would change it and Escape would close the viewer.
+        markup.refocus()
+      }}>
       <option value="" disabled hidden>Shapes</option>
       {#each SHAPES as kind (kind)}<option value={kind}>{NAMES[kind]}</option>{/each}
     </Picker>

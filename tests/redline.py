@@ -103,7 +103,7 @@ def exercise(h, project, fresh):
     chat = built["conversation_id"]
     proof = next(o for o in built["outputs"] if o["name"] == "proof.png")
     sql(f"UPDATE outputs SET bytes=decode('{base64.b64encode(screen(1366, 850)).decode()}','base64') WHERE id='{proof['id']}'")
-    for name, size in (("wide", (2600, 420)), ("tall", (420, 1800))):
+    for name, size in (("wide", (2600, 420)), ("tall", (420, 1800)), ("small", (320, 200))):
         sql(f"""INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at) VALUES('{built['id']}','{name}.png','image',
                 'image/png',decode('{base64.b64encode(screen(*size)).decode()}','base64'),now()+interval '3 days')""")
     number = sql(f"SELECT n.number FROM document_numbers n WHERE n.document_id='{drawn}'")
@@ -187,6 +187,23 @@ def exercise(h, project, fresh):
     tile = next(f for r in api("state?conversation=" + chat)["runs"] for f in r.get("files") or [] if f["id"] == mine["id"])
     assert tile["deleted"] and tile["name"] == "redline-proof.png", tile
     print("✓ A sprint from another chat has it in every step, and it is deleted when its spec freezes", flush=True)
+
+    # ---- Where a conclusion may not be the end of a redline, it stays: a card with two current specs, and a
+    # mini-sprint, which agrees one thing on a card that may have more to do.
+    pair, mini = feature("Two specs"), feature("Mini")
+    kept = [attached(spec("Pair one", pair))[0], attached(spec("Pair two", pair))[0], attached(spec("Small fix", mini))[0]]
+    for card, kind in ((pair, "sprint"), (mini, "build")):
+        revision = next(p["plan_revision"] for p in api("state?project=" + pid)["projects"] if p["id"] == pid)
+        run = api(path + "/runs", {"kind": kind, "feature_id": card, "selection": DEV, "planner": DEV, "reviewer": CLAUDE,
+                                   "prompt": "Fix arithmetic VERIFY_MUTE", "request_id": str(uuid.uuid4()),
+                                   "expected_plan_revision": revision})
+        done = wait(run, "verified", timeout=180)
+        assert done["delivery"]["stage"] == "concluded" and done["kind"] == kind, done["delivery"]
+        assert sql(f"SELECT count(*) FROM delivery_documents WHERE run_id='{run['id']}'") == "1"
+    time.sleep(2)
+    for file in kept:
+        assert row(file)[0] == "false" and (store / file).exists(), ("kept after a conclusion", file, row(file))
+    print("✓ A conclusion keeps them on a card with two specs, and a mini-sprint's does too", flush=True)
 
     # ---- And when the card ships or retires, or the spec is retired, frozen or deleted.
     shipped, _ = attached(other)

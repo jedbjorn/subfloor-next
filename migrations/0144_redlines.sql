@@ -18,10 +18,18 @@ CREATE FUNCTION redlines_of(feature uuid) RETURNS void LANGUAGE sql AS $$
     SELECT redlines_end(ARRAY(SELECT id FROM documents WHERE feature_id=feature))
 $$;
 
--- A sprint freezes its spec at its conclusion, as a new document.
+-- A sprint freezes its spec at its conclusion, as a new document. That ends the
+-- card's redlines only where it surely used them up: the card has one current
+-- spec and no other build or sprint is under way or waiting to resume. In every
+-- other case, a mini-sprint too, they wait for the card or the spec to close.
 CREATE FUNCTION redline_concluded() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    PERFORM redlines_of(feature_id) FROM runs WHERE id=NEW.run_id AND feature_id IS NOT NULL;
+    PERFORM redlines_of(r.feature_id) FROM runs r
+    WHERE r.id=NEW.run_id AND r.kind='sprint' AND r.feature_id IS NOT NULL
+      AND (SELECT count(*) FROM documents d WHERE d.feature_id=r.feature_id AND d.kind='spec'
+              AND NOT d.frozen AND NOT d.retired)=1
+      AND NOT EXISTS(SELECT FROM runs o WHERE o.feature_id=r.feature_id AND o.id<>r.id AND o.kind IN ('build','sprint')
+              AND (o.status IN ('queued','running') OR (o.status='blocked' AND o.resume_at IS NOT NULL)));
     RETURN NULL;
 END $$;
 CREATE TRIGGER redline_concluded AFTER INSERT ON delivery_documents

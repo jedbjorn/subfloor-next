@@ -73,7 +73,8 @@
   dialog.large { width: min(1500px,96vw); height: 92dvh }
   .content { display: flex; flex-direction: column; max-height: calc(92dvh - 2px); height: 100% }
   .bar { padding: 12px 14px 12px 22px; border-bottom: 1px solid var(--line); flex: none }
-  .end { justify-content: flex-end }
+  /* The buttons keep their width: it is the title that gives way to the tools. */
+  .end { justify-content: flex-end; min-width: max-content }
   .body { flex: 1; padding: 22px; overflow: auto }
   .large > .content > .body { padding: 0; background: var(--canvas) }
   dialog.drawer {

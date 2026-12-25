@@ -36,7 +36,11 @@ export async function redline(page, url, data, shot) {
   }
   const click = async (x, y) => page.mouse.click(...await point(x, y))
   const tool = name => button(name, page.getByRole('toolbar', { name: 'Markup' })).click()
-  const shape = value => page.getByRole('combobox', { name: 'Shapes' }).selectOption(value)
+  // A choice from the menu gives the keys back to the picture: typing must not change the menu, nor Escape there close.
+  const shape = async value => {
+    await page.getByRole('combobox', { name: 'Shapes' }).selectOption(value)
+    await page.waitForFunction(() => document.activeElement.tagName === 'CANVAS')
+  }
   // How much of the mark's red is drawn around a place.
   const red = async (x, y) => canvas.evaluate((el, [x, y]) => {
     const data = el.getContext('2d').getImageData(Math.round(x * el.width) - 6, Math.round(y * el.height) - 6, 12, 12).data
@@ -47,6 +51,8 @@ export async function redline(page, url, data, shot) {
   const focused = locator => locator.evaluate(el => el === document.activeElement)
   const settled = () => page.waitForTimeout(150)
 
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
   await page.goto(chat)
   await message.fill('Please look:')
   const open = async name => {
@@ -56,6 +62,26 @@ export async function redline(page, url, data, shot) {
   await open('proof.png')
   assert.equal(await comments.count(), 0, 'no list before the first mark')
   await both('redline-empty')
+  // With nothing drawn the picture lies as for anyone: it fills the viewer, small or large, and zooms from there.
+  const lies = async (zoom, ratio) => {
+    await settled()
+    const [view, image, drawn] = await dialog.evaluate(el => ['.markup > .view', '.sheet img', 'canvas'].map(s => {
+      const e = el.querySelector(s), r = e.getBoundingClientRect()
+      return s === '.markup > .view' ? [e.clientWidth, e.clientHeight] : [r.width, r.height]
+    }))
+    for (const side of [0, 1]) assert(Math.abs(image[side] - view[side] * zoom) < 2, 'the picture box: ' + [image, view, zoom])
+    const wide = Math.min(image[0], image[1] * ratio)
+    assert(Math.abs(drawn[0] - wide) < 2 && Math.abs(drawn[1] - wide / ratio) < 2, 'the canvas covers it: ' + [drawn, image])
+  }
+  await lies(1, 1366 / 850)
+  await button('Zoom in').click()
+  await lies(1.25, 1366 / 850)
+  await button('Fit image').click()
+  await button('Close').click()
+  await open('small.png')
+  await lies(1, 320 / 200)
+  await button('Close').click()
+  await open('proof.png')
   // Every shape takes words and says in the message what it stands for.
   const made = [['button', 'Button', [.04, .2], [.2, .3], 'Save changes'], ['card', 'Card', [.25, .28], [.48, .62], 'Totals this week'],
     ['group', 'Group', [.52, .28], [.74, .62], 'Filters'], ['header', 'Header', [.02, .01], [.98, .12], 'Booking'],
@@ -246,5 +272,60 @@ export async function redline(page, url, data, shot) {
   await page.setViewportSize({ width: 920, height: 700 })
   await canvas.waitFor()
   await shot('redline-narrow')
+  // Every button in the title bar is where it looks, down to the narrowest screen with tools.
+  for (const width of [861, 920, 975]) {
+    await page.setViewportSize({ width, height: 700 })
+    await settled()
+    const covered = await dialog.evaluate(el => [...el.querySelectorAll('.bar button, .bar select, .bar a')].filter(b => {
+      const r = b.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+      return (at !== b && !b.contains(at)) || r.right > el.getBoundingClientRect().right
+    }).map(b => b.getAttribute('aria-label')))
+    assert.deepEqual(covered, [], 'covered at ' + width)
+  }
+  await page.setViewportSize({ width: 861, height: 700 })
+  await shot('redline-861')
+  await page.setViewportSize({ width: 1366, height: 850 })
+  await button('Close').click()
+
+  // Closed while it uploads: picture and comments still arrive, and the picture opened next keeps its own marks.
+  await message.fill('')
+  let arrive
+  const upload = /files\?name=redline-proof/
+  await page.route(upload, async route => { await new Promise(done => arrive = done); await route.continue() })
+  await open('proof.png')
+  await drag([.2, .3], [.6, .7])
+  await comment(1).fill('Kept when closed')
+  await button('Add to chat').click()
+  await button('Adding…').waitFor()
+  await button('Close').click()
+  await open('wide.png')
+  await drag([.2, .3], [.6, .7])
+  await comment(1).fill('Still on the wide one')
+  const arrived = page.waitForResponse(upload)
+  arrive()
+  await arrived
+  await page.waitForTimeout(600)
+  assert.equal(await comment(1).inputValue(), 'Still on the wide one', 'the other viewer stays, with its mark')
+  await button('Close').click()
+  await page.waitForFunction(() => document.querySelector('.composer .tile.pic') && !document.querySelector('.tile.waiting'))
+  await page.waitForFunction(() => document.querySelector('.composer textarea').value)
+  assert.equal(await message.inputValue(), 'Redline of proof.png:\n1. Box: Kept when closed')
+  await page.unroute(upload)
+  await button('Remove redline-proof.png').click()
+  await message.fill('')
+
+  // To a closed chat: it opens again and has both.
+  while (!(await page.request.post(url + '/api/conversations/' + data.conversation + '/close', { data: {} })).ok()) await page.waitForTimeout(300)
+  await page.getByText(/^Chat closed/).waitFor()
+  await open('proof.png')
+  await drag([.2, .3], [.6, .7])
+  await comment(1).fill('Open it again')
+  await button('Add to chat').click()
+  await dialog.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.querySelector('.composer textarea')?.value.includes('Open it again'))
+  await page.waitForFunction(() => document.querySelector('.composer .tile.pic') && !document.querySelector('.tile.waiting'))
+  await button('Remove redline-proof.png').click()
+  await message.fill('')
+  assert.deepEqual(errors, [])
   console.log('✓ Draw, number, comment, stop at six, move, undo, zoom and add to the chat; keys in a field stay there')
 }

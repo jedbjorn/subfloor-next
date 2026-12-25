@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { flushSync, tick } from 'svelte'
+  import { flushSync, onDestroy, tick } from 'svelte'
   import { api, message } from './api'
   import { attachments, LIMIT, queued } from './attach.svelte'
   import { draftKey } from './drafts'
-  import { burn, COMMENT, frame, GENERAL, hit, labelled, MOST, moved, NAMES, paint, TEXT, unit, written, type Mark, type Point, type Size } from './redline'
+  import { burn, COMMENT, frame, GENERAL, hit, labelled, MOST, moved, NAMES, paint, TEXT, written, type Mark, type Point, type Size } from './redline'
   import type { Markup } from './markup.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { Button } from './lib/ui'
@@ -21,14 +21,20 @@
   let first = $state(false)
   let listed = $derived(markup.marks.length > 0 && !first)
   let natural = $state.raw<Size>()
-  let boxWidth = $state(0)
-  let boxHeight = $state(0)
+  // The picture's box, laid out as the viewer lays out a picture nobody marks. The canvas covers what is painted in it.
+  let sheet = $state.raw<DOMRectReadOnly>()
   let adding = $state(false)
   let error = $state('')
-  // A picture smaller than the space is shown at its own size, so a mark looks as it will be sent.
-  let scale = $derived(natural ? Math.min(1, boxWidth / natural.w, boxHeight / natural.h) * zoom : 0)
-  let width = $derived(natural ? Math.floor(natural.w * scale) : 0)
-  let height = $derived(natural ? Math.floor(natural.h * scale) : 0)
+  let mounted = true
+  onDestroy(() => mounted = false)
+  let scale = $derived(natural && sheet ? Math.min(sheet.width / natural.w, sheet.height / natural.h) : 0)
+  let width = $derived(natural ? natural.w * scale : 0)
+  let height = $derived(natural ? natural.h * scale : 0)
+  let left = $derived(sheet ? (sheet.width - width) / 2 : 0)
+  let top = $derived(sheet ? (sheet.height - height) / 2 : 0)
+
+  // For the toolbar: a choice made there gives the keys back to the picture.
+  $effect(() => { markup.refocus = stage })
 
   $effect(() => {
     if (!canvas || !natural || !width || !height) return
@@ -45,14 +51,14 @@
   let place = $derived.by(() => {
     const mark = writing
     if (!mark || !canvas || !natural) return
-    const { rect, label } = frame(canvas.getContext('2d')!, mark, natural)
+    const { rect, label, size: font } = frame(canvas.getContext('2d')!, mark, natural)
     const r = label ?? rect
-    const size = Math.max(13, 16 * unit(natural) * scale)
+    const size = Math.max(13, font * scale)
     const wide = Math.min(width, Math.max(150, (mark.text.length + 3) * size * .6))
     return {
       size, wide,
-      x: Math.min(Math.max((r.x + r.w / 2) * scale, wide / 2), width - wide / 2),
-      y: Math.min(Math.max((r.y + r.h / 2) * scale, size), height - size),
+      x: left + Math.min(Math.max((r.x + r.w / 2) * scale, wide / 2), width - wide / 2),
+      y: top + Math.min(Math.max((r.y + r.h / 2) * scale, size), height - size),
     }
   })
 
@@ -203,32 +209,42 @@
     stage()
   }
 
+  // Once pressed, the picture and its comments arrive together, or neither does: the viewer may close before the
+  // upload ends, and another picture open. So what is sent is taken now, and only a viewer still there is changed.
   async function add() {
     commit()
     const thread = ws.thread, project = ws.project
     if (!thread || !project || adding) return
+    const picture = image, title = name, general = markup.general, marks = $state.snapshot(markup.marks) as Mark[]
+    const words = written(marks, general, title)
     adding = true
     error = ''
     try {
       const key = draftKey(ws.role, thread.id)
-      const png = await burn(image, markup.marks, markup.general)
+      const png = await burn(picture, marks, general)
       if (png.size > LIMIT) {
         error = 'With its marks this picture is over 25 MB.'
         return
       }
       const box = attachments(key, project.id)
       const held = new Set(box.items.map(i => i.key))
-      box.add([new File([png], 'redline-' + name.replace(/\.[^.]*$/, '') + '.png', { type: 'image/png' })], false, true)
+      box.add([new File([png], 'redline-' + title.replace(/\.[^.]*$/, '') + '.png', { type: 'image/png' })], false, true)
       const added = box.items.find(i => !held.has(i.key))!.key
       await box.settled()
       if (!box.items.find(i => i.key === added)?.saved) {
-        box.remove(added)
-        error = 'It could not be added. Try again.'
+        // With the viewer gone, the tile left in the message box says that it did not arrive.
+        if (mounted) {
+          box.remove(added)
+          error = 'It could not be added. Try again.'
+        }
         return
       }
-      if (thread.closed_at) await api('/conversations/' + thread.id + '/reopen', {})
-      const text = written(markup.marks, markup.general, name)
-      if (text) queued[key] = [queued[key], text].filter(Boolean).join('\n')
+      if (words) queued[key] = [queued[key], words].filter(Boolean).join('\n')
+      if (thread.closed_at) {
+        await api('/conversations/' + thread.id + '/reopen', {})
+        await ws.refresh()
+      }
+      if (!mounted) return
       markup.marks = []
       done()
     } catch (e) {
@@ -242,14 +258,15 @@
 <svelte:window onkeydown={keys}/>
 
 <div class="markup">
-  <div class="view" bind:offsetWidth={boxWidth} bind:offsetHeight={boxHeight}>
-    <div class="sheet" style:width={natural ? width + 'px' : '100%'} style:height={natural ? height + 'px' : '100%'}>
+  <div class="view">
+    <div class="sheet" bind:contentRect={sheet} style:width={zoom * 100 + '%'} style:height={zoom * 100 + '%'}>
       <img bind:this={image} {src} alt={name} draggable="false" {onerror}
         onload={() => { if (image.naturalWidth) natural = { w: image.naturalWidth, h: image.naturalHeight } }}>
       {#if natural}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_no_interactive_element_to_noninteractive_role -->
         <canvas bind:this={canvas} tabindex="0" role="application" aria-label="Markup of {name}" class={{ full: markup.full }}
-          onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} ondblclick={twice}></canvas>
+          onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} ondblclick={twice}
+          style:left="{left}px" style:top="{top}px" style:width="{width}px" style:height="{height}px"></canvas>
       {/if}
       {#if place && writing}
         <input bind:this={field} class="words" aria-label="Text in mark" maxlength={TEXT} bind:value={writing.text}
@@ -284,7 +301,7 @@
   .view { flex: 1; min-width: 0; display: flex; overflow: auto }
   .sheet { position: relative; flex: none; margin: auto; user-select: none; -webkit-user-select: none }
   img { display: block; width: 100%; height: 100%; object-fit: contain }
-  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; outline-offset: -2px }
+  canvas { position: absolute; touch-action: none; cursor: crosshair; outline-offset: -2px }
   canvas.full { cursor: default }
   canvas:focus-visible { outline: 1px solid var(--line-2) }
   /* On the picture, not on the app: white like the label it becomes. */

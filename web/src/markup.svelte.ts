@@ -11,6 +11,8 @@ export class Markup {
   /** The mark whose words are being typed. */
   editing = $state<number>()
   past = $state.raw<Mark[][]>([])
+  /** Gives the keys back to the picture. The stage sets it. */
+  refocus = () => {}
   full = $derived(this.marks.length >= MOST)
   chosen = $derived(this.marks.find(m => m.id === this.selected))
 

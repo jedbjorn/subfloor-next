@@ -234,7 +234,8 @@
   // Comments of a redline, once the viewer it was drawn in is closed. A draft there is kept.
   $effect(() => {
     const text = queued[key]
-    if (!text || ws.route.output || busy || pending) return
+    // A closed chat has no message box until it is open again.
+    if (!text || !input || ws.route.output || busy || pending) return
     untrack(() => {
       delete queued[key]
       move(text)
