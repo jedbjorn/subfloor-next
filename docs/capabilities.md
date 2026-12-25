@@ -1,4 +1,4 @@
-# Subfloor Next 0.4.0-alpha.19 MVP capability map
+# Subfloor Next 0.4.0-alpha.20 MVP capability map
 
 The Linux host builds as one Rust package with two binaries. The Tauri client has its own Cargo workspace. Each server owns its state, projects and execution. This map identifies the implementation to extend.
 
@@ -48,9 +48,9 @@ The Linux host builds as one Rust package with two binaries. The Tauri client ha
 
 ## Can Next replace v1 for a project?
 
-Use Next 0.4.0-alpha.19 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See [transfer procedure](admin.md#transfer-v1-project-knowledge), [v1 transfer mapping](research/v1-transfer.md) and [original Subfloor parity inventory](research/v1-feature-parity.md).
+Use Next 0.4.0-alpha.20 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See [transfer procedure](admin.md#transfer-v1-project-knowledge), [v1 transfer mapping](research/v1-transfer.md) and [original Subfloor parity inventory](research/v1-feature-parity.md).
 
-| Workflow | Available in 0.4.0-alpha.19 | Longer-term capability |
+| Workflow | Available in 0.4.0-alpha.20 | Longer-term capability |
 | --- | --- | --- |
 | Plan a feature | Shared roadmap, scoped specs, frozen copy on full sprint, editable successor, blockers and flags, proposals and active decisions, up to five dependent DEV assignments per full sprint | Work across independent branches and larger graphs |
 | Choose leads and roles | Default models for each role with the rest of its row behind them (`src/models/defaults.rs`), saved Codex, Claude Code and OpenCode presets, per-turn reserve, opt-in idle updates, native sub-agents, read-only helpers on another model, explicit independent roles, original calibrated role prompts | Wider installer support, parallel cross-provider editing |
