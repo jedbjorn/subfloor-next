@@ -390,7 +390,7 @@ impl Sprint<'_> {
         self.save("liberties", "Liberties checked", None).await
     }
 
-    /// The checker: the project's Quick fix REV preset, else the reviewer or
+    /// The checker: the person's Quick fix REV preset, else the reviewer or
     /// the first default model behind it that can work now.
     async fn checker(&self, job: &Job) -> Result<Lead> {
         let project = sqlx::query_scalar::<_, Uuid>(
@@ -400,7 +400,7 @@ impl Sprint<'_> {
         .fetch_one(&self.app.db)
         .await?;
         let saved = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT FROM model_presets WHERE project_id=$1 AND login=$2
+            "SELECT EXISTS(SELECT FROM effective_presets WHERE project_id=$1 AND login=$2
                AND role='REV' AND workload='quick')",
         )
         .bind(project)

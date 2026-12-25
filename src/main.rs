@@ -59,6 +59,7 @@ mod resume;
 mod rules;
 mod runner;
 mod scheduler;
+mod server_defaults;
 mod server_update;
 mod sharing;
 mod skills;
@@ -336,6 +337,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(research::routes())
         .merge(rules::routes())
         .merge(scheduler::routes())
+        .merge(server_defaults::routes())
         .merge(server_update::routes())
         .merge(skills::routes())
         .merge(sharing::routes())
@@ -357,6 +359,7 @@ fn router(app: App, proxy: bool) -> Router {
             "/api/projects/{id}/delivery-defaults",
             post(api::defaults::save),
         )
+        .route("/api/defaults/delivery", post(api::defaults::save_global))
         .route("/api/projects/{id}/runs", post(api::submit))
         .route("/api/projects/{id}/timing", get(progress::report))
         .route("/api/runs/{id}/cancel", post(api::cancel))

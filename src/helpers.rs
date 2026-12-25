@@ -86,9 +86,9 @@ pub(crate) async fn authorize(
         }
         // enqueue holds a share lock on this membership. Preset writes
         // take a conflicting lock before changing the operator's choices.
-        sqlx::query("SELECT 1 FROM model_presets WHERE project_id=$1 AND login=$2 AND role='DEV' AND workload=$3")
+        sqlx::query("SELECT 1 FROM effective_presets WHERE project_id=$1 AND login=$2 AND role='DEV' AND workload=$3")
             .bind(project).bind(login).bind(workload).fetch_optional(&mut **tx).await?
-            .ok_or_else(|| conflict("Save the DEV preset in this project before choosing it as a helper."))?;
+            .ok_or_else(|| conflict("Save the DEV preset before choosing it as a helper."))?;
         for lead in std::iter::once(&choice.expected)
             .chain(choice.expected_fallback.iter().flat_map(|f| f.leads()))
         {

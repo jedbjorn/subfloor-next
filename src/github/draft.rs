@@ -61,7 +61,7 @@ async fn keep<'e>(db: impl PgExecutor<'e>, run: Uuid, due: bool) -> sqlx::Result
          SELECT r.id,p.id,CASE WHEN $2 THEN now() END FROM runs r
          JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id
          JOIN github_projects g ON g.project_id=p.id AND g.repository<>''
-         WHERE r.id=$1 AND (p.draft_prs OR r.delivery->>'stage'='merging') AND r.kind IN ('build','sprint')
+         WHERE r.id=$1 AND (draft_prs_on(p.draft_prs) OR r.delivery->>'stage'='merging') AND r.kind IN ('build','sprint')
            AND r.delivery->>'maintenance_base' IS NULL
            -- It lands on its sprint's branch (`conductor::landing`).
            AND r.delivery#>>'{part,local}' IS DISTINCT FROM 'true'

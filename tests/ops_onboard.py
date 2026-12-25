@@ -228,7 +228,12 @@ def exercise(h, root):
     print("✓ State, provider homes, credential and hidden folders, paths outside home and a symlink out are refused", flush=True)
 
     # A request that finishes ends with the agent's own answer after the receipts.
+    # The project gets the team size set for new projects, and the receipt says it.
+    api("server/defaults", {"team": "small"})
     done = ask("Onboard ~/Repos/gamma")
+    api("server/defaults", {"team": None})
+    assert 'Added project "gamma" from ~/Repos/gamma: small team, on Local.' in done["answer"], done["answer"]
+    assert projects()["gamma"]["mode"] == "small"
     assert done["answer"].endswith("Onboarded gamma from v1. Their decisions are waiting for you as proposed decisions in each project.")
     assert "Imported \"gamma\"'s v1 knowledge" in done["answer"]
     assert done["context_stats"]["receipt"] < len(done["answer"])

@@ -89,7 +89,7 @@ async function disabled() {
   await button('Edit presets').click()
   await button('Edit DEV preset').click()
   assert(await button('Save preset').isDisabled())
-  await button('Use host defaults').click()
+  await button('Use global default').click()
   await page.getByText('Saved', { exact: true }).waitFor()
   await button('Chats').click()
   await runsOn(lead, /Codex/)

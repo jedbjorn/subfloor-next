@@ -1,7 +1,7 @@
-import { api } from './api'
+import { api, type Source } from './api'
 
 type Settings = {
-  github: boolean; follow_checkout: boolean; draft_prs: boolean; can_edit: boolean
+  github: boolean; follow_checkout: boolean; draft_prs: boolean; draft_prs_source: Source; can_edit: boolean
   /** Whether merging deploys to a server. Null: nobody said yet. */
   merge_deploys: boolean | null
   /** A pull request here waits for the person's click: someone said that merging deploys. */
@@ -18,6 +18,7 @@ class MergeSettings {
   github = $state(false)
   follow_checkout = $state(true)
   draft_prs = $state(true)
+  draft_prs_source = $state<Source>('suggested')
   merge_deploys = $state<boolean | null>(null)
   merge_waits = $state(true)
   branch = $state<string | null>()
@@ -36,7 +37,8 @@ class MergeSettings {
       .catch(() => {})
   }
 
-  async save(project: string, change: Partial<Settings>) {
+  /** A null `draft_prs` goes back to the global default. */
+  async save(project: string, change: Partial<Omit<Settings, 'draft_prs'>> & { draft_prs?: boolean | null }) {
     const saved = await api<Settings>('/projects/' + project + '/merge-settings', change)
     if (this.project === project) Object.assign(this, saved)
   }

@@ -81,7 +81,7 @@ pub(super) async fn load(app: &App, run: Uuid) -> sqlx::Result<Option<Work>> {
                 r.status IN ('queued','running') AND NOT r.cancel_requested
                   AND r.delivery#>>'{rounds,-1,check}' IN ('passed','failed') AS in_review,
                 r.delivery->>'stage'='merging' AS merging,
-                p.draft_prs AND r.delivery->>'maintenance_base' IS NULL AS early,
+                draft_prs_on(p.draft_prs) AND r.delivery->>'maintenance_base' IS NULL AS early,
                 g.revision,g.repository,
                 (SELECT w.work_ref->>'title' FROM work_references w
                   WHERE w.run_id=o.id AND w.conversation_id=c.id LIMIT 1) AS title,
