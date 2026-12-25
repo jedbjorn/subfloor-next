@@ -5,7 +5,7 @@
 //! left exactly as it is. Nothing here rewrites, resets or deletes a commit.
 use super::{git::git, process};
 use anyhow::{Context, Result, ensure};
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 /// The ref new worktrees on `branch` start from once a merge into it has
 /// been fetched: `refs/subfloor/base/<branch>`, a ref only the server writes.
@@ -27,6 +27,65 @@ pub(crate) async fn default_branch(repo: &Path) -> Option<String> {
     let head = ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"];
     let name = query(repo, &head).await.ok()?;
     Some(name.strip_prefix("refs/remotes/origin/")?.to_owned())
+}
+
+/// Where the project's default branch is, as this clone knows it: its own
+/// branch, GitHub's when last fetched, and what the host fetched after a
+/// merge. Without a remote it is `main`, `master` or the branch checked out.
+pub(crate) async fn default_heads(repo: &Path) -> Result<Vec<String>> {
+    let mut name = default_branch(repo).await;
+    for usual in ["main", "master"] {
+        let known = format!("refs/heads/{usual}");
+        if name.is_none()
+            && query(repo, &["rev-parse", "-q", "--verify", &known])
+                .await
+                .is_ok()
+        {
+            name = Some(usual.into());
+        }
+    }
+    let name = match name {
+        Some(name) => name,
+        None => query(repo, &["symbolic-ref", "-q", "--short", "HEAD"]).await?,
+    };
+    let refs = [
+        format!("refs/heads/{name}"),
+        format!("refs/remotes/origin/{name}"),
+        base_ref(&name),
+    ];
+    let mut args = vec!["for-each-ref", "--format=%(objectname)", "--"];
+    args.extend(refs.iter().map(String::as_str));
+    let mut heads: Vec<String> = query(repo, &args)
+        .await?
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    heads.retain(|id| oid(id));
+    heads.sort();
+    heads.dedup();
+    Ok(heads)
+}
+
+/// The trees of the last commits behind these, each with the time in
+/// milliseconds of the newest commit that has it.
+pub(crate) async fn trees(repo: &Path, heads: &[String]) -> Result<HashMap<String, i64>> {
+    let mut found = HashMap::new();
+    if heads.is_empty() {
+        return Ok(found);
+    }
+    let mut log = git(repo);
+    log.args(["log", "--format=%T %ct", "--max-count=2000"])
+        .args(heads)
+        .arg("--");
+    for line in process::output(&mut log, 512 * 1024).await?.lines() {
+        if let Some((tree, at)) = line.split_once(' ')
+            && let Ok(at) = at.parse::<i64>()
+        {
+            let newest = found.entry(tree.to_owned()).or_insert(0);
+            *newest = at.saturating_mul(1000).max(*newest);
+        }
+    }
+    Ok(found)
 }
 
 /// Copy `expect` from the scratch repository into the base ref of `branch`.

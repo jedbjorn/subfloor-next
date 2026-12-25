@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { Button, Field, Segmented, Status } from './lib/ui'
+  import { Button, Field, GitIcon, Segmented, Status } from './lib/ui'
+  import { ADOPTED, reasons } from './gitWork'
+  import ExternalLink from '@lucide/svelte/icons/external-link'
   import { untrack } from 'svelte'
   import ArrowRight from '@lucide/svelte/icons/arrow-right'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
@@ -130,11 +132,25 @@
       </button>
     </Segmented>
   {/if}
-  <Field label={create ? 'New folder path' : 'Repository path'} for={pathId}
+  <Field label={create ? 'New folder path' : 'Project folder'} for={pathId}
     hint={create ? 'Enter a new absolute path on the server. Subfloor initializes Git.' : !project ? 'Absolute path on the server. Builds use committed files.' : undefined}>
     <input id={pathId} data-focus class="mono" placeholder="/home/user/repos/my-project" required
       disabled={!!project} bind:value={path} autocapitalize="off" spellcheck="false"/>
   </Field>
+  {#if project}
+    <div class="field">
+      <span class="mode">GitHub</span>
+      {#if project.github.repository}
+        <a class="row github" href={'https://github.com/' + project.github.repository} target="_blank" rel="noopener noreferrer">{project.github.repository} <ExternalLink size={13} aria-hidden="true"/></a>
+        {#if project.github.adopted}<small>{ADOPTED}</small>{/if}
+      {:else}
+        <span class="row wrap">
+          <GitIcon state="off" decorative/> <span title={project.github.reason ? reasons[project.github.reason] : undefined}>Not connected</span>
+          {#if !readonly}<button type="button" class="link" onclick={() => ws.navigate({ settings: 'github' })}>GitHub settings</button>{/if}
+        </span>
+      {/if}
+    </div>
+  {/if}
   <Field label="Project name">
     <input placeholder={project ? 'Project name' : path.trim().split('/').filter(Boolean).at(-1) || 'Use folder name'}
       required={!!project} disabled={readonly} bind:value={name}/>

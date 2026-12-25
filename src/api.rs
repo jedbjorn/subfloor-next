@@ -158,8 +158,9 @@ pub async fn state(
     Query(sel): Query<Selection>,
 ) -> Api {
     let db = &app.db;
-    let rows = sqlx::query_as::<_, (Uuid, Value)>(
+    let rows = sqlx::query_as::<_, (Uuid, Value)>(&format!(
         "SELECT p.id,to_jsonb(p)||jsonb_build_object('role',m.role,'dev_paused',s.paused,
+          'github',{},
           'check_labels',jsonb_path_query_array(e.named_checks,'$[*].label'),
           'active_jobs',(SELECT count(*) FROM background_jobs j WHERE j.project_id=p.id
               AND j.owner_login=m.login AND j.state IN ('queued','running')),
@@ -169,7 +170,8 @@ pub async fn state(
         JOIN machine_maintenance s ON s.machine_id=p.machine_id
         JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
         WHERE m.login=$1 ORDER BY p.created_at",
-    )
+        crate::github::found::ROW
+    ))
     .bind(&login)
     .fetch_all(db)
     .await?;
@@ -212,7 +214,13 @@ pub async fn state(
     let shared = rows
         .iter()
         .any(|r| Some(r.0) == pid && r.1["shared"] == true);
-    let projects: Vec<_> = rows.into_iter().map(|r| r.1).collect();
+    let projects: Vec<_> = rows
+        .into_iter()
+        .map(|(id, mut row)| {
+            crate::github::found::explain(id, &mut row["github"], Some(id) == pid);
+            row
+        })
+        .collect();
     let release = match pid {
         Some(id) => crate::releases::current(&app, id, &login).await?,
         None => None,
@@ -284,7 +292,17 @@ pub async fn state(
         return Err(unavailable_link());
     }
     let cid = selected.or_else(|| rows.first().map(|r| r.0));
-    let threads: Vec<_> = rows.into_iter().map(|r| r.1).collect();
+    let chats: Vec<Uuid> = rows.iter().map(|r| r.0).collect();
+    let mut git = crate::github::overview::chats(&app, &login, &chats).await?;
+    let threads: Vec<_> = rows
+        .into_iter()
+        .map(|(id, mut chat)| {
+            if let Some(git) = git.remove(&id) {
+                chat["git"] = json!(git);
+            }
+            chat
+        })
+        .collect();
     let decisions = sqlx::query_scalar::<_, Value>(
         "SELECT to_jsonb(d)-'later_changed'||jsonb_build_object('number',n.number,'title',decision_title(d.body),
              'author',credit(d.author,NULL,(SELECT sole_member($1)),$3),
@@ -465,6 +483,9 @@ pub async fn add_project(
     let mut tx = app.db.begin().await?;
     let value = insert_project(&mut tx, &root, p, &login).await?;
     tx.commit().await?;
+    if let Some(id) = value["id"].as_str().and_then(|id| id.parse().ok()) {
+        crate::github::found::ask(id);
+    }
     app.changed();
     Ok(Json(value))
 }
