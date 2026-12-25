@@ -188,6 +188,51 @@ that. A failed release goes on with sc release continue; when the code has to ch
 start the same version again. Nothing is public before every step before it passed."""
 
 
+def test_files(args):
+    """A project's test files: inputs its tests need, kept outside Git."""
+    if not AGENT:
+        raise SystemExit("sc test-files works inside an agent turn only. Use sf test-files.")
+    action = args.action
+    if action == "add":
+        body = {"source": str(Path(args.path).resolve()), "replace": args.replace}
+        if args.to:
+            body["to"] = args.to
+        if args.note:
+            body["note"] = args.note
+    elif action == "note":
+        body = {"path": args.name, "note": args.text}
+    elif action == "remove":
+        body = {"path": args.name}
+    else:
+        body = {}
+    # A large folder takes as long as its copy takes.
+    result = agent("test_files_" + action, body, 3600)
+    if "error" in result:
+        raise SystemExit(result["error"])
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    elif action == "list":
+        if not result["count"]:
+            print("This project has no test files.")
+            return 0
+        print(f'{result["count"]} files, {result["bytes"]} bytes, in $SF_TEST_FILES ({result["folder"]})')
+        for path, text in sorted(result["notes"].items()):
+            print(f"  {path}: {clean(text)}")
+        for item in result["files"]:
+            print(f'{item["size"]:>12}  {item["path"]}')
+    elif action == "add":
+        print(f'{result["path"]}: added {result["added"]}, already there {result["same"]}, replaced {result["replaced"]}')
+        for item in result["refused"]:
+            print(f'  refused: {clean(item["reason"])}')
+        if result["folder"]:
+            print(f'In $SF_TEST_FILES from the next turn or command; now at {result["folder"]}')
+    elif action == "note":
+        print(f'Noted on {result["noted"]}')
+    else:
+        print(f'Removed {result["removed"]} files, {result["bytes"]} bytes')
+    return 1 if action == "add" and result["refused"] else 0
+
+
 def release(args):
     """Releases on GitHub: the server builds, checks, signs and publishes."""
     if args.action == "help":
@@ -383,6 +428,24 @@ def main():
             p.add_argument("--note", help="one line for the owner about changes you left on purpose")
         if action == "extend":
             p.add_argument("minutes", type=lease_minutes)
+    inputs = tools.add_parser("test-files", help="files this project's tests need, kept outside Git (agent turns only)")
+    verbs = inputs.add_subparsers(required=True, dest="action")
+    for action, help_text in (("list", "show them, their notes and the folder that holds them"),
+                              ("add", "add a file or folder, so a test can count on it"),
+                              ("note", "say what a file or folder is for; empty text removes the note"),
+                              ("remove", "remove one for good; only when the person asks for it")):
+        p = verbs.add_parser(action, help=help_text, description=help_text)
+        p.add_argument("--json", action="store_true", help="machine-readable output")
+        if action == "add":
+            p.add_argument("path", help="a file or folder here; a folder keeps its tree")
+            p.add_argument("--to", help="the folder of the test files it goes into")
+            p.add_argument("--note", help="what it is or which test needs it")
+            p.add_argument("--replace", action="store_true",
+                           help="replace files that differ; only when the person asks for it")
+        if action in ("note", "remove"):
+            p.add_argument("name", help="a path from sc test-files list")
+        if action == "note":
+            p.add_argument("text")
     releases = tools.add_parser("release", help="publish this project on GitHub (agent turns only)")
     verbs = releases.add_subparsers(required=True, dest="action")
     for action, help_text in (("help", "how a project says how it is built, tested and packaged"),
@@ -432,6 +495,8 @@ def main():
         return box(args)
     if args.tool == "release":
         return release(args)
+    if args.tool == "test-files":
+        return test_files(args)
     if args.tool == "media":
         sys.dont_write_bytecode = True
         import sc_media

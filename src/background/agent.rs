@@ -140,8 +140,9 @@ impl Agent {
         }
     }
 
-    /// Read one request. Test box requests can run for minutes, so they are
-    /// answered from their own task; job requests stay in order here.
+    /// Read one request. Test box requests can run for minutes and test files
+    /// can be large, so both are answered from their own task; job requests
+    /// stay in order here.
     async fn consume(
         &self,
         dir: &Path,
@@ -162,6 +163,26 @@ impl Agent {
             && let Ok(request) = serde_json::from_slice::<crate::environments::boxes::Request>(&raw)
         {
             let caller = self.caller();
+            let handle = handle.try_clone()?;
+            boxes.spawn(async move {
+                let reply = caller
+                    .handle(request)
+                    .await
+                    .unwrap_or_else(|error| json!({"error":error.1}));
+                let dir = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
+                let _ = reply_to(&dir, key, &reply);
+            });
+            return Ok(());
+        }
+        if raw.len() <= 131072
+            && let Ok(request) = serde_json::from_slice::<crate::test_files::Request>(&raw)
+        {
+            let caller = crate::test_files::Caller {
+                app: self.app.clone(),
+                conversation: self.conversation,
+                project: self.project,
+                login: self.login.clone(),
+            };
             let handle = handle.try_clone()?;
             boxes.spawn(async move {
                 let reply = caller
