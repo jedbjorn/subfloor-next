@@ -234,7 +234,15 @@ pub(super) fn read_only(
 pub(super) fn hand_out(job: &super::Job, view: &mut super::confine::ReadOnly) {
     // Results are left there by every role, in a turn that changes nothing too.
     if let Some(grant) = &job.records {
-        view.writable.extend(grant.bench.folders());
+        let folders = grant.bench.folders();
+        match aside(job) {
+            Some(_) => view.copies.extend(
+                folders
+                    .into_iter()
+                    .map(|f| (f, crate::benchmarks::ASIDE.into())),
+            ),
+            None => view.writable.extend(folders),
+        }
     }
     if let Some(folder) = handout(job) {
         match aside(job) {

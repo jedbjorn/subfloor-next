@@ -376,7 +376,7 @@ def capture(w, h):
     totals = w.number("Totals")
     first = "# Search 20,000 families\n\n## p95\n410 ms\n"
     row, said = w.measure("Totals", {f"feature-{totals}/search.md": first})
-    assert said["folder"].endswith("/benchmarks") and said["folder"].startswith("/"), said
+    assert said["folder"] == "/tmp/.subfloor-benchmarks", "Not where the server keeps its state: " + said["folder"]
     got = w.benchmarks()["search"]
     assert (got["body"], got["feature"], got["role"], got["runs"], got["by"]) == (first, totals, "DEV", 1, "local"), got
     # The same file again is not a new run, a changed one is.
@@ -416,7 +416,7 @@ def capture(w, h):
              f"feature-{totals}/long.md": "# Long\n" + "x" * 16384}
     row, said = w.measure(write=order)
     assert said["notes"] == [] and len(w.benchmarks()) == kept, (said, w.benchmarks())
-    assert (Path(said["folder"]) / "loose.md").exists()
+    assert (h.state / "asides" / row["conversation_id"] / "benchmarks/loose.md").exists()
     row, said = w.measure(chat=row["conversation_id"])
     notes = "\n".join(said["notes"])
     for words in ("feature-999/nowhere.md, there is no feature 999", "loose.md, its path names no feature",

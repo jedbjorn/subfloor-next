@@ -88,8 +88,9 @@ pub(crate) struct ReadOnly {
     /// instructions and extensions, which would outlive the turn and steer
     /// later sessions, and what a review judges.
     pub fixed: Vec<PathBuf>,
-    /// `(copy, path)`: a private copy the harness may change in place of a
-    /// single file it shares with the person's other sessions.
+    /// `(from, at)`, writable at `at`: a private copy in place of a single
+    /// file the harness shares with the person's other sessions, or an Ask's
+    /// benchmarks folder under its fixed name.
     pub copies: Vec<(PathBuf, PathBuf)>,
     /// What an Ask in the project's own folder sees as `full::ASIDE`.
     pub aside: Option<PathBuf>,

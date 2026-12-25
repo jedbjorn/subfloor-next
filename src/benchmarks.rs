@@ -89,6 +89,10 @@ pub(crate) fn unused(workspace: &Path) {
     }
 }
 
+/// Where an Ask in the project's own folder has its benchmarks folder: the
+/// real one is below the server's state, which no agent is told.
+pub(crate) const ASIDE: &str = "/tmp/.subfloor-benchmarks";
+
 /// What every role is told, in every harness. `at` is the folder as the agent
 /// reaches it.
 fn told(at: &str) -> String {
@@ -185,7 +189,7 @@ pub(crate) async fn open(
     let mut line = String::new();
     if let Some(first) = folders.first() {
         let at = match first.file_name() {
-            _ if aside => first.to_string_lossy(),
+            _ if aside => ASIDE.into(),
             Some(name) => name.to_string_lossy(),
             None => FOLDER.into(),
         };
