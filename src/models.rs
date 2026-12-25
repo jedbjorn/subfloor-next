@@ -541,8 +541,8 @@ pub async fn assign(
     selection: Option<&Selection>,
 ) -> Api<(Lead, Option<bool>)> {
     // Nobody chose for a turn another role's message opened, or one that
-    // answers a closed chat: it starts from the person's preset, as a new
-    // chat of theirs would.
+    // answers a closed chat: it starts from the person's Question preset, else
+    // the nearest size they saved for the role.
     let own = match selection {
         None => saved_size(tx, project, login, role, "question")
             .await?
