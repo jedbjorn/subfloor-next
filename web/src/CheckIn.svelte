@@ -1,3 +1,9 @@
+<script module lang="ts">
+  // Issues dismissed in this window. A list the server answered before it had the
+  // dismissal must not bring one back. The same run failing again has a new time.
+  const dismissed = new Set<string>()
+</script>
+
 <script lang="ts">
   import ArrowRight from '@lucide/svelte/icons/arrow-right'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
@@ -51,6 +57,12 @@
   // Feature files three days or less from deletion: the reminders.
   let going = $derived(attention.items.filter(i => i.area === 'evidence'))
 
+  const issue = (item: CheckItem) => item.id + ' ' + item.updated_at
+  function undismissed(list: CheckIn): CheckIn {
+    const recent = list.recent.filter(item => !dismissed.has(issue(item)))
+    return { ...list, recent, totals: { ...list.totals, recent: list.totals.recent - list.recent.length + recent.length } }
+  }
+
   // Only a full workspace update changes receivedAt. Assistant text can
   // stream independently, without causing another check-in request.
   $effect(() => {
@@ -67,7 +79,7 @@
     }).catch(() => {})
     api<CheckIn>('/check-in', undefined, signal).then(result => {
       if (controller.signal.aborted) return
-      items = result
+      items = undismissed(result)
       error = ''
     }).catch(e => {
       if (controller.signal.aborted) return
@@ -161,13 +173,14 @@
   }
 
   // A recent issue the person checked off or opened. It is gone at once.
-  async function dismiss(id: string) {
+  async function dismiss(item: CheckItem) {
     failure = ''
-    if (items) items = { ...items, recent: items.recent.filter(item => item.id !== id),
-      totals: { ...items.totals, recent: items.totals.recent - 1 } }
+    dismissed.add(issue(item))
+    if (items) items = undismissed(items)
     try {
-      await api('/runs/' + id + '/set-aside', {}, AbortSignal.timeout(15000))
+      await api('/runs/' + item.id + '/set-aside', {}, AbortSignal.timeout(15000))
     } catch (e) {
+      dismissed.delete(issue(item))
       failure = message(e)
     } finally {
       await ws.refresh()
@@ -355,7 +368,7 @@
             {const name = $derived(item.role === 'OPS' ? 'DevOps' + (item.project_name ? ' · ' + item.project_name : '') : item.project_name)}
             <span class="row source">
               {#if group.key === 'recent'}
-                <Checkbox class="dismiss" title="Dismiss" aria-label={'Dismiss ' + name} onchange={() => dismiss(item.id)}><strong>{name}</strong></Checkbox>
+                <Checkbox class="dismiss" title="Dismiss" aria-label={'Dismiss ' + name} onchange={() => dismiss(item)}><strong>{name}</strong></Checkbox>
               {:else}
                 {#if item.role === 'OPS'}<Server size={14}/>{:else}<FolderGit2 size={14}/>{/if}
                 <strong>{name}</strong>
@@ -400,7 +413,7 @@
                 onclick={() => setAside(item.id)}>{saving === item.id ? 'Saving…' : 'Set aside'}</button>
             {:else}
               <RunStatus status={item.status} label={item.cancel_requested ? 'Stopping…' : undefined}/>
-              <button class="link open" onclick={() => { if (group.key === 'recent') void dismiss(item.id); visit(item, review) }}>
+              <button class="link open" onclick={() => { if (group.key === 'recent') void dismiss(item); visit(item, review) }}>
                 {review ? 'Review' : 'Open chat'} <ArrowRight size={14}/>
               </button>
             {/if}

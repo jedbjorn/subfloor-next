@@ -47,27 +47,71 @@ export async function dismissIssues(page, browser, url, { project }, shot) {
   const address = page.url()
   const questions = () => panel(page).getByRole('region', { name: 'Questions for you' }).getByRole('checkbox').count()
   assert.equal(await questions(), 0)
+  // A card goes before the server has heard of it, so a list from before can still arrive.
+  // Hold the save, and one list on its way, to make that order certain.
+  await page.evaluate(() => {
+    const real = window.fetch
+    window.fetch = async (path, options) => {
+      if (path.endsWith('/set-aside')) {
+        await new Promise(resolve => { window.save = resolve })
+        window.fetch = real
+        return real(path, options)
+      }
+      if (path !== '/api/check-in') return real(path, options)
+      const data = await (await real(path, options)).json()
+      if (!window.deliver) await new Promise(resolve => { window.deliver = resolve })
+      return { ok: true, json: async () => {
+        if (!options.signal.aborted) window.listed = data.totals.recent
+        return data
+      } }
+    }
+  })
+  const refresh = panel(page).getByRole('button', { name: 'Refresh check-in' })
+  const stays = async why => {
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+    assert.equal(await card('Export totals').count(), 0, why + ' brought the card back')
+    assert.equal(await total(), '3', why + ' brought the count back')
+  }
+  await refresh.click()
+  await page.waitForFunction(() => window.deliver)
   await card('Export totals').getByRole('checkbox').click()
   await gone('Export totals', 3)
+  await page.evaluate(() => window.deliver())
+  await stays('a list that was on its way')
+  await page.evaluate(() => { window.listed = undefined })
+  await refresh.click()
+  await page.waitForFunction(() => window.listed === 4)
+  await stays('a list answered before the save')
+  // A reload would cut off a save still on its way, so each is seen to be answered first.
+  const saving = () => page.waitForResponse(r => r.url().endsWith('/set-aside') && r.ok())
+  let saved = saving()
+  await page.evaluate(() => window.save())
+  await saved
+  saved = saving()
   await card('Print layout').locator('strong').click()
   await gone('Print layout', 2)
   assert(await panel(page).isVisible())
   assert.equal(page.url(), address)
+  await saved
   await reload()
   assert.equal(await total(), '2')
   for (const title of titles.slice(0, 2)) assert.equal(await card(title).count(), 0)
   console.log('✓ Checking the box or clicking the name dismisses a recent issue, also after a reload')
 
+  saved = saving()
   await card('Tax rounding').getByRole('button', { name: 'Open chat' }).click()
   await panel(page).waitFor({ state: 'hidden' })
   await page.waitForURL(u => u.searchParams.get('conversation') !== new URL(address).searchParams.get('conversation'))
   await page.getByText('Tax rounding').first().waitFor()
   await open()
   await gone('Tax rounding', 1)
+  await saved
   await reload()
   assert.equal(await card('Tax rounding').count(), 0)
+  saved = saving()
   await card('Add a test machine').getByRole('checkbox', { name: 'Dismiss DevOps' }).press('Space')
   await gone('Add a test machine', 0)
+  await saved
   await reload()
   await recent(page).getByText('No blocked or failed runs.').waitFor()
   console.log('✓ Opening an issue dismisses it; the keyboard does too')
