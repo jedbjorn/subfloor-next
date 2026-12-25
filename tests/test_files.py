@@ -158,7 +158,7 @@ def exercise(h, project, fresh):
 
     # Names stay inside the folder and are valid on Windows.
     for bad in ["../escape", "/etc/x", "a/../../x", "a//b", "a\\b", "CON.rfa", "a:b", "dot.", "space ",
-                "q?.rfa", "x" * 200, "fams/door.rfa", "FAMS/New.rfa", "fams/Door.rfa/inside"]:
+                "q?.rfa", "x" * 201, "fams/door.rfa", "FAMS/New.rfa", "fams/Door.rfa/inside"]:
         put(h, pid, bad, b"x", status=400)
     loose = work / "loose"
     loose.mkdir()
@@ -177,9 +177,14 @@ def exercise(h, project, fresh):
         # A name the server refuses is named too, and the rest still goes.
         (loose / "what?.txt").write_text("no")
         (loose / "zz.txt").write_text("after it")
+        longest, longer = "n" * 194, "o" * 195
+        (loose / longest).write_text("a name of 200 characters")
+        (loose / longer).write_text("one of 201")
         said = sf("add", pid, str(loose), fails=True)
         assert "Not added: loose/what?.txt: " in said and "character Windows does not allow" in said, said
-        assert "Added 1, already there 1." in said and "loose/zz.txt" in names(), said
+        assert f"Not added: loose/{longer}: " in said and "is longer than 200 characters" in said, said
+        assert "Added 2, already there 1." in said and "Not added: 6." in said, said
+        assert "loose/zz.txt" in names() and f"loose/{longest}" in names(), said
     # A file that differs from the one there is left as it was.
     (fams / "Door.rfa").write_text("door changed")
     said = sf("add", pid, str(fams), fails=True)
@@ -362,7 +367,7 @@ sys.exit(found.returncode)
         "address": "devbox", "runner": "runner-fixture"}})["id"]
     subprocess.run(["scripts/subfloor-dev-runner", "--pair", peer],
                    env={"PATH": "/usr/bin:/bin", "HOME": str(guest)}, check=True)
-    copy = guest / ".config/subfloor-next/test-files" / pid[:8]
+    copy = guest / ".sf-tests" / pid[:8]
     paired = f'{h.CHECK}\n{READS}\necho at=$SF_TEST_FILES\nls "$SF_TEST_FILES"'
     configure(peer, paired, drive, packs=["linux"])
     done = run(**sprint)
@@ -480,6 +485,13 @@ def windows(h, home):
     door.write_bytes(b"changed by a test")
     assert files(listing)["missing"] == [sha(content)], "the changed copy is not used"
     assert files(listing, [sha(content)], content)["ready"] and door.read_bytes() == content
+    # The longest name the server allows, below a Windows account name of 20
+    # characters, still fits in 259.
+    longest = "d" * 196 + "/a.b"
+    ready = files([[longest, len(content), sha(content), True]])
+    assert ready["ready"] and (Path(ready["path"]) / longest).read_bytes() == content
+    below_home = ready["path"].removeprefix(str(home))
+    assert len("C:\\Users\\" + "a" * 20 + below_home + "\\" + longest) <= 259, below_home
     # A name that leaves the folder is refused by the runner as well.
     listed = json.dumps({"files": [["../out", 1, sha("x"), True]], "send": []}).encode()
     head = json.dumps({"protocol": 1, "operation": "files", "machine": machine, "project": project,

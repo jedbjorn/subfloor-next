@@ -43,9 +43,9 @@ pub(crate) const VARIABLE: &str = "SF_TEST_FILES";
 const LIST: &str = ".subfloor/test-files";
 /// Free space an added file leaves for the rest of the server.
 const KEEP_FREE: u64 = 1 << 30;
-/// The longest name: with the folders a machine keeps them in, it still fits
-/// in Windows' 260 characters.
-const LONGEST: usize = 180;
+/// The longest name: in the folder a Windows runner keeps it in, below an
+/// account name of 20 characters, it still fits in Windows' 259 characters.
+const LONGEST: usize = 200;
 
 /// One change of the files, the rows and the links at a time.
 static CHANGING: Mutex<()> = Mutex::const_new(());
@@ -66,7 +66,7 @@ pub(crate) fn path_problem(path: &str) -> Option<&'static str> {
         return Some("must be a name inside the folder");
     }
     if path.chars().count() > LONGEST {
-        return Some("is longer than 180 characters");
+        return Some("is longer than 200 characters");
     }
     for part in path.split('/') {
         if matches!(part, "" | "." | "..") {
@@ -690,7 +690,8 @@ mod tests {
         ] {
             assert!(path_problem(bad).is_some(), "{bad:?}");
         }
-        assert!(path_problem(&"x".repeat(181)).is_some());
+        assert_eq!(path_problem(&"x".repeat(200)), None);
+        assert!(path_problem(&"x".repeat(201)).is_some());
     }
 
     #[test]
