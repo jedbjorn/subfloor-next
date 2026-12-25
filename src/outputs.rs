@@ -167,7 +167,7 @@ async fn keep(
     if request.keep {
         if current["evidence"] == true {
             return Err(conflict(
-                "Evidence of a feature has no Keep. Move it, or download a copy.",
+                "Evidence of a feature has no Keep. Download a copy.",
             ));
         }
         if current["expired"] == true {

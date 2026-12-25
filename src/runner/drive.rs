@@ -39,6 +39,9 @@ pub(super) struct Observation {
     tcp: Option<u64>,
     files: Vec<(String, String)>,
     omitted: bool,
+    /// Benchmarks the scenario left, `[path, base64]`. None from older runners.
+    #[serde(default)]
+    benchmarks: Vec<(String, String)>,
 }
 
 // The delivery transaction already holds the run and its grants. Lock the
@@ -270,6 +273,9 @@ pub(super) async fn record(
     round: usize,
     acceptance: Option<Uuid>,
 ) -> Result<Receipt> {
+    let measured = crate::benchmarks::Bench::default();
+    measured.sent(&observed.benchmarks);
+    crate::benchmarks::store(&app.db, &measured, run_id, "DEV").await;
     let files = media(&mut observed)?;
     let (proofs, skipped) = outputs::proofs(app, run_id, round, files, acceptance).await?;
     let omitted = observed.omitted || skipped;

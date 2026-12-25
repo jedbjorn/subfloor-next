@@ -244,17 +244,13 @@ impl Snapshot {
         mode: super::dev::Verification<'_>,
         limit: usize,
     ) -> Result<(bool, String)> {
+        let measured = crate::benchmarks::Bench::default();
+        let mut keep = super::Keep::loose(self.remote.is_some() || !self.bot_pr);
+        keep.bench = Some(&measured);
         let result = if let Some(remote) = &self.remote {
             remote
-                .verify(
-                    &self.checkout,
-                    &self.tree,
-                    script,
-                    &self.packs,
-                    mode,
-                    &super::Keep::loose(true),
-                )
-                .await?
+                .verify(&self.checkout, &self.tree, script, &self.packs, mode, &keep)
+                .await
         } else {
             let script = super::local_script(script, self.bot_pr);
             super::verify_copy(
@@ -262,11 +258,20 @@ impl Snapshot {
                 &self.tree,
                 &script,
                 &self.packs,
-                super::Keep::loose(!self.bot_pr),
+                keep,
                 async || crate::acceptance::authorized(&app.db, id).await.map(|_| ()),
             )
-            .await?
+            .await
         };
+        let run =
+            sqlx::query_scalar::<_, uuid::Uuid>("SELECT run_id FROM acceptance_checks WHERE id=$1")
+                .bind(id)
+                .fetch_optional(&app.db)
+                .await?;
+        if let Some(run) = run {
+            crate::benchmarks::store(&app.db, &measured, run, "DEV").await;
+        }
+        let result = result?;
         Ok(result.report(None, limit).await)
     }
 

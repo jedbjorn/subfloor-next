@@ -5,6 +5,7 @@ mod attention;
 mod attribution;
 mod auth;
 mod background;
+mod benchmarks;
 mod blocks;
 mod checkin;
 mod commands;
@@ -316,6 +317,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(background::routes())
         .merge(releases::routes())
         .merge(components::routes())
+        .merge(benchmarks::routes())
         .merge(connections::routes())
         .merge(diagnostics::routes())
         .merge(environments::routes())
@@ -630,6 +632,7 @@ async fn daemon() -> Result<()> {
             tokio::time::sleep(Duration::from_secs(15)).await;
             resume::alive(&mut lock, false).await?;
             outputs::expire(&app).await?;
+            evidence::expire(&app).await;
             diagnostics::expire(&app).await?;
             app.markdown.maintain(&app.db).await?;
             background::expire(&app).await?;

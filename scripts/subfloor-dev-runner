@@ -35,7 +35,7 @@ MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
 MAX_BROWSERS = 1024 * 1024 * 1024
 MAX_UNPACKED = 3 * 1024 * 1024 * 1024
-RUNNER_VERSION = "1.6.0"
+RUNNER_VERSION = "1.7.0"
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1, "browser": 1},
@@ -308,6 +308,51 @@ def capture(folder, left):
     return files, omitted
 
 
+BENCHMARKS_MARK = "# Subfloor keeps this folder out of Git.\n*\n"
+
+
+def benchmarks_folder(repo):
+    """Where a check or a drive leaves its results; the project's own folder
+    of that name is left alone. The server's rule, src/benchmarks.rs."""
+    for name in ("benchmarks", ".subfloor-benchmarks"):
+        folder = repo / name
+        with contextlib.suppress(OSError):
+            made = False
+            with contextlib.suppress(FileExistsError):
+                folder.mkdir()
+                made = True
+            if not stat.S_ISDIR(folder.lstat().st_mode):
+                continue
+            if made:
+                (folder / ".gitignore").write_text(BENCHMARKS_MARK, newline="\n")
+            if (folder / ".gitignore").read_text() == BENCHMARKS_MARK:
+                return folder
+
+
+def benchmarks(folder, below="", found=None):
+    """[path, base64] of every file but the README and hidden ones. The server
+    reads the path and the content; one byte over its limit shows it is over."""
+    found = [] if found is None else found
+    if folder is None:
+        return found
+    with contextlib.suppress(OSError), os.scandir(folder) as entries:
+        for item in sorted(entries, key=lambda e: e.name):
+            if len(found) >= 100 or item.name.startswith(".") or item.name.lower() == "readme.md":
+                continue
+            with contextlib.suppress(OSError, UnicodeError):
+                path = below + item.name
+                if item.is_dir(follow_symlinks=False) and path.count("/") < 3:
+                    benchmarks(item.path, path + "/", found)
+                elif item.is_file(follow_symlinks=False):
+                    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                    with os.fdopen(os.open(item.path, flags | getattr(os, "O_BINARY", 0)), "rb") as f:
+                        if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                            path.encode()
+                            data = f.read(16 * 1024 + 1)
+                            found.append([path, base64.b64encode(data).decode("ascii")])
+    return found
+
+
 def private_connections():
     # Descriptive only. A CLI, for example, can be exercised without TCP.
     if SYSTEM == "linux":
@@ -320,11 +365,12 @@ def private_connections():
 def observe(command, repo, env, root, room):
     folder = root / "proof"
     folder.mkdir(mode=0o700)
+    measured = benchmarks_folder(repo)
     before = private_connections()
     code, log = execute(command, repo, dict(env, SF_PROOF_DIR=str(folder)), timeout=None)
     after = private_connections()
     files, omitted = capture(folder, room)
-    return dict(code=code, log=log, files=files, omitted=omitted,
+    return dict(code=code, log=log, files=files, omitted=omitted, benchmarks=benchmarks(measured),
                 tcp=after-before if before is not None and after is not None else None)
 
 
@@ -961,6 +1007,7 @@ def verify(request, revit, root):
         if drive:
             observation = observe(command, repo, env, root, proof_room(request))
         else:
+            measured = benchmarks_folder(repo)
             code, log = check_log(command, repo, env, request)
         git("add", "-A", "--", ".")
         unchanged = git("write-tree").strip().decode()==tree
@@ -969,7 +1016,7 @@ def verify(request, revit, root):
         if not unchanged:
             log += "\nThe remote check changed the candidate. Verify a clean build."
         return {"passed":code==0 and unchanged, "log":f"Check exit {code}\n{log}",
-                "code":code, "unchanged":unchanged}
+                "code":code, "unchanged":unchanged, "benchmarks":benchmarks(measured)}
 
 
 def install_local(dest):

@@ -1,35 +1,31 @@
-//! Evidence: what shows that a feature does what its spec says. Measurements
-//! stay for good as short Markdown. Media, the files of a sprint, mini-sprint
-//! or Build on a feature, go seven days after its spec freezes or its card
-//! closes. When the seven days run is the database's business
-//! (0138_evidence.sql); here a person reads both, the server owner moves the
-//! files to their folder before they go, and measurements are added.
+//! Evidence: what shows that a feature does what its spec says. Its media, the
+//! files of a sprint, mini-sprint or Build on it, go seven days after its spec
+//! freezes or its card closes; its numbers are benchmarks and stay. When the
+//! seven days run is the database's business (0138_evidence.sql); here a person
+//! looks at the files, and the server owner moves them to their folder before
+//! they go.
 use crate::{
     Api, App,
     api::access,
     auth::{LOCAL, Operator},
-    bad, conflict, denied, planning, teammates,
-    vault::{detect, scrub},
+    bad, conflict, denied,
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Extension, Path, Query, State},
+    extract::{Extension, Path, State},
     routing::{get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::PgPool;
 use std::{
     io::{ErrorKind, Write},
     path::{Path as FsPath, PathBuf},
 };
 use uuid::Uuid;
 
-/// The most entries one request adds.
-const ENTRIES: usize = 500;
 /// Where moved files go, in the home folder of the server's account.
 const FOLDER: &str = "Subfloor evidence";
-const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -38,13 +34,20 @@ pub fn routes() -> Router<App> {
             "/api/projects/{id}/features/{feature}/evidence/move",
             post(move_all),
         )
-        .route(
-            "/api/projects/{id}/measurements",
-            get(search).post(add).layer(DefaultBodyLimit::max(4 << 20)),
-        )
 }
 
-/// One feature's measurements, and the reader's own files of it.
+/// Every few seconds, beside the expiry of files: seven days that are over
+/// take a feature's earlier benchmark runs with them.
+pub(crate) async fn expire(app: &App) {
+    if let Err(e) = sqlx::query("SELECT evidence_sweep()")
+        .execute(&app.db)
+        .await
+    {
+        eprintln!("Could not end a feature's evidence: {e}");
+    }
+}
+
+/// The reader's own files of one feature, and when they go.
 async fn show(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
@@ -55,7 +58,6 @@ async fn show(
         .bind(project)
         .bind(feature)
         .bind(&login)
-        .bind(teammates::owner(&app))
         .fetch_one(&app.db)
         .await?;
     // Only the server owner puts files on the server's disk.
@@ -64,312 +66,6 @@ async fn show(
         view["folder"] = json!(format!("~/{FOLDER}/{name}/{card}"));
     }
     Ok(Json(view))
-}
-
-#[derive(Deserialize)]
-struct Search {
-    q: String,
-}
-
-/// The features whose measurements hold these words, for the person's search.
-async fn search(
-    State(app): State<App>,
-    Extension(Operator(login)): Extension<Operator>,
-    Path(project): Path<Uuid>,
-    Query(Search { q }): Query<Search>,
-) -> Api {
-    access(&app, project, &login, false).await?;
-    let features = sqlx::query_scalar::<_, Uuid>(
-        "SELECT DISTINCT feature_id FROM measurements WHERE project_id=$1 AND $2<>''
-         AND strpos(lower(concat_ws(' ',title,body,commit_id,machine,repeat_how,source,measured_on::text)),lower($2))>0",
-    )
-    .bind(project)
-    .bind(q.trim())
-    .fetch_all(&app.db)
-    .await?;
-    Ok(Json(json!({ "features": features })))
-}
-
-/// One measurement as a file or an agent sends it.
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields, default)]
-pub(crate) struct Entry {
-    /// The feature's number.
-    pub feature: Option<i32>,
-    /// Its spec's number, if it is about one.
-    pub spec: Option<i32>,
-    pub title: Option<String>,
-    pub body: Option<String>,
-    pub commit: Option<String>,
-    pub machine: Option<String>,
-    pub repeat: Option<String>,
-    /// The day it was measured, YYYY-MM-DD.
-    pub measured: Option<String>,
-    /// Where an imported one comes from.
-    pub source: Option<String>,
-}
-
-impl Entry {
-    fn texts(&self) -> impl Iterator<Item = &str> {
-        [
-            &self.title,
-            &self.body,
-            &self.commit,
-            &self.machine,
-            &self.repeat,
-            &self.source,
-        ]
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-    }
-}
-
-pub(crate) struct Added {
-    pub feature: Uuid,
-    pub number: i32,
-    pub title: String,
-    /// Already on record: nothing was added.
-    pub there: bool,
-}
-
-pub(crate) enum Refused {
-    Entry(String),
-    Db(sqlx::Error),
-}
-
-impl From<sqlx::Error> for Refused {
-    fn from(e: sqlx::Error) -> Self {
-        Self::Db(e)
-    }
-}
-
-/// Short text of at most `limit` bytes, or nothing.
-fn kept<'a>(
-    value: &'a Option<String>,
-    name: &str,
-    limit: usize,
-) -> Result<Option<&'a str>, Refused> {
-    let Some(text) = value.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    if text.contains('\0') {
-        return Err(Refused::Entry(format!("The {name} is not plain text.")));
-    }
-    if text.len() > limit {
-        return Err(Refused::Entry(format!(
-            "The {name} is {} bytes; the most is {limit}. Keep key numbers only.",
-            text.len()
-        )));
-    }
-    Ok(Some(text))
-}
-
-/// YYYY-MM-DD, a day the calendar has.
-fn day(text: &str) -> bool {
-    let b = text.as_bytes();
-    if b.len() != 10
-        || b[4] != b'-'
-        || b[7] != b'-'
-        || ![0, 1, 2, 3, 5, 6, 8, 9]
-            .iter()
-            .all(|i| b[*i].is_ascii_digit())
-    {
-        return false;
-    }
-    let number = |from: usize, to: usize| text[from..to].parse::<u32>().unwrap_or(0);
-    let (year, month, day) = (number(0, 4), number(5, 7), number(8, 10));
-    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-    let days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => 28 + u32::from(leap),
-        _ => 0,
-    };
-    year >= 2000 && (1..=days).contains(&day)
-}
-
-/// Add one measurement under the project's edit lock (`planning::editing`).
-/// The same one a second time adds nothing. It touches no file and no
-/// countdown.
-pub(crate) async fn record(
-    tx: &mut Transaction<'_, Postgres>,
-    project: Uuid,
-    entry: &Entry,
-    by: &str,
-    via: &str,
-) -> Result<Added, Refused> {
-    let no = |text: &str| Refused::Entry(text.to_owned());
-    if entry.texts().any(scrub::contains_secret) {
-        // Noted as a finding too, like any other record.
-        for text in entry.texts() {
-            let scope = detect::Scope {
-                project: Some(project),
-                chat: None,
-                run: None,
-            };
-            detect::seen(
-                detect::At::new("project records", detect::Direction::Model).scope(scope),
-                text,
-            );
-        }
-        return Err(no(SECRET));
-    }
-    let title = kept(&entry.title, "title", 240)?.ok_or_else(|| no("Send a title."))?;
-    let body = kept(&entry.body, "body", 4096)?.ok_or_else(|| no("Send the numbers in body."))?;
-    let commit = kept(&entry.commit, "commit", 100)?;
-    let machine = kept(&entry.machine, "machine", 160)?;
-    let repeat = kept(&entry.repeat, "way to repeat it", 1024)?;
-    let source = kept(&entry.source, "source", 400)?;
-    let measured = kept(&entry.measured, "date measured", 10)?;
-    if measured.is_some_and(|d| !day(d)) {
-        return Err(no("Send the date measured as YYYY-MM-DD."));
-    }
-    let number = entry
-        .feature
-        .ok_or_else(|| no("Send the feature's number."))?;
-    let feature = sqlx::query_scalar::<_, Uuid>(
-        "SELECT feature_id FROM feature_numbers WHERE project_id=$1 AND number=$2",
-    )
-    .bind(project)
-    .bind(number)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| Refused::Entry(format!("No feature {number} in this project.")))?;
-    let spec = match entry.spec {
-        Some(n) => Some(
-            sqlx::query_scalar::<_, Uuid>(
-                "SELECT d.id FROM documents d JOIN document_numbers n ON n.document_id=d.id
-                 WHERE d.project_id=$1 AND n.number=$2 AND d.kind='spec'
-                    AND (d.feature_id=$3 OR d.feature_id IS NULL)",
-            )
-            .bind(project)
-            .bind(n)
-            .bind(feature)
-            .fetch_optional(&mut **tx)
-            .await?
-            .ok_or_else(|| Refused::Entry(format!("Feature {number} has no spec {n}.")))?,
-        ),
-        None => None,
-    };
-    let (date, future) = sqlx::query_as::<_, (String, bool)>(
-        "SELECT d::text,d>(now() AT TIME ZONE 'UTC')::date+1
-         FROM (SELECT coalesce($1::date,(now() AT TIME ZONE 'UTC')::date) AS d) day",
-    )
-    .bind(measured)
-    .fetch_one(&mut **tx)
-    .await?;
-    if future {
-        return Err(no("The date measured is in the future."));
-    }
-    let same = sqlx::query_scalar::<_, i32>(
-        "SELECT number FROM measurements WHERE feature_id=$1 AND title=$2 AND body=$3
-            AND measured_on=$4::date AND commit_id IS NOT DISTINCT FROM $5
-            AND machine IS NOT DISTINCT FROM $6 AND repeat_how IS NOT DISTINCT FROM $7
-            AND spec_id IS NOT DISTINCT FROM $8 LIMIT 1",
-    )
-    .bind(feature)
-    .bind(title)
-    .bind(body)
-    .bind(&date)
-    .bind(commit)
-    .bind(machine)
-    .bind(repeat)
-    .bind(spec)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let added = |number, there| Added {
-        feature,
-        number,
-        title: title.to_owned(),
-        there,
-    };
-    if let Some(number) = same {
-        return Ok(added(number, true));
-    }
-    let new = sqlx::query_scalar::<_, i32>(
-        "INSERT INTO measurements(project_id,feature_id,spec_id,number,title,body,commit_id,machine,
-            repeat_how,source,measured_on,added_by,added_via)
-         SELECT $1,$2,$3,coalesce(max(number),0)+1,$4,$5,$6,$7,$8,$9,$10::date,$11,$12
-         FROM measurements WHERE project_id=$1
-         RETURNING number",
-    )
-    .bind(project)
-    .bind(feature)
-    .bind(spec)
-    .bind(title)
-    .bind(body)
-    .bind(commit)
-    .bind(machine)
-    .bind(repeat)
-    .bind(source)
-    .bind(&date)
-    .bind(by)
-    .bind(via)
-    .fetch_one(&mut **tx)
-    .await?;
-    Ok(added(new, false))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Batch {
-    /// Each read on its own: a wrong one is refused and the others go in.
-    measurements: Vec<Value>,
-}
-
-/// A project admin adds measurements to existing features, also shipped or
-/// retired ones. Every entry says what became of it.
-async fn add(
-    State(app): State<App>,
-    Extension(Operator(login)): Extension<Operator>,
-    Path(project): Path<Uuid>,
-    Json(batch): Json<Batch>,
-) -> Api {
-    access(&app, project, &login, true).await?;
-    if batch.measurements.is_empty() || batch.measurements.len() > ENTRIES {
-        return Err(bad("Send 1 to 500 measurements at a time."));
-    }
-    let mut tx = planning::editing(&app, project, &login).await?;
-    let (mut results, mut new) = (Vec::new(), 0);
-    for (at, value) in batch.measurements.into_iter().enumerate() {
-        let refused = |reason: String| json!({"entry":at+1,"status":"refused","reason":reason});
-        let entry = match serde_json::from_value::<Entry>(value) {
-            Ok(entry) => entry,
-            Err(e) => {
-                results.push(refused(format!("Not a measurement: {e}.")));
-                continue;
-            }
-        };
-        // An imported number says when it was measured.
-        if entry
-            .measured
-            .as_deref()
-            .is_none_or(|d| d.trim().is_empty())
-        {
-            results.push(refused("Send the date measured as YYYY-MM-DD.".into()));
-            continue;
-        }
-        results.push(
-            match record(&mut tx, project, &entry, &login, "import").await {
-                Ok(added) => {
-                    new += usize::from(!added.there);
-                    let status = if added.there { "there" } else { "added" };
-                    json!({"entry":at+1,"status":status,"number":added.number})
-                }
-                Err(Refused::Entry(reason)) => refused(reason),
-                Err(Refused::Db(e)) => return Err(e.into()),
-            },
-        );
-    }
-    // Nothing new leaves the project as it was.
-    if new > 0 {
-        tx.commit().await?;
-        app.changed();
-    } else {
-        tx.rollback().await?;
-    }
-    Ok(Json(json!({ "results": results })))
 }
 
 /// The files of one feature whose deletion is three days away or less, for
@@ -587,26 +283,6 @@ async fn move_all(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_day_is_one_the_calendar_has() {
-        for good in ["2026-12-25", "2028-02-29", "2000-02-29", "2027-01-31"] {
-            assert!(day(good), "{good}");
-        }
-        for bad in [
-            "2027-02-29",
-            "2100-02-29",
-            "2026-13-01",
-            "2026-04-31",
-            "2026-1-1",
-            "26-12-25",
-            "2026-12-25 ",
-            "today",
-            "",
-        ] {
-            assert!(!day(bad), "{bad}");
-        }
-    }
 
     #[test]
     fn a_name_is_one_part_of_a_path_and_a_taken_one_gets_a_number() {

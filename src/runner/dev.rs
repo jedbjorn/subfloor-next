@@ -826,6 +826,11 @@ impl Remote {
             .execute(checkout, tree, script, packs, None, mode)
             .await?;
         let m = &self.machine;
+        if let Some(bench) = keep.bench {
+            // A runner from before this sends none.
+            let sent = serde_json::from_value::<Vec<_>>(v["benchmarks"].clone());
+            bench.sent(&sent.unwrap_or_default());
+        }
         let log = v["log"].as_str().context("Missing dev runner log")?;
         let passed = v["passed"].as_bool().context("Missing dev runner result")?;
         if self.acceptance || named {

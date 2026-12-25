@@ -5,7 +5,7 @@ mod flags;
 
 use super::{Grant, number, read::member, refusal};
 use crate::{
-    api, decisions, evidence,
+    api, decisions,
     planning::{self, Document, Feature, Saved},
     vault::scrub,
 };
@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 type Tx = Transaction<'static, Postgres>;
 
-const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note, duplicate_of), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes), record_measurement (title, body, commit, machine, repeat, measured, feature, spec), propose_rule (body).";
+const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note, duplicate_of), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes), propose_rule (body), remove_benchmark (number).";
 const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
 
 #[derive(Deserialize)]
@@ -41,11 +41,6 @@ struct Args {
     /// Who a flag waits for, as the tool names them.
     next: Option<String>,
     duplicate_of: Option<Value>,
-    commit: Option<String>,
-    machine: Option<String>,
-    repeat: Option<String>,
-    measured: Option<String>,
-    spec: Option<Value>,
 }
 
 impl Args {
@@ -57,9 +52,6 @@ impl Args {
             &self.summary,
             &self.criteria,
             &self.words,
-            &self.commit,
-            &self.machine,
-            &self.repeat,
         ]
         .into_iter()
         .flatten()
@@ -74,8 +66,6 @@ struct Receipt {
     action: &'static str,
     detail: String,
 }
-
-const STEP: &str = "A step of reviewed work records measurements only: action record_measurement.";
 
 fn need<'a>(value: &'a Option<String>, what: &str) -> Result<&'a str, String> {
     value
@@ -110,15 +100,15 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         }
         return Err(SECRET.to_owned());
     }
-    if g.step && args.action != "record_measurement" {
-        return Err(STEP.to_owned());
-    }
     member(g).await?;
     if args.action == "record_decision" {
         return decide(g, &args).await;
     }
     if args.action == "propose_rule" {
         return propose_rule(g, &args).await;
+    }
+    if args.action == "remove_benchmark" {
+        return super::benchmarks::remove(g, number(args.number.as_ref())?).await;
     }
     let mut tx = planning::editing(&g.app, g.project, &g.login)
         .await
@@ -135,7 +125,6 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         "add_feature" => add_feature(g, &mut tx, &args).await,
         "edit_feature" => edit_feature(g, &mut tx, &args).await,
         "save_document" => save_document(g, &mut tx, &args).await,
-        "record_measurement" => record_measurement(g, &mut tx, &args).await,
         _ => Err(Refused(FIELDS.to_owned())),
     };
     let receipt = match receipt {
@@ -160,7 +149,7 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     };
     let query = match receipt.kind {
         "flag" => planning::FLAG_RECEIPT,
-        "feature" | "measurement" => planning::FEATURE_RECEIPT,
+        "feature" => planning::FEATURE_RECEIPT,
         _ => planning::DOC_RECEIPT,
     };
     let _ = planning::finish(&g.app, tx, receipt.item, query)
@@ -217,55 +206,6 @@ fn said(r: &Receipt, label: &str, number: Option<i32>, title: &str) -> String {
     out
 }
 
-/// A feature's key numbers. The receipt points at the feature, where the
-/// person reads them.
-async fn record_measurement(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
-    let feature = match number(a.feature.as_ref()).map_err(Refused)? {
-        Some(n) => n,
-        None => {
-            let own = g.feature.ok_or_else(|| {
-                Refused("This chat has no feature. Send the feature's number.".to_owned())
-            })?;
-            sqlx::query_scalar(
-                "SELECT number FROM feature_numbers WHERE project_id=$1 AND feature_id=$2",
-            )
-            .bind(g.project)
-            .bind(own)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(crate::ApiError::from)?
-        }
-    };
-    let entry = evidence::Entry {
-        feature: Some(feature),
-        spec: number(a.spec.as_ref()).map_err(Refused)?,
-        title: a.title.clone(),
-        body: a.body.clone(),
-        commit: a.commit.clone(),
-        machine: a.machine.clone(),
-        repeat: a.repeat.clone(),
-        measured: a.measured.clone(),
-        source: None,
-    };
-    let added = match evidence::record(tx, g.project, &entry, &g.login, &g.role).await {
-        Ok(added) => added,
-        Err(evidence::Refused::Entry(text)) => return Err(Refused(text)),
-        Err(evidence::Refused::Db(e)) => return Err(Refused(refusal(&e.into()))),
-    };
-    if added.there {
-        return Err(Stop::Same(format!(
-            "Already on record as Measurement #{} · {}. Nothing was added.",
-            added.number, added.title
-        )));
-    }
-    Ok(Receipt {
-        kind: "measurement",
-        item: added.feature,
-        action: "created",
-        detail: String::new(),
-    })
-}
-
 /// The receipt row, labelled with the record as written.
 async fn record(
     g: &Grant,
@@ -284,11 +224,6 @@ async fn record(
         "document" => {
             "SELECT n.number,d.title,CASE d.kind WHEN 'spec' THEN 'Spec' ELSE 'Doc' END FROM documents d
              LEFT JOIN document_numbers n ON n.document_id=d.id WHERE d.id=$1 AND d.project_id=$2"
-        }
-        // The newest of this feature, written just now under its lock.
-        "measurement" => {
-            "SELECT number,title,'Measurement' FROM measurements
-             WHERE feature_id=$1 AND project_id=$2 ORDER BY number DESC LIMIT 1"
         }
         "rule" => {
             "SELECT NULL::integer,decision_title(body),'Rule' FROM project_rules

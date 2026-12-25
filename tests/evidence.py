@@ -71,11 +71,49 @@ class World:
 
     def swept(self):
         """Wait for the server's own sweep to have taken everything overdue."""
-        until = self.h.time.monotonic() + 45
-        while self.sql("SELECT count(*) FROM outputs WHERE kept_at IS NULL AND expires_at<=now() "
-                       "AND bytes IS NOT NULL") != "0":
-            assert self.h.time.monotonic() < until, "Nothing was deleted"
-            self.h.time.sleep(.5)
+        self.until("SELECT (SELECT count(*) FROM outputs WHERE kept_at IS NULL AND expires_at<=now() "
+                   "AND bytes IS NOT NULL)+(SELECT count(*) FROM evidence_countdowns WHERE NOT swept "
+                   "AND started_at+interval '7 days'<=now())", "0")
+
+    def until(self, query, want):
+        end = self.h.time.monotonic() + 60
+        while (got := self.sql(query)) != want:
+            assert self.h.time.monotonic() < end, (query, got)
+            self.h.time.sleep(.3)
+
+    def number(self, title):
+        return self.plan(title)["number"]
+
+    def measure(self, title=None, write=None, call=None, chat=None, role="DEV", expect="complete", **order):
+        """An Ask whose agent leaves these files and asks these things."""
+        order = {"write": write or {}, "call": call or [], **order}
+        body = {"kind": "ask", "prompt": "Measure\nBENCH " + json.dumps(order), "role": role}
+        body.update({"conversation_id": chat} if chat else {"feature_id": title and self.cards[title]})
+        row = self.ended(self.api(self.url + "/runs", body))
+        assert row["status"] == expect, row
+        said = None
+        if "\nBENCH " in (row["answer"] or ""):
+            said = json.JSONDecoder().raw_decode(row["answer"].split("\nBENCH ", 1)[1])[0]
+        return row, said
+
+    def ended(self, run):
+        end = self.h.time.monotonic() + 90
+        while True:
+            row = next(r for r in self.api(f"state?conversation={run['conversation_id']}")["runs"]
+                       if r["id"] == run["id"])
+            if row["status"] not in ("queued", "running"):
+                return row
+            assert self.h.time.monotonic() < end, row
+            self.h.time.sleep(.2)
+
+    def benchmarks(self):
+        """Every name with its current result and how many runs it has."""
+        return json.loads(self.sql(f"""SELECT coalesce(jsonb_object_agg(c.name, jsonb_build_object(
+                'number',c.number,'body',c.body,'feature',n.number,'role',c.role,'commit',c.commit_id,
+                'by',c.added_by,'on',to_char(c.measured_at AT TIME ZONE 'UTC','YYYY-MM-DD'),
+                'runs',(SELECT count(*) FROM benchmark_runs r WHERE r.benchmark_id=c.benchmark_id))),'{{}}')
+            FROM benchmark_current c LEFT JOIN feature_numbers n ON n.feature_id=c.feature_id
+            WHERE c.project_id='{self.pid}'"""))
 
     def view(self, title, **kwargs):
         return self.api(f"{self.url}/features/{self.cards[title]}/evidence", **kwargs)
@@ -136,7 +174,7 @@ def exercise(h, project, fresh):
     assert [f["name"] for f in mine["files"]] == NAMES and mine["deletes_at"] is None, mine
     assert mine["folder"] == f"~/Subfloor evidence/{project['name']}/{w.plan('Totals')['number']} Totals", mine
     theirs = w.view("Totals", remote=h.USER)
-    assert theirs["files"] == [] and theirs["measurements"] == [] and "folder" not in theirs, theirs
+    assert theirs["files"] == [] and "folder" not in theirs, theirs
     api("outputs/" + proof["id"], remote=h.USER, status=404)
     w.move("Totals", remote=h.USER, status=403)
     w.view("Totals", remote="stranger@example.test", status=403)
@@ -183,22 +221,8 @@ def exercise(h, project, fresh):
     print("✓ An upgrade holds the files of open features, counts a frozen one from its freeze and "
           "leaves shipped, kept and other files as they were", flush=True)
 
-    # ---- Measurements: agents write and find them, people read them.
-    number = w.plan("Totals")["number"]
-    row = w.ask(f"RECORDS_MEASURE feature={number}", "Totals")
-    assert row["answer"].endswith("Measured."), row["answer"]
-    assert [(r["kind"], r["action"], r["title"]) for r in row["records"]] == [("measurement", "created", "Wrong sums")]
-    assert row["records"][0]["id"] == w.cards["Totals"]
-    got, = w.view("Totals")["measurements"]
-    assert (got["title"], got["commit"], got["machine"], got["repeat"], got["measured_on"], got["via"]) == \
-        ("Wrong sums", "0123abc", "the test server", "python3 -B calculator.py", "2026-01-02", "DEV"), got
-    assert got["added_by"].startswith(h.OWNER), got
-    assert w.view("Totals", remote=h.USER)["measurements"][0]["title"] == "Wrong sums"
-    search = w.url + "/measurements?q="
-    assert api(search + "0123ABC") == api(search + "wrong") == {"features": [w.cards["Totals"]]}
-    assert api(search + "nothing-like-it") == {"features": []}
-    w.held("Totals")
-    print("✓ An agent records a feature's key numbers once; people read and search them at the spec", flush=True)
+    capture(w, h)
+    checks(w, h)
 
     # ---- Shipped or retired starts them too; a reopened card holds them again.
     w.status("Old report", "retired")
@@ -223,60 +247,6 @@ def exercise(h, project, fresh):
     new = [f for f in files if f["evidence"]]
     assert len(files) == 8 and len(new) == 4 and all(abs(f["days"] - 7) < .05 for f in new), files
     print("✓ Shipping and retiring start the seven days, reopening and new work hold the files", flush=True)
-
-    # ---- The key numbers of earlier work come in from a file, also for shipped
-    # ---- and retired features, without touching any countdown.
-    state = lambda: sql("SELECT string_agg(id||' '||expires_at,',' ORDER BY id) FROM outputs"
-                        " WHERE bytes IS NOT NULL")
-    clocks = lambda: sql("SELECT coalesce(string_agg(feature_id||' '||started_at,',' ORDER BY feature_id),'')"
-                         " FROM evidence_countdowns")
-    before_import = state(), clocks()
-    totals, report, imported = (w.plan(t)["number"] for t in ("Totals", "Old report", "Imported"))
-    spec = int(sql("SELECT n.number FROM document_numbers n JOIN delivery_documents d ON d.spec_id=n.document_id"))
-    good = {"feature": totals, "title": "Launch time", "body": "Cold start 4.1 s, then 1.3 s.",
-            "commit": "89abcde", "machine": "the desk", "repeat": "start it twice", "measured": "2025-11-30",
-            "source": "old evidence folder"}
-    entries = [good,
-               {"feature": report, "title": "Report pages", "body": "12 pages, now 3.", "measured": "2025-10-01"},
-               {"feature": imported, "title": "Import time", "body": "40 s for 10,000 rows.", "measured": "2025-09-09"},
-               {"feature": 9999, "title": "Nowhere", "body": "1", "measured": "2025-09-09"},
-               {**good, "title": "Too long", "body": "x" * 4097},
-               {**good, "title": "Undated", "measured": None},
-               {**good, "title": "Ahead", "measured": "2999-01-01"},
-               {**good, "title": "Leak", "body": f"token {SECRET}"},
-               {**good, "title": "Picture", "media": "shot.png"},
-               {"feature": w.plan("Rounding")["number"], "spec": spec, "title": "Sums", "body": "2 of 2 right.",
-                "measured": "2025-12-01"}]
-    path = home / "numbers.json"
-    path.write_text(json.dumps(entries))
-
-    def load():
-        out = subprocess.run(["scripts/subfloor", "cli", "measurements", w.pid, str(path)], env=h.env,
-                             capture_output=True, text=True, timeout=120)
-        assert out.returncode != 0 and "run the file again" in out.stderr, out
-        assert SECRET not in out.stdout + out.stderr
-        return out.stdout
-
-    first = load()
-    lines = first.splitlines()
-    assert [line.split(": ", 1)[1].split()[0] for line in lines[:-1]] == \
-        ["added"] * 3 + ["refused."] * 6 + ["added"], first
-    for line, reason in ((3, "No feature 9999"), (4, "4096"), (5, "measured"), (6, "future"),
-                         (7, "secret"), (8, "Not a measurement")):
-        assert reason in lines[line], (reason, lines[line])
-    assert lines[-1] == "4 added, 0 already there, 6 refused.", first
-    again = load()
-    assert again.splitlines()[-1] == "0 added, 4 already there, 6 refused.", again
-    assert sql("SELECT count(*) FROM measurements") == "5"
-    assert (state(), clocks()) == before_import, "An import moves no date"
-    added = next(m for m in w.view("Totals")["measurements"] if m["title"] == "Launch time")
-    assert (added["measured_on"], added["via"], added["source"]) == ("2025-11-30", "import", "old evidence folder")
-    assert added["added_at"][:10] != added["measured_on"], added
-    assert w.view("Rounding")["measurements"][0]["spec"]["number"] == spec
-    api(w.url + "/measurements", {"measurements": [good]}, remote=h.USER, status=403)
-    assert api(search + "cold%20start", remote=h.USER) == {"features": [w.cards["Totals"]]}
-    print("✓ A file of measurements goes in once, to shipped and retired features too; a refused entry says why "
-          "and no countdown moves", flush=True)
 
     # ---- Move all puts them in the server owner's folder.
     export = w.view("Export")
@@ -331,15 +301,15 @@ def exercise(h, project, fresh):
     assert next(f for f in w.files() if f["name"] == "notes.md")["there"]
     assert got == {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.iterdir()
                    if p.name != "notes.md"}, "Moved files are not the server's to delete"
-    assert [m["title"] for m in w.view("Totals")["measurements"]] == ["Launch time", "Wrong sums"]
-    assert api(search + "wrong%20sums") == {"features": [w.cards["Totals"]]}
-    row = w.ask("RECORDS_FIND_NUMBERS")
-    assert row["answer"].endswith("Found the numbers."), row["answer"]
     # Reopening brings nothing back and holds nothing that is gone.
     w.status("Totals", "next")
     assert not any(f["there"] or f["held"] for f in w.files("Totals"))
-    print("✓ After seven days the media is deleted; the measurements stay, readable and searchable "
-          "by a person and an agent", flush=True)
+    assert w.benchmarks()["search"]["body"], "A result outlives its feature's files"
+    print("✓ After seven days the media is deleted and the current results stay", flush=True)
+
+    lifetime(w, h)
+    search(w, h)
+    imported(w, h, fresh)
 
 
 def upgrade(w, h):
@@ -361,11 +331,241 @@ def upgrade(w, h):
         UPDATE outputs SET expires_at=now()+CASE WHEN kind IN ('image','video') THEN interval '72 hours'
             ELSE interval '7 days' END WHERE expires_at='infinity' OR evidence;
         ALTER TABLE outputs DROP COLUMN evidence, DROP COLUMN moved_to;
-        DROP TABLE evidence_countdowns, measurements;
-        DELETE FROM run_record_writes WHERE kind='measurement';
-        ALTER TABLE run_record_writes DROP CONSTRAINT run_record_writes_kind_check,
-            ADD CONSTRAINT run_record_writes_kind_check
-            CHECK (kind IN ('flag','feature','document','decision','rule'));
+        DROP FUNCTION evidence_sweep(),benchmark_prune(uuid),benchmark_held(uuid),evidence_pending(uuid);
+        DROP VIEW benchmark_current;
+        DROP TABLE evidence_countdowns, benchmark_runs, benchmarks, benchmark_read, benchmark_notes;
     """ + earlier + "DELETE FROM _sqlx_migrations WHERE version=138; COMMIT;")
     h.launch()
     assert w.sql("SELECT count(*) FROM _sqlx_migrations WHERE version=138") == "1"
+
+
+def capture(w, h):
+    """Results written to the benchmarks folder are read when the turn ends."""
+    sql = w.sql
+    totals = w.number("Totals")
+    first = "# Search 20,000 families\n\n## p95\n410 ms\n"
+    row, said = w.measure("Totals", {f"feature-{totals}/search.md": first})
+    assert said["folder"].endswith("/benchmarks") and said["folder"].startswith("/"), said
+    got = w.benchmarks()["search"]
+    assert (got["body"], got["feature"], got["role"], got["runs"], got["by"]) == (first, totals, "DEV", 1, "local"), got
+    # The same file again is not a new run, a changed one is.
+    chat = row["conversation_id"]
+    w.measure(chat=chat)
+    assert w.benchmarks()["search"]["runs"] == 1
+    second = first.replace("410", "320")
+    w.measure(chat=chat, write={f"Feature_{totals}/search.md": second})
+    got = w.benchmarks()["search"]
+    assert (got["body"], got["runs"]) == (second, 2), got
+    print("✓ A file in the benchmarks folder is recorded once; written again it is the current result "
+          "and the earlier run stays while the work goes on", flush=True)
+
+    # A build in its own worktree: folders as people type them, and none of it in Git.
+    w.card("Worktree")
+    built = w.number("Worktree")
+    order = {"write": {f"F{built}/export-time.md": "# Export time\n\n2.4 s\n",
+                       f"{built}-evidence/rows.md": "# Rows\n\n10,000\n", "no-folder.md": "# No folder\n\n1\n"}}
+    run = w.api(w.url + "/runs", {"kind": "build", "prompt": "Fix arithmetic\nBENCH " + json.dumps(order),
+                                  "feature_id": w.cards["Worktree"]})
+    row = h.wait_for(run, "verified", timeout=90)
+    got = w.benchmarks()
+    assert {n: got[n]["feature"] for n in ("export-time", "rows", "no-folder")} == \
+        dict.fromkeys(("export-time", "rows", "no-folder"), built), got
+    assert got["export-time"]["commit"], got
+    tree = sql(f"SELECT worktree FROM runs WHERE id='{row['id']}'")
+    status = subprocess.check_output(["git", "-C", tree, "status", "--porcelain", "--untracked-files=all"], text=True)
+    assert "benchmarks" not in status and "benchmarks" not in row["diff"], (status, row["diff"])
+    print("✓ A build's results are read from its worktree, tolerant of how the folder is typed, "
+          "and nothing of the folder reaches Git", flush=True)
+
+    # A wrong path is not lost: the next turn hears what is wrong.
+    kept = len(w.benchmarks())
+    order = {"feature-999/nowhere.md": "# Nowhere\n", "loose.md": "# Loose\n",
+             f"feature-{totals}/spec-999/spec.md": "# Spec\n", f"feature-{totals}/data.json": "{}",
+             f"feature-{totals}/leak.md": f"# Leak\n\ntoken {SECRET}\n",
+             f"feature-{totals}/long.md": "# Long\n" + "x" * 16384}
+    row, said = w.measure(write=order)
+    assert said["notes"] == [] and len(w.benchmarks()) == kept, (said, w.benchmarks())
+    assert (Path(said["folder"]) / "loose.md").exists()
+    row, said = w.measure(chat=row["conversation_id"])
+    notes = "\n".join(said["notes"])
+    for words in ("feature-999/nowhere.md, there is no feature 999", "loose.md, its path names no feature",
+                  f"feature {totals} has no spec 999", "it is not a Markdown file", "it holds a secret",
+                  "over 16 KB", "/feature-<number>/[spec-<number>/]<name>.md"):
+        assert words in notes, (words, notes)
+    assert SECRET not in notes and len(said["notes"]) == 6, notes
+    row, said = w.measure(chat=row["conversation_id"], write={f"feature-{totals}/loose.md": "# Loose\n"})
+    assert said["notes"] == [] and w.benchmarks()["loose"]["feature"] == totals, (said, w.benchmarks())
+    print("✓ A file in the wrong place stays, the next turn says why in one line, and nothing is guessed",
+          flush=True)
+
+    # A turn that fails or is stopped measured what it measured.
+    w.measure("Totals", {f"feature-{totals}/at-limit.md": "# At the limit\n"}, fail=True, expect="failed")
+    w.until("SELECT count(*) FROM benchmarks WHERE name='at-limit'", "1")
+    order = {"write": {f"feature-{totals}/stopped.md": "# Stopped\n"}}
+    run = w.api(w.url + "/runs", {"kind": "ask", "role": "DEV", "feature_id": w.cards["Totals"],
+                                  "prompt": "Measure\nBENCH " + json.dumps(order) + "\nHOLD: stopped"})
+    end = h.time.monotonic() + 60
+    while not list(h.state.rglob("stopped.md")):
+        assert h.time.monotonic() < end, "The held turn wrote nothing"
+        h.time.sleep(.2)
+    w.api(f"runs/{run['id']}/cancel", {})
+    w.until("SELECT count(*) FROM benchmarks WHERE name='stopped'", "1")
+    assert w.ended(run)["status"] == "cancelled"
+    print("✓ A turn that failed or was cancelled is read too", flush=True)
+
+
+def checks(w, h):
+    """A check and a Live drive leave results in the copy they run in."""
+    w.card("Measured")
+    number = w.number("Measured")
+    write = lambda name: (f"mkdir -p benchmarks/feature-{number}\n"
+                          f"printf '# {name}\\n\\n12 ms\\n' > benchmarks/feature-{number}/{name}.md")
+    endpoint = w.url + "/environments"
+    machine = next(p for p in w.api("state")["projects"] if p["id"] == w.pid)["machine_id"]
+
+    def configure(**extra):
+        local = next(e for e in w.api(endpoint)["environments"] if e["id"] == machine)
+        w.api(endpoint, {"action": "configure", "id": machine, "revision": local["settings_revision"],
+                         "activate": True, "packs": [], **extra})
+
+    configure(verify=h.CHECK + "\n" + write("check-time"), live_drive="echo HTTP 200\n" + write("drive-time"))
+    run = w.api(w.url + "/runs", {"kind": "build", "prompt": "Exercise the calculator", "live_drive": True,
+                                  "feature_id": w.cards["Measured"],
+                                  "selection": {"provider": "claude", "workload": "medium", "model": "sonnet"},
+                                  "reviewer": {"provider": "codex", "workload": "big", "model": "standard"}})
+    h.wait_for(run, "verified", timeout=150)
+    got = w.benchmarks()
+    assert got["check-time"]["feature"] == got["drive-time"]["feature"] == number, got
+    configure(verify=h.CHECK, live_drive="")
+    print("✓ What a check and a Live drive measured is read from the copy they ran in", flush=True)
+
+
+def lifetime(w, h):
+    """Earlier runs go with their work; the current result stays; a dropped
+    feature's results fall back to what other work measured."""
+    w.card("Latency")
+    w.card("Faster")
+    a, b = w.number("Latency"), w.number("Faster")
+    path = lambda n: f"feature-{n}/latency.md"
+    row, _ = w.measure("Latency", {path(a): "# Latency\n900 ms\n"})
+    w.measure(chat=row["conversation_id"], write={path(a): "# Latency\n600 ms\n"})
+    runs = lambda: (w.benchmarks()["latency"]["runs"], w.benchmarks()["latency"]["body"].split()[-2])
+    w.status("Latency", "shipped")
+    w.later(days=6)
+    w.status("Latency", "next")
+    w.later(days=8)
+    w.swept()
+    assert runs() == (2, "600"), runs()
+    w.status("Latency", "shipped")
+    w.later(days=6, hours=23)
+    assert runs() == (2, "600"), runs()
+    w.later(hours=2)
+    w.swept()
+    assert runs() == (1, "600"), runs()
+    # Later work holds what it replaced, to fall back to.
+    w.measure("Faster", {path(b): "# Latency\n300 ms\n", f"feature-{b}/only-here.md": "# Only here\n"})
+    assert runs() == (2, "300"), runs()
+    w.status("Faster", "retired")
+    w.later(days=6)
+    assert runs() == (2, "300") and "only-here" in w.benchmarks(), w.benchmarks()
+    w.later(days=1, hours=1)
+    w.swept()
+    assert runs() == (1, "600"), runs()
+    assert w.benchmarks()["latency"]["feature"] == a and "only-here" not in w.benchmarks()
+    print("✓ Earlier runs go seven days after their work ends, a reopened card keeps them, and dropped "
+          "work falls back to the result before it", flush=True)
+
+
+def search(w, h):
+    """About fifty results and several hundred earlier runs, asked in plain words."""
+    w.card("Speed")
+    feature = w.cards["Speed"]
+    w.sql(f"""INSERT INTO benchmarks(project_id,number,name)
+        SELECT '{w.pid}',100+i,'case-'||i FROM generate_series(1,48) i;
+        INSERT INTO benchmarks(project_id,number,name) VALUES('{w.pid}',200,'API latency'),
+            ('{w.pid}',201,'family processing');
+        INSERT INTO benchmark_runs(benchmark_id,feature_id,body,role,added_by,measured_at)
+        SELECT b.id,'{feature}',format(E'# %s\\n\\n## Result\\n%s ms, run %s\\n',
+                CASE b.number WHEN 200 THEN 'API latency' WHEN 201 THEN 'Family processing time'
+                    ELSE 'Case '||b.number END,k*10,CASE k WHEN 1 THEN 'latest' ELSE 'earlier' END),
+            'DEV','test',now()-make_interval(mins=>k*100+b.number)
+        FROM benchmarks b CROSS JOIN generate_series(1,9) k WHERE b.number>=100;""")
+    calls = [{"kind": "benchmark", "query": "API"}, {"kind": "benchmark", "query": "family processing time"},
+             {"kind": "benchmark", "query": "nothing like that"},
+             {"kind": "benchmarks", "number": "x", "page": "y", "surprise": 1}, {"kind": "benchmark"},
+             {"kind": "benchmark", "number": 200}, {"query": "family processing"},
+             {"kind": "benchmark", "number": 9999, "page": 99}]
+    _, said = w.measure(role="PLN", call=[["project_records", c] for c in calls])
+    assert all(ok for ok, _, _ in said["results"]), said["results"]
+    api, family, nothing, odd, bare, one, everywhere, missing = (text for _, text, _ in said["results"])
+    for text, name, result in ((api, "API latency", "10 ms, run latest"),
+                               (family, "family processing", "10 ms, run latest")):
+        assert f" · {name} · " in text and result in text and "earlier" not in text, text
+        assert f"Feature #{w.number('Speed')}" in text and "Case 1" not in text, text
+    for text in (nothing, odd, bare, missing):
+        assert "All current benchmarks (" in text and "API latency / Result" in text and "run earlier" not in text, text
+    assert nothing.startswith("Project records") and "Nothing matches." in nothing, nothing
+    assert "Earlier runs (8)" in one and "run earlier" in one, one
+    assert "Benchmarks (1 of 1)" in everywhere and "Benchmark #201 · family processing" in everywhere, everywhere
+    slowest = max(ms for _, _, ms in said["results"])
+    assert slowest < 1500, [ms for _, _, ms in said["results"]]
+    print(f"✓ One lookup gives the latest result among 50 names and 450 runs (slowest {slowest} ms); "
+          "no match or odd arguments give the short list", flush=True)
+    removed = w.measure(call=[["update_project_record", {"action": "remove_benchmark", "number": 200}]])[1]
+    assert removed["results"][0][0] and "API latency" in removed["results"][0][1], removed
+    assert "API latency" not in w.benchmarks()
+
+
+def imported(w, h, fresh):
+    """Results measured before, from a folder of the same layout."""
+    sql = w.sql
+    old = Path(os.environ["HOME"]) / "old-results"
+    totals, report = w.number("Totals"), w.number("Old report")
+    day = 24 * 3600
+    now = h.time.time()
+
+    def put(path, text, age):
+        (old / path).parent.mkdir(parents=True, exist_ok=True)
+        (old / path).write_text(text)
+        os.utime(old / path, (now - age * day, now - age * day))
+
+    put(f"feature-{totals}/search.md", "# Search\n900 ms, a year ago\n", 365)
+    put(f"feature-{report}/report-pages.md", "# Report pages\n12\n", 90)
+    put("loose.md", "# Loose\n", 1)
+    put("feature-999/nowhere.md", "# Nowhere\n", 1)
+    put(f"feature-{totals}/leak.md", f"token {SECRET}\n", 1)
+    put(f"feature-{totals}/picture.png", "png", 1)
+    put("README.md", "About these.\n", 1)
+
+    def cli(*args, ok=True):
+        out = subprocess.run(["scripts/subfloor", "cli", "benchmarks", *args], env=h.env,
+                             capture_output=True, text=True, timeout=120)
+        assert (out.returncode == 0) == ok and SECRET not in out.stdout + out.stderr, out
+        return out.stdout
+
+    state = lambda: (sql("SELECT coalesce(string_agg(feature_id||' '||started_at,',' ORDER BY feature_id),'')"
+                         " FROM evidence_countdowns"), w.benchmarks()["search"])
+    before = state()
+    first = cli("import", w.pid, str(old))
+    lines = {line.split()[1].rstrip(":"): line.split()[0] for line in first.splitlines()[:-1]}
+    assert lines == {f"feature-{totals}/search.md": "older", f"feature-{report}/report-pages.md": "added",
+                     "loose.md": "refused", "feature-999/nowhere.md": "refused",
+                     f"feature-{totals}/leak.md": "refused", f"feature-{totals}/picture.png": "refused"}, first
+    got = w.benchmarks()["report-pages"]
+    assert got["on"] == h.time.strftime("%Y-%m-%d", h.time.gmtime(now - 90 * day)), got
+    assert (got["role"], got["by"], got["commit"]) == ("import", "local", None), got
+    assert state() == before, "An older result replaces nothing and no countdown moves"
+    count = sql("SELECT count(*) FROM benchmark_runs")
+    again = cli("import", w.pid, str(old))
+    assert "added" not in again and f"there    feature-{report}/report-pages.md" in again, again
+    assert sql("SELECT count(*) FROM benchmark_runs") == count
+    named = lambda project, **kwargs: w.api(f"projects/{project}/benchmarks", {"name": "report-pages"},
+                                            method="DELETE", **kwargs)
+    w.api(f"{w.url}/benchmarks", {"files": []}, remote=h.USER, status=403)
+    named(w.pid, remote=h.USER, status=403)
+    named(fresh["id"], status=404)
+    assert "Removed report-pages" in cli("remove", w.pid, "Report-Pages")
+    assert "report-pages" not in w.benchmarks()
+    cli("remove", w.pid, "report-pages", ok=False)
+    print("✓ A folder of earlier results comes in dated by its files, once, never over a newer one; "
+          "an admin or the person's word removes one", flush=True)

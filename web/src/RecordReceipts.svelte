@@ -20,8 +20,7 @@
 
   function present(write: RecordWrite) {
     if (write.kind === 'flag') return ws.plan.flags.some(f => f.id === write.id)
-    // A measurement's receipt points at its feature, where it is read.
-    if (write.kind === 'feature' || write.kind === 'measurement') return ws.plan.features.some(f => f.id === write.id)
+    if (write.kind === 'feature') return ws.plan.features.some(f => f.id === write.id)
     if (write.kind === 'document') return ws.plan.docs.some(d => d.id === write.id)
     if (write.decision) return ['active', 'proposed'].includes(write.decision.status)
     return true

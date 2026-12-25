@@ -703,7 +703,7 @@ if "--resume" in args:
 else:
     researching = "Start research when the person asks for it" in prompt
     records = (RECORDS if "Keep the project's records current with update_project_record" in prompt
-               or "with project_records instead of guessing" in prompt else [])
+               else RECORDS[:1] if "with project_records instead of guessing" in prompt else [])
     assert daemon_tools == (["subfloor_docs"] if guides else []) + (["research", "research_result"] if researching else []) + records, \
         (daemon_tools, prompt[:80])
 lead_names = [f"mcp__{LEAD}__{t}" for t in every_tool]

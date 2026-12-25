@@ -1,33 +1,55 @@
--- Evidence: what shows that a feature does what its spec says. Measurements
--- stay for good as short Markdown. Media, the files of work on a feature,
--- stay while the work goes on and go seven days after its spec freezes,
--- unless a person moves them first.
+-- Evidence: what shows that a feature does what its spec says. Media, the
+-- files of work on a feature, stay while the work goes on and go seven days
+-- after its spec freezes, unless a person moves them first. The numbers stay.
 
-CREATE TABLE measurements (
+-- A benchmark is a Markdown file an agent left in its workspace's benchmarks
+-- folder, known by the file's name. The newest run of a name is the current
+-- result; earlier runs stay only as long as the work they belong to.
+CREATE TABLE benchmarks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    project_id uuid NOT NULL,
-    feature_id uuid NOT NULL,
-    spec_id uuid REFERENCES documents ON DELETE SET NULL,
+    project_id uuid NOT NULL REFERENCES projects ON DELETE CASCADE,
     number integer NOT NULL CHECK (number > 0),
-    title text NOT NULL CHECK (title <> '' AND octet_length(title) <= 240),
-    body text NOT NULL CHECK (body <> '' AND octet_length(body) <= 4096),
-    commit_id text CHECK (octet_length(commit_id) <= 100),
-    machine text CHECK (octet_length(machine) <= 160),
-    repeat_how text CHECK (octet_length(repeat_how) <= 1024),
-    source text CHECK (octet_length(source) <= 400),
-    measured_on date NOT NULL,
-    added_by text NOT NULL,
-    added_via text NOT NULL,
-    added_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (project_id, number),
-    FOREIGN KEY (project_id, feature_id) REFERENCES features(project_id, id) ON DELETE CASCADE
+    name text NOT NULL CHECK (name <> '' AND octet_length(name) <= 240),
+    UNIQUE (project_id, number)
 );
-CREATE INDEX feature_measurements ON measurements(feature_id, number);
+CREATE UNIQUE INDEX benchmark_names ON benchmarks(project_id, lower(name));
 
--- A measurement an agent adds shows on its turn, like other records.
-ALTER TABLE run_record_writes DROP CONSTRAINT run_record_writes_kind_check,
-    ADD CONSTRAINT run_record_writes_kind_check
-    CHECK (kind IN ('flag','feature','document','decision','rule','measurement'));
+CREATE TABLE benchmark_runs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    benchmark_id uuid NOT NULL REFERENCES benchmarks ON DELETE CASCADE,
+    seq bigint GENERATED ALWAYS AS IDENTITY,
+    feature_id uuid REFERENCES features ON DELETE SET NULL,
+    spec_id uuid REFERENCES documents ON DELETE SET NULL,
+    body text NOT NULL CHECK (body <> '' AND octet_length(body) <= 16384),
+    commit_id text,
+    run_id uuid REFERENCES runs ON DELETE SET NULL,
+    role text NOT NULL,
+    added_by text NOT NULL,
+    measured_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX benchmark_newest ON benchmark_runs(benchmark_id, measured_at DESC, seq DESC);
+CREATE INDEX feature_benchmarks ON benchmark_runs(feature_id);
+
+CREATE VIEW benchmark_current AS
+SELECT b.project_id, b.number, b.name, r.*
+FROM benchmarks b CROSS JOIN LATERAL (
+    SELECT * FROM benchmark_runs WHERE benchmark_id=b.id ORDER BY measured_at DESC, seq DESC LIMIT 1) r;
+
+-- What a workspace's file held when it was last read: an unchanged one is not
+-- a new run.
+CREATE TABLE benchmark_read (
+    workspace text NOT NULL,
+    path text NOT NULL,
+    sha256 bytea NOT NULL,
+    PRIMARY KEY (workspace, path)
+);
+
+-- What the agent's next turn has to hear about files that were not taken.
+CREATE TABLE benchmark_notes (
+    conversation_id uuid NOT NULL REFERENCES conversations ON DELETE CASCADE,
+    note text NOT NULL
+);
+CREATE INDEX benchmark_notes_chat ON benchmark_notes(conversation_id);
 
 -- While the work goes on a file's expiry is 'infinity'; once its seven days
 -- run it is a time, so everything that reads expires_at holds as it is. A
@@ -42,7 +64,9 @@ ALTER TABLE outputs
 -- transfer compares every column of a card.
 CREATE TABLE evidence_countdowns (
     feature_id uuid PRIMARY KEY REFERENCES features ON DELETE CASCADE,
-    started_at timestamptz NOT NULL DEFAULT now()
+    started_at timestamptz NOT NULL DEFAULT now(),
+    -- The seven days are over and the earlier runs went with them.
+    swept boolean NOT NULL DEFAULT false
 );
 
 CREATE FUNCTION evidence_start(feature uuid) RETURNS void LANGUAGE plpgsql AS $$
@@ -75,6 +99,10 @@ CREATE TRIGGER evidence_frozen AFTER INSERT ON delivery_documents
 -- files went holds them again.
 CREATE FUNCTION evidence_card() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    -- Dropped after its seven days: its numbers get seven days of their own.
+    IF NEW.status='retired' AND OLD.status NOT IN ('shipped','retired') THEN
+        UPDATE evidence_countdowns SET started_at=now(),swept=false WHERE feature_id=NEW.id AND swept;
+    END IF;
     IF NEW.status IN ('shipped','retired') AND OLD.status NOT IN ('shipped','retired') THEN
         PERFORM evidence_start(NEW.id);
     ELSIF OLD.status IN ('shipped','retired') AND NEW.status NOT IN ('shipped','retired') THEN
@@ -128,6 +156,60 @@ RETURNS jsonb LANGUAGE sql STABLE AS $$
         (kept_at IS NOT NULL OR expires_at>statement_timestamp()) AS live) availability,
         (SELECT o.evidence,o.moved_to FROM outputs o WHERE o.id=output_info.id) file
 $$;
+
+-- Work holds its earlier runs until its seven days are over and swept.
+CREATE FUNCTION evidence_pending(feature uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT coalesce(
+        (SELECT NOT swept FROM evidence_countdowns WHERE feature_id=feature),
+        (SELECT status NOT IN ('shipped','retired') FROM features WHERE id=feature),
+        false)
+$$;
+
+-- Whether a run that is not the current result still stays: the work that made
+-- it goes on, or later work that could yet be dropped would fall back to it.
+CREATE FUNCTION benchmark_held(run uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT EXISTS(SELECT FROM benchmark_runs r
+    CROSS JOIN LATERAL (
+        SELECT r.feature_id AS feature
+        UNION ALL
+        -- Work whose fallback this run is: the last one by anyone else.
+        SELECT p.feature_id FROM benchmark_runs p
+        WHERE p.benchmark_id=r.benchmark_id AND p.feature_id IS DISTINCT FROM r.feature_id
+            AND NOT EXISTS(SELECT FROM benchmark_runs n WHERE n.benchmark_id=r.benchmark_id
+                AND n.feature_id IS DISTINCT FROM p.feature_id
+                AND (n.measured_at,n.seq)>(r.measured_at,r.seq))
+    ) holder
+    WHERE r.id=run AND evidence_pending(holder.feature))
+$$;
+
+-- Earlier runs nothing holds are deleted.
+CREATE FUNCTION benchmark_prune(project uuid) RETURNS void LANGUAGE sql AS $$
+    DELETE FROM benchmark_runs r USING benchmarks b
+    WHERE b.id=r.benchmark_id AND b.project_id=project
+        AND r.id<>(SELECT id FROM benchmark_runs WHERE benchmark_id=b.id
+            ORDER BY measured_at DESC,seq DESC LIMIT 1)
+        AND NOT benchmark_held(r.id);
+    DELETE FROM benchmarks b WHERE b.project_id=project
+        AND NOT EXISTS(SELECT FROM benchmark_runs WHERE benchmark_id=b.id);
+$$;
+
+-- Seven days are over. A dropped feature's runs all go, current ones too, and
+-- those benchmarks fall back to what other work measured last.
+CREATE FUNCTION evidence_sweep() RETURNS void LANGUAGE plpgsql AS $$
+DECLARE ended uuid[];
+BEGIN
+    WITH due AS (
+        UPDATE evidence_countdowns SET swept=true
+        WHERE NOT swept AND started_at+interval '7 days'<=now() RETURNING feature_id)
+    SELECT array_agg(feature_id) INTO ended FROM due;
+    IF ended IS NULL THEN
+        RETURN;
+    END IF;
+    DELETE FROM benchmark_runs r USING features f
+    WHERE f.id=r.feature_id AND f.status='retired' AND r.feature_id=ANY(ended);
+    PERFORM benchmark_prune(p.project_id)
+    FROM (SELECT DISTINCT project_id FROM features WHERE id=ANY(ended)) p;
+END $$;
 
 -- The upgrade. Files there before keep the expiry they have, but for those of
 -- a feature still in work: they follow the new rule.

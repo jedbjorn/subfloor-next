@@ -1,5 +1,5 @@
--- One feature's evidence as this person reads it: the project's measurements
--- and their own files. $1 project, $2 feature, $3 login, $4 the owner's name.
+-- One feature's files as their owner reads them. $1 project, $2 feature,
+-- $3 login.
 WITH files AS (
     SELECT o.id,o.name,o.kind,o.kept_at,o.expires_at,o.drive_round,o.moved_to,
            octet_length(o.bytes) AS size,r.id AS run_id,r.created_at,r.conversation_id,
@@ -10,15 +10,6 @@ WITH files AS (
 )
 SELECT jsonb_build_object(
     'feature',feature_reference($1,f.id),
-    'measurements',coalesce((SELECT jsonb_agg(jsonb_build_object(
-            'id',m.id,'number',m.number,'title',m.title,'body',m.body,'commit',m.commit_id,
-            'machine',m.machine,'repeat',m.repeat_how,'source',m.source,'measured_on',m.measured_on,
-            'added_at',m.added_at,'via',m.added_via,
-            'added_by',credit(m.added_by,NULL,(SELECT sole_member($1)),$4),
-            'spec',(SELECT jsonb_build_object('id',d.id,'number',n.number,'title',d.title)
-                FROM documents d JOIN document_numbers n ON n.document_id=d.id WHERE d.id=m.spec_id))
-        ORDER BY m.measured_on,m.number)
-        FROM measurements m WHERE m.project_id=$1 AND m.feature_id=$2),'[]'),
     'files',coalesce((SELECT jsonb_agg(
             output_info(x.id,x.name,x.kind,x.expires_at,x.kept_at,x.drive_round,x.size,x.finished)
             || jsonb_build_object('run_id',x.run_id,'conversation_id',x.conversation_id)

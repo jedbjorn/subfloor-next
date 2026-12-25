@@ -227,6 +227,10 @@ pub(super) fn read_only(
 
 /// Let an Ask write the folder it leaves files for the person in.
 pub(super) fn hand_out(job: &super::Job, view: &mut super::confine::ReadOnly) {
+    // Results are left there by every role, in a turn that changes nothing too.
+    if let Some(grant) = &job.records {
+        view.writable.extend(grant.bench.folders());
+    }
     if let Some(folder) = handout(job) {
         match aside(job) {
             Some(_) => view.aside = folder.parent().map(Path::to_owned),
@@ -264,7 +268,11 @@ pub(super) fn supplied(cwd: &Path) -> Result<Vec<std::path::PathBuf>> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(cwd)? {
         let entry = entry?;
-        if entry.file_name() != super::WORK {
+        let name = entry.file_name();
+        if name != super::WORK
+            && name != crate::benchmarks::FOLDER
+            && name != crate::benchmarks::OTHER
+        {
             found.push(entry.path());
         }
     }

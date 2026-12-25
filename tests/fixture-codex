@@ -353,10 +353,9 @@ if not resumed:
     # The research tools come exactly with their guidance.
     research = ["research", "research_result"] if "Start research when the person asks for it" in prompt else []
     # The records tools come exactly with their guidance: both in Ask,
-    # Build and Sprint work, and for the independent delivery roles, whose
-    # writing one adds measurements only.
-    records = (["project_records", "update_project_record"]
-               if RECORDS_WRITE in prompt or RECORDS_READ in prompt else [])
+    # Build and Sprint work, reading only for the independent delivery roles.
+    records = (["project_records", "update_project_record"] if RECORDS_WRITE in prompt
+               else ["project_records"] if RECORDS_READ in prompt else [])
     names = [t["name"] for t in tools]
     can_ask = not previous and fixture_questions.without(names, prompt, True) != names
     if can_ask:
@@ -371,8 +370,6 @@ if not resumed:
     if records:
         assert all(t["type"] == "function" and not t["deferLoading"] for t in tools[-len(records):])
         assert tools[-len(records)]["inputSchema"]["additionalProperties"] is False
-        if RECORDS_WRITE not in prompt:
-            assert tools[-1]["inputSchema"]["properties"]["action"]["enum"] == ["record_measurement"]
         tools = tools[:-len(records)]
     if research:
         assert all(t["type"] == "function" and not t["deferLoading"] for t in tools[-2:])
@@ -467,6 +464,11 @@ reply(frame, turn={"id":turn})
 if "LEAVE:" in prompt:
     import fixture_leftovers
     fixture_leftovers.leave(prompt)
+bench_said = ""
+if "\nBENCH {" in "\n" + request and not reviewing:
+    sys.dont_write_bytecode = True
+    import fixture_benchmarks
+    bench_said = fixture_benchmarks.lead(session, turn, request, prompt)
 # Not the titles of active work that PLN is told about after the request.
 _asked = prompt.split("\nActive work. You manage")[0]
 if "HOLD:" in _asked:
@@ -524,11 +526,11 @@ if snapshot:
             "arguments":{"query":"admin#live-drive"}}}), flush=True)
         refused = json.loads(sys.stdin.readline())
         assert refused["id"] == 83 and refused["error"]["code"] == -32601
-lead_research = ""
+lead_research = bench_said
 if "RESEARCH_" in request:
     sys.dont_write_bytecode = True
     import fixture_research
-    lead_research = fixture_research.lead(session, turn, request, prompt)
+    lead_research += fixture_research.lead(session, turn, request, prompt)
 if "RECORDS_" in request:
     sys.dont_write_bytecode = True
     import fixture_records

@@ -57,30 +57,6 @@ def lead(session, turn, request, prompt):
         return " Flags done."
     # The tools come with their guidance and the skills this chat may load.
     assert WRITE in prompt, "records guidance missing"
-    if "RECORDS_MEASURE" in request:
-        # A feature's key numbers, written once and found again.
-        assert "action record_measurement" in prompt, "measurement guidance missing"
-        card = int(numbers["feature"])
-        args = dict(action="record_measurement", feature=card, title="Wrong sums",
-                    body="Before: 12 of 20 sums wrong. After: 0 of 20.", commit="0123abc",
-                    machine="the test server", repeat="python3 -B calculator.py", measured="2026-01-02")
-        text = change(**args)
-        added = re.match(r"Added Measurement #(\d+) · Wrong sums\. It shows on this turn\.", text)
-        assert added, text
-        assert change(**args).startswith(f"Already on record as Measurement #{added.group(1)} ·")
-        assert "4096" in change(False, action="record_measurement", feature=card, title="Log", body="x" * 5000)
-        change(False, action="record_measurement", feature=999, title="Nowhere", body="1")
-        assert "Feature #" in lookup(kind="measurement", number=int(added.group(1)))
-        assert "Wrong sums" in lookup(kind="measurement")
-        assert f"Measurement #{added.group(1)} · Wrong sums" in lookup(kind="feature", number=card)
-        return " Measured."
-    if "RECORDS_FIND_NUMBERS" in request:
-        found = lookup(query="wrong sums")
-        assert "Measurement #" in found, found
-        number = int(re.search(r"Measurement #(\d+) · Wrong sums", found).group(1))
-        text = lookup(kind="measurement", number=number)
-        assert "After: 0 of 20." in text and "Commit 0123abc" in text and "the test server" in text, text
-        return " Found the numbers."
     # Its own procedure comes in full, so the list leaves that one out.
     assert "Skills you can load with project_records" in prompt and "\n- write-project-doc: " in prompt
     assert "\nplan-feature\n" in prompt and "\n- plan-feature: " not in prompt

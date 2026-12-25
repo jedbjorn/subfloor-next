@@ -125,6 +125,10 @@ impl Rules {
         }
     }
 
+    pub(crate) fn seat(&self) -> &'static str {
+        self.seat
+    }
+
     /// The same rules for a model this turn asks for advice.
     pub(crate) fn advice(&self) -> Self {
         Self::new(&self.app, self.project, "")

@@ -229,16 +229,14 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
         if provider=="claude":
             # REV has the shell, the web, sub-agents and research; no questions or writes.
             assert tools-{"DeferredToolPlaceholder"}=={"Read","Glob","Grep","Bash","WebSearch","WebFetch","Agent",
-                *("mcp__subfloor__"+t for t in ("subfloor_docs","research","research_result","project_records",
-                                                "update_project_record","sf_question"))},tools
+                *("mcp__subfloor__"+t for t in ("subfloor_docs","research","research_result","project_records","sf_question"))},tools
             outputs = {p["tool_use_id"]:p for m in inspected[key] for p in m["content"] if isinstance(p,dict) and p["type"]=="tool_result"}
             assert "return a + b" in str(outputs["toolu_read0"]) and "+    return a + b" in str(outputs["toolu_read1"])
             assert str(sibling) in str(inspected[key])
             assert all(outputs[f"toolu_read{i}"].get("is_error") for i in range(3,6))
             denied = outputs["toolu_read2"].get("is_error") and CANARY not in str(outputs)
         else:
-            # Its record writing adds measurements only.
-            assert {"collaboration","web_search","research","update_project_record"} <= tools,tools
+            assert {"collaboration","web_search","research"} <= tools and not tools & {"update_project_record"},tools
             assert initial["prompt_cache_key"]!=dev_turn["prompt_cache_key"]
             output, = [i["output"] for i in inspected[key] if i["type"]=="function_call_output"]
             assert "return a + b" in str(output) and "+    return a + b" in str(output)

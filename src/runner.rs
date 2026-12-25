@@ -127,9 +127,22 @@ impl Job {
     /// The first message of this turn. A session that goes on and knows
     /// other project rules reads the current ones ahead of it.
     pub(crate) fn opening(&self) -> String {
+        let mut prompt = self.prompt.clone();
+        let line = self.records.as_ref().map(|g| g.bench.line());
+        if let Some(line) = line.filter(|line| !line.is_empty()) {
+            // The person's request stays last, and so does the answer a step
+            // asks for; who the agent is stays first.
+            match prompt.rfind("Current operator request:\n") {
+                Some(at) => prompt.insert_str(at, &line),
+                None => match prompt.find('\n') {
+                    Some(at) => prompt.insert_str(at + 1, &line),
+                    None => prompt = format!("{prompt}\n{line}"),
+                },
+            }
+        }
         match &self.rules {
-            Some(rules) => rules.opening(&self.prompt),
-            None => self.prompt.clone(),
+            Some(rules) => rules.opening(&prompt),
+            None => prompt,
         }
     }
 
@@ -600,16 +613,27 @@ pub async fn run(
         questions.map_or(Duration::ZERO, crate::held::Grant::waited)
     };
     let started = process::Started::default();
-    let work = process::STARTED.scope(started.clone(), deliver(job, phase, &progress));
-    let mut out = tokio::select! {
-        biased;
-        Ok(_) = cancel.wait_for(|requested| *requested) => bail!("Run cancelled"),
-        result = work => result?,
-        _ = progress.silence(Duration::from_secs(QUIET.load(Ordering::Relaxed)), &started) => unreachable!(),
-        _ = progress.expired(job.timeout, waited) => {
-            bail!("This turn ran past the {} limit and was stopped.", span(job.timeout.unwrap_or_default()))
-        }
-    };
+    let done: Result<Outcome> = async {
+        let work = process::STARTED.scope(started.clone(), deliver(job, phase, &progress));
+        Ok(tokio::select! {
+            biased;
+            Ok(_) = cancel.wait_for(|requested| *requested) => bail!("Run cancelled"),
+            result = work => result?,
+            _ = progress.silence(Duration::from_secs(QUIET.load(Ordering::Relaxed)), &started) => unreachable!(),
+            _ = progress.expired(job.timeout, waited) => {
+                bail!("This turn ran past the {} limit and was stopped.", span(job.timeout.unwrap_or_default()))
+            }
+        })
+    }
+    .await;
+    // However the turn ended, what it measured is read.
+    if let Some(grant) = &job.records {
+        let seat = job.rules.as_ref().map(|rules| rules.seat());
+        let role = seat.filter(|s| !s.is_empty()).unwrap_or(grant.role());
+        let db = &grant.reader().0.db;
+        crate::benchmarks::store(db, &grant.bench, grant.run(), role).await;
+    }
+    let mut out = done?;
     // Whatever a provider, check or remote runner returned, nothing readable
     // reaches the database with a vault value in it. The diff is blocked, not
     // rewritten, in `deliver`. Each text is also handed, unchanged, to the
@@ -636,6 +660,28 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     if let Some(full) = &job.full {
         full.show(place).await;
     }
+    // Where this turn's results are left: the folder it works in, and a
+    // review's own copy. Never the project's own folder. Read when this ends.
+    let _bench = match &job.records {
+        Some(grant)
+            if job.shell()
+                && !job.closing
+                && (aside.is_some() || job.kind == "review" || job.worktree.exists()) =>
+        {
+            let work = cwd.join(WORK);
+            let mut places = vec![place];
+            if job.kind == "review" && work.is_dir() {
+                places.push(&work);
+            }
+            let (db, run) = (&grant.reader().0.db, grant.run());
+            let lasting = job.kind != "review";
+            Some(
+                crate::benchmarks::open(db, &grant.bench, run, &places, aside.is_some(), lasting)
+                    .await,
+            )
+        }
+        _ => None,
+    };
     if let Some(rules) = &job.rules {
         // A closing turn has the chat's system text and its one task: no news
         // about the rules, and nothing of it is remembered for the chat.
@@ -1148,6 +1194,8 @@ async fn before(
     let tree = git::tree(checkout, &candidate.base).await.ok()?;
     let mut keep = Keep::check(job, n);
     keep.name = keep.name.replace(".log", "-before.log");
+    // What the base measures is not the newest result.
+    keep.bench = None;
     let ran = if let Some(remote) = &job.remote {
         remote
             .verify(
@@ -1393,7 +1441,13 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
         "The candidate copy changed."
     );
     authorized().await?;
-    let mut result = check_dev_mode(&dir, script, packs, true, &keep, browser).await?;
+    let left = keep.bench.and_then(|_| crate::benchmarks::folder(&dir));
+    let ran = check_dev_mode(&dir, script, packs, true, &keep, browser).await;
+    // A check that failed or was stopped measured what it measured.
+    if let Some((bench, folder)) = keep.bench.zip(left) {
+        bench.read(&folder);
+    }
+    let mut result = ran?;
     if let Some(note) = flat.as_ref().and_then(git::Flat::note) {
         result.head += &note;
     }
@@ -1414,6 +1468,8 @@ struct Keep<'a> {
     files: Option<&'a crate::full::Files>,
     name: String,
     online: bool,
+    /// Takes what the check measured.
+    bench: Option<&'a crate::benchmarks::Bench>,
 }
 
 impl<'a> Keep<'a> {
@@ -1423,6 +1479,7 @@ impl<'a> Keep<'a> {
             files: None,
             name: String::new(),
             online,
+            bench: None,
         }
     }
 
@@ -1435,6 +1492,7 @@ impl<'a> Keep<'a> {
             files,
             name: files.map_or_else(|| name.clone(), |f| f.name(&name)),
             online: !job.bot_pr,
+            bench: job.records.as_ref().map(|grant| &grant.bench),
         }
     }
 }
