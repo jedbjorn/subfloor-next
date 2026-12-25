@@ -29,8 +29,8 @@
 <section>
   <div class="row wrap">
     <h3 class="grow">Work on this feature</h3>
-    <Button type="button" onclick={() => ws.newChat('DEV', feature.id)}><MessagesSquare size={14}/> Chat with DEV</Button>
-    <Button type="button" variant={agreed ? undefined : 'primary'} onclick={() => ws.newChat('PLN', feature.id)}>Plan with PLN</Button>
+    <Button type="button" onclick={() => ws.askNewChat('DEV', feature.id)}><MessagesSquare size={14}/> Chat with DEV</Button>
+    <Button type="button" variant={agreed ? undefined : 'primary'} onclick={() => ws.askNewChat('PLN', feature.id)}>Plan with PLN</Button>
     <Button type="button" variant={agreed ? 'primary' : undefined} onclick={begin}><Play size={14}/> {launchKinds[kind].start}</Button>
   </div>
   <p class="dim small">

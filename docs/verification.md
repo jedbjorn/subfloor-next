@@ -123,9 +123,9 @@ The [example report](https://jedbjorn.github.io/subfloor-next/examples/sprint-sa
 
 ### Change a model without saving a preset
 
-A planner had only two saved presets in a disposable project. The [model picker](preview/model-picker.png) listed both routes alongside leads from other roles in that project, including fallback choices. A cached Codex model outside the planner’s presets was available [on a phone](preview/model-picker-phone.png). A different login had an empty cache until it refreshed its own list.
+A planner had only two saved presets in a disposable project. The model picker listed both routes alongside leads from other roles in that project, including fallback choices. A cached Codex model outside the planner’s presets was available on a phone. A different login had an empty cache until it refreshed its own list.
 
-The operator [picked another provider](preview/model-switch-phone.png) while Codex was active. Steering stayed with Codex. The next send used the manual Claude Code ID, including approved chat history and excluding tool output. Compatible turns resumed on both sides. **Follow preset** restored the original fallback, and a new chat used the unchanged preference. An incompatible effort blocked submission. [DevOps before the first project](preview/ops-model-phone.png) used its separate settings. Catalog and account responses were scripted. The provider determines which manual IDs are usable.
+The operator picked another provider while Codex was active. Steering stayed with Codex. The next send used the manual Claude Code ID, including approved chat history and excluding tool output. Compatible turns resumed on both sides. **Follow preset** restored the original fallback, and a new chat used the unchanged preference. An incompatible effort blocked submission. [DevOps before the first project](preview/ops-model-phone.png) used its separate settings. Catalog and account responses were scripted. The provider determines which manual IDs are usable.
 
 ### Follow the latest compatible model
 

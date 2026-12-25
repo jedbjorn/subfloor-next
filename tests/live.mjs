@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+import { keepUsual } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
 
 export async function live(page, browser, shot) {
@@ -30,7 +31,7 @@ export async function live(page, browser, shot) {
   try {
     await button('Chats').click()
     await button('New chat').click()
-    await page.getByLabel('Workload', { exact: true }).selectOption('question')
+    await page.getByRole('dialog', { name: 'Choose lead model' }).getByRole('button', { name: 'Ask a question', exact: true }).click()
     await send('Long running investigation of the calculator totals')
     await page.getByText('Live · Codex',{exact:true}).waitFor()
     const active = page.url()
@@ -124,7 +125,7 @@ export async function live(page, browser, shot) {
     assert.equal(page.url(),active)
     await button('Choose lead model').click()
     await page.getByRole('combobox',{name:'Provider'}).selectOption('claude')
-    await button('Apply to chat').click()
+    await button('Use this model').click()
     await send('Long running review of the calculation')
     await page.getByText('Live · Claude Code',{exact:true}).waitFor()
     await page.route('**/api/runs/*/steer', async route => {
@@ -184,6 +185,7 @@ export async function live(page, browser, shot) {
   assert.match(selected, /^Sprint #\d+ · /)
   assert(selected.includes(scope + ' · Job follow-up'))
   await button('New chat').click()
+  await keepUsual(page)
   await button('Build').click()
   assert(!await page.getByLabel('Wake DEV when jobs finish').isChecked())
   await send('Please queue background long command')

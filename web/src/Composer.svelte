@@ -59,12 +59,22 @@
   const files = untrack(() => attachments(key, ws.project!.id))
   let dropping = $state(false)
   let told = $state(false)
+  // The model choice, open over a chat that was just asked for.
+  let choosing = $state(false)
   // The quick start whose dialog is open.
   let quick = $state.raw<{ card: StarterCard; lent: Lent } & ReturnType<typeof quickDraft>>()
   const arriving = untrack(() => !ws.thread && performance.now() - ws.opened < 1000)
   // A new chat takes what is typed from the first key on. On a phone that would raise the keyboard over the cards.
   $effect(() => {
     if (performance.now() - ws.opened < 1000 && untrack(() => !ws.thread && !compact.current)) input?.focus({ preventScroll: true })
+  })
+  // Not over words or files already there, or a draft that brought its own task.
+  $effect(() => {
+    if (!ws.asked) return
+    untrack(() => {
+      ws.asked = false
+      choosing = !ws.thread && !draft.prompt.trim() && !draft.starter && !draft.busy && !ws.pending[key] && !files.items.length
+    })
   })
   $effect(() => {
     const last = ws.runs.at(-1)
@@ -519,7 +529,7 @@
     {#if ws.thread?.closed_at && !running}
       <ClosedChat chat={ws.thread}/>
     {:else}
-    {#if ws.thread}<ChatStatus cid={ws.thread.id} version={ws.data} newChat={() => ws.newChat(ws.role)}/>{/if}
+    {#if ws.thread}<ChatStatus cid={ws.thread.id} version={ws.data} newChat={() => ws.askNewChat(ws.role)}/>{/if}
     {#if pending && !busy}
       <RetrySubmission request={pending} {disabled} {original} changed={draft.prompt.trim() !== original}
         retry={send} discard={() => { delete ws.pending[key]; draft.error = '' }}/>
@@ -653,7 +663,8 @@
     {#if !preview && !pending?.sprint_go}
     <div class={['meta row', { build }]} inert={busy}>
       {#if running}<span class="dim">Next</span>{/if}
-      <ModelPicker role={ws.role} action={draft.kind === 'build'} bind:selection={() => draft.selection, select} previous={ws.runs.at(-1)}/>
+      <ModelPicker role={ws.role} bind:selection={() => draft.selection, select} previous={ws.runs.at(-1)}
+        bind:editing={choosing} picked={() => void tick().then(() => input?.focus())}/>
       {#if build}
         <div class="extras row wrap">
           {#if assignment.custom && !pending}

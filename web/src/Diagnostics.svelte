@@ -26,14 +26,11 @@
   let cleared = $state(false)
   let copied = $state<'command' | 'example' | 'failed'>()
   let draft = $state<ReturnType<typeof createAskDraft>>()
-  let editing = $state(false)
   let pending = $derived(ws.pending[key])
-  let issue = $derived(!draft || pending ? undefined : editing ? 'Apply or cancel the model edit before sending.'
-    : models.resolve('ADM', draft.selection).issue)
+  let issue = $derived(!draft || pending ? undefined : models.resolve('ADM', draft.selection).issue)
 
   function discard() {
     draft = undefined
-    editing = false
     confirming = false
     error = ''
     delete ws.pending[key]
@@ -142,7 +139,7 @@
           <RetrySubmission request={pending} disabled={busy} changed={false} retry={() => load('send')}
             discard={() => { delete ws.pending[key]; error = '' }}/>
         {:else}
-          <ModelPicker role="ADM" inlineChat bind:selection={draft.selection} bind:editing/>
+          <ModelPicker role="ADM" inlineChat bind:selection={draft.selection}/>
           {#if issue}<p class="warn small" role="status">{issue}</p>{/if}
           {#if error}<p class="alert" role="alert">{error}</p>{/if}
         {/if}

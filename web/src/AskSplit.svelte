@@ -16,7 +16,6 @@
   const revision = untrack(() => ws.project!.plan_revision)
   const cards = untrack(() => ws.plan.features.filter(f => f.stream_id === stream.id))
   let selection = $state(initialSelection('PLN'))
-  let editing = $state(false)
   let busy = $state(false)
   let error = $state('')
   let pending = $derived(ws.pending[key])
@@ -26,7 +25,6 @@
     if (pending) return
     if (ws.project!.plan_revision !== revision || ws.route.stream !== stream.id)
       return 'The plan changed. Reopen this stream.'
-    if (editing) return 'Apply or cancel the model edit before sending.'
     return models.resolve('PLN', selection).issue
   })
 
@@ -62,7 +60,7 @@
         <h3>Private, read-only chat · One turn</h3>
         <p class="dim small">PLN sees this stream and all {cards.length} feature numbers, titles and summaries. Charges may apply.</p>
       </div>
-      <ModelPicker role="PLN" inlineChat bind:selection bind:editing/>
+      <ModelPicker role="PLN" inlineChat bind:selection/>
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
     {/if}
     {#if issue}<p class="warn small" role="status">{issue}</p>{/if}

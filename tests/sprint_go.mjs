@@ -1,3 +1,4 @@
+import { keepUsual } from './model_field.mjs'
 import { strict as assert } from 'node:assert'
 
 export async function sprintGo(page, url, { project, other, ready, held, first, source, previous }, shot) {
@@ -58,6 +59,7 @@ export async function sprintGo(page, url, { project, other, ready, held, first, 
   const detail = page.getByRole('dialog', { name: 'Feature' })
   assert((await detail.innerText()).includes(command))
   await button('Chat with DEV', detail).click()
+  await keepUsual(page)
   await blocked('sprint. go', /Choose a feature/)
   await blocked('sprint feature 42', /finish with/)
   await blocked('sprint feature #43 go', /No matching feature/)

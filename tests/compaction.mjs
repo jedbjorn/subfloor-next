@@ -1,4 +1,5 @@
 // Run only through integration.py --compaction-ui on the disposable local host.
+import { keepUsual } from './model_field.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -69,6 +70,7 @@ try {
   await open(chats.cold)
   await notice.getByText('Cache expired. Your next message is an uncached read of 310k tokens.', { exact: true }).waitFor()
   await button('New chat', notice).click()
+  await keepUsual(page)
   await page.waitForFunction(() => !new URL(location.href).searchParams.get('conversation'))
   assert.equal(await line.count(), 0)
   await open(chats.cold)

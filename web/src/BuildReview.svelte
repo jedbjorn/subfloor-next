@@ -33,7 +33,7 @@
     project.machine_id !== ws.project!.machine_id || (linked && project.plan_revision !== ws.project!.plan_revision))
 
   function save() {
-    if (choice.editingRev || ws.stale || changed) return
+    if (ws.stale || changed) return
     apply(choice.review ? {
       reviewer: models.request('REV', choice.reviewer), repairs: choice.repairs, live_drive: choice.drive,
       yolo: choice.yolo || undefined,
@@ -44,7 +44,7 @@
 <Dialog title="Review this build" {close}>
   <div class="fields">
     {#if linked}<h3>{featureLabel(feature)}</h3>{/if}
-    <DeliveryFields {project} pause={() => ({review: { ...choice, editingRev: false }})} bind:choice {mixed}>
+    <DeliveryFields {project} pause={() => ({review: { ...choice }})} bind:choice {mixed}>
       {#snippet development()}
         <h3>DEV · Separate worktree</h3>
         {const lead = $derived(models.resolve('DEV', selection))}
@@ -58,7 +58,7 @@
     <div class="actions">
       {#if current}<button class="link" aria-label="Remove review" onclick={() => apply()}>Remove review</button>{/if}
       <Button onclick={close}>Cancel</Button>
-      <Button variant="primary" aria-label="Apply options" onclick={save} disabled={choice.editingRev || changed || ws.stale}>
+      <Button variant="primary" aria-label="Apply options" onclick={save} disabled={changed || ws.stale}>
         Apply<span class="more">options</span>
       </Button>
     </div>

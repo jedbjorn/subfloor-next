@@ -38,7 +38,7 @@
     <div class="bar row">
       <h2 class="grow truncate" title={title}>{title}</h2>
       {@render actions?.()}
-      <button class="icon" onclick={close} aria-label="Close" title="Close (Esc)"><X size={18}/></button>
+      <button class="icon" type="button" onclick={close} aria-label="Close" title="Close (Esc)"><X size={18}/></button>
     </div>
     <div class="body">{@render children()}</div>
     {@render footer?.()}

@@ -139,7 +139,10 @@ export async function questions(page, browser, url, { project, ready }, shot) {
 
   // A new chat of the role carries them over; another role's does not.
   await page.getByRole('button', { name: 'New chat', exact: true }).first().click()
-  // What is typed at once lands in the message.
+  // Enter takes the usual preset, and what is typed next lands in the message.
+  await page.getByRole('dialog', { name: 'Choose lead model' }).waitFor()
+  await page.keyboard.press('Enter')
+  await page.getByRole('dialog', { name: 'Choose lead model' }).waitFor({ state: 'hidden' })
   await page.keyboard.type('Go on')
   assert.equal(await message.inputValue(), 'Go on')
   await message.fill('')

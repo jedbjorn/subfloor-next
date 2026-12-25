@@ -92,7 +92,7 @@
     {#if ws.project!.mode !== 'solo'}
       <Button aria-label={launchKinds.sprint.start} title={launchKinds.sprint.start} onclick={() => start = true}><Play size={14}/> <span class="label">{launchKinds.sprint.start}</span></Button>
     {/if}
-    <Button variant="primary" onclick={() => ws.newChat('PLN')}><MessagesSquare size={15}/> Plan with PLN</Button>
+    <Button variant="primary" onclick={() => ws.askNewChat('PLN')}><MessagesSquare size={15}/> Plan with PLN</Button>
   {/snippet}
   {#if ws.syncMessage}
     <div class="sync-notice row small warn" role="status">

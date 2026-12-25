@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
-import { pickModel, modelValue, runsOn } from './model_field.mjs'
+import { pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
 
 export async function defaults(page, browser, url, { project, other, drive, repo, guest }, shot) {
@@ -59,7 +59,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   const card = 'UI fix or bug'
   async function build(workload, on = page) {
     await button('Build', on).click()
-    await field('Workload', on).selectOption(workload)
+    await pickPreset(on, workload)
   }
   await page.goto(fresh())
   await page.getByRole('button', { name: card }).waitFor()
@@ -188,18 +188,18 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await size(1366, 850, 'delivery-start')
   // Until a preset is picked, it follows the mode: Build is a quick fix with its
   // delivery default, Ask a question.
-  const workload = field('Workload')
-  assert.equal(await workload.inputValue(), 'question')
+  const chosen = name => runsOn(lead, new RegExp('^' + name + ' · '))
+  await chosen('Ask a question')
   await button('Build').click()
-  assert.equal(await workload.inputValue(), 'quick')
+  await chosen('Quick fix')
   assert.match(await review.innerText(), /Quality.*REV.*About 8 turns/)
   await button('Ask').click()
-  assert.equal(await workload.inputValue(), 'question')
-  await workload.selectOption('medium')
+  await chosen('Ask a question')
+  await pickPreset(page, 'medium')
   await button('Build').click()
-  assert.equal(await workload.inputValue(), 'medium')
+  await chosen('Medium feature')
   await button('Ask').click()
-  assert.equal(await workload.inputValue(), 'medium')
+  await chosen('Medium feature')
   await page.goto(fresh())
   await page.getByRole('button', { name: card }).waitFor()
   await build('quick')
@@ -264,7 +264,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await size(1366, 850)
   await page.goto(fresh())
   await prompt.fill('Where is the sum calculated?')
-  await field('Workload').selectOption('quick')
+  await pickPreset(page, 'quick')
   assert.equal(await button('Ask').getAttribute('aria-pressed'), 'true')
   await post(path + '/presets', { role:'DEV', provider:'codex', workload:'quick', model:'new-mini' })
   await button('Use current settings').waitFor()
@@ -282,7 +282,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await build('quick')
   await lead.click()
   await pickModel(page, 'pinned-model')
-  await button('Apply to chat').click()
+  await button('Use this model').click()
   await prompt.fill('Keep this pin')
   const current = await state()
   // A save sends the project's own parts.
@@ -325,7 +325,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await page.goto(fresh(project, 'PLN'))
   await lead.click()
   await pickModel(page, 'my-planner')
-  await button('Apply to chat').click()
+  await button('Use this model').click()
   await prompt.fill('/sprint #1 without live drive')
   const preview = page.locator('#sprint-preview')
   assert.match(await preview.innerText(), /Checks · Up to 2 DEV units/)

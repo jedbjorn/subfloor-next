@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+import { keepUsual, pickPreset } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
 
 export async function retries(page, url, project) {
@@ -65,6 +66,7 @@ export async function retries(page, url, project) {
 
   // A genuinely fresh submission with identical text gets its own run.
   await button('New chat').click()
+  await keepUsual(page)
   await intercept('lost', 'ok')
   await send(initial)
   await transcript.getByText(initial, { exact: true }).waitFor()
@@ -100,14 +102,14 @@ export async function retries(page, url, project) {
 
   // Keep the accepted conversation out of view until an explicit retry.
   await button('New chat').click()
-  await page.getByLabel('Workload', { exact: true }).selectOption('question')
+  await page.getByRole('dialog', { name: 'Choose lead model' }).getByRole('button', { name: 'Ask a question', exact: true }).click()
   const before = await state()
   await page.route('**/api/state?*', route => route.fulfill({ json: before }))
   await intercept('lost', 'offline', 'ok')
   await send('Recover the original workload')
   await button('Retry original request').waitFor()
   await button('Build').click()
-  await page.getByLabel('Workload', { exact: true }).selectOption('medium')
+  await pickPreset(page, 'medium')
   assert(await button('Send message').isDisabled())
   await page.getByRole('alert').getByText(/ask · DEV · Ask a question/).waitFor()
   await page.unroute('**/api/state?*')
@@ -138,7 +140,7 @@ export async function retries(page, url, project) {
   await dialog.getByRole('checkbox', { name: /Independent review/ }).uncheck()
   await button('Choose DEV model').click()
   await dialog.getByRole('combobox', { name: 'Provider' }).selectOption('claude')
-  await button('Apply to sprint').click()
+  await button('Use this model').click()
   assert(await sprint.isDisabled())
   await dialog.getByRole('alert').getByText(/Independent review with REV/).waitFor()
   await button('Discard retry').click()

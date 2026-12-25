@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue, runsOn } from './model_field.mjs'
+import { pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
 
 export async function families(page, browser, url, { project, phase }, shot) {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
@@ -91,7 +91,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
     await lead.click()
     // The picker lists the CLI's models by itself. Listing never moves a
     // followed preset: that stays the explicit Refresh Codex in Status.
-    await field('Model choices').getByText('gpt-6.2-sol', { exact: true }).waitFor()
+    await page.getByRole('dialog').locator('option[value="gpt-6.2-sol"]').waitFor({ state: 'attached' })
     assert.equal(await refresh.count(), 0)
     assert.equal(posts.length, 0)
     await size(320, 568)
@@ -125,7 +125,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
   if (phase === 'sprint') {
     await page.goto(url + '/?project=' + project + '&tab=sprints')
     await button('Start sprint').click()
-    await field('REV workload').selectOption('question')
+    await pickPreset(page, 'question', 'Choose REV model')
     await field('Scope').fill('Review the totals')
     await field('Acceptance criteria').fill('Totals agree')
     const start = button('Start sprint', dialog)
@@ -290,7 +290,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
     assert(await button('Send message', pending).isEnabled())
     await runsOn(button('Choose lead model', pending), /gpt-6.10-astra.*xhigh/s)
   } finally { await pending.close(); await editor.close() }
-  await runsOn(lead, /gpt-6\.9-astra.*This chat keeps the choice it started with/s)
+  await runsOn(lead, /gpt-6\.9-astra/)
   assert.equal(await message.inputValue(), 'Which tests cover negative amounts?')
   await size(1366, 850, 'families-pinned')
   const continued = await send(await message.inputValue() + ' require resume', 1)
@@ -298,7 +298,8 @@ export async function families(page, browser, url, { project, phase }, shot) {
   assert.deepEqual(continued.expected, { provider: 'codex', model: first.model, effort: first.effort })
   await page.getByText('Session resumed', { exact: true }).waitFor()
   await lead.click()
-  await button('Follow preset').click()
+  // The marked card follows the preset as it is now.
+  await page.getByRole('dialog').getByRole('button', { pressed: true }).click()
   await runsOn(lead, /gpt-6.10-astra.*xhigh/s)
   const switched = await send('Recheck the calculator. require fresh', 2)
   assert.equal(switched.expected.model, 'gpt-6.10-astra')

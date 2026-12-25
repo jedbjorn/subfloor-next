@@ -1,4 +1,5 @@
 // Run only through integration.py --position-ui on the disposable local host.
+import { keepUsual } from './model_field.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -34,6 +35,7 @@ async function visit(name, theme, viewport, reducedMotion = 'no-preference') {
     open = page.getByRole('button', { name: 'New chat', exact: true }).filter({ visible: true })
   }
   await open.first().click()
+  await keepUsual(page)
   const start = Date.now()
   const box = page.locator('.composer textarea')
   await box.waitFor()

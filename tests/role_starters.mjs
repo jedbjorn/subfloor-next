@@ -1,6 +1,7 @@
 // The New chat cards of each role, in a browser. Run by integration.py --role-starters.
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
+import { pickPreset, runsOn } from './model_field.mjs'
 
 const expected = {
   DEV: ['UI fix or bug'],
@@ -17,7 +18,8 @@ export async function roleStarters(page, browser, url, data, shot) {
   const pressed = on => group(on).getByRole('button', { pressed: true }).locator('b').allInnerTexts()
   const send = page.getByRole('button', { name: 'Send message' })
   const mode = name => page.getByRole('group', { name: 'Chat mode' }).getByRole('button', { name })
-  const workload = page.getByLabel('Workload', { exact: true })
+  const lead = page.getByRole('button', { name: 'Choose lead model', exact: true })
+  const preset = name => runsOn(lead, new RegExp('^' + name + ' · '))
   const log = page.getByRole('log', { name: 'Conversation' })
   const state = async project => (await (await page.request.get(url + '/api/state?project=' + (project ?? data.project))).json())
   const launched = async () => { const s = await state(); return s.mini_sprints.length }
@@ -76,12 +78,12 @@ export async function roleStarters(page, browser, url, data, shot) {
   await page.goto(url + '/?project=' + data.project + '&draft=ADM')
   await card('Admin work').click()
   assert.deepEqual(await pressed(), ['Admin work'])
-  assert.equal(await workload.inputValue(), 'quick')
+  await preset('Quick fix')
   assert(await send.isEnabled())
-  await workload.selectOption('big')
+  await pickPreset(page, 'big')
   assert.deepEqual(await pressed(), ['Admin work'], 'another model is the same task')
   await card('Add a machine').click()
-  assert.equal(await workload.inputValue(), 'medium')
+  await preset('Medium feature')
   await card('Add a machine').click()
   assert.deepEqual(await pressed(), [], 'choosing a card again takes it back')
   assert(await send.isDisabled())

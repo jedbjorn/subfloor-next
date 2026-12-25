@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel, modelValue, keepUsual } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, data] = process.argv.slice(2)
@@ -117,7 +117,7 @@ try {
   await button('Choose lead model').click()
   await page.getByLabel('Provider', {exact:true}).selectOption('claude')
   await pickModel(page, 'sonnet')
-  await button('Apply to chat').click()
+  await button('Use this model').click()
   assert.equal(await message.inputValue(), originalDraft)
   const edited = originalDraft.replace('test?', 'test? Use $review-change.').replace('the line amounts', 'all lines')
   await message.fill(edited)
@@ -199,6 +199,7 @@ try {
   await button('Switch project, current project Invoice export').click()
   await page.getByRole('dialog', { name: 'Navigation' }).getByText('Calculator', {exact:true}).click()
   await button('New chat').click()
+  await keepUsual(page)
   assert.equal(route('project'), project)
   assert.equal(await message.inputValue(), '')
   await page.goBack()
@@ -278,6 +279,7 @@ try {
   await size(1366,920)
   await open(plan)
   await button('New chat').click()
+  await keepUsual(page)
   await message.fill('Save the original request')
   await page.route(origin + '/api/' + path + '/runs', route => route.abort('connectionreset'), {times:2})
   await button('Send message').click()

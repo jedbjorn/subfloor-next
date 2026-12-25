@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel, modelValue, keepUsual } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
@@ -206,6 +206,7 @@ try {
   // An unsent non-default role draft must also survive a drawer switch.
   await page.locator('.rail').getByRole('button', { name: /^ADM\b/ }).click()
   await button('New chat').click()
+  await keepUsual(page)
   await message.fill('Retain this ADM draft during project navigation')
   assert.equal(route('draft'), 'ADM')
   await openNavigation()

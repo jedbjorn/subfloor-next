@@ -59,7 +59,7 @@ try {
     console.log('✓ With nothing connected each screen says what to connect')
   } else if (phase === 'before') {
     await page.goto(url + '&draft=DEV')
-    await shows('Sol - high | Default')
+    await shows('Ask a question · Sol high')
   } else if (phase === 'elsewhere') {
     // Sol was used up outside Subfloor. The reading is held, so both screens
     // open on what is known, then follow by themselves. Nothing is sent.
@@ -70,35 +70,36 @@ try {
     for (const screen of [page, other]) {
       screen.on('request', r => { if (r.method() === 'POST') posts.push(r.url()) })
       await screen.goto(url + '&draft=DEV')
-      await shows('Sol - high | Default', button('Choose lead model', screen))
+      await shows('Ask a question · Sol high', button('Choose lead model', screen))
     }
     rmSync(held)
-    for (const screen of [page, other]) await shows('Opus - high | Default', button('Choose lead model', screen))
+    for (const screen of [page, other]) await shows('Ask a question · Opus high', button('Choose lead model', screen))
     assert.match(await lead.getAttribute('title'), /Sol is at its limit until \d/)
     assert.deepEqual(posts.filter(u => /runs|refresh/.test(u)), [])
     console.log('✓ A limit reached outside Subfloor shows on two open screens by itself, after one reading')
   } else if (phase === 'limit') {
     // Sol is first and at its limit: every place names Opus, and says why.
     await page.goto(url + '&draft=DEV')
-    await shows('Opus - high | Default')
-    assert.match(await lead.getAttribute('title'), /^Claude Code · opus · high effort · The default · Sol is at its limit until \d/)
+    await shows('Ask a question · Opus high')
+    assert.match(await lead.getAttribute('title'), /^Claude Code · opus · high effort · Sol is at its limit until \d/)
     await shots('limit')
+    // The cards name no model; the one behind takes over, so there is nothing to report.
     await lead.click()
-    await dialog.getByText('Next message · Opus - high', { exact: true }).waitFor()
-    await dialog.getByText(/^Sol is at its limit until \d/).waitFor()
+    assert.doesNotMatch(await dialog.getByRole('group', { name: 'Model presets' }).innerText(), /Sol|Opus|%/i)
+    assert.equal(await dialog.getByText(/at its limit/).count(), 0)
     await shots('limit-picker')
     // The person's own pick has no fallback: that model, and what is wrong with it.
     await page.setViewportSize({ width: 1366, height: 900 })
     await dialog.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('codex')
     await dialog.getByRole('combobox', { name: 'Model', exact: true }).selectOption('gpt-6.2-sol')
     await dialog.getByRole('combobox', { name: 'Reasoning effort' }).selectOption('medium')
-    await button('Apply to chat', dialog).click()
-    await shows('Sol - medium | Configured')
+    await button('Use this model', dialog).click()
+    await shows('Sol medium')
     await page.locator('.picker').getByText(/^Sol is at its limit until \d/).waitFor()
     await shots('limit-configured')
     await lead.click()
-    await button('Use default', dialog).click()
-    await shows('Opus - high | Default')
+    await button('Ask a question', dialog).click()
+    await shows('Ask a question · Opus high')
     // The turn runs on exactly the model the line named.
     await page.setViewportSize({ width: 1366, height: 900 })
     await page.getByLabel('Message', { exact: true }).fill('Which model answers?')
@@ -112,19 +113,19 @@ try {
     }
     assert.deepEqual([run.status, run.provider, run.model, run.effort], ['complete', 'claude', 'opus', 'high'])
     // The running chat follows too, and by itself when the limit is over.
-    await shows('Opus - high | Default')
+    await shows('Ask a question · Opus high')
     writeFileSync(meter, '10')
     assert((await page.request.post(origin + '/api/models/refresh', { data: {} })).ok())
-    await shows('Sol - high | Default')
+    await shows('Ask a question · Sol high')
     writeFileSync(meter, '100')
     assert((await page.request.post(origin + '/api/models/refresh', { data: {} })).ok())
-    await shows('Opus - high | Default')
+    await shows('Ask a question · Opus high')
     // The seats of a sprint. Settings keeps the order.
     await page.goto(url + '&tab=sprints')
     await button('Start sprint').first().click()
-    await shows('Fable - high | Default', button('Choose PLN model', dialog))
-    await shows('Opus - high | Default', button('Choose DEV model', dialog))
-    await shows('Opus - medium | Default', button('Choose REV model', dialog))
+    await shows('Something big · Fable high', button('Choose PLN model', dialog))
+    await shows('Something big · Opus high', button('Choose DEV model', dialog))
+    await shows('Something big · Opus medium', button('Choose REV model', dialog))
     await shots('limit-sprint')
     await presets()
     await button('Quick fix').click()
@@ -145,12 +146,11 @@ try {
     console.log('✓ With the first choice at its limit each screen names the model that runs, and the turn runs on it')
   } else if (phase === 'stopped') {
     await page.goto(url + '&draft=DEV')
-    await shows('No model can run now | Default')
+    await shows('Ask a question · No model can run now')
     await page.getByText(/^Every default model for this role is at 90% usage or more/).waitFor()
     await shots('stopped')
     await lead.click()
-    await dialog.getByText('No model can run now', { exact: true }).waitFor()
-    assert.equal(await dialog.getByText(/is at its limit until/).count(), 2)
+    await dialog.getByText(/^Every default model for this role is at 90% usage or more/).waitFor()
     console.log('✓ With no model able to run the line says so')
   } else {
     // Every role: what runs now and what stands behind it.
@@ -189,22 +189,22 @@ try {
     await role('PLN').getByText('fable', { exact: true }).waitFor()
     await role('PLN').getByText(/^Then gpt-6\.3-astra/).waitFor()
 
-    // The composer names the model; the picker says what stands behind it.
+    // The composer names the preset and model; hovering it says what stands behind.
     await page.goto(url + '&draft=PLN')
-    await page.waitForFunction(() => /^Fable - high/.test(document.querySelector('[aria-label="Choose lead model"]')?.innerText ?? ''))
+    await page.waitForFunction(() => /· Fable high$/.test(document.querySelector('[aria-label="Choose lead model"]')?.innerText.trim() ?? ''))
+    assert.match(await lead.getAttribute('title'), /Then gpt-6\.3-astra, opus, kimi-k3\.1-pro/)
     await lead.click()
-    await dialog.getByText('Then gpt-6.3-astra, opus, kimi-k3.1-pro').waitFor()
     await shots('picker')
     await page.keyboard.press('Escape')
     await page.goto(url + '&draft=DEV')
-    await page.waitForFunction(() => /^Sol - high/.test(document.querySelector('[aria-label="Choose lead model"]')?.innerText ?? ''))
+    await page.waitForFunction(() => /· Sol high$/.test(document.querySelector('[aria-label="Choose lead model"]')?.innerText.trim() ?? ''))
     await shots('composer')
 
     // A sprint: three seats, each on its own row.
     await page.goto(url + '&tab=sprints')
     await button('Start sprint').first().click()
-    await shows('Fable - high | Default', button('Choose PLN model', dialog))
-    await shows('Opus - medium | Default', button('Choose REV model', dialog))
+    await shows('Something big · Fable high', button('Choose PLN model', dialog))
+    await shows('Something big · Opus medium', button('Choose REV model', dialog))
     await shots('sprint')
 
     // DevOps has the same.

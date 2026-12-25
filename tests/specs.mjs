@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
-import { pickModel, modelValue, runsOn } from './model_field.mjs'
+import { pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
@@ -174,12 +174,11 @@ try {
     await route.continue()
   })
   await key(page, 'Review spec')
-  await field(page, 'REV workload').selectOption('medium')
+  await pickPreset(page, 'medium', 'Choose REV model')
   await runsOn(button(page, 'Choose REV model'), /standard/)
   await click(page, 'Choose REV model')
   await pickModel(page, 'independent')
-  assert(await button(page, 'Send').isDisabled())
-  await click(page, 'Apply to chat')
+  await click(page, 'Use this model')
   assert.equal(posts.length, 0)
   await shot(page, 'spec-review')
   await key(page, 'Send')

@@ -197,9 +197,9 @@
 {#if editing}
   <Dialog title={editing.role + ' · ' + workloads[editing.workload]} close={() => { if (!busy) editing = undefined }}>
     <form class="fields" onsubmit={e => { e.preventDefault(); void save(false) }}>
-      <LeadFields role={editing.role} bind:provider bind:model bind:effort inherited={models.host(provider)} source="the host"/>
+      <LeadFields bind:provider bind:model bind:effort inherited={models.host(provider)} source="the host"/>
       {#if !global && provider === 'codex'}{@render follow()}{/if}
-      <Fallbacks role={editing.role} bind:leads={fallbacks} bind:unknown first={provider} inherit/>
+      <Fallbacks bind:leads={fallbacks} bind:unknown first={provider} inherit/>
       {#if !global && provider !== 'codex' && follower}{@render follow()}{/if}
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="actions">
