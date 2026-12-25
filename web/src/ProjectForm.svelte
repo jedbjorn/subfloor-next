@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Checkbox, Field, Segmented, Status } from './lib/ui'
+  import { Button, Field, Segmented, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import ArrowRight from '@lucide/svelte/icons/arrow-right'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
@@ -9,7 +9,8 @@
   import Building2 from '@lucide/svelte/icons/building-2'
   import { api, message, type CommandMode, type Mode, type Project } from './api'
   import AllowedCommands from './AllowedCommands.svelte'
-  import { commandHints, commandModes, commandNames } from './commands'
+  import SourceLine from './SourceLine.svelte'
+  import { commandHints, commandModes } from './commands'
   import { drainNotice, modeNames, modeSeats } from './team'
   import { workspace as ws } from './workspace.svelte'
   import MachineFields from './MachineFields.svelte'
@@ -40,11 +41,12 @@
     return () => controller.abort()
   })
   let verify = $state(initial?.verify ?? '')
-  // Command access: the project's own choice, or the server default.
+  // Command access: the project's own choice, or the global default.
   let commands = $state<CommandMode | null>(initial?.commands ?? null)
   let serverCommands = $derived(ws.data?.commands_default ?? 'approve')
   let shownCommands = $derived(commands ?? serverCommands)
-  let mode = $state<Mode>(initial?.mode ?? 'solo')
+  // A new project starts with the global team size.
+  let mode = $state<Mode>(initial?.mode ?? untrack(() => ws.data?.server_defaults.team ?? 'solo'))
   const icons = { solo: UserRound, small: Users, large: Building2 }
   // Each choice's seats in words stand under it, so the counts read beside the choice.
   const modes = (['solo', 'small', 'large'] as const).map(value => ({
@@ -132,14 +134,14 @@
   </div>
   {#if project}
     <div class="field">
-      <span class="mode">Commands</span>
-      <Segmented label="Commands" fill class="commands" disabled={readonly || commands === null}
+      <div class="row wrap">
+        <span class="mode grow">Commands</span>
+        <SourceLine source={commands === null ? ws.data!.server_defaults.sources.commands : 'project'}
+          reset={commands === null || readonly ? undefined : () => commands = null}/>
+      </div>
+      <Segmented label="Commands" fill class="commands" disabled={readonly}
         value={shownCommands} onchange={value => commands = value} options={commandModes}/>
       <small>{commandHints[shownCommands]}</small>
-      <Checkbox checked={commands === null} disabled={readonly}
-        onchange={(e: Event) => commands = (e.currentTarget as HTMLInputElement).checked ? null : serverCommands}>
-        Use the server default ({commandNames[serverCommands]})
-      </Checkbox>
       {#if project}<AllowedCommands project={project.id}/>{/if}
     </div>
     <div class="field">

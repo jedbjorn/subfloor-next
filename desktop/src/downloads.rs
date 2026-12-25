@@ -1,32 +1,44 @@
-//! Linux WebKit saves. A trusted click supplies a URL and display name, never
-//! a destination. The normal navigation and popup policies stay in force.
+//! Saves from the desktop app's webview: WebKitGTK on Linux, WKWebView on
+//! macOS. A trusted click supplies a URL and display name, never a
+//! destination. The normal navigation and popup policies stay in force.
 use super::{browser_url, Connections, Url, WebviewWindow};
 use rustix::{
     fs::{open, renameat_with, Mode, OFlags, RenameFlags, CWD},
     process::geteuid,
 };
 use std::{
-    cell::Cell,
     env, fs, io,
     os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
-    rc::Rc,
-    time::Duration,
 };
 use tauri::Manager;
-use webkit2gtk::{
-    gio,
-    glib::{self, prelude::*},
-    DownloadExt, URIResponseExt, UserContentInjectedFrames, UserContentManagerExt, UserScript,
-    UserScriptInjectionTime, WebView, WebViewExt,
-};
+
+#[cfg(target_os = "linux")]
+mod webkit;
+#[cfg(target_os = "linux")]
+pub use webkit::install;
+#[cfg(target_os = "macos")]
+mod wkwebview;
+#[cfg(target_os = "macos")]
+pub use wkwebview::install;
 
 const WORLD: &str = "subfloor-downloads";
 const MESSAGE: &str = "subfloorDownload";
+const SCRIPT: &str = include_str!("downloads.js");
 
 struct Attachment {
     name: String,
+    /// The one content type the answer may have. Empty: any, for a file
+    /// someone sent with a message.
     mime: &'static str,
+}
+
+fn uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(n, b)| match n {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
 }
 
 fn attachment(server: &Url, url: &Url, name: &str) -> Option<Attachment> {
@@ -35,7 +47,7 @@ fn attachment(server: &Url, url: &Url, name: &str) -> Option<Attachment> {
     }
     if url.scheme() == "blob" {
         let id = url.path().strip_prefix(server.as_str())?;
-        if url.query().is_some() || !glib::uuid_string_is_valid(id) {
+        if url.query().is_some() || !uuid(id) {
             return None;
         }
         let mime = match name {
@@ -52,8 +64,18 @@ fn attachment(server: &Url, url: &Url, name: &str) -> Option<Attachment> {
         return None;
     }
     let path = url.path().strip_prefix("/api/")?;
+    // Files sent with a message.
+    if let Some(id) = path.strip_prefix("files/") {
+        if url.query().is_some() || !uuid(id) {
+            return None;
+        }
+        return Some(Attachment {
+            name: sent_name(name)?,
+            mime: "",
+        });
+    }
     if let Some(id) = path.strip_prefix("outputs/") {
-        if url.query().is_some() || !glib::uuid_string_is_valid(id) {
+        if url.query().is_some() || !uuid(id) {
             return None;
         }
         let mime = match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
@@ -73,7 +95,7 @@ fn attachment(server: &Url, url: &Url, name: &str) -> Option<Attachment> {
         });
     }
     let (id, kind) = path.strip_prefix("runs/")?.split_once('/')?;
-    if !glib::uuid_string_is_valid(id) {
+    if !uuid(id) {
         return None;
     }
     // Derive run filenames from the route. Ignore Content-Disposition paths.
@@ -117,6 +139,43 @@ fn safe_name(name: &str) -> Option<String> {
         });
     }
     Some(format!("{result}.{extension}"))
+}
+
+/// A sent file keeps whatever name it had, made safe to see and to write.
+fn sent_name(name: &str) -> Option<String> {
+    if name
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+    {
+        return None;
+    }
+    let name = name.trim().trim_start_matches(['.', '-']).trim();
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) => (stem, Some(extension)),
+        None => (name, None),
+    };
+    let clean = |part: &str, limit: usize| {
+        let mut result = String::new();
+        for c in part.chars() {
+            if result.len() >= limit {
+                break;
+            }
+            result.push(if c.is_alphanumeric() || " .-_()".contains(c) {
+                c
+            } else {
+                '_'
+            });
+        }
+        result
+    };
+    let stem = clean(stem, 190);
+    if stem.is_empty() {
+        return None;
+    }
+    Some(match extension {
+        Some(extension) => format!("{stem}.{}", clean(extension, 20)),
+        None => stem,
+    })
 }
 
 fn directory(window: &WebviewWindow) -> Option<PathBuf> {
@@ -186,7 +245,10 @@ fn prepare(directory: &Path) -> io::Result<()> {
 // Publish only complete private files. An atomic no-replace rename treats
 // concurrent saves and existing symlinks just like any other name collision.
 fn publish(temp: &Path, name: &str) -> io::Result<()> {
-    let (stem, ext) = name.rsplit_once('.').ok_or(io::ErrorKind::InvalidInput)?;
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) => (stem, format!(".{ext}")),
+        None => (name, String::new()),
+    };
     let file = fs::File::from(open(
         temp,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
@@ -201,7 +263,7 @@ fn publish(temp: &Path, name: &str) -> io::Result<()> {
         let target = if n == 0 {
             temp.with_file_name(name)
         } else {
-            temp.with_file_name(format!("{stem} ({n}).{ext}"))
+            temp.with_file_name(format!("{stem} ({n}){ext}"))
         };
         match renameat_with(CWD, temp, CWD, target, RenameFlags::NOREPLACE) {
             Err(rustix::io::Errno::EXIST) => continue,
@@ -211,140 +273,63 @@ fn publish(temp: &Path, name: &str) -> io::Result<()> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
-fn feedback(view: &WebView, saved: bool) {
-    let script = if saved {
-        "saveStatus(true)"
-    } else {
-        "saveStatus(false)"
-    };
-    view.evaluate_javascript(script, Some(WORLD), None, gio::Cancellable::NONE, |_| {});
-}
-
-fn save(
-    view: &WebView,
-    connections: &Connections,
-    folder: Option<&Path>,
-    message: &str,
-) -> Option<()> {
-    let (page, href, name): (String, String, String) = serde_json::from_str(message).ok()?;
-    let server = connections.active();
-    let page = Url::parse(&page).ok()?;
-    if !browser_url(&page)
-        || page.origin() != server.origin()
-        || !matches!(page.path(), "/" | "/index.html")
-    {
-        return None;
-    }
-    let url = Url::parse(&href).ok()?;
-    let attachment = attachment(&server, &url, &name)?;
-    let folder = folder?;
-    let temp = folder.join(format!(".{}.partial", glib::uuid_string_random()));
-    let save = Save {
-        connections: connections.clone(),
-        folder: folder.to_owned(),
-        destination: temp.to_str()?.to_owned(),
-        server,
-        url,
-        attachment,
-        temp,
-    };
-    start(view, Rc::new(save), 20)
-}
-
+/// One save the page asked for, checked against the selected server.
 struct Save {
     connections: Connections,
     folder: PathBuf,
-    destination: String,
     server: Url,
     url: Url,
     attachment: Attachment,
     temp: PathBuf,
 }
 
-/// Follow one download to its end. The page hands a blob to WebKit's network
-/// process and its URL to us, and on a busy computer our request can get there
-/// first. It then fails without a response: ask again, `tries` times at most.
-fn start(view: &WebView, save: Rc<Save>, tries: u8) -> Option<()> {
-    let download = view.download_uri(save.url.as_str())?;
-    download.set_allow_overwrite(false);
-    let failed = Rc::new(Cell::new(false));
-    download.connect_failed({
-        let failed = failed.clone();
-        move |_, _| failed.set(true)
-    });
-    let answered = Rc::new(Cell::new(false));
-    // Hook this specific download before WebKit's download-started signal.
-    // All unrecognized downloads are cancelled by the window's default policy.
-    download.connect_decide_destination({
-        let (save, answered) = (save.clone(), answered.clone());
-        move |download, _| {
-            answered.set(true);
-            let valid = download.response().is_some_and(|response| {
-                let mime = response.mime_type();
-                response.uri().as_deref() == Some(save.url.as_str())
-                    && response.status_code() == 200
-                    && (mime.as_deref() == Some(save.attachment.mime)
-                        || (save.url.path().ends_with("/patch")
-                            && mime.as_deref() == Some("application/octet-stream")))
-            });
-            if valid && save.connections.active() == save.server && prepare(&save.folder).is_ok() {
-                download.set_destination(&save.destination);
-            } else {
-                download.cancel();
-            }
-            true
+impl Save {
+    /// `message` is what downloads.js sends; `unique` names the partial file.
+    fn request(
+        connections: &Connections,
+        folder: Option<&Path>,
+        message: &str,
+        unique: &str,
+    ) -> Option<Self> {
+        let (page, href, name): (String, String, String) = serde_json::from_str(message).ok()?;
+        let server = connections.active();
+        let page = Url::parse(&page).ok()?;
+        if !browser_url(&page)
+            || page.origin() != server.origin()
+            || !matches!(page.path(), "/" | "/index.html")
+        {
+            return None;
         }
-    });
-    let view = view.downgrade();
-    download.connect_finished(move |download| {
-        let current = save.connections.active() == save.server;
-        if current && failed.get() && !answered.get() && tries > 0 && save.url.scheme() == "blob" {
-            let (view, save) = (view.clone(), save.clone());
-            glib::timeout_add_local_once(Duration::from_millis(100), move || {
-                if let Some(view) = view.upgrade() {
-                    if start(&view, save, tries - 1).is_none() {
-                        feedback(&view, false);
-                    }
-                }
-            });
-            return;
-        }
-        let saved = !failed.get() && current && publish(&save.temp, &save.attachment.name).is_ok();
-        if !saved && download.destination().is_some() {
-            let _ = fs::remove_file(&save.temp);
-        }
-        if let Some(view) = view.upgrade().filter(|_| current) {
-            feedback(&view, saved);
-        }
-    });
-    Some(())
-}
+        let url = Url::parse(&href).ok()?;
+        let attachment = attachment(&server, &url, &name)?;
+        let folder = folder?;
+        Some(Self {
+            connections: connections.clone(),
+            folder: folder.to_owned(),
+            temp: folder.join(format!(".{unique}.partial")),
+            server,
+            url,
+            attachment,
+        })
+    }
 
-pub fn install(window: &WebviewWindow, connections: Connections) -> tauri::Result<()> {
-    let folder = directory(window);
-    window.with_webview(move |webview| {
-        let view = webview.inner();
-        let content = view
-            .user_content_manager()
-            .expect("WebKit user content manager");
-        let weak = view.downgrade();
-        content.connect_script_message_received(Some(MESSAGE), move |_, result| {
-            if let (Some(view), Some(value)) = (weak.upgrade(), result.js_value()) {
-                if save(&view, &connections, folder.as_deref(), &value.to_string()).is_none() {
-                    feedback(&view, false);
-                }
-            }
-        });
-        assert!(content.register_script_message_handler_in_world(MESSAGE, WORLD));
-        content.add_script(&UserScript::for_world(
-            include_str!("downloads.js"),
-            UserContentInjectedFrames::TopFrame,
-            UserScriptInjectionTime::Start,
-            WORLD,
-            &["http://*/*", "https://*/*"],
-            &[],
-        ));
-    })
+    /// The server it came from is still the selected one.
+    fn current(&self) -> bool {
+        self.connections.active() == self.server
+    }
+
+    /// Whether this answer may be written: the same address, a success and the
+    /// expected content type, with a private folder ready for it.
+    fn accepts(&self, url: Option<&str>, status: u32, mime: Option<&str>) -> bool {
+        url.and_then(|url| Url::parse(url).ok()).as_ref() == Some(&self.url)
+            && status == 200
+            && (self.attachment.mime.is_empty()
+                || mime == Some(self.attachment.mime)
+                || (self.url.path().ends_with("/patch")
+                    && mime == Some("application/octet-stream")))
+            && self.current()
+            && prepare(&self.folder).is_ok()
+    }
 }
 
 #[cfg(test)]
@@ -410,6 +395,50 @@ mod tests {
         ] {
             assert!(blob(active, name).is_none());
         }
+    }
+
+    #[test]
+    fn sent_files_are_saved() {
+        let server = Url::parse("https://team.example/").unwrap();
+        let url = server.join(&format!("api/files/{ID}")).unwrap();
+        let file = |name| attachment(&server, &url, name);
+        for (name, saved) in [
+            ("notes.txt", "notes.txt"),
+            ("Makefile", "Makefile"),
+            (".env", "env"),
+            ("..-a b.TAR.gz", "a b.TAR.gz"),
+            ("a\u{202e}.p|g", "a_.p_g"),
+        ] {
+            assert_eq!(file(name).unwrap().name, saved);
+        }
+        for bad in ["", "...", "../a", "a/b", "line\nbreak"] {
+            assert_eq!(file(bad).map(|a| a.name), None, "{bad}");
+        }
+        let elsewhere = Url::parse(&format!("https://other.example/api/files/{ID}")).unwrap();
+        assert!(attachment(&server, &elsewhere, "notes.txt").is_none());
+        assert!(attachment(&server, &server.join("api/files/x").unwrap(), "a.md").is_none());
+    }
+
+    #[test]
+    fn saving_again_keeps_both_files() {
+        let folder = env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("sf-downloads-{}", std::process::id()));
+        prepare(&folder).unwrap();
+        for (name, kept) in [("a.md", "a (1).md"), ("Makefile", "Makefile (1)")] {
+            for _ in 0..2 {
+                let temp = folder.join(".x.partial");
+                fs::write(&temp, name).unwrap();
+                publish(&temp, name).unwrap();
+            }
+            for file in [name, kept] {
+                let path = folder.join(file);
+                assert_eq!(fs::read_to_string(&path).unwrap(), name);
+                assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
+            }
+        }
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

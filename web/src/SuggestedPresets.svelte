@@ -13,6 +13,8 @@
   const choices = { codex: providers.codex, claude: providers.claude, both: 'Both · usage reserve' }
   const list = $props.id()
   // Freeze both the cached list and the saved choices the operator reviewed.
+  // A role and workload with a global preset is not missing.
+  const global = untrack(() => ws.data!.global_presets)
   const cache = models.data?.cache
   const catalog = cache?.data?.models ?? []
   onMount(() => { void models.loadAvailable() })
@@ -28,11 +30,13 @@
   const keys = Object.keys(workloads) as Workload[]
   let rows = $derived(allRoles.map(role => ({
     role, slots: keys.map(workload => {
-      const current = preview.presets.find(p => p.workload === workload && p.role === role)
+      const current = preview.presets.find(p => p.workload === workload && p.role === role) ??
+        global.find(p => p.workload === workload && p.role === role)
       return { kept: !!current, preset: current ?? suggest(role, workload, choice, ids, catalog, ws.data!.model) }
     }),
   })))
   let additions = $derived(rows.flatMap(row => row.slots.filter(s => !s.kept).map(s => s.preset)))
+  let kept = $derived(rows.flatMap(row => row.slots).length - additions.length)
 
   async function reload() {
     busy = true
@@ -53,7 +57,7 @@
       const { added } = await api<{ added: number }>('/projects/' + preview.project + '/presets/fill', { preview, additions })
       if (ws.project?.id !== preview.project) return
       await ws.refresh()
-      close(added ? `Saved ${added} new preset${added === 1 ? '' : 's'} · ${preview.presets.length} kept` : 'All presets already saved')
+      close(added ? `Saved ${added} new preset${added === 1 ? '' : 's'} · ${kept} kept` : 'All presets already saved')
     } catch (e) {
       stale = e instanceof ApiError && e.status === 409
       error = message(e)
@@ -144,7 +148,7 @@
   {/if}
   {#if error}<p role="alert" class="alert">{error}</p>{/if}
   <div class="actions">
-    <p class="grow small">{additions.length} to fill · {preview.presets.length} kept</p>
+    <p class="grow small">{additions.length} to fill · {kept} kept</p>
     <Button disabled={busy} onclick={() => close()}>{additions.length ? 'Cancel' : 'Close'}</Button>
     {#if stale}
       <Button variant="primary" disabled={busy} onclick={reload}>Reload preview</Button>

@@ -32,8 +32,12 @@ def exercise(h, project, fresh):
     def preferences(remote=None):
         return state(remote)["delivery_defaults"]
 
+    def chosen(prefs):
+        """The parts the project set itself. The rest follows the global or suggested value."""
+        return {part: prefs[part] for part, source in prefs["sources"].items() if source == "project"}
+
     def edit(before, user=h.OWNER, **values):
-        return dict(project=pid, user=user, expected=before, defaults={**before, **values})
+        return dict(project=pid, user=user, expected=before, defaults={**chosen(before), **values})
 
     def model(role, choice):
         api(path + "/presets", dict(role=role, workload=choice["workload"], **choice["expected"],
@@ -67,7 +71,8 @@ def exercise(h, project, fresh):
 
     # Project access and identity are checked again at both save and launch.
     initial = preferences()
-    assert initial == dict(grant=initial["grant"], quick=DIRECT, medium=DIRECT, big=DIRECT, sprint=None, review_rounds=5)
+    assert initial == dict(grant=initial["grant"], quick=DIRECT, medium=DIRECT, big=DIRECT, sprint=None, review_rounds=5,
+                           sources=dict.fromkeys(("quick", "medium", "big", "sprint", "review_rounds"), "suggested"))
     other = api("state?project=" + fresh["id"])["delivery_defaults"]
     guest = preferences(h.USER)
     assert len({guest["grant"], initial["grant"], other["grant"]}) == 3
@@ -87,7 +92,7 @@ def exercise(h, project, fresh):
     api(save, settings, remote=h.OWNER)
     api(save, settings)
     api(save, edit(initial, big=QUALITY), status=409)
-    assert preferences() == settings["defaults"] and preferences(h.USER) == guest
+    assert chosen(preferences()) == settings["defaults"] and preferences(h.USER) == guest
     assert api("state?project=" + fresh["id"])["delivery_defaults"] == other
     api(save, edit(guest, h.USER, big=QUALITY), remote=h.USER)
     old = preview("big", remote=h.USER)
@@ -177,7 +182,7 @@ def exercise(h, project, fresh):
     direct = wait(api(runs, one), "verified")
     assert direct["model"] == "old-dev" and direct["delivery"] is None and steps(direct) == "lead"
     api(runs, {**one, "request_id": key(), "selection": newer}, status=409)
-    assert preferences() == settings["defaults"]
+    assert chosen(preferences()) == settings["defaults"]
     ask = dict(kind="ask", role="DEV", request_id=key(), launch=preview(None), prompt="How?", selection=newer)
     readonly = wait(api(runs, ask), "complete")
     assert readonly["kind"] == "ask" and readonly["delivery"] is None and not readonly["worktree"]

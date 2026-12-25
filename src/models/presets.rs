@@ -1,4 +1,6 @@
 //! Manual preset edits and an atomic, insert-only fill of the missing choices.
+//! A project's preset wins over the person's global one, which wins over the
+//! role's default row (the view `effective_presets`).
 use super::{Fallback, validate_lead, validate_workload};
 use crate::{
     Api, App,
@@ -107,6 +109,17 @@ struct Preview {
     presets: Vec<Saved>,
 }
 
+/// The role and workload of every global preset of `login`.
+async fn global_slots(
+    tx: &mut Transaction<'_, Postgres>,
+    login: &str,
+) -> sqlx::Result<Vec<(String, String)>> {
+    sqlx::query_as("SELECT role,workload FROM global_presets WHERE login=$1")
+        .bind(login)
+        .fetch_all(&mut **tx)
+        .await
+}
+
 // Lock the member even for an empty set. All writers take this lock before
 // comparing a preview, so a concurrent insert, reset or removal cannot slip in.
 async fn begin(
@@ -201,8 +214,14 @@ pub(super) async fn save(
             "This preset changed. Reopen the editor to review it.",
         ));
     }
-    // Where the host default is every role's default, choosing it is a reset.
-    let reset = reset || (preset.open() && !app.cfg.role_defaults());
+    // Where the host default is every role's default, choosing it is a reset,
+    // unless a global preset would take its place.
+    let inherits_host = !app.cfg.role_defaults()
+        && !global_slots(&mut tx, &login)
+            .await?
+            .iter()
+            .any(|(role, workload)| *role == preset.role && *workload == preset.workload);
+    let reset = reset || (preset.open() && inherits_host);
     if !reset && stored.is_some_and(|p| p.preset == preset) {
         sqlx::query(
             "UPDATE model_presets SET follow_revision=$5
@@ -247,7 +266,17 @@ pub(super) async fn fill(
     Json(Fill { preview, additions }): Json<Fill>,
 ) -> Api {
     let mut tx = begin(&app, project, &login, Some(&preview)).await?;
-    if additions.is_empty() || preview.presets.len() + additions.len() != 16 {
+    // A slot with a global preset is not missing and is not filled.
+    let inherited = global_slots(&mut tx, &login).await?;
+    let taken = |p: &Preset| {
+        inherited
+            .iter()
+            .any(|(role, workload)| *role == p.role && *workload == p.workload)
+    };
+    let covered = preview.presets.iter().filter(|p| !taken(&p.preset)).count()
+        + additions.len()
+        + inherited.len();
+    if additions.is_empty() || covered != 16 || additions.iter().any(|p| taken(&p.preset)) {
         return Err(bad("Include every missing preset."));
     }
     let mut slots = std::collections::HashSet::new();
@@ -272,7 +301,7 @@ pub(super) async fn fill(
     if !preview.presets.iter().all(|p| stored.contains(p)) || stored.len() != preview.presets.len()
     {
         // A retry after a lost response can succeed only for the exact result.
-        if stored.len() == 16
+        if stored.len() == preview.presets.len() + additions.len()
             && preview
                 .presets
                 .iter()
@@ -291,4 +320,62 @@ pub(super) async fn fill(
     tx.commit().await?;
     app.private_changed(&login);
     Ok(Json(json!({"added":additions.len()})))
+}
+
+#[derive(Deserialize)]
+pub(super) struct GlobalEdit {
+    #[serde(flatten)]
+    preset: Preset,
+    /// Drop the global preset: back to the suggested models.
+    #[serde(default)]
+    reset: bool,
+}
+
+/// The person's preset for every project without its own.
+pub(super) async fn save_global(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Json(GlobalEdit { preset, reset }): Json<GlobalEdit>,
+) -> Api {
+    preset.validate()?;
+    preset.check(&app, &login).await?;
+    let reset = reset || (preset.open() && !app.cfg.role_defaults());
+    let mut tx = app.db.begin().await?;
+    let stored = sqlx::query_as::<_, Preset>(
+        "SELECT role,workload,provider,model,effort,fallback FROM global_presets
+         WHERE login=$1 AND role=$2 AND workload=$3",
+    )
+    .bind(&login)
+    .bind(&preset.role)
+    .bind(&preset.workload)
+    .fetch_optional(&mut *tx)
+    .await?;
+    // An unchanged one stays as it is: a write here disarms maintenance events.
+    if stored.as_ref() == (!reset).then_some(&preset) {
+        return Ok(Json(json!({"ok":true})));
+    }
+    sqlx::query("DELETE FROM global_presets WHERE login=$1 AND role=$2 AND workload=$3")
+        .bind(&login)
+        .bind(&preset.role)
+        .bind(&preset.workload)
+        .execute(&mut *tx)
+        .await?;
+    if !reset {
+        sqlx::query(
+            "INSERT INTO global_presets(login,role,workload,provider,model,effort,fallback)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)",
+        )
+        .bind(&login)
+        .bind(&preset.role)
+        .bind(&preset.workload)
+        .bind(&preset.provider)
+        .bind(&preset.model)
+        .bind(&preset.effort)
+        .bind(&preset.fallback)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    app.private_changed(&login);
+    Ok(Json(json!({"ok":true})))
 }

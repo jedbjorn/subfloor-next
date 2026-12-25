@@ -14,6 +14,7 @@
   import QuickStart from './QuickStart.svelte'
   import { giveBack, quickDraft, type Lent } from './quickStart.svelte'
   import { workspace as ws } from './workspace.svelte'
+  import { used } from './projectOrder'
   import { draftKey, hasDraft, setupDraft } from './drafts'
   import { activeUnit, canSteer, liveRound, outcome, turnCount, unitLabel } from './delivery'
   import BuildReview from './BuildReview.svelte'
@@ -280,6 +281,7 @@
     if (draft.updateId === updated.id && String(updated.ids) !== String(ids)) draft.updateId = undefined
     const id = draft.updateId ??= crypto.randomUUID()
     updated = { id, ids }
+    used(ws.data!.user, ws.project!.id)
     try {
       await api('/runs/' + run.id + '/steer', { id, body: prompt, files: ids.length ? ids : undefined, stage: run.delivery?.stage,
         round: run.delivery ? liveRound(run.delivery) : undefined, unit: activeUnit(run.delivery)?.id }, AbortSignal.timeout(15_000))

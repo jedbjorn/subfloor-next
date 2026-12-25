@@ -300,17 +300,9 @@ pub(crate) async fn plan(
     }
     let (lead, _, fallback) =
         models::select(app, tx, project, login, "REV", None, Some(reviewer)).await?;
-    let rounds = sqlx::query_scalar::<_, Option<i32>>(
-        "SELECT (policies->>'review_rounds')::int FROM delivery_defaults WHERE project_id=$1 AND login=$2",
-    )
-    .bind(project)
-    .bind(login)
-    .fetch_optional(&mut **tx)
-    .await?
-    .flatten()
-    .and_then(|n| u8::try_from(n).ok())
-    .filter(|n| *n > 0)
-    .unwrap_or_else(review_rounds);
+    let rounds = crate::api::defaults::current(&mut **tx, project, login)
+        .await?
+        .review_rounds();
     Ok(Plan {
         maintenance_base: None,
         bot_pr: None,

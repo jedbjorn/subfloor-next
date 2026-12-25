@@ -204,7 +204,7 @@ enum Action {
         #[arg(long, conflicts_with_all = ["check", "open"])]
         check_now: bool,
     },
-    /// Open an existing repository in Solo mode
+    /// Open an existing repository with the team size set for new projects
     Add {
         path: std::path::PathBuf,
         /// Create a new repository. The folder must not exist yet.

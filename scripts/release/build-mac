@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Build Subfloor.app from this checkout on an Apple silicon Mac and package it
+# into dist/ as a .dmg with its .sha256. Ad-hoc signed, not notarized.
+# Usage: scripts/release/build-mac
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] ||
+    { echo "Issue: Build the Mac app on an Apple silicon Mac." >&2; exit 1; }
+if [[ -x $HOME/.cargo/bin/cargo ]]; then PATH="$HOME/.cargo/bin:$PATH"; fi
+missing=()
+xcode-select -p >/dev/null 2>&1 || missing+=("Xcode command line tools (xcode-select --install)")
+command -v cargo >/dev/null || missing+=("Rust (https://rustup.rs)")
+command -v npx >/dev/null || missing+=("Node.js (brew install node)")
+if ((${#missing[@]})); then
+    printf 'Issue: Install %s.\n' "${missing[@]}" >&2
+    exit 1
+fi
+
+version=$(sed -n 's/^SF_VERSION=//p' scripts/env)
+name="Subfloor-$version-macos-arm64"
+export CARGO_TARGET_DIR="$PWD/desktop/target"
+# Panic locations keep the paths rustc saw: without the folders of this machine.
+export RUSTFLAGS="--remap-path-prefix=$PWD=/build --remap-path-prefix=$HOME=/build"
+(cd desktop && npx --yes @tauri-apps/cli@2.13.1 build --bundles app -- --locked)
+app="$CARGO_TARGET_DIR/release/bundle/macos/Subfloor.app"
+if grep -qaF -- "$HOME/" "$app/Contents/MacOS/"*; then
+    echo "Issue: The app contains this machine's home path. Run cargo clean in desktop/ and build again." >&2
+    exit 1
+fi
+codesign --verify --deep --strict "$app"
+
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+ditto "$app" "$stage/Subfloor.app"
+ln -s /Applications "$stage/Applications"
+mkdir -p dist
+hdiutil create -quiet -ov -volname Subfloor -fs HFS+ -format UDZO -srcfolder "$stage" "dist/$name.dmg"
+(cd dist && shasum -a 256 "$name.dmg" > "$name.dmg.sha256")
+echo "$PWD/dist/$name.dmg"

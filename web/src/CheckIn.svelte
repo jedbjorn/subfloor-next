@@ -7,7 +7,7 @@
   import { roleName, stalledLine } from './roleMessages'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
-  import { Button, Card, RoleCode, Status } from './lib/ui'
+  import { Button, Card, Checkbox, RoleCode, Status } from './lib/ui'
   import { cardLine, launchKinds } from './launchOptions'
   import QuestionTime from './QuestionTime.svelte'
   import Escalation from './Escalation.svelte'
@@ -157,6 +157,20 @@
     } finally {
       await ws.refresh()
       saving = ''
+    }
+  }
+
+  // A recent issue the person checked off or opened. It is gone at once.
+  async function dismiss(id: string) {
+    failure = ''
+    if (items) items = { ...items, recent: items.recent.filter(item => item.id !== id),
+      totals: { ...items.totals, recent: items.totals.recent - 1 } }
+    try {
+      await api('/runs/' + id + '/set-aside', {}, AbortSignal.timeout(15000))
+    } catch (e) {
+      failure = message(e)
+    } finally {
+      await ws.refresh()
     }
   }
 </script>
@@ -338,13 +352,13 @@
         {const review = $derived(group.key === 'recent' && item.kind !== 'ask')}
         <Card as="article" class={['item', { question: !!item.question }]}>
           <div class="row wrap meta small dim">
+            {const name = $derived(item.role === 'OPS' ? 'DevOps' + (item.project_name ? ' · ' + item.project_name : '') : item.project_name)}
             <span class="row source">
-              {#if item.role === 'OPS'}
-                <Server size={14}/>
-                <strong>DevOps{item.project_name ? ' · ' + item.project_name : ''}</strong>
+              {#if group.key === 'recent'}
+                <Checkbox class="dismiss" title="Dismiss" aria-label={'Dismiss ' + name} onchange={() => dismiss(item.id)}><strong>{name}</strong></Checkbox>
               {:else}
-                <FolderGit2 size={14}/>
-                <strong>{item.project_name}</strong>
+                {#if item.role === 'OPS'}<Server size={14}/>{:else}<FolderGit2 size={14}/>{/if}
+                <strong>{name}</strong>
               {/if}
             </span>
             <span class="row">
@@ -386,7 +400,7 @@
                 onclick={() => setAside(item.id)}>{saving === item.id ? 'Saving…' : 'Set aside'}</button>
             {:else}
               <RunStatus status={item.status} label={item.cancel_requested ? 'Stopping…' : undefined}/>
-              <button class="link open" onclick={() => visit(item, review)}>
+              <button class="link open" onclick={() => { if (group.key === 'recent') void dismiss(item.id); visit(item, review) }}>
                 {review ? 'Review' : 'Open chat'} <ArrowRight size={14}/>
               </button>
             {/if}
@@ -434,6 +448,8 @@
   .meta .row { gap: 7px }
   .source { align-items: flex-start; margin-right: auto }
   .source :global(svg) { margin-top: 2px }
+  /* Above the card-wide link, with room around the box for a finger. */
+  section :global(.item .dismiss) { position: relative; z-index: 1; margin: -9px; padding: 9px }
   .meta strong { color: var(--soft); font-size: 12px }
   time { font-variant-numeric: tabular-nums }
   h4 { margin: 6px 0 3px; font-size: 13.5px }

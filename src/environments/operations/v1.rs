@@ -498,9 +498,10 @@ impl Session<'_> {
         self.commit(
             tx,
             &format!(
-                "Added project {} from {}: solo, on Local.",
+                "Added project {} from {}: {}, on Local.",
                 json!(known.name),
-                shown(&root)
+                shown(&root),
+                crate::team::name(value["mode"].as_str().unwrap_or_default())
             ),
         )
         .await?;

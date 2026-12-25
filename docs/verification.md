@@ -4,11 +4,28 @@ The [operator checklist](requirements.md) tracks the requests and the [feature g
 
 ## Linux pilot
 
-This build targets Linux. The operator will test a couple of small projects in daily use. Native clients for macOS and Windows are a later decision.
+The server targets Linux. The operator will test a couple of small projects in daily use. The [Mac client](#mac-client) connects to it; a Windows client is a later decision.
 
 Start one project on Local. Ask ADM to find and prove a check, then run a small Quality change. Try the second project with its usual dev target and only the add-ons it needs. In both, compare the selected target, observed capabilities and actual development check. Switch projects during a run and check that each keeps its own settings and receipts.
 
 The runner tests below use disposable fixtures. Record real machine results separately as they become available. A short note with the project, attempted action, expected result and actual receipt is enough. Leave credentials and unredacted logs out of feedback.
+
+## Mac client
+
+The app was built on macOS 26 on Apple silicon with `scripts/release/build-mac`. The `.dmg` was marked as a download, and the app was dragged from it onto Applications and driven with real mouse clicks and key presses. The server was two disposable Linux hosts with a scripted provider behind reverse tunnels, not a tailnet address.
+
+macOS blocked the first opening. The steps in [the desktop guide](../desktop/README.md#mac) led to an administrator password prompt, where the run stopped. The app was then opened after removing the download mark with `xattr`.
+
+- The first start showed the server chooser. Typing an address and choosing **Switch** connected. A second server was added, chosen and left again.
+- A project was opened and a typed message got its reply.
+- Clicks saved an output, a sent file, a Markdown export and the timing CSV to Downloads/Subfloor with the notice. Saving a name twice kept both files. macOS asked for no folder permission.
+- Command-C, V, X, A and Z worked in the message box. After Command-W, Command-H and Command-M the Dock icon brought the window back, as did **Show Subfloor** after Command-H, Command-M and a full screen close.
+- The menu bar menu's **Show**, **Check in**, **Switch server**, **Reload** and **Quit** worked, as did Command-Q and a second launch.
+- A file dragged from Finder onto the message box was attached, and a roadmap card was dragged to another column.
+- With the server stopped, the open page stayed and the menu said it was unavailable. A start without it showed the connection page. Both reconnected.
+- A help link opened in the default browser. **Connect this device** said to install the Tailscale app, which that Mac does not have.
+
+Not tried: opening past the password prompt, signing in with the Tailscale app, a paired `https` server, clicks on patch, bundle and sprint report saves, and any macOS before 26.
 
 ## Linux test results
 

@@ -562,7 +562,7 @@ Operations:
 - read_repo(project): branch, changes and recent commits.
 - message(to, kind, body): write to the ADM of project to. escalation or request wakes it now; info waits for its next turn; done closes a task you were sent. To answer, give thread in place of to.
 - find_v1(folder): Git folders and v1 data in a folder under the home.
-- add_project(folder): add a Git repository root as a solo project.
+- add_project(folder): add a Git repository root as a project, with the team size set for new projects.
 - export_v1(project): export v1 knowledge and check it for secrets. check_export(project) checks the latest export again.
 - preview_import(project), import_v1(project): preview or import the latest export. On a project that has an import, a newer export adds new v1 records and updates untouched ones. Decisions arrive proposed for the owner. import_v1 refuses an export the secret check flagged; set accept_flagged true only when the owner saw the flags and asked to import anyway.
 - undo_import(project): undo the latest import while it can be undone.

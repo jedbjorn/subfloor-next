@@ -52,6 +52,7 @@ default-leads-ui
 leftovers
 flags
 project-rules
+project-stars
 native-clean-start
 attach
 attach-ui
@@ -69,6 +70,8 @@ components
 maintenance-pr-ui
 defaults
 defaults-ui
+global-defaults
+global-defaults-ui
 docs
 native-oc-questions
 browser-pack

@@ -241,9 +241,35 @@ def check(h, project, fresh, root):
     ordinary.append(wait(launch("Missing dev seat", kind="build", selection=claude), "blocked"))
     rows = counts(0, recent=len(ordinary))["recent"]
     assert {q["id"]: q["progress"] for q in rows} == {r["id"]: r["progress"] for r in ordinary}
-    for r in rows:
-        assert "question" not in r
-        aside(r, status=404)
+    assert not any("question" in r for r in rows)
+
+    # Dismissed: gone for its owner, who alone can do it. The run is as it was.
+    gone = ordinary[-1]
+
+    def turns():
+        return [(r["status"], r["progress"], r["answer"])
+                for r in api("state?conversation=" + gone["conversation_id"])["runs"]]
+
+    def shown(count):
+        return [r["id"] for r in counts(0, recent=count)["recent"]]
+
+    kept = turns()
+    aside(gone, remote=h.USER, status=404)
+    assert gone["id"] in shown(len(ordinary))
+    aside(gone)
+    aside(gone)
+    assert gone["id"] not in shown(len(ordinary) - 1) and turns() == kept
+    h.stop()
+    h.launch()
+    assert gone["id"] not in shown(len(ordinary) - 1)
+    # The same turn failing again, as a retried sprint does, is a new issue.
+    sql(f"UPDATE runs SET finished_at=now() WHERE id='{gone['id']}'")
+    assert gone["id"] in shown(len(ordinary))
+    aside(gone)
+    again = wait(launch("Still no dev seat", kind="build", selection=claude,
+                        conversation_id=gone["conversation_id"]), "blocked")
+    assert again["id"] in shown(len(ordinary))
+    print("✓ A dismissed issue stays gone after a restart; only its owner can; a new failure shows", flush=True)
     sql("""UPDATE runs SET finished_at=now()-interval '25 hours'
            WHERE status IN ('failed','blocked') AND question IS NULL""")
     assert counts(0) == empty
