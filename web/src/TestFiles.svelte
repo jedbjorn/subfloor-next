@@ -29,7 +29,8 @@
   let base = $derived('/projects/' + project.id + '/test-files')
   let data = $state.raw<Listing>()
   let error = $state('')
-  let closed = new SvelteSet<string>()
+  // Folders start closed: a project can hold thousands of files.
+  let opened = new SvelteSet<string>()
   let progress = $state('')
   let report = $state.raw<Report>()
   let noting = $state.raw<Node>()
@@ -59,7 +60,7 @@
     return () => controller.abort()
   })
 
-  let rows = $derived.by(() => {
+  let top = $derived.by(() => {
     const top: Node = { name: '', path: '', size: 0, count: 0, below: new Map() }
     for (const item of data?.files ?? []) {
       const parts = item.path.split('/')
@@ -76,12 +77,15 @@
         at = next
       })
     }
+    return top
+  })
+  let rows = $derived.by(() => {
     const found: Row[] = []
     const walk = (node: Node, depth: number) => {
       const entries = [...node.below.values()].sort((a, b) =>
         Number(!!a.file) - Number(!!b.file) || a.name.localeCompare(b.name))
       for (const next of entries) {
-        const open = !next.file && !closed.has(next.path)
+        const open = !next.file && opened.has(next.path)
         found.push({ node: next, depth, open })
         if (open) walk(next, depth + 1)
       }
@@ -155,7 +159,7 @@
     void confirmed(() => api(base + '?path=' + encodeURIComponent(node.path), {}, undefined, 'DELETE'),
       () => removing = undefined)
   }
-  const toggle = (path: string) => closed.has(path) ? closed.delete(path) : closed.add(path)
+  const toggle = (path: string) => opened.has(path) ? opened.delete(path) : opened.add(path)
 </script>
 
 <WorkspacePage title="Project admin">
