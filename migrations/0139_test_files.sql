@@ -4,6 +4,9 @@ CREATE TABLE test_files (
     project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     -- Relative, with '/', and valid on Windows too.
     path text NOT NULL,
+    -- The path in lower case, in byte order: what is below a folder is one
+    -- range of the index.
+    folded text COLLATE "C" NOT NULL,
     size bigint NOT NULL CHECK (size >= 0),
     sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
     added_by text NOT NULL,
@@ -13,7 +16,7 @@ CREATE TABLE test_files (
     PRIMARY KEY (project_id, path)
 );
 -- Two names that differ only by case are one name on Windows and macOS.
-CREATE UNIQUE INDEX test_files_name ON test_files (project_id, lower(path));
+CREATE UNIQUE INDEX test_files_name ON test_files (project_id, folded);
 CREATE INDEX test_files_content ON test_files (sha256);
 
 -- A note on a file or a folder of them.

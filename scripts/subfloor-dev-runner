@@ -55,7 +55,8 @@ BROWSER_MOUNT = "/opt/subfloor/browser"
 MARKER = ".subfloor-component.json"
 # A project's test files: inputs its tests need, as the server delivered them.
 # Kept between runs, one copy of each content, with the folder a run reads.
-TEST_FILES = PAIR.with_name("test-files")
+# Close to home: a name of 200 characters below it fits Windows' 259.
+TEST_FILES = Path.home() / ".sf-tests"
 TEST_MOUNT = "/opt/subfloor/test-files"
 MAX_LIST = 16 * 1024 * 1024
 SPARE = 512 * 1024 * 1024
@@ -668,7 +669,7 @@ def test_files_folder(project):
 
 def listed_path(path):
     """A plain name inside the folder, as the server already requires."""
-    return (type(path) is str and 0 < len(path) <= 180 and not any(c in path for c in "\\:\0")
+    return (type(path) is str and 0 < len(path) <= 200 and not any(c in path for c in "\\:\0")
             and all(part not in ("", ".", "..") for part in path.split("/")))
 
 

@@ -22,6 +22,8 @@ try {
   await page.goto(local + '/?project=' + project + '&tab=admin&admin=' + encodeURIComponent('Test files'))
   const row = name => page.locator(`li[aria-label="${name}"]`)
   const report = page.locator('.report')
+  const open = (...folders) => folders.reduce((before, folder) => before.then(() =>
+    page.getByRole('button', { name: 'Open ' + folder, exact: true }).click()), Promise.resolve())
 
   // Every look: wide and narrow, light and dark, nothing wider than the page.
   async function views(name, ready) {
@@ -42,24 +44,35 @@ try {
     await page.setViewportSize(wide)
   }
 
-  // The tree with sizes, the total, who and when, and a folder's note.
+  // Folders start closed. The tree with sizes, the total, who and when, and a
+  // folder's note.
+  await row('fams').waitFor()
+  assert.equal(await page.locator('li[aria-label]').count(), 2, 'only the folders at the top')
+  await open('fams')
   await row('fams/Door.rfa').waitFor()
   await page.getByText('3 files · 3.0 MB').waitFor()
   await row('fams').getByText('Revit families the door tests open').waitFor()
   await row('samples').getByText(/3\.0 MB · 1 file/).waitFor()
-  await views('tree', () => row('fams/Door.rfa').waitFor())
+  await views('tree', async () => {
+    await open('fams')
+    await row('fams/Door.rfa').waitFor()
+  })
   await page.getByRole('button', { name: 'Close fams' }).click()
   assert.equal(await row('fams/Door.rfa').count(), 0)
-  await page.getByRole('button', { name: 'Open fams' }).click()
+  await open('fams')
 
   // A folder keeps its tree; a file goes to the top.
   await page.getByLabel('Folder to add').setInputFiles(picked + '/scans')
   await report.getByText('Added 2.').waitFor()
+  await open('scans', 'scans/site')
   await row('scans/site/floor plan.pdf').waitFor()
   await page.getByLabel('Files to add').setInputFiles([picked + '/Table.rfa', picked + '/what?.txt'])
   await report.getByText('Added 1.').waitFor()
   await report.getByText('what?.txt has a character Windows does not allow.').waitFor()
-  await views('added', () => row('scans/site/floor plan.pdf').waitFor())
+  await views('added', async () => {
+    await open('fams', 'scans', 'scans/site')
+    await row('scans/site/floor plan.pdf').waitFor()
+  })
 
   // A note on a file.
   await page.getByRole('button', { name: 'Note on Table.rfa' }).click()
