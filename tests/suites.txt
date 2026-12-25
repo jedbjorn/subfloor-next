@@ -21,6 +21,7 @@ merge
 compaction
 testbox
 test-files
+test-files-ui
 pr-watch
 checks
 plan-first

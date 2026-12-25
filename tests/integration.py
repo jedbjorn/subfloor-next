@@ -1990,6 +1990,10 @@ def exercise(root):
         import test_files
         test_files.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--test-files-ui" in sys.argv:
+        import test_files_ui
+        test_files_ui.check(sys.modules[__name__], project, fresh)
+        return
     if "--testbox" in sys.argv:
         import testbox
         testbox.exercise(sys.modules[__name__], project, fresh)

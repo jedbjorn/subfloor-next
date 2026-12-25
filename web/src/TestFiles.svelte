@@ -6,7 +6,7 @@
   import FilePlus from '@lucide/svelte/icons/file-plus'
   import FileUp from '@lucide/svelte/icons/file-up'
   import FolderPlus from '@lucide/svelte/icons/folder-plus'
-  import StickyNote from '@lucide/svelte/icons/sticky-note'
+  import Pencil from '@lucide/svelte/icons/pencil'
   import Trash2 from '@lucide/svelte/icons/trash-2'
   import { SvelteSet } from 'svelte/reactivity'
   import AdminNav from './AdminNav.svelte'
@@ -223,7 +223,7 @@
                     onclick={() => { target = node.path; replaceInput.click() }}><FileUp size={15}/></button>
                 {/if}
                 <button class="icon" aria-label={'Note on ' + node.path} title="Note"
-                  onclick={() => { error = ''; note = data!.notes[node.path] ?? ''; noting = node }}><StickyNote size={15}/></button>
+                  onclick={() => { error = ''; note = data!.notes[node.path] ?? ''; noting = node }}><Pencil size={15}/></button>
                 <button class="icon" aria-label={'Remove ' + node.path} title="Remove"
                   onclick={() => { error = ''; removing = node }}><Trash2 size={15}/></button>
               </div>
@@ -256,7 +256,7 @@
   <Dialog title={node.file ? 'Remove this test file?' : 'Remove this folder?'} close={() => removing = undefined}>
     <div class="fields">
       <p class="body">{node.path}{node.file ? '' : '/ · ' + files(node.count)} · {size(node.size)}</p>
-      <p class="small dim">Removed here and from every machine that has it. There is no copy to bring back.</p>
+      <p class="small dim">Machines that have it drop it at their next run. There is no copy to bring back.</p>
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="actions">
         <Button data-focus onclick={() => removing = undefined}>Cancel</Button>
@@ -274,7 +274,7 @@
       <p class="small dim">Replaced with {upload.file.name} ({size(upload.file.size)}). The old content is not kept.</p>
       <div class="actions">
         <Button data-focus onclick={() => replacing = undefined}>Cancel</Button>
-        <Button variant="danger" disabled={busy} onclick={() => { replacing = undefined; void send([upload], true) }}>Replace</Button>
+        <Button variant="danger" disabled={busy} onclick={() => { void send([upload], true); replacing = undefined }}>Replace</Button>
       </div>
     </div>
   </Dialog>
