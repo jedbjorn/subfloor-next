@@ -277,10 +277,7 @@ async fn saved_helpers(
     login: &str,
 ) -> Api<()> {
     for (slot, policy) in next.builds() {
-        if policy.helpers.is_empty()
-            || old
-                .build(slot)
-                .is_some_and(|o| o.helpers == policy.helpers)
+        if policy.helpers.is_empty() || old.build(slot).is_some_and(|o| o.helpers == policy.helpers)
         {
             continue;
         }
@@ -318,9 +315,7 @@ pub(crate) async fn save(
         .fetch_one(&mut *tx)
         .await?;
     let (grant, own, global) = stored(&mut *tx, project, &login).await?;
-    if project != edit.project
-        || account(&app, &login) != edit.user
-        || grant != edit.expected.grant
+    if project != edit.project || account(&app, &login) != edit.user || grant != edit.expected.grant
     {
         return Err(conflict(
             "Your project or account changed. Reopen delivery defaults.",
