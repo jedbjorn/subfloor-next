@@ -27,14 +27,14 @@
   import { attention } from './attention.svelte'
 
   let { global = false }: { global?: boolean } = $props()
-  type GlobalSection = 'general' | 'defaults' | 'connections' | 'vault' | 'research' | 'server'
+  type GlobalSection = 'general' | 'defaults' | 'connections' | 'vault' | 'research' | 'analytics' | 'server'
   let globalSection = $state<GlobalSection>(ws.route.global && ws.route.global !== '1' ? ws.route.global : 'general')
   // An exposure finding's Rotate lands here while Global settings is open.
   $effect(() => { if (global && ws.route.global === 'vault') globalSection = 'vault' })
-  /** Server and Defaults are in the address too: a reload lands there again, as an update's does. */
+  /** Server, Defaults and Token analytics are in the address too: a reload lands there again, as an update's does. */
   function show(next: GlobalSection) {
     globalSection = next
-    ws.navigate({ global: next === 'server' || next === 'defaults' ? next : '1', preset: undefined })
+    ws.navigate({ global: next === 'server' || next === 'defaults' || next === 'analytics' ? next : '1', preset: undefined })
   }
   /** A vault kind whose add form opens when Vault mounts, from Research → Add key. */
   let vaultAdd = $state<string>()
@@ -128,6 +128,7 @@
           <NavItem pressed={globalSection === 'research'} onclick={() => show('research')}
             aria-describedby={areas.research === 'none' ? undefined : 'settings-research-status'}>Research{@render flag('research')}</NavItem>
           {#if ws.data!.is_owner}
+            <NavItem pressed={globalSection === 'analytics'} onclick={() => show('analytics')}>Token analytics</NavItem>
             <NavItem pressed={globalSection === 'server'} onclick={() => show('server')}
               aria-describedby={areas.server === 'none' ? undefined : 'settings-server-status'}>Server{@render flag('server')}</NavItem>
           {/if}
@@ -160,6 +161,14 @@
       <Vault add={vaultAdd} rotate={ws.route.rotate}/>
     {:else if section === 'research' && global}
       <Research addKey={vault ? kind => { vaultAdd = kind; globalSection = 'vault' } : undefined}/>
+    {:else if section === 'analytics' && global && ws.data?.is_owner}
+      {#await import('./TokenAnalytics.svelte')}
+        <p class="dim" role="status">Opening token analytics…</p>
+      {:then analytics}
+        <analytics.default/>
+      {:catch}
+        <p class="alert" role="alert">Couldn’t open token analytics. Reload this page to try again.</p>
+      {/await}
     {:else if section === 'server' && global && ws.data?.is_owner}
       <ServerUpdate/>
       <ServerTurns/>

@@ -74,6 +74,7 @@ defaults
 defaults-ui
 global-defaults
 global-defaults-ui
+token-analytics
 docs
 native-oc-questions
 browser-pack

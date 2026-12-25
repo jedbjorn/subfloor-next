@@ -159,6 +159,7 @@ try {
   else if (path === '--progress-ui') await progress(page, url, JSON.parse(verification), shot)
   else if (path === '--sprint-go-ui') await (await import('./sprint_go.mjs')).sprintGo(page, url, JSON.parse(verification), shot)
   else if (path === '--defaults-ui') await (await import('./defaults.mjs')).defaults(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--token-analytics') await (await import('./token_analytics.mjs')).tokenAnalytics(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--global-defaults-ui') await (await import('./global_defaults.mjs')).globalDefaults(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--launch-form-ui') await (await import('./launch_form.mjs')).launchForm(page, url, JSON.parse(verification), shot)
   else if (path === '--plan-first') await (await import('./plan_first.mjs')).planFirst(page, url, JSON.parse(verification), shot)

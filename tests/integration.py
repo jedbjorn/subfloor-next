@@ -1641,6 +1641,10 @@ def exercise(root):
         import defaults_ui
         defaults_ui.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--token-analytics" in sys.argv:
+        import token_analytics
+        token_analytics.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--communication" in sys.argv:
         import communication
         communication.exercise(sys.modules[__name__], project, fresh)
@@ -2333,7 +2337,7 @@ if __name__=="__main__":
     sprint_go_test = "--sprint-go" in sys.argv or "--sprint-go-ui" in sys.argv
     if sprint_go_test and len(sys.argv) != 2:
         sys.exit("Run the disposable sprint command fixture separately.")
-    defaults_test = set(sys.argv) & {"--global-defaults", "--global-defaults-ui", "--defaults", "--defaults-ui", "--select-model", "--model-list", "--families", "--families-ui"}
+    defaults_test = set(sys.argv) & {"--global-defaults", "--global-defaults-ui", "--defaults", "--defaults-ui", "--select-model", "--model-list", "--families", "--families-ui", "--token-analytics"}
     if defaults_test and len(sys.argv) != 2:
         sys.exit("Run each disposable delivery and model fixture separately.")
     references_test = set(sys.argv) & {"--references", "--references-ui", "--work-labels", "--work-labels-ui"}
