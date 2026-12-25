@@ -41,8 +41,9 @@ Checks U04 S03 S04 U08 W06
 3. To open the current repository, choose **Status → Repository**. For a local checkout, **Copy path** gives you the path on the server.
 4. Choose **Global settings** from the drawer for personal preferences and connections. Its **Defaults** set models, delivery, team size and command access once for every project. Change a project that differs in its **Settings**, where **Use global default** gives it back. **Commands** is **Approve for me** or **Full access**.
 5. Keep your provider keys in **Global settings → Vault** and one project's in its **Settings → Tokens**. They serve your own runs; the server owner also keeps project tokens such as GitHub there. Use **Rotate** to change a value. See the [token vault](workspace.md#token-vault).
+6. The server owner sees what all projects' agents used in [Global settings → Token analytics](workspace.md#token-analytics).
 
-Checks S01 U15 U16 U17 M10 M11 S11 U18 M21
+Checks S01 U15 U16 U17 U19 M10 M11 S11 U18 M21
 
 ![Personal project activity](preview/project-drawer.png)
 ![Project drawer on a phone](preview/project-drawer-phone.png)

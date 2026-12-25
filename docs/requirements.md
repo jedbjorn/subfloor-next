@@ -50,6 +50,7 @@ An available feature can still depend on a trusted Linux host, an installed harn
 | U16 | Available | Reach common preferences across projects. | Project drawer → Global settings | Change personal appearance and Markdown defaults. Check connections. Return to the same project. |
 | U18 | Available | Set how work runs once for all projects, and change only the projects that differ. | Global settings → Defaults | Set a model preset, delivery default, draft PR choice, team size and command access. A second project follows; give one project its own and take it back with Use global default. Each screen names Project, Global or Suggested. |
 | U17 | Available | Open the current repository from the app. | Status → Repository or Copy path | Use the configured GitHub project or a supported Git origin. Local-only projects offer the checkout path. Check that credentials stay out of links. |
+| U19 | Available | See what all projects' agents used. | Global settings → Token analytics | Run turns in two projects with two harnesses. The server owner sees totals, the chart, filters, periods, per-shell and per-hour rates and each day's sessions, and another member's chats without their titles. A member has no tab. |
 
 ## Work, steering and jobs
 

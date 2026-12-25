@@ -25,8 +25,8 @@ type Location = {
   output?: string
   ops?: '1'
   /** Global settings; 'server' opens its Server section (kept across the reload after an update), 'vault' the vault,
-   * 'defaults' the Defaults. */
-  global?: '1' | 'server' | 'vault' | 'defaults'
+   * 'defaults' the Defaults, 'analytics' Token analytics. */
+  global?: '1' | 'server' | 'vault' | 'defaults' | 'analytics'
   /** A vault entry whose Rotate opens (from an exposure finding). */
   rotate?: string
   research?: '1'
@@ -137,7 +137,8 @@ function readLocation(): Location {
     output: params.get('output') || undefined,
     ops: params.get('ops') === '1' ? '1' : undefined,
     global: params.get('ops') === '1' ? undefined : params.get('global') === '1' ? '1' : params.get('global') === 'server' ? 'server'
-      : params.get('global') === 'vault' ? 'vault' : params.get('global') === 'defaults' ? 'defaults' : undefined,
+      : params.get('global') === 'vault' ? 'vault' : params.get('global') === 'defaults' ? 'defaults'
+      : params.get('global') === 'analytics' ? 'analytics' : undefined,
     rotate: params.get('rotate') || undefined,
     research: params.get('research') === '1' && params.get('ops') !== '1' && !params.get('global') ? '1' : undefined,
     run: params.get('research') === '1' ? params.get('run') || undefined : undefined,
