@@ -274,9 +274,11 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
     request_id: crypto.randomUUID(), prompt: 'Check Builder again.',
     choice: { provider: 'codex', model: 'new-default' }, save_choice: true,
   })
-  await send()
+  // The page may hear of it first, and then holds the draft back by itself.
+  const calls = opsCalls.length
+  await button('Send message').click({ timeout: 2000 }).catch(() => {})
   await page.getByText('The model choice changed elsewhere.').waitFor()
-  assert.equal(opsCalls.at(-1).expected_choice.model, 'gpt-5.4')
+  for (const call of opsCalls.slice(calls)) assert.equal(call.expected_choice.model, 'gpt-5.4')
   assert.equal((await api('ops')).conversation_id, other.conversation_id)
   await page.getByRole('button', { name: /Use Codex · new-default/ }).click()
   assert.equal(await ops.inputValue(), 'Preserve this private server draft')
