@@ -162,6 +162,10 @@ def exercise(h, project, fresh):
     state = opened(run)
     head, (last,) = state["pull_request"]["head"], run["delivery"]["rounds"]
     assert git("rev-parse", head + "^{tree}") == last["tree"] and git("show", head + ":docs/notes.md") == want.strip()
+    for _ in range(300):  # It opened before review; the host brings its text up to date by itself.
+        if "reviewed by REV 1" in pulls()[-1]["body"]:
+            break
+        time.sleep(.1)
     pull = pulls()[-1]
     assert pull["title"] == "Correct addition for the project GITHUB_BOUNDARY", pull["title"]
     for sent in (pull["body"], git("log", "-1", "--format=%B", head)):
