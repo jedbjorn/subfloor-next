@@ -60,6 +60,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
     }
     if (screenshot) {
       await page.mouse.move(0, 0)
+      await page.waitForTimeout(250)  // The dialog's fade.
       await shot(screenshot)
     }
   }
@@ -105,9 +106,9 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   await prompt.fill(first)
   await lead.press('Enter')
   assert(await focused(card('Ask a question')))
+  await size(1366, 850, 'model-picker')
   await page.keyboard.press('Shift+Tab')
   assert(await focused(card('Quick fix')))
-  await size(1366, 850, 'model-picker')
   await provider.selectOption('codex')
   await pickModel(page, 'gpt-6.3-astra')
   assert.deepEqual(await effort.locator('option').evaluateAll(all => all.map(o => o.value)), ['', 'medium', 'xhigh'])

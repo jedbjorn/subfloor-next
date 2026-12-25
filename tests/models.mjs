@@ -94,7 +94,7 @@ export async function models(page, shot) {
     await shot('model-presets')
     await button('Chats').click()
     assert.equal(await message.inputValue(), draft)
-    assert.match(await lead.innerText(), /^Quick fix · /)
+    await runsOn(lead, /^Quick fix · /)
     assert(await button('Send message').isDisabled())
     await button('Use current settings').click()
     await runsOn(lead, /Claude Code.*high/)

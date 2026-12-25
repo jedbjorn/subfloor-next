@@ -2,7 +2,8 @@
   import type { Component } from 'svelte'
 
   // Two to four things to begin with, side by side: an icon, a name and one short line each, centred.
-  // In a dialog they go two by two, and `focus` starts on the chosen one. The chosen one is blue. For a switch between views use Segmented, for a list use ListRow.
+  // In a dialog they go two by two, and `focus` starts on the chosen one. The chosen one is blue.
+  // For a switch between views use Segmented, for a list use ListRow.
   type Choice = { value: T; label: string; line: string; icon: Component<{ size?: number }>; title?: string }
   let { label, choices, value, choose, disabled = false, focus = false }: {
     label: string
