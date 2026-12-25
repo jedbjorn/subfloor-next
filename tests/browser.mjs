@@ -164,6 +164,7 @@ try {
   else if (path === '--global-defaults-ui') await (await import('./global_defaults.mjs')).globalDefaults(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--launch-form-ui') await (await import('./launch_form.mjs')).launchForm(page, url, JSON.parse(verification), shot)
   else if (path === '--plan-first') await (await import('./plan_first.mjs')).planFirst(page, url, JSON.parse(verification), shot)
+  else if (path === '--redline') await (await import('./redline.mjs')).redline(page, url, JSON.parse(verification), shot)
   else if (path === '--attach-ui') await (await import('./attach.mjs')).attach(page, url, JSON.parse(verification), shot)
   else if (path === '--role-starters') await (await import('./role_starters.mjs')).roleStarters(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--project-stars') await (await import('./project_stars.mjs')).projectStars(page, browser, url, JSON.parse(verification), shot)

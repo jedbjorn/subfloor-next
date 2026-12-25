@@ -9,7 +9,7 @@
   import { active, api, ApiError, message, type Run } from './api'
   import AttachLine from './AttachLine.svelte'
   import AttachTiles from './AttachTiles.svelte'
-  import { attachments, intake } from './attach.svelte'
+  import { attachments, intake, queued } from './attach.svelte'
   import ClosedChat from './ClosedChat.svelte'
   import QuickStart from './QuickStart.svelte'
   import { giveBack, quickDraft, type Lent } from './quickStart.svelte'
@@ -230,6 +230,16 @@
   export function move(text: string) {
     put((draft.prompt.trim() ? draft.prompt.trimEnd() + '\n' : '') + text)
   }
+
+  // Comments of a redline, once the viewer it was drawn in is closed. A draft there is kept.
+  $effect(() => {
+    const text = queued[key]
+    if (!text || ws.route.output || busy || pending) return
+    untrack(() => {
+      delete queued[key]
+      move(text)
+    })
+  })
 
   function moveDraft() {
     if (ws.role === 'ADM') ask()

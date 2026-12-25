@@ -5,24 +5,29 @@
   import { about, fileUrl, size } from './attach.svelte'
   import type { ChatFile } from './api'
 
-  // What went with a message. Pictures show and open large; after the chat is closed only the names stay.
+  // What went with a message. Pictures show and open large. Of a deleted file only the name stays; a redline
+  // attached to a spec outlives its chat.
   let { files }: { files: ChatFile[] } = $props()
   let open = $state<number>()
-  let gone = $derived(files.some(f => f.deleted))
-  let pictures = $derived(files.filter(f => f.kind === 'picture' && !f.deleted))
-  let shown = $derived(pictures.map(f => ({ name: f.name, bytes: f.bytes, src: fileUrl(f.id) })))
+  let gone = $derived(files.filter(f => f.deleted))
+  let here = $derived(files.filter(f => !f.deleted))
+  let pictures = $derived(here.filter(f => f.kind === 'picture'))
+  let shown = $derived(pictures.map(f => ({
+    name: f.name, bytes: f.bytes, src: fileUrl(f.id), redline: f.redline ? { id: f.id, spec: f.spec } : undefined,
+  })))
   let blind = $derived(pictures.find(f => f.sight !== undefined))
 </script>
 
-{#if gone}
+{#if gone.length}
   <div class="gone">
-    {#each files as file (file.id)}
+    {#each gone as file (file.id)}
       <span>{#if file.kind === 'picture'}<Image size={13}/>{:else}<FileIcon name={file.name} unread={file.kind === 'raw'} size={13}/>{/if}{file.name}</span>
     {/each}
   </div>
-{:else}
+{/if}
+{#if here.length}
   <div class="sent">
-    {#each files as file (file.id)}
+    {#each here as file (file.id)}
       {#if file.kind === 'picture'}
         <button type="button" class="shot" aria-label="Open {file.name} large" title="{file.name} · {size(file.bytes)}"
           onclick={() => open = pictures.indexOf(file)}><img src={fileUrl(file.id)} alt={file.name}></button>

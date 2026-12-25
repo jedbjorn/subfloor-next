@@ -45,6 +45,15 @@ def lead(session, turn, request, prompt):
         assert ok is expect, (args, text)
         return text
 
+    if "RECORDS_REDLINE" in request:
+        # tests/redline.py: the planner saves a spec with this chat's redline.
+        name = re.search(r"name=(\S+)", request)[1]
+        spec = {"action": "save_document", "title": "Drawn spec", "body": "As drawn.", "document_kind": "spec",
+                "feature": int(numbers["feature"])}
+        assert "your files folder" in change(False, **spec, redlines=["not-there.png"])
+        text = change(**spec, redlines=[name])
+        assert "1 redline attached" in text, text
+        return " Redline attached."
     if "RECORDS_FLAGS" in request:
         # A role that does not close flags says what became of one.
         n1, n2 = int(numbers["fixed"]), int(numbers["same"])

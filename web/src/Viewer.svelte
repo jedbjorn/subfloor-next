@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import Eye from '@lucide/svelte/icons/eye'
   import Maximize from '@lucide/svelte/icons/maximize'
   import ZoomIn from '@lucide/svelte/icons/zoom-in'
@@ -17,6 +18,10 @@
   import { instructionFile } from './instructions'
   import OutputRetention from './OutputRetention.svelte'
   import { workspace as ws } from './workspace.svelte'
+  import { compact } from './viewport.svelte'
+  import MarkupTools from './MarkupTools.svelte'
+  import MarkupStage from './MarkupStage.svelte'
+  import { Markup } from './markup.svelte'
   import { Button } from './lib/ui'
 
   let { output }: { output?: Output } = $props()
@@ -28,7 +33,17 @@
   let instructions = $derived(output?.kind === 'markdown' && instructionFile(output.name))
   let converter = $state(untrack(() => output?.kind === 'markdown' && !instructions))
   let expired = $derived(output && unavailable(output))
+  // Marking up is for a mouse or a pen on a wide screen.
+  const touch = new MediaQuery('(hover: none) and (pointer: coarse)')
+  const markup = new Markup()
+  let marking = $derived(!!output && output.kind === 'image' && ready && !expired && !error && !!ws.thread && !compact.current && !touch.current)
   function close() { ws.closeOutput() }
+  // Back in the chat the picture belongs to, where it now waits in the message box.
+  function added() {
+    const route = ws.route
+    if (route.tab === 'Chats' && !route.review && !route.research && !route.ops && !route.global) close()
+    else ws.openThread(ws.thread!.id)
+  }
   function failed() { error = 'This output is unavailable or cannot be displayed.' }
 
   $effect(() => {
@@ -68,7 +83,7 @@
     {/snippet}
   </Converter>
 {:else}
-  <Dialog title={output?.name ?? 'Output unavailable'} {close} {footer} large>
+  <Dialog title={output?.name ?? 'Output unavailable'} {close} {footer} large middle={marking ? tools : undefined}>
     {#snippet actions()}
       {#if ready && output && !expired}
         {#if output.kind === 'image' && !error}
@@ -92,6 +107,8 @@
       </div>
     {:else if !ready}
       <div class="empty">Loading {output.name}…</div>
+    {:else if marking}
+      <MarkupStage {markup} src={output.url} name={output.name} {zoom} onerror={failed} done={added}/>
     {:else if output.kind === 'image'}
       <div class="image">
         <img src={output.url} alt={output.name} onerror={failed} style:width={zoom * 100 + '%'} style:height={zoom * 100 + '%'}/>
@@ -108,6 +125,8 @@
     {/if}
   </Dialog>
 {/if}
+
+{#snippet tools()}<MarkupTools {markup}/>{/snippet}
 
 <style>
   video, iframe, .image { display: block; width: 100%; height: 100%; border: 0 }
