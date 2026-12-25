@@ -51,8 +51,14 @@
   // Editing an ID clears its effort. Require fresh consent for a new one.
   $effect(() => { if (!canFollow) following = false })
   let busy = $state(false)
+  // The row just saved says so for a moment, beside where its value is from.
   let saved = $state<Role>()
   let error = $state('')
+  $effect(() => {
+    if (!saved) return
+    const timer = setTimeout(() => saved = undefined, 2500)
+    return () => clearTimeout(timer)
+  })
 
   // What the project itself has saved, which is what a save is checked against.
   function snapshot() {
@@ -163,9 +169,8 @@
           <div class="row buttons">
             {#if saved === role}
               <small class="row" role="status"><Status state="done" label="Saved" size="dense" written/></small>
-            {:else}
-              <SourceLine source={source(role, workload)}/>
             {/if}
+            <SourceLine source={source(role, workload)}/>
             <Button aria-label={'Edit ' + role + ' preset'} onclick={() => edit(role)}><Pencil size={14}/> Edit</Button>
           </div>
         </div>

@@ -41,8 +41,10 @@
     return () => controller.abort()
   })
   let verify = $state(initial?.verify ?? '')
-  // Command access: the project's own choice, or the global default.
-  let commands = $state<CommandMode | null>(initial?.commands ?? null)
+  // Command access: the project's own choice, or the global default. It is
+  // stored at once, apart from the fields that wait for Save changes.
+  let commands = $derived<CommandMode | null>(project?.commands ?? null)
+  let commandsError = $state('')
   let serverCommands = $derived(ws.data?.commands_default ?? 'approve')
   let shownCommands = $derived(commands ?? serverCommands)
   // A new project starts with the global team size.
@@ -58,9 +60,27 @@
   let error = $state('')
   let saved = $state(false)
   let changed = $derived(!project || name !== project.name || dev !== project.dev ||
-    verify !== project.verify || mode !== project.mode || commands !== (project.commands ?? null))
+    verify !== project.verify || mode !== project.mode)
   let readonly = $derived(project && project.role !== 'admin')
   let needsCommand = $derived(!!project?.check_labels?.length && !verify.trim())
+
+  async function chooseCommands(next: CommandMode | null) {
+    const saved = project!
+    commands = next
+    busy = true
+    commandsError = ''
+    try {
+      // The rest as it is saved: what is typed above stays unsaved.
+      await api('/projects/' + saved.id, { name: saved.name, verify: saved.verify, mode: saved.mode,
+        environment_revision: saved.environment_revision, target_id: saved.machine_id, commands: next })
+      await ws.refresh()
+    } catch (e) {
+      commands = saved.commands ?? null
+      commandsError = message(e)
+    } finally {
+      busy = false
+    }
+  }
 
   async function save(event: SubmitEvent) {
     event.preventDefault()
@@ -85,7 +105,6 @@
         target = result.machine_id
         revision = result.environment_revision
         verify = result.verify
-        commands = result.commands ?? null
         await ws.refresh()
         saved = true
       } else {
@@ -137,11 +156,12 @@
       <div class="row wrap">
         <span class="mode grow">Commands</span>
         <SourceLine source={commands === null ? ws.data!.server_defaults.sources.commands : 'project'}
-          reset={commands === null || readonly ? undefined : () => commands = null}/>
+          disabled={busy} reset={commands === null || readonly ? undefined : () => chooseCommands(null)}/>
       </div>
-      <Segmented label="Commands" fill class="commands" disabled={readonly}
-        value={shownCommands} onchange={value => commands = value} options={commandModes}/>
+      <Segmented label="Commands" fill class="commands" disabled={readonly || busy}
+        value={shownCommands} onchange={chooseCommands} options={commandModes}/>
       <small>{commandHints[shownCommands]}</small>
+      {#if commandsError}<p class="line" role="alert"><Status state="failed" label={commandsError} written/></p>{/if}
       {#if project}<AllowedCommands project={project.id}/>{/if}
     </div>
     <div class="field">

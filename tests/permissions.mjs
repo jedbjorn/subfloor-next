@@ -22,6 +22,12 @@ export async function permissions(page, url, { project, conversation, waiting, s
     }
   }
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
+  const stored = async mode => {
+    for (let i = 0; (await mine()).commands !== mode; i++) {
+      assert.ok(i < 60, 'The project never stored ' + mode)
+      await page.waitForTimeout(250)
+    }
+  }
 
   // Project settings: two choices, following the global default until one is chosen.
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -38,13 +44,22 @@ export async function permissions(page, url, { project, conversation, waiting, s
   assert.equal(await button('Approve for me', control).getAttribute('aria-pressed'), 'true')
   await field.getByText('Agents run commands themselves. Risky ones come to you in Check in.').waitFor()
   await capture(field, 'project-light')
+  // The click stores it; a name still being typed waits for Save changes.
+  const name = page.getByRole('textbox', { name: 'Project name', exact: true })
+  const before = (await mine()).name
+  await name.fill(before + ' draft')
   await button('Full access', control).click()
   await field.getByText('Project', { exact: true }).waitFor()
   assert.equal(await button('Full access', control).getAttribute('aria-pressed'), 'true')
   await field.getByText('Agents run any command without asking. Credentials stay hidden.').waitFor()
-  await button('Save changes').click()
-  await page.getByText('Saved', { exact: true }).waitFor()
-  assert.equal((await mine()).commands, 'full')
+  await stored('full')
+  assert.equal((await mine()).name, before)
+  assert.equal(await name.inputValue(), before + ' draft')
+  assert(await button('Save changes').isEnabled())
+  await page.reload()
+  await field.getByText('Project', { exact: true }).waitFor()
+  assert.equal(await button('Full access', control).getAttribute('aria-pressed'), 'true')
+  assert(await button('Save changes').isDisabled())
   await capture(field, 'project-full-light')
   await theme('Dark')
   await control.waitFor()
@@ -56,9 +71,8 @@ export async function permissions(page, url, { project, conversation, waiting, s
   assert.deepEqual(overflow, [])
   await capture(field, 'project-full-phone')
   await follow.click()
-  await button('Save changes').click()
-  await page.getByText('Saved', { exact: true }).waitFor()
-  assert.equal((await mine()).commands, null)
+  await stored(null)
+  await field.getByText('Global', { exact: true }).waitFor()
 
   // Global settings → Defaults: the owner sets the global default; projects follow it.
   await page.setViewportSize({ width: 1440, height: 900 })
