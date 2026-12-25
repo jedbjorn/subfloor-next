@@ -263,6 +263,8 @@ struct Memory {
     later: HashMap<Uuid, (Instant, u32)>,
     /// By run: where the default branch was, and the commit with its tree.
     seen: HashMap<Uuid, (String, Option<String>)>,
+    /// In this look: where each project's default branch is.
+    tips: HashMap<PathBuf, String>,
 }
 
 impl Memory {
@@ -278,7 +280,14 @@ impl Memory {
         let (Some(base), Some(tree)) = (base, tree) else {
             return Ok(None);
         };
-        let tips = keep::default_tips(repo).await;
+        let tips = match self.tips.get(repo) {
+            Some(tips) => tips.clone(),
+            None => {
+                let tips = keep::default_tips(repo).await;
+                self.tips.insert(repo.to_owned(), tips.clone());
+                tips
+            }
+        };
         if let Some((then, found)) = self.seen.get(&run)
             && *then == tips
         {
@@ -321,6 +330,7 @@ pub(crate) async fn worker(app: App, mut stop: watch::Receiver<bool>) {
 }
 
 async fn look(app: &App, memory: &mut Memory) -> Result<()> {
+    memory.tips.clear();
     let root = folder(app);
     // Names of our own only; whatever else is there is not ours.
     let mut chats = Vec::new();
@@ -354,6 +364,22 @@ async fn look(app: &App, memory: &mut Memory) -> Result<()> {
                 eprintln!("Kept the worktree of chat {} for now: {error:#}", chat.id);
                 memory.failed(chat.id);
             }
+        }
+    }
+    let saved: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT conversation_id FROM worktree_states WHERE restored_at IS NULL AND tree IS NOT NULL",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for chat in facts(&app.db, &saved).await? {
+        if !memory.waits(chat.id)
+            && let Err(error) = settle(app, memory, &chat).await
+        {
+            eprintln!(
+                "Kept the saved files of chat {} for now: {error:#}",
+                chat.id
+            );
+            memory.failed(chat.id);
         }
     }
     let there: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM conversations WHERE id=ANY($1)")
@@ -402,17 +428,60 @@ async fn tidy(app: &App, memory: &mut Memory, chat: &Facts) -> Result<()> {
     let repo = tokio::fs::canonicalize(&chat.path)
         .await
         .context("The project folder is not there")?;
-    let mut landed = None;
-    if chat.merged {
-        landed = Some(merge_of(app, chat, &repo).await?);
-    } else if let Some(run) = chat.whole_run {
-        let (base, tree) = (chat.whole_base.as_deref(), chat.whole.as_deref());
-        landed = memory.landed(&repo, run, base, tree).await?;
-    }
+    let landed = landed(app, memory, chat, &repo).await?;
     if chat.due(landed.is_some()) == Due::No {
         return Ok(());
     }
     remove(app, chat, &repo, &path, landed).await
+}
+
+/// Work that was merged after its worktree was saved and removed: when there
+/// is nothing in what was saved but that work, the chat goes on from the merge.
+async fn settle(app: &App, memory: &mut Memory, chat: &Facts) -> Result<()> {
+    let whole: Option<bool> = sqlx::query_scalar(
+        "SELECT tree=$2 FROM worktree_states WHERE conversation_id=$1 AND restored_at IS NULL",
+    )
+    .bind(chat.id)
+    .bind(&chat.tree)
+    .fetch_optional(&app.db)
+    .await?
+    .flatten();
+    if whole != Some(true) || chat.due(true) == Due::No {
+        return Ok(());
+    }
+    let repo = tokio::fs::canonicalize(&chat.path).await?;
+    let Some(landed) = landed(app, memory, chat, &repo).await? else {
+        return Ok(());
+    };
+    let slot = slot(chat.id);
+    let _turn = slot.lock().await;
+    // The refs of it go with the next look at the project's.
+    sqlx::query(
+        "UPDATE worktree_states SET landed=$2,base=NULL,head=NULL,tree=NULL,patch=NULL,brought=NULL
+         WHERE conversation_id=$1 AND restored_at IS NULL",
+    )
+    .bind(chat.id)
+    .bind(landed)
+    .execute(&app.db)
+    .await?;
+    Ok(())
+}
+
+/// The commit of the default branch that has the chat's last work, if any.
+async fn landed(
+    app: &App,
+    memory: &mut Memory,
+    chat: &Facts,
+    repo: &Path,
+) -> Result<Option<String>> {
+    if chat.merged {
+        return Ok(Some(merge_of(app, chat, repo).await?));
+    }
+    let Some(run) = chat.whole_run else {
+        return Ok(None);
+    };
+    let (base, tree) = (chat.whole_base.as_deref(), chat.whole.as_deref());
+    memory.landed(repo, run, base, tree).await
 }
 
 /// A commit this clone has with the merged work in it.
@@ -425,11 +494,9 @@ async fn merge_of(app: &App, chat: &Facts, repo: &Path) -> Result<String> {
     // Merged on GitHub, or the fetch after the merge did not work out.
     let run = chat.whole_run.context("No run")?;
     let project = parallel::project(app, run).await?;
-    let have = keep::place_of(&folder(app).join(chat.id.to_string()))
-        .await?
-        .base;
+    let have = chat.whole_base.as_deref().context("No base commit")?;
     let merges: Vec<_> = chat.merge_sha.iter().cloned().collect();
-    parallel::default_branch(app, &project, &have, &merges)
+    parallel::default_branch(app, &project, have, &merges)
         .await
         .context("The merge is not on this computer yet")
 }

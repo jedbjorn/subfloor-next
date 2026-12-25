@@ -454,6 +454,18 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     print("✓ A closed chat's worktree is saved, removed and put back exactly: binary, new, deleted, renamed and executable"
           " files, a link and a commit on no branch. The work then goes on to its merge.", flush=True)
 
+    # ---- Merged once its worktree was saved: the chat goes on from the merge
+    run = built({"afterwards.txt": "afterwards\n"})
+    close(run)
+    tidy(run)
+    assert state(run)["tree"] == run["delivery"]["rounds"][-1]["tree"] and len(chat_refs(run)) == 2
+    sha = land(run)
+    until(lambda: state(run)["landed"] == sha and state(run)["patch"] is None, what="the merge on record")
+    until(lambda: not chat_refs(run), what="its refs gone")
+    ask(run)
+    assert git("rev-parse", "HEAD", at=folder(run)) == git("rev-parse", "refs/worktree/subfloor-base", at=folder(run)) == sha
+    print("✓ Work merged after its worktree was saved goes on from the merge.", flush=True)
+
     # ---- Seven quiet days, also with a question that waits
     run = built({"quiet.txt": "quiet\n"})
     was = dirty(run)
