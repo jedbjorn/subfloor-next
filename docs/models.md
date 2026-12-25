@@ -22,7 +22,7 @@ To have every role run on Codex with `SF_MODEL` and `SF_EFFORT` instead, start t
 
 ## Choose a lead
 
-A new chat begins with [what the role can do](delivery.md#start-with-a-card). Each card picks the preset that fits its task. Change it with the workload and the model below the composer: that keeps the task and the mode you already selected. A Build uses the [delivery default](delivery.md#delivery-defaults) for its workload.
+A new chat begins with [what the role can do](delivery.md#start-with-a-card). Each card picks the preset that fits its task. Change it with the workload and the model below the composer: that keeps the task and the mode you already selected. A Build uses the [delivery default](delivery.md#delivery-defaults) for its workload. Until you pick a preset yourself, a new chat uses **Ask a question** for an Ask and **Quick fix** for a Build.
 
 Select the model beside the composer. **Search models** can find a provider, model ID, model name, role, workload or source. It includes saved primary and fallback choices across this project, earlier leads from this chat, the models Codex and Claude Code [list for your account](#where-model-lists-come-from) and compatible [OpenCode choices](#configure-opencode). Below the search, **Model** offers the same harness models by name, with the ID each one saves. **Other…** accepts any ID the installed CLI takes, such as a model released after the list was read. Your installed harness and account determine which choices work.
 
