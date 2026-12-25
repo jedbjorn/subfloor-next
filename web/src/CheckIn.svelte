@@ -28,6 +28,8 @@
   import { roleName as askerName } from './questions'
   import { opsQuestions, projectQuestions, unsentAmong } from './questions.svelte'
   import { ops } from './ops.svelte'
+  import { attention } from './attention.svelte'
+  import { fileDate, fileSize } from './output'
 
   let { visit, research, leave }: {
     visit: (item: CheckItem, review?: boolean) => void
@@ -46,6 +48,8 @@
   let error = $state('')
   let saving = $state('')
   let failure = $state('')
+  // Feature files three days or less from deletion: the reminders.
+  let going = $derived(attention.items.filter(i => i.area === 'evidence'))
 
   // Only a full workspace update changes receivedAt. Assistant text can
   // stream independently, without causing another check-in request.
@@ -72,6 +76,12 @@
     })
     return () => controller.abort()
   })
+
+  // Its feature, where the files and Move all are.
+  function openEvidence(project: string, feature: string) {
+    leave?.()
+    ws.navigate({ project, tab: 'Roadmap', feature, conversation: undefined, draft: undefined, context: undefined, stream: undefined })
+  }
 
   // A thread that stopped waking opens the chat of the role that wrote, else the other.
   function openThread(wait: MessageWait) {
@@ -163,6 +173,25 @@
         Exposed secrets <span class="mono dim">{open}</span></h3>
       {#each items.exposures as finding (finding.id)}
         <ExposureCard {finding} onrotate={leave}/>
+      {/each}
+    </section>
+  {/if}
+  {#if going.length}
+    <section aria-label="Files to be deleted">
+      <h3 class="row"><Status state={going.some(i => i.level === 'red') ? 'blocked' : 'waiting'} size="heading" decorative written label=""/>
+        Files to be deleted <span class="mono dim">{going.length}</span></h3>
+      {#each going as item (item.evidence!.feature)}
+        {const due = $derived(item.evidence!)}
+        <Card as="article" class="item" aria-label={'Feature ' + due.number + ' files'}>
+          <div class="row">
+            <div class="grow">
+              <h4>Feature #{due.number} · {due.title}</h4>
+              <p class="dim small">{ws.data?.projects.find(p => p.id === item.project)?.name} ·
+                {due.files} {due.files === 1 ? 'file' : 'files'} · {fileSize(due.bytes)} · deleted on {fileDate(new Date(item.until! * 1000).toISOString())}</p>
+            </div>
+            <button class="link open" onclick={() => openEvidence(item.project!, due.feature)}>Open <ArrowRight size={14}/></button>
+          </div>
+        </Card>
       {/each}
     </section>
   {/if}

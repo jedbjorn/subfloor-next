@@ -371,7 +371,7 @@
             <p class="warn small">Review requires a saved check.</p>
           {/if}
           {#if hasDrive}
-            <details><summary>Saved scenario · Proof expires in 24h</summary><code>{project.live_drive}</code></details>
+            <details><summary>Saved scenario · Proof goes after 72h; a feature’s, 7 days after it is done</summary><code>{project.live_drive}</code></details>
           {/if}
           {#if !setup && (!hasDrive || !hasCheck)}<DevSetup {pause}/>{/if}
         </div>
