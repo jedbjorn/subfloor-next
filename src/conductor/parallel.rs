@@ -524,7 +524,7 @@ async fn lines(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<Vec<Line>
 }
 
 #[derive(sqlx::FromRow)]
-pub(super) struct Project {
+pub(crate) struct Project {
     pub(super) id: Uuid,
     pub(super) path: String,
     repository: Option<String>,
@@ -533,7 +533,7 @@ pub(super) struct Project {
 }
 
 /// Where the sprint's project and its own checkout are.
-pub(super) async fn project(app: &App, id: Uuid) -> Result<Project> {
+pub(crate) async fn project(app: &App, id: Uuid) -> Result<Project> {
     Ok(sqlx::query_as::<_, Project>(
         "SELECT p.id,p.path,g.repository,g.revision,r.worktree FROM runs r
          JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id
@@ -562,6 +562,7 @@ async fn tend(app: &App, id: Uuid) -> Result<()> {
         super::advance_one(app, id).await?;
         return Ok(());
     }
+    crate::worktrees::open_for(app, id).await?;
     let project = project(app, id).await?;
     let (repo, own) = (
         PathBuf::from(&project.path),
@@ -622,7 +623,7 @@ async fn tend(app: &App, id: Uuid) -> Result<()> {
 
 /// The default branch as GitHub has it now, fetched, with every merge the
 /// host knows of in it.
-pub(super) async fn default_branch(
+pub(crate) async fn default_branch(
     app: &App,
     project: &Project,
     have: &str,

@@ -103,7 +103,7 @@ On the server, open **Admin → Server → Output storage**. Choose **Check disk
 - **Available space** measures the filesystem holding the server state. Another service, a backup or a provider cache on the same filesystem can use that space.
 - **Database** includes stored outputs and space PostgreSQL can reuse. After proof expires, the output allowance recovers on cleanup. The database files may stay the same size. Adding these two readings would count data twice.
 - **Outputs** shows what is kept, waiting for cleanup, expiring in the next day and due later. Choose **My kept outputs** to see your largest saved files in this project. [Check the original deadline](delivery.md#keep-a-finished-output) first. Download anything you still need.
-- **Worktrees** estimates disk blocks used by regular files in registered conversation worktrees. It skips linked directories and other mounted filesystems. Hidden paths and file contents stay out of the report. You can see names only for your own conversations in the project.
+- **Worktrees** estimates disk blocks used by regular files in the conversation worktrees that are there. They [go by themselves](delivery.md#worktrees-go-by-themselves). It skips linked directories and other mounted filesystems. Hidden paths and file contents stay out of the report. You can see names only for your own conversations in the project.
 
 A warning means that under 64 MiB is left for outputs, or under 32 MiB for kept files. The server also warns below 64 MiB free on the state volume. Allow more space for PostgreSQL, tools and builds.
 

@@ -1461,6 +1461,35 @@ pub async fn patch(
         .into_response())
 }
 
+/// What the server saved of a merged run's worktree before it removed it.
+pub async fn leftover(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path((id, leftover)): Path<(Uuid, Uuid)>,
+) -> Api<Response> {
+    let patch = sqlx::query_scalar::<_, Vec<u8>>(
+        "SELECT l.patch FROM worktree_leftovers l JOIN runs r ON r.id=l.run_id
+         JOIN conversations c ON c.id=r.conversation_id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE l.id=$1 AND r.id=$2 AND c.owner_login=$3 AND l.patch IS NOT NULL",
+    )
+    .bind(leftover)
+    .bind(id)
+    .bind(login)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(crate::missing)?;
+    let name = format!("attachment; filename=\"subfloor-{id}-left.patch\"");
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+            (header::CONTENT_DISPOSITION, name),
+        ],
+        patch,
+    )
+        .into_response())
+}
+
 #[derive(Deserialize)]
 pub struct Decision {
     pub(crate) body: String,

@@ -1399,6 +1399,7 @@ async fn done(app: &App, f: &Follow, note: Option<&str>) -> anyhow::Result<()> {
         .bind(note)
         .execute(&app.db)
         .await?;
+    crate::worktrees::wake();
     changed(app, f.project_id).await;
     Ok(())
 }

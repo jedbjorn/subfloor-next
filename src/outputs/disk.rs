@@ -99,6 +99,7 @@ pub(super) async fn report(
         "SELECT c.id,count(*) OVER () FROM conversations c
          WHERE EXISTS (SELECT FROM runs r WHERE r.conversation_id=c.id
                        AND r.kind IN ('build','sprint') AND r.worktree<>'')
+           AND NOT EXISTS (SELECT FROM worktree_states w WHERE w.conversation_id=c.id AND w.restored_at IS NULL)
          ORDER BY c.updated_at DESC,c.id LIMIT $1",
     )
     .bind(TREES)
@@ -185,6 +186,7 @@ pub(crate) async fn by_project(app: &App, walk: bool) -> Api<Value> {
         "SELECT c.id,c.project_id FROM conversations c
          WHERE c.project_id IS NOT NULL AND EXISTS (SELECT FROM runs r WHERE r.conversation_id=c.id
                        AND r.kind IN ('build','sprint') AND r.worktree<>'')
+           AND NOT EXISTS (SELECT FROM worktree_states w WHERE w.conversation_id=c.id AND w.restored_at IS NULL)
          ORDER BY c.updated_at DESC,c.id LIMIT $1",
     )
     .bind(TREES)

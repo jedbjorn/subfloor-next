@@ -39,6 +39,8 @@ const NOT_OPENED: &str =
 const NOT_DESCRIBED: &str =
     "The branch is on GitHub, but the pull request's text wasn't updated. Try again shortly.";
 const NOW_PUBLIC: &str = "This repository was private and is public now. Try again to check everything for private details.";
+const NOT_BACK: &str =
+    "Couldn't put this chat's files back. Check the server's disk space and try again shortly.";
 const NOT_SAVED: &str = "Couldn't save the pull request here. Try again shortly.";
 
 static OPENING: Semaphore = Semaphore::const_new(2);
@@ -222,6 +224,10 @@ pub(crate) async fn open(
         let _slot = OPENING.try_acquire().map_err(|_| {
             conflict("GitHub is busy with another pull request. Try again shortly.")
         })?;
+        if let Err(error) = crate::worktrees::put_back(&app, run).await {
+            eprintln!("No pull request for run {run} yet: {error:#}");
+            return Err(conflict(NOT_BACK));
+        }
         match publish(&app, &start).await {
             Ok(()) => super::draft::settled(&app.db, run).await?,
             Err(Stop::Failed { message, .. }) => return Err(conflict(&message)),

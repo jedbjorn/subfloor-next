@@ -286,7 +286,20 @@ Approved work also settles its Roadmap card. If the Live drive passed on the fin
 
 A stalled or failed delivery retains the round evidence in Review. Only a concluded full sprint has the final HTML report endpoint. A full sprint creates a read-only copy of its governing spec and a documentation record. The documentation also says why the result is built this way: the decisions it follows and what review changed. Existing drafts and newer edits are preserved. In **Docs**, use the **Frozen docs and specs** filter to read the closed spec or choose **New draft** to continue from it. Future active context excludes frozen and retired specs. Documentation belongs to the project. Its content should be reviewed before sharing outside the project. Flags can be opened and resolved in the normal project planning view.
 
-Subfloor cleans up temporary check, live-drive and inspection resources and processes. It preserves conversation worktrees, saved history and patches so you can inspect or keep unapplied work. A candidate, check result, REV verdict and concluded record are separate evidence and judgment. Operator release authority stays with you. Open a pull request from Git handoff, or apply approved changes via your own Git workflow after inspecting the saved patch and candidate. This release's authority ends at the dev environment.
+Subfloor cleans up temporary check, live-drive and inspection resources and processes. Saved history and patches stay, and so does work that is not merged. A chat's worktree goes [once it is not needed](#worktrees-go-by-themselves). A candidate, check result, REV verdict and concluded record are separate evidence and judgment. Operator release authority stays with you. Open a pull request from Git handoff, or apply approved changes via your own Git workflow after inspecting the saved patch and candidate. This release's authority ends at the dev environment.
+
+### Worktrees go by themselves
+
+The server clears a chat's worktree away without a question or an agent turn. The chat, its patches, reports and outputs stay as they are, and the next turn gets its folder back at the same path.
+
+- **Merged work**: right after the merge, once the integration check and PLN's conclusion are through. A pull request merged on GitHub counts, and so does work you merged by hand when its approved files are a commit of the local default branch. The units of a sprint and its private branch go too. The next turn starts from the current default branch.
+- **Other work**: when you close the chat, or after seven days without a turn. The server first saves its state, checks that the saved patch gives exactly the same files, and puts them back when the chat goes on or you open a pull request. A chat's saved work has no end date.
+
+Changes in merged work that are neither in the merge nor in the run's patch are saved as one patch for 30 days: download it in **Review**. Over 64 MiB, or with a value of the vault in it, they go, and Review names the files with their sizes. Other work over that size, or with a Git repository or changed submodule of its own inside, keeps its worktree. Ignored files such as dependencies, build output and `.env` files are never saved: install or create them again. A commit on no branch is kept, a staged state is not.
+
+Files under `shared/` that Git does not have go to `shared/` in the project's own checkout, at the same path. Nothing there is overwritten: a different file of that name gets the start of the chat's ID in its name. They are for a little while, so the server removes each 30 days later unless it was changed.
+
+A worktree in use is left alone: a turn, a background job or a check, an open terminal in it, or a question that waits for you, for up to seven days. What cannot be removed or saved now is tried again later. The server only touches worktrees and refs it made itself.
 
 ### Private details
 

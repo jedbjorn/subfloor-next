@@ -135,7 +135,7 @@ Checks M20 D20 U13
 ## Ask, build and review
 
 1. In **Chats → DEV → New chat → Ask**, try “Where does this project calculate the total?” Ask runs commands to find out and never edits files. For test suggestions, ask ADM.
-2. For a quick change, select **DEV → Build**. Sending the request starts one DEV turn and any saved check. The first edit uses a separate worktree from committed HEAD. Follow-ups keep that worktree. Uncommitted edits stay in the source checkout.
+2. For a quick change, select **DEV → Build**. Sending the request starts one DEV turn and any saved check. The first edit uses a separate worktree from committed HEAD. Follow-ups keep that worktree until the work is merged. Uncommitted edits stay in the source checkout.
 3. To add a reviewer in Solo or Team, choose **Review & Live drive → Independent review with REV** before sending. Confirm the saved check and REV model. Optionally add [Live drive](#set-up-live-drive). Choose **Apply options**.
 4. Send the message. It appears under **Sprints → Builds** as a numbered quick fix. Every harness can use its own sub-agents. Open **Review changes** to inspect the result.
 
@@ -693,7 +693,7 @@ Checks O01 O02 O06 O07 O08
 1. From the local server as owner, open **Admin → Server → Output storage → Check disk usage**. You can also use `./scripts/subfloor cli disk`.
 2. Read **Free on state volume** first. The database already includes stored outputs. Expired bytes become reusable after cleanup. Database files can stay the same size.
 3. Check what will expire in the next 24 hours. Choose **My kept outputs** for your largest retained files here. [Review the deadline](#save-a-finished-file) before releasing one.
-4. To investigate a large worktree, follow its chat link. A partial result can omit files or whole conversations. Nothing is deleted by this check.
+4. To investigate a large worktree, follow its chat link. A partial result can omit files or whole conversations. Nothing is deleted by this check. The server clears worktrees away [by itself](delivery.md#worktrees-go-by-themselves).
 
 Checks O02 O06 O07 O08 S01
 

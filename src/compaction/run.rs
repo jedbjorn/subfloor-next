@@ -290,6 +290,7 @@ async fn attempt(app: &App, id: Uuid) -> Result<()> {
         return Ok(());
     }
     let session = job.session_id.context("The chat has no saved session.")?;
+    crate::worktrees::open(app, job.conversation_id).await?;
     // The directory the session ran in: the chat's worktree, or the project
     // checkout for a read-only chat that never needed one.
     let tree = app

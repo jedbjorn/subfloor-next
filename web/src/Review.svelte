@@ -10,6 +10,7 @@
   import HelperReceipt from './HelperReceipt.svelte'
   import Timeline from './Timeline.svelte'
   import Dialog from './Dialog.svelte'
+  import Leftovers from './Leftovers.svelte'
   import { changedDev, outcome, workLabel } from './delivery'
   import { featureLabel } from './references'
   import { openFeature } from './planView'
@@ -60,6 +61,7 @@
       <Button aria-haspopup="dialog" onclick={() => handoff = run.id}><GitBranch size={14}/> Git handoff</Button>
     {/if}
   </div>
+  {#if run.leftovers}<Leftovers run={run.id} leftovers={run.leftovers}/>{/if}
   {#if run.feature_ref || run.feature_id}
     <div class="scope">
       {#if run.feature_id && ws.plan.features.some(f => f.id === run.feature_id)}

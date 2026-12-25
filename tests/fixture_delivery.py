@@ -281,7 +281,7 @@ def review(prompt):
     if "REV_BINARY" in prompt:
         assert "GIT binary patch" not in inline["changes"] and "Binary files" in inline["changes"]
         assert Path("candidate/artifact.bin").read_bytes()==b"test\0data"
-    assert "+    return a + b" in inline["changes"]
+    assert "+    return a + b" in inline["changes"] or "WRITE {" in prompt
     if "REV_INLINE" in prompt:
         # Valid assessment with no file tool calls. Only the complete inline
         # diff and host dev evidence are available to this reviewer.

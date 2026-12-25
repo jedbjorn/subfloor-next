@@ -226,10 +226,11 @@ pub(crate) async fn reopen(app: &App, id: Uuid) -> Result<()> {
     let Some(failing) = crate::github::draft::red(app, id, &round.tree, false).await else {
         return Ok(());
     };
-    if plan.repairs == 0
-        || round.judged(&failing)
-        || !runner::worktree_is(std::path::Path::new(&worktree), &round.tree).await
-    {
+    if plan.repairs == 0 || round.judged(&failing) {
+        return Ok(());
+    }
+    crate::worktrees::open_for(app, id).await?;
+    if !runner::worktree_is(std::path::Path::new(&worktree), &round.tree).await {
         return Ok(());
     }
     let mut tx = app.db.begin().await?;
