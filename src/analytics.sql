@@ -33,15 +33,19 @@ counts AS (
         ORDER BY s.started_at DESC LIMIT 1
     ) s ON true
   UNION ALL
-    SELECT c.id, c.project_id, c.role, c.lane, c.role, c.title, c.owner_login,
-        k.provider, k.model, k.started_at, k.finished_at, coalesce(k.finished_at, k.created_at),
+    -- A compaction records the model as asked, such as an alias: the turn it
+    -- follows has the model that answered, and the seat the chat had then.
+    SELECT c.id, c.project_id, c.role, coalesce(r.lane, c.lane), c.role, c.title, c.owner_login,
+        k.provider, coalesce(u.model, k.model), k.started_at, k.finished_at, coalesce(k.finished_at, k.created_at),
         k.input_tokens, k.cached_input_tokens, k.cache_write_input_tokens, k.output_tokens, NULL, NULL
     FROM chat_compactions k
     JOIN conversations c ON c.id = k.conversation_id
+    LEFT JOIN runs r ON r.id = k.run_id
+    LEFT JOIN model_usage u ON u.run_id = r.id AND u.step = 'lead'
     WHERE num_nonnulls(k.input_tokens, k.output_tokens) > 0
   UNION ALL
     -- The note a chat writes when it closes, on its last turn's model.
-    SELECT c.id, c.project_id, c.role, c.lane, c.role, c.title, c.owner_login,
+    SELECT c.id, c.project_id, c.role, coalesce(r.lane, c.lane), c.role, c.title, c.owner_login,
         r.provider, u.model, k.started_at, k.finished_at, coalesce(k.finished_at, k.created_at),
         k.input_tokens, k.cached_input_tokens, k.cache_write_input_tokens, k.output_tokens, NULL, NULL
     FROM chat_closings k
@@ -51,12 +55,14 @@ counts AS (
     WHERE num_nonnulls(k.input_tokens, k.output_tokens) > 0
   UNION ALL
     -- Research started without a chat belongs to no role.
-    SELECT coalesce(c.id, x.id), coalesce(c.project_id, x.project_id), c.role, c.lane, c.role,
-        c.title, x.login, x.lead->>'provider', x.lead->>'model', x.started_at, x.finished_at,
+    SELECT coalesce(c.id, x.id), coalesce(c.project_id, x.project_id), c.role, coalesce(r.lane, c.lane),
+        c.role, c.title, x.login, x.lead->>'provider', coalesce(x.lead->>'resolved', x.lead->>'model'),
+        x.started_at, x.finished_at,
         coalesce(x.finished_at, x.created_at),
         x.input_tokens, NULL, NULL, x.output_tokens, NULL, NULL
     FROM research_runs x
     LEFT JOIN conversations c ON c.id = x.conversation_id
+    LEFT JOIN runs r ON r.id = x.parent_run_id
     WHERE num_nonnulls(x.input_tokens, x.output_tokens) > 0
   UNION ALL
     -- A helper's consultation, inside the turn that asked.

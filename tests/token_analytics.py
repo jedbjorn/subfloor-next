@@ -67,7 +67,7 @@ def seed(h, project, fresh):
     wrote = run(h, docs, "claude", "claude-opus-5", at(0, 10), at(0, 12), lane=2, session_id=str(uuid.uuid4()))
     usage(h, wrote, "claude-opus-5", at(0, 12), 1000, 7000, 500, 1500)
     insert(h, "chat_compactions", conversation_id=fix, cause="manual", status="done", provider="codex",
-           model="gpt-5.2", run_id=fixed, input_tokens=1000, cached_input_tokens=800, output_tokens=200,
+           model="codex-latest", run_id=fixed, input_tokens=1000, cached_input_tokens=800, output_tokens=200,
            started_at=at(0, 11), finished_at=at(0, 11, 30))
     h.sql("UPDATE runs SET mixed_helpers=" + quote(json.dumps({"choices": [{"workload": "quick"}], "calls": [
         {"workload": "quick", "status": "complete", "provider": "codex", "model": "gpt-5.2-mini",
@@ -82,7 +82,7 @@ def seed(h, project, fresh):
            input_tokens=10, output_tokens=10, started_at=at(1, 9, 30), finished_at=at(1, 10))
     insert(h, "research_runs", login="local", seq=1, project_id=a, request_key="analytics-1",
            question="PRIVATE QUESTION", mode="native", backend="native", status="complete",
-           lead=json.dumps({"provider": "claude", "model": "claude-opus-5"}), input_tokens=700,
+           lead=json.dumps({"provider": "claude", "model": "opus", "resolved": "claude-opus-5"}), input_tokens=700,
            output_tokens=300, started_at=at(1, 13), finished_at=at(1, 14))
 
     # Two days ago, just after midnight: still the day before in UTC.
@@ -125,6 +125,26 @@ def figures(data):
     """The API's totals, summed as the page sums them."""
     keys = ("input", "output", "cache_read", "cache_write", "reasoning")
     return tuple(sum(s[k] or 0 for s in data["sessions"]) for k in keys)
+
+
+def moved_seats(h, project, api):
+    """A chat on DEV 2 yesterday and DEV 1 today: what followed yesterday's
+    turn stays on DEV 2."""
+    moved = chat(h, project, "DEV", "Moved seats")
+    before = run(h, moved, "claude", "claude-opus-5", at(1, 15), at(1, 16), lane=2)
+    usage(h, before, "claude-opus-5", at(1, 16), 1, 0, 0, 1)
+    after = run(h, moved, "claude", "claude-opus-5", at(0, 8), at(0, 9))
+    usage(h, after, "claude-opus-5", at(0, 9), 1, 0, 0, 1)
+    for table, cause in (("chat_compactions", dict(cause="manual", provider="claude")),
+                         ("chat_closings", dict(cause="new"))):
+        insert(h, table, conversation_id=moved, status="done", run_id=before, input_tokens=10, output_tokens=10,
+               started_at=at(1, 16), finished_at=at(1, 17), **cause)
+    insert(h, "research_runs", login="local", seq=2, project_id=project, conversation_id=moved,
+           parent_run_id=before, request_key="analytics-2", question="PRIVATE QUESTION", mode="native",
+           backend="native", status="complete", lead=json.dumps({"provider": "claude", "model": "claude-opus-5"}),
+           input_tokens=100, output_tokens=100, started_at=at(1, 16), finished_at=at(1, 17))
+    found = [(s["shell"], s["input"], s["output"]) for s in api()["sessions"] if s["title"] == "Moved seats"]
+    assert found == [("DEV 1", 1, 1), ("DEV 2", 121, 121)], found
 
 
 def exercise(h, project, fresh):
@@ -192,7 +212,9 @@ def exercise(h, project, fresh):
     assert other["harnesses"] == ["claude", "opencode"] and other["models"] == ["claude-opus-5", "zai/glm-6"]
     assert other["panels"]["docs"]["total"] == 1 and "features" not in other["panels"]
     assert figures(api("&harness=claude")) == (1910, 2410, 7300, 900, 0)
+    # With the compaction and the research that were asked for by an alias.
     assert figures(api("&model=gpt-5.2")) == (3200, 1700, 5800, 0, 400)
+    assert figures(api("&model=claude-opus-5")) == (1910, 2410, 7300, 900, 0)
     assert figures(api("&harness=codex&model=gpt-5.2-mini")) == (50, 50, 0, 0, 0)
     assert figures(api("&project=devops&days=30")) == (4000, 4000, 0, 0, 0)
 
@@ -205,5 +227,6 @@ def exercise(h, project, fresh):
     assert month["features"]["total"] == 2 and month["docs"]["total"] == 1, month
 
     browse("full")
+    moved_seats(h, a, api)
     print("✓ Token analytics equals the hand count, for its filters and periods, and only for the owner",
           flush=True)
