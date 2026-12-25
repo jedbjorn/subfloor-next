@@ -1,13 +1,8 @@
 import { api, ApiError, message } from './api'
 import { answered, current, submission, type Question, type QuestionDraft } from './questions'
 import { compact } from './viewport.svelte'
-
-function stored<T>(key: string, fallback: T): T {
-  try { return JSON.parse(localStorage.getItem(key) ?? '') ?? fallback } catch { return fallback }
-}
-function store(key: string, value: unknown) {
-  try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* private window: it lasts as long as the page */ }
-}
+import { used } from './projectOrder'
+import { store, stored } from './storage'
 
 /** Unsent answers on this device, whatever project or chat they belong to. */
 class Drafts {
@@ -154,6 +149,7 @@ export class Questions {
     const post = () => api<{ questions: Question[] }>('/questions/submit', body, AbortSignal.timeout(20_000))
     this.busy = true
     this.error = ''
+    if (send.length && this.project) used(drafts.user, this.project)
     try {
       const { questions } = await post().catch(e => {
         if (e instanceof ApiError && e.status < 500) throw e

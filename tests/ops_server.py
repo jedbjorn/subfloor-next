@@ -125,8 +125,11 @@ def exercise(h, root):
     assert "Connections" in offline["answer"] and not (home / "ops-inputs.jsonl").exists()
     issue, = check_in(0)["recent"]
     assert issue["id"] == offline["id"] and issue["role"] == "OPS" and "question" not in issue
-    api(f"runs/{offline['id']}/set-aside", {}, status=404)
     sql(f"UPDATE runs SET finished_at=now()-interval '25 hours' WHERE id='{offline['id']}'")
+    assert not check_in(0)["recent"]
+    sql(f"UPDATE runs SET finished_at=now() WHERE id='{offline['id']}'")
+    assert check_in(0)["recent"]
+    api(f"runs/{offline['id']}/set-aside", {})
     assert not check_in(0)["recent"]
     (home / "offline").unlink()
 

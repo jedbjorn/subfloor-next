@@ -219,7 +219,7 @@ Open **Check in** from the app header or the Linux tray. The drawer covers the p
 
 - **Questions for you** includes [open questions](#answer-questions) of every role and leads that have stopped. **Answer in chat** opens the chat that asked with its questions. For a stopped lead, choose **Reply in chat** to read the conversation. Sending starts a new paid request. Check any partial change in **Review** before choosing the next assignment.
 - **Active** opens a running or queued assignment. Use **Steer** while its lead is taking live input.
-- **Recent issues** shows blocked and failed turns from the last 24 hours. Open the chat or review to check the reason, evidence and next step. Background commands have their own **Jobs** view.
+- **Recent issues** shows blocked and failed turns from the last 24 hours. Open the chat or review to check the reason, evidence and next step. Opening it, or checking the box beside its name, dismisses it on all your devices. Background commands have their own **Jobs** view.
 
 Reviewed work stops only for a sign-in from you. Its last reply then ends with a line beginning `Question for you:`. Stopping preserves any partial candidate. The host skips further handoffs and records no successful timing outcome for the blocked turn. Once you queue another turn in that chat, the question leaves the drawer. **Set aside** hides one question while keeping the original answer in chat. Opening the drawer, setting a question aside or walking away starts no work.
 

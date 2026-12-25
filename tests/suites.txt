@@ -52,6 +52,7 @@ default-leads-ui
 leftovers
 flags
 project-rules
+project-stars
 native-clean-start
 attach
 attach-ui

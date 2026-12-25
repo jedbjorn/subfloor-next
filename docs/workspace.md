@@ -37,6 +37,8 @@ To return to v1, let active Next work finish or stop it deliberately. Preserve c
 
 Select the **Subfloor logo** at the top left. Search by name or checkout path, then choose a project. In the same window, returning to a project brings back its last page and selected chat or draft. Save anything important before reloading or quitting.
 
+Projects are listed by when you last used them on this device. **Star** one to keep it on top. Stars stay in this browser or app.
+
 The drawer summarizes your work on this server. When several things are happening, the first matching indicator wins.
 
 | Indicator | What it means |
@@ -59,7 +61,7 @@ The note is only a pointer. What is worth keeping belongs in the project's recor
 
 ## Find the right conversation
 
-In **Chats**, choose a role and select **New chat**. Each chat keeps its own history. A new chat knows [where the last one stopped](#pick-up-where-you-left-off). Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-questions) for an agent's questions or **Reply in chat** if reviewed work stopped.
+In **Chats**, choose a role and select **New chat**. Each chat keeps its own history. A new chat knows [where the last one stopped](#pick-up-where-you-left-off). Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-questions) for an agent's questions or **Reply in chat** if reviewed work stopped. To dismiss a recent issue, check its box or open it.
 
 | What you need | Where to start |
 | --- | --- |

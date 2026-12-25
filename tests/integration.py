@@ -1664,6 +1664,10 @@ def exercise(root):
         import role_starters
         role_starters.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--project-stars" in sys.argv:
+        import project_stars
+        project_stars.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--docs" in sys.argv:
         import docs
         docs.exercise(sys.modules[__name__], project, fresh)
