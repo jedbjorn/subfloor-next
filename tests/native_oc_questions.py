@@ -151,7 +151,7 @@ def exercise(h, repo):
     assert "test_add.py" in done["diff"] and "+    return a + b" in done["diff"]
     assert "a - b" in (repo/"calculator.py").read_text() and not (repo/"test_add.py").exists()
     dev, asked, read, edited, picked, repair, asked_again, written, typed = calls(BUILD)
-    assert tools(dev) - {"opencode_worktree_remove"} == tools(initial) | {"write","edit"}, tools(dev)
+    assert tools(dev) - {"opencode_worktree_remove"} == tools(initial) | oc.EDITS, tools(dev)
     assert all(c["tools"] == dev["tools"] for c in (asked,read,edited,picked,repair,asked_again,written,typed))
     assert "the host waits for the answer for a while" in outputs(asked)[0]
     assert "Keep headings compact" in str(picked["messages"][-1]) and "Keep headings compact" in str(repair["messages"])

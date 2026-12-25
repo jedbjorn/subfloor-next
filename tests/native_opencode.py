@@ -61,6 +61,9 @@ LEAD = "Look up how jobs work, then research what example.com is for."
 LONG = "Wait for the slow research to finish."
 # What an Ask and a Build have beside their file tools and Subfloor's own.
 WORK = {"shell", "webfetch", "websearch", "subagent"}
+# What a Build has on top: the edit tools, and in Approve for me the request to
+# write outside its checkout.
+EDITS = {"write", "edit", "subfloor_write_outside"}
 PROBE = "Look at everything this computer has."
 HOME = Path("/home/fixture")
 # Made-up sign-ins at the places the other two harnesses hide too, and the
@@ -486,7 +489,7 @@ def exercise(h, repo):
     assert usage["model"]=="demo/"+MODEL and usage["input_tokens"]==625 and usage["output_tokens"]==45,usage
     assert KEY not in str(h.request("models")) and KEY not in str(h.request("state"))
     tools = {t["function"]["name"] for t in CALLS[-1]["tools"]}
-    assert tools - {"opencode_worktree_remove"} == {"read","glob","grep","write","edit"} | WORK | LEAD_TOOLS,tools
+    assert tools - {"opencode_worktree_remove"} == {"read","glob","grep"} | EDITS | WORK | LEAD_TOOLS,tools
     writes=[m["content"] for m in CALLS[-1]["messages"] if m["role"]=="tool"]
     assert all("permission.rejected" in w for w in writes[1:2]), writes
     assert all(word in writes[3] for word in ("history-", "commit-refused", "outside-refused")), writes
@@ -497,7 +500,7 @@ def exercise(h, repo):
     assert done["delivery"]["rounds"][0]["verdict"] == "approved"
     seen = next(c for c in reversed(CALLS) if "Subfloor. Role REV." in str(c["messages"]))
     tools = {t["function"]["name"] for t in seen["tools"]}
-    assert "shell" in tools and not tools & {"edit", "write", "question"}, tools
+    assert "shell" in tools and not tools & (EDITS | {"question"}), tools
     ran, = [str(m["content"]) for m in seen["messages"] if m["role"] == "tool"]
     assert all(text in ran for text in ("+    return a + b", "refused", "history-", "built 5", "temporary")), ran
     assert not list((h.state/"runner-scratch").iterdir())
