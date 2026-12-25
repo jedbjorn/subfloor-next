@@ -1,5 +1,9 @@
 export type ThemeMode = 'light' | 'dark';
 
+export function isThemeMode(value: unknown): value is ThemeMode {
+	return value === 'light' || value === 'dark';
+}
+
 export interface ThemeColors {
 	bg: string;
 	'bg-2': string;
@@ -23,8 +27,9 @@ export interface ThemeTypography {
 
 export interface ThemeTokens {
 	name: string;
+	/** The mode the style was designed in. Links without `m` open it. */
 	mode: ThemeMode;
-	colors: ThemeColors;
+	palettes: Record<ThemeMode, ThemeColors>;
 	typography: ThemeTypography;
 }
 
@@ -50,5 +55,5 @@ export interface ThemeEntry {
 	id: ThemeId;
 	label: string;
 	tokens: ThemeTokens;
-	css: string;
+	css: Record<ThemeMode, string>;
 }

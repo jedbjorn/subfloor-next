@@ -1,3 +1,12 @@
+:root {
+	--code-bg: var(--text);
+	--code-text: #e8e0d0;
+}
+:root[data-mode='dark'] {
+	--code-bg: var(--bg-3);
+	--code-text: var(--text);
+}
+
 * {
 	box-sizing: border-box;
 	margin: 0;
@@ -328,8 +337,8 @@ figcaption {
 
 /* CODE BLOCKS */
 pre {
-	background: var(--text);
-	color: #e8e0d0;
+	background: var(--code-bg);
+	color: var(--code-text);
 	padding: 24px;
 	border-radius: 2px;
 	overflow-x: auto;

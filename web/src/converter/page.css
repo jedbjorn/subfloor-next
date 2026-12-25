@@ -1,5 +1,8 @@
 /* The frame owns the viewport. Keep long notes usable in every original theme. */
 html { overflow-wrap: anywhere }
+/* Scrollbars and native controls match the palette, and the frame stays see-through to the app. */
+:root { color-scheme: light }
+:root[data-mode='dark'] { color-scheme: dark }
 .tab-panel, .deck .deck-body { overflow-wrap: anywhere }
 .layout .sidebar, .deck .slide-inner, .stat-card { min-width: 0 }
 .deck .deck-head { overflow-wrap: anywhere; min-height: max-content; padding-top: 1rem }

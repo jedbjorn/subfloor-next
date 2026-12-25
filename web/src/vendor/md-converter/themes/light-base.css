@@ -1,5 +1,13 @@
 /* Shared structures for Drafting, Canopy, Sorbet and Riviera. Keep document
    typography inside the renderer so it never restyles the editor. */
+:root {
+	--code-bg: var(--text);
+	--code-text: var(--bg);
+}
+:root[data-mode='dark'] {
+	--code-bg: var(--bg-3);
+	--code-text: var(--text);
+}
 body {
 	background: var(--bg);
 	color: var(--text);
@@ -107,8 +115,8 @@ body {
 	& pre {
 		padding: 1.2rem;
 		overflow-x: auto;
-		background: var(--text);
-		color: var(--bg);
+		background: var(--code-bg);
+		color: var(--code-text);
 		text-align: left;
 		border-radius: var(--radius);
 	}

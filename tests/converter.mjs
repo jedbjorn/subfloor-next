@@ -203,8 +203,80 @@ export async function converter(page, url, data, shot) {
   await closeDoc()
   await expectFiles(0)
   assert.deepEqual(unexpected, [])
+  await appearance(page, url, data, capture, docView, docInside, select, button, expectFiles, files)
   console.log('✓ MD Converter, navigation, source isolation, files and preferences')
   await marked(page, url, data, capture, frame, button)
+}
+
+// The document follows the app's appearance, whichever palette the style was designed
+// in, and an open document changes in place.
+async function appearance(page, url, data, capture, view, inside, select, button, expectFiles, files) {
+  const themes = new URL('../web/src/vendor/md-converter/themes/', import.meta.url)
+  const tokens = id => JSON.parse(readFileSync(new URL(id + '/tokens.json', themes), 'utf8'))
+  const html = view.locator('html')
+  const prefer = async theme => assert((await page.request.post(url + '/api/preferences', { data: { theme } })).ok())
+  async function shows(style, mode) {
+    await view.locator(`html[data-style="${style}"][data-mode="${mode}"]`).waitFor({ state: 'attached' })
+    const palette = tokens(style).palettes[mode]
+    assert.deepEqual(await html.evaluate(el => {
+      const css = getComputedStyle(el)
+      return [css.getPropertyValue('--bg').trim(), css.getPropertyValue('--text').trim(), css.colorScheme]
+    }), [palette.bg, palette.text, mode], style + ' ' + mode)
+  }
+  await page.setViewportSize({ width:1280, height:800 })
+  assert.equal(tokens('riviera').mode, 'light')
+  assert.equal(tokens('terminal').mode, 'dark')
+  // Following the device: the emulated setting stands in for it.
+  await page.emulateMedia({ colorScheme: 'light' })
+  await prefer('System')
+  await page.goto(url + '/?tab=docs&project=' + data.project + '&doc=' + data.long_spec)
+  await html.locator('.tab-panel.active, .slide.active').first().waitFor()
+  for (const profile of ['Document', 'Deck']) {
+    await button(profile).click()
+    const shown = profile === 'Deck' ? '.slide.active' : '.tab-panel.active'
+    await inside(profile === 'Deck' ? 'Go to slide 4: Appendix' : 'Appendix').click()
+    await view.locator(shown).getByText('Line items stay in order.').first().waitFor()
+    for (const style of ['riviera', 'terminal']) {
+      await select('Converter style').selectOption(style)
+      await shows(style, 'light')
+      // Whichever element of this layout scrolls, move it down and keep hold of it.
+      const before = await html.evaluate(el => {
+        const doc = el.ownerDocument
+        // The blank frame is in quirks mode, where the page scrolls as its body.
+        const box = [doc.scrollingElement, ...doc.querySelectorAll('body *')].find(node => node.scrollHeight > node.clientHeight + 200
+          && (node === doc.scrollingElement || /auto|scroll/.test(getComputedStyle(node).overflowY)))
+        if (!box) return 0
+        box.scrollTop = 200
+        doc.defaultView.kept = box
+        return box.scrollTop
+      })
+      assert(before > 0, profile + ' ' + style + ' has something to scroll')
+      const view_file = files()
+      for (const mode of ['dark', 'light', 'dark']) {
+        await page.emulateMedia({ colorScheme: mode })
+        await shows(style, mode)
+        assert.equal(await html.evaluate(el => el.ownerDocument.defaultView.kept?.isConnected
+          && el.ownerDocument.defaultView.kept.scrollTop), before, profile + ' ' + style + ' kept its place')
+        await view.locator(shown).getByText('Line items stay in order.').first().waitFor()
+        await capture(`follow-${profile.toLowerCase()}-${style}-${mode}`)
+      }
+      assert.deepEqual(files(), view_file)
+      await page.emulateMedia({ colorScheme: 'light' })
+      await shows(style, 'light')
+    }
+  }
+  // The app's own choice wins over the device, also while the document is open.
+  await prefer('Dark')
+  await shows('terminal', 'dark')
+  await prefer('Light')
+  await shows('terminal', 'light')
+  // Opening under an explicit appearance starts in it.
+  await page.emulateMedia({ colorScheme: 'light' })
+  await prefer('Dark')
+  await page.reload()
+  await shows('riviera', 'dark')
+  await button('Quick preview').click()
+  await expectFiles(0)
 }
 
 // Markdown MD Converter refuses or converts differently is marked with one line and

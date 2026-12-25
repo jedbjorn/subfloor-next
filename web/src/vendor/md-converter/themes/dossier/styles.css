@@ -32,8 +32,8 @@ body::before {
 	pointer-events: none;
 	z-index: 1;
 	background-image:
-		radial-gradient(at 20% 0%, rgba(95, 164, 255, 0.05), transparent 40%),
-		radial-gradient(at 90% 100%, rgba(212, 165, 116, 0.04), transparent 40%);
+		radial-gradient(at 20% 0%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 40%),
+		radial-gradient(at 90% 100%, color-mix(in srgb, var(--class1) 4%, transparent), transparent 40%);
 }
 
 /* ─── layout ──────────────────────────────────────────── */
@@ -121,12 +121,16 @@ body::before {
 }
 
 .tab-nav li:hover {
-	background: rgba(255, 255, 255, 0.02);
+	background: color-mix(in srgb, var(--text) 2%, transparent);
 }
 
 .tab-nav li:has(button.active) {
 	border-left-color: var(--accent);
-	background: linear-gradient(90deg, rgba(95, 164, 255, 0.08), transparent 70%);
+	background: linear-gradient(
+		90deg,
+		color-mix(in srgb, var(--accent) 8%, transparent),
+		transparent 70%
+	);
 }
 
 .tab-nav button {
@@ -259,7 +263,7 @@ code {
 }
 
 pre {
-	background: #0d0e16;
+	background: color-mix(in srgb, var(--bg-2) 40%, var(--bg));
 	border: 1px solid var(--rule-soft);
 	border-left: 2px solid var(--accent);
 	padding: 16px 18px;
@@ -296,7 +300,7 @@ th {
 	color: var(--text-soft);
 	padding: 10px 14px;
 	border-bottom: 1px solid var(--rule);
-	background: rgba(255, 255, 255, 0.015);
+	background: color-mix(in srgb, var(--text) 1.5%, transparent);
 }
 
 td {
@@ -307,7 +311,7 @@ td {
 }
 
 tbody tr:hover td {
-	background: rgba(255, 255, 255, 0.015);
+	background: color-mix(in srgb, var(--text) 1.5%, transparent);
 }
 
 td code,
@@ -323,7 +327,11 @@ th code {
 .callout {
 	border: 1px solid var(--rule-soft);
 	border-left: 3px solid var(--class1);
-	background: linear-gradient(90deg, rgba(212, 165, 116, 0.05), transparent 60%);
+	background: linear-gradient(
+		90deg,
+		color-mix(in srgb, var(--class1) 5%, transparent),
+		transparent 60%
+	);
 	padding: 14px 18px;
 	margin: 22px 0;
 	border-radius: 0 4px 4px 0;
@@ -332,19 +340,35 @@ th code {
 
 .callout-class1 {
 	border-left-color: var(--class1);
-	background: linear-gradient(90deg, rgba(212, 165, 116, 0.05), transparent 60%);
+	background: linear-gradient(
+		90deg,
+		color-mix(in srgb, var(--class1) 5%, transparent),
+		transparent 60%
+	);
 }
 .callout-class2 {
 	border-left-color: var(--class2);
-	background: linear-gradient(90deg, rgba(95, 164, 255, 0.05), transparent 60%);
+	background: linear-gradient(
+		90deg,
+		color-mix(in srgb, var(--accent) 5%, transparent),
+		transparent 60%
+	);
 }
 .callout-class3 {
 	border-left-color: var(--class3);
-	background: linear-gradient(90deg, rgba(123, 168, 138, 0.05), transparent 60%);
+	background: linear-gradient(
+		90deg,
+		color-mix(in srgb, var(--class3) 5%, transparent),
+		transparent 60%
+	);
 }
 .callout-class4 {
 	border-left-color: var(--class4);
-	background: linear-gradient(90deg, rgba(201, 112, 100, 0.05), transparent 60%);
+	background: linear-gradient(
+		90deg,
+		color-mix(in srgb, var(--class4) 5%, transparent),
+		transparent 60%
+	);
 }
 
 .callout > p:last-child {
@@ -482,7 +506,7 @@ th code {
 
 /* ─── mermaid ─────────────────────────────────────────── */
 .mermaid-wrap {
-	background: #0d0e16;
+	background: color-mix(in srgb, var(--bg-2) 40%, var(--bg));
 	border: 1px solid var(--rule-soft);
 	border-left: 2px solid var(--accent);
 	border-radius: 4px;

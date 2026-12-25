@@ -3,6 +3,7 @@
   import type { Options } from './options'
   import type { convert } from './render'
   import { themes } from '../vendor/md-converter/lib/themes'
+  import type { ThemeMode } from '../vendor/md-converter/lib/themes/types'
   import DocLayout from '../vendor/md-converter/lib/renderer/DocLayout.svelte'
   import DeckLayout from '../vendor/md-converter/lib/renderer/DeckLayout.svelte'
   import { navigationIndex } from '../vendor/md-converter/lib/renderer/navigation'
@@ -14,6 +15,9 @@
     doc: Document; options: Options; close: () => void; openOutput: (id: string) => void
   } = $props()
   let active = $state(0)
+  // The app decides its appearance on its own root (App.svelte). Follow that.
+  const appearance = (): ThemeMode => document.documentElement.dataset.theme === 'Light' ? 'light' : 'dark'
+  let mode = $state(appearance())
 
   function selectSection(slug: string) {
     const index = ir.tabs.findIndex(tab => tab.slug === slug)
@@ -43,7 +47,10 @@
     doc.addEventListener('keydown', keydown)
     doc.addEventListener('click', follow)
     dialog?.addEventListener('keydown', keydown)
+    const observer = new MutationObserver(() => { mode = appearance() })
+    observer.observe(document.documentElement, { attributeFilter: ['data-theme'] })
     return () => {
+      observer.disconnect()
       doc.removeEventListener('keydown', keydown)
       doc.removeEventListener('click', follow)
       dialog?.removeEventListener('keydown', keydown)
@@ -54,9 +61,10 @@
     const style = doc.createElement('style')
     const theme = themes[options.style]
     // Only application-owned CSS, never document fields.
-    style.textContent = [base, deck, theme.css, adjustments].join('\n')
+    style.textContent = [base, deck, theme.css[mode], adjustments].join('\n')
     doc.head.append(style)
     doc.documentElement.dataset.style = theme.id
+    doc.documentElement.dataset.mode = mode
     return () => style.remove()
   })
 

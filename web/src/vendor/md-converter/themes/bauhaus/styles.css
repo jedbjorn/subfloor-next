@@ -1,3 +1,13 @@
+:root {
+	--slab: var(--text);
+	--slab-text: var(--bg);
+}
+/* Keep the heavy blocks dark: pale text would turn them into white panels. */
+:root[data-mode='dark'] {
+	--slab: var(--bg-3);
+	--slab-text: var(--text);
+}
+
 * {
 	box-sizing: border-box;
 	margin: 0;
@@ -26,8 +36,8 @@ body {
 
 /* SIDEBAR */
 .sidebar {
-	background: var(--text);
-	color: var(--bg);
+	background: var(--slab);
+	color: var(--slab-text);
 	padding: 40px 0;
 	position: sticky;
 	top: 0;
@@ -95,14 +105,14 @@ body {
 }
 
 .tab-nav button:hover {
-	color: var(--bg);
+	color: var(--slab-text);
 	background: rgba(255, 255, 255, 0.05);
 }
 
 .tab-nav button.active {
-	color: var(--bg);
+	color: var(--slab-text);
 	border-left-color: var(--accent);
-	background: rgba(255, 61, 0, 0.1);
+	background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 .tab-num {
@@ -317,7 +327,7 @@ ol li::before {
 	background: var(--bg);
 }
 .task-checkbox.done {
-	background: var(--text);
+	background: var(--slab);
 	position: relative;
 }
 .task-checkbox.done::after {
@@ -346,8 +356,8 @@ table {
 }
 
 th {
-	background: var(--text);
-	color: var(--bg);
+	background: var(--slab);
+	color: var(--slab-text);
 	text-align: left;
 	padding: 12px 16px;
 	font-family: var(--font-display);
@@ -403,8 +413,8 @@ figcaption::before {
 
 /* CODE BLOCKS */
 pre {
-	background: var(--text);
-	color: var(--bg);
+	background: var(--slab);
+	color: var(--slab-text);
 	padding: 24px;
 	overflow-x: auto;
 	font-family: var(--font-mono);
@@ -473,7 +483,7 @@ pre code {
 }
 .callout-class4 .callout-label {
 	background: var(--class4);
-	color: var(--text);
+	color: #0a0a0a;
 }
 
 /* STAT CARDS */
