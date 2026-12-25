@@ -71,6 +71,16 @@ def box_waits(h):
     return waited
 
 
+@contextlib.contextmanager
+def closed(folder):
+    """Unreadable for a while; readable again for the cleanup, however it goes."""
+    folder.chmod(0)
+    try:
+        yield
+    finally:
+        folder.chmod(0o700)
+
+
 def drop(folder):
     """A machine's copy, read-only as its folders are."""
     for path in [folder, *folder.rglob("*")]:
@@ -158,19 +168,18 @@ def exercise(h, project, fresh):
     open(os.path.join(os.fsencode(loose), b"bad\xff.txt"), "wb").close()
     (loose / "closed").mkdir()
     (loose / "closed/inside").write_text("unseen")
-    (loose / "closed").chmod(0)
     left = ["loose/link: is a link", "loose/pipe: is not a plain file",
             "loose/bad\ufffd.txt: its name is not valid UTF-8", "loose/closed: cannot be read: Permission denied"]
-    said = sf("add", pid, str(loose), fails=True)
-    assert all("Not added: " + line in said for line in left), said
-    assert "Added 1, already there 0." in said and "Not added: 4." in said, said
-    # A name the server refuses is named too, and the rest still goes.
-    (loose / "what?.txt").write_text("no")
-    (loose / "zz.txt").write_text("after it")
-    said = sf("add", pid, str(loose), fails=True)
-    assert "Not added: loose/what?.txt: " in said and "character Windows does not allow" in said, said
-    assert "Added 1, already there 1." in said and "loose/zz.txt" in names(), said
-    (loose / "closed").chmod(0o700)
+    with closed(loose / "closed"):
+        said = sf("add", pid, str(loose), fails=True)
+        assert all("Not added: " + line in said for line in left), said
+        assert "Added 1, already there 0." in said and "Not added: 4." in said, said
+        # A name the server refuses is named too, and the rest still goes.
+        (loose / "what?.txt").write_text("no")
+        (loose / "zz.txt").write_text("after it")
+        said = sf("add", pid, str(loose), fails=True)
+        assert "Not added: loose/what?.txt: " in said and "character Windows does not allow" in said, said
+        assert "Added 1, already there 1." in said and "loose/zz.txt" in names(), said
     # A file that differs from the one there is left as it was.
     (fams / "Door.rfa").write_text("door changed")
     said = sf("add", pid, str(fams), fails=True)
@@ -291,6 +300,7 @@ def exercise(h, project, fresh):
     assert odd == {"odd/link": "is a link", "odd/bad\ufffd.txt": "its name is not valid UTF-8",
                    "odd/closed": "cannot be read: Permission denied (os error 13)"}, odd
     assert seen["odd"]["added"] == 1 and "not added: odd/link: is a link" in seen["said"], seen["said"]
+    assert seen["hidden"]["refused"] == [{"path": "1", "reason": "cannot be read by you here"}], seen["hidden"]
     assert seen["noted"]["made"] == "Input for the addition test" and seen["removed"]["removed"] == 1
     assert names() == ["fams/Door.rfa", "fams/Window.rfa", "samples/big model.rvt"]
     print("✓ An agent is told in one line, reads them read-only, adds with a note and removes when asked", flush=True)

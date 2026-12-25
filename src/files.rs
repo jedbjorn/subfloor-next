@@ -366,6 +366,11 @@ impl Reach {
         (file.metadata().ok()?.is_file() && self.allows(&real)).then_some(file)
     }
 
+    /// Whether the names in `folder` may be read.
+    pub(crate) fn folder(&self, folder: &FsPath) -> bool {
+        folder.canonicalize().is_ok_and(|real| self.allows(&real))
+    }
+
     /// The names in `folder` a person can choose, folders marked.
     fn names(&self, folder: &FsPath) -> Vec<(String, bool)> {
         let Ok(real) = folder.canonicalize() else {

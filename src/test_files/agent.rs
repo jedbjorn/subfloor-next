@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::Read,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -92,9 +93,10 @@ impl Caller {
             .bind(self.conversation)
             .fetch_optional(&self.app.db)
             .await?;
+        let reach = Arc::new(Reach::of(&self.app, &self.login).await?);
         let (found, left) = {
-            let (source, target) = (source.clone(), target.clone());
-            tokio::task::spawn_blocking(move || walk(&source, target))
+            let (reach, source, target) = (reach.clone(), source.clone(), target.clone());
+            tokio::task::spawn_blocking(move || walk(&source, target, |f| reach.folder(f)))
                 .await
                 .map_err(|_| bad("The folder could not be read."))?
         };
@@ -103,7 +105,6 @@ impl Caller {
             .into_iter()
             .map(|(path, reason)| json!({"path":path,"reason":reason}))
             .collect();
-        let reach = Arc::new(Reach::of(&self.app, &self.login).await?);
         for (from, path) in found {
             let taken = {
                 let (reach, project) = (reach.clone(), project.clone());
@@ -148,10 +149,13 @@ impl Caller {
 /// A copy of the file at `from`, if the agent may read it.
 fn take(reach: &Reach, from: &Path, project: &Project) -> Api<Incoming> {
     let unreadable = || bad("cannot be read by you here");
-    if let Err(e) = fs::File::open(from) {
-        return Err(bad(&format!("cannot be read: {e}")));
-    }
-    let mut file = reach.file(from).ok_or_else(unreadable)?;
+    let mut file = reach.file(from).ok_or_else(|| {
+        let opened = fs::File::options()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(from);
+        opened.map_or_else(|e| bad(&format!("cannot be read: {e}")), |_| unreadable())
+    })?;
     let size = file.metadata().map_or(0, |m| m.len());
     let mut incoming = Incoming::new(project, size)?;
     let mut part = vec![0; 1 << 20];

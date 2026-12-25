@@ -5,17 +5,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Each file below `source` with the name it gets, and each thing left out
-/// with why. `name` is what `source` itself is called.
+/// Each file with the name it gets, and each thing left out with why.
 pub(crate) type Found = (Vec<(PathBuf, String)>, Vec<(String, String)>);
 
-pub(crate) fn walk(source: &Path, name: String) -> Found {
+/// What is below `source`, which is called `name`. A folder `enter` refuses is
+/// not listed.
+pub(crate) fn walk(source: &Path, name: String, enter: impl Fn(&Path) -> bool) -> Found {
     let (mut found, mut left) = (Vec::new(), Vec::new());
     let unreadable = |e: std::io::Error| format!("cannot be read: {e}");
     let mut next = vec![(source.to_owned(), name)];
     while let Some((path, name)) = next.pop() {
         match fs::symlink_metadata(&path) {
             Err(e) => left.push((name, unreadable(e))),
+            Ok(meta) if meta.is_dir() && !enter(&path) => {
+                left.push((name, "cannot be read by you here".into()))
+            }
             Ok(meta) if meta.is_dir() => match fs::read_dir(&path) {
                 Err(e) => left.push((name, unreadable(e))),
                 Ok(entries) => {

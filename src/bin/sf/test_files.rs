@@ -108,7 +108,7 @@ async fn add(client: &Client, url: &str, path: &Path) -> Result<()> {
         .file_name()
         .and_then(|n| n.to_str())
         .context("Name a file or folder inside another folder, with a UTF-8 name.")?;
-    let (found, mut left) = walk::walk(&full, name.to_owned());
+    let (found, mut left) = walk::walk(&full, name.to_owned(), |_| true);
     let listing = list(client, url).await?;
     let there: HashMap<&str, &str> = listing["files"]
         .as_array()

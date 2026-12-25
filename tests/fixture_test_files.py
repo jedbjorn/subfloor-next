@@ -54,12 +54,16 @@ def agent(request, rules, call):
         (odd / "link").symlink_to("good.txt")
         open(os.path.join(os.fsencode(odd), b"bad\xff.txt"), "wb").close()
         (odd / "closed").chmod(0)
-        record["odd"] = sc("add", str(odd), status=1)
-        record["said"] = subprocess.run(["sc", "test-files", "add", str(odd)], capture_output=True, text=True,
-                                        timeout=120).stdout
+        try:
+            record["odd"] = sc("add", str(odd), status=1)
+            record["said"] = subprocess.run(["sc", "test-files", "add", str(odd)], capture_output=True, text=True,
+                                            timeout=120).stdout
+        finally:
+            (odd / "closed").chmod(0o700)
         sc("remove", "odd")
-        (odd / "closed").chmod(0o700)
         shutil.rmtree(odd)
+        # A folder the turn may not read is named, not listed.
+        record["hidden"] = sc("add", "/proc/1", status=1)
     def on_machine(wait=30):
         return call("run_on_machine", {"machine": "Dev guest", "wait_seconds": wait,
                                        "command": 'cat "$SF_TEST_FILES/fams/Door.rfa"; echo; ls "$SF_TEST_FILES"'})
