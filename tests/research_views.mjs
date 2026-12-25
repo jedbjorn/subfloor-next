@@ -227,7 +227,10 @@ try {
   await page.reload()
   await page.getByRole('group', { name: 'Global settings sections' }).getByRole('button', { name: 'Research', exact: true }).click()
   assert.equal(await picker.getByLabel(/^Effort/).inputValue(), 'high')
+  // The words change with the click; the choice is stored a moment later.
+  const stored = page.waitForResponse(r => r.url().endsWith('/research/leads') && r.request().method() === 'PUT')
   await lead.selectOption('')
+  await stored
   await picker.getByText('Automatic uses the first lead that can run now.', { exact: true }).waitFor()
   assert.equal((await api('/research/leads')).choice, null)
   console.log('✓ The lead picker offers Automatic or a default, with models and efforts from the server, saved per login')

@@ -494,7 +494,7 @@ def exercise(executable, window, wait_until):
             assert window("Servers") == picker
             click(items, "Quit Subfloor")
             assert client.wait(timeout=5) == 0
-            assert requests.count("/opened") == 1
+            assert requests.count("/opened") == 1, [path for path in requests if path != "/api/status"]
             check_install_stops(env, trial_env, script, bus, daemon, screen, window, wait_until)
         finally:
             if client.poll() is None:
