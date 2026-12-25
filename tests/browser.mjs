@@ -164,6 +164,7 @@ try {
   else if (path === '--attach-ui') await (await import('./attach.mjs')).attach(page, url, JSON.parse(verification), shot)
   else if (path === '--role-starters') await (await import('./role_starters.mjs')).roleStarters(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--project-stars') await (await import('./project_stars.mjs')).projectStars(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--dismiss-issues') await (await import('./dismiss_issues.mjs')).dismissIssues(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--project-rules') await (await import('./project_rules.mjs')).projectRules(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--communication-ui') await (await import('./communication.mjs')).communication(page, url, JSON.parse(verification), shot)
   else if (path === '--questions-ui') await (await import('./questions.mjs')).questions(page, browser, url, JSON.parse(verification), shot)

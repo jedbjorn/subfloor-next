@@ -81,7 +81,7 @@ type Run = {
 | --- | --- |
 | GET `/status` | `{running:number,action_needed:number}` for the operator's active/attention counts, including jobs. |
 | GET `/check-in` | Returns `{questions,active,recent,totals}` for the operator’s latest turns across current memberships. The server owner also receives their private DevOps turns before or after creating a project. Each list has up to 100 entries with run, project and conversation IDs, project name, title, role, kind, status, progress, optional question, update time and cancellation request. For `role=OPS`, `project_id` and `project_name` are absent for the server's DevOps and set for a project admin's own. Use the `conversation_id` with `/ops`. The totals cover all matches. Recent issues cover the last 24 hours. `merges` lists pull requests whose merge waits on the person: `wait` is `approval` or `blocked` (on GitHub) or `yours` (their word here), then with the sprint's `unit` and `starts`, the units that wait for it. |
-| POST `/runs/{id}/set-aside` | `{}` hides this operator’s stopped question on the named run, including an owner’s OPS turn. Idempotent. It keeps the original message and does not affect a newer question or dispatch work. |
+| POST `/runs/{id}/set-aside` | `{}` hides this operator’s stopped question on the named run, or dismisses that run’s failed or blocked turn from Check in, including an owner’s OPS turn. Idempotent. It keeps the run and does not affect a newer question or failure, or dispatch work. |
 | GET `/questions` | This operator's [questions](#questions) from agents. |
 | POST `/questions/submit` | Answers, hands back or defers questions, once per submission ID. |
 | GET `/held`, POST `/runs/{id}/held/{batch}` | Commands that wait for this operator, and the answer to one. |

@@ -267,6 +267,9 @@ try {
   assert.match(await page.locator('.review').innerText(), /REV stalled/)
   await trigger.click()
   await row(questionText).getByText('1 answer not sent').waitFor()
+  // Opening the stalled sprint dismissed it.
+  assert.equal(await row('Handle discounts').count(), 0)
+  assert.deepEqual(posts.splice(0), [{ path: '/api/runs/' + stalled + '/set-aside', body: {} }])
   await row(questionText).getByRole('button', {name:'Answer in chat'}).click()
   await asks.waitFor()
   assert.equal(await asks.getByLabel('Comment on question 1').inputValue(), 'Round half up.')
@@ -309,7 +312,7 @@ try {
   await panel.waitFor({ state: 'hidden' })
   await openNavigation()
   await badge('Invoice export', 'Finished').waitFor()
-  await badge('Calculator', 'Needs attention').waitFor()
+  await badge('Calculator', 'Finished').waitFor()
   const ask = await api('projects/' + other + '/runs', {
     prompt:'Check export permissions\nCHECK_IN_QUESTION Which account owns these exports?', kind:'ask', role:'ADM',
   })

@@ -64,3 +64,15 @@ def check(h, project, fresh, root):
     fixture = dict(project=pid, other=other, active=active, draft=draft, question=question["conversation_id"],
                    stalled=stalled["id"], socket=str(h.state / "proxy-port"), host=h.HOST, login=h.USER)
     subprocess.run(["node", "tests/checkin.mjs", str(h.port), json.dumps(fixture)], check=True)
+
+    # Recent issues to dismiss: three failed turns and one of the server's DevOps.
+    api(url, {**project, "mode": "small"})
+    api(f"projects/{other}", {**fresh, "name": "Invoice export"})
+    sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
+              SELECT nullif(p,'')::uuid,'local',title,role
+              FROM (VALUES ('{pid}','Export totals','DEV'), ('{other}','Print layout','DEV'),
+                           ('{pid}','Tax rounding','REV'), ('','Add a test machine','OPS')) t(p,title,role)
+              RETURNING id,title)
+            INSERT INTO runs(conversation_id,kind,prompt,answer,status,progress,finished_at,dev,verify)
+              SELECT id,'ask',title,'','failed','The check failed.',now(),'Local','' FROM c""")
+    subprocess.run(["node", "tests/browser.mjs", str(h.port), "--dismiss-issues", json.dumps({"project": pid})], check=True)
