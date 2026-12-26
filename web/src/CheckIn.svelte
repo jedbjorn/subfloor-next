@@ -332,7 +332,7 @@
             <h4 class="row"><Status state="you" label="Your call" size="dense" decorative/> {reference(asked, 'Decision')}</h4>
             <DecisionText title={asked.title} decision={asked.decision}/>
             <div class="row wrap actions">
-              <DecisionActions id={asked.id} name={'Decision #' + asked.number} decision={asked.decision}/>
+              <DecisionActions project={{ id: asked.project_id, name: asked.project_name }} id={asked.id} name={'Decision #' + asked.number} decision={asked.decision}/>
               {#if asked.conversation_id}
                 <button class="link" onclick={() => openAsked(asked.conversation_id!, asked.project_id)}>Open chat <ArrowRight size={14}/></button>
               {/if}
