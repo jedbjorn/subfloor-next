@@ -23,6 +23,7 @@
   import { workLabel } from './delivery'
   import { featureLabel, reference } from './references'
   import DecisionActions from './DecisionActions.svelte'
+  import Deferred from './Deferred.svelte'
   import DecisionText from './DecisionText.svelte'
   import CardOutcome from './CardOutcome.svelte'
   import Telescope from '@lucide/svelte/icons/telescope'
@@ -51,6 +52,9 @@
     { key: 'recent', title: 'Recent issues', empty: 'No blocked or failed runs.' },
   ]
   let items = $state.raw<CheckIn>()
+  // A proposal can belong to a different project than the current workspace.
+  let reviewing = $state<{ project: string; proposal: string }>()
+  let reviewProject = $derived(ws.data?.projects.find(p => p.id === reviewing?.project && p.role === 'admin'))
   let running = $state.raw<ResearchRun[]>([])
   let error = $state('')
   let saving = $state('')
@@ -332,7 +336,8 @@
             <h4 class="row"><Status state="you" label="Your call" size="dense" decorative/> {reference(asked, 'Decision')}</h4>
             <DecisionText title={asked.title} decision={asked.decision}/>
             <div class="row wrap actions">
-              <DecisionActions project={{ id: asked.project_id, name: asked.project_name }} id={asked.id} name={'Decision #' + asked.number} decision={asked.decision}/>
+              <DecisionActions id={asked.id} name={'Decision #' + asked.number} decision={asked.decision}
+                review={() => reviewing = { project: asked.project_id, proposal: asked.id }}/>
               {#if asked.conversation_id}
                 <button class="link" onclick={() => openAsked(asked.conversation_id!, asked.project_id)}>Open chat <ArrowRight size={14}/></button>
               {/if}
@@ -446,6 +451,16 @@
   <Button onclick={() => ws.refresh()}>Try again</Button>
 {:else}
   <p class="small dim" role="status">Loading your work…</p>
+{/if}
+
+{#if reviewing && reviewProject}
+  {const project = $derived(reviewProject)}
+  {const proposal = $derived(reviewing.proposal)}
+  <Deferred label="Review decisions" load={() => import('./DecisionReview.svelte')} close={() => reviewing = undefined}>
+    {#snippet children(DecisionReview)}
+      <DecisionReview {project} {proposal} close={() => reviewing = undefined}/>
+    {/snippet}
+  </Deferred>
 {/if}
 
 <style>

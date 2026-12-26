@@ -23,7 +23,7 @@
   import Rules from './Rules.svelte'
 
   let admin = $derived(ws.project!.role === 'admin')
-  let reviewing = $state(false)
+  let reviewing = $state<{ proposal?: string }>()
   // Like stars, this reminder belongs to this user on this device. Opening a
   // single proposal in chat doesn't count as looking over the project.
   const reviewKey = 'sf-decision-review/' + ws.data!.user + '/' + ws.project!.id
@@ -189,7 +189,7 @@
     {#if admin}
       <span class="grow"></span>
       {#if due}<span>20 or more new decisions. Check for overlap.</span>{/if}
-      <Button size="sm" disabled={ws.stale} onclick={() => reviewing = true}>Review decisions</Button>
+      <Button size="sm" disabled={ws.stale} onclick={() => reviewing = {}}>Review decisions</Button>
     {/if}
   </div>
   {#if tally?.submitted}
@@ -244,7 +244,8 @@
             <span class="grow"></span>
             {#if admin}<button class="link" aria-label={'Filing of Decision #' + item.number} onclick={() => file(item)}>Filing</button>{/if}
             {#if admin && item.submission && (item.submission.can_undo || item.submission.waiting)}
-              <DecisionActions id={item.id} name={'Decision #' + item.number} decision={item.submission}/>
+              <DecisionActions id={item.id} name={'Decision #' + item.number} decision={item.submission}
+                review={() => reviewing = { proposal: item.id }}/>
             {/if}
             {#if item.status === 'active'}
               <button class="link" onclick={() => edit(item)}>{admin ? 'Supersede' : 'Propose replacement'}</button>
@@ -280,8 +281,11 @@
 </WorkspacePage>
 
 {#if reviewing && admin}
-  <Deferred label="Review decisions" load={() => import('./DecisionReview.svelte')} close={() => reviewing = false}>
-    {#snippet children(DecisionReview)}<DecisionReview project={ws.project!} {opened} close={() => reviewing = false}/>{/snippet}
+  {const proposal = $derived(reviewing.proposal)}
+  <Deferred label="Review decisions" load={() => import('./DecisionReview.svelte')} close={() => reviewing = undefined}>
+    {#snippet children(DecisionReview)}
+      <DecisionReview project={ws.project!} {proposal} opened={proposal ? undefined : opened} close={() => reviewing = undefined}/>
+    {/snippet}
   </Deferred>
 {/if}
 

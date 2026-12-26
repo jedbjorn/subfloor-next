@@ -10,7 +10,8 @@
   import DecisionText from './DecisionText.svelte'
   import { Status } from './lib/ui'
 
-  let { writes, revise }: {
+  let { writes, revise, review }: {
+    review: (id: string) => void
     writes: RecordWrite[]
     /** Starts a reply that asks for other words. */
     revise?: (text: string) => void
@@ -48,7 +49,7 @@
         {#if note}<span class="dim">· {note}</span>{/if}
         {#if decision?.waiting}<DecisionText title={write.title} {decision}/>{/if}
         {#if decision}<DecisionActions id={write.id} name={'Decision #' + write.number} {decision}
-          revise={revise && (() => revise(reference(write, 'Decision') + ': '))}/>{/if}
+          review={() => review(write.id)} revise={revise && (() => revise(reference(write, 'Decision') + ': '))}/>{/if}
         {#if write.decision?.can_undo}<DecisionFiling filing={write.decision}/>{/if}
       </li>
     {/each}

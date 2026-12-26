@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  combineSuggestions, filing, initialDraft, selectionIssue, targets, wordingIssue,
+  combineSuggestions, filing, initialDraft, reviewLabel, selectionIssue, targets, wordingIssue,
   type ReviewItem, type Suggestion,
 } from '../src/decisionReview.ts'
 
@@ -36,7 +36,8 @@ test('an exception alone can stay separate but cannot replace the original', () 
 test('show the union of features, clear differing named streams and never combine Later with now', () => {
   assert.deepEqual(filing([decision, proposal]), { features: [inbox, history], stream: 'Chats', mixed: false, later: false })
   assert.equal(filing([{ ...proposal, stream: 'Home' }, decision]).stream, null)
-  assert.ok(selectionIssue([decision, { ...proposal, later: true }]))
+  assert.equal(reviewLabel('later'), 'For later')
+  assert.match(selectionIssue([decision, { ...proposal, later: true }]), /keep the proposal separate or change Later under Filing/i)
   assert.ok(selectionIssue(Array(25).fill(decision)))
   assert.equal(selectionIssue(Array(24).fill(decision)), '')
 })

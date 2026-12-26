@@ -29,6 +29,7 @@ export function reviewLabel(kind: string) {
     case 'exception': return 'Exception'
     case 'conflicts': return 'Possible conflict'
     case 'replaces': return 'Possible replacement'
+    case 'later': return 'For later'
     case 'stale': return 'Check what changed'
     default: return 'Related decisions'
   }
@@ -59,7 +60,11 @@ export function filing(items: ReviewItem[]) {
 
 export function selectionIssue(items: ReviewItem[]) {
   if (items.length > 24) return 'Choose up to 24 decisions at a time.'
-  if (items.some(d => d.later !== items[0].later)) return 'Keep decisions for later separate from those in force now.'
+  if (items.some(d => d.later !== items[0].later)) {
+    return items.some(d => d.status === 'proposed')
+      ? 'This proposal and its sources have different timing. Keep the proposal separate or change Later under Filing and reopen the review.'
+      : 'Keep decisions for later separate from those in force now.'
+  }
   return ''
 }
 
