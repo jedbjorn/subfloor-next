@@ -1266,12 +1266,19 @@ fn sandbox(
 ) -> Result<tokio::process::Command> {
     let mut cmd = process::command(Path::new("/usr/bin/bwrap"), cwd);
     let passwd = scratch.path().join("passwd");
-    // initdb needs a username. Only provide the sandbox identity.
+    // initdb needs a username. Derive passwd, the directory and HOME
+    // from one sandbox identity. A literal home next to "/workspace" in
+    // the executable looks like a path from the machine that built it.
+    let login = "subfloor";
+    let home = Path::new("/home").join(login);
     let uid = unsafe { libc::getuid() };
     let gid = unsafe { libc::getgid() };
     std::fs::write(
         &passwd,
-        format!("subfloor:x:{uid}:{gid}:Dev checks:/home/subfloor:/bin/sh\n"),
+        format!(
+            "{login}:x:{uid}:{gid}:Dev checks:{}:/bin/sh\n",
+            home.display()
+        ),
     )?;
     cmd.args([
         "--unshare-all",
@@ -1309,13 +1316,10 @@ fn sandbox(
         .arg("/etc/passwd")
         .args(["--proc", "/proc", "--dev", "/dev"])
         .args(["--size", "268435456", "--tmpfs", "/tmp"])
-        .args([
-            "--dir",
-            "/home/subfloor",
-            "--setenv",
-            "HOME",
-            "/home/subfloor",
-        ])
+        .arg("--dir")
+        .arg(&home)
+        .args(["--setenv", "HOME"])
+        .arg(&home)
         .arg("--bind")
         .arg(cwd)
         .args(["/workspace", "--ro-bind"])

@@ -139,6 +139,9 @@ def contents(tree):
         assert data == source.read_bytes(), relative
         # Nothing from the machine that packaged it, binaries' panic paths included.
         assert home == b"//" or home not in data, f"{relative} contains the packaging home path"
+        # Also reproduce the release worker's home check on a developer build.
+        # Adjacent string literals in an executable can form a path here.
+        assert b"/home/subfloor/" not in data, f"{relative} contains the sandbox home path"
     assert (tree / "scripts/install-stop").is_file() and (tree / "scripts/one-install").is_file() and (tree / "scripts/at-boot").is_file()
     assert (tree / "docs/site-url.txt").is_file()
     assert (tree / "docs/start.md").is_file()

@@ -233,6 +233,9 @@ async fn saved_check_is_private_and_bound_to_the_tree() {
         set -eu
         test "$PWD" = /workspace
         test "$HOME" = /home/subfloor
+        test -d "$HOME"
+        test "$(cut -d: -f1 /etc/passwd)" = subfloor
+        test "$(cut -d: -f6 /etc/passwd)" = "$HOME"
         test -z "${{DATABASE_URL+x}}${{SF_STATE+x}}${{CODEX_HOME+x}}"
         test ! -e "{}/test repo/app.txt"
         test "$(cat app.txt)" = changed
