@@ -90,8 +90,10 @@
   let checking = $state.raw<AbortController>()
   let progress = $state('')
   let checkError = $state('')
-  let candidates = $derived(mode === 'choose' ? selected : all ? active.map(d => d.number) :
+  let oldest = $derived(active.reduce((n, d) => Math.min(n, d.number), Infinity))
+  let candidates = $derived((mode === 'choose' ? selected : all ? active.map(d => d.number) :
     [...new Set(data?.suggestions.filter(s => s.source === 'local').map(s => s.numbers[0]))])
+    .filter(n => n !== oldest))
   async function check() {
     if (checking || !candidates.length) return
     const controller = new AbortController()
@@ -154,19 +156,21 @@
         {/if}
         <input type="search" aria-label="Search active decisions" placeholder="Search active decisions…" bind:value={query}/>
       {/if}
-      {#if data.jev && active.length > 1 && (mode === 'suggestions' || (selected.length === 1 && !pending))}
+      {#if data.jev && (mode === 'suggestions' ? active.length > 1 : selected.length === 1 && !pending)}
         <Card pad>
           {#if mode === 'suggestions'}
-            <Checkbox disabled={!!checking} bind:checked={all}>Check all {active.length} active decisions with Jev</Checkbox>
+            <Checkbox disabled={!!checking} bind:checked={all}>Check all but the oldest active decision</Checkbox>
           {/if}
           <div class="row wrap">
             {#if checking}
               <Stop label="Stop" onclick={() => checking?.abort()}/>
             {:else if candidates.length}
               <Button size="sm" disabled={ws.stale} onclick={check}>Check with Jev</Button>
-              <p class="small dim">Sends decision text to TypeSafe · Up to {candidates.length} {candidates.length === 1 ? 'request' : 'requests'}</p>
+              <p class="small dim">Jev compares each decision with up to 12 older active decisions. This sends decision text to TypeSafe in up to {candidates.length} {candidates.length === 1 ? 'request' : 'requests'}.</p>
+            {:else if mode === 'choose'}
+              <p class="small dim">Decision #{oldest} is the oldest active decision. Choose a newer one for Jev to compare with up to 12 older decisions.</p>
             {:else}
-              <p class="small dim">Select all above or choose one decision to check with Jev.</p>
+              <p class="small dim">Select the box above or choose a newer decision to check with Jev.</p>
             {/if}
           </div>
           {#if progress}<p class="small" role="status">{progress}</p>{/if}

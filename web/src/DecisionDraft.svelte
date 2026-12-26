@@ -30,6 +30,7 @@
   let unchanged = $derived(!proposed && sources.length === 1 && sources[0].body.trim() === body.trim())
   let ready = $derived(!issue && !unresolved && !unchanged && bytes > 0 && bytes <= 4096)
   let confirming = $state(false)
+  let dismissing = $state(false)
   let error = $state('')
   let stale = $state(false)
   let saved = $state.raw<ItemRef>()
@@ -44,11 +45,25 @@
       saved = await api<ItemRef>('/projects/' + project.id + '/decisions/consolidate', {
         sources: sources.map(({ id, revision }) => ({ id, revision })), body: body.trim(),
       })
+      if (!more) close()
       void ws.refresh()
     } catch (e) {
       stale = e instanceof ApiError && e.status === 409
       error = message(e)
     } finally { saving = false }
+  }
+
+  async function dismiss() {
+    if (!dismissing || !proposed || !more || saving || stale || ws.stale) return
+    saving = true
+    try {
+      await api('/decisions/' + proposed.id + '/dismiss', {})
+      void ws.refresh()
+      more()
+    } catch (e) {
+      stale = e instanceof ApiError && e.status === 409
+      error = message(e)
+    } finally { saving = dismissing = false }
   }
 </script>
 
@@ -97,9 +112,11 @@
         {/each}
       </section>
       <section>
-        <GroupLabel>{confirming ? 'Ready to publish' : 'New wording'}</GroupLabel>
+        <GroupLabel>{dismissing ? 'Dismiss proposal' : confirming ? 'Ready to publish' : 'New wording'}</GroupLabel>
         <Card pad>
-          {#if issue}
+          {#if dismissing && proposed}
+            <p>Dismiss proposal #{proposed.number}? The active decisions will stay in force. Any edits here will be lost.</p>
+          {:else if issue}
             <p role="alert">{issue}</p>
           {:else if confirming}
             <p class="wording">{body.trim()}</p>
@@ -118,10 +135,10 @@
             {#if bytes > 4096}<p class="alert" role="alert">Shorten the decision before reviewing it.</p>{/if}
             {#if unresolved}<p class="alert" role="alert">{unresolved}</p>{/if}
           {/if}
-          {#if !issue}
+          {#if !issue && !dismissing}
             <p class="small">
               {#if active.length}
-                Replaces {active.map(d => 'Decision #' + d.number).join(', ')}. The originals stay in history. Competing proposals will be archived.
+                Replaces {active.map(d => 'Decision #' + d.number).join(', ')}. The originals stay in history. Competing replacements may be archived.
               {:else}
                 Publish as a separate decision. All active decisions stay in force.
               {/if}
@@ -144,12 +161,18 @@
             <p class="alert" role="alert">{error}{stale ? ' Copy your draft and reopen the review for the latest decisions.' : ''}</p>
           {/if}
           <div class="actions">
-            {#if confirming}
+            {#if dismissing}
+              <Button disabled={saving} onclick={() => dismissing = false}>Cancel</Button>
+              <Button variant="primary" disabled={saving || stale || ws.stale} onclick={dismiss}>Confirm dismissal</Button>
+            {:else if confirming}
               <Button disabled={saving} onclick={() => confirming = false}>Edit</Button>
               <Button variant="primary" disabled={saving || stale || ws.stale || !ready} onclick={publish}>
                 {saving ? 'Publishing…' : 'Publish decision'}
               </Button>
             {:else}
+              {#if proposed && more}
+                <Button variant="quiet" disabled={stale || ws.stale} onclick={() => dismissing = true}>Dismiss proposal</Button>
+              {/if}
               <Button onclick={change}>{body === original ? 'Change selection' : 'Discard edits and reselect'}</Button>
               {#if !issue}
                 <Button variant="primary" disabled={!ready || stale || ws.stale} onclick={() => confirming = true}>Review changes</Button>
