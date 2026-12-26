@@ -816,6 +816,10 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
                     ||coalesce(' · '||decision_by(q,(SELECT sole_member($1)),$3),'')
                 FROM decision_replaces r JOIN decisions q ON q.id=r.decision_id AND q.project_id=$1
                 JOIN decision_numbers n ON n.decision_id=q.id WHERE r.replaces=$2
+                UNION ALL SELECT 'Rewords proposal #'||n.number FROM decision_consolidations c
+                JOIN decision_numbers n ON n.decision_id=c.proposal_id AND n.project_id=$1 WHERE c.decision_id=$2
+                UNION ALL SELECT 'Reworded as Decision #'||n.number FROM decision_consolidations c
+                JOIN decision_numbers n ON n.decision_id=c.decision_id AND n.project_id=$1 WHERE c.proposal_id=$2
                 UNION ALL SELECT 'Linked to Feature #'||n.number||' · '||f.title FROM feature_decisions fd
                 JOIN features f ON f.id=fd.feature_id AND f.project_id=$1
                 JOIN feature_numbers n ON n.feature_id=f.id WHERE fd.decision_id=$2

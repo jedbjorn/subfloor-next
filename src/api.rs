@@ -1507,6 +1507,19 @@ pub(crate) async fn publish(
     login: &str,
     ended: crate::decisions::Published,
 ) -> Api<()> {
+    // Also covers bulk acceptance and older clients. Consolidation publishes
+    // fresh, reviewed wording, never the incomplete proposal itself.
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM decisions WHERE id=$1 AND project_id=$2
+         AND status='proposed' AND decision_review(id) IS NOT NULL)",
+    )
+    .bind(id)
+    .bind(pid)
+    .fetch_one(&mut **tx)
+    .await?
+    {
+        return Err(conflict("Review this change with the related decisions before publishing."));
+    }
     // Its links change features in this person's name.
     crate::teammates::acting(tx, login, None).await?;
     // Read while it is a proposal: the links it brings, and those of the
