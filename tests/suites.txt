@@ -17,6 +17,7 @@ releases
 limits
 parallel
 decision-learning
+decision-review
 merge
 compaction
 testbox
