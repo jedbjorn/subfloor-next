@@ -37,7 +37,7 @@ type Tx<'a> = Transaction<'a, Postgres>;
 /// What a shell reads about decisions, beside the other records.
 macro_rules! decision_guidance {
     () => {
-        "Use record_decision only for a choice the person settled that future work needs to follow, including a commitment for later. Keep details specific to one spec in that spec. Skip chat orders, corrected facts and your own choices. Read related active decisions first. Skip repeats, ask about unresolved conflicts and wait for open questions to be settled. For a change or exception, carry forward everything that still holds in one complete statement and name the decision it supersedes. Give the reason and quote the person's own words."
+        "Use record_decision only for a choice the person settled that future work needs to follow, including a commitment for later. Keep details specific to one spec in that spec. Skip chat orders, corrected facts and your own choices. Read related active decisions first. Skip repeats, ask about unresolved conflicts and wait for open questions to be settled. For a change or exception, carry forward everything that still holds in one complete statement and name the decision it supersedes. Keep future changes separate from decisions in force now. If the timing is wrong, an admin can change it in Filing. Give the reason and quote the person's own words."
     };
 }
 pub(crate) use decision_guidance;
@@ -593,7 +593,7 @@ pub(crate) async fn settle(
                 .repeats()
                 .and_then(|i| p.hints.get(i))
                 .is_some_and(|h| h.said_in.as_ref() != said_in);
-            if repeat || p.rewords.is_some() {
+            if repeat || p.rewords.is_some() || (later && !replaces.is_empty()) {
                 outcome = Outcome::Ask;
             }
         }
@@ -677,6 +677,23 @@ pub(crate) async fn settle(
     if let (Some(id), Some(old)) = (recorded, p.rewords) {
         keep_filing(tx, id, old, p.judged.is_ok()).await?;
     }
+    // Apply the same guard as manual publication, under the project lock.
+    // A reword can inherit a different Later mark from the one Jev chose.
+    // If the final filing would retire a rule still in force, keep it pending.
+    if let Some(id) = recorded
+        && outcome == Outcome::Note
+        && sqlx::query(
+            "UPDATE decision_submissions SET outcome='asked'
+             WHERE decision_id=$1 AND decision_review($1) IS NOT NULL",
+        )
+        .bind(id)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected()
+            != 0
+    {
+        outcome = Outcome::Ask;
+    }
     let Some(decision) = same.or(recorded) else {
         return Ok(None);
     };
@@ -706,15 +723,18 @@ pub(crate) async fn settle(
     }))
 }
 
-/// Keep all the decisions that still need a person's attention. Prefer
-/// the newer description if Jev has reassessed the same decision.
+/// Keep all the decisions that still need a person's attention. Rewording
+/// cannot downgrade an unresolved conflict, even if Jev reclassifies it.
+/// The Later guard is calculated from the actual filing on every read.
 fn keep_review(mut answers: Option<Value>, previous: Option<Value>) -> Option<Value> {
     if let Some(Value::Array(old)) = previous {
         let current = answers.get_or_insert_with(|| json!({"review": []}));
         let review = current["review"].as_array_mut().expect("Jev review list");
-        for item in old {
-            if !review.iter().any(|r| r["number"] == item["number"]) {
-                review.push(item);
+        for item in old.into_iter().filter(|item| item["relation"] != "later") {
+            match review.iter_mut().find(|r| r["number"] == item["number"]) {
+                Some(r) if item["relation"] == "conflicts" => *r = item,
+                Some(_) => (),
+                None => review.push(item),
             }
         }
     }
@@ -733,6 +753,24 @@ fn rewording_cannot_clear_a_review() {
         json!([{"number":6,"relation":"conflicts"},{"number":5,"relation":"exception"}])
     );
     assert_eq!(kept["lasting"], 1.0);
+    for relation in ["refines", "exception"] {
+        let fresh = json!({"review":[{"number":6,"relation":relation}]});
+        let again = keep_review(Some(fresh), Some(kept["review"].clone())).unwrap();
+        assert_eq!(again["review"], kept["review"]);
+    }
+}
+
+#[test]
+fn timing_reviews_follow_the_current_filing() {
+    let timing = json!({"number":5,"relation":"later"});
+    let old = json!([timing]);
+    assert_eq!(keep_review(None, Some(old)).unwrap()["review"], json!([]));
+    let conflict = json!({"number":5,"relation":"conflicts"});
+    let mixed = json!([timing, conflict, {"number":6,"relation":"later"}]);
+    assert_eq!(
+        keep_review(None, Some(mixed)).unwrap()["review"],
+        json!([conflict])
+    );
 }
 
 /// Other words for one that waits: what the person changed in its filing
