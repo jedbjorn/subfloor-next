@@ -169,6 +169,8 @@ Automatic Linux installation pins the bundled executable. If a later server rele
 
 ## 4. Pair the dev runner
 
+For macOS, follow the [shared Mac bench setup](#share-a-mac-test-bench) before pairing. Reuse the same desktop, login and pairing across projects.
+
 Use an isolated, non-administrator account on a dev-only machine with Python 3, Git, an SSH server and a suitable shell. The machine joins your tailnet tagged `tag:sf-test`; Subfloor refuses untagged and production devices. Project code runs under this account. Keep production credentials and private files off it.
 
 - On Linux or macOS, install the executable `scripts/subfloor-dev-runner` on the account's non-interactive SSH PATH.
@@ -185,6 +187,50 @@ Host dev-builder
 ```
 
 Enter `dev-builder` as the **Dev runner SSH alias** under **Admin → Server → Edit machine**. Return to **Environments**, select **Check**, configure the project's verification command, enable any required **Add-ons**, then choose **Use for dev**. A VM is a tailnet device like any other: use its tailnet name as `HostName`.
+
+## Share a Mac test bench
+
+Use one test account, one desktop and one runner pairing on each bench. Projects and models take turns on that bench. Each project supplies its own commands, fixtures and dependency versions. The Linux server hosts Subfloor. The Mac can build and exercise the desktop client.
+
+### Prepare the machine once
+
+1. Use a disposable Apple silicon Mac or VM. Keep personal files, production credentials and signing identities off it. Use the existing standard test account for SSH and the console. Enable Remote Login for that account and join the test device to the [tailnet](#1-set-up-access-in-tailscale). Keep the test network policy intact.
+2. Install Xcode, finish first launch and select the developer directory. Check `xcode-select -p` and `xcrun clang --version`. For the shared client build baseline install Git, Python 3.10 or later, Node with npm, and Rust with Cargo. Apple's Python 3.9 can pass status and then fail when installing a component. An administrator or the Homebrew owner can provision the following tools once.
+
+   ```sh
+   brew install python@3.14 node cmake ninja pkgconf pnpm uv ripgrep ffmpeg imagemagick cliclick
+   ```
+
+   Keep Homebrew ownership with the installer. Skip tools already managed another way. Use the project's lockfiles for application dependencies. Avoid installing project packages globally. Install rustup for the shared test account, select a default toolchain and confirm `rustup which cargo`. For Subfloor, check the minimum Rust version in `desktop/Cargo.toml`.
+
+3. Copy the server checkout's `scripts/subfloor-dev-runner` and `scripts/mac-bench` to the Mac. As the test account, from the checkout or a folder with those two files under `scripts/`, run the following while the bench is idle.
+
+   ```sh
+   mkdir -p "$HOME/.local/bin"
+   install -m 700 scripts/subfloor-dev-runner scripts/mac-bench "$HOME/.local/bin/"
+   "$HOME/.local/bin/mac-bench" --setup /opt/homebrew/bin/python3.14
+   ```
+
+   Supply the actual Python path. Setup adds an SSH-only source line to `~/.zshenv` and `~/.zprofile` for standard macOS zsh accounts. It writes `bench-path.zsh` and `bench-bin/python3` under `~/.config/subfloor-next/`. It selects the real Rust toolchain directory because rustup shims lose the default when checks get a temporary home. Rerun setup after changing Python or the default Rust toolchain. To undo, remove the two marked blocks and the generated file and link. Preserve the runner pairing.
+
+4. Reconnect over SSH. [Pair the runner](#4-pair-the-dev-runner) once. Run `mac-bench --smoke` through the same SSH account Subfloor uses. It checks dependencies in a temporary home, checks the paired runner and Xcode, then sends two disposable Rust projects through verification. Each must run and leave its workspace removed. A busy runner fails the check. Retry when idle.
+5. For browser work install **Chrome for Testing** from Subfloor's Add-ons. Run `mac-bench --smoke --browser`. This renders a local page in the pinned headless browser. Test the project's own browser version separately when its lockfile differs. No global Playwright install is needed.
+
+### Prepare the shared desktop
+
+In the VM window, switch to the same test account that runs SSH and leave that desktop unlocked during attended setup. Run `mac-bench --desktop` over SSH to check console ownership. A successful check alone cannot establish that the screen is unlocked or that an automation tool has permission.
+
+Use Xcode UI tests where possible. For pointer and keyboard checks, use a test window and `cliclick`. Allow Accessibility for the actual automation tool and Screen Recording for the capture tool when required in **System Settings → Privacy & Security**. Confirm the exact launch path the tester will use. A Terminal permission may differ from an SSH launch. Avoid granting broad permissions to unrelated apps.
+
+Prove the workflow by launching a disposable app window, entering a unique value, reading it back, saving a screenshot of just that window and quitting the test instance. Verify the screenshot contains the expected value. Check the client against an isolated Linux test server reachable under your test policy. Record browser, native UI and server connectivity results separately.
+
+### Hand off between projects
+
+- Schedule one desktop user at a time across all models. The runner locks individual operations. Reserve the bench for the whole interactive test when it spans several calls.
+- Use the runner workspace, temporary home and a fresh browser profile. Put generated files under `$TMPDIR`. Keep shared tools and the pairing in place. Save evidence to the project before the check returns.
+- Close only the windows, subprocesses and listeners started by the run. Use a cleanup handler on success, failure and cancellation. Remove only the run's own files and restore changed preferences. Never clear another project's downloads or kill all processes by name.
+- macOS apps can use the real login keychain, preferences and app containers despite a temporary home. Check for dialogs, leftover processes and persistent state after interrupted runs. The runner recovers abandoned candidate directories on a later check. It cannot reset the GUI or reliably reap detached Mac processes. Pause the bench if cleanup is uncertain.
+- After an update or restore, reconnect and run the checks above. Record tool versions, free disk space and the UI smoke result. Take a clean VM snapshot before major toolchain changes. Recheck pairing after a restore.
 
 ## Troubleshooting
 

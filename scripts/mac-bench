@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Prepare or check one shared macOS bench from the runner account."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+
+STATE = Path.home() / ".config/subfloor-next"
+SOURCE = '[[ -z "$SSH_CONNECTION" ]] || source "$HOME/.config/subfloor-next/bench-path.zsh"'
+
+
+def setup(home, python, rust):
+    # zsh reads .zshenv for remote commands. Login shells can reorder PATH
+    # again in /etc/zprofile (path_helper).
+    state = home / ".config/subfloor-next"
+    if state.is_symlink():
+        raise ValueError(f"Unexpected symlink at {state}")
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    env = state / "bench-path.zsh"
+    profiles = [home / ".zshenv", home / ".zprofile"]
+    for path in [env, *profiles]:
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"Expected a regular file at {path}")
+    paths = [state / "bench-bin", home / ".local/bin", rust, Path("/opt/homebrew/bin")]
+    tools = paths[0]
+    if tools.is_symlink():
+        raise ValueError(f"Unexpected symlink at {tools}")
+    tools.mkdir(mode=0o700, exist_ok=True)
+    target = tools / "python3"
+    if target.exists() and not target.is_symlink():
+        raise ValueError(f"Refusing to overwrite {target}")
+    with tempfile.TemporaryDirectory(dir=state) as tmp:
+        link = Path(tmp) / "python3"
+        link.symlink_to(python)
+        link.replace(target)
+        config = Path(tmp) / "path"
+        config.write_text("typeset -U path\npath=(" + " ".join(shlex.quote(str(p)) for p in paths)
+                          + ' "${path[@]}")\n')
+        config.replace(env)
+    for profile in profiles:
+        if not profile.exists() or SOURCE not in profile.read_text().splitlines():
+            with profile.open("a") as out:
+                out.write("\n# Subfloor shared bench\n" + SOURCE + "\n")
+
+
+def check_tools():
+    # Match the runner's disposable HOME. A rustup shim can work in a
+    # terminal and still fail here.
+    with tempfile.TemporaryDirectory(prefix="bench-") as tmp:
+        env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp)
+        for cmd in (["python3", "-c", "import sys; print(sys.version); sys.exit(sys.version_info < (3,10))"],
+                    ["git", "--version"], ["xcrun", "clang", "--version"],
+                    ["node", "--version"], ["npm", "--version"], ["cargo", "--version"],
+                    ["rustc", "--version"]):
+            subprocess.run(cmd, check=True, cwd=tmp, env=env, timeout=30)
+        for name in "cmake ninja pkg-config pnpm uv ffmpeg magick cliclick".split():
+            print(name, shutil.which(name) or "optional, missing")
+
+
+def probe(machine, pack=None):
+    request = dict(protocol=1, machine=machine, operation="status")
+    if pack:
+        request.update(operation="test", pack=pack, run=str(uuid.uuid4()), version=1, revit_year="")
+    result = json.loads(subprocess.check_output(
+        ["subfloor-dev-runner"], input=json.dumps(request) + "\n", text=True, timeout=60))
+    if (result.get("machine") != machine or result.get("platform") != "macos"
+            or not result.get("ready") or result.get("busy")):
+        raise ValueError("Check pairing and available space, or retry when the bench is idle")
+    if pack and (result.get("run") != request["run"] or not result.get("passed")):
+        raise ValueError(f"{pack} check failed")
+    print(result.get("observed") or "Runner " + result["runner_version"], flush=True)
+    return result
+
+
+def smoke(machine):
+    """Send two throwaway projects through the same paired verification path."""
+    with tempfile.TemporaryDirectory(prefix="bench-project-") as tmp:
+        def git(*args, data=b""):
+            return subprocess.check_output(
+                ["git", *args], input=data, cwd=tmp,
+                env=dict(PATH=os.environ["PATH"], HOME=tmp, GIT_CONFIG_NOSYSTEM="1"))
+
+        git("init", "--quiet", "--template=")
+        for label in ("first", "second"):
+            project = str(uuid.uuid4())
+            Path(tmp, "main.rs").write_text('fn main() { println!("' + label + '"); }')
+            git("add", "main.rs")
+            tree = git("write-tree")
+            payload = git("pack-objects", "--stdout", "--revs", data=tree)
+            script = """
+                test ! -e "$HOME/bench-marker"
+                touch "$HOME/bench-marker"
+                rustc main.rs -o "$TMPDIR/hello"
+                "$TMPDIR/hello"
+                printf '%s\\n' "$TMPDIR"
+            """
+            request = dict(protocol=1, operation="verify", machine=machine, project=project,
+                           run=str(uuid.uuid4()), tree=tree.decode().strip(), packs=["macos"],
+                           script=script, bytes=len(payload))
+            result = json.loads(subprocess.check_output(
+                ["subfloor-dev-runner"], timeout=120,
+                input=(json.dumps(request) + "\n").encode() + payload))
+            lines = result.get("log", "").splitlines()
+            if (not result.get("passed") or result.get("run") != request["run"]
+                    or len(lines) < 2 or lines[-2] != label):
+                raise ValueError(f"{label} project failed: {result.get('log', 'runner unavailable')}")
+            scratch = Path(lines[-1])
+            if scratch.parent != STATE / "drive-workspaces" or scratch.exists():
+                raise ValueError(f"Could not verify cleanup for {label} project")
+            print(f"{label} project compiled, ran and cleaned up")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--setup", metavar="PYTHON", help="configure SSH zsh PATH using this Python 3.10+ and rustup")
+    parser.add_argument("--browser", action="store_true", help="require the browser add-on and render a test page")
+    parser.add_argument("--desktop", action="store_true", help="require the runner to own the foreground console")
+    parser.add_argument("--smoke", action="store_true", help="compile two temporary projects and check cleanup")
+    args = parser.parse_args()
+    if platform.system() != "Darwin" or os.getuid() == 0:
+        parser.error("Run as the regular macOS bench account")
+    if args.setup:
+        if args.smoke or args.browser or args.desktop or os.environ.get("SHELL") != "/bin/zsh":
+            parser.error("Use --setup alone with the default macOS zsh shell")
+        python = shutil.which(args.setup)
+        if not python or not os.path.isabs(python):
+            parser.error("Supply an installed Python 3.10+ executable")
+        subprocess.run([python, "-c", "import sys; sys.exit(sys.version_info < (3,10))"], check=True)
+        cargo = subprocess.check_output(["rustup", "which", "cargo"], text=True, cwd=Path.home())
+        # Preserve stable Homebrew paths across patch upgrades.
+        interpreter = Path(python)
+        if interpreter == STATE / "bench-bin/python3":
+            interpreter = interpreter.resolve()
+        setup(Path.home(), interpreter, Path(cargo.strip()).parent)
+        print("Open a new SSH connection to check the bench.")
+        return
+    check_tools()
+    machine = str(uuid.UUID((STATE / "dev-machine").read_text().strip()))
+    status = probe(machine)
+    probe(machine, "macos")
+    if args.browser:
+        if "browser" not in status["tools"]:
+            raise ValueError("Install Chrome for Testing in Add-ons first")
+        probe(machine, "browser")
+    if args.smoke:
+        smoke(machine)
+    console = os.stat("/dev/console").st_uid == os.getuid()
+    print("Runner owns foreground console:", console, "(UI permissions untested)")
+    if args.desktop and not console:
+        raise ValueError("Switch the Mac console to the shared runner account")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"Issue: {error}")
