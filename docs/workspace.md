@@ -150,15 +150,30 @@ An agent can propose a rule. It counts once an admin saves it. A new rule says n
 
 ## Decisions and documents
 
-Use **Decisions** for a choice the project should follow. Members can propose one and an admin can publish it for the project. Describe the decision in one clear statement. Link it to the relevant feature under **Roadmap → Edit feature**. A preference for one chat can stay in your request.
+Use **Decisions** for a choice that future work needs to follow. Keep a layout detail, an implementation step or an acceptance check specific to one feature in its spec. Before finishing a spec, the planner compares it with related decisions and asks about conflicts. Members can propose one and an admin can publish it for the project. Describe the decision in one clear statement. Link it to the relevant feature under **Roadmap → Edit feature**. A preference for one chat can stay in your request.
 
-Agents submit the decisions you make in chat, with the words you used. Words you did not write in that chat are refused. A submission waits for one tap from you, under the turn and in **Check in**: **Accept**, **Dismiss**, or **Revise** to ask for other words. A member's submission waits for an admin.
+Agents submit the decisions you make in chat, with the words you used. Words you did not write in that chat are refused. An ordinary proposal offers **Accept**, **Dismiss** and, in chat, **Revise** to ask for other words. A proposal that needs a comparison shows **Review**. A member's submission waits for an admin.
 
 You can let Jev, a small decision model from TypeSafe, learn when to ask. The server owner turns it on in **Global settings → Server → Decisions** and adds a TypeSafe key in the Vault. For each submission, the chat around it goes to TypeSafe, with the project’s decisions and earlier submissions and the names and short summaries of its features and streams; a text that holds a key or a vault value is never sent. At first it still asks every time. After you accept eight in a row that it was about as sure of, or less, the next one is noted at once, with **Undo** under the turn and on **Decisions**. Replacing a decision takes twelve accepted replacements. One you dismiss, undo or reword, that it was as sure of, starts the count again. What it finds unlikely to be a decision also asks, until you turn down five of those in a row; after that they are only kept, and count if you say them again. Without a key, or when Jev is slow, the submission waits for your tap.
 
-Jev also files each one. It picks the stream and the features the decision governs, finds every older decision it replaces, and marks what you put off or intend for a later version as **Later**. The card shows all of this before you accept, and **Undo** puts every replaced decision and link back. Agents see a Later decision when they plan its feature or stream, and do not build it yet. Change any of it with **Filing** on **Decisions**. That corrects the filing and does not count against the decision.
+Jev also files each one. It picks the stream and the features the decision governs, checks up to twelve related decisions for repeats and replacements, and marks what you put off or intend for a later version as **Later**. The card shows all of this before you accept, and **Undo** puts every replaced decision and link back. Agents see a Later decision when they plan its feature or stream, and do not build it yet. Change any of it with **Filing** on **Decisions**. That corrects the filing and does not count against the decision.
 
 **Decisions** shows how many were noted without asking and how many of those you undid. An undone decision stays under the **Undone** filter and no agent follows it. **Details** on a decision has your words and Jev's numbers.
+
+### Review and combine decisions
+
+A project admin can open **Decisions → Review decisions**. The page reminds you after twenty new active decisions since you last opened the project review on this device. You can also start from a proposal in chat or **Check in**.
+
+1. **Suggestions** compares the whole active list locally, including decisions outside the main list. It looks for duplicate or similar wording. **Check what changed** shows earlier text that a replacement may have left behind. You can always **Choose decisions** yourself.
+2. With Jev enabled, **Check with Jev** asks TypeSafe about related decisions. You can check one, the suggested candidates or the active list. Each check compares a decision with up to twelve earlier ones and may cost money. Only shared decision text and its status go into these comparisons. Opening the review makes no model calls. You can stop and keep reviewing the results so far.
+3. **Compare** the originals. Write one complete decision and its reason. For example, “Archive finished chats” and “Keep unread results visible” might become “Archive finished chats once all results have been seen, so an unread result stays easy to find.” A refinement or exception should keep everything that still holds. Resolve a conflict in your own words. To keep a proposal separate, clear the active selection.
+4. Check which decisions will be replaced, then choose **Publish decision**. The project keeps the originals in history and moves their feature links to the new decision. If the sources name different streams, use **Filing** to choose a new one. Review **Later** decisions separately. If a source changes while you edit, reopen the review before publishing.
+
+A proposal flagged as a refinement, exception or conflict always needs review, even if you have earned automatic acceptance for other changes. Bulk acceptance skips it. If the underlying decision changes, the proposal stays open against its replacement. Dismiss it if the new wording already covers it.
+
+A **Later** proposal cannot retire a decision in force today. Keep the two separate or correct the timing under **Filing**. Published consolidations can themselves be superseded.
+
+### Share a document
 
 Use **Save to Docs** to share a selected answer or Markdown output. Read the text first. The resulting document is visible to the project. Keep credentials and personal information out of project knowledge. Attach a spec to a roadmap feature when it should govern delivery. You can [review a spec](delivery.md#review-a-spec-or-recover-an-edit) before committing to the work.
 

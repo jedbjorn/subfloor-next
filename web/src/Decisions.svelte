@@ -14,6 +14,8 @@
   import { rulingText } from './planning'
   import Dialog from './Dialog.svelte'
   import DecisionActions from './DecisionActions.svelte'
+  import Deferred from './Deferred.svelte'
+  import { store, stored } from './storage'
   import DecisionFiling from './DecisionFiling.svelte'
   import { decisionDetails } from './records'
   import Markdown from './Markdown.svelte'
@@ -21,6 +23,16 @@
   import Rules from './Rules.svelte'
 
   let admin = $derived(ws.project!.role === 'admin')
+  let reviewing = $state<{ proposal?: string }>()
+  // Like stars, this reminder belongs to this user on this device. Opening a
+  // single proposal in chat doesn't count as looking over the project.
+  const reviewKey = 'sf-decision-review/' + ws.data!.user + '/' + ws.project!.id
+  let reviewed = $state(stored<number>(reviewKey, 0))
+  let due = $derived(ws.data!.decisions.filter(d => d.status === 'active' && d.number > reviewed).length >= 20)
+  function opened(number: number) {
+    reviewed = Math.max(reviewed, number)
+    store(reviewKey, reviewed)
+  }
   let query = $state('')
   let status = $state(untrack(() => ws.route.filter ?? ''))
   let hasImported = $derived(ws.data!.decisions.some(d => d.imported))
@@ -51,7 +63,7 @@
   // Only proposals can be accepted. Picks that a filter hides are never sent.
   const picked = new SvelteSet<string>()
   // In the order on screen, so a Shift-click takes the rows between two picks.
-  let pickable = $derived(admin ? groups.flatMap(group => group.items).filter(item => item.status === 'proposed') : [])
+  let pickable = $derived(admin ? groups.flatMap(group => group.items).filter(item => item.status === 'proposed' && !item.submission?.review?.length) : [])
   let chosen = $derived(pickable.filter(item => picked.has(item.id)))
   let anchor: string | undefined
   let confirming = $state(false)
@@ -76,7 +88,7 @@
       const result = await api<{ accepted: string[]; skipped: unknown[] }>(
         '/projects/' + ws.project!.id + '/decisions/accept', { ids: chosen.map(item => item.id) })
       const left = result.skipped.length
-      done = 'Accepted ' + result.accepted.length + '.' + (left ? ' ' + left + ' no longer pending.' : '')
+      done = 'Accepted ' + result.accepted.length + '.' + (left ? ' ' + left + ' skipped.' : '')
       picked.clear()
       confirming = false
       void ws.refresh()
@@ -172,9 +184,14 @@
   {/snippet}
   <Rules/>
   <InstructionFiles/>
-  <p class="page-note">
-    {ws.project!.name} · {admin ? 'Your decisions take effect immediately.' : 'An admin must accept your proposals.'}
-  </p>
+  <div class="page-note row wrap">
+    <span>{ws.project!.name} · {admin ? 'Your decisions take effect immediately.' : 'An admin must accept your proposals.'}</span>
+    {#if admin}
+      <span class="grow"></span>
+      {#if due}<span>20 or more new decisions. Check for overlap.</span>{/if}
+      <Button size="sm" disabled={ws.stale} onclick={() => reviewing = {}}>Review decisions</Button>
+    {/if}
+  </div>
   {#if tally?.submitted}
     <p class="small dim tally">Noted without asking: {tally.noted} of {tally.submitted}{tally.undone ? ' · ' + tally.undone + ' undone' : ''}{tally.by_hand ? ' · ' + tally.by_hand + ' added by hand' : ''}</p>
   {/if}
@@ -211,7 +228,7 @@
       {#each group.items as item (item.id)}
         <Card as="article" pad class={{ selected: item.id === ws.route.decision }} id={'decision-' + item.id}>
           <div class="row wrap meta">
-            {#if admin && item.status === 'proposed' && pickable.length > 1}
+            {#if admin && item.status === 'proposed' && !item.submission?.review?.length && pickable.length > 1}
               <Checkbox aria-label={'Select ' + reference(item, 'Decision')} checked={picked.has(item.id)} onclick={e => pick(item.id, e)}/>
             {/if}
             {#if item.status === 'proposed'}<Status state="waiting" label="Proposed" size="dense" written/>
@@ -227,7 +244,8 @@
             <span class="grow"></span>
             {#if admin}<button class="link" aria-label={'Filing of Decision #' + item.number} onclick={() => file(item)}>Filing</button>{/if}
             {#if admin && item.submission && (item.submission.can_undo || item.submission.waiting)}
-              <DecisionActions id={item.id} name={'Decision #' + item.number} decision={item.submission}/>
+              <DecisionActions id={item.id} name={'Decision #' + item.number} decision={item.submission}
+                review={() => reviewing = { proposal: item.id }}/>
             {/if}
             {#if item.status === 'active'}
               <button class="link" onclick={() => edit(item)}>{admin ? 'Supersede' : 'Propose replacement'}</button>
@@ -261,6 +279,15 @@
     {/if}
   {/each}
 </WorkspacePage>
+
+{#if reviewing && admin}
+  {const proposal = $derived(reviewing.proposal)}
+  <Deferred label="Review decisions" load={() => import('./DecisionReview.svelte')} close={() => reviewing = undefined}>
+    {#snippet children(DecisionReview)}
+      <DecisionReview project={ws.project!} {proposal} opened={proposal ? undefined : opened} close={() => reviewing = undefined}/>
+    {/snippet}
+  </Deferred>
+{/if}
 
 {#if confirming}
   <Dialog title={'Accept ' + chosen.length + ' decisions?'} close={() => confirming = false}>
@@ -317,7 +344,7 @@
         </div>
       {/if}
       {#if replaced.length}
-        <p class="small dim">Publishing updates linked features and archives competing proposals.</p>
+        <p class="small dim">Publishing updates linked features. Competing proposals may be archived. Proposals that need review stay open.</p>
       {/if}
       {#if accepting}
         <h3>{reference(accepting, 'Decision')}</h3>

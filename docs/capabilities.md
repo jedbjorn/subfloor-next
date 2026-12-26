@@ -1,4 +1,4 @@
-# Subfloor Next 0.4.0-alpha.25 MVP capability map
+# Subfloor Next 0.4.0-alpha.26 MVP capability map
 
 The Linux host builds as one Rust package with two binaries. The Tauri client has its own Cargo workspace. Each server owns its state, projects and execution. This map identifies the implementation to extend.
 
@@ -14,7 +14,7 @@ The Linux host builds as one Rust package with two binaries. The Tauri client ha
 | Check in | `src/checkin.rs`, `web/src/CheckIn.svelte` | Personal questions, active work, recent issues and open pull requests across projects on the current server, linked to the existing conversation |
 | Questions | `src/questions.rs`, `src/questions/`, `web/src/QuestionPanel.svelte` | `sf_question` for every role and provider, asked without waiting; answers arrive live, wake the chat or resolve a flag |
 | Held commands | `src/held.rs`, `web/src/LiveQuestion.svelte` | A stopped command waits for Allow or Deny on the same assignment |
-| Shared project planning | `src/planning.rs`, `src/planning/specs.rs`, `src/planning/splits.rs`, `src/planner_records.rs`, `src/records.rs`, `src/decisions.rs` | Roadmap, streams, linked decisions, document history, private spec review, flags, frozen governing spec and documentation on concluded full sprint, agent lookup and updates of the project's records with receipts on the turn, submitted decisions that learn when to ask |
+| Shared project planning | `src/planning.rs`, `src/planning/specs.rs`, `src/planning/splits.rs`, `src/planner_records.rs`, `src/records.rs`, `src/decisions.rs`, `src/decisions/review.rs`, `web/src/DecisionReview.svelte` | Roadmap, streams, linked decisions, document history, private spec review, flags, frozen governing spec and documentation on concluded full sprint, agent lookup and updates of the project's records with receipts on the turn, submitted decisions that learn when to ask, project-wide comparison, review of partial changes and conflicts, consolidation with history and feature links |
 | Teammates | `src/teammates.rs`, `src/team_work.sql`, `web/src/TeamWork.svelte` | Who decided, who changed a record last and what members' Builds and Sprints are on, for the project's people and agents, never from a chat |
 | Context | `src/history.rs`, `src/skills.rs`, `src/docs.rs`, `src/doc_context.rs` | Native continuation, bounded clean handoffs, role procedures, assigned project skills and focused offline lookups in the shipped manual. Help opens the matching public manual and feature guide |
 | Offer to another role | `src/handoff.rs`, `migrations/0106_planned_work.sql`, `web/src/HandoffCard.svelte` | DEV or REV offers once to take work to PLN, REV a bug to DEV, as a draft the person edits and sends |
@@ -49,11 +49,11 @@ The Linux host builds as one Rust package with two binaries. The Tauri client ha
 
 ## Can Next replace v1 for a project?
 
-Use Next 0.4.0-alpha.25 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See [transfer procedure](admin.md#transfer-v1-project-knowledge), [v1 transfer mapping](research/v1-transfer.md) and [original Subfloor parity inventory](research/v1-feature-parity.md).
+Use Next 0.4.0-alpha.26 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See [transfer procedure](admin.md#transfer-v1-project-knowledge), [v1 transfer mapping](research/v1-transfer.md) and [original Subfloor parity inventory](research/v1-feature-parity.md).
 
-| Workflow | Available in 0.4.0-alpha.25 | Longer-term capability |
+| Workflow | Available in 0.4.0-alpha.26 | Longer-term capability |
 | --- | --- | --- |
-| Plan a feature | Shared roadmap, scoped specs, frozen copy on full sprint, editable successor, blockers and flags, proposals and active decisions, up to five dependent DEV assignments per full sprint | Work across independent branches and larger graphs |
+| Plan a feature | Shared roadmap, scoped specs, frozen copy on full sprint, editable successor, blockers and flags, proposals, review and consolidation of active decisions, up to five dependent DEV assignments per full sprint | Work across independent branches and larger graphs |
 | Choose leads and roles | Default models for each role with the rest of its row behind them (`src/models/defaults.rs`), saved Codex, Claude Code and OpenCode presets, per-turn reserve, opt-in idle updates, native sub-agents, read-only helpers on another model, explicit independent roles, original calibrated role prompts | Wider installer support, parallel cross-provider editing |
 | Continue a conversation | Exact compatible native session, live steer with ordered receipts, bounded handoffs, history paging and usage | Live provider cache/cost measurement, native transcript management |
 | Deliver | Quick fix with DEV, mini-sprint started from chat, planned and concluded by PLN in Solo and Team or run by DEV for fixes and polish, optional independent REV/Live drive, full Team sprint with PLN and bounded repairs, timeline and estimates | Multiple-worktree dependencies, full PR orchestration and branch integration |

@@ -5,12 +5,14 @@
 //! it at once with Undo, ask for one tap, or keep it as a hint so a repeat
 //! counts. How each one ended is kept, and is all the rule learns from.
 //! Jev also files it: the stream, the features it governs, every decision it
-//! replaces, and whether it is for later.
+//! replaces, and whether it is for later. A refinement, an exception or an
+//! unresolved conflict needs a person to reconcile the wording.
 //!
 //! Authority is the app's: only a project admin's submission can become
 //! active, a member's proposes. Accepting, turning down, undoing and filing
 //! are requests of a signed-in admin. A shell has no way to make one.
 mod jev;
+mod review;
 mod rule;
 
 use crate::{
@@ -35,7 +37,7 @@ type Tx<'a> = Transaction<'a, Postgres>;
 /// What a shell reads about decisions, beside the other records.
 macro_rules! decision_guidance {
     () => {
-        "When the person settles how the app or the team will work, what it can do, how its users are expected to behave, or a standing rule, scope or date, submit it with their words (record_decision): one decision in one clear sentence, then the reason. What they put off counts too: say it is for later and what they intend. If they end on a question it is still open; submit it once they settle it. Not orders for this chat, a corrected fact or your own choice."
+        "Use record_decision only for a choice the person settled that future work needs to follow, including a commitment for later. Keep details specific to one spec in that spec. Skip chat orders, corrected facts and your own choices. Read related active decisions first. Skip repeats, ask about unresolved conflicts and wait for open questions to be settled. For a change or exception, carry forward everything that still holds in one complete statement and name the decision it supersedes. Keep future changes separate from decisions in force now. If the timing is wrong, an admin can change it in Filing. Give the reason and quote the person's own words."
     };
 }
 pub(crate) use decision_guidance;
@@ -56,6 +58,7 @@ const OFFERED: i64 = 12;
 
 pub fn routes() -> Router<App> {
     Router::new()
+        .merge(review::routes())
         .route("/api/server/decisions", get(settings).post(set))
         .route("/api/projects/{id}/decisions/record", get(record))
         .route("/api/decisions/{id}/dismiss", post(dismiss))
@@ -113,6 +116,7 @@ pub(crate) struct Settled {
     /// Numbers of the decisions it replaced.
     pub replaced: Vec<i32>,
     pub later: bool,
+    pub needs_review: bool,
 }
 
 /// Something the person wrote in this chat.
@@ -534,13 +538,28 @@ pub(crate) async fn settle(
     let (mut score, mut stream, mut later) = (None, None, false);
     let mut features: Vec<Uuid> = Vec::new();
     let mut outcome = Outcome::Ask;
+    // Rewording cannot approve or clear an earlier request for review,
+    // even if Jev is now unavailable or no longer sees that original.
+    let previous: Option<Value> = match p.rewords {
+        Some(old) if same.is_none() => {
+            sqlx::query_scalar("SELECT decision_review($1)")
+                .bind(old)
+                .fetch_one(&mut **tx)
+                .await?
+        }
+        _ => None,
+    };
     if let Ok(j) = &p.judged {
         for number in j.replaced() {
             if !replaces.iter().any(|r| r.1 == number) {
                 replaces.extend(on_record(number));
             }
         }
-        if replaces.is_empty()
+        // A possible conflict with one decision wins over a repeat of
+        // another. Keep the whole proposal for a person to reconcile.
+        let review = previous.is_some() || j.needs_review();
+        if !review
+            && replaces.is_empty()
             && let Some((number, sure)) = j.same()
             && sure >= SAME
         {
@@ -563,8 +582,10 @@ pub(crate) async fn settle(
             .filter(|f| governs.contains(&f.1))
             .map(|f| f.0)
             .collect();
-        let past = past(tx, s.project, s.login).await?;
-        outcome = rule::outcome(sure, j.lasting, !replaces.is_empty(), &past);
+        if !review {
+            let past = past(tx, s.project, s.login).await?;
+            outcome = rule::outcome(sure, j.lasting, !replaces.is_empty(), &past);
+        }
         if outcome == Outcome::Hint {
             // Said again in another message, it counts.
             let said_in = p.said.as_ref().map(|s| &s.source);
@@ -572,7 +593,7 @@ pub(crate) async fn settle(
                 .repeats()
                 .and_then(|i| p.hints.get(i))
                 .is_some_and(|h| h.said_in.as_ref() != said_in);
-            if repeat || p.rewords.is_some() {
+            if repeat || p.rewords.is_some() || (later && !replaces.is_empty()) {
                 outcome = Outcome::Ask;
             }
         }
@@ -643,7 +664,7 @@ pub(crate) async fn settle(
     .bind(judged.ok().map(|_| jev::MODEL))
     .bind(judged.ok().map(|j| j.lasting))
     .bind(score)
-    .bind(judged.ok().map(|j| Db(j.record())))
+    .bind(keep_review(judged.ok().map(Judged::record), previous).map(Db))
     .bind(judged.err().filter(|_| p.already.is_none()).map(|e| e.key()))
     .bind(match (same, outcome) {
         (Some(_), _) => "same",
@@ -655,6 +676,23 @@ pub(crate) async fn settle(
     .await?;
     if let (Some(id), Some(old)) = (recorded, p.rewords) {
         keep_filing(tx, id, old, p.judged.is_ok()).await?;
+    }
+    // Apply the same guard as manual publication, under the project lock.
+    // A reword can inherit a different Later mark from the one Jev chose.
+    // If the final filing would retire a rule still in force, keep it pending.
+    if let Some(id) = recorded
+        && outcome == Outcome::Note
+        && sqlx::query(
+            "UPDATE decision_submissions SET outcome='asked'
+             WHERE decision_id=$1 AND decision_review($1) IS NOT NULL",
+        )
+        .bind(id)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected()
+            != 0
+    {
+        outcome = Outcome::Ask;
     }
     let Some(decision) = same.or(recorded) else {
         return Ok(None);
@@ -668,8 +706,9 @@ pub(crate) async fn settle(
         _ if admin => "asked",
         _ => "proposed",
     };
-    let (later, replaced) = sqlx::query_as(
-        "SELECT later,ARRAY(SELECT n.number FROM decision_replaces r JOIN decision_numbers n ON n.decision_id=r.replaces
+    let (later, needs_review, replaced) = sqlx::query_as(
+        "SELECT later,status='proposed' AND decision_review(d.id) IS NOT NULL,
+                ARRAY(SELECT n.number FROM decision_replaces r JOIN decision_numbers n ON n.decision_id=r.replaces
             WHERE r.decision_id=d.id ORDER BY n.number) FROM decisions d WHERE id=$1",
     )
     .bind(decision)
@@ -680,7 +719,58 @@ pub(crate) async fn settle(
         action,
         replaced,
         later,
+        needs_review,
     }))
+}
+
+/// Keep all the decisions that still need a person's attention. Rewording
+/// cannot downgrade an unresolved conflict, even if Jev reclassifies it.
+/// The Later guard is calculated from the actual filing on every read.
+fn keep_review(mut answers: Option<Value>, previous: Option<Value>) -> Option<Value> {
+    if let Some(Value::Array(old)) = previous {
+        let current = answers.get_or_insert_with(|| json!({"review": []}));
+        let review = current["review"].as_array_mut().expect("Jev review list");
+        for item in old.into_iter().filter(|item| item["relation"] != "later") {
+            match review.iter_mut().find(|r| r["number"] == item["number"]) {
+                Some(r) if item["relation"] == "conflicts" => *r = item,
+                Some(_) => (),
+                None => review.push(item),
+            }
+        }
+    }
+    answers
+}
+
+#[test]
+fn rewording_cannot_clear_a_review() {
+    let old = json!([{"number":5,"relation":"exception"},{"number":6,"relation":"refines"}]);
+    assert_eq!(keep_review(None, None), None);
+    assert_eq!(keep_review(None, Some(old.clone())).unwrap()["review"], old);
+    let new = json!({"review":[{"number":6,"relation":"conflicts"}],"lasting":1.0});
+    let kept = keep_review(Some(new), Some(old)).unwrap();
+    assert_eq!(
+        kept["review"],
+        json!([{"number":6,"relation":"conflicts"},{"number":5,"relation":"exception"}])
+    );
+    assert_eq!(kept["lasting"], 1.0);
+    for relation in ["refines", "exception"] {
+        let fresh = json!({"review":[{"number":6,"relation":relation}]});
+        let again = keep_review(Some(fresh), Some(kept["review"].clone())).unwrap();
+        assert_eq!(again["review"], kept["review"]);
+    }
+}
+
+#[test]
+fn timing_reviews_follow_the_current_filing() {
+    let timing = json!({"number":5,"relation":"later"});
+    let old = json!([timing]);
+    assert_eq!(keep_review(None, Some(old)).unwrap()["review"], json!([]));
+    let conflict = json!({"number":5,"relation":"conflicts"});
+    let mixed = json!([timing, conflict, {"number":6,"relation":"later"}]);
+    assert_eq!(
+        keep_review(None, Some(mixed)).unwrap()["review"],
+        json!([conflict])
+    );
 }
 
 /// Other words for one that waits: what the person changed in its filing
@@ -739,6 +829,9 @@ pub(crate) struct Replaced {
     pub links: Vec<(Uuid, Uuid)>,
     /// Proposals to replace one of them, set aside.
     pub proposals: Vec<Uuid>,
+    /// Review proposals already waiting when the change landed. Restore
+    /// exactly the targets each named, even after a many-to-one replacement.
+    pub guarded: Vec<(Uuid, Uuid, bool)>,
     /// As noted before one could replace several: features linked to the one
     /// it replaced.
     #[serde(skip_serializing)]
@@ -898,6 +991,21 @@ async fn undo(
     .bind(&before.proposals)
     .execute(&mut *tx)
     .await?;
+    // A pre-existing exception to A did not also apply to B just because
+    // the decision being undone merged A and B. Only restore changed edges.
+    for &(proposal, original, primary) in &before.guarded {
+        if primary {
+            sqlx::query("UPDATE decisions SET supersedes=$2 WHERE id=$1 AND status='proposed' AND supersedes=$3")
+                .bind(proposal).bind(original).bind(id).execute(&mut *tx).await?;
+        } else {
+            sqlx::query("WITH gone AS (
+                    DELETE FROM decision_retires r USING decisions d
+                    WHERE d.id=$1 AND d.status='proposed' AND r.decision_id=d.id AND r.retires=$3
+                ) INSERT INTO decision_retires(decision_id,retires)
+                    SELECT id,$2 FROM decisions WHERE id=$1 AND status='proposed' ON CONFLICT DO NOTHING")
+                .bind(proposal).bind(original).bind(id).execute(&mut *tx).await?;
+        }
+    }
     // Proposals to replace this one now replace what it replaced, or nothing.
     sqlx::query(
         "WITH heirs AS (UPDATE decisions SET supersedes=$2 WHERE supersedes=$1 AND status='proposed' RETURNING id),

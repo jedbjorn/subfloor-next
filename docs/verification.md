@@ -2,6 +2,12 @@
 
 The [operator checklist](requirements.md) tracks the requests and the [feature guide](https://jedbjorn.github.io/subfloor-next/guide/index.html) shows where to find them. The [original Subfloor comparison](research/v1-feature-parity.md) is a source inventory. Unless otherwise identified, the recorded test results below are from release 0.3.1 and earlier disposable exercises. They used private test databases, temporary account directories and isolated development services. Reproduction instructions cover the historical 0.3.2 checks and the public documentation checks for 0.3.3.
 
+## Decision review
+
+Run `scripts/release/test-all decision-review decision-learning` for the decision workflow. These exercises use a disposable project, PostgreSQL, Chromium and scripted responses from the agents and Jev. They cover proposals from another member, review beyond 500 records, changes in another tab, bulk acceptance, feature links, Later, Undo and the history visible to agents. A check with a stored value must stop before it reaches the fake provider.
+
+The scripted scores exercise what happens when Jev reports a match or misses a check. They do not measure its accuracy on a real project's decisions.
+
 ## Linux pilot
 
 The server targets Linux. The operator will test a couple of small projects in daily use. The [Mac client](#mac-client) connects to it; a Windows client is a later decision.

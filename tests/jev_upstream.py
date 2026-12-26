@@ -51,11 +51,14 @@ class Jev:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def sure(self, lasting=.96, faithful=.97, p=.96, later=.04, stream="none", repeat="none", same=None, replaces=(),
-             features=()):
-        """What the next answers say: `same` and `replaces` name decisions by number, `features` features."""
+             features=(), refines=(), exception=(), conflicts=()):
+        """What the next answers say. Name decisions and features by number."""
         self.cases = {}
+        relations = {n: relation for relation, numbers in (("replaces", replaces), ("refines", refines),
+                                                           ("exception", exception), ("conflicts", conflicts))
+                     for n in numbers}
         self.says = dict(lasting=lasting, faithful=faithful, p=p, later=later, stream=stream, repeat=repeat, same=same,
-                         replaces=set(replaces), features=set(features))
+                         relations=relations, features=set(features))
 
     def case(self, title, **says):
         """What the answer says about the decision with this title, when one turn submits several."""
@@ -82,7 +85,7 @@ class Jev:
 
     def answer(self, sent):
         says, answers = self.cases.get(sent["state"]["submission"]["decision"].split("\n")[0], self.says), {}
-        missing = {f"decision_{n}" for n in says["replaces"]} | {f"feature_{n}" for n in says["features"]}
+        missing = {f"decision_{n}" for n in says["relations"]} | {f"feature_{n}" for n in says["features"]}
         missing -= set(sent["questions"])
         if missing:
             self.problems.append(f"not asked about {missing}")
@@ -93,7 +96,7 @@ class Jev:
                 continue
             options = list(q["criteria"])
             if kind == "decision":
-                pick = "same" if int(number) == says["same"] else "replaces" if int(number) in says["replaces"] else "stands"
+                pick = "same" if int(number) == says["same"] else says["relations"].get(int(number), "stands")
             else:
                 pick = says[name]
             assert pick in options, (pick, options)

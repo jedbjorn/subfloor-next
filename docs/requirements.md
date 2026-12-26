@@ -1,6 +1,6 @@
-# Subfloor Next 0.4.0-alpha.25 requirements checklist
+# Subfloor Next 0.4.0-alpha.26 requirements checklist
 
-The conversation defines the scope. Later decisions replace earlier proposals. Each row says where to look and what would demonstrate the result.
+The conversation defines the scope. A replacement should preserve earlier terms that still apply. Each row says where to look and what would demonstrate the result.
 
 **The first release targets Linux.** The operator will use a couple of small projects to judge the daily workflow, dev environments and add-ons. A [Mac client](../desktop/README.md#mac) connects to the Linux server; a native Windows client comes later. A remote runner is a place to test a project, independent of the client that starts the work.
 
@@ -146,8 +146,8 @@ These are the delivery paths to compare with the original Subfloor. Preserve the
 
 | ID | Status | Requirement | Where to find it | How to check it and what remains |
 | --- | --- | --- | --- | --- |
-| P01 | Available | Keep project decisions as shared working memory. | Decisions | Admins publish directly. Up to 20 relevant decisions are selected within the prompt budget. A decision can replace several. It carries their feature links forward and invalidates stale editors. |
-| P02 | Available | Let users propose project decisions without gating ordinary work. | Decisions → propose or accept | Users can propose and admins accept. Ordinary work continues without approval. Superseding a decision retires competing proposals for the previous ruling. A decision an agent submits waits for one tap, and with Jev on is noted by itself, with Undo, once the person has accepted enough like it. |
+| P01 | Available | Keep project decisions as shared working memory. | Decisions → Review decisions | Up to 20 relevant decisions enter the prompt. Admins can compare the full project, check what a replacement left out and combine selected decisions. The new wording carries feature links forward. Originals stay in history. A changed source invalidates the draft. |
+| P02 | Available | Let users propose project decisions without gating ordinary work. | Decisions, chat, Check in | Members propose and admins accept. Jev can learn to note routine submissions with Undo. Refinements, exceptions and conflicts it flags wait for admin review even during bulk acceptance. They stay open when the original is replaced. A Later proposal cannot retire a decision in force now. |
 | P03 | Available | Keep personal preferences distinct from project rules. | Settings and private conversations | Preferences belong to one login. A one-off instruction stays in that chat. There is no competing personal decision log. |
 | P04 | Retired | Maintain separate seed, lesson and stance records. | Memory decision | Keep lasting decisions, skill procedures and relevant project docs. Legacy experiments stay out of routine agent context. |
 | P05 | Available | Save and read durable project documents and specs. | Docs or chat → Save to Docs | Save Markdown from a reply or attachment. Project members can reopen it after the proof copy expires. A new project starts empty. |

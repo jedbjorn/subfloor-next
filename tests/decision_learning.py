@@ -18,7 +18,7 @@ from jev_upstream import Jev
 from vault_upstream import closed_origin, route
 
 
-def check(h, project, fresh):
+def check(h, project, fresh, *, review=False):
     key = "ts" + "-" + "test" + secrets.token_hex(12)
     fake = Jev(key)
     route(h.env, closed_origin())
@@ -26,7 +26,12 @@ def check(h, project, fresh):
     h.stop()
     h.launch()
     try:
-        exercise(h, project, fake, key)
+        submit = submitter(h, project["id"])
+        if review:
+            import decision_review
+            decision_review.exercise(h, project, fresh, fake, key, submit)
+        else:
+            exercise(h, project, fake, key, submit)
         assert not fake.problems, fake.problems
         h.stop()
         assert key not in (h.state.parent / "daemon.log").read_text(errors="replace")
@@ -35,9 +40,8 @@ def check(h, project, fresh):
         fake.close()
 
 
-def exercise(h, project, fake, key):
-    api, sql = h.request, h.sql
-    pid = project["id"]
+def submitter(h, pid):
+    api = h.request
     url = f"projects/{pid}"
     home = Path(h.env["CODEX_HOME"])
     chat = []
@@ -62,6 +66,14 @@ def exercise(h, project, fake, key):
         row["answers"] = json.loads(row["answer"].rsplit("\n", 1)[1])
         row["took"] = time.monotonic() - begun
         return row
+
+    return submit
+
+
+def exercise(h, project, fake, key, submit):
+    api, sql = h.request, h.sql
+    pid = project["id"]
+    url = f"projects/{pid}"
 
     def one(message, body, words=None, ok=True, **kw):
         args = {k: kw.pop(k) for k in ("supersedes",) if k in kw}
@@ -279,7 +291,7 @@ def exercise(h, project, fake, key):
     act(plain, "accept")
     print("✓ New wording replaces the waiting one, Jev files by stream, a repeat adds nothing", flush=True)
     fake.sure()
-    filing(h, pid, fake, submit, one, act, ident, last, number, home)
+    filing(h, pid, fake, submit, one, act, ident, last, number)
 
     # Unlikely: asks until five were turned down, then a hint; said again, it counts.
     fake.sure(lasting=.12)
@@ -326,6 +338,7 @@ def exercise(h, project, fake, key):
     # It is filed all the same, and none of that happens before an admin accepts it.
     api(url + "/features", {"title": "Customer list", "status": "next", "summary": "", "criteria": ""})
     clients = max(f["number"] for f in api(url + "/plan")["features"])
+    act(plain, "filing", {"later": True})
     fake.sure(features=[clients], replaces=[plain], later=.9)
     _, text = one("Call them clients.", "Customers are called clients", remote=h.USER, folder=profile / ".codex")
     theirs = number(text)
@@ -352,7 +365,7 @@ def exercise(h, project, fake, key):
     ui(h, project, fake, submit, number, ident)
 
 
-def filing(h, pid, fake, submit, one, act, ident, last, number, home):
+def filing(h, pid, fake, submit, one, act, ident, last, number):
     """Jev files a submission: features, every decision it replaces, and later."""
     api, sql = h.request, h.sql
     url = f"projects/{pid}"
@@ -536,6 +549,8 @@ def filing(h, pid, fake, submit, one, act, ident, last, number, home):
     _, text = one("Phone restore for paying customers.", "Phone restore is for paying customers", "Phone restore for paying")
     paid = number(text)
     assert numbers(card(paid)["features"]) == [b, r] and text.startswith("Asked"), text
+    assert card(paid)["submission"]["review"] == [{"number": settled, "relation": "later"}]
+    act(paid, "accept", status=409)
     elsewhere = sql(f"SELECT id FROM projects WHERE id<>'{pid}' LIMIT 1")
     foreign = api(f"projects/{elsewhere}/features", {"title": "Elsewhere", "status": "next"})
     act(paid, "filing", {"features": [foreign["id"]]}, status=404)

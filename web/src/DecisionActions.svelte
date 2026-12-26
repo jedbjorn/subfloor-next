@@ -7,8 +7,10 @@
 
   // A submitted decision answered in place: one tap to accept, or undo one noted without asking.
   // `revise` starts a reply about it, where there is a composer.
-  let { id, name, decision, revise }: {
+  let { id, name, decision, revise, review }: {
     id: string
+    /** The caller keeps the dialog open when a refresh moves or removes this row. */
+    review: () => void
     /** The decision's reference, for the buttons' names. */
     name: string
     decision: DecisionSubmission
@@ -30,7 +32,11 @@
 
 {#if decision.waiting}
   <div class="row wrap decision-actions">
-    <Button size="sm" disabled={busy || ws.stale} aria-label={'Accept ' + name} onclick={() => act('accept')}><Check size={14}/> Accept</Button>
+    {#if decision.review?.length}
+      <Button size="sm" disabled={busy || ws.stale} aria-label={'Review ' + name} onclick={review}>Review</Button>
+    {:else}
+      <Button size="sm" disabled={busy || ws.stale} aria-label={'Accept ' + name} onclick={() => act('accept')}><Check size={14}/> Accept</Button>
+    {/if}
     {#if revise}<Button size="sm" variant="quiet" disabled={busy} aria-label={'Revise ' + name} onclick={revise}>Revise</Button>{/if}
     <Button size="sm" variant="quiet" disabled={busy || ws.stale} aria-label={'Dismiss ' + name} onclick={() => act('dismiss')}>Dismiss</Button>
   </div>
