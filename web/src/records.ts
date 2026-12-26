@@ -1,6 +1,7 @@
 // What a turn's agent wrote to the project's records with its tool. The
 // label is the record as written; the person opens it to check or undo.
 import { reference, type ItemRef } from './references.ts'
+import type { ReviewLink } from './decisionReview.ts'
 
 export type RecordKind = 'flag' | 'feature' | 'document' | 'decision' | 'rule'
 export type RecordAction = 'opened' | 'added' | 'resolved' | 'moved' | 'edited' | 'created' | 'saved' | 'revised' |
@@ -22,6 +23,8 @@ export interface DecisionSubmission extends DecisionFiling {
   ended?: 'accepted' | 'reworded' | 'moved' | 'refused' | 'noted' | 'undone' | 'overtaken'
   /** The person's own words that settled it. */
   words?: string
+  /** Compare the proposal with these decisions before publishing. */
+  review?: ReviewLink[]
   /** Waits for a tap. */
   waiting?: true
   can_undo?: true
@@ -85,10 +88,14 @@ export function recordNote(write: Pick<RecordWrite, 'action' | 'detail' | 'decis
 /** Why the host asked, in the details of a decision. Percentages show nowhere else. */
 export function decisionDetails(d: DecisionSubmission) {
   if (d.score !== undefined) return `Jev: ${d.lasting}% a lasting decision, ${d.score}% that all of it is right.`
+  return unjudgedReason(d.unjudged)
+}
+
+export function unjudgedReason(reason?: string) {
   const reasons: Record<string, string> = {
     off: 'Jev is off.', unquoted: 'Submitted without your words.', no_key: 'Jev has no key.', rejected: 'TypeSafe refused the key.',
     secret: 'It held a secret, so nothing was sent to Jev.', limited: 'Jev was busy.', timeout: 'Jev took too long.',
     unavailable: 'Jev did not answer.',
   }
-  return reasons[d.unjudged ?? ''] ?? ''
+  return reasons[reason ?? ''] ?? ''
 }
