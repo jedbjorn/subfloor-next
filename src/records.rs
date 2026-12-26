@@ -282,7 +282,7 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
                 "redlines":{"type":"array","items":{"type":"string"},"description":"File names, as in your files folder, of redline pictures that belong with this spec."},
                 "revision":{"type":"integer","description":"The revision you read. Required to revise a document."},
                 "words":{"type":"string","description":"The person's own words in this chat that settled the decision, copied exactly."},
-                "supersedes":{"type":"integer","description":"Number of the active decision this replaces, or of the waiting one it rewords."}
+                "supersedes":{"type":"integer","description":"Number of the active decision this replaces in full, or of the waiting one it rewords. Preserve every still-valid part in the new body."}
             },"required":["action"],"additionalProperties":false}),
         });
     }

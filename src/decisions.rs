@@ -5,12 +5,14 @@
 //! it at once with Undo, ask for one tap, or keep it as a hint so a repeat
 //! counts. How each one ended is kept, and is all the rule learns from.
 //! Jev also files it: the stream, the features it governs, every decision it
-//! replaces, and whether it is for later.
+//! replaces, and whether it is for later. A refinement, an exception or an
+//! unresolved conflict needs a person to reconcile the wording.
 //!
 //! Authority is the app's: only a project admin's submission can become
 //! active, a member's proposes. Accepting, turning down, undoing and filing
 //! are requests of a signed-in admin. A shell has no way to make one.
 mod jev;
+mod review;
 mod rule;
 
 use crate::{
@@ -35,7 +37,7 @@ type Tx<'a> = Transaction<'a, Postgres>;
 /// What a shell reads about decisions, beside the other records.
 macro_rules! decision_guidance {
     () => {
-        "When the person settles how the app or the team will work, what it can do, how its users are expected to behave, or a standing rule, scope or date, submit it with their words (record_decision): one decision in one clear sentence, then the reason. What they put off counts too: say it is for later and what they intend. If they end on a question it is still open; submit it once they settle it. Not orders for this chat, a corrected fact or your own choice."
+        "Use record_decision only for a choice the person settled that future work needs to follow, including a commitment for later. Keep details specific to one spec in that spec. Skip chat orders, corrected facts and your own choices. Read related active decisions first. Skip repeats, ask about unresolved conflicts and wait for open questions to be settled. For a change or exception, carry forward everything that still holds in one complete statement and name the decision it supersedes. Give the reason and quote the person's own words."
     };
 }
 pub(crate) use decision_guidance;
@@ -56,6 +58,7 @@ const OFFERED: i64 = 12;
 
 pub fn routes() -> Router<App> {
     Router::new()
+        .merge(review::routes())
         .route("/api/server/decisions", get(settings).post(set))
         .route("/api/projects/{id}/decisions/record", get(record))
         .route("/api/decisions/{id}/dismiss", post(dismiss))
@@ -113,6 +116,7 @@ pub(crate) struct Settled {
     /// Numbers of the decisions it replaced.
     pub replaced: Vec<i32>,
     pub later: bool,
+    pub needs_review: bool,
 }
 
 /// Something the person wrote in this chat.
@@ -534,13 +538,28 @@ pub(crate) async fn settle(
     let (mut score, mut stream, mut later) = (None, None, false);
     let mut features: Vec<Uuid> = Vec::new();
     let mut outcome = Outcome::Ask;
+    // Rewording cannot approve or clear an earlier request for review,
+    // even if Jev is now unavailable or no longer sees that original.
+    let previous: Option<Value> = match p.rewords {
+        Some(old) if same.is_none() => {
+            sqlx::query_scalar("SELECT decision_review($1)")
+                .bind(old)
+                .fetch_one(&mut **tx)
+                .await?
+        }
+        _ => None,
+    };
     if let Ok(j) = &p.judged {
         for number in j.replaced() {
             if !replaces.iter().any(|r| r.1 == number) {
                 replaces.extend(on_record(number));
             }
         }
-        if replaces.is_empty()
+        // A possible conflict with one decision wins over a repeat of
+        // another. Keep the whole proposal for a person to reconcile.
+        let review = previous.is_some() || j.needs_review();
+        if !review
+            && replaces.is_empty()
             && let Some((number, sure)) = j.same()
             && sure >= SAME
         {
@@ -563,8 +582,10 @@ pub(crate) async fn settle(
             .filter(|f| governs.contains(&f.1))
             .map(|f| f.0)
             .collect();
-        let past = past(tx, s.project, s.login).await?;
-        outcome = rule::outcome(sure, j.lasting, !replaces.is_empty(), &past);
+        if !review {
+            let past = past(tx, s.project, s.login).await?;
+            outcome = rule::outcome(sure, j.lasting, !replaces.is_empty(), &past);
+        }
         if outcome == Outcome::Hint {
             // Said again in another message, it counts.
             let said_in = p.said.as_ref().map(|s| &s.source);
@@ -643,7 +664,7 @@ pub(crate) async fn settle(
     .bind(judged.ok().map(|_| jev::MODEL))
     .bind(judged.ok().map(|j| j.lasting))
     .bind(score)
-    .bind(judged.ok().map(|j| Db(j.record())))
+    .bind(keep_review(judged.ok().map(Judged::record), previous).map(Db))
     .bind(judged.err().filter(|_| p.already.is_none()).map(|e| e.key()))
     .bind(match (same, outcome) {
         (Some(_), _) => "same",
@@ -668,8 +689,9 @@ pub(crate) async fn settle(
         _ if admin => "asked",
         _ => "proposed",
     };
-    let (later, replaced) = sqlx::query_as(
-        "SELECT later,ARRAY(SELECT n.number FROM decision_replaces r JOIN decision_numbers n ON n.decision_id=r.replaces
+    let (later, needs_review, replaced) = sqlx::query_as(
+        "SELECT later,status='proposed' AND decision_review(d.id) IS NOT NULL,
+                ARRAY(SELECT n.number FROM decision_replaces r JOIN decision_numbers n ON n.decision_id=r.replaces
             WHERE r.decision_id=d.id ORDER BY n.number) FROM decisions d WHERE id=$1",
     )
     .bind(decision)
@@ -680,7 +702,37 @@ pub(crate) async fn settle(
         action,
         replaced,
         later,
+        needs_review,
     }))
+}
+
+/// Keep all the decisions that still need a person's attention. Prefer
+/// the newer description if Jev has reassessed the same decision.
+fn keep_review(mut answers: Option<Value>, previous: Option<Value>) -> Option<Value> {
+    if let Some(Value::Array(old)) = previous {
+        let current = answers.get_or_insert_with(|| json!({"review": []}));
+        let review = current["review"].as_array_mut().expect("Jev review list");
+        for item in old {
+            if !review.iter().any(|r| r["number"] == item["number"]) {
+                review.push(item);
+            }
+        }
+    }
+    answers
+}
+
+#[test]
+fn rewording_cannot_clear_a_review() {
+    let old = json!([{"number":5,"relation":"exception"},{"number":6,"relation":"refines"}]);
+    assert_eq!(keep_review(None, None), None);
+    assert_eq!(keep_review(None, Some(old.clone())).unwrap()["review"], old);
+    let new = json!({"review":[{"number":6,"relation":"conflicts"}],"lasting":1.0});
+    let kept = keep_review(Some(new), Some(old)).unwrap();
+    assert_eq!(
+        kept["review"],
+        json!([{"number":6,"relation":"conflicts"},{"number":5,"relation":"exception"}])
+    );
+    assert_eq!(kept["lasting"], 1.0);
 }
 
 /// Other words for one that waits: what the person changed in its filing

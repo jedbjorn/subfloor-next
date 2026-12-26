@@ -18,6 +18,7 @@ type Tx = Transaction<'static, Postgres>;
 
 const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note, duplicate_of), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes), propose_rule (body).";
 const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
+const REVIEW: &str = "needs review in Decisions";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -199,6 +200,7 @@ fn said(r: &Receipt, label: &str, number: Option<i32>, title: &str) -> String {
         out.push_str(&format!(" ({})", r.detail));
     }
     out.push_str(match r.action {
+        _ if r.kind == "decision" && r.detail == REVIEW => ". An admin must review this proposal in Decisions before it can take effect.",
         "noted" => ". The person can undo it on this turn.",
         "asked" => ". It waits for the person's tap on this turn and is no project rule until then. If they want other words, submit those with supersedes and this number.",
         "same" => ". Nothing was added. If the person changed it, submit the change with supersedes and this number.",
@@ -607,6 +609,7 @@ async fn decide(g: &Grant, a: &Args) -> Result<String, String> {
         item,
         action: settled.action,
         detail: match settled.action {
+            _ if settled.needs_review => REVIEW.to_owned(),
             "noted" if !replaced.is_empty() => format!("replaces {}", replaced.join(", ")),
             _ => String::new(),
         },
