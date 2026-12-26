@@ -760,8 +760,10 @@ async fn listen(
                     }
                 }
                 Some("commandExecution") if item["status"] == "failed" => {
-                    issue = sandbox_error(item["aggregatedOutput"].as_str().unwrap_or_default())
-                        .or(issue);
+                    issue = command_sandbox_error(
+                        item["aggregatedOutput"].as_str().unwrap_or_default(),
+                    )
+                    .or(issue);
                 }
                 Some("commandExecution") if item["exitCode"] == 0 => {
                     review_read |= reading
@@ -850,17 +852,47 @@ fn request_id(frame: &Value) -> Option<&Value> {
         .filter(|id| id.is_i64() || id.as_str().is_some_and(|s| valid_id(s, 128)))
 }
 
+// A failed shell command can print arbitrary project text, including these
+// diagnostics in search results. A launch failure precedes any tool output.
+// Rust may print a panic location before the actual sandbox diagnostic.
+fn command_sandbox_error(output: &str) -> Option<&'static str> {
+    let mut lines = output.trim_start().lines();
+    let mut line = lines.next()?;
+    if line.starts_with("thread '") && line.contains(" panicked at ") {
+        line = lines.next()?.trim_start();
+    }
+    let diagnostic = line
+        .strip_prefix("Error: ")
+        .or_else(|| line.strip_prefix("error: "))
+        .unwrap_or(line);
+    for marker in SANDBOX_ERRORS {
+        if let Some(rest) = diagnostic.strip_prefix(marker)
+            && (rest.is_empty()
+                || rest.starts_with(':')
+                || (marker == SOCKET_ERROR && rest.starts_with(" with mode ")))
+        {
+            return sandbox_error(diagnostic);
+        }
+    }
+    None
+}
+
+const SOCKET_ERROR: &str = "app-server socket directory must be a user-owned directory";
+const SANDBOX_ERRORS: [&str; 4] = [
+    SOCKET_ERROR,
+    "error building bubblewrap command",
+    "failed to initialize sandbox",
+    "bwrap: Creating new namespace failed",
+];
+
 // A model may still return a final answer after every command was rejected by
 // the host sandbox. Never treat that as a completed investigation or build.
 fn sandbox_error(message: &str) -> Option<&'static str> {
-    if message.contains("app-server socket directory must be a user-owned directory") {
+    if message.contains(SOCKET_ERROR) {
         Some(
             "Codex requires a private app-server socket directory (mode 0700). Run the host outside nested Codex sandboxes.",
         )
-    } else if message.contains("error building bubblewrap command")
-        || message.contains("failed to initialize sandbox")
-        || message.contains("bwrap: Creating new namespace failed")
-    {
+    } else if SANDBOX_ERRORS.iter().any(|marker| message.contains(marker)) {
         Some(
             "Codex could not start its command sandbox. Check Bubblewrap and Linux user namespace support.",
         )
@@ -958,6 +990,21 @@ mod tests {
                 assert_eq!(Policy::of(&job), confined, "{kind}");
             }
         }
+    }
+
+    #[test]
+    fn only_a_leading_sandbox_diagnostic_is_a_command_launch_failure() {
+        for marker in SANDBOX_ERRORS {
+            assert!(command_sandbox_error(&format!("src/file.rs:9: {marker}")).is_none());
+            assert!(command_sandbox_error(&format!("search results\n{marker}: details")).is_none());
+            assert!(command_sandbox_error(&format!("\nError: {marker}: details")).is_some());
+        }
+        let panic = "thread 'main' (123) panicked at sandbox.rs:1:2:\nerror building bubblewrap command: app-server socket directory must be a user-owned directory with mode 0700";
+        assert!(
+            command_sandbox_error(panic)
+                .unwrap()
+                .contains("socket directory")
+        );
     }
 
     // The prompt is withheld unless Codex confirms what the mode asked for.
