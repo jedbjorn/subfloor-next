@@ -18,6 +18,10 @@ choices = json.loads(answers.read_text()) if answers.exists() else {}
 request = request.split("\nActive work. You manage ")[0].rstrip("\n")
 if choices and request.startswith("The person went through your questions"):
     choices[request] = "I go on with that."
+if choices and request.startswith("Check the background job results"):
+    jobs = json.loads(subprocess.check_output(["sc", "job", "list", "--json"]))["jobs"]
+    job, = jobs
+    choices[request] = subprocess.check_output(["sc", "job", "tail", str(job["id"])], text=True).strip()
 # So do the files that came with it.
 if request.split("\n\nFiles the person added")[0] in choices:
     request = request.split("\n\nFiles the person added")[0]
@@ -46,6 +50,8 @@ if request.split("\n\nFiles the person added")[0] in choices:
         answer = envelope(response)
     else:
         answer = fixture_questions.put(response.replace("<turn>", handle), prompt, can_ask, machine_call)
+    if request == "What is Local?":
+        subprocess.check_output(["sc", "job", "start", "--label", "Inspect Local", "--", "echo", "Local job ran"])
     # A perfectly shaped proposal outside the final message is inert.
     if handles:
         decoy = envelope({"action":"request","kind":"vm","platform":"windows"})
@@ -254,6 +260,7 @@ def exercise(h, project, fresh, root):
     setup = {"action":"setup", "target":"local", "verify":h.CHECK}
     proposal = submit(reply("Configure Local", setup))
     api(runs, proposal, remote=h.USER, status=403)
+    # A legacy job opt-in must not acquire setup authority, even from ADM.
     for change in ({"role":"DEV"}, {"role":None}, {"request_id":None}, {"request_id":str(uuid.UUID(int=0))},
                    {"kind":"build"}, {"wake_on_jobs":True}, {"live_drive":True}):
         api(runs, {**proposal, **change}, status=400)
@@ -273,11 +280,34 @@ def exercise(h, project, fresh, root):
     assert not first["setup"] and log()[-1]["handle"] == "no-grant"
     assert "No setup operation ran" in first["answer"] and '"operation"' not in first["answer"]
     assert '"observation":"unknown"' in log()[-1]["prompt"] and h.CHECK not in log()[-1]["prompt"]
-    # A question in an admin's ordinary ADM chat just gets its answer.
+    # An admin's keyed ADM Ask receives setup authority, not a second turn
+    # for any detached job the agent starts while advising.
     first = wait(api(runs, submit(reply("What is Local?", "The server itself."), setup=False)), "complete")
     assert first["answer"] == "The server itself." and not first["setup"] and log()[-1]["handle"] != "no-grant"
+    job, = first["jobs"]
+    until = time.monotonic() + 15
+    while (receipt := api(f"jobs/{job['id']}"))["state"] in ("queued", "running"):
+        assert time.monotonic() < until, receipt
+        time.sleep(.1)
+    assert receipt["state"] == "succeeded" and receipt["wake"] == "off" and not receipt["follow_up"], receipt
+    # An unkeyed ADM Ask can follow up, but remains advisory throughout.
+    before = len(log())
+    advise = wait(api(runs, {"role":"ADM", "kind":"ask", "prompt":"What is Local?",
+                             "selection":{"provider":"codex","workload":"question"}}), "complete")
+    cid = advise["conversation_id"]
+    until = time.monotonic() + 15
+    while len(history := api("state?conversation=" + cid)["runs"]) == 1:
+        assert time.monotonic() < until, history
+        time.sleep(.1)
+    parent, child = history
+    assert parent["job_wake"] == "queued" and child["job_parent"] == advise["id"]
+    checked = wait(child, "complete")
+    assert checked["answer"] == "Local job ran" and not checked["setup"] and checked["job_wake"] == "off"
+    advice_log = log()[before:]
+    assert len(advice_log) == 2 and all(r["handle"] == "no-grant" for r in advice_log)
+    assert "Current project dev facts" in advice_log[-1]["prompt"]
     assert sql("SELECT count(*) FROM dev_machines WHERE observation IS NOT NULL") == "0"
-    print("✓ Setup requires a current admin, ADM and a retry key. A question gets just its answer", flush=True)
+    print("✓ Setup requires a current admin, ADM and a retry key. Job follow-up has advice but no setup grant", flush=True)
 
     # A failing project cannot be marked ready by the provider. Fix only
     # the fixture commit, then leave a broken change in its working copy.

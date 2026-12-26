@@ -49,7 +49,7 @@ type Location = {
 }
 export type Draft = {
   prompt: string; kind: Exclude<Kind, 'sprint'>; selection: Selection; last?: string
-  target?: string; updateId?: string; wake: boolean; busy?: boolean; error?: string
+  target?: string; updateId?: string; busy?: boolean; error?: string
   review?: BuildReview | null
   helpers?: HelperChoice[] | null
   /** The New chat card chosen for this draft (starters.ts). */
@@ -74,7 +74,7 @@ export type Assignment = {
   spec_review?: Run['spec_review']
   mixed_helpers?: HelperChoice[]
   stream_split?: { stream_id: string }
-  selection: LeadRequest; wake_on_jobs: boolean; feature_id?: string | null
+  selection: LeadRequest; feature_id?: string | null
   /** The task a new chat begins with (starters.ts). */
   starter?: string
   /** Added to the message (attach.svelte.ts). */
@@ -309,7 +309,7 @@ class Workspace {
           if (!key.startsWith(old)) continue
           if (draft.prompt.trim()) {
             this.drafts[draftScope(data) + key.slice(old.length)] = {
-              kind: 'ask', literal: true, wake: false, prompt: draft.prompt,
+              kind: 'ask', literal: true, prompt: draft.prompt,
               target: 'access-changed', selection: { workload: draft.selection.workload },
               error: 'Project access changed. Check your draft before sending.',
             }

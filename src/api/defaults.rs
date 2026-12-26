@@ -79,7 +79,6 @@ impl Policy {
             && self.review.then_some(self.repairs) == turn.repairs
             && self.live_drive == turn.live_drive
             && self.max_units == turn.max_units.unwrap_or(1)
-            && !turn.wake_on_jobs
             && self
                 .helpers
                 .iter()
@@ -517,7 +516,6 @@ impl Launch {
                     || turn.repairs.is_some()
                     || turn.max_units.is_some()
                     || turn.mixed_helpers.is_some()
-                    || turn.wake_on_jobs
                     || (turn.kind == "build"
                         && (!seats.is_empty()
                             || turn.reviewer.is_some()

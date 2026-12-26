@@ -176,7 +176,7 @@ def exercise(h, project, fresh):
                 VALUES ('{other}','local','DEV','private-follow-up') RETURNING id),
             source AS (
                 INSERT INTO runs(conversation_id,kind,prompt,answer,dev,verify,machine_id,
-                    environment_revision,status,wake_on_jobs,job_wake)
+                    environment_revision,status,job_follow_up,job_wake)
                 SELECT chat.id,'build','private-prompt','done',p.dev,p.verify,p.machine_id,
                        p.environment_revision,'verified',true,'pending'
                 FROM chat,projects p WHERE p.id='{other}' RETURNING id)

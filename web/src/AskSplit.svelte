@@ -34,7 +34,7 @@
     error = ''
     try {
       await ws.send(key, pending ?? {
-        kind: 'ask', role: 'PLN', conversation_id: null, prompt: '', wake_on_jobs: false,
+        kind: 'ask', role: 'PLN', conversation_id: null, prompt: '',
         selection: models.request('PLN', selection), expected_plan_revision: revision,
         stream_split: { stream_id: stream.id },
       })

@@ -22,8 +22,8 @@ function state(job: JobSummary) {
 }
 
 export const wakeLabel = {
-  off: 'No follow-up requested',
+  off: undefined,
   pending: 'Continues once this turn and its jobs finish.',
-  queued: 'Follow-up requested',
+  queued: 'Automatic follow-up',
   skipped: 'Follow-up skipped. Check the results before continuing.',
 }

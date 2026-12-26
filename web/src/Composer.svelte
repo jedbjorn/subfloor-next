@@ -40,7 +40,6 @@
   import { nextLead } from './nextLead.svelte'
   import { compact, fitChat } from './viewport.svelte'
   import { initialSelection, models, providers, type Selection } from './models.svelte'
-  import JobWake from './JobWake.svelte'
   import ChatStatus from './ChatStatus.svelte'
   import { Button, Segmented } from './lib/ui'
   import QuestionDock from './QuestionDock.svelte'
@@ -52,7 +51,7 @@
   let helperOptions = $state(false)
   const key = draftKey(ws.role, ws.thread?.id, ws.route.context)
   ws.drafts[key] ??= {
-    kind: ws.thread?.kind === 'build' ? 'build' : 'ask', prompt: '', wake: false,
+    kind: ws.thread?.kind === 'build' ? 'build' : 'ask', prompt: '',
     selection: initialSelection(ws.role, ws.runs.at(-1)), last: ws.runs.at(-1)?.id,
   }
   const draft = untrack(() => ws.drafts[key])
@@ -122,8 +121,7 @@
   let canChoose = $derived(!running && !preview && !pending)
   let mixed = $derived(canChoose ? assignment.mixed : undefined)
   let helpersChanged = $derived(mixed && assignment.helpersChanged)
-  let wakeBlocked = $derived(build && !pending && draft.wake && !assignment.fields.wake_on_jobs)
-  let disabled = $derived(busy || ws.stale || paused || retarget || !filled || !!blocked || changedDraft || wakeBlocked ||
+  let disabled = $derived(busy || ws.stale || paused || retarget || !filled || !!blocked || changedDraft ||
     !!helpersChanged || (pending ? running || draft.prompt.trim() !== original :
       preview ? !preview.request || changed : !running && !!lead.issue))
   let team = $derived(ws.project!.mode !== 'solo')
@@ -163,10 +161,7 @@
   }
 
   function defaults() {
-    change(() => {
-      draft.review = draft.helpers = undefined
-      draft.wake = false
-    })
+    change(() => draft.review = draft.helpers = undefined)
   }
 
   function resize() {
@@ -286,7 +281,6 @@
       files.sent(request.files ?? [])
       if (unchanged) {
         draft.helpers = undefined
-        draft.wake = false
         draft.review = undefined
         edit('')
       }
@@ -379,7 +373,6 @@
         draft.choseLead = false
         if (!creating && latest?.id !== prior) draft.selection = initialSelection(ws.role, latest)
       }
-      draft.wake = false
       draft.helpers = undefined
       draft.review = undefined
       if (creating) {
@@ -405,7 +398,6 @@
     if (draft.kind === 'build') follow('ask')
     draft.kind = 'ask'
     draft.review = draft.helpers = undefined
-    draft.wake = false
     capture()
   }
 
@@ -567,12 +559,6 @@
         <button class="link" onclick={() => change(() => draft.review = null)}>Direct this time</button>
       </div>
     {/if}
-    {#if wakeBlocked}
-      <div class="row wrap notice small" role="status">
-        <span class="grow">Job wake needs a Direct Build.</span>
-        <button class="link" onclick={() => change(() => draft.wake = false)}>Turn off wake</button>
-      </div>
-    {/if}
     {#if helpersChanged}
       <div class="row wrap notice small" role="status">
         <span class="grow">Models changed. Check Mixed helpers before sending.</span>
@@ -684,7 +670,7 @@
           {@render helpers()}
           <button class="link" aria-label="Review and Live drive" aria-pressed={!!review}
             aria-describedby="delivery-choice"
-            disabled={busy || !!pending || draft.wake} onclick={() => reviewOptions = true}>
+            disabled={busy || !!pending} onclick={() => reviewOptions = true}>
             <span id="delivery-choice">
               {#if review}
                 Quality · REV · {providers[(reviewer.value?.lead ?? review.reviewer.expected).provider]}{review.live_drive ? ' · Live drive' : ''} · {review.repairs ? 'About ' + turnCount(review.repairs, false) : 'Up to 2'} turns
@@ -693,13 +679,9 @@
               {/if}
             </span>
           </button>
-          {#if !review}
-            {@render wake()}
-            {#if draft.wake}<span class="dim">Turn off wake to review</span>{/if}
-          {/if}
         </div>
       {:else}
-        {#if canChoose}<div class="extras row wrap">{@render helpers()}{@render wake()}</div>{/if}
+        {#if canChoose}<div class="extras row wrap">{@render helpers()}</div>{/if}
         <span class="shortcut">{running || !canChoose ? '' : (canManage ? 'Can change dev settings' : 'No file edits') + ' · '}{running ? 'Model changes apply to the next turn' : 'Enter to send' + (canManage && !running ? '' : ' · Shift + Enter for a new line')}</span>
       {/if}
     </div>
@@ -721,10 +703,6 @@
   {/if}
 {/snippet}
 
-{#snippet wake()}
-  <JobWake role={ws.role} compact bind:checked={() => draft.wake, value => change(() => draft.wake = value)} disabled={busy || !!pending}/>
-{/snippet}
-
 {#if helperOptions && canChoose}
   <Deferred label="Mixed helpers" load={() => import('./MixedHelpers.svelte')} close={() => helperOptions = false}>
     {#snippet children(MixedHelpers)}
@@ -737,7 +715,7 @@
 {#if reviewOptions && build}
   <BuildReview selection={draft.selection} current={review} mixed={!!mixed} linked={!!(ws.thread ? latest?.feature_id : ws.route.context)}
     close={() => reviewOptions = false}
-    apply={choice => { change(() => { draft.review = choice ?? null; draft.wake = false }); reviewOptions = false }}/>
+    apply={choice => { change(() => draft.review = choice ?? null); reviewOptions = false }}/>
 {/if}
 
 {#if quick}<QuickStart card={quick.card} draft={quick.draft} files={quick.files} {begin} close={leave}/>{/if}
@@ -749,7 +727,7 @@
       : ws.role === 'DEV' && (ws.thread || draft.choseLead || !ws.data!.delivery_defaults?.sprint) ? draft.selection : undefined}
     initialReviewer={sprint.pin?.REV} initialPlanner={sprint.pin?.PLN}
     initialDrive={sprint.drive} close={() => sprint = undefined}
-    submitted={() => { draft.review = undefined; draft.helpers = undefined; draft.wake = false; edit('') }}/>
+    submitted={() => { draft.review = undefined; draft.helpers = undefined; edit('') }}/>
 {/if}
 
 <style>

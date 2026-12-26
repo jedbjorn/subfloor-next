@@ -615,7 +615,7 @@ fn unit_steps(
 }
 
 // A detached command may overlap the entire assignment. Only append a wait
-// after the host finishes, and count a requested continuation exactly once.
+// after the host finishes, and count an automatic continuation exactly once.
 fn continuation(steps: &mut Vec<Value>, run: &Value, clock: &Value) {
     let wake = run["job_wake"].as_str().unwrap_or("off");
     let follow = &run["job_followup"];

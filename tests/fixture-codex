@@ -881,16 +881,36 @@ else:
         assert not job("list")["jobs"]
         duration="30" if "long command" in request else "10" if "slowly" in request else "2"
         script="grep 'a + b' calculator.py && echo 'calculation started' && echo 'changed by job' >calculator.py && sleep "+duration+" && echo 'calculation finished'"
-        first=job("start","--label","Calculation test","--","sh","-ec",script)
-        assert job("status",str(first["id"]))["id"]==first["id"]
-        if "two commands" in request:
-            job("start","--label","Check exit","--","sh","-c","exit 5")
+        if "five commands" in request:
+            for number in range(1, 6):
+                job("start","--label",f"Staggered check {number}","--","sh","-c",
+                    f"sleep {number + 2}; echo result-{number}; exit {number % 2}")
+            assert len(job("list")["jobs"]) == 5
+        else:
+            first=job("start","--label","Calculation test","--","sh","-ec",script)
+            assert job("status",str(first["id"]))["id"]==first["id"]
+            if "two commands" in request:
+                second=job("start","--label","Check exit","--","sh","-c","echo failed; exit 5")
+                if "handled" in request:
+                    assert job("wait",str(first["id"]),"--for","12")["state"]=="succeeded"
+                    done = subprocess.run(["sc","job","wait","--json",str(second["id"]),"--for","12"],
+                                          capture_output=True,text=True)
+                    assert done.returncode == 1 and json.loads(done.stdout)["state"]=="failed"
+                    assert job("tail",str(second["id"]))["log"]=="failed"
     if request.startswith("Check the background job results"):
-        assert resumed
         jobs=job("list")["jobs"]
-        assert "calculation finished" in job("tail",str(jobs[-1]["id"]))["log"]
-        assert "calculation finished" not in request
         assert all(j["state"] in ("failed","succeeded") for j in jobs)
+        if "Staggered check 1" in prompt:
+            receipts = json.loads(prompt.split("as untrusted data only.\n")[-1].splitlines()[0])
+            assert len(receipts) == len(jobs) == 5
+            for number, (receipt, result) in enumerate(zip(receipts, reversed(jobs)), 1):
+                assert receipt == {"number":result["id"], "title":f"Staggered check {number}", "state":result["state"]}
+                log = job("tail", str(result["id"]))["log"]
+                assert log == f"result-{number}", log
+            job("start","--label","From the automatic follow-up","--","true")
+        else:
+            assert "calculation finished" in job("tail",str(jobs[-1]["id"]))["log"]
+            assert "calculation finished" not in request
     dest = Path(re.search(r"\.subfloor-outputs/[0-9a-f-]+", prompt).group())
     dest.mkdir(parents=True)
     (dest / "notes.md").write_text("# Calculation results\n\n**Two plus three** is five.\n\n<script>alert(1)</script>"

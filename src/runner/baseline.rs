@@ -162,7 +162,7 @@ impl Lease<'_> {
              WHERE r.id=$1 AND c.role='ADM' AND c.owner_login=$2 AND r.kind='ask'
              AND r.setup_taken AND r.setup_grant=$3 AND m.grant_id=$3 AND m.role='admin'
              AND r.status='running' AND NOT r.cancel_requested AND NOT r.interrupted
-             AND r.job_parent IS NULL AND NOT r.wake_on_jobs
+             AND r.job_parent IS NULL AND NOT r.job_follow_up
              AND p.id=$4 AND p.path=$5
              AND p.environment_revision=$6 AND p.machine_id=$7 AND d.id=$8
              AND d.revision=$9 AND NOT s.paused AND s.pause_revision=$10

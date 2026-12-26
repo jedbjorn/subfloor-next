@@ -28,8 +28,7 @@ def exercise(h, project, fresh):
               "--pack", "linux", "--verify", h.CHECK if project_id == pid else "echo private-command")
 
     path = f"projects/{pid}/runs"
-    jobs = h.wait_for(h.request(path, {"kind": "build", "prompt": "queue background long command",
-                                      "wake_on_jobs": True}), "verified")
+    jobs = h.wait_for(h.request(path, {"kind": "build", "prompt": "queue background long command"}), "verified")
     assert jobs["job_wake"] == "pending"
     # The page shows work queued behind one running turn: one turn at a time.
     h.request("server/turns", {"turns": 1})

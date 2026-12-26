@@ -11,12 +11,11 @@
   import { workspace as ws, type Assignment } from './workspace.svelte'
   import ModelPicker from './ModelPicker.svelte'
   import DevSetup from './DevSetup.svelte'
-  import JobWake from './JobWake.svelte'
   import CheckSequence from './CheckSequence.svelte'
   import RetrySubmission from './RetrySubmission.svelte'
   import { activeDocument, featureScope } from './planning'
   import { featureLabel, specLabel } from './references'
-  import { turnText } from './delivery'
+  import { directTurnText, turnText } from './delivery'
   import type { LaunchDraft, LaunchValues } from './devSetup.svelte'
   import { needsSetup, unitChoices } from './deliveryDefaults'
   import { openBlockers } from './sprintGo'
@@ -87,7 +86,6 @@
       drive: proposed(offer, 'live_drive') ?? initialDrive ?? (kind === 'sprint' || policy?.review ? policy?.live_drive ?? false : false),
       repairs: proposed(offer, 'repair') === undefined ? (kind === 'sprint' || policy?.review ? policy?.repairs ?? 1 : 1) : proposed(offer, 'repair') ? 1 : 0,
       maxUnits: (offer?.units ?? defaults.sprint?.max_units ?? 1) as LaunchValues['maxUnits'],
-      wake: proposed(offer, 'wake') ?? false,
       // Set only by the person, in their words or here, or turned off by the role.
       merge: proposed(offer, 'merge'),
       // A switch a proposal carries starts as the host left it; the rest start off.
@@ -107,7 +105,6 @@
   let planning = $derived(sprint && v.review && v.plan)
   let others = $derived(otherSwitches(v.kind, offer, review))
   let lead = $derived(models.resolve('DEV', v.selection))
-  let wake = $derived(!review && v.wake)
   // Merging is part of a sprint, unless the merge waits for a click here.
   let merges = $derived(review && mergeSettings.github)
   let merge = $derived(!mergeSettings.merge_waits && (v.merge ?? true))
@@ -128,8 +125,7 @@
   }
   function setReview(on: boolean) {
     v.review = on
-    if (on) v.wake = false
-    else {
+    if (!on) {
       v.plan = v.drive = false
       v.maxUnits = 1
     }
@@ -183,7 +179,7 @@
   let disabled = $derived(!v.scope.trim() || busy || !!issue)
   let line = $derived(summary({ kind: v.kind, review, plan: planning, units, drive: review && v.drive, here: !!target.conversation }))
   let granted = $derived(carried(offer, { ...Object.fromEntries(others.map(s => [s.key, !!v.more[s.key]])), merge: merges && merge }))
-  let turns = $derived(review ? turnText(v.repairs, planning, units) : wake ? 'Up to 2 model turns' : '1 model turn')
+  let turns = $derived(review ? turnText(v.repairs, planning, units) : directTurnText)
   // Focus goes to Start when a role filled the form in and nothing is missing: read, glance, Enter.
   const ready = untrack(() => !!from && !resume && !disabled)
   // A reply can land mid-keystroke or mid-click. A form that opened by
@@ -211,7 +207,7 @@
     return {
       launch: ws.launch(expected, true, previous),
       prompt, kind: run, role: 'DEV', conversation_id: target.conversation ?? null,
-      selection: models.request('DEV', v.selection), feature_id: linked, wake_on_jobs: wake,
+      selection: models.request('DEV', v.selection), feature_id: linked,
       reviewer: review ? models.request('REV', v.reviewer) : undefined,
       planner: planning ? models.request('PLN', v.planner) : undefined,
       max_units: units > 1 ? units : undefined,
@@ -326,7 +322,7 @@
         </label>
       {/if}
       {#if sprint}
-        <Checkbox checked={v.drive} disabled={(!v.drive && (!hasCheck || !hasDrive)) || wake}
+        <Checkbox checked={v.drive} disabled={!v.drive && (!hasCheck || !hasDrive)}
           title={!hasCheck || !hasDrive ? 'Set up dev environment for Live drive' : undefined}
           onchange={e => setDrive(e.currentTarget.checked)}>Live drive{#if !hasCheck || !hasDrive} <span class="dim">· not set up</span>{/if}</Checkbox>
       {/if}
@@ -345,19 +341,15 @@
       <summary>More options</summary>
       <div class="options">
         {#if sprint}
-          <Checkbox checked={planning} disabled={(!hasCheck && !planning) || wake}
+          <Checkbox checked={planning} disabled={!hasCheck && !planning}
             onchange={e => setPlan(e.currentTarget.checked)}>Plan and conclude with PLN</Checkbox>
-          <Checkbox checked={v.review} disabled={(!hasCheck && !v.review) || wake}
+          <Checkbox checked={v.review} disabled={!hasCheck && !v.review}
             onchange={e => setReview(e.currentTarget.checked)}>Independent review with REV</Checkbox>
         {/if}
         {#if review}
           <Checkbox checked={!!v.repairs} onchange={e => v.repairs = e.currentTarget.checked ? 1 : 0}>Automatic repair</Checkbox>
           <span class="dim small hint">{!v.repairs ? 'Stops at the first request for changes.'
             : `Repairs until REV approves. Asks you after ${rounds} rounds, then every 3.`}</span>
-        {/if}
-        {#if v.kind !== 'mini-sprint'}
-          <JobWake bind:checked={v.wake} disabled={review}/>
-          {#if review}<p class="dim small hint">Job wake requires DEV only.</p>{/if}
         {/if}
         {#each others.filter(s => s.more) as option (option.key)}{@render other(option)}{/each}
         <div class="check">
@@ -427,7 +419,7 @@
   .foot .actions { margin-left: auto }
   @media (max-width: 600px) {
     .fields { gap: 12px }
-    .options :global(.checkbox:not(.job-wake)), .units { min-height: 36px }
+    .options :global(.checkbox), .units { min-height: 36px }
     .foot { padding: 10px 16px max(10px, env(safe-area-inset-bottom)) }
     .seat { grid-template-columns: 34px minmax(0,1fr) }
   }

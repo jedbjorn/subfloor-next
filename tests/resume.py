@@ -138,7 +138,7 @@ def exercise(h, project, fresh):
     print("✓ Cancelled work stays cancelled, queued work starts and a removed member's turn ends", flush=True)
 
     # 5. Background jobs run again from the start and wake their chat once.
-    asked = submit("build", "queue background slowly", {"provider": "codex", "workload": "big"}, wake_on_jobs=True)
+    asked = submit("build", "queue background slowly", {"provider": "codex", "workload": "big"})
     job = ended(asked, "verified")["jobs"][0]["id"]
     until(lambda: "calculation started" in (api(f"jobs/{job}").get("log") or ""), "job did not start")
     cut()

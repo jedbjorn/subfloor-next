@@ -88,7 +88,7 @@ struct Assignment {
     revit_year: String,
     grant_id: Option<Uuid>,
     settings_current: bool,
-    wake_on_jobs: bool,
+    job_follow_up: bool,
     job_parent: Option<Uuid>,
     /// A role's message woke this turn (src/messages.rs).
     woken: bool,
@@ -607,8 +607,8 @@ async fn context(
     if a.helpers.is_some() {
         instructions += crate::helpers::GUIDANCE;
     }
-    if a.wake_on_jobs {
-        dynamic += "The operator requested a single continuation after all jobs from this turn settle. You can end this turn with work pending.\n";
+    if a.job_follow_up {
+        dynamic += "If you leave any background job results unread, Subfloor can continue this chat once after this turn and all its jobs finish. Read each finished result with sc job status, wait or tail if you handle it in this turn.\n";
     }
     instructions += &communication();
     // The same line for Ask and Build: only a change of mode hands off.
@@ -926,7 +926,7 @@ async fn execute(
         bail!("Turn stopped before launch")
     }
     let id = step.map_or(id, |s| s.parent);
-    let Some(mut a)=sqlx::query_as::<_,Assignment>("SELECT r.id,r.conversation_id,c.project_id,c.role,c.owner_login,r.feature_id,r.feature_context,r.provider,r.model,r.effort,r.kind,p.path,r.prompt,r.dev,r.verify,r.named_checks,r.machine_id,r.packs,r.pack_versions,r.revit_year,r.wake_on_jobs,r.job_parent,r.lead_policy,r.delivery,
+    let Some(mut a)=sqlx::query_as::<_,Assignment>("SELECT r.id,r.conversation_id,c.project_id,c.role,c.owner_login,r.feature_id,r.feature_context,r.provider,r.model,r.effort,r.kind,p.path,r.prompt,r.dev,r.verify,r.named_checks,r.machine_id,r.packs,r.pack_versions,r.revit_year,r.job_follow_up,r.job_parent,r.lead_policy,r.delivery,
         r.role_message IS NOT NULL AS woken,
         EXISTS(SELECT FROM question_answers qa WHERE qa.run_id=r.id AND qa.place='woke') AS answered,
         CASE WHEN r.kind='ask' AND NOT EXISTS(SELECT FROM runs w WHERE w.conversation_id=c.id AND w.kind<>'ask') THEN c.starter END AS starter,
@@ -1606,7 +1606,16 @@ async fn execute(
             "blocked",
             "Check the setup result before continuing.".into(),
         )
-    } else if !result.readings_saved && a.wake_on_jobs && a.lead_policy.is_some() {
+    } else if !result.readings_saved
+        && a.job_follow_up
+        && a.lead_policy.is_some()
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM background_jobs WHERE source_run=$1 AND NOT result_read)",
+        )
+        .bind(id)
+        .fetch_one(&app.db)
+        .await?
+    {
         (
             "blocked",
             "Usage readings could not be saved. Check usage and continue manually.".to_owned(),

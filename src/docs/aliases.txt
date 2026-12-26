@@ -36,7 +36,7 @@ delivery#split-a-larger-build-into-work-units work units|dev units
 delivery#start-a-sprint-from-chat sprint|sprint command|sprint shortcut
 delivery#take-an-approved-result-into-git git handoff|export patch
 delivery#verify-the-integrated-commit-on-dev integration check|merged commit|acceptance
-jobs#inspect-jobs-and-request-a-continuation wake|job status|stop job|job logs
+jobs#inspect-jobs-and-continue-automatically wake|job status|stop job|job logs|job follow up
 jobs#start-a-job sc job|cli jobs|background job|background test|start jobs|background tests|cli job|job start|run a job
 models#choose-a-lead choose model|choose a model|pick model|change model|change the model|switch models|model picker|effort|cross provider|switch lead|change my lead|change the lead|pick a lead
 models#configure-opencode opencode|acp

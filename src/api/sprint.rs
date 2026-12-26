@@ -36,7 +36,6 @@ impl Command {
             || turn.conversation_id.is_some()
             || !turn.prompt.is_empty()
             || (turn.launch.is_none() && turn.max_units.unwrap_or(1) != 1)
-            || turn.wake_on_jobs
             || turn.mixed_helpers.is_some()
             || turn.spec_review.is_some()
             || turn.stream_split.is_some()

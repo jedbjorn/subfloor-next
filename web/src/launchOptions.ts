@@ -56,7 +56,7 @@ export interface LaunchProposal {
 /**
  * An on or off option of a launch. `field` is the launch request's own name
  * for it. A `grant` gives something only the person can give: a proposal
- * never turns it on without their words. The form draws the four below
+ * never turns it on without their words. The form draws some below
  * itself, because each depends on the project; any other row here, and any
  * switch a proposal carries that this file does not list, is drawn as a
  * plain checkbox and sent as `field: true`. To add a switch, add a row here
@@ -81,7 +81,6 @@ export const launchSwitches: LaunchSwitch[] = [
   { key: 'live_drive', field: 'live_drive', label: 'Live drive', kinds: ['mini-sprint', 'sprint'] },
   { key: 'merge', field: 'merge_approved', label: 'Merge when verified', kinds: ['mini-sprint', 'sprint'] },
   { key: 'repair', field: 'repairs', label: 'Automatic repair', kinds: ['mini-sprint', 'sprint'], more: true },
-  { key: 'wake', field: 'wake_on_jobs', label: 'Wake DEV when jobs finish', kinds: ['quick-fix', 'sprint'], more: true },
   { key: 'yolo', field: 'yolo', label: 'YOLO', kinds: ['mini-sprint', 'sprint'], grant: true, review: true,
     detail: {
       off: 'Deliver without stopping to ask. Runs with Full access.',
@@ -90,7 +89,7 @@ export const launchSwitches: LaunchSwitch[] = [
 ]
 
 /** The switches the form draws with their own rules. */
-const drawn = new Set(['live_drive', 'merge', 'repair', 'wake'])
+const drawn = new Set(['live_drive', 'merge', 'repair'])
 
 function words(key: string) {
   const text = key.replace(/[_-]+/g, ' ').trim()
@@ -110,7 +109,8 @@ export function switchFor(key: string): LaunchSwitch {
 export function otherSwitches(kind: LaunchKind, proposal?: LaunchProposal, review = true): LaunchSwitch[] {
   const carried = [...Object.keys(proposal?.options ?? {}), ...Object.keys(proposal?.grants ?? {}), ...(proposal?.suggested ?? [])]
   const keys = new Set([...launchSwitches.map(s => s.key), ...carried])
-  return [...keys].filter(key => !drawn.has(key)).map(switchFor)
+  // Older proposals can carry the retired wake option. Never draw or send it.
+  return [...keys].filter(key => !drawn.has(key) && key !== 'wake' && key !== 'wake_on_jobs').map(switchFor)
     .filter(s => s.kinds.includes(kind) && (review || !s.review))
 }
 

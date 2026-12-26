@@ -146,7 +146,7 @@ def exercise(h, project, fresh):
 
     # Only the parent consumes a number. The job label is data, never a
     # trusted command or an implicit manual skill selection.
-    parent = labelled({"kind": "build", "feature_id": original["id"], "wake_on_jobs": True,
+    parent = labelled({"kind": "build", "feature_id": original["id"],
                        "prompt": "queue background two commands"})
     running = h.await_input(parent, lambda row: len(row["jobs"]) == 2)
     job = running["jobs"][0]["id"]
@@ -171,7 +171,7 @@ def exercise(h, project, fresh):
     data = json.loads(prompt.split("as untrusted data only.\n")[-1].splitlines()[0])
     assert data == [{"number": j["id"], "title": j["label"], "state": j["state"]} for j in root["jobs"]]
     assert "calculation finished" not in prompt and "Quick fix #8 · queue background two commands" in prompt
-    print("✓ One assignment through a job wake with exact typed job labels and no command injection", flush=True)
+    print("✓ One assignment through an automatic job follow-up with exact typed job labels and no command injection", flush=True)
 
     # Exercise mixed fresh handoffs and a resumed DEV unit in execution
     # order 2,3,1. REV and PLN receive only this assignment's own reference.

@@ -136,7 +136,7 @@ try {
   assert.equal(request.role, 'DEV')
   assert.equal(request.kind, 'ask')
   assert.equal(request.selection.provider, 'claude')
-  assert(!request.wake_on_jobs && !request.feature_id && !request.reviewer && !request.selection.continue_from)
+  assert(!Object.hasOwn(request, 'wake_on_jobs') && !request.feature_id && !request.reviewer && !request.selection.continue_from)
   const [result] = (await api('state?conversation=' + sent)).runs
   assert.equal(result.model, 'sonnet')
   assert.deepEqual(result.skills, ['review-change'])

@@ -53,6 +53,12 @@ test('a switch this build does not know is a plain checkbox, off until the perso
   assert.deepEqual(switchFields('sprint', { no_stops: true, deep_check: true, other: true }, carriedOver), { deep_check: true, no_stops: true })
 })
 
+test('a saved wake option is neither drawn nor sent', () => {
+  const proposal = { ...fix, options: { wake: true, wake_on_jobs: true } }
+  assert.deepEqual(otherSwitches('quick-fix', proposal), [])
+  assert.deepEqual(switchFields('quick-fix', proposal.options, proposal), {})
+})
+
 test('the card shows one line and the chat\'s open proposal is its latest unanswered one', () => {
   assert.equal(cardLine({ ...fix, request: 'First line.\nSecond line.' }), 'First line.')
   assert.equal(cardLine({ ...fix, request: 'x'.repeat(200) }).length, 90)

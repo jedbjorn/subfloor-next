@@ -25,7 +25,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import type { Project } from './api'
-  import { turnText } from './delivery'
+  import { directTurnText, turnText } from './delivery'
   import { workspace as ws } from './workspace.svelte'
   import DevSetup from './DevSetup.svelte'
   import type { devSetup } from './devSetup.svelte'
@@ -39,7 +39,7 @@
   } = $props()
   let hasCheck = $derived(!!project.verify.trim())
   let hasDrive = $derived(!!project.live_drive?.trim())
-  let turns = $derived(choice.review ? turnText(choice.repairs, false, 1) : '1 model turn')
+  let turns = $derived(choice.review ? turnText(choice.repairs, false, 1) : directTurnText)
   let rounds = $derived(ws.data?.delivery_defaults?.review_rounds ?? 5)
   function review(enabled: boolean) {
     choice.review = enabled
