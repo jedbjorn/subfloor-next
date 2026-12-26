@@ -1518,7 +1518,24 @@ pub(crate) async fn publish(
     .fetch_one(&mut **tx)
     .await?
     {
-        return Err(conflict("Review this change with the related decisions before publishing."));
+        return Err(conflict(
+            "Review this change with the related decisions before publishing.",
+        ));
+    }
+    // A hand-written proposal has no submission or Jev review. Its
+    // timing can still have changed in Filing since it was proposed.
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM decisions d JOIN decisions old ON old.id=d.supersedes
+         WHERE d.id=$1 AND d.project_id=$2 AND d.status='proposed' AND d.later AND NOT old.later)",
+    )
+    .bind(id)
+    .bind(pid)
+    .fetch_one(&mut **tx)
+    .await?
+    {
+        return Err(conflict(
+            "A Later proposal cannot replace a decision in force now. Check its filing.",
+        ));
     }
     // Its links change features in this person's name.
     crate::teammates::acting(tx, login, None).await?;
@@ -1540,6 +1557,18 @@ pub(crate) async fn publish(
     .ok_or_else(|| conflict("This proposal is no longer pending."))?;
     let mut change = crate::decisions::Replaced::default();
     if let Some(parent) = parent {
+        // Remember only the affected edges, before the view hides retired
+        // secondary targets. Other changes to these proposals stay intact.
+        change.guarded = sqlx::query_as(
+            "SELECT d.id,r.replaces,r.replaces IS NOT DISTINCT FROM d.supersedes FROM decisions d
+             JOIN decision_replaces r ON r.decision_id=d.id
+             WHERE d.project_id=$1 AND d.status='proposed' AND decision_review(d.id) IS NOT NULL
+               AND r.replaces IN (SELECT replaces FROM decision_replaces WHERE decision_id=$2)",
+        )
+        .bind(pid)
+        .bind(id)
+        .fetch_all(&mut **tx)
+        .await?;
         sqlx::query(
             "UPDATE decisions SET status='superseded'
              WHERE id=$1 AND project_id=$2 AND status='active' RETURNING id",
@@ -1566,6 +1595,32 @@ pub(crate) async fn publish(
         .fetch_all(&mut **tx)
         .await?;
         change.retired.push(parent);
+        // Keep flagged proposals open against the new wording. Ordinary
+        // competing proposals still go into history as before.
+        if !change.guarded.is_empty() {
+            let pending: Vec<_> = change.guarded.iter().map(|g| g.0).collect();
+            sqlx::query(
+                "UPDATE decisions SET supersedes=$1 WHERE id=ANY($2) AND supersedes=ANY($3)",
+            )
+            .bind(id)
+            .bind(&pending)
+            .bind(&change.retired)
+            .execute(&mut **tx)
+            .await?;
+            sqlx::query(
+                "WITH moved AS (
+                    DELETE FROM decision_retires r USING decisions d
+                    WHERE d.id=r.decision_id AND r.retires=ANY($2) AND d.id=ANY($3)
+                    RETURNING d.id,d.supersedes
+                 ) INSERT INTO decision_retires(decision_id,retires)
+                   SELECT id,$1 FROM moved WHERE supersedes IS DISTINCT FROM $1 ON CONFLICT DO NOTHING",
+            )
+            .bind(id)
+            .bind(&change.retired)
+            .bind(&pending)
+            .execute(&mut **tx)
+            .await?;
+        }
         change.proposals = sqlx::query_scalar(
             "UPDATE decisions SET status='obsolete'
              WHERE supersedes=ANY($1) AND project_id=$2 AND status='proposed' RETURNING id",

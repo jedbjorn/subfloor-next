@@ -134,6 +134,12 @@ impl Bears {
             .then_some(relation)
     }
 
+    fn suggestion(&self) -> Option<&'static str> {
+        self.review()
+            .or((self.replaces > CLEAR).then_some(REPLACES))
+            .or((self.same > CLEAR).then_some(SAME))
+    }
+
     fn record(&self) -> (String, Value) {
         let probabilities = json!({
             STANDS: self.stands, SAME: self.same, REPLACES: self.replaces,
@@ -565,7 +571,10 @@ fn review_request(known: &[Known], candidate: &Known) -> Value {
     }})
 }
 
-pub(super) async fn examine(known: Vec<Known>, candidate: Known) -> Result<Value, Unjudged> {
+pub(super) async fn examine(
+    known: Vec<Known>,
+    candidate: Known,
+) -> Result<Vec<(i32, &'static str)>, Unjudged> {
     if !candidate.active
         || known.is_empty()
         || known.len() > super::OFFERED as usize
@@ -577,9 +586,10 @@ pub(super) async fn examine(known: Vec<Known>, candidate: Known) -> Result<Value
     }
     let sent = review_request(&known, &candidate);
     let comparisons = comparisons(&sent, &send(&sent).await?).ok_or(Unjudged::Unavailable)?;
-    Ok(Value::Object(
-        comparisons.iter().map(Bears::record).collect(),
-    ))
+    Ok(comparisons
+        .iter()
+        .filter_map(|row| Some((row.number, row.suggestion()?)))
+        .collect())
 }
 
 /// Ask Jev, within `WAIT` in all. Both new submissions and active
@@ -904,6 +914,16 @@ mod tests {
             scores(json!({"conflicts":0.8,"stands":0.2})).unwrap()[0].review(),
             Some(CONFLICTS)
         );
+        assert_eq!(
+            scores(json!({"replaces":0.45,"refines":0.3,"exception":0.25})).unwrap()[0]
+                .suggestion(),
+            Some(REFINES)
+        );
+        assert_eq!(
+            scores(json!({"replaces":1.0})).unwrap()[0].suggestion(),
+            Some(REPLACES)
+        );
+        assert_eq!(scores(json!({"stands":1.0})).unwrap()[0].suggestion(), None);
         assert!(scores(json!({"unexpected":1.0})).is_none());
         assert!(comparisons(&sent, &json!({})).is_none());
     }

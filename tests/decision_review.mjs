@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
-const { project, other, conversation, original, proposal, question, later, questionId } = JSON.parse(json)
+const { project, other, oldProposal, conversation, original, proposal, question, later, questionId } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
 const at = (tab, pid = project) => local + '/?project=' + pid + '&tab=' + tab
 const browser = await chromium.launch({
@@ -57,7 +57,19 @@ try {
   await page.goto(at('decisions', other))
   const reminder = page.getByText('20 or more new decisions. Check for overlap.')
   await reminder.waitFor()
+  // The pending proposal has fallen off the 500 newest cards. It can still be
+  // dismissed after reading the complete text and explicitly confirming.
+  assert.equal(await button(page, 'Review Decision #' + oldProposal).count(), 0)
   await button(page, 'Review decisions').click()
+  const old = dialog.getByText('Decision #' + oldProposal + ' · Old proposal for review', { exact: true })
+  await button(old.locator('..'), 'Compare').click()
+  await button(dialog, 'Dismiss proposal').click()
+  await button(dialog, 'Cancel').click()
+  assert((await editor.inputValue()).includes('Old proposal for review'))
+  await button(dialog, 'Dismiss proposal').click()
+  await button(dialog, 'Confirm dismissal').click()
+  await button(dialog, 'Suggestions').waitFor()
+  assert.equal(await old.count(), 0)
   await button(dialog, 'Choose decisions').click()
   await dialog.getByRole('searchbox').fill('Other project only')
   await dialog.getByRole('checkbox', { name: /Other project only/ }).waitFor()
@@ -77,6 +89,10 @@ try {
   await dialog.getByText('Exception', { exact: true }).waitFor()
   await shot('suggestions')
   await button(dialog, 'Choose decisions').click()
+  await pick(question).check()
+  await dialog.getByText(/oldest active decision/).waitFor()
+  assert.equal(await button(dialog, 'Check with Jev').count(), 0)
+  await pick(question).uncheck()
   await pick(original).check()
   await pick(later).check()
   assert(await button(dialog, 'Compare').isDisabled())
@@ -112,6 +128,29 @@ try {
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
 
+  // Moving the proposal to another stream in a second tab destroys and
+  // recreates its card. The review must outlive the card and keep its draft.
+  const snapshot = await (await page.request.get(local + '/api/state?project=' + project)).json()
+  const pending = snapshot.decisions.find(d => d.number === proposal)
+  const plan = await (await page.request.get(local + '/api/projects/' + project + '/plan')).json()
+  const stream = plan.streams.find(s => s.id !== pending.stream_id)
+  const oldRow = await page.locator('#decision-' + pending.id).elementHandle()
+  await button(page, review).click()
+  const reworded = 'Archive only after all delivered results have been seen.'
+  await editor.fill(reworded)
+  await confirm.click()
+  const filing = local + '/api/decisions/' + pending.id + '/filing'
+  assert((await page.request.post(filing, { data: { stream_id: stream.id } })).ok())
+  await page.waitForFunction(row => !row.isConnected, oldRow)
+  const stale = page.waitForResponse(r => r.url().endsWith('/decisions/consolidate'))
+  await publish.click()
+  assert.equal((await stale).status(), 409)
+  await dialog.getByRole('alert').waitFor()
+  await button(dialog, 'Edit').click()
+  assert.equal(await editor.inputValue(), reworded)
+  await button(dialog, 'Close').click()
+  await dialog.waitFor({ state: 'detached' })
+
   // A phone can review, edit and approve the exception once.
   await page.setViewportSize({ width: 390, height: 844 })
   await button(page, review).click()
@@ -125,14 +164,14 @@ try {
   await editor.fill(combined)
   await confirm.click()
   await shot('confirmation')
-  assert.equal(posted.length, 2)
+  assert.equal(posted.length, 3)
   await publish.click()
   await page.getByRole('heading', { name: /Archive finished chats unless results are unseen/ }).waitFor()
-  assert.equal(posted.length, 3)
+  assert.equal(posted.length, 4)
   assert.equal(posted.at(-1).body, combined)
   assert.equal(posted.at(-1).sources.length, 2)
   assert.deepEqual(issues, [])
-  console.log('✓ Review in chat, cross-project Check in and Decisions; manual picks, conflict, stale tab and mobile approval')
+  console.log('✓ Review in chat, cross-project Check in and Decisions; old proposal dismissal, draft recovery after refiling, conflict and mobile approval')
 } catch (e) {
   if (shots) await page.screenshot({ path: shots + '/decision-review-failed.png' })
   throw e

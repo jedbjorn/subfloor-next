@@ -186,6 +186,7 @@ fn suggestions(items: &[Item]) -> Vec<Suggestion> {
         {
             match r["relation"].as_str() {
                 Some("conflicts") => kind = "conflicts",
+                Some("later") if kind == "refines" => kind = "later",
                 Some("exception") if kind != "conflicts" => kind = "exception",
                 _ => (),
             }
@@ -261,23 +262,16 @@ async fn examine(
     if older.is_empty() {
         return Ok(Json(json!({"suggestions":[]})));
     }
-    let numbers: Vec<_> = older.iter().map(|d| d.number).collect();
     let scores = match jev::examine(older, candidate).await {
         Ok(v) => v,
         Err(e) => return Ok(Json(json!({"suggestions":[],"error":e.key()}))),
     };
-    let suggestions: Vec<_> = numbers
+    let suggestions: Vec<_> = scores
         .into_iter()
-        .filter_map(|n| {
-            let row = &scores[format!("decision_{n}")];
-            let kind = ["conflicts", "exception", "refines", "replaces", "same"]
-                .into_iter()
-                .find(|&k| row[k].as_f64().is_some_and(|p| p > 0.5))?;
-            Some(Suggestion {
-                numbers: vec![request.number, n],
-                kind,
-                source: "jev",
-            })
+        .map(|(n, kind)| Suggestion {
+            numbers: vec![request.number, n],
+            kind,
+            source: "jev",
         })
         .collect();
     Ok(Json(json!({"suggestions":suggestions})))

@@ -338,6 +338,7 @@ def exercise(h, project, fake, key, submit):
     # It is filed all the same, and none of that happens before an admin accepts it.
     api(url + "/features", {"title": "Customer list", "status": "next", "summary": "", "criteria": ""})
     clients = max(f["number"] for f in api(url + "/plan")["features"])
+    act(plain, "filing", {"later": True})
     fake.sure(features=[clients], replaces=[plain], later=.9)
     _, text = one("Call them clients.", "Customers are called clients", remote=h.USER, folder=profile / ".codex")
     theirs = number(text)
@@ -548,6 +549,8 @@ def filing(h, pid, fake, submit, one, act, ident, last, number):
     _, text = one("Phone restore for paying customers.", "Phone restore is for paying customers", "Phone restore for paying")
     paid = number(text)
     assert numbers(card(paid)["features"]) == [b, r] and text.startswith("Asked"), text
+    assert card(paid)["submission"]["review"] == [{"number": settled, "relation": "later"}]
+    act(paid, "accept", status=409)
     elsewhere = sql(f"SELECT id FROM projects WHERE id<>'{pid}' LIMIT 1")
     foreign = api(f"projects/{elsewhere}/features", {"title": "Elsewhere", "status": "next"})
     act(paid, "filing", {"features": [foreign["id"]]}, status=404)

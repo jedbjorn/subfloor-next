@@ -829,6 +829,9 @@ pub(crate) struct Replaced {
     pub links: Vec<(Uuid, Uuid)>,
     /// Proposals to replace one of them, set aside.
     pub proposals: Vec<Uuid>,
+    /// Review proposals already waiting when the change landed. Restore
+    /// exactly the targets each named, even after a many-to-one replacement.
+    pub guarded: Vec<(Uuid, Uuid, bool)>,
     /// As noted before one could replace several: features linked to the one
     /// it replaced.
     #[serde(skip_serializing)]
@@ -988,6 +991,21 @@ async fn undo(
     .bind(&before.proposals)
     .execute(&mut *tx)
     .await?;
+    // A pre-existing exception to A did not also apply to B just because
+    // the decision being undone merged A and B. Only restore changed edges.
+    for &(proposal, original, primary) in &before.guarded {
+        if primary {
+            sqlx::query("UPDATE decisions SET supersedes=$2 WHERE id=$1 AND status='proposed' AND supersedes=$3")
+                .bind(proposal).bind(original).bind(id).execute(&mut *tx).await?;
+        } else {
+            sqlx::query("WITH gone AS (
+                    DELETE FROM decision_retires r USING decisions d
+                    WHERE d.id=$1 AND d.status='proposed' AND r.decision_id=d.id AND r.retires=$3
+                ) INSERT INTO decision_retires(decision_id,retires)
+                    SELECT id,$2 FROM decisions WHERE id=$1 AND status='proposed' ON CONFLICT DO NOTHING")
+                .bind(proposal).bind(original).bind(id).execute(&mut *tx).await?;
+        }
+    }
     // Proposals to replace this one now replace what it replaced, or nothing.
     sqlx::query(
         "WITH heirs AS (UPDATE decisions SET supersedes=$2 WHERE supersedes=$1 AND status='proposed' RETURNING id),

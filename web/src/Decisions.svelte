@@ -88,7 +88,7 @@
       const result = await api<{ accepted: string[]; skipped: unknown[] }>(
         '/projects/' + ws.project!.id + '/decisions/accept', { ids: chosen.map(item => item.id) })
       const left = result.skipped.length
-      done = 'Accepted ' + result.accepted.length + '.' + (left ? ' ' + left + ' no longer pending.' : '')
+      done = 'Accepted ' + result.accepted.length + '.' + (left ? ' ' + left + ' skipped.' : '')
       picked.clear()
       confirming = false
       void ws.refresh()
@@ -344,7 +344,7 @@
         </div>
       {/if}
       {#if replaced.length}
-        <p class="small dim">Publishing updates linked features and archives competing proposals.</p>
+        <p class="small dim">Publishing updates linked features. Competing proposals may be archived. Proposals that need review stay open.</p>
       {/if}
       {#if accepting}
         <h3>{reference(accepting, 'Decision')}</h3>

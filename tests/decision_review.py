@@ -39,12 +39,20 @@ def exercise(h, project, fresh, fake, key, submit):
     # Review spans the project, even decisions beyond the workspace's 500 most recent.
     elsewhere = f"projects/{other}/decisions"
     outside = api(elsewhere, {"body": "Other project only"})["number"]
+    sql(f"""WITH proposed AS (
+        INSERT INTO decisions(project_id,author,body,status) VALUES
+            ('{other}','{h.USER}','Old proposal for review','proposed') RETURNING id,body)
+        INSERT INTO decision_submissions(project_id,login,decision_id,body,relation,answers,unjudged,outcome)
+        SELECT '{other}','{h.USER}',id,body,'new',
+            jsonb_build_object('review',jsonb_build_array(jsonb_build_object('number',{outside},'relation','refines'))),
+            'off','asked' FROM proposed""")
+    old_proposal = int(sql(f"SELECT max(number) FROM decision_numbers WHERE project_id='{other}'"))
     sql(f"""INSERT INTO decisions(project_id,author,body,status,accepted_by)
         SELECT '{other}','local','Other policy '||n,'active','local' FROM generate_series(1,500) n""")
     visible = api("state?project=" + other)["decisions"]
     assert len(visible) == 500 and not any(d["number"] == outside for d in visible)
     remote = api(elsewhere + "/review")["items"]
-    assert len(remote) == 501
+    assert len(remote) == 502
     foreign = next(d for d in remote if d["number"] == outside)
     api(elsewhere + "/consolidate", {"sources": sources(*remote[:25]), "body": "Too many"}, status=400)
     api(elsewhere + "/review", remote=h.USER, status=404)
@@ -144,10 +152,13 @@ def exercise(h, project, fresh, fake, key, submit):
     print("✓ Advisory Jev check sends only project decisions, handles failure and changes no policy", flush=True)
 
     # Earn enough trust for both automatic additions and automatic replacements.
-    sql(f"""INSERT INTO decision_submissions(project_id,login,body,relation,model,lasting,score,answers,
-                outcome,ended,ended_at,ended_by)
-            SELECT '{pid}','local','Earlier '||n,rel,'jev-1.16.0',.95,.85,'{{}}','asked','accepted',now(),'local'
-            FROM generate_series(1,12) n, unnest(ARRAY['new','replaces']) rel""")
+    def trust():
+        sql(f"""INSERT INTO decision_submissions(project_id,login,body,relation,model,lasting,score,answers,
+                    outcome,ended,ended_at,ended_by)
+                SELECT '{pid}','local','Earlier '||n,rel,'jev-1.16.0',.95,.85,'{{}}','asked','accepted',now(),'local'
+                FROM generate_series(1,12) n, unnest(ARRAY['new','replaces']) rel""")
+
+    trust()
     for relation, body in (("refines", "Archive finished chats after a day."),
                            ("conflicts", "Never archive any chats."),
                            ("exception", "Keep chats with unseen results open.")):
@@ -212,7 +223,7 @@ def exercise(h, project, fresh, fake, key, submit):
     fake.sure(conflicts=[c])
     decide("First regular proposal", remote=h.USER)
     decide("Second regular proposal", remote=h.USER)
-    data = dict(project=pid, other=other, conversation=row["conversation_id"], original=first, proposal=proposal,
+    data = dict(project=pid, other=other, oldProposal=old_proposal, conversation=row["conversation_id"], original=first, proposal=proposal,
                 question=c, questionId=current[c]["id"], later=digest["number"])
     subprocess.run(["node", "tests/decision_review.mjs", str(h.port), json.dumps(data)], check=True, timeout=120)
     assert status(merged) == "superseded" and status(card) == "obsolete"
@@ -229,6 +240,71 @@ def exercise(h, project, fresh, fake, key, submit):
     assert "obsolete proposal" in pending and f"Reworded as Decision #{result['number']}" in pending
     assert f"Rewords proposal #{proposal}" in active and f"Replaces Decision #{first}" in active
     assert "Private words" not in active
+    # Replacing a rule cannot quietly dismiss an exception to that rule.
+    # This applies both to a named predecessor and a comparison Jev made.
+    fake.sure(exception=[result["number"]])
+    for explicit in [True, False]:
+        ask = {"body": f"Flagged conversations stay open ({explicit})", "words": "Keep flagged chats"}
+        if explicit:
+            ask["supersedes"] = result["number"]
+        submitted = submit("Keep flagged chats", ask, new=True)
+        number = submitted["records"][0]["number"]
+        pending = items()[number]
+        assert pending["review"] == [{"number": result["number"], "relation": "exception"}]
+        combine(ask["body"], pending, result, status=400)
+        revised = combine(result["body"] + " Archive them in history.", result)
+        assert status(pending) == "proposed"
+        fresh = items()[number]
+        assert fresh["review"] == [{"number": revised["number"], "relation": "exception"}]
+        assert fresh["revision"] != pending["revision"]
+        combine("Another exception", pending, status=409)
+        api("decisions/" + fresh["id"] + "/accept", {}, status=409)
+        api("decisions/" + fresh["id"] + "/dismiss", {})
+        result = items()[revised["number"]]
+        fake.sure(exception=[result["number"]])
+    print("✓ Pending exceptions follow the replacement and invalidate old drafts", flush=True)
+    # Merge A+B automatically with an exception pending on A only.
+    # Undo must restore precisely A as the target, without widening it to B.
+    left, right = decide("Label red archived tickets"), decide("Label blue archived tickets")
+    fake.sure(exception=[left])
+    pending = submit("Exclude red tickets on hold", {"body": "Leave red archived tickets on hold unlabeled.",
+                     "words": "Exclude red tickets on hold", "supersedes": left}, new=True)
+    pn = pending["records"][0]["number"]
+    trust()
+    fake.sure(replaces=[left, right])
+    joined = submit("Label both", {"body": "Label both red and blue archived tickets.",
+                    "words": "Label both", "supersedes": left}, new=True)
+    note = joined["records"][0]
+    assert note["action"] == "noted", note
+    assert [t["number"] for t in items()[pn]["replaces"]] == [note["number"]]
+    api("decisions/" + note["id"] + "/undo", {})
+    pending = items()[pn]
+    assert pending["review"] == [{"number": left, "relation": "exception"}]
+    assert [t["number"] for t in pending["replaces"]] == [left]
+    api("decisions/" + pending["id"] + "/dismiss", {})
+    print("✓ Undo restores the pending exception's exact scope", flush=True)
+    # Future scope must not automatically remove current requirements.
+    trust()
+    fake.sure(later=.97, replaces=[result["number"]])
+    future = submit("Sometime later", {"body": "Archive finished conversations after a year.",
+                    "words": "Sometime later", "supersedes": result["number"]}, new=True)
+    record, = future["records"]
+    assert record["action"] == "asked" and status(result) == "active"
+    delayed = items()[record["number"]]
+    assert delayed["review"] == [{"number": result["number"], "relation": "later"}]
+    api("decisions/" + delayed["id"] + "/accept", {}, status=409)
+    combine("Mixed timing", result, delayed, status=400)
+    separate = combine(delayed["body"], delayed)
+    assert items()[separate["number"]]["later"] and status(result) == "active"
+    manual = decide("Record current scope")
+    manual_old = items()[manual]
+    written = api(decisions, {"body": "Maybe change scope", "supersedes": manual_old["id"]}, remote=h.USER)
+    file(written["number"], later=True)
+    api("decisions/" + written["id"] + "/accept", {}, status=409)
+    assert status(manual_old) == "active"
+    file(written["number"], later=False)
+    api("decisions/" + written["id"] + "/accept", {})
+    print("✓ Deferred work cannot automatically retire a decision in force now", flush=True)
     # Even on an explicit check, the existing vault guard blocks sending a stored value.
     held = "held" + secrets.token_hex(14)
     api("vault/entries", {"name": "Fixture", "kind": "custom", "value": held})
