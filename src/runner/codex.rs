@@ -869,6 +869,7 @@ fn command_sandbox_error(output: &str) -> Option<&'static str> {
         if let Some(rest) = diagnostic.strip_prefix(marker)
             && (rest.is_empty()
                 || rest.starts_with(':')
+                || (marker == NAMESPACE_ERROR && rest.starts_with(", likely because "))
                 || (marker == SOCKET_ERROR && rest.starts_with(" with mode ")))
         {
             return sandbox_error(diagnostic);
@@ -878,11 +879,12 @@ fn command_sandbox_error(output: &str) -> Option<&'static str> {
 }
 
 const SOCKET_ERROR: &str = "app-server socket directory must be a user-owned directory";
+const NAMESPACE_ERROR: &str = "bwrap: Creating new namespace failed";
 const SANDBOX_ERRORS: [&str; 4] = [
     SOCKET_ERROR,
     "error building bubblewrap command",
     "failed to initialize sandbox",
-    "bwrap: Creating new namespace failed",
+    NAMESPACE_ERROR,
 ];
 
 // A model may still return a final answer after every command was rejected by
@@ -998,6 +1000,12 @@ mod tests {
             assert!(command_sandbox_error(&format!("src/file.rs:9: {marker}")).is_none());
             assert!(command_sandbox_error(&format!("search results\n{marker}: details")).is_none());
             assert!(command_sandbox_error(&format!("\nError: {marker}: details")).is_some());
+        }
+        for diagnostic in [
+            "bwrap: Creating new namespace failed, likely because the kernel does not support user namespaces.",
+            "bwrap: Creating new namespace failed: nesting depth or /proc/sys/user/max_*_namespaces exceeded (ENOSPC)",
+        ] {
+            assert!(command_sandbox_error(diagnostic).is_some());
         }
         let panic = "thread 'main' (123) panicked at sandbox.rs:1:2:\nerror building bubblewrap command: app-server socket directory must be a user-owned directory with mode 0700";
         assert!(
