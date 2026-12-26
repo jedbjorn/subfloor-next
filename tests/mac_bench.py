@@ -33,6 +33,28 @@ class Bench(unittest.TestCase):
             self.assertFalse((home / "other").exists())
             self.assertFalse((home / ".zshenv").exists())
 
+    def test_smoke_checks_each_guest_and_keeps_physical_checks_unprivileged(self):
+        import subprocess
+        original = subprocess.check_output
+        for vm in (True, False):
+            projects = set()
+
+            def run(cmd, **kwargs):
+                if cmd[0] == "git":
+                    return original(cmd, **kwargs)
+                header, payload = kwargs["input"].split(b"\n", 1)
+                request = json.loads(header)
+                self.assertEqual(len(payload), request["bytes"])
+                self.assertEqual("sudo -kn /usr/bin/id -u" in request["script"], vm)
+                label = "second" if projects else "first"
+                projects.add(request["project"])
+                scratch = bench["STATE"] / "drive-workspaces" / request["run"]
+                return json.dumps(dict(passed=True, run=request["run"], log=f"{label}\n{scratch}"))
+
+            with patch("subprocess.check_output", run):
+                bench["smoke"]("bench", vm)
+            self.assertEqual(len(projects), 2)
+
     def test_busy_or_failed_probe_cannot_pass(self):
         for busy, passed in [(True, True), (False, False)]:
             def answer(cmd, input, **options):

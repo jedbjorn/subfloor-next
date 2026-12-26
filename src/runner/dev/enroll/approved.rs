@@ -199,8 +199,8 @@ fn body(state: &Path, e: &Entry) -> Result<String> {
     Ok(text)
 }
 
-/// Whether an entry could be written for this machine at all: a dedicated
-/// account that is not an administrator, a tailnet address and no production.
+/// Whether an entry could be written for this machine at all: a named
+/// account accepted by the SSH configuration parser, a tailnet address and no production.
 pub(crate) fn valid(state: &Path, e: &Entry) -> bool {
     body(state, e).is_ok()
 }

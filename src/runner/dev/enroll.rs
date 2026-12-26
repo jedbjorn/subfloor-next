@@ -252,7 +252,7 @@ impl Target {
                 Some("tools") =>
                     "Install Git and a POSIX shell on the Linux dev account and retry.",
                 Some("account") =>
-                    "Check that the dedicated Linux account is unprivileged and its runner files are private and link-free.",
+                    "Check that the Linux account has a nonzero UID and its runner files are private and link-free.",
                 _ =>
                     "Check the verified SSH host key, dedicated dev account and /usr/bin/python3, then retry.",
             });
