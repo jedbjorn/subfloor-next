@@ -195,6 +195,9 @@ async fn inspection(path: &FsPath, check_clean: bool) -> anyhow::Result<tokio::p
             .arg(index)
             .arg("/index");
     }
+    // Git builds that use /dev/urandom for temporary filenames (including
+    // Ubuntu's Git 2.43) need this device when applying a patch to the index.
+    cmd.args(["--dev-bind", "/dev/urandom", "/dev/urandom"]);
     // Mask nested alternates. The kernel reclaims the bounded tmpfs even
     // when the daemon dies or the client disconnects mid-export.
     cmd.args(["--dev-bind", "/dev/null", "/dev/null", "--ro-bind"])
