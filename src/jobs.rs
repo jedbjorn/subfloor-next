@@ -165,6 +165,7 @@ impl Assignment {
 
 pub async fn recover(app: &App) -> Result<()> {
     runner::recover(&app.cfg.state)?;
+    crate::full::recover(app).await?;
     crate::compaction::recover(app).await?;
     crate::position::recover(app).await?;
     crate::conductor::recover::recover(app).await?;

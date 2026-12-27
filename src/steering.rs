@@ -218,7 +218,7 @@ pub struct Inbox {
     pub spoke: std::sync::atomic::AtomicBool,
     /// The folder this turn finds the chat's files in, and whether it lies
     /// beside the project instead of in a checkout.
-    pub place: std::sync::Mutex<Option<(std::path::PathBuf, bool)>>,
+    pub(crate) place: std::sync::Mutex<Option<(crate::full::Stage, bool)>>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -304,7 +304,7 @@ impl Inbox {
     /// The files that came with an update. They reach the turn before it does.
     async fn bring(&self, update: &mut Input) {
         let place = self.place.lock().expect("a turn's folder").clone();
-        let Some((cwd, aside)) = place else { return };
+        let Some((stage, aside)) = place else { return };
         let Ok(files) = crate::files::given(&self.app, self.run, Some(update.id), aside).await
         else {
             return;
@@ -312,7 +312,7 @@ impl Inbox {
         if files.note.is_empty() {
             return;
         }
-        if let Err(e) = crate::files::put_in(&self.app, self.run, &cwd, Some(update.id)).await {
+        if let Err(e) = crate::files::put_in(&self.app, self.run, &stage, Some(update.id)).await {
             eprintln!("Could not give a turn the chat's files: {e}");
         }
         update.body += &files.note;

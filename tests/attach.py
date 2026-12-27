@@ -100,6 +100,47 @@ def exercise(h, project, fresh):
             time.sleep(.1)
         assert not api("state?conversation=" + chat)["retained_files"]
 
+    def slow(kind):
+        paper = add("staged.pdf", pdf("Never leave a staged copy"))
+        turn = api(path + "/runs", {"kind": kind, "prompt": "Long running turn for cleanup",
+                                    "selection": CODEX, "files": [paper["id"]]})
+        h.await_input(turn)
+        checkout = h.state / ("worktrees" if kind == "build" else "asides") / turn["conversation_id"]
+        copies = checkout / ".subfloor-outputs" / "files"
+        assert (copies / "staged.pdf").exists() and (copies / "staged.pdf.txt").exists()
+        return turn, paper["id"], copies
+
+    # Stop while the harness is holding the real Build checkout open.
+    stopped, file_id, copies = slow("build")
+    api(f"runs/{stopped['id']}/cancel", {})
+    wait(stopped, "cancelled")
+    assert not copies.exists() and copies.parent.parent.is_dir()
+    closed(stopped["conversation_id"])
+    api("files/" + file_id, status=410)
+    assert not copies.exists()
+    print("✓ Cancelling a Build removes staged originals and PDF text before it closes", flush=True)
+
+    failed, _, copies = slow("ask")
+    api(f"runs/{failed['id']}/steer", h.update("lose connection"))
+    wait(failed, "failed")
+    assert not copies.exists()
+    print("✓ A failed provider leaves no staged file in the chat's private folder", flush=True)
+
+    # Power loss between the Stop request and the provider exiting. Leave a
+    # result beside the input folder and an edit in the checkout.
+    cut, _, copies = slow("build")
+    proof = copies.parent / "proof.txt"
+    edit = copies.parent.parent / "draft.txt"
+    proof.write_text("result")
+    edit.write_text("edit")
+    h.crash()
+    assert (copies / "staged.pdf").exists() and (copies / "staged.pdf.txt").exists()
+    sql(f"UPDATE runs SET cancel_requested=true WHERE id='{cut['id']}'")
+    h.launch()
+    wait(cut, "cancelled")
+    assert not copies.exists() and proof.read_text() == "result" and edit.read_text() == "edit"
+    print("✓ Startup clears interrupted copies and keeps other work in the checkout", flush=True)
+
     # ---- What a file is comes from what it holds. Nothing is refused by its type.
     shot, zipped = png(), io.BytesIO()
     with zipfile.ZipFile(zipped, "w") as z:
@@ -250,6 +291,7 @@ def exercise(h, project, fresh):
     # ---- A Build reads them in its checkout, and they are no part of the change.
     built = wait(api(path + "/runs", {"kind": "build", "prompt": "Fix the sum. SHOW FILES", "selection": CODEX,
                                       "files": [add("wrong.png", shot)["id"]]}), "verified")
+    assert not (Path(built["worktree"]) / ".subfloor-outputs" / "files").exists()
     assert "wrong.png" not in [o["name"] for o in built["outputs"]], built["outputs"]
     assert "wrong.png" not in built["diff"] and "calculator.py" in built["diff"], built["diff"]
     print("✓ A Build works with them and changes only the project", flush=True)
