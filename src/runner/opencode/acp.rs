@@ -948,7 +948,7 @@ pub(super) async fn prompt<'a>(
                 }
                 _=async { if !queued { steering::notified(inbox).await } },if interrupt.is_none() && !approvals.waiting() && !folders.waiting()=>{
                     queued=false;
-                    if let Some(input)=daemon.alongside(inbox.unwrap().take()).await? {
+                    if let Some(input)=daemon.alongside(inbox.unwrap().next()).await? {
                         cli.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}})).await?;
                         interrupt=Some(input);
                     }
@@ -1033,8 +1033,8 @@ pub(super) async fn prompt<'a>(
             inbox.unwrap().settle(input.id, true).await?;
             progress.note("OpenCode accepted your update");
         }
-        if cancelled {
-            current = interrupt;
+        if cancelled && let Some(input) = interrupt.take() {
+            current = Some(daemon.alongside(inbox.unwrap().dispatch(input)).await?);
             id += 1;
             continue;
         }

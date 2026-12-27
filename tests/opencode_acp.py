@@ -870,8 +870,17 @@ while True:
     if "hold for steering" in request and "finish now" not in text and "See the attached files." not in text:
         if "leave the token" in request:
             (DATA / "probe-token").write_text(token)
+        if updates and updates[-1].startswith("hold acknowledgement"):
+            message("Correction received")
+            time.sleep(120)
         message("I’m checking the calculator.")
         assert receive("session/cancel")["params"]["sessionId"] == session
+        if "reject interrupt" in request:
+            reply(frame, stopReason="end_turn")
+            break
+        if "hold interrupt" in request:
+            message("Interrupt received")
+            time.sleep(120)
         reply(frame, stopReason="cancelled")
         frame = None
         continue

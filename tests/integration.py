@@ -178,6 +178,36 @@ def concurrent_steering(url):
     print("✓ Concurrent Codex, Claude and OpenCode turns take only their own ordered updates, even between waits", flush=True)
 
 
+def steering_interrupt(url):
+    """Cancel at known points on either side of the interrupt handshake."""
+    import attach
+    for selection in (attach.CLAUDE, attach.OPENCODE):
+        for phase in ("reject interrupt", "hold interrupt", "hold acknowledgement"):
+            prompt = "Long running hold for steering " + phase
+            turn = request(url + "/runs", {"kind": "ask", "prompt": prompt, "selection": selection})
+            await_input(turn)
+            path = "runs/" + turn["id"]
+            file = attach.put(sys.modules[__name__], url + "/files?name=correction.txt", b"correction")
+            item = {**update("hold acknowledgement"), "files": [file["id"]]}
+            request(path + "/steer", item)
+            copies = state / "asides" / turn["conversation_id"] / ".subfloor-outputs" / "files"
+            dispatched = phase == "hold acknowledgement"
+            if phase == "reject interrupt":
+                result = wait_for(turn, "complete")
+            else:
+                marker = "Correction received" if dispatched else "Interrupt received"
+                row = await_input(turn, lambda r: marker in r["live_message"])
+                assert row["inputs"][0]["status"] == ("sending" if dispatched else "pending")
+                assert (copies / "correction.txt").exists() == dispatched
+                request(path + "/cancel", {})
+                result = wait_for(turn, "cancelled")
+            receipt, = result["inputs"]
+            assert receipt["status"] == ("unconfirmed" if dispatched else "missed")
+            assert request(path + "/steer", item)["status"] == receipt["status"]
+            assert not copies.exists()
+    print("✓ Claude and OpenCode distinguish a stopped interrupt from a sent correction without acknowledgement", flush=True)
+
+
 def steering_files(url):
     """An unseen Build result keeps chat files. Only accepted steering goes to the next provider."""
     import attach
@@ -2311,6 +2341,7 @@ def exercise(root):
         return
     if '--steering' in sys.argv:
         concurrent_steering(url)
+        steering_interrupt(url)
         steering_files(url)
         steering(url)
         return

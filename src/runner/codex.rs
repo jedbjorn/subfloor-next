@@ -532,7 +532,8 @@ async fn listen(
                     continue;
                 }
                 _=steering::notified(inbox),if in_flight.is_none() && approval.is_none()=>{
-                    if let Some(input)=inbox.unwrap().take().await? {
+                    if let Some(input)=open.alongside(inbox.unwrap().next()).await? {
+                        let input=open.alongside(inbox.unwrap().dispatch(input)).await?;
                         serial+=1;
                         server.send(&json!({"id":serial,"method":"turn/steer","params":{
                             "threadId":session,"expectedTurnId":turn,"clientUserMessageId":input.native_id,
