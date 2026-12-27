@@ -573,12 +573,18 @@ if "RELEASE_SC " in request:
     import fixture_jobs
     lead_research += fixture_jobs.release(request)
 # The tools stay with the thread: a resumed one names none.
-if mixed or "MIXED-FORGE" in request or resumed and "MIXED-SERIES" in request:
+if "BATCH " in request:
+    import fixture_helpers
+    lead_research += fixture_helpers.batch(request, prompt, machine_call)
+elif mixed or "MIXED-FORGE" in request or resumed and "MIXED-SERIES" in request:
     sys.dont_write_bytecode = True
     import fixture_helpers
     fixture_helpers.lead(params, session, turn, prompt, request, mixed, resumed and "MIXED-SERIES" in request)
 aside = None
-if prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:")):
+if prompt.startswith("Subfloor. You are a read-only subagent."):
+    import fixture_helpers
+    aside = fixture_helpers.worker(readonly, names)
+elif prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:")):
     sys.dont_write_bytecode = True
     import fixture_helpers
     aside = fixture_helpers.advice(prompt, resumed)

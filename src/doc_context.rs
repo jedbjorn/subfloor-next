@@ -88,6 +88,7 @@ fn setup_goal(role: &str, prompt: &str) -> bool {
         "subfloor",
         "live drive",
         "mixed helpers",
+        "subagents",
         "delivery defaults",
         "model presets",
         "md converter",

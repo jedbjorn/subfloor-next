@@ -1,12 +1,13 @@
 // Only run via integration.py --helpers-ui with an isolated home, host and provider fixtures.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { pickModel, modelValue, pickPreset } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, data] = process.argv.slice(2)
-const { project, other, source } = JSON.parse(data)
+const { project, other, source, holds } = JSON.parse(data)
 const origin = 'http://127.0.0.1:' + port
 const endpoint = origin + '/api/projects/' + project
 const fresh = id => origin + '/?project=' + id + '&draft=DEV'
@@ -75,7 +76,7 @@ try {
   await page.goto(fresh(other))
   await button('Build').click()
   await mixed.click()
-  await dialog.getByText(/Save a preset for DEV first/).waitFor()
+  await dialog.getByText(/save Quick fix or larger for DEV/).waitFor()
   assert(await allow.isDisabled())
   assert.equal(await dialog.getByRole('checkbox').count(), 0)
   await button('Edit presets', dialog).click()
@@ -113,7 +114,7 @@ try {
   assert(await send.isDisabled())
   await mixed.click()
   assert(!await check(/Quick fix/).isChecked())
-  await button('Turn off', dialog).click()
+  await button('Clear presets', dialog).click()
   await message.fill('')
   await authorize(/Medium feature/)
   await button('Ask').click()
@@ -160,7 +161,7 @@ try {
   await size(430,932)
   await pickPreset(page, 'medium')
   await retry.click()
-  await ticket.getByText('1 request', { exact:true }).waitFor()
+  await transcript.getByText('1 subagent running', { exact:true }).waitFor()
   assert.equal(await mixed.count(), 0)
   assert.deepEqual(posts[2], posts[0])
   assert.equal(posts[0].selection.expected.model, 'lead')
@@ -240,6 +241,25 @@ try {
   console.log('✓ Independent review, one receipt across repairs, model and token details in Review and Usage')
 
   await page.goto(fresh(project))
+  await message.fill('BATCH 2 pair Use two subagents on the current model.')
+  await send.click()
+  const live = text => transcript.getByText(text, { exact: true })
+  await live('2 subagents running').waitFor()
+  await page.reload()
+  await live('2 subagents running').waitFor()
+  await size(390,844)
+  writeFileSync(join(holds, 'pair0'), '')
+  await live('1 subagent running').waitFor()
+  writeFileSync(join(holds, 'pair1'), '')
+  await transcript.getByText(/All assignments checked/).waitFor({ timeout: 20000 })
+  assert.equal(await transcript.getByText(/subagents? running/).count(), 0)
+  await ticket.locator('summary').click()
+  assert.equal(await ticket.getByText('Read-only', { exact: true }).count(), 2)
+  assert.doesNotMatch(await ticket.innerText(), /private-question|private-reply/)
+  await size(1366,920)
+  console.log('✓ Two executing subagents, then one, then none across reload and phone layout')
+
+  await page.goto(fresh(project))
   await button('Build').click()
   await message.fill('MIXED-RESERVE')
   await authorize(/Quick fix/)
@@ -252,7 +272,8 @@ try {
   await send.click()
   await transcript.getByLabel('Check passed', { exact: true }).nth(1).waitFor({timeout:20000})
   await ticket.locator('summary').click()
-  assert.match(await ticket.innerText(), /Claude Code · opus · high effort.*unknown usage/s)
+  assert.match(await ticket.innerText(),
+    /Claude Code · claude-fixture · high effort.*unknown usage.*Fallback · Claude Code · opus · high effort/s)
   assert.equal(posts.at(-1).mixed_helpers[0].expected_fallback.allow_unknown,true)
   await shot('reserve')
   assert.deepEqual(errors, [])

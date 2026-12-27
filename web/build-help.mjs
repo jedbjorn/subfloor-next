@@ -54,6 +54,16 @@ for (const rule of ['th_open', 'td_open']) {
   }
 }
 
+// Old replies and bookmarks still point to the former section names.
+const formerSections = new Map([
+  ['subagents-and-independent-review', 'native-helpers-and-independent-review'],
+  ['subagent-assignments-and-advice-presets', 'optional-mixed-helpers'],
+])
+md.renderer.rules.heading_open = (tokens, index, options, _env, renderer) => {
+  const former = formerSections.get(tokens[index].attrGet('id'))
+  return renderer.renderToken(tokens, index, options) + (former ? `<span id="${former}"></span>` : '')
+}
+
 function parse(chapter, text) {
   const tokens = md.parse(text, {})
   const headings = new Map()

@@ -47,7 +47,7 @@
     {#if changed}<p class="warn small" role="status">Models changed. Reopen Subagents.</p>{/if}
     {#if ws.stale}<p class="warn small" role="status">{ws.syncMessage}</p>{/if}
     <div class="actions">
-      {#if current}<button class="link" onclick={() => apply()}>Turn off</button>{/if}
+      {#if current}<button class="link" onclick={() => apply()}>Clear presets</button>{/if}
       <Button onclick={close}>Cancel</Button>
       <Button variant="primary" {disabled} onclick={allow}>Allow for this {ask ? 'Ask' : 'Build'}</Button>
     </div>

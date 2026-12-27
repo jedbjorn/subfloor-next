@@ -4,9 +4,9 @@
 //! mode, where Claude Code's own reviewer stops risky commands and the host
 //! asks the person; Full access runs with no approvals. An Ask or a review
 //! has no edit tools and the project is read-only to its processes
-//! (confine.rs). Every turn with a shell has Claude Code's own web tools and
-//! sub-agents: those run in the same process, so they have the same mask,
-//! the same tools and no more. The review of a Dependabot PR keeps read-only
+//! (confine.rs). Every turn with a shell has Claude Code's own web tools.
+//! Subagents run separately after host admission, with at most the lead's
+//! access. The review of a Dependabot PR keeps read-only
 //! file tools and snapshots have none.
 
 use super::{Job, Progress, Reply, approval, process, reading::Reading, session_id};

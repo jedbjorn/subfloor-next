@@ -176,7 +176,7 @@
         </div>
       {/each}
     </Card>
-    <p class="small dim">Delivery defaults set review, repairs, Live drive and delegation for Builds and Team sprints. Ask never edits files.</p>
+    <p class="small dim">Delivery defaults set review, repairs and Live drive. Builds can also include presets for subagent advice. Ask never edits files.</p>
   {/if}
 </section>
 {#if delivery}

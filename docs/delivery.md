@@ -15,7 +15,7 @@ For example, choose **Use Quality for quick and medium** and save. In a DEV chat
 | Direct | DEV implements. The host runs any saved check in a fresh copy of the candidate. This is the initial Build setting for each size. |
 | Quality | DEV implements, the server verifies and REV judges the evidence. A saved check is required. |
 | Live drive | Adds a real interaction to the checks and includes independent review and automatic repairs. |
-| Mixed helpers | Lets the lead [consult the chosen DEV presets](models.md#consult-other-models-during-a-build). The server resolves the allowed choices anew for each Build. |
+| Subagents | At your direction the lead can [consult the chosen DEV presets](models.md#consult-other-models-during-a-build). The server resolves the allowed choices anew for each Build. |
 | Team sprint | Small or Large team. PLN scopes the work and checks feasibility. DEV builds, REV judges and PLN closes a passing sprint. Choose up to ten DEV units. |
 
 **Ask** never edits files. Workload and model choices alone leave a typed question in Ask. The labeled Build action starts an implementation draft. Review the current options next to Send if this request should be different. A one-off change leaves your saved defaults alone.
@@ -62,12 +62,14 @@ A card grants nothing. The role reads its procedure once, with the records you c
 ## Start a mini-sprint from chat
 
 1. Settle the work with PLN, or tell DEV about a bug or some UI polish.
-2. The role says what it would start and asks. Answer **go**, in your own words. Name models if you want: **go, DEV on Opus high**.
+2. Agree on the subagent models at the same time. You can name them, use your presets or leave the choice to the agent. Give your go in the same message that starts the work, for example **Go ahead, DEV on Opus high and REV on my usual model.** A model preference alone leaves the work unstarted.
 3. It starts at once. The reply shows what started, the words of yours it rests on, the model for each role, **View** and **Cancel**.
 
 Only your own message starts it. The server looks for the quoted words in what you typed in that turn. An earlier message, a quoted line, a file, a web page or another role's text does not count. If you name a model that does not exist, nothing starts and the reply says so. Without a named model, your presets decide.
 
-A mini-sprint shows on **Sprints**, not on the Roadmap.
+PLN coordinates two to four temporary, unnamed subagents for the agreed change. DEV builds one candidate, the host runs the saved check and an independent REV reviews it. A repair returns to the same candidate for another check and review. PLN concludes and saves the spec and docs. DEV can start its own reviewed mini for a small fix without those PLN stages. REV cannot launch work.
+
+A new mini can run while the numbered developers and reviewers are busy, subject to [server capacity](models.md#subagents-and-independent-review). Their chats and drafts stay in place. Earlier work keeps its original assignments. In **Chats**, the launch reply shows the number of subagents running. Choose **View** for questions, steering, pauses and the final result. One mini appears as one item in **Sprints**. Use a full sprint for a larger change with several independent units.
 
 ## Let a role open the launch form
 
@@ -131,7 +133,7 @@ The original stream becomes a summary. Cards keep their ordering, IDs, history, 
 ## How each role works
 
 1. **PLN** examines the relevant repository and safe readiness evidence. It defines a concise implementation spec and assesses whether the agreed work and proof are feasible on the selected dev environment. An infeasible plan stops before DEV, with a reason to address. PLN may estimate remaining AI wall-clock minutes to help you plan your next check-in. Existing linked active specs and decisions inform this work.
-2. **DEV** implements the agreed scope in its local conversation worktree. The host captures the exact candidate tree, patch and checks. DEV can delegate to supported native Codex helpers. A single Build can instead [consult other models](models.md#consult-other-models-during-a-build) chosen from the project’s DEV presets. If you have enabled independent review, DEV hands off the candidate without issuing the verdict.
+2. **DEV** implements the agreed scope in its local conversation worktree. The host captures the exact candidate tree, patch and checks. At your direction DEV can delegate edits to subagents in the same candidate or [consult other models](models.md#consult-other-models-during-a-build) for read-only advice. If you have enabled independent review, DEV hands off the candidate without issuing the verdict.
 3. **REV** independently inspects the actual candidate, patch, spec, relevant active decisions, accepted steering updates and verification receipts. It starts fresh, without DEV's answer, tool history or private provider session. It cannot change the candidate, and it can [run the project's tests and other commands](models.md#command-access) in a copy of its own. Where it suspects a defect, it tries to prove it by running something. The host runs the saved check and, if selected, Live drive on the recorded dev target before REV judges the result.
 4. **PLN conclusion** follows REV approval on a full sprint. PLN examines the approved code and behavioral evidence, describes what was delivered, creates project documentation and freezes the exact governing spec. A failed conclusion preserves the candidate and approval evidence for inspection. It does not repeat the build. A conclusion interrupted by a server restart runs again.
 
@@ -278,7 +280,7 @@ PLN estimates remaining **AI wall-clock minutes** from the end of planning, incl
 
 Choose **Sprints → Timing** for the last 50 eligible successes of each kind. It compares original dispatch and PLN forecasts against actual durations from their respective start times. The report shows early, in-range and late totals, sample coverage and the typical miss (median absolute difference from the estimated midpoint). Runs without estimates stay visible in the list. All timing samples and reports belong to your login and project.
 
-Read each estimate from its own start. Suppose dispatch was at 09:00, planning finished at 09:03 and the work ended at 09:15. The initial estimate is compared with 15 minutes. PLN's remaining estimate is compared with 12. That 12-minute result falls inside a 10–16 minute PLN estimate and finishes one minute before its 13-minute midpoint. If two helpers ran at once during that interval, their concurrent time still counts once. If you spent two minutes answering a question during that work, the measured AI times would instead be 13 and 10 minutes.
+Read each estimate from its own start. Suppose dispatch was at 09:00, planning finished at 09:03 and the work ended at 09:15. The initial estimate is compared with 15 minutes. PLN's remaining estimate is compared with 12. That 12-minute result falls inside a 10–16 minute PLN estimate and finishes one minute before its 13-minute midpoint. If two subagents ran at once during that interval, their concurrent time still counts once. If you spent two minutes answering a question during that work, the measured AI times would instead be 13 and 10 minutes.
 
 After five comparisons for a source, look for a typical finish earlier or later than the midpoint. This is the median signed difference. A pattern of early finishes means that source usually allowed more time than the agents needed. Typical miss counts the distance in either direction. A small signed difference with a large miss means the estimates vary widely on both sides. The median execution time also counts eligible runs that had no forecast.
 

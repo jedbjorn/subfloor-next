@@ -188,6 +188,7 @@ def exercise(h, project, fresh):
     profile = Path(api("connections/profile", {"login": guest})["home"])
     (profile / "connected").touch()
     save(quick, guest)
+    shared_limits(h, project, fresh, profile, medium)
     active = api(runs, payload("MIXED-PEND", [quick]), remote=guest)
     for _ in range(120):
         row = api("state?conversation=" + active["conversation_id"], remote=guest)["runs"][-1]
@@ -210,6 +211,93 @@ def exercise(h, project, fresh):
     api("runs/" + active["id"] + "/cancel", {})
     calls(active, "cancelled")
     print("✓ Live steering during a consultation, cancellation and a restart that goes on", flush=True)
+
+
+class Workers:
+    """Observe actual provider starts independently of the counts used by Chats."""
+    def __init__(self, h, *extra):
+        self.h = h
+        self.holds = [Path(p) / "holds" for p in (h.env["CODEX_HOME"], h.env["CLAUDE_CONFIG_DIR"], *extra)]
+
+    def batch(self, project, label, count, role="DEV", remote=None, note="", advice=None):
+        body = {"kind": "ask", "role": role, "request_id": key(),
+                "selection": {"provider": "codex", "model": "lead", "workload": "quick"},
+                "prompt": f"BATCH {count} {label} Use subagents for these checks. {note}"}
+        if advice:
+            body["mixed_helpers"] = [advice]
+            body["prompt"] += " plus advice"
+        return self.h.request(f"projects/{project['id']}/runs", body, remote=remote)
+
+    def starts(self, label):
+        return sorted(p.stem for folder in self.holds for p in folder.glob(label + "*.started")
+                      for _ in p.read_text().split())
+
+    def release(self, *labels):
+        for folder in self.holds:
+            folder.mkdir(parents=True, exist_ok=True)
+            for label in labels:
+                (folder / label).touch()
+
+    def check(self, run, running, outstanding, label, started):
+        end = time.monotonic() + 15
+        while time.monotonic() < end:
+            status, live, left, receipts = self.h.sql(f"""
+                SELECT r.status,coalesce(a.running,0),coalesce(a.outstanding,0),
+                    coalesce(r.mixed_helpers->'calls','[]')
+                FROM runs r LEFT JOIN subagent_activity a ON a.work_id=r.id
+                WHERE r.id='{run["id"]}'""").split("|", 3)
+            actual = self.starts(label)
+            if (int(live), int(left), len(actual)) == (running, outstanding, started):
+                return json.loads(receipts)
+            if status not in ("queued", "running"):
+                break
+            time.sleep(.08)
+        raise AssertionError((label, status, live, left, actual, receipts[:500]))
+
+
+def shared_limits(h, project, fresh, profile, medium):
+    h.stop()
+    h.env.update(SF_MEMORY_TOTAL="65536", SF_MEMORY_AVAILABLE="49152", SF_MAX_SUBAGENTS="12")
+    h.launch()
+    w = Workers(h, profile / ".codex")
+    # Asking for a preference is model behavior. The host enforces the route,
+    # refusal of Ask edits, usage limits and transport replay.
+    row = h.wait_for(w.batch(project, "", "ask"), "complete")
+    assert "Which models" in row["answer"] and not row.get("mixed_helpers")
+    held = h.wait_for(w.batch(project, "", "refuse"), "complete")
+    refused, = held["mixed_helpers"]["calls"]
+    assert refused["status"] == "held" and refused["model"] == "unavailable-model"
+    assert not refused["input_tokens"] and not refused["output_tokens"]
+    dev = w.batch(project, "dev", 4, advice=medium, note="Use owner-model at low effort")
+    calls = w.check(dev, 4, 5, "dev", 4)
+    assert all(c["model"] == "owner-model" and c["effort"] == "low" for c in calls[:4])
+    assert calls[-1]["provider"] == "claude" and calls[-1]["status"] == "queued", calls
+    state = h.request("state?conversation=" + dev["conversation_id"])
+    assert state["runs"][-1]["subagents"] == 4
+    assert next(a["work"] for a in state["agent_work"] if a["role"] == "DEV")["subagents"] == 4
+    planner = w.batch(project, "planner", 4, role="PLN", remote=h.USER, note="You choose the model.")
+    w.check(planner, 4, 4, "planner", 4)
+    assert len(list((profile / ".codex" / "holds").glob("planner*.started"))) == 4
+    reviewer = w.batch(project, "reviewer", 3, role="REV")
+    w.check(reviewer, 2, 3, "reviewer", 2)
+    spare = w.batch(fresh, "spare", 1)
+    w.check(spare, 1, 1, "spare", 1)
+    assert not w.starts("advice") and len(w.starts("reviewer")) == 2
+    w.release("planner0")
+    w.check(planner, 3, 3, "planner", 4)
+    w.check(reviewer, 3, 3, "reviewer", 3)
+    assert not w.starts("advice")
+    w.release("dev0")
+    w.check(dev, 4, 4, "advice", 1)
+    assert (w.holds[1] / "advice.started").exists()
+    w.release("advice", "spare0", *[name + str(n) for name in ("dev","planner","reviewer") for n in range(4)])
+    for run in (dev, reviewer, spare):
+        row = h.wait_for(run, "complete")
+        assert all(c["status"] == "complete" for c in row["mixed_helpers"]["calls"])
+        assert "private-question" not in json.dumps(row) and "private-reply" not in json.dumps(row)
+    assert len(w.check(planner, 0, 0, "planner", 4)) == 4
+    assert not h.sql("SELECT * FROM subagent_activity")
+    print("✓ Four per shell and ten per project across members and providers. Spare project progressed, one waiter per released slot, no replay spend.", flush=True)
 
 
 def terminal(h, project, change):

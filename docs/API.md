@@ -215,11 +215,13 @@ Each card in `GET /api/projects/{id}/plan` has a stable, positive `number` withi
 
 Use a fresh `request_id`, `kind:"sprint"`, `role:"DEV"`, `conversation_id:null` and `prompt:""`. A browser preview binds the number and feature UUID, user from state, project plan and environment revisions and the three expected big workload selections. Include `from_run` for the latest run in an idle source chat. Send each displayed allowance and the [personal launch policy](#personal-delivery-settings). Earlier clients omitting `launch` specify `repairs:1`, one unit and optional `live_drive`. The CLI variant uses the current choices in the same transaction. Omit the feature UUID, revisions and role selections with `use_current:true`. A fresh request for a feature with an active sprint is rejected. An exact retry with the same request ID returns the existing receipt.
 
-### Optional mixed helpers
+### Subagent assignments and advice presets
 
 For a Build or an Ask of any role, on any harness, include `request_id` and one to three distinct `mixed_helpers` slots. Each choice must match a saved DEV preset in the same project and login, fallback included. Omit the field for ordinary work.
 
-The operator's run includes `mixed_helpers:{choices,calls}`. Each call carries `workload,phase,status,provider,model,effort,reason,input_tokens,output_tokens`. Its phase is `lead`, `repair` or `repair2`. Status is `running`, `complete`, `held`, `failed` or `cancelled`. The receipt omits the question and the answer. See [how helpers work](models.md#consult-other-models-during-a-build).
+The operator’s run includes `mixed_helpers:{choices,calls}` for direct assignments and preset consultations. Direct assignments have workload `read` or `edit` and need no saved choices. A call reports `workload,phase,status,provider,model,effort,reason,input_tokens,output_tokens` and, when reported, the resolved model in `resolved`. Its phase is `lead`, `repair` or `repair2`. Status is `queued`, `running`, `complete`, `held`, `failed` or `cancelled`. Receipts omit the question and reply.
+
+A run, conversation preview or agent’s active work can include `subagents`, the positive count currently executing. The originating chat includes work on an agreed mini. The mini keeps a separate result link and contributes no numbered developer or reviewer assignment. See [subagents and independent review](models.md#subagents-and-independent-review).
 
 ## Questions
 
