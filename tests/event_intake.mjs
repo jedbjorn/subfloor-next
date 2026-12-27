@@ -129,7 +129,10 @@ async function prepare() {
   // An owner changing the shared lead in another window must invalidate the draft.
   const path = origin + '/api/maintenance'
   const board = await (await page.request.get(path)).json()
-  const response = await page.request.post(path, {data: { revision: board.revision, lead: {...board.lead, effort:'medium'} }})
+  const response = await page.request.post(path, {data: {
+    revision: board.revision, roster_revision: board.roster_revision,
+    lead: {...board.lead, effort:'medium'},
+  }})
   assert(response.ok())
   const current = (await response.json()).projects.find(p => p.id === project)
   await id.waitFor({state:'hidden'})
