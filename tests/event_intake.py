@@ -159,8 +159,18 @@ def exercise(h, project, fresh):
     mode(h, pid, "track")
     ask(path, old, status=409)
     change("prepare", 400)
+    preview = ask("maintenance")
+    roster = ask("maintenance/defaults")
+    assert preview["roster_revision"] == roster["revision"]
     change("sync")
     assert policy()["repository_id"] == REPO_ID
+    # Another tab enabled events after the lead dialog opened. Neither a
+    # stale preview nor a client omitting that preview may revoke consent.
+    saved = policy()
+    edit = {"revision": preview["revision"], "lead": LEAD | {"effort": "medium"}}
+    ask("maintenance", edit | {"roster_revision": roster["revision"]}, status=409)
+    ask("maintenance", edit, status=409)
+    assert policy() == saved and ask("maintenance")["lead"] == LEAD
     change("prepare", 409)
     before = log.read_text()
     post(packet)
@@ -348,7 +358,9 @@ def exercise(h, project, fresh):
     unblock(block, run_id)
     next_day()
     block, row, run_id = queue(25)
-    ask("maintenance", {"revision": ask("maintenance")["revision"], "lead": LEAD | {"effort":"medium"}})
+    snapshot = ask("maintenance")
+    ask("maintenance", {"revision": snapshot["revision"], "roster_revision": snapshot["roster_revision"],
+                        "lead": LEAD | {"effort": "medium"}})
     assert policy()["action"] == "off"
     unblock(block, run_id)
     print("✓ One assignment at a time per project and dispatch checks for timestamp, revoked consent, profile, repository and lead", flush=True)

@@ -253,7 +253,9 @@ def exercise(h, project, fresh):
     call("pickup")
     assert runs() == 6 and item(7)["state"] == "blocked"
     block, i = queue(8)
-    ask("maintenance", {"revision": board()["revision"], "lead": lead | {"effort":"medium"}})
+    snapshot = board()
+    ask("maintenance", {"revision": snapshot["revision"], "roster_revision": snapshot["roster_revision"],
+                        "lead": lead | {"effort": "medium"}})
     unblock(block, i)
     assert runs() == 7
     print("✓ Queue rejects changed upstream data, disabled policy, moved bindings and superseded leads", flush=True)

@@ -1,4 +1,5 @@
-SELECT jsonb_build_object('revision',coalesce(l.revision,0),'lead',l.lead,'owner',$6::text='local','projects',coalesce((
+SELECT jsonb_build_object('roster_revision',maintenance_roster($6)->>'revision',
+    'revision',coalesce(l.revision,0),'lead',l.lead,'owner',$6::text='local','projects',coalesce((
     SELECT jsonb_agg(jsonb_build_object(
         'id',p.id,'name',p.name,'repository',coalesce(g.repository,''),
         'github_revision',coalesce(g.revision,0),'environment_revision',p.environment_revision,

@@ -40,7 +40,7 @@
   let latest = $derived(current.projects.find(p => p.id === project?.id))
   let stale = $derived.by(() => {
     if (changedElsewhere || current.revision !== revision) return true
-    if (!project) return false
+    if (!project) return current.roster_revision !== dashboard.roster_revision
     if (latest?.revision !== project.revision || latest.github_revision !== project.github_revision ||
         latest.environment_revision !== project.environment_revision || latest.paused !== project.paused) return true
     if (choice.kind !== 'work') return false

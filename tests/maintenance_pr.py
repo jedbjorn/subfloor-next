@@ -280,7 +280,8 @@ def queue(h, p):
     p.pr["id"] -= 1
     p.save()
     block = begin()
-    h.request("maintenance", {"revision": h.request("maintenance")["revision"],
+    snapshot = h.request("maintenance")
+    h.request("maintenance", {"revision": snapshot["revision"], "roster_revision": snapshot["roster_revision"],
                               "lead": events.LEAD | {"effort": "medium"}})
     stop(block)
     block = begin()

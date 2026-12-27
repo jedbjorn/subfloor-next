@@ -157,7 +157,24 @@ async function defaults() {
   await dialog.getByText(/Dependabot settings changed/).waitFor()
   assert(await button('Save default', dialog).isDisabled())
   await button('Cancel', dialog).click()
-  await post(path, { scope:'global', revision:changed.revision, mode:'inherit' })
+  const previous = await post(path, { scope:'global', revision:changed.revision, mode:'inherit' })
+  await expect(invoices, 'Off', 'Suggested')
+  // During the POST, after the last client-side freshness check, let a
+  // second tab change the reviewed roster. The host must refuse the lead.
+  await button('Set lead').click()
+  await pickModel(dialog, 'maintenance')
+  await dialog.getByLabel('Reasoning effort').selectOption('high')
+  await page.route(origin + '/api/maintenance', async route => {
+    assert.equal(route.request().method(), 'POST')
+    assert.equal(route.request().postDataJSON().roster_revision, previous.revision)
+    await post(path, { scope:'global', revision:previous.revision, mode:'off' })
+    await route.fallback()
+  }, { times: 1 })
+  await act(button('Save lead', dialog), 'lead', 409)
+  await page.getByRole('alert').filter({ hasText:/Dependabot settings or project access changed/ }).waitFor()
+  const after = await (await page.request.get(path)).json()
+  assert.equal(after.lead, null)
+  await post(path, { scope:'global', revision:after.revision, mode:'inherit' })
   assert.equal(reads(), 0)
 }
 async function setup() {
@@ -231,8 +248,9 @@ async function settings() {
   await pickModel(dialog, 'sonnet', { fallback: true })
   await dialog.getByLabel('Fallback effort').selectOption('high')
   await shot('lead')
+  const { revision: roster_revision } = await (await page.request.get(origin + '/api/maintenance/defaults')).json()
   await act(save, 'lead')
-  assert.deepEqual(posts.at(-1), { revision: 0, lead: { provider:'codex', model:'maintenance', effort:'high',
+  assert.deepEqual(posts.at(-1), { revision: 0, roster_revision, lead: { provider:'codex', model:'maintenance', effort:'high',
     fallback: { provider:'claude', model:'sonnet', effort:'high', allow_unknown:true, more: [] } } })
   await page.reload()
   await page.getByText('Codex · maintenance · high effort').waitFor()

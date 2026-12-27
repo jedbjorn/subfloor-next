@@ -2,10 +2,11 @@
 import json
 import time
 import subprocess
+from pathlib import Path
 from progress import record_wait
 
 
-def check(request, sql, wait, during, project, port):
+def check(request, sql, wait, during, project, port, env):
     pid = project["id"]
     url = f"projects/{pid}"
     quick = {"provider": "codex", "workload": "quick"}
@@ -101,7 +102,15 @@ def check(request, sql, wait, during, project, port):
     # Ahead counts earlier waiting turns only; each says what it waits for.
     assert [(rows[r["id"]]["timing"]["ahead"], rows[r["id"]]["timing"]["held"]) for r in (queued, second)] == \
         [(0, "Waiting for a free turn"), (1, "Waiting for a free turn")], rows
-    fixture = {"project": pid, "active": active["id"], "old": old["id"], "recent": row["id"]}
+    # Hold the resumed DEV turn after the second answer. REV gets the
+    # comment too, so leave its fixture free to proceed.
+    release = Path(env["CODEX_HOME"]) / "holds" / "timing-answer"
+    reviewer_release = Path(env["CLAUDE_CONFIG_DIR"]) / "holds" / release.name
+    for marker in (release, reviewer_release):
+        marker.parent.mkdir(exist_ok=True)
+    reviewer_release.touch()
+    fixture = {"project": pid, "active": active["id"], "old": old["id"], "recent": row["id"], "release": str(release)}
     subprocess.run(["node", "tests/browser.mjs", str(port), "--progress-ui", json.dumps(fixture)], check=True)
+    assert release.with_suffix(".started").exists()
     request("server/turns", {"turns": None})
     assert wait(active, "verified")["delivery"]["stage"] == "concluded"

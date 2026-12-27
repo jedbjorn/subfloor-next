@@ -85,7 +85,7 @@
       const path = project ? '/projects/' + project.id + '/maintenance' : '/maintenance'
       const body = setting ? action
         : project ? { ...revisions(dashboard, project), request_id: crypto.randomUUID(), ...action }
-        : { revision: dashboard.revision, ...action }
+        : { revision: dashboard.revision, roster_revision: dashboard.roster_revision, ...action }
       data = await api<Dashboard>(path + setting, body, AbortSignal.timeout(setting ? 15000 : 60000))
       if (project && 'operation' in action && action.operation === 'pickup') {
         const updated = data.projects.find(p => p.id === project.id)
