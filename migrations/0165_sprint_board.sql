@@ -50,7 +50,7 @@ LANGUAGE sql STABLE AS $$
             -- Include any live background work and its one follow-up.
             SELECT jsonb_build_object('reason',reason,'chat',chat)
             FROM (SELECT a.conversation_id AS chat,CASE
-              WHEN a.question IS NOT NULL AND NOT a.question_set_aside
+              WHEN (a.question IS NOT NULL AND NOT a.question_set_aside AND turn.latest)
                 OR EXISTS(SELECT FROM questions q WHERE q.run_id=a.id AND q.status='open')
                 OR EXISTS(SELECT FROM run_questions q WHERE q.run_id=a.id AND q.closed_at IS NULL)
                 THEN 'question'
@@ -59,12 +59,19 @@ LANGUAGE sql STABLE AS $$
               WHEN a.status IN ('queued','running') OR a.job_wake='pending'
                 OR EXISTS(SELECT FROM background_jobs j WHERE j.source_run=a.id AND j.state IN ('queued','running'))
                 THEN 'working'
-              WHEN a.status='blocked' AND (a.on_hold OR a.resume_at IS NOT NULL OR a.reserve_held
+              WHEN a.status='blocked' AND (a.on_hold OR a.resume_at IS NOT NULL
+                OR (a.reserve_held AND NOT a.cancel_requested AND a.question IS NULL AND turn.latest)
                 OR a.delivery->>'stage' IN ('limited','escalated','continuing')) THEN 'paused'
               WHEN EXISTS(SELECT FROM pull_requests p WHERE p.run_id=a.id AND p.state='open'
                     AND (p.approved_tree IS NOT NULL OR NOT p.draft)) THEN 'merge'
             END AS reason
             FROM runs a JOIN conversations c ON c.id=a.conversation_id
+            -- As in check_in and chat_actions, the legacy prompt and the
+            -- reserve override apply only to the last turn of that chat.
+            -- Open question records and undelivered answers are independent.
+            CROSS JOIN LATERAL (SELECT NOT EXISTS(
+                SELECT FROM runs n WHERE n.conversation_id=a.conversation_id
+                  AND (n.created_at,n.id)>(a.created_at,a.id)) AS latest) turn
             WHERE (a.id=s.id OR a.job_parent=s.id OR a.sprint_run=s.id)
               AND c.project_id=project AND c.owner_login=who) requests
             WHERE reason IS NOT NULL
