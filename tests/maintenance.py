@@ -58,6 +58,38 @@ def exercise(h, project, fresh):
     mode("track", status=400)
     bind(repo)
     bind(second, other)
+
+    # Global edits are guarded by what the admin reviewed. Source-only
+    # changes keep the current event and alert permissions untouched.
+    defaults = "maintenance/defaults"
+
+    def change_default(value, selected=None, *, status=200, remote=None, saved=None):
+        data = {"mode": value, "revision": (saved or ask(defaults, remote=remote))["revision"], "scope": "global"}
+        if selected:
+            data.update(scope="project", project=selected)
+        return ask(defaults, data, status=status, remote=remote)
+
+    def policy():
+        return h.sql(f"SELECT policy,notify_revision,event_revision FROM maintenance_projects WHERE project_id='{pid}'")
+
+    original = ask(defaults)
+    assert original["mode"] is None and all(p["fresh"] for p in original["projects"])
+    assert not ask(defaults, remote=h.USER)["projects"]
+    change_default("track", pid, status=403, remote=h.USER)
+    change_default("prepare", status=400)
+    assert ask(defaults) == original
+    tracking = change_default("track")
+    assert all(p["mode"] == "track" and not p["pinned"] for p in tracking["projects"])
+    change_default("off", status=409, saved=original)
+    receipt = policy()
+    override = change_default("track", pid)
+    assert [p["id"] for p in override["projects"] if p["pinned"]] == [pid]
+    change_default("off")
+    assert policy() == receipt and get()["mode"] == "track" and get(other)["mode"] == "off"
+    change_default("inherit", pid)
+    reset = change_default("inherit")
+    assert reset["mode"] is None and not any(p["pinned"] for p in reset["projects"])
+    assert get()["mode"] == "off" and not runs() and not log.exists()
     mode("prepare", status=400)
     call("sync", status=400)
     assert h.cli("maintenance", "sync") == board()
@@ -257,12 +289,16 @@ def exercise(h, project, fresh):
         future.result()
     assert get()["mode"] == "off" and not get()["items"]
     bind(repo)
-    mode("track")
+    change_default("track")
+    assert get()["mode"] == "off"
+    change_default("inherit", pid)
+    assert get()["mode"] == "track"
     packet = form("sync")
     h.sql(f"UPDATE members SET role='user' WHERE project_id='{pid}' AND login='local'")
     assert [p["id"] for p in board()["projects"]] == [other]
     ask(endpoint, packet, status=403)
     h.sql(f"UPDATE members SET role='admin' WHERE project_id='{pid}' AND login='local'")
+    change_default("track")
     assert get()["mode"] == "off"
     mode("track")
     ask(endpoint, packet, status=409)
@@ -353,6 +389,12 @@ def exercise(h, project, fresh):
     ask(url+"/members", {"login": h.USER, "role": "admin"})
     owner_login = get(snapshot=theirs("maintenance"))["run_by"]
     assert owner_login == h.OWNER, owner_login
+    theirs_default = change_default("track", remote=h.USER)
+    assert [p["id"] for p in theirs_default["projects"]] == [pid]
+    controlled = theirs_default["projects"][0]
+    assert controlled["managed"] and not controlled["events"] and not controlled["alerts"]
+    change_default("inherit", pid, status=409, remote=h.USER)
+    assert get(snapshot=theirs("maintenance"))["run_by"] == h.OWNER
     theirs(endpoint, their_form("sync"), status=409)
     taken = theirs(endpoint, their_form("set", mode="prepare"))
     assert get(snapshot=taken)["run_by"] is None and get()["run_by"] == h.USER

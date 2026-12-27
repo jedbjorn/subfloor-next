@@ -30,8 +30,8 @@
   import { platforms, kinds, expired, ready, requirements, forDev, offBetweenRuns, type EnvironmentView, type Environment, type RequestChange,
     type Machine, type Fleet, type Inventory, type Pack, type Registration, type ServerMachine } from './environments'
 
-  let { view }: { view: EnvironmentView } = $props()
-  const endpoint = '/projects/' + ws.project!.id + '/environments'
+  let { view, globalPool = false }: { view: EnvironmentView; globalPool?: boolean } = $props()
+  const endpoint = '/projects/' + ws.project?.id + '/environments'
   const icons = { local: Monitor, tailscale: Network }
   let edit = $state.raw<ComponentProps<typeof EnvironmentEditor>['edit']>()
   let change = $state.raw<RequestChange>()
@@ -58,11 +58,21 @@
   let selected = $derived(ws.route.target ? targets.find(t => t.id === ws.route.target) : targets.find(t => t.active))
   let showing = $derived(targets.filter(t => visible(t, t.verify, t.live_drive, ...t.packs,
     ...(t.named_checks ?? []).map(c => c.label))))
-  let comparison = $derived(view === 'Server' ? ws.route.target : undefined)
+  let compareProject = $state<string>()
+  let comparison = $derived(globalPool ? compareProject : view === 'Server' ? ws.route.target : undefined)
+  function compare(id?: string) {
+    if (globalPool) compareProject = id
+    else ws.navigate({ target: id })
+  }
+  let filter = $state('')
+  let boxes = $derived(machines.filter(m => !!m.box))
+  let attention = $derived(machines.filter(m => m.box?.state === 'needs_look' || m.box?.live === false || m.box?.missing?.length))
   let comparing = $derived(requests.find(r => r.project_id === comparison))
   let choices = $derived(new Map(comparing?.matches.map(match => [match.id, match])))
   let fleet = $derived(machines.filter(m => (!comparison || choices.has(m.id)) &&
-    visible(m, m.runner, ...m.projects.flatMap(p => [p.name, ...p.packs]))))
+    (!globalPool || comparison || !filter || (filter === 'pool' ? !!m.box : filter === 'paused' ? m.paused : attention.includes(m))) &&
+    visible(m, m.runner, ...(m.box?.capabilities ?? []), ...m.projects.flatMap(p => [p.name, ...p.packs])))
+    .sort((a,b) => globalPool ? Number(!!b.box) - Number(!!a.box) : 0))
   let catalog = $derived(packs.filter(p => matches(query, p.name, p.summary, p.id, ...p.platforms))
     .sort((a, b) => selected ? Number(b.platforms.includes(selected.platform)) - Number(a.platforms.includes(selected.platform)) : 0))
   let title = $derived(view === 'Server' ? 'Server machines' : 'Project admin')
@@ -193,7 +203,7 @@
     if (saved && change && 'request' in change) {
       notice = change.action === 'offer' ? change.machine.name + ' attached to ' + change.request.project_name + '. The active dev target is unchanged.'
         : 'Answer sent to ' + change.request.project_name + '.'
-      if (comparison) ws.navigate({ target: undefined })
+      if (comparison) compare()
     }
     change = undefined
     void refresh('reload')
@@ -219,7 +229,7 @@
     const timer = setInterval(() => { if (!edit && !change && !busy) void refresh('background') }, 3000)
     return () => clearInterval(timer)
   })
-  let context = $derived([view, ws.project!.environment_revision, ws.project!.dev_paused].join('/'))
+  let context = $derived([view, ws.project?.environment_revision, ws.project?.dev_paused].join('/'))
   let revision = untrack(() => context)
   $effect(() => {
     if (context !== revision && !edit && !change && !busy) {
@@ -303,7 +313,6 @@
   {/if}
 {/snippet}
 
-<WorkspacePage {title} search={view === 'Server' ? 'Search machines' : 'Search ' + view.toLowerCase()} bind:query>
   {#snippet filters()}
     {#if view === 'Add-ons'}
       <select aria-label="Add-on environment" value={selected?.id ?? ''} onchange={event => ws.navigate({ target: event.currentTarget.value })}>
@@ -330,15 +339,27 @@
       </Button>
     {/if}
   {/snippet}
-  <AdminNav/>
+{#snippet boxHelp()}
+  <HelpLink page="admin" section="use-test-boxes" label="How shared test boxes work"/>
+{/snippet}
+{#snippet content()}
+  {#if !globalPool}<AdminNav/>{/if}
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
   {#if !loaded}
     {#if !error}<p class="page-note">Loading environments…</p>{/if}
   {:else if view === 'Server'}
-    <div class="row wrap page-note">
-      <span class="grow">Manage dev machines, shared test boxes and requests.</span>
-      <Button onclick={() => ws.devOps()}><MessagesSquare size={15}/> DevOps</Button>
-    </div>
+    {#if globalPool}
+      {#if !boxes.length}
+        <p class="page-note">No shared test boxes found. Tag a disposable guest <code>tag:sf-test</code> on Tailscale, check the test account and refresh counts.
+          {@render boxHelp()}</p>
+      {/if}
+    {:else}
+      <div class="row wrap page-note">
+        <span class="grow">Manage dev machines, shared test boxes and requests.</span>
+        <Button onclick={() => ws.navigate({ global: 'machines' })}>Open VM pool</Button>
+        <Button onclick={() => ws.devOps()}><MessagesSquare size={15}/> DevOps</Button>
+      </div>
+    {/if}
     {#if notice}<p class="page-note good" role="status">{notice}</p>{/if}
     {#each trust.pending as device (device.id)}<div class="approval"><TrustCard {device}/></div>{/each}
     {#if requests.length || comparison}
@@ -346,7 +367,7 @@
         <div class="row wrap">
           <h3 class="grow">{comparison ? 'Compare machines' : 'Dev machine requests · ' + requests.length}</h3>
           {#if comparison}
-            <Button onclick={() => ws.navigate({ target: undefined })}>Show all machines</Button>
+            <Button onclick={() => compare()}>Show all machines</Button>
           {/if}
         </div>
         {#each (comparison ? requests.filter(r => r === comparing) : requests) as r (r.project_id)}
@@ -367,7 +388,7 @@
             <div class="actions">
               <Button disabled={busy} onclick={() => change = { action: 'block', request: r }}>Needs setup</Button>
               {#if !comparison && r.matches.length}
-                <Button variant="primary" disabled={busy} onclick={() => { notice = ''; ws.navigate({ target: r.project_id }); void assignments() }}>
+                <Button variant="primary" disabled={busy} onclick={() => { notice = ''; compare(r.project_id); void assignments() }}>
                   Compare machines
                 </Button>
               {/if}
@@ -392,7 +413,7 @@
         </div>
         {#if match && !checking}<MachineFit {machine} {match} {now}/>{/if}
         <MachineWork {machine} {now} catalog={serverPacks}/>
-        <TestBox {machine} owner {now} {busy} changed={() => refresh('reload')}/>
+        <TestBox {machine} owner {now} {busy} {globalPool} changed={() => refresh('reload')}/>
         <div class="actions">
           <div class="grow dim small">
             {#if machine.paused}
@@ -422,7 +443,7 @@
         {#if machine.paused}{@render setup(machine)}{/if}
       </Card>
     {:else}<p class="page-note">No matching machines.</p>{/each}
-    {#if owner}<OutputStorage/>{/if}
+    {#if owner && !globalPool}<OutputStorage/>{/if}
   {:else if view === 'Environments'}
     <div class="row wrap page-note">
       <span class="grow">Builds and sprints use the active target.</span>
@@ -492,7 +513,7 @@
     {:else if inventory && !query && !connection}
       <h2>Shared test boxes</h2>
       <p class="page-note">No shared boxes are visible. A disposable VM joins when the server sees its Tailscale <code>tag:sf-test</code> tag.
-        <HelpLink page="admin" section="use-test-boxes" label="How shared test boxes work"/></p>
+        {@render boxHelp()}</p>
     {/if}
   {:else if selected}
     <Card pad class="target">
@@ -528,7 +549,26 @@
   {:else}
     <p class="page-note">That environment is no longer attached. Choose an environment to see its add-ons.</p>
   {/if}
-</WorkspacePage>
+{/snippet}
+
+{#if globalPool}
+  <div class="pool-tools row wrap">
+    <input type="search" aria-label="Search machines" placeholder="Find machine or project…" bind:value={query}/>
+    <select aria-label="Show machines" bind:value={filter} disabled={!!comparison}>
+      <option value="">All machines · {machines.length}</option>
+      <option value="pool">Shared test boxes · {boxes.length}</option>
+      <option value="attention">Needs attention · {attention.length}</option>
+      <option value="paused">Paused · {machines.filter(m => m.paused).length}</option>
+    </select>
+    {@render filters()}
+    <div class="row wrap">{@render actions()}</div>
+  </div>
+  {@render content()}
+{:else}
+  <WorkspacePage {title} search={view === 'Server' ? 'Search machines' : 'Search ' + view.toLowerCase()} bind:query {filters} {actions}>
+    {@render content()}
+  </WorkspacePage>
+{/if}
 
 {#if edit}
   <EnvironmentEditor {edit} available={unassigned} catalog={packs} {now} {close} {saved}/>
@@ -537,6 +577,11 @@
 {/if}
 
 <style>
+  .pool-tools { gap: 8px; margin-bottom: var(--section-gap) }
+  .pool-tools :is(input, select) { max-width: 100%; width: auto; min-width: 0 }
+  .pool-tools input { flex: 1 1 210px }
+  .pool-tools select { flex: 1 1 160px }
+  .pool-tools > div { gap: 8px }
   .approval { margin-bottom: 14px }
   .machine { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto; align-items: center; gap: 18px }
   .identity { gap: 14px }

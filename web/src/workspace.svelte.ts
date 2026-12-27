@@ -14,6 +14,8 @@ import { used } from './projectOrder'
 
 export const tabs = ['Chats', 'Sprints', 'Roadmap', 'Docs', 'Flags', 'Decisions', 'Admin', 'Settings'] as const
 export type Tab = typeof tabs[number]
+const globalPages = ['1', 'server', 'vault', 'defaults', 'analytics', 'connections', 'research', 'dependabot', 'machines'] as const
+export type GlobalPage = typeof globalPages[number]
 type Location = {
   tab: Tab
   project?: string
@@ -25,9 +27,8 @@ type Location = {
   integration?: '1'
   output?: string
   ops?: '1'
-  /** Global settings; 'server' opens its Server section (kept across the reload after an update), 'vault' the vault,
-   * 'defaults' the Defaults, 'analytics' Token analytics. */
-  global?: '1' | 'server' | 'vault' | 'defaults' | 'analytics'
+  /** Global settings. The original '1' address opens General. */
+  global?: GlobalPage
   /** A vault entry whose Rotate opens (from an exposure finding). */
   rotate?: string
   research?: '1'
@@ -138,9 +139,7 @@ function readLocation(): Location {
       && params.get('integration') === '1' ? '1' : undefined,
     output: params.get('output') || undefined,
     ops: params.get('ops') === '1' ? '1' : undefined,
-    global: params.get('ops') === '1' ? undefined : params.get('global') === '1' ? '1' : params.get('global') === 'server' ? 'server'
-      : params.get('global') === 'vault' ? 'vault' : params.get('global') === 'defaults' ? 'defaults'
-      : params.get('global') === 'analytics' ? 'analytics' : undefined,
+    global: params.get('ops') === '1' ? undefined : globalPages.find(p => p === params.get('global')),
     rotate: params.get('rotate') || undefined,
     research: params.get('research') === '1' && params.get('ops') !== '1' && !params.get('global') ? '1' : undefined,
     run: params.get('research') === '1' ? params.get('run') || undefined : undefined,
