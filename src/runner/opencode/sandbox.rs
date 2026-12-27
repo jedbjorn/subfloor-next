@@ -173,6 +173,12 @@ impl Launch {
             self.closed(room, Files::of(job))?
         };
         let mut cmd = self.started(cmd, room, account)?;
+        // OpenCode adds a system update to the next prompt if its temp
+        // path changes. An Ask already has a fresh, private /tmp from
+        // ReadOnly. Keep its name stable without reusing any files.
+        if job.investigates() {
+            cmd.env("TMPDIR", "/tmp");
+        }
         crate::attribution::commits(&mut cmd, &room.temp(), job)?;
         if let Some(tools) = daemon.token() {
             // Like the run token: off disk and revoked when the run ends.

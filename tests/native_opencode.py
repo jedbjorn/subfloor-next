@@ -1,4 +1,5 @@
 """Installed OpenCode acceptance. Run through integration.py --native-opencode.
+For just the session checks run python3 -B tests/native_opencode.py --continuity.
 
 All account data, provider traffic, project and Postgres state are disposable.
 The outer Bubblewrap namespace has only loopback, including for child runners.
@@ -75,9 +76,12 @@ SIGN_INS = [".config/gh/hosts.yml", ".ssh/id_ed25519", ".aws/credentials", ".git
             ".claude.json", ".claude/.credentials.json", ".codex/auth.json"]
 DECOY = "decoy-sign-in-7c1e"
 DELEGATE, PART = "Have a subagent on the same model look at the calculator.", "Say what calculator.py does."
+ASSIGN = "Ask one subagent on this model to count the amounts."
+COUNT = "Count the amounts in the sample pair."
+CAPACITY = Path("/tmp/subagent-limit")
 
 
-def check(*, questions=False):
+def check(*, questions=False, continuity_only=False):
     if not __debug__:
         sys.exit("Run the installed checks with Python assertions enabled")
     cli = shutil.which(os.environ.get("SF_OPENCODE", "opencode"))
@@ -102,7 +106,7 @@ def check(*, questions=False):
             args.extend(["--ro-bind-try", path, path])
         files = ["scripts/env", "scripts/subfloor", "tests/native_opencode.py",
                  "tests/integration.py", "tests/context_integrity.py", "tests/scratch.py",
-                 "tests/native_clean.py"]
+                 "tests/native_clean.py", "tests/live_opencode.py", "tests/live_support.py"]
         if questions:
             files += ["tests/native_oc_questions.py", "tests/fixture-codex", "tests/fixture_delivery.py", "tests/fixture_steps.py", "tests/fixture_questions.py"]
         for path in files:
@@ -112,6 +116,8 @@ def check(*, questions=False):
         if long_call:
             args.extend(["--setenv", "SF_TEST_LONG_CALL", "1"])
         args.extend(["--chdir", "/app", "--", "python3", "-B", script, "--inside"])
+        if continuity_only:
+            args.append("--continuity")
         # The rate-limit turn waits out OpenCode's ~90 s of retries.
         code = subprocess.run(args, timeout=900 if long_call else 150 if questions else 540).returncode
         if code:
@@ -125,11 +131,20 @@ def texts(messages):
 
 
 class Provider(BaseHTTPRequestHandler):
+    observed = None
+
     def log_message(self, *args):
         pass
 
     def scenario(self, messages):
         history = str(messages)
+        if COUNT in history and ASSIGN not in history:
+            return [], "Two amounts."
+        if ASSIGN in history and "Repeat the amounts." not in history:
+            return [("subfloor_delegate_subagent", {"assignment": COUNT}),
+                    ("subfloor_delegate_subagent", {"id": 1})], "Two amounts checked."
+        if "Seed the amounts checkout" in history and "Subfloor. Role DEV. Task type build." in history:
+            return [("edit", {"path":"calculator.py", "oldString":"a - b", "newString":"a + b"})], "Added."
         if FIRST in history and AGAIN not in history:
             (REDIRECTED if CORRECT in history else STARTED).set()
             RELEASE.wait(8)
@@ -341,6 +356,14 @@ class Provider(BaseHTTPRequestHandler):
         SEEN.append({"path": self.path, "headers": headers})
         assert b"sfp_" not in raw and not any("sfp_" in v for v in headers.values()), "a run token reached the upstream"
         assert b"sfr_" not in raw and not any("sfr_" in v for v in headers.values()), "a research token leaked"
+        if self.observed is not None:
+            # Compare the real ordered request before the script strips the
+            # project overview for its canned replies. Never log the body.
+            client = opencode_processes().get("opencode")
+            private_tmp = client and (client/"root/tmp").stat().st_dev != Path("/tmp").stat().st_dev
+            self.observed.append((json.loads(raw), {
+                k: v for k, v in headers.items() if "cache" in k
+            }, private_tmp))
         data = json.loads(PLACE.sub(b"", raw))
         if self.path == "/chat/completions":
             assert headers.get("authorization") == "Bearer " + DEEPSEEK
@@ -810,6 +833,7 @@ def inside(provider=Provider, run_checks=exercise):
         origin = f"http://127.0.0.1:{server.server_port}"
         PORTS["provider"] = origin
         h.env = dict(os.environ, SF_STATE=str(h.state), SF_PORT=str(h.port), SF_OPENCODE="/h/opencode",
+                     SF_MAX_SUBAGENTS=str(CAPACITY),
                      SF_TIMEOUT="25" if provider is not Provider else "420" if os.environ.get("SF_TEST_LONG_CALL") else "120",
                      OPENAI_API_KEY="ignored-test-key",
                      # A busy test machine never holds a turn, as in integration.py.
@@ -874,15 +898,151 @@ def lead_checks(h):
               f"the turn took {took:.0f} s")
 
 
+def continuity(h, repo):
+    """Real ACP exits, native storage and full requests to a loopback provider.
+    Session reuse alone says nothing about a live provider's cached tokens."""
+    projects = h.request("state")["projects"]
+    other = projects[0] if projects else h.request("projects", {
+        "name": "Other project", "path": str(repo), "verify": h.CHECK})
+    folder = Path("/tmp/amounts")
+    subprocess.run(["git", "clone", "-q", str(repo), str(folder)], check=True)
+    project = h.request("projects", {"name": "Amounts", "path": str(folder), "verify": h.CHECK})
+    pid = project["id"]
+    path = "projects/" + pid
+    h.request(path + "/team", {"mode": "large"})
+    h.request("server/commands", {"mode": "full"})
+    requests = Provider.observed = []
+    selection = {"provider": "opencode", "model": "demo/"+MODEL, "workload": "question"}
+
+    def ask(text, cid=None, lane=1):
+        body = {"kind": "ask", "selection": selection, "prompt": text}
+        body.update({"conversation_id": cid} if cid else {"role": "DEV", "lane": lane})
+        return h.request(path + "/runs", body)
+
+    def binding(run):
+        handle, scope, role, lane = h.sql(f"""SELECT r.session_id, r.session_scope, c.role, c.lane
+            FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id='{run["id"]}'""").split("|")
+        file, = (h.state/"profiles").glob("**/"+handle+"/binding.json")
+        native = json.loads(file.read_text())
+        assert handle and scope and native["session"]
+        worktree = h.state/"worktrees"/run["conversation_id"]
+        assert Path(native["scope"]["conversation"]) == worktree
+        checkout = Path(native["scope"]["checkout"])
+        return handle, native, scope, role, lane, checkout.stat().st_ino
+
+    def finish(run, resumed, count=1):
+        row = h.wait_for(run, "complete")
+        assert row["context_stats"]["resumed"] is resumed
+        assert row["conversation_id"] == run["conversation_id"]
+        assert len(requests) == count, ("unexpected provider request count", len(requests))
+        assert all(private for _, _, private in requests), "ACP process missing or sharing the host temp mount"
+        until = time.monotonic() + 5
+        while opencode_processes():
+            assert time.monotonic() < until, "client stayed alive after the turn"
+            time.sleep(.05)
+        return row
+
+    def activity():
+        return len(SEEN), h.sql("""SELECT count(*),(SELECT count(*) FROM chat_compactions),
+                  (SELECT count(*) FROM chat_closings),(SELECT count(*) FROM model_usage) FROM runs""")
+
+    def wire(value):
+        return json.dumps(value, separators=(",", ":"))
+
+    def same_prefix(before, after, addition):
+        old, headers, _ = before
+        new, fresh, _ = after
+        assert headers == fresh, "changed cache headers"
+        assert wire(old["tools"]) == wire(new["tools"]), "changed tool definitions or order"
+        assert {k:v for k,v in old.items() if "cache" in k.lower()} == {
+            k:v for k,v in new.items() if "cache" in k.lower()}, "changed cache options"
+        messages = new["messages"]
+        n = len(old["messages"])
+        assert wire(old["messages"]) == wire(messages[:n]), "ordered history changed"
+        assert [m["role"] for m in messages[n:]] == ["assistant", "user"], "unexpected extra messages"
+        assert str(messages[-1]).count(addition) == 1 and "Subfloor. Role" not in str(messages[-1])
+
+    initial = "Keep this example for later. The pair is seven and twelve."
+    seed = h.request(path + "/runs", {"role": "DEV", "lane": 1, "kind": "build",
+        "selection": {**selection, "workload": "quick"}, "prompt": "Seed the amounts checkout by fixing addition."})
+    h.wait_for(seed, "verified")
+    requests.clear()
+    run = ask(initial, seed["conversation_id"])
+    first = finish(run, False)
+    cid = first["conversation_id"]
+    original = binding(first)
+    assert original[3:5] == ("DEV", "1")
+    assert original[1]["scope"]["checkout"] == original[1]["scope"]["conversation"]
+    request, = requests
+    assert "subfloor_delegate_subagent" in {t["function"]["name"] for t in request[0]["tools"]}
+    quiet = activity()
+    CAPACITY.write_text("0")
+    for mode in ("small", "large"):
+        h.request(path + "/team", {"mode": mode})
+        h.request("state?project=" + other["id"])
+        h.request("state?conversation=" + cid)
+        h.request("conversations/" + cid + "/current", {})
+    assert activity() == quiet and binding(first) == original
+    requests.clear()
+    delegated = ask(ASSIGN, cid)
+    until = time.monotonic() + 20
+    while h.sql(f"SELECT running,outstanding FROM subagent_activity WHERE work_id='{delegated['id']}'") != "0|1":
+        assert time.monotonic() < until, "no queued assignment"
+        time.sleep(.1)
+    assert not any(COUNT in str(r["messages"]) and ASSIGN not in str(r["messages"]) for r, _, _ in requests)
+    CAPACITY.write_text("1")
+    second = finish(delegated, True, 4)
+    assert binding(second) == original
+    same_prefix(request, requests[0], ASSIGN)
+    child, = [r for r, _, _ in requests if COUNT in str(r["messages"]) and ASSIGN not in str(r["messages"])]
+    assert initial not in str(child["messages"])
+    assert not ({"subagent", "subfloor_delegate_subagent", "subfloor_update_project_record"} &
+                {t["function"]["name"] for t in child["tools"]})
+    assert "Two amounts." in str(requests[-1][0]["messages"])
+    worker, = second["mixed_helpers"]["calls"]
+    assert worker["status"] == "complete" and worker["input_tokens"] == 125
+    assert h.sql(f"SELECT input_tokens FROM model_usage WHERE run_id='{second['id']}'") == "375"
+    prior = requests[-1]
+    requests.clear()
+    prompt = "Repeat the amounts."
+    third = finish(ask(prompt, cid), True)
+    assert binding(third) == original
+    # Exercise exact-run reporting on genuinely recorded fixture telemetry.
+    # This synthetic provider reports no cached reads.
+    import live_opencode
+    report = live_opencode.resumed_usage(h, third, selection["model"], False)
+    assert "Cache miss" in report or "unverified" in report
+    same_prefix(prior, requests[0], prompt)
+    assert all(wire(requests[0][0]["messages"]).count(item) == 1 for item in (initial, ASSIGN))
+    exposed = bool(request[1]) or any("cache" in name.lower() for name in request[0])
+    print("✓ OpenCode exited between turns. Navigation, roster changes and one scoped subagent kept the same "
+          "chat, native session, worktree, ordered messages and tools. Cache field " +
+          ("unchanged." if exposed else "not exposed."), flush=True)
+    requests.clear()
+    other_chat = finish(ask("Give a new example.", lane=2), False)
+    other_binding = binding(other_chat)
+    assert other_chat["conversation_id"] != cid and other_binding[4] == "2"
+    assert other_binding[0] != original[0] and other_binding[1]["session"] != original[1]["session"]
+    assert other_binding[-1] != original[-1] and initial not in str(requests[0][0]["messages"])
+    h.request("server/commands", {"mode": "approve"})
+    requests.clear()
+    changed = binding(finish(ask("Scope change. Give one short answer.", cid), False))
+    assert changed[0] != original[0] and changed[1]["session"] != original[1]["session"]
+    assert changed[2] != original[2] and changed[3:] == original[3:]
+    Provider.observed = None
+    print("✓ A different agent's chat and an incompatible command mode each started a separate session.", flush=True)
+
+
 def full(h, repo):
     exercise(h, repo)
     vault_checks(h, repo)
     research_checks(h)
     lead_checks(h)
+    continuity(h, repo)
 
 
 if __name__=="__main__":
     if "--inside" in sys.argv:
-        inside(Provider, full)
+        inside(Provider, continuity if "--continuity" in sys.argv else full)
     else:
-        check()
+        check(continuity_only="--continuity" in sys.argv)

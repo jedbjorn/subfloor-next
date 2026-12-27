@@ -300,6 +300,12 @@ impl Daemon {
         self.folders.clear();
     }
 
+    /// MCP may arrive before the first ACP frame. A pending call can
+    /// hold the same run row the host needs to record that frame.
+    pub(super) async fn alongside<T>(&mut self, work: impl Future<Output = T>) -> T {
+        self.open.alongside(work).await
+    }
+
     /// Answer the next call, finish an open one, or drop those OpenCode
     /// cancelled. Pending forever without a server. Cancel safe: every step
     /// after a wake is synchronous.

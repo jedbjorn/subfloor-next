@@ -934,21 +934,21 @@ pub(super) async fn prompt<'a>(
                 served=daemon.serve(progress), if daemon.offered()=>{
                     served?;
                     while let Some(call) = daemon.folder() {
-                        folders.ask(cli, job, sid, call, approvals.waiting()).await?;
+                        daemon.alongside(folders.ask(cli, job, sid, call, approvals.waiting())).await?;
                     }
                     continue;
                 }
                 reply=approvals.reply(), if approvals.waiting()=>{
-                    approvals.send(cli, job, reply?).await?;
+                    daemon.alongside(approvals.send(cli, job, reply?)).await?;
                     continue;
                 }
                 reply=folders.next(), if folders.waiting()=>{
-                    folders.settle(cli, job, reply?).await?;
+                    daemon.alongside(folders.settle(cli, job, reply?)).await?;
                     continue;
                 }
                 _=async { if !queued { steering::notified(inbox).await } },if interrupt.is_none() && !approvals.waiting() && !folders.waiting()=>{
                     queued=false;
-                    if let Some(input)=inbox.unwrap().take().await? {
+                    if let Some(input)=daemon.alongside(inbox.unwrap().take()).await? {
                         cli.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}})).await?;
                         interrupt=Some(input);
                     }
@@ -961,7 +961,9 @@ pub(super) async fn prompt<'a>(
                 && job.shell()
             {
                 let busy = folders.waiting();
-                approvals.request(cli, job, &frame, sid, busy).await?;
+                daemon
+                    .alongside(approvals.request(cli, job, &frame, sid, busy))
+                    .await?;
                 continue;
             }
             // Its own question tool is off: agents ask with the daemon's.
@@ -999,7 +1001,7 @@ pub(super) async fn prompt<'a>(
                     Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call")
                 )
             {
-                inbox.began(Some(handle)).await?;
+                daemon.alongside(inbox.began(Some(handle))).await?;
             }
             daemon.screen(&frame)?;
             taps.opencode(&frame, progress);
@@ -1008,10 +1010,10 @@ pub(super) async fn prompt<'a>(
             }
             answer.update(&frame, sid, model, progress)?;
         };
-        approvals.withdraw(job).await?;
-        folders.withdraw(job).await?;
         // OpenCode waits for no tool answer once its prompt has ended.
         daemon.abandon();
+        approvals.withdraw(job).await?;
+        folders.withdraw(job).await?;
         let cancelled = interrupt.is_some() && response["stopReason"] == "cancelled";
         ensure!(
             response["sessionId"].is_null() || response["sessionId"] == sid,
