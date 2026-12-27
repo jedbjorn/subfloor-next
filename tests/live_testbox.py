@@ -50,7 +50,9 @@ def in_service(machines, peer, domain):
         box = machine.get("box") or {}
         if box.get("vm") == domain:
             return True
-        if (machine.get("address") or "").lower().rstrip(".") in addresses:
+        # This test requires exactly one tagged guest. Its previous address
+        # may survive a rename on an older server or a private SSH alias.
+        if machine.get("pooled") or box or (machine.get("address") or "").lower().rstrip(".") in addresses:
             if any(machine.get(k) for k in ("selected", "paused", "in_flight", "queued", "follow_ups")):
                 return True
             if box.get("holder") or box.get("waiting") or box.get("upkeep") or box.get("state") == "needs_look":
@@ -114,7 +116,8 @@ def drive(h, project, config):
     assert domain in [v["name"] for v in api(url + "/vms")["vms"]], "the domain is not listed"
     assert snapshot in [s["name"] for s in api(url + "/snapshots?vm=" + domain)["snapshots"]], \
         "the snapshot is not offline and internal"
-    adoption = {"revision": listed[0]["box"]["revision"], "reset": "snapshots", "vm": domain, "snapshot": snapshot}
+    box = testbox.Box(h, machine, project["id"], project["id"])
+    adoption = {"revision": box.owner()["revision"], "reset": "snapshots", "vm": domain, "snapshot": snapshot}
     with testbox.broken_client(h):
         assert api(url, adoption, status=400, timeout=600)["error"] == testbox.NO_CLIENT
     print("✓ A client without a home folder is named as such", flush=True)
@@ -131,7 +134,6 @@ def drive(h, project, config):
     assert view["power"] == "off" and read("domstate", "--domain", domain).strip() == "shut off"
     print(f"✓ Adopted {snapshot} as {fresh} in {time.monotonic() - started:.0f} s", flush=True)
 
-    box = testbox.Box(h, machine, project["id"], project["id"])
     run = box.start("live")
     result = box.record("live", timeout=1800)
     assert result["take"]["state"] == "held" and result["take"]["mode"] == "snapshots", result["take"]

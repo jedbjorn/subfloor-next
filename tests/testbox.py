@@ -278,6 +278,8 @@ def exercise(h, project, fresh):
     assert protected(address=BOX, box={"waiting": 1})
     assert protected(address=BOX, box={"state": "needs_look"})
     assert protected(address=VMBOX, box={"vm": DOMAIN})
+    assert protected(address="former.example.ts.net", box={"live": True}, selected=1)
+    assert protected(address="old-alias", pooled=True, in_flight=1)
     assert not protected(address=VMBOX, selected=1)
     assert not protected(address=BOX, selected=0)
     api, sql = h.request, h.sql
