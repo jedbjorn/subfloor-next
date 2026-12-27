@@ -8,6 +8,7 @@
   import Terminal from '@lucide/svelte/icons/terminal'
   import CornerDownLeft from '@lucide/svelte/icons/corner-down-left'
   import Forward from '@lucide/svelte/icons/forward'
+  import { subagentCount } from './team'
   import { active, message, timestamp, type Run, type LiveInput, type LiveQuestion as Batch } from './api'
   import { describeLead, providers } from './models.svelte'
   import { activeUnit, changedDev, outcome, prerequisites, unitLabel, workLabel } from './delivery'
@@ -368,6 +369,7 @@
           {:else}
             <TurnContext {run}/>
           {/if}
+          {#if run.subagents}<span class="small dim">{subagentCount(run.subagents)}</span>{/if}
           {#if run.mixed_helpers}<HelperReceipt receipt={run.mixed_helpers}/>{/if}
           {#if run.research?.length}
             <div class="research">

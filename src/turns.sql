@@ -97,6 +97,10 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
  FROM stream_splits WHERE $4 IS NULL AND page.kind='ask' AND run_id=page.id
 ),'question',(
  SELECT question FROM check_in WHERE id=page.id AND owner_login=$3 AND question IS NOT NULL
+),'subagents',(
+ SELECT nullif(sum(a.running),0) FROM subagent_activity a
+ WHERE a.work_id=page.id OR (page.kind='sprint' AND a.work_id IN (
+     SELECT id FROM runs WHERE sprint_run=page.id))
 ),'research',(
  -- Receipts for research this turn started through the lead tool.
  SELECT jsonb_agg(jsonb_build_object('id',x.id,'number',x.seq,'title',

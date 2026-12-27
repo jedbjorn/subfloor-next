@@ -70,8 +70,8 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
         crate::attribution::commits(&mut cmd, scratch.path(), job)?;
         if job.shell() {
-            // Its sub-agents answer within the turn, so the turn has one
-            // end. A long command runs with `sc job`.
+            // Long commands belong to `sc job`. Subfloor admits subagents
+            // separately and ends them with the turn.
             cmd.env("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1");
         }
         if view.is_some() {
@@ -103,7 +103,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         () => vec!["Read", "Glob", "Grep", "Edit", "Write"],
     };
     if job.shell() {
-        tools.extend(["Bash", "WebSearch", "WebFetch", AGENT]);
+        tools.extend(["Bash", "WebSearch", "WebFetch"]);
     }
     progress.note(match () {
         () if job.snapshot() => "Claude Code is reading the snapshot without tools",
@@ -122,7 +122,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         .filter(|_| !job.closing)
         .filter(|tool| match *tool {
             "Bash" | "Edit" | "Write" => job.shell() && job.commands == Mode::Full,
-            "WebSearch" | "WebFetch" | AGENT => true,
+            "WebSearch" | "WebFetch" => true,
             _ => false,
         })
         .collect();
@@ -356,10 +356,6 @@ fn message(text: &str, pictures: &[String]) -> Value {
 /// A closing turn answers at once; one that tries a tool gets to try again.
 const CLOSING_TURNS: &str = "4";
 
-/// Claude Code's sub-agent tool, and the name `init` lists it under.
-const AGENT: &str = "Agent";
-const AGENT_LISTED: &str = "Task";
-
 /// How a turn ended.
 struct Ended {
     event: Value,
@@ -503,9 +499,7 @@ async fn stream(
             Some("system") if event["subtype"] == "init" => {
                 ensure!(seen.is_some(), "Claude did not identify this session");
                 if job.isolated() || job.shell() {
-                    let mut allowed: Vec<_> = (tools.iter())
-                        .map(|t| if *t == AGENT { AGENT_LISTED } else { t })
-                        .collect();
+                    let mut allowed = tools.to_vec();
                     allowed.extend(daemon.names().iter().map(String::as_str));
                     ensure!(
                         event["cwd"].as_str().is_some_and(|s| Path::new(s) == cwd)

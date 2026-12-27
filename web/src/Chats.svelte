@@ -15,7 +15,7 @@
   import Server from '@lucide/svelte/icons/server'
   import GitCompare from '@lucide/svelte/icons/git-compare'
   import { active, api, message, timestamp } from './api'
-  import { agentState, modeNames, roster, sameAgent, seatLabel, type Agent } from './team'
+  import { agentState, modeNames, roster, sameAgent, seatLabel, subagentCount, type Agent } from './team'
   import { agentHistory } from './agentHistory.svelte'
   import { workspace as ws } from './workspace.svelte'
   import Composer from './Composer.svelte'
@@ -232,6 +232,7 @@
                 <small class="row wrap">
                   {#if inbox || seatLabel(ws.project!, t.role, t.lane) !== t.role}<RoleCode live code={seatLabel(ws.project!, t.role, t.lane)}/>{/if}
                   {#if !t.work_ref}<span>{t.setup ? 'Setup' : t.kind}</span>{/if}
+                  {#if t.subagents}<span>{subagentCount(t.subagents)}</span>{/if}
                   {#if selectedHistory?.current === t.id}<span class="current">Current</span>{/if}
                   {#if t.closed_at}<span>Closed</span>{/if}
                   <time title={timestamp(t.updated_at, true)}>{timestamp(t.updated_at)}</time>

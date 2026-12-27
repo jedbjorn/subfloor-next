@@ -114,7 +114,7 @@ def respond(handler, body, home, claude, command, api):
     if mine[0] == 0 and "help0" not in outputs:
         return api["codex_reply"](handler,consult(0),consult(1))
     if mine[0] == 0 and "help2" not in outputs:
-        first = re.search(r"Helper (\d+)\.",str(outputs["help1"]))
+        first = re.search(r"Subagent (\d+)\.",str(outputs["help1"]))
         return api["codex_reply"](handler,consult(2,id=int(first[1])))
     for i in mine:
         if f"help{i}" not in outputs:
@@ -202,8 +202,8 @@ def exercise(h, root):
     initial, later = lead_calls[0], lead_calls[-1]
     for c in mixed:
         tools = {t.get("name"):t for t in c["tools"]}
-        # Beside Codex's own sub-agents.
-        assert {"collaboration","subfloor_docs"} <= set(tools)
+        assert "collaboration" not in tools
+        assert {"delegate_subagent","subfloor_docs"} <= set(tools)
         assert tools[TOOL]["parameters"]["properties"]["workload"]["enum"]==list(PRESETS)
     assert all(t in str(mixed[0]["input"]) for t in (PRIOR,PRIOR_ANSWER,REQUEST))
     outputs = {i["call_id"]:i["output"] for c in mixed for i in c["input"] if i.get("type")=="function_call_output"}

@@ -55,7 +55,7 @@ impl Policy {
                 || !self.helpers.is_empty()
             {
                 return Err(bad(
-                    "Save a planned, reviewed sprint with one to ten DEV units and no mixed helpers.",
+                    "Save a planned, reviewed sprint with one to ten DEV units and no advice presets.",
                 ));
             }
         } else if self.max_units != 1
@@ -66,7 +66,7 @@ impl Policy {
                 .any(|w| !matches!(w.as_str(), "quick" | "medium" | "big"))
         {
             return Err(bad(
-                "Save one DEV unit and up to three helper workloads for a Build.",
+                "Save one DEV unit and up to three subagent presets for a Build.",
             ));
         }
         Ok(())
@@ -293,7 +293,7 @@ async fn saved_helpers(
         .fetch_one(&mut **tx)
         .await?;
         if count != policy.helpers.len() as i64 {
-            return Err(bad("Choose distinct saved DEV helper presets."));
+            return Err(bad("Choose distinct saved DEV presets for subagents."));
         }
     }
     Ok(())

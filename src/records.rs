@@ -88,6 +88,19 @@ pub(crate) struct Grant {
 }
 
 impl Grant {
+    /// A delegated assignment can read the lead's authorized records.
+    /// It never receives the write tool or the lead's benchmark workspace.
+    pub(crate) fn read_only(&self) -> Self {
+        Self {
+            step: true,
+            bench: Default::default(),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn delegated(&self) -> bool {
+        self.step
+    }
     /// The chat run and project this grant serves, for exposure findings.
     pub(crate) fn scope(&self) -> crate::vault::detect::Scope {
         crate::vault::detect::Scope {
@@ -146,7 +159,7 @@ impl Grant {
 pub(crate) fn offered(job: &Job) -> Option<(&Grant, bool)> {
     let grant = job.records.as_ref().filter(|_| transport(&job.provider))?;
     match job.kind.as_str() {
-        "ask" | "build" | "sprint" => Some((grant, true)),
+        "ask" | "build" | "sprint" => Some((grant, !grant.step)),
         "review" => Some((grant, false)),
         _ => None,
     }

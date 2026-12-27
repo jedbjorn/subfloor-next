@@ -564,8 +564,8 @@
     {/if}
     {#if helpersChanged}
       <div class="row wrap notice small" role="status">
-        <span class="grow">Models changed. Check Mixed helpers before sending.</span>
-        <button class="link" onclick={() => change(() => draft.helpers = null)}>Remove helpers</button>
+        <span class="grow">Models changed. Check Subagents before sending.</span>
+        <button class="link" onclick={() => change(() => draft.helpers = null)}>Remove presets</button>
       </div>
     {/if}
     {#if paused}<p class="notice small" role="status">{ws.project!.dev} is paused for maintenance. New builds can’t start. Ask is still available.</p>{/if}
@@ -698,15 +698,15 @@
 
 {#snippet helpers()}
   {#if canChoose}
-    <button class="link helpers" aria-label="Mixed helpers" aria-pressed={!!mixed} aria-haspopup="dialog"
+    <button class="link helpers" aria-label="Subagents" aria-pressed={!!mixed} aria-haspopup="dialog"
       disabled={busy || retarget || ws.stale} onclick={() => helperOptions = true}>
-      Mixed helpers
+      Subagents
     </button>
   {/if}
 {/snippet}
 
 {#if helperOptions && canChoose}
-  <Deferred label="Mixed helpers" load={() => import('./MixedHelpers.svelte')} close={() => helperOptions = false}>
+  <Deferred label="Subagents" load={() => import('./MixedHelpers.svelte')} close={() => helperOptions = false}>
     {#snippet children(MixedHelpers)}
       <MixedHelpers role={ws.role} ask={!build} current={mixed} close={() => helperOptions = false}
         apply={choices => { change(() => draft.helpers = choices ?? null); helperOptions = false }}/>

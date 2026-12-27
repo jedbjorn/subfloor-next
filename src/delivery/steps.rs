@@ -415,7 +415,6 @@ impl Sprint<'_> {
             Next::Plan => {
                 job.inbox = None;
                 job.session = None;
-                job.mixed = None;
                 self.plan_step(job, context.post_plan.as_ref(), stop).await
             }
             Next::Assess => {
@@ -466,7 +465,6 @@ impl Sprint<'_> {
             Next::Respec(attempt) => {
                 job.session = None;
                 job.inbox = None;
-                job.mixed = None;
                 self.respec_step(job, *attempt, stop).await
             }
             Next::Verify(attempt) => {

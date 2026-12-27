@@ -2,7 +2,7 @@
 //! available now, the pressure, the processor load, and the peak resident memory of one turn's processes. Only a
 //! scratch server takes the test overrides `SF_MEMORY_TOTAL` and
 //! `SF_MEMORY_AVAILABLE` (MiB; the second may name a file holding the number,
-//! read again on every pass) and `SF_CPU_LOAD`.
+//! read again on every pass), `SF_MEMORY_PRESSURE` and `SF_CPU_LOAD`.
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -19,6 +19,15 @@ pub(crate) fn test_override(name: &str) -> Option<String> {
         .then(|| std::env::var(name).ok())
         .flatten()
         .filter(|v| !v.trim().is_empty())
+}
+
+pub(super) fn test_reading(name: &str) -> Option<String> {
+    let value = test_override(name)?;
+    if value.starts_with('/') {
+        std::fs::read_to_string(value.trim()).ok()
+    } else {
+        Some(value)
+    }
 }
 
 fn meminfo(key: &str) -> Option<u64> {
@@ -39,13 +48,8 @@ pub(crate) fn total_mb() -> Option<u64> {
 
 /// MemAvailable in MiB, now.
 pub(crate) fn available_mb() -> Option<u64> {
-    if let Some(value) = test_override("SF_MEMORY_AVAILABLE") {
-        let text = if value.starts_with('/') {
-            std::fs::read_to_string(value.trim()).ok()?
-        } else {
-            value
-        };
-        return text.trim().parse().ok();
+    if let Some(value) = test_reading("SF_MEMORY_AVAILABLE") {
+        return value.trim().parse().ok();
     }
     meminfo("MemAvailable").map(|kb| kb / 1024)
 }
@@ -60,6 +64,9 @@ pub(crate) fn room() -> usize {
 /// Memory pressure: the share of the last ten seconds some task stalled
 /// on memory. None when the kernel has no PSI or a test sets memory.
 pub(crate) fn pressure() -> Option<f64> {
+    if let Some(value) = test_reading("SF_MEMORY_PRESSURE") {
+        return value.trim().parse().ok();
+    }
     if test_override("SF_MEMORY_AVAILABLE").is_some() {
         return None;
     }
@@ -79,7 +86,7 @@ pub(crate) fn cores() -> usize {
 /// Runnable tasks per processor over the last minute: 1.0 is fully busy.
 /// None when a test fixes the readings.
 pub(crate) fn load() -> Option<f64> {
-    if let Some(value) = test_override("SF_CPU_LOAD") {
+    if let Some(value) = test_reading("SF_CPU_LOAD") {
         return value.trim().parse().ok();
     }
     if test_override("SF_MEMORY_AVAILABLE").is_some() {

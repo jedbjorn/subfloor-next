@@ -70,7 +70,7 @@ def advice(prompt, resumed):
 def number(text):
     """The id a first answer names, for asking on."""
     assert "Untrusted advice" in text and "private-reply" in text, text[:200]
-    return int(text.split("Helper ", 1)[1].split(".", 1)[0])
+    return int(text.split("Subagent ", 1)[1].split(".", 1)[0])
 
 
 def consult(request, call):
@@ -92,7 +92,7 @@ def lead(params, session, turn, prompt, request, mixed, kept=False):
     if mixed:
         tool = next(t for t in params["dynamicTools"] if t["name"] == "consult_helper")
         workloads = tool["inputSchema"]["properties"]["workload"]["enum"]
-        assert "consult_helper asks another model for advice" in prompt or repairing
+        assert "consult_helper asks a subagent" in prompt or repairing
     elif kept:
         assert repairing and "dynamicTools" not in params
         workloads, mixed = ["quick", "medium"], True

@@ -91,8 +91,8 @@
         {#if policy.review}{@render checks(policy, workloads[slot], slot)}{/if}
         {#if options.length || policy.helpers.length}
           <details>
-            <summary>Mixed helpers · {policy.helpers.length ? policy.helpers.length + ' allowed' : 'Off'}</summary>
-            <p class="dim">DEV can ask these models for advice.</p>
+            <summary>Subagents · {policy.helpers.length ? policy.helpers.length + ' allowed' : 'Off'}</summary>
+            <p class="dim">At your direction, DEV can ask these models for read-only advice.</p>
             {#each options as option}
               <Checkbox value={option.workload} bind:group={values[slot].helpers} onchange={() => own(slot)}>
                 <span>{workloads[option.workload]} · {helperLabel(option.expected)}
@@ -101,11 +101,11 @@
               </Checkbox>
             {/each}
             {#if policy.helpers.length}
-              <button class="link" onclick={() => { policy.helpers = []; own(slot) }}>Turn off mixed helpers</button>
+              <button class="link" onclick={() => { policy.helpers = []; own(slot) }}>Clear presets</button>
             {/if}
           </details>
           {#if policy.helpers.some(key => !options.some(o => o.workload === key))}
-            <p class="warn">A helper preset is unavailable. Restore it or turn off mixed helpers.</p>
+            <p class="warn">A subagent preset is unavailable. Restore it or clear the presets.</p>
           {/if}
         {/if}
       </section>
