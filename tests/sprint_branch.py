@@ -148,20 +148,25 @@ def exercise(h, project, fresh):
     ci_file.write_text(json.dumps({"commits": {}, "rounds": {str(n): [job("Tests")] for n in range(20)}, "log": "E  broken\n"}))
 
     # ---- Without GitHub: side by side, a dependent one from the approval on, one ending
+    unit_title = ("Note one [signed] [invoice amounts](https://example.test/first) and " +
+                  "unbroken" * 10 + " through the very last word")
     run = sprint(
-        unit("Note one", "HOLD:a1", write={"one.txt": "1\n"}),
+        unit(unit_title, "HOLD:a1", write={"one.txt": "1\n"}),
         unit("Note two", "HOLD:a2", write={"two.txt": "2\n"}, verify="Only testable in production."),
-        unit("Note three", "HOLD:a3", requires=[1], needs=["one.txt"], without=["two.txt"], write={"three.txt": "3\n"}))
+        unit(unit_title.replace("/first", "/third"), "HOLD:a3", requires=[1], needs=["one.txt"], without=["two.txt"], write={"three.txt": "3\n"}))
     until(lambda: started("a1") and started("a2"), what="two DEV steps at once")
     assert not started("a3") and current(run)["delivery"]["flow"] == 2
     trees = {current(unit_run(run, n))["worktree"] for n in (1, 2)}
     assert len({*trees, current(run)["worktree"]}) == 3
+    browse("titles", run)
+    assert units(run)[1]["title"] == unit_title and unit_title in current(run)["prompt"]
     let("a1")
     until(lambda: started("a3"), what="unit 3 once unit 1 is approved")
     assert units(run)[1]["state"] == "done" and units(run)[2]["state"] == "active"
     let("a2")
     let("a3")
     done = finished(run)
+    passed = run["id"]
     record = done["delivery"]
     assert record["stage"] == "concluded" and "merged" not in record and len(record["rounds"]) == 1, record
     assert "Merged: nowhere. Verified: True. Left out: nothing. Files: one.txt shared.txt three.txt two.txt." in said(done), said(done)
@@ -170,10 +175,10 @@ def exercise(h, project, fresh):
     assert results == [("It does what was asked", "seen"), ("Note two", "production")], results
     # Its report lists every unit and what was seen.
     report = request("runs/" + run["id"] + "/report", raw=True)[1].decode()
-    assert all(title in report for title in ("Note one", "Note two", "Note three", "Seen working", "Only in production")), report
+    assert all(title in report for title in ("Note one", "Note two", "through the very last word", "Seen working", "Only in production")), report
     assert not calls.exists() and merge.git(repo, "rev-parse", "HEAD") == base
     tip = sql(f"SELECT sprint_branch FROM runs WHERE id='{run['id']}'")
-    assert merge.git(repo, "log", "--reverse", "--format=%s", f"{base}..{tip}").splitlines()[0] == "Unit 1 · Note one"
+    assert merge.git(repo, "log", "--reverse", "--format=%s", f"{base}..{tip}").splitlines()[0] == "Unit 1 · " + unit_title
     assert merge.git(repo, "rev-parse", f"refs/subfloor/sprint/{run['id']}") == tip
     assert "sprint/" not in merge.git(repo, "branch", "--all")
     print("✓ Without GitHub units run side by side. A dependent one starts once the one it needs is approved;"
@@ -243,6 +248,8 @@ def exercise(h, project, fresh):
     row = current(run)
     assert len(row["delivery"]["rounds"]) == 5 and "Round 5 was approved, but it still fails when it is used" in row["question"], row["question"]
     assert "Nothing is merged." in row["question"] and len(merged()) == before + 1
+    assert "token" not in row["board"] and not row["board"]["history"]
+    request("runs/" + run["id"] + "/history", {"token": "old", "history": True}, status=409)
     browse("failing", run)
     request("runs/" + run["id"] + "/escalation", {"choice": "stop", "round": 5})
     time.sleep(1)
@@ -267,6 +274,8 @@ def exercise(h, project, fresh):
     until(lambda: watch(run)["checks"]["state"] == "green", what="green")
     mine, = [m for m in request("check-in")["merges"] if m["number"] == n]
     assert mine["wait"] == "yours", mine
+    assert "board" not in board(run)
+    request("runs/" + run["id"] + "/history", {"token": "old", "history": True}, status=409)
     browse("waits", run)
     assert "conclude" not in steps(run)
     h.stop()
@@ -528,4 +537,115 @@ def exercise(h, project, fresh):
         assert any(rule.fullmatch(line) for rule in draft_pr.ALLOWED), line
     assert all(ref == "refs/heads/main" or ref.startswith("refs/heads/sf/")
                for ref in git("for-each-ref", "--format=%(refname)").split())
+    history(h, project, old, new, passed)
     print("✓ Only closed-list GitHub calls and sf/ branches. The sprint branch stays local.", flush=True)
+
+
+def history(h, project, old, new, passed):
+    """Private, reversible filing. The only writes below use the disposable fixture database."""
+    sql, request = h.sql, h.request
+    pid = project["id"]
+
+    def state():
+        return request("state?project=" + pid)["sprints"]
+
+    def review(run):
+        page = request("state?review=" + run)
+        return next((r for r in page["runs"] if r["id"] == run), None) or page["linked_run"]
+
+    def record(title, status="blocked", message="No saved check", check=""):
+        row = sql(f"""WITH chat AS (
+          INSERT INTO conversations(project_id,owner_login,title,role)
+          VALUES('{pid}','local','{title}','DEV') RETURNING id)
+          INSERT INTO runs(conversation_id,kind,prompt,status,progress,dev,verify,machine_id,environment_revision,
+            created_at,finished_at,diff,verification,answer)
+          SELECT chat.id,'sprint','{title}','{status}','{message}',p.dev,'{check}',p.machine_id,p.environment_revision-1,
+            now()-interval '10 minutes',now(),E'diff --git a/note b/note\n--- a/note\n+++ b/note\n@@ -1 +1 @@\n-old\n+saved change',
+            'Original check receipt','Preserved result'
+          FROM chat,projects p WHERE p.id='{pid}' RETURNING id""")
+        return row.splitlines()[0]
+
+    previous = review(old["id"])
+    successor = review(new["id"])
+    assert previous["status"] == "cancelled" and previous["board"]["history"], previous.get("board")
+    assert previous["board"]["replaced_by"] == {**new, "number": successor["work_ref"]["number"]}
+    assert "board" not in successor
+    original = "Configure a dev check and retry to verify the sprint."
+    title = "Compare [signed] [invoice amounts](https://example.test/amounts) in order"
+    held = record(title, message=original)
+    failed = record("Compare [signed] [invoice amounts](https://example.test/" + "x" * 100 + ")", "failed", "Dev check failed.", "false")
+    cancelled = record("Cancelled sibling", "cancelled", "Cancelled")
+    complete = record("Inspect [unverified result](?tab=docs) [saved]", "complete", "Candidate ready for review · unverified")
+    second = record("Compare [signed] [invoice amounts](?id=other) in order")
+    assert review(cancelled)["board"] == {"root": cancelled, "history": True}
+    assert not review(second)["board"]["history"] and "replaced_by" not in review(second)["board"]
+    before = review(held)
+    assert before["progress"] == original and before["verify"] == ""
+    assert before["verification"] == "Original check receipt"
+    assert "A dev check is saved now" in before["check_advice"] and "preserved candidate" in before["check_advice"]
+    assert before["work_ref"]["title"] == before["prompt"] == title
+    path = "runs/" + held + "/history"
+    move = {"history": True, "token": before["board"]["token"]}
+    restore = {**move, "history": False}
+    request(path, move, remote=h.USER, status=404)
+    request("state?review=" + held, remote=h.USER, status=404)
+    request("runs/" + cancelled + "/history", move, status=409)
+    request("runs/" + old["id"] + "/history", move, status=409)
+    request(path, {**move, "token": "old"}, status=409)
+    request(path, move)
+    moved = review(held)
+    assert moved["board"] == {**before["board"], "history": True}
+    for key in ("status", "progress", "prompt", "answer", "diff", "verification", "machine_id", "verify", "environment_revision"):
+        assert moved[key] == before[key], key
+    assert not review(failed)["board"]["history"] and not review(second)["board"]["history"]
+    request(path, move, status=409)
+    request(path, restore, remote=h.USER, status=404)
+    # A newly open question overrides the old filing even when another device still has the old page.
+    sql(f"""INSERT INTO questions(project_id,owner_login,role,conversation_id,run_id,position,body)
+        SELECT '{pid}','local','DEV',conversation_id,id,1,'When should the report open?' FROM runs WHERE id='{held}'""")
+    assert review(held)["board"] == {"root": held, "history": False, "request": "question", "question_chat": before["conversation_id"]}
+    request(path, restore, status=409)
+    sql(f"UPDATE questions SET status='withdrawn',closed_at=now() WHERE run_id='{held}'")
+    request(path, restore)
+    assert review(held)["board"] == before["board"]
+    # A resume followed by another stop is a distinct action, even with the same status.
+    request(path, move)
+    sql(f"UPDATE runs SET finished_at=clock_timestamp() WHERE id='{held}'")
+    assert not review(held)["board"]["history"]
+    request(path, move, status=409)
+    for busy in ("on_hold=true", "resume_at=now()+interval '1 hour'", "question='Allow a command?'"):
+        sql(f"UPDATE runs SET {busy} WHERE id='{held}'")
+        assert "token" not in review(held)["board"]
+        sql(f"UPDATE runs SET on_hold=false,resume_at=NULL,question=NULL WHERE id='{held}'")
+    # Use an uncommitted follow-up so that no scheduler can dispatch it.
+    assert "t" in sql(f"""BEGIN;
+        INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,job_parent)
+          SELECT conversation_id,kind,'Pending follow-up','queued',dev,verify,id FROM runs WHERE id='{held}';
+        SELECT board_stop('{held}','{pid}','local') IS NULL; ROLLBACK;""").splitlines()
+    assert not review(held)["board"]["history"]
+    assert request("state?project=" + pid, remote=h.USER)["sprints"] == []
+    print("✓ Private history writes recheck the stopped outcome, pending requests and membership, preserving the candidate and original receipt.", flush=True)
+
+    if os.environ.get("SF_SCREENSHOTS"):
+        subprocess.run(["node", "tests/sprint_branch.mjs", str(h.port), json.dumps(dict(
+            project=pid, name="history", run=held, failed=failed, cancelled=cancelled, complete=complete,
+            old=old["id"], new=new["id"], passed=passed, second=second))], check=True)
+
+    # More than a page of stopped but filed failures must not crowd out an older
+    # genuine blocker. An explicit Review still knows the off-page successor.
+    sql(f"""INSERT INTO runs (conversation_id,kind,prompt,dev,verify,status,created_at,finished_at)
+        SELECT conversation_id,'sprint','Archive sample '||n,dev,'','blocked',now(),now()
+        FROM runs CROSS JOIN generate_series(1,55) n WHERE id='{held}';
+        INSERT INTO work_history(run_id,login,token)
+        SELECT id,'local',board_stop(id,'{pid}','local')->>'token' FROM runs WHERE prompt LIKE 'Archive sample %';""")
+    page = state()
+    ids = {r["id"] for r in page}
+    assert len(page) == 50 and held in ids and failed in ids and second in ids
+    assert new["id"] not in ids and old["id"] not in ids
+    assert review(old["id"])["board"]["replaced_by"] == previous["board"]["replaced_by"]
+    oldest = sql("SELECT id FROM runs WHERE prompt LIKE 'Archive sample %' ORDER BY id LIMIT 1")
+    assert oldest not in ids
+    link = review(oldest)["board"]
+    request("runs/" + oldest + "/history", {"history": False, "token": link["token"]})
+    assert oldest in {r["id"] for r in state()}
+    print("✓ Active work and genuine blockers rank before filed stops. Older links still inspect and restore outside the bounded page.", flush=True)

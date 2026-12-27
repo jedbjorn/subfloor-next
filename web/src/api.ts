@@ -540,6 +540,19 @@ export interface Run extends WorkRefs {
   role_messages?: RoleMessage[]
   /** What the role proposed to start in this turn: the launch form opens with it. */
   launch?: LaunchProposal
+  /** A sprint started from a plain planner reply without a proposal. */
+  plan_sprint?: { id: string; conversation_id: string }
+  /** Current next step when the recorded sprint had no dev check. */
+  check_advice?: string
+  /** Placement of a stopped assignment on this person's board. */
+  board?: {
+    root: string
+    history: boolean
+    token?: string
+    replaced_by?: { id: string; conversation_id: string; number: number }
+    question_chat?: string
+    request?: 'question' | 'answer' | 'working' | 'paused' | 'merge'
+  }
   /** The role it offered to take the work to (src/handoff.rs). */
   handoff?: { to: Role; what: string; notes: string; replaced: boolean }
   spec_review?: {

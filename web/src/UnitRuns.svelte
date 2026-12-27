@@ -1,5 +1,6 @@
 <script lang="ts">
   import { active, type Run } from './api'
+  import { boardTitle } from './delivery'
   import { yourMerge } from './merge'
   import { describeLead } from './models.svelte'
   import { pullRequests } from './pullRequests.svelte'
@@ -23,7 +24,7 @@
 </script>
 
 <div class="unit-runs">
-  <ProgressLine label="Units" steps={units.map(u => ({ state: u.state, title: 'Unit ' + u.unit + ' · ' + u.title }))}
+  <ProgressLine label="Units" steps={units.map(u => ({ state: u.state, title: 'Unit ' + u.unit + ' · ' + boardTitle(u.title) }))}
     text={done + ' of ' + units.length + ' units ' + (branch ? 'landed' : 'done')}/>
   <ul>
     {#each units as unit (unit.unit)}
@@ -33,9 +34,9 @@
         <div class="row name">
           <Status state={now.state} label={now.label} size="dense" decorative={!unit.question} live={unit.status === 'running'}/>
           {#if unit.conversation_id && unit.run}
-            <button class="link grow" onclick={() => ws.openThread(unit.conversation_id!, unit.run!)}>Unit {unit.unit} · {unit.title}</button>
+            <button class="link grow" onclick={() => ws.openThread(unit.conversation_id!, unit.run!)}>Unit {unit.unit} · {boardTitle(unit.title)}</button>
           {:else}
-            <strong class="grow">Unit {unit.unit} · {unit.title}</strong>
+            <strong class="grow">Unit {unit.unit} · {boardTitle(unit.title)}</strong>
           {/if}
         </div>
         {#if unit.seat || !unit.question}
@@ -49,8 +50,8 @@
         {/if}
         {#if unit.run}<PRChip runId={unit.run}/>{/if}
         {#if merge?.grant && unit.run && unit.state !== 'done'}<MergeChip runId={unit.run}/>
-        {:else if unit.waits && !unit.question}<small class="waits">{unit.waits}</small>{/if}
-        {#if unit.question}<p class="small">{unit.question}</p>{/if}
+        {:else if unit.waits && !unit.question}<small class="waits">{boardTitle(unit.waits)}</small>{/if}
+        {#if unit.question}<p class="small">{boardTitle(unit.question)}</p>{/if}
         {#if unit.run && unit.status === 'verified'}<MergeAction runId={unit.run} compact/>{/if}
         <div class="row wrap ways">
           {#if unit.question && unit.conversation_id}
@@ -68,9 +69,9 @@
   ul { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); list-style: none; margin: 0; padding: 0 }
   li { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 5px; min-width: 0; padding: 9px 11px;
     background: var(--canvas); border-radius: 8px; overflow-wrap: anywhere }
-  .name { gap: 7px; align-items: baseline }
-  .name > :global(:first-child) { align-self: center }
-  .name strong, .name .link { font-size: 13px; font-weight: 600; line-height: 1.35; text-align: left; white-space: normal; color: var(--ink); min-width: 0 }
+  .name { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 7px }
+  .name > :global(:first-child) { align-self: start; margin-top: 1px }
+  .name strong, .name .link { display: block; width: 100%; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; line-height: 1.35; text-align: left; white-space: normal; color: var(--ink); min-width: 0 }
   .name .link:hover { color: var(--accent) }
   .quiet .link, .quiet strong { font-weight: 500; color: var(--soft) }
   small, p { font-size: 11.5px; color: var(--dim) }

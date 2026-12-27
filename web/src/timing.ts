@@ -194,3 +194,12 @@ export function tally(runs: TimedRun[], source: 'initial' | 'planner') {
   const bias = errors.length >= 5 ? median(errors) / 1000 : null
   return { ...results, miss, bias }
 }
+
+/** Same frozen interval as Review. No invented clock for an interrupted
+ * or unstarted run, and no elapsed time since it finished. */
+export function recordedExecution(timing?: Pick<Timing, 'started_ms' | 'ended_ms' | 'wait_ms' | 'interrupted'> | null) {
+  if (!timing || timing.interrupted) return
+  const { started_ms: start, ended_ms: end, wait_ms: wait = 0 } = timing
+  if (start == null || end == null || end < start || wait < 0 || wait > end - start) return
+  return interval(start, end, wait) + (wait ? ' AI time' : ' execution')
+}

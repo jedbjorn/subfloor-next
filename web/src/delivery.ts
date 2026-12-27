@@ -207,3 +207,51 @@ export function stepLead(step: Pick<Step, 'stage' | 'round' | 'unit'>, d?: Deliv
     }
   }
 }
+
+/** Board text only. Work labels are cut to length by the host, sometimes
+ * in the middle of a destination. Keep the whole label and surrounding
+ * words, including ordinary brackets. Never render a link within a button. */
+export function boardTitle(text: string) {
+  let out = ''
+  const brackets: number[] = []
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (char === '\\' && i + 1 < text.length) {
+      out += char + text[++i]
+      continue
+    }
+    if (char === '[') brackets.push(out.length)
+    if (char === ']' && brackets.length) {
+      const open = brackets.pop()!
+      if (text[i + 1] === '(') {
+        out = out.slice(0, open) + out.slice(open + 1)
+        // Balanced parentheses are valid in destinations. A missing close
+        // means we only have a prefix of the saved destination.
+        let depth = 1
+        let close = ''
+        for (i += 2; i < text.length; i++) {
+          if (text[i] === '\\') i++
+          else if (close) {
+            if (text[i] === close) close = ''
+          } else if (text[i] === '<') close = '>'
+          else if ((text[i] === '"' || text[i] === "'") && /\s/.test(text[i - 1])) close = text[i]
+          else if (text[i] === '(') depth++
+          else if (text[i] === ')' && !--depth) break
+        }
+        continue
+      }
+    }
+    out += char
+  }
+  return out
+}
+
+/** The same filtered rows supply both the cards and each column count.
+ * Live work takes precedence over any older filing of this assignment. */
+export function boardColumn(status: Status, board: Run['board'], waitsForYou: boolean) {
+  if (status === 'queued') return 'Queued'
+  if (status === 'running') return waitsForYou ? 'Needs attention' : 'Running'
+  if (board?.request) return board.request === 'working' ? 'Running' : 'Needs attention'
+  if (status === 'blocked' || status === 'failed') return board?.history ? 'Finished' : 'Needs attention'
+  return 'Finished'
+}

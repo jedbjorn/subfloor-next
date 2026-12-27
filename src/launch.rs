@@ -906,6 +906,66 @@ pub(crate) async fn waiting_on(db: &sqlx::PgPool, login: &str) -> sqlx::Result<V
     .await
 }
 
+/// The person chose the plain form on a PLN reply. Its scope is editable,
+/// so the only authority for a link is the submitted source ID. If this
+/// same reply also offered a sprint proposal, consume it atomically, just
+/// as a start from the prepared form would. A dismissed form writes nothing.
+pub(crate) async fn from_plan(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    login: &str,
+    reply: Uuid,
+    sprint: Uuid,
+) -> crate::Api<()> {
+    let source = sqlx::query(
+        "SELECT r.id FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE r.id=$3 AND c.project_id=$1 AND c.owner_login=$2 AND c.role='PLN'
+           AND r.kind='ask' AND r.status='complete' AND btrim(r.answer)<>''
+           AND NOT EXISTS(SELECT FROM stream_splits WHERE run_id=r.id)
+         FOR SHARE OF r,c,m",
+    )
+    .bind(project)
+    .bind(login)
+    .bind(reply)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if source.is_none() {
+        return Err(crate::conflict(
+            "This planner reply is unavailable. Check the chat.",
+        ));
+    }
+    // A prepared form and the plain form can be open at the same time.
+    // Share the proposal lock and preserve superseded proposals unchanged.
+    let prepared = sqlx::query_scalar::<_, bool>(
+        "SELECT proposal->>'kind'='sprint' AND launched_run IS NULL AND
+                NOT (launch_proposal_item(run_id)->>'replaced')::boolean
+         FROM launch_proposals WHERE run_id=$1 FOR UPDATE",
+    )
+    .bind(reply)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if prepared == Some(true) {
+        return launched(tx, project, login, reply, sprint).await;
+    }
+    let linked = sqlx::query(
+        "INSERT INTO plan_sprints(reply,sprint) SELECT $1,$2
+         WHERE NOT EXISTS(SELECT FROM launch_proposals p JOIN runs r ON r.id=p.launched_run
+            WHERE p.run_id=$1 AND r.kind='sprint')
+         ON CONFLICT (reply) DO NOTHING",
+    )
+    .bind(reply)
+    .bind(sprint)
+    .execute(&mut **tx)
+    .await?;
+    if linked.rows_affected() == 0 {
+        return Err(crate::conflict(
+            "This reply already started a sprint. Check the chat.",
+        ));
+    }
+    Ok(())
+}
+
 /// The person's launch names the proposal it came from. Record the run, in
 /// the launch transaction: a proposal that already started work, or that a
 /// later turn of its chat replaced, starts nothing more.
@@ -932,6 +992,21 @@ pub(crate) async fn launched(
     if recorded == 0 {
         return Err(crate::conflict(
             "This proposal already started work or was replaced. Check the chat.",
+        ));
+    }
+    // A quick-fix proposal can be switched to Sprint in the form. Recheck
+    // after waiting for the row above, so it cannot take a plain start's link.
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM plan_sprints l JOIN runs r ON r.id=$2
+            WHERE l.reply=$1 AND r.kind='sprint')",
+    )
+    .bind(proposal)
+    .bind(run)
+    .fetch_one(&mut **tx)
+    .await?
+    {
+        return Err(crate::conflict(
+            "This reply already started a sprint. Check the chat.",
         ));
     }
     Ok(())

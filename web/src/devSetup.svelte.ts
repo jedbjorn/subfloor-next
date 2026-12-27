@@ -21,7 +21,7 @@ export type LaunchValues = {
 }
 export type LaunchDraft = {
   values: LaunchValues
-  conversation?: string; featureId?: string | null; fromPlan: boolean; snapshot: string
+  conversation?: string; featureId?: string | null; fromPlan?: string; snapshot: string
   submitted?: () => void
   proposal?: { run: string; value: LaunchProposal }
 }

@@ -1,3 +1,4 @@
+pub(crate) mod board;
 pub(crate) mod defaults;
 pub(crate) mod merge;
 pub(crate) mod repository;
@@ -271,7 +272,7 @@ pub async fn state(
             CASE WHEN input_open THEN (SELECT q.id FROM pending_questions q WHERE q.run_id=r.id) END AS live_question_id,
             (SELECT nullif(count(*),0) FROM questions q WHERE q.conversation_id=c.id AND q.status='open') AS open_questions,
             CASE WHEN input_open AND live_message<>'' THEN left(live_message,240)
-                 WHEN status IN ('queued','running','blocked','failed','cancelled') THEN left(progress,240)
+                 WHEN status IN ('queued','running','blocked','failed','cancelled') THEN left(work_progress(kind,status,progress,c.project_id),240)
                  WHEN length(answer)>480 THEN left(answer,240)||E'\n…\n'||right(answer,240)
                  ELSE answer END AS preview
             FROM (SELECT id,job_parent,status,kind,(setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0)) AS setup,
@@ -685,6 +686,9 @@ pub struct Turn {
     /// The turn whose launch proposal the person confirmed (src/launch.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     proposal: Option<Uuid>,
+    /// The PLN reply the person used to fill the plain sprint form.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan_reply: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     spec_review: Option<crate::planning::specs::Request>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -980,6 +984,7 @@ impl Turn {
             starter: None,
             files: Vec::new(),
             proposal: None,
+            plan_reply: None,
             spec_review: None,
             stream_split: None,
             sprint_go: None,
@@ -1321,6 +1326,17 @@ pub(crate) async fn enqueue(
     }
     if let Some(review) = &t.spec_review {
         review.bind(tx, id, rid).await?;
+    }
+    if let Some(reply) = t.plan_reply {
+        if t.kind != "sprint"
+            || t.request_id.is_none_or(|key| key.is_nil())
+            || t.proposal.is_some()
+            || t.conversation_id.is_some()
+            || !matches!(launch, Some(defaults::Launch::Preview(_)))
+        {
+            return Err(bad("Use the sprint form to start from a planner reply."));
+        }
+        crate::launch::from_plan(tx, id, login, reply, rid).await?;
     }
     if let Some(proposal) = t.proposal {
         if t.kind == "ask" || t.request_id.is_none_or(|key| key.is_nil()) {

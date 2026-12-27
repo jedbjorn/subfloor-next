@@ -88,6 +88,7 @@ export type Assignment = {
   expected_environment_revision?: number; expected_plan_revision?: number
   /** The turn whose launch proposal the person confirmed. */
   proposal?: string
+  plan_reply?: string
 }
 export type Submission = Assignment & { request_id: string; labels: string[] }
 

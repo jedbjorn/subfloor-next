@@ -382,6 +382,7 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/runs/{id}/launch-seen", post(launch::seen))
         .route("/api/runs/{id}/route", post(delivery::limits::set_route))
         .route("/api/runs/{id}/limit", post(delivery::limits::answer))
+        .route("/api/runs/{id}/history", post(api::board::file))
         .route("/api/runs/{id}/hold", post(delivery::manage::set_hold))
         .route("/api/runs/{id}/skip", post(delivery::manage::set_skip))
         .route("/api/runs/{id}/activity", get(api::activity))

@@ -36,7 +36,7 @@
       <span class="grow"><span class="dim">Started ·</span> {work ? workLabel(work)
         : started.number ? `${started.label} #${started.number}` : launchKinds[proposal.kind].label}</span>
       {#if proposal.said && status}<RunStatus {status} embedded/>{/if}
-      <button class="link" onclick={() => ws.openThread(started.conversation_id, started.id)}>View</button>
+      <button class="link" onclick={() => ws.openThread(started.conversation_id, started.id)}>{started.kind === 'sprint' ? 'Go to sprint' : 'View'}</button>
       {#if proposal.said && active(status) && !disabled}
         <Cancel run={{ id: started.id, progress: started.stopping ? 'Stopping…' : '' }}/>
       {/if}
