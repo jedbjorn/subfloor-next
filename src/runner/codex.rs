@@ -474,6 +474,9 @@ async fn run(
     if let Some(effort) = &job.effort {
         params["effort"] = json!(effort);
     }
+    // A shell command can finish before we receive the turn ID. For an
+    // empty patch the read itself is the evidence, so watch before dispatch.
+    let reading = (job.kind == "review" && job.shell()).then(|| Reading::new(cwd));
     let started = rpc(&mut server, 4, "turn/start", params)
         .await
         .map_err(|e| match e.downcast_ref::<super::limits::Limited>() {
@@ -488,7 +491,16 @@ async fn run(
         input.open().await?;
     }
     progress.stage("Codex is working on your request");
-    listen(server, job, cwd, progress, session, turn, telemetry).await
+    listen(
+        server,
+        job,
+        cwd,
+        progress,
+        (session, turn),
+        telemetry,
+        reading,
+    )
+    .await
 }
 
 /// The daemon's lead tools as Codex dynamic tools.
@@ -529,15 +541,14 @@ async fn listen(
     job: &Job,
     cwd: &Path,
     progress: &Progress,
-    session: Uuid,
-    turn: &str,
+    (session, turn): (Uuid, &str),
     mut telemetry: Telemetry,
+    reading: Option<Reading>,
 ) -> Result<Reply> {
     let mut in_flight: Option<Uuid> = None;
     let mut serial = 4i64;
     let mut answer = String::new();
     let mut review_read = false;
-    let reading = (job.kind == "review" && job.shell()).then(|| Reading::new(cwd));
     let mut streaming: Option<(String, bool)> = None;
     let mut compacted = false;
     let mut issue = None;

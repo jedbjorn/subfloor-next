@@ -464,6 +464,11 @@ if f"LIMIT_{limit_seat}_CODEX_START" in prompt and not carried:
                       "data":{"codexErrorInfo":"usageLimitExceeded"}}}),flush=True)
     sys.exit(1)
 machine_call = lead_caller(session, turn)
+# A fast command can finish before the client processes turn/start. Deliver
+# its receipt after the reply, with no second read to cover a late watch.
+quick_read = None
+if reviewing and "REV_UNCHANGED_READ" in prompt:
+    quick_read = subprocess.run(["cat", "candidate/calculator.py"], capture_output=True, text=True)
 reply(frame, turn={"id":turn})
 if "LEAVE:" in prompt:
     import fixture_leftovers
@@ -623,9 +628,10 @@ if unit:
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
 
-def ran(command):
+def ran(command, done=None):
     """One command of the native shell, as codex-cli 0.178.0 reports it."""
-    done = subprocess.run(["sh","-c",command],capture_output=True,text=True)
+    if done is None:
+        done = subprocess.run(["sh","-c",command],capture_output=True,text=True)
     emit("item/completed",item={"type":"commandExecution","command":command,"status":"completed",
          "exitCode":done.returncode,"aggregatedOutput":done.stdout+done.stderr})
     return done.stdout
@@ -673,8 +679,8 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
         read = json.loads(sys.stdin.readline())
         assert read["id"] == 93 and read["result"]["success"]
         assert ("requests" if "requests-5.0 (pip)" in prompt else "minimist") in read["result"]["contentItems"][0]["text"]
-    if reviewing and "REV_UNCHANGED_READ" in prompt:
-        assert "a - b" in ran("cat candidate/calculator.py")
+    if quick_read is not None:
+        assert "a - b" in ran("cat candidate/calculator.py", quick_read)
     if reviewing and "REV_LARGE_READ" in prompt and "REV_BY_SHELL" not in prompt:
         assert "+    return a + b" in ran("sed -n 1,50p changes.patch")
     if reviewing and "REV_RESERVE" in prompt:
