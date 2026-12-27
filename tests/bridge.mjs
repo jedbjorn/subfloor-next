@@ -73,7 +73,7 @@ async function stale(tab, name) {
 
 try {
   await admin.goto(guestURL)
-  await admin.getByRole('button', { name: /Switch project/ }).waitFor()
+  await admin.getByRole('button', { name: /Switch project, current project / }).waitFor()
   assert.equal(await button(admin, 'Request a dev machine').count(), 0)
   assert.equal(await button(admin, 'Admin').count(), 0)
   await owner.goto(url + projectURL)

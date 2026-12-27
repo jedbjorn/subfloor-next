@@ -1178,7 +1178,9 @@ mod tests {
         first.previous = Some(2);
         let out = admit(&limits(4), &[], &[first.clone()]);
         assert_eq!(out.admit, vec![(first.id, Some(2))]);
-        let occupied = [running(&first, Some(2))];
+        // A different chat holds the assigned seat. The same chat waits on Chat first.
+        let other = queued(3, 1, "DEV", Class::Interactive);
+        let occupied = [running(&other, Some(2))];
         let blocked = admit(&limits(4), &occupied, std::slice::from_ref(&first));
         assert_eq!(
             blocked.held,

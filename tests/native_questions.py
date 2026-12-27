@@ -259,4 +259,5 @@ def exercise(h, root):
     assert done["asked"] == {"count":1,"open":1} and "question" not in done
     last = str(calls("local-missed")[-1]["input"][-1])
     assert "Host receipt" in last and "active decisions" in last, last
+    assert "only current guidance" in last and "superseded" not in last and "obsolete" not in last, last
     print("✓ A missed question returned the host's receipt to the same session, which decided and finished. It stays open", flush=True)

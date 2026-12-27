@@ -152,7 +152,11 @@ def exercise(h, repo):
     assert "a - b" in (repo/"calculator.py").read_text() and not (repo/"test_add.py").exists()
     dev, asked, read, edited, picked, repair, asked_again, written, typed = calls(BUILD)
     assert tools(dev) - {"opencode_worktree_remove"} == tools(initial) | oc.EDITS, tools(dev)
-    assert all(c["tools"] == dev["tools"] for c in (asked,read,edited,picked,repair,asked_again,written,typed))
+    assert all(c["tools"] == dev["tools"] for c in (asked,read,edited,repair,asked_again,written))
+    # Sprint.again temporarily withholds delegation for the answer in each
+    # step. Every other tool, its definition and its order stay unchanged.
+    continuation = [t for t in dev["tools"] if t["function"]["name"] != "subfloor_delegate_subagent"]
+    assert all(c["tools"] == continuation for c in (picked,typed))
     assert "the host waits for the answer for a while" in outputs(asked)[0]
     assert "Keep headings compact" in str(picked["messages"][-1]) and "Keep headings compact" in str(repair["messages"])
     assert "Preserve the footer" in str(typed["messages"][-1])
@@ -166,6 +170,7 @@ def exercise(h, repo):
     done = h.wait_for(missed, "verified", timeout=700 if long else 60)
     assert done["asked"] == {"count":1,"open":1} and "question" not in done
     last = calls(MISSED)[-1]
+    assert last["tools"] == continuation
     assert "Host receipt" in str(last["messages"][-1]) and "active decisions" in str(last["messages"][-1])
     print("✓ A missed question went back as the host's receipt; the session decided and finished, and the question stays open", flush=True)
 

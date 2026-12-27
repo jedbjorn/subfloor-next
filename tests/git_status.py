@@ -317,4 +317,11 @@ def exercise(h, project, fresh):
     seen_by = {"pid": pid, "adopted": https, "off": readonly, "run": run["id"], "several": several,
                "socket": str(h.state / "proxy-port"), "host": h.HOST, "login": h.USER, "shared": shared}
     sql(f"UPDATE conversations SET title='Correct addition' WHERE id='{run['conversation_id']}'")
+    # Exercise settled chats. An unseen result has its own activity mark
+    # beside the Git icon until the person reads it.
+    for pair in sql(f"""SELECT u.conversation_id||' '||u.id FROM unseen_results u
+                        JOIN conversations c ON u.conversation_id=c.id
+                        WHERE c.project_id='{pid}' AND c.owner_login='local'""").splitlines():
+        chat_id, receipt = pair.split()
+        api(f"conversations/{chat_id}/seen", {"results": [receipt]})
     subprocess.run(["node", "tests/git_status.mjs", str(h.port), json.dumps(seen_by)], check=True)

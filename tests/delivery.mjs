@@ -6,6 +6,7 @@ import { moreOptions } from './launch_options.mjs'
 // All model activity here is handled by fixture-codex and fixture-claude.
 export async function delivery(page, browser, shot) {
   const button = name => page.getByRole('button', { name, exact: true })
+  const sprints = page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Sprints', exact: true })
   const field = name => page.getByLabel(name, { exact: true })
   const dialog = page.getByRole('dialog', { name: 'Start sprint' })
   const start = () => dialog.getByRole('button', { name: 'Start sprint' }).click()
@@ -195,7 +196,7 @@ export async function delivery(page, browser, shot) {
     console.log('✓ Private PLN handoff, separate REV model, phone launch, phase-specific steering and two candidate checks after reload')
 
     // A passing dev check must not move unresolved requirements into Finished.
-    await button('Sprints').click()
+    await sprints.click()
     await button('Start sprint').click()
     const name = 'Add coverage for missing inputs'
     await scope.fill(name + '\nREV_REJECT')
@@ -212,7 +213,7 @@ export async function delivery(page, browser, shot) {
     await shot('delivery-escalation')
     await asked.getByRole('button', { name: 'Stop here' }).click()
     await review.getByRole('heading', { name: 'Remaining gaps' }).waitFor()
-    await button('Sprints').click()
+    await sprints.click()
     await unresolved.locator('.status').and(page.getByLabel(/Changes requested/i)).waitFor({ timeout: 20000 })
     assert.match(await unresolved.innerText(), /Round 5.*passed/i)
     await shot('delivery-board')
@@ -222,7 +223,7 @@ export async function delivery(page, browser, shot) {
     assert.equal(await review.locator('.verified').count(), 0)
     console.log('✓ Five REV refusals ask the operator; stopping retains the passing dev check, remaining gaps and patch')
 
-    await button('Sprints').click()
+    await sprints.click()
     await button('Start sprint').click()
     await scope.fill('Review negative inputs\nREV_WAIT')
     await criteria.fill('Verify the addition helper.')
@@ -240,7 +241,7 @@ export async function delivery(page, browser, shot) {
     await checkLink()
 
     // Simulate an admin changing this disposable target on a second device.
-    await button('Sprints').click()
+    await sprints.click()
     const url = new URL(page.url())
     const projectId = url.searchParams.get('project')
     const state = await (await page.request.get(url.origin + '/api/state?project=' + projectId)).json()
