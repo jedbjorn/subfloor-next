@@ -12,21 +12,24 @@
   import X from '@lucide/svelte/icons/x'
   import { tick, untrack } from 'svelte'
   import type { Project } from './api'
-  import { devopsLabel, highest, levelLabels, projectSettingsLabel } from './attention'
+  import { devopsLabel, levelLabels } from './attention'
   import { attention } from './attention.svelte'
   import Badge from './Badge.svelte'
+  import ProjectSignals from './ProjectSignals.svelte'
   import { ordered, starredProjects, storeStarred, used } from './projectOrder'
   import { matches } from './search'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
   import { SectionLabel } from './lib/ui'
 
-  let { close, add, invite }: {
+  let { close, add, invite, preview }: {
+    preview: boolean
     close: () => void
     add: () => void
     invite: () => void
   } = $props()
 
+  let inspected = $state<string>()
   let query = $state('')
   let input = $state<HTMLInputElement>()
   let user = $derived(ws.data?.user)
@@ -84,7 +87,7 @@
   }
 </script>
 
-<Dialog title="Navigation" drawer="left" {close}>
+<Dialog title="Navigation" drawer="left" {close} {preview}>
   <div class="navigation">
     <button class="entry" aria-current={ws.route.global ? 'page' : undefined} onclick={goGlobal}
       aria-describedby={levels.settings === 'none' ? undefined : 'global-settings-status'}>
@@ -118,30 +121,18 @@
       <div class="list" aria-busy={attention.loading}>
         {#each projects as p (p.id)}
           {const on = $derived(starred.includes(p.id))}
-          <div class="item">
-            <button class="project" aria-current={selected(p) ? 'true' : undefined} onclick={() => switchTo(p)}>
-              <FolderGit2 size={20} class={selected(p) ? 'accent' : 'dim'}/>
-              <span class="grow project-text">
-                <span class="project-name">{p.name}</span>
-                <small class="truncate dim" title={p.path}>{p.shared ? 'Shared' : 'Personal'} · {p.path}</small>
-              </span>
-              {#if !ws.stale}
-                {const activity = $derived(levels.activity[p.id] ?? 'none')}
-                {const tokens = $derived(levels.projectSettings[p.id] ?? 'none')}
-                <!-- A question for you comes before files, also files about to go. -->
-                {const files = $derived(activity === 'amber' ? 'none' : levels.projectEvidence[p.id] ?? 'none')}
-                {#if files !== 'none' && highest(files, tokens, activity) === files}
-                  <Badge kind="settings" level={files} label="Files will be deleted"/>
-                {:else if tokens !== 'none' && highest(tokens, activity) === tokens && tokens !== activity}
-                  <Badge kind="settings" level={tokens} label={projectSettingsLabel(p.id, levels)}/>
-                {:else if activity !== 'none'}
-                  <Badge kind="project" level={activity}
-                    label={activity === 'amber' ? 'Needs attention' : activity === 'blue' ? 'Running' : 'Finished'}/>
-                {/if}
-              {/if}
+          <div class={['item', { selected: selected(p) }]}>
+            <FolderGit2 size={20} class={selected(p) ? 'accent' : 'dim'}/>
+            <button class="project" aria-current={selected(p) ? 'true' : undefined} onclick={() => switchTo(p)}
+              aria-describedby={'sharing-' + p.id}>
+              <span class="project-name">{p.name}</span>
             </button>
             <button class="icon star" aria-pressed={on} aria-label={'Star ' + p.name} title={on ? 'Unstar' : 'Star'}
               onclick={e => star(p.id, e)}><Star size={16} fill={on ? 'currentColor' : 'none'}/></button>
+            <span class={['sharing', { shared: p.shared }]} id={'sharing-' + p.id}>{p.shared ? 'Shared' : 'Personal'}</span>
+            <div class="signals">
+              {#if !statusError}<ProjectSignals project={p.id} bind:inspected/>{/if}
+            </div>
           </div>
         {:else}
           <p class="small dim empty-list">{query.trim() ? 'No matching projects.' : 'No projects available.'}</p>
@@ -178,14 +169,14 @@
   .navigation { display: grid; gap: 20px; min-width: 0 }
   .navigation > .entry + .entry { margin-top: -18px }
   section { min-width: 0 }
-  .entry, .project {
+  .entry {
     display: flex; align-items: center; justify-content: flex-start;
     gap: 11px; width: 100%; padding: 10px 11px; min-height: 42px;
     border: 1px solid transparent; border-radius: 9px; color: var(--dim); text-decoration: none; font-size: 14px; font-weight: 500;
     text-align: left;
   }
   .entry:hover, .project:hover { color: var(--ink) }
-  .entry[aria-current], .project[aria-current] {
+  .entry[aria-current], .item.selected {
     background: var(--raised); border-color: var(--line); color: var(--ink); box-shadow: var(--lit), var(--lift-1);
   }
   .heading { margin-bottom: 10px }
@@ -196,16 +187,35 @@
   .search input::-webkit-search-cancel-button { display: none }
   .search button { position: absolute; right: 2px; width: 29px; height: calc(100% - 4px) }
   .list { display: grid; gap: 4px }
-  .item { position: relative; min-width: 0 }
-  .project { padding-block: 11px; padding-inline-end: 46px; min-height: 56px }
+  .item {
+    position: relative; min-width: 0; display: grid; align-items: center;
+    grid-template-columns: 20px 65px minmax(0,1fr) 34px;
+    gap: 3px 8px; padding: 8px 6px 8px 11px; color: var(--dim);
+    border: 1px solid transparent; border-radius: 9px;
+  }
+  .item > :global(svg) { grid-row: 1/3 }
+  .project {
+    grid-column: 2/4; justify-content: flex-start; text-align: left; min-width: 0;
+    color: inherit; font-size: 14px; padding: 0;
+  }
+  /* The whole row switches except the independent star and status controls. */
+  .project::before { content: ''; position: absolute; inset: 0; border-radius: 9px }
+  .project:focus-visible { outline: none }
+  .project:focus-visible::before { outline: 2px solid var(--blue) }
+  .sharing {
+    grid-column: 2; display: grid; place-items: center; height: 20px; font-size: 11px;
+    align-self: start; margin-top: 2px;
+    font-weight: 500; border: 1px solid var(--line-2); border-radius: 6px; color: var(--dim);
+  }
+  .sharing.shared { background: color-mix(in srgb, var(--dim) 14%, transparent) }
+  .signals { display: flex; flex-wrap: wrap; gap: 4px; min-height: 24px; min-width: 0 }
   .item:hover .project { color: var(--ink) }
-  .star { position: absolute; right: 6px; top: calc(50% - 17px); opacity: 0 }
+  .star { position: relative; z-index: 1; grid-area: 1/4/3; opacity: 0 }
   .item:hover .star, .item:focus-within .star, .star[aria-pressed=true] { opacity: 1 }
   .item .star[aria-pressed=true] { color: var(--accent) }
   @media (hover: none) { .star { opacity: 1 } }
-  .project-text { display: grid; gap: 3px }
+  @media (pointer: coarse) { .sharing { margin-top: 5px } }
   .project-name { font-weight: 560; line-height: 1.4; overflow-wrap: anywhere }
-  .project small { display: block; font-size: 11px }
   .activity-message, .empty-list { padding: 5px 11px }
   .invitations { margin-top: 8px }
   .server { border-top: 1px solid var(--line); padding-top: 14px }

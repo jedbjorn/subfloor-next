@@ -191,7 +191,7 @@ def exercise(h, project):
     huge = turn("GIT_OVERSIZE")
     big = h.Path(tempfile.mkdtemp()) / "big.bundle"
     big.write_bytes(request(url(huge), raw=True)[1])
-    assert b"refs/heads/subfloor-reviewed" in git(other, "bundle", "list-heads", str(big))
+    assert b"refs/heads/subfloor-reviewed" in git(clone, "bundle", "list-heads", str(big))
     assert b"GIT binary patch" in request(url(huge).replace("bundle", "patch"), raw=True)[1]
     print("✓ Packed SHA-256 base, unusual project paths and a large binary", flush=True)
 

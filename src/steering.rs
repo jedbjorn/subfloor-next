@@ -9,7 +9,38 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, Weak},
+};
+use tokio::sync::Notify;
 use uuid::Uuid;
+
+/// One permit per turn. A shared Notify may wake an unrelated CLI, and
+/// notify_waiters alone drops updates while the intended CLI is busy.
+/// The database holds the messages in order. A permit only says to look.
+#[derive(Default)]
+pub(crate) struct Signals(Mutex<HashMap<Uuid, Weak<Notify>>>);
+
+impl Signals {
+    pub(crate) fn listen(&self, run: Uuid) -> Arc<Notify> {
+        let mut live = self.0.lock().expect("steering inboxes");
+        live.retain(|_, entry| entry.strong_count() > 0);
+        if let Some(signal) = live.get(&run).and_then(Weak::upgrade) {
+            return signal;
+        }
+        let signal = Arc::new(Notify::new());
+        live.insert(run, Arc::downgrade(&signal));
+        signal
+    }
+
+    pub(crate) fn wake(&self, run: Uuid) {
+        let live = self.0.lock().expect("steering inboxes");
+        if let Some(signal) = live.get(&run).and_then(Weak::upgrade) {
+            signal.notify_one();
+        }
+    }
+}
 
 #[derive(Deserialize)]
 pub struct Update {
@@ -92,7 +123,7 @@ pub async fn send(
         // A disconnected request can commit before it wakes the runner.
         // A retry can wake it again without enqueuing a second message.
         if open && state == "pending" {
-            app.input.notify_one();
+            app.input.wake(run);
         }
         return Ok(Json(receipt(update.id, &state, original_unit, titles)));
     }
@@ -143,9 +174,16 @@ pub async fn send(
         input: Some(update.id),
     };
     crate::files::attach(&mut tx, &login, to, &update.files).await?;
-    tx.commit().await?;
-    app.input.notify_one();
-    app.private_changed(&login);
+    // Dropping the HTTP request during COMMIT must not strand a committed
+    // message. Complete the wake even when the response cannot be delivered.
+    tokio::spawn(async move {
+        tx.commit().await?;
+        app.input.wake(run);
+        app.private_changed(&login);
+        Ok::<(), sqlx::Error>(())
+    })
+    .await
+    .map_err(|_| conflict("Could not confirm submission. Retry the same update."))??;
     Ok(Json(receipt(update.id, "pending", unit, titles)))
 }
 
@@ -166,6 +204,7 @@ fn receipt(id: Uuid, status: &str, unit: Option<i32>, titles: Option<Value>) -> 
 pub struct Inbox {
     pub app: App,
     pub run: Uuid,
+    pub(crate) signal: Arc<Notify>,
     pub login: String,
     pub questions: Option<crate::held::Grant>,
     /// The project rules this turn has.
@@ -194,22 +233,9 @@ impl Inbox {
         sqlx::query("UPDATE runs SET input_open=true,input_invocation=gen_random_uuid(),progress='Working on your request' WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id")
             .bind(self.run).fetch_one(&self.app.db).await?;
         self.app.private_changed(&self.login);
-        // An update sent before a restart or a pause is still to deliver.
-        let (app, run) = (self.app.clone(), self.run);
-        tokio::spawn(async move {
-            while sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT FROM run_inputs i JOIN runs r ON r.id=i.run_id
-                 WHERE r.id=$1 AND r.status='running' AND r.input_open AND i.status='pending')",
-            )
-            .bind(run)
-            .fetch_one(&app.db)
-            .await
-            .unwrap_or(false)
-            {
-                app.input.notify_waiters();
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            }
-        });
+        // Check for updates that were queued before a pause or restart.
+        // Every settlement wakes the same inbox to drain the next item.
+        self.signal.notify_one();
         Ok(())
     }
     /// The model's first words of this attempt, in this native session. From
@@ -242,7 +268,7 @@ impl Inbox {
     }
     pub async fn take(&self) -> Result<Option<Input>> {
         let mut input=sqlx::query_as::<_,Input>(
-            "UPDATE run_inputs SET status='sending' WHERE run_id=$1 AND id=(
+            "UPDATE run_inputs SET status='sending' WHERE run_id=$1 AND status='pending' AND id=(
              SELECT i.id FROM run_inputs i JOIN runs r ON r.id=i.run_id
              JOIN conversations c ON c.id=r.conversation_id JOIN members m ON m.login=c.owner_login AND m.project_id=c.project_id
              WHERE r.id=$1 AND r.status='running' AND r.input_open AND NOT r.cancel_requested AND i.status='pending'
@@ -325,7 +351,7 @@ impl Inbox {
             .execute(&self.app.db)
             .await?;
         }
-        self.app.input.notify_one();
+        self.signal.notify_one();
         self.app.private_changed(&self.login);
         Ok(())
     }
@@ -333,7 +359,45 @@ impl Inbox {
 
 pub async fn notified(inbox: Option<&Inbox>) {
     match inbox {
-        Some(box_) => box_.app.input.notified().await,
+        Some(box_) => box_.signal.notified().await,
         None => std::future::pending::<()>().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn a_permit_survives_a_busy_turn_and_never_moves_to_another_run() {
+        let signals = Signals::default();
+        let [first, busy, last] = std::array::from_fn(|_| Uuid::new_v4());
+        let a = signals.listen(first);
+        let b = signals.listen(busy);
+        let c = signals.listen(last);
+        let mut waiting = std::pin::pin!(a.notified());
+        waiting.as_mut().enable();
+        signals.wake(busy);
+        signals.wake(busy);
+        timeout(Duration::from_secs(1), b.notified()).await.unwrap();
+        signals.wake(last);
+        timeout(Duration::from_secs(1), c.notified()).await.unwrap();
+        assert!(
+            timeout(Duration::from_millis(10), &mut waiting)
+                .await
+                .is_err()
+        );
+        signals.wake(first);
+        timeout(Duration::from_secs(1), waiting).await.unwrap();
+        drop(b);
+        signals.wake(busy);
+        let next = signals.listen(busy);
+        assert!(
+            timeout(Duration::from_millis(10), next.notified())
+                .await
+                .is_err()
+        );
     }
 }

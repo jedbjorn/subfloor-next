@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { keepUsual } from './model_field.mjs'
 import { openHelp } from './help.mjs'
-import { currentMarker } from './chat_marker.mjs'
+import { chatMetadata } from './chat_marker.mjs'
 
 export async function communication(page, url, data, shot) {
   const unexpected = []
@@ -14,7 +14,7 @@ export async function communication(page, url, data, shot) {
     // Opening Markdown in MD Converter takes and releases a private read-only view.
     // A new draft lets the last chat close out.
     if (request.method() !== 'GET' && request.method() !== 'HEAD' && !request.url().endsWith('/new-chat')
-      && !currentMarker(request) && !new URL(request.url()).pathname.startsWith('/api/markdown/views')) unexpected.push(request.url())
+      && !chatMetadata(request) && !new URL(request.url()).pathname.startsWith('/api/markdown/views')) unexpected.push(request.url())
   })
   // Exercise explicit copy and its failure state without touching a real clipboard.
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {

@@ -159,7 +159,7 @@ struct App {
     cfg: Arc<Config>,
     db: PgPool,
     events: broadcast::Sender<Change>,
-    input: Arc<tokio::sync::Notify>,
+    input: Arc<steering::Signals>,
     permissions: watch::Sender<()>,
     markdown: Arc<markdown::Views>,
     access: Arc<std::sync::RwLock<connections::Access>>,
@@ -382,6 +382,7 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/runs/{id}/launch-seen", post(launch::seen))
         .route("/api/runs/{id}/route", post(delivery::limits::set_route))
         .route("/api/runs/{id}/limit", post(delivery::limits::answer))
+        .route("/api/runs/{id}/history", post(api::board::file))
         .route("/api/runs/{id}/hold", post(delivery::manage::set_hold))
         .route("/api/runs/{id}/skip", post(delivery::manage::set_skip))
         .route("/api/runs/{id}/activity", get(api::activity))
@@ -584,7 +585,7 @@ async fn daemon() -> Result<()> {
         access: Arc::new(std::sync::RwLock::new(connections::Access::load(&cfg)?)),
         cfg: Arc::new(cfg),
         events: broadcast::channel(16).0,
-        input: Arc::new(tokio::sync::Notify::new()),
+        input: Arc::default(),
         permissions: watch::channel(()).0,
         markdown: Arc::default(),
         harness: Arc::default(),

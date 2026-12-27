@@ -7,9 +7,9 @@
 
   // The one test box block on a machine card. The Server card is the owner's
   // and offers the owner's choices; the Environments card is read-only.
-  let { machine, owner = false, now, busy = false, changed }: {
+  let { machine, owner = false, now, busy = false, globalPool = false, changed }: {
     machine: Pick<Machine, 'id' | 'name' | 'box'> & { revision?: number }
-    owner?: boolean; now: number; busy?: boolean; changed: () => void
+    owner?: boolean; globalPool?: boolean; now: number; busy?: boolean; changed: () => void
   } = $props()
   let box = $derived(machine.box)
   let working = $state(false)
@@ -96,6 +96,11 @@
     {:else if boxCleanup(box, now)}
       <div class="small dim">{boxCleanup(box, now)}</div>
     {/if}
+    {#if globalPool && owner && box.live === false}
+      <p class="small warn">Check the test tag and Tailscale connection for {machine.name}, then refresh counts.</p>
+    {:else if globalPool && owner && box.state === 'needs_look' && !box.devops && box.mode === 'rolling'}
+      <p class="small dim">Resolve the reported changes on {machine.name}, then choose Check again.</p>
+    {/if}
     {#if owner && box.vm}
       <div class="small dim">VM {box.vm}{box.recovery ? ' · recovery ' + box.recovery : ''}</div>
     {/if}
@@ -136,7 +141,7 @@
         {#if box.state === 'needs_look' && box.devops}
           <span class="dim small">The host will check the result automatically.</span>
         {:else if box.state === 'needs_look' && resettable}
-          {#if !setupIssue(box)}
+          {#if !globalPool && !setupIssue(box)}
             <Button disabled={busy || working} onclick={cleanUp}>Clean up with DevOps</Button>
           {/if}
           <Button variant="primary" disabled={busy || working} onclick={() => act('/reset', { revision: box.revision })}>
@@ -157,7 +162,7 @@
             <Button disabled={busy || working} onclick={() => act('/accept', { revision: box.revision })}>
               {working ? 'Checking…' : 'Accept as normal'}
             </Button>
-            <Button variant="primary" disabled={busy || working} onclick={cleanUp}>Clean up with DevOps</Button>
+            {#if !globalPool}<Button variant="primary" disabled={busy || working} onclick={cleanUp}>Clean up with DevOps</Button>{/if}
           {/if}
         {:else if box.state === 'in_use'}
           <Button disabled={busy || working} onclick={() => act('/release')}>Release</Button>

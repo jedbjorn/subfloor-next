@@ -200,7 +200,9 @@
     draft.error = ''
   }
 
+  let canRestore = $derived(!busy && !pending && !ws.question && !draft.prompt && !files.items.length && !files.looking)
   function restore(body: string) {
+    if (!canRestore) return
     if (ws.role === 'ADM') ask()
     edit(body)
     input.focus()
@@ -497,7 +499,7 @@
 </script>
 
 {#if ws.runs.length}
-  <Transcript {restore} canRestore={!busy && !ws.question && !draft.prompt.trim()}/>
+  <Transcript {restore} {canRestore}/>
 {:else}
   <div class={['start', { arriving }]}>
     <div class="intro">

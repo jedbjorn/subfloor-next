@@ -42,6 +42,8 @@
   --sunset-text: #f58a4d;
   /* Status colours are for glyphs and signs. */
   --settled: #7c7c8a;
+  --purple-text: #c3a6ff;
+  --indigo: #9287ff;
   --ok: #62d19b;
   --ok-wash: rgba(98, 209, 155, 0.12);
   --amber: #f5d04e;
@@ -96,7 +98,7 @@
   --section-gap: clamp(14px, 1.3vw, 20px);
   --panel-padding: clamp(14px, 1.55vw, 24px);
   --sidebar-width: clamp(370px, 30vw, 448px);
-  --role-width: clamp(128px, 10vw, 146px);
+  --role-width: clamp(144px, 11vw, 164px);
   --drawer-width: 440px;
   --search-width: 368px;
   --filter-width: clamp(146px, 15vw, 244px);
@@ -431,6 +433,8 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
   --sunset-wash: rgba(217, 89, 27, 0.10);
   --sunset-text: #b3440f;
   --settled: #7d8497;
+  --purple-text: #7740aa;
+  --indigo: #5140bc;
   --ok: #157347;
   --ok-wash: rgba(21, 115, 71, 0.10);
   /* Amber as text or a line glyph has to be dark on white. The sign stays yellow and takes a rim. */

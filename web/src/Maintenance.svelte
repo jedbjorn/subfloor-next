@@ -147,6 +147,7 @@
       <div class="grow">
         <h2>Dependabot · {enabled.length} of {data.projects.length} projects enabled</h2>
         <p>Sync reads GitHub without model calls.</p>
+        <button class="link" onclick={() => ws.navigate({ global: 'dependabot' })}>Dependabot defaults and project overrides</button>
       </div>
       <div class="lead row">
         <div class="grow">

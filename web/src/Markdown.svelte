@@ -48,7 +48,10 @@
 </script>
 
 <script lang="ts">
-  let { text, outputs = [], live = false }: { text: string; outputs?: Output[]; live?: boolean } = $props()
+  import type { Attachment } from 'svelte/attachments'
+  let { text, outputs = [], live = false, receipt }: {
+    text: string; outputs?: Output[]; live?: boolean; receipt?: Attachment<HTMLDivElement>
+  } = $props()
   let content = $derived(text)
 
   function render(node: HTMLDivElement) {
@@ -97,7 +100,7 @@
   }
 </script>
 
-<div class={['prose', live ? 'activity' : 'markdown']} {@attach render}></div>
+<div class={['prose', live ? 'activity' : 'markdown']} {@attach render} {@attach receipt}></div>
 
 <style>
   .prose { overflow-wrap: anywhere; line-height: 1.65 }

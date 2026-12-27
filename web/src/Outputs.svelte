@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { result } from './visibleResults'
   import { Status } from './lib/ui'
   import Image from '@lucide/svelte/icons/image'
   import Video from '@lucide/svelte/icons/video'
@@ -16,7 +17,7 @@
   {#each items as item (item.id)}
     {const Icon = $derived(icons[item.kind])}
     {const expired = $derived(unavailable(item))}
-    <a class={{expired}} data-output={item.id} href={ws.outputLink(item.id)}
+    <a {@attach result(item.result_id)} class={{expired}} data-output={item.id} href={ws.outputLink(item.id)}
       title={item.evidence ? retention(item) : expired ? 'Expired' : item.kept_at ? 'Kept ' + timestamp(item.kept_at, true) : 'Expires ' + timestamp(item.expires_at!, true)}>
       <Icon size={16}/>
       <span class="truncate">{item.name}</span>
