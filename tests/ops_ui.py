@@ -23,7 +23,7 @@ def exercise(h, root):
     head = ops_admin.git(root, "rev-parse", "HEAD")
     local = {"action": "setup", "target": "local", "verify": h.CHECK}
     answers = {
-        "How do I onboard my Linux VM?":
+        "How do I enroll a private dev machine?":
             "Verify its SSH host key first. [Prepare the Linux VM]"
             "(/help/tailscale.html#let-devops-enroll-a-trusted-dev-machine) and tell me its display name.",
         "Done. Enroll Builder and check it.": {"action": "enroll", "target": "@Builder"},

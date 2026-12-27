@@ -163,7 +163,8 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   assert.equal(await ops.inputValue(), 'Walk me through setup. $subfloor-docs first run')
   await page.getByText(/Sign in to Codex through Connections/).waitFor()
   await serverStatus()
-  await ops.fill('How do I onboard my Linux VM?')
+  // The pinned Builder uses private enrollment. General VM questions open the pool guide.
+  await ops.fill('How do I enroll a private dev machine?')
   assert(await button('Send message').isDisabled())
   await size(1366, 'ops-sign-in')
   await size(320)
@@ -179,7 +180,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await page.waitForFunction(() => !document.querySelector('[aria-label="Send message"]').disabled)
   await size(390, 'ops-start-phone')
   assert.equal(await page.locator('.pane-bar .help-link').count(), 0)
-  assert.equal(await ops.inputValue(), 'How do I onboard my Linux VM?')
+  assert.equal(await ops.inputValue(), 'How do I enroll a private dev machine?')
   assert.equal(await dialog.count(), 0)
   assert.equal(opsCalls.length, 0)
   await size(1366)
