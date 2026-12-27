@@ -50,9 +50,10 @@ export type TestBox = {
   holder: null | { other: true; minutes_left: number } |
     { other?: undefined; role: string; title: string; why: string; minutes_left: number; project?: string; login?: string }
   waiting: number
-  cleanup: { result: keyof typeof cleanupWords; at: number; upkeep?: GuestTask } | null
+  cleanup: { result: keyof typeof cleanupWords; at: number; upkeep?: GuestTask
+    reviewed_revision?: number; temporary_removals?: string[] } | null
   look: null | { reason: keyof typeof lookWords; residue?: string[]; more?: number
-    credentials?: string[]; note?: string | null; operation?: string; at?: number
+    credentials?: string[]; note?: string | null; operation?: string; at?: number; temporary_removals?: boolean
     repair?: 'working' | 'blocked'; upkeep?: GuestTask }
   revision: number
   /** A host repair or an unfinished cleanup from a previous version owns the finding. */

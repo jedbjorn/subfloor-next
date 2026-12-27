@@ -9,13 +9,14 @@ def check(h, project, fresh):
     h.request("projects/" + fresh["id"], {**fresh, "name": "Invoices"})
     box = testbox.exercise(h, project, fresh)
 
-    def browser(phase):
-        fixture = {"project": project["id"], "missingSandbox": str(box.root / ".missing-sandbox")}
+    def browser(phase, **options):
+        fixture = {"project": project["id"], "missingSandbox": str(box.root / ".missing-sandbox"), **options}
         subprocess.run(["node", "tests/testbox.mjs", str(h.port), phase, json.dumps(fixture)],
                        check=True, timeout=240)
 
     browser("look")
     assert box.owner()["box"]["state"] == "idle"
+    testbox.temporary(box, browser)
     # A setup issue has one owner action. Keep the driver from resolving
     # this synthetic finding until the owner runs the real guest probe.
     h.sql(f"""WITH fault AS (UPDATE test_boxes

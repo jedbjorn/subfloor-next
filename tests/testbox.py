@@ -570,7 +570,7 @@ def accept(box, look):
     assert not [i for i in api("attention")["items"] if i["area"] == "server"]
 
 
-def temporary(box):
+def temporary(box, browser=None):
     """Only the owner can recognize deliberate removals after a failed return."""
     api = box.h.request
     url = f"machines/{box.machine}/test-box"
@@ -615,7 +615,15 @@ def temporary(box):
     latest = review(revision)
     assert latest["revision"] != revision and len(latest["look"]["residue"]) == 2
     reject(revision)
-    accept(box, latest)
+    if browser:
+        browser("temporary", first=first, latest=latest, machine=box.machine)
+    else:
+        accept(box, latest)
+    receipt = box.owner()["box"]["cleanup"]
+    assert receipt["result"] == "accepted" and receipt["reviewed_revision"] == latest["revision"]
+    assert receipt["temporary_removals"] == latest["look"]["residue"]
+    assert "cleanup" not in box.view(box.other)
+    assert not any(root.name in json.dumps(box.view()) for root in roots)
     print("✓ Only an exact, freshly reviewed list of vanished temporary directories can be accepted", flush=True)
 
 

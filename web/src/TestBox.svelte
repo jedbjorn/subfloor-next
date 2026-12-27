@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button, Field, Status } from './lib/ui'
   import { boxStatus } from './statusMap'
-  import { api, message } from './api'
+  import { api, ApiError, message } from './api'
   import { ops } from './ops.svelte'
   import { boxModes, boxState, boxCleanup, boxImages, guestTasks, lookWords, powerWords, resetReasons, setupIssue, type Machine } from './environments'
 
@@ -12,6 +12,7 @@
     owner?: boolean; globalPool?: boolean; now: number; busy?: boolean; changed: () => void
   } = $props()
   let box = $derived(machine.box)
+  let removals = $derived(owner && box?.mode === 'rolling' && box.look?.temporary_removals)
   let working = $state(false)
   let error = $state('')
   let joining = $state(false)
@@ -34,8 +35,10 @@
       if (path === '/recheck' && !result.ok) error = 'The box still needs attention. Review the remaining changes.'
       joining = false
       changed()
-    } catch (e) { error = message(e) }
-    finally { working = false }
+    } catch (e) {
+      error = message(e)
+      if (path === '/accept' && e instanceof ApiError && e.status === 409) changed()
+    } finally { working = false }
   }
   async function load<T>(path: string): Promise<T | null> {
     error = ''
@@ -82,7 +85,26 @@
       {#if owner && setupIssue(box) && box.look.note}
         <p class="small detail">{box.look.note}</p>
       {/if}
-      {#if owner && (box.look.residue?.length || box.look.credentials?.length || (box.look.note && !setupIssue(box)))}
+      {#if removals}
+        <!-- Replace the button with its list. An in-progress click on an
+             older revision must never act on the replacement. -->
+        {#key box.revision}
+          <div class="small" aria-live="polite">
+            <strong>Removed temporary directories</strong>
+            <ul>
+              {#each box.look.residue ?? [] as item}<li>{item}</li>{/each}
+            </ul>
+            {#if box.look.note}<p>Agent's note: {box.look.note}</p>{/if}
+            <p>Accept only if you intended to discard all of these directories. This returns the box to the pool.</p>
+            {#if !box.devops && box.look.residue?.length && !box.look.more && !box.look.credentials?.length}
+              <Button value={box.revision} disabled={busy || working}
+                onclick={event => act('/accept', { revision: Number(event.currentTarget.value) })}>
+                {working ? 'Checking…' : 'Accept listed removals'}
+              </Button>
+            {/if}
+          </div>
+        {/key}
+      {:else if owner && (box.look.residue?.length || box.look.credentials?.length || (box.look.note && !setupIssue(box)))}
         <details class="small">
           <summary>Review</summary>
           <ul>
@@ -95,10 +117,16 @@
       {/if}
     {:else if boxCleanup(box, now)}
       <div class="small dim">{boxCleanup(box, now)}</div>
+      {#if owner && box.cleanup?.temporary_removals?.length}
+        <details class="small">
+          <summary>Accepted removals ({box.cleanup.temporary_removals.length})</summary>
+          <ul>{#each box.cleanup.temporary_removals as item}<li>{item}</li>{/each}</ul>
+        </details>
+      {/if}
     {/if}
     {#if globalPool && owner && box.live === false}
       <p class="small warn">Check the test tag and Tailscale connection for {machine.name}, then refresh counts.</p>
-    {:else if globalPool && owner && box.state === 'needs_look' && !box.devops && box.mode === 'rolling'}
+    {:else if globalPool && owner && !removals && box.state === 'needs_look' && !box.devops && box.mode === 'rolling'}
       <p class="small dim">Resolve the reported changes on {machine.name}, then choose Check again.</p>
     {/if}
     {#if owner && box.vm}
@@ -158,7 +186,7 @@
           <Button variant={setupIssue(box) ? 'primary' : 'default'} disabled={busy || working} onclick={() => act('/recheck', { revision: box.revision })}>
             {working ? 'Checking…' : 'Check again'}
           </Button>
-          {#if !setupIssue(box) && box.look?.reason !== 'credentials'}
+          {#if !removals && !setupIssue(box) && box.look?.reason !== 'credentials'}
             <Button disabled={busy || working} onclick={() => act('/accept', { revision: box.revision })}>
               {working ? 'Checking…' : 'Accept as normal'}
             </Button>
