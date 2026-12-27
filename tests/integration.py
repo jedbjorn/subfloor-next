@@ -2624,7 +2624,7 @@ if __name__=="__main__":
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")
             for key in list(os.environ):
-                if key not in {"SF_TEST_WEB", "SF_TEST_MIGRATIONS", "SF_SCREENSHOTS", "CHROMIUM"}:
+                if key not in {"SF_TEST_WEB", "SF_TEST_MIGRATIONS", "SF_SCREENSHOTS", "CHROMIUM", "NODE_DISABLE_COMPILE_CACHE"}:
                     del os.environ[key]
             os.environ.update(HOME=tmp, PATH="/usr/bin:/bin", LANG="C.UTF-8")
         if NATIVE:
