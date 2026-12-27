@@ -331,7 +331,10 @@ async fn a_research_call_stays_open_beside_the_stream() {
         text(&answer),
         (
             true,
-            "Send id, and optionally wait_seconds from 0 to 240 and page from 1.".to_owned()
+            format!(
+                "Send id, and optionally wait_seconds from 0 to 240 and page from 1.\n{}",
+                crate::helpers::DIRECTION
+            )
         )
     );
     // OpenCode cancels an open call when it times out; a later answer has
