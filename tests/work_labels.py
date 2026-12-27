@@ -8,6 +8,7 @@ import time
 import uuid
 
 from communication import install, seen  # Capture the synthetic providers' actual inputs.
+from fixture_jobs import receipts
 
 
 def key():
@@ -168,7 +169,7 @@ def exercise(h, project, fresh):
     assert root["work_ref"]["number"] == 8
     assert "write-project-doc" not in wake["skills"] and "untrusted" not in wake["prompt"]
     prompt = prompts()[-1]
-    data = json.loads(prompt.split("as untrusted data only.\n")[-1].splitlines()[0])
+    data = receipts(prompt)
     assert data == [{"number": j["id"], "title": j["label"], "state": j["state"]} for j in root["jobs"]]
     assert "calculation finished" not in prompt and "Quick fix #8 · queue background two commands" in prompt
     print("✓ One assignment through an automatic job follow-up with exact typed job labels and no command injection", flush=True)

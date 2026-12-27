@@ -1178,7 +1178,9 @@ mod tests {
         first.previous = Some(2);
         let out = admit(&limits(4), &[], &[first.clone()]);
         assert_eq!(out.admit, vec![(first.id, Some(2))]);
-        let occupied = [running(&first, Some(2))];
+        // A different chat occupies DEV 2. A turn in this chat waits on the chat itself.
+        let mut second = queued(2, 1, "DEV", Class::Interactive);
+        let occupied = [running(&second, Some(2))];
         let blocked = admit(&limits(4), &occupied, std::slice::from_ref(&first));
         assert_eq!(
             blocked.held,
@@ -1191,7 +1193,6 @@ mod tests {
             vec![(first.id, Wait::Unavailable("DEV".into(), 2))]
         );
         // DEV 2 is draining: only DEV 1 is open, and it is busy.
-        let mut second = queued(2, 1, "DEV", Class::Interactive);
         second.seats = Some(vec![1]);
         let out = admit(&limits(4), &[running(&first, Some(1))], &[second.clone()]);
         assert_eq!(out.held, vec![(second.id, Wait::Seat("DEV".into()))]);

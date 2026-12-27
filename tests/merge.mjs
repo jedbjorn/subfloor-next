@@ -72,7 +72,8 @@ try {
   assert.deepEqual(overflow, [])
   await shot(dialog, 'merge-' + name.replace('_', '-') + '-' + theme.toLowerCase())
   if (name === 'approval') {
-    await page.getByRole('button', { name: 'Close' }).first().click()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
     await page.getByRole('button', { name: 'Check in', exact: true }).click()
     const panel = page.getByRole('dialog', { name: 'Check in' })
     await panel.getByText(/PR #\d+ · Needs your approval on GitHub/).first().waitFor()
