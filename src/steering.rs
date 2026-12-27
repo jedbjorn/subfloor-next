@@ -224,6 +224,7 @@ pub struct Inbox {
 #[derive(sqlx::FromRow)]
 pub struct Input {
     pub id: Uuid,
+    invocation: Uuid,
     // The public retry key is unique only within this run. A resumed
     // provider can deduplicate message UUIDs across the entire session.
     pub native_id: Uuid,
@@ -271,35 +272,53 @@ impl Inbox {
         self.app.private_changed(&self.login);
         Ok(())
     }
-    pub async fn take(&self) -> Result<Option<Input>> {
-        let mut input=sqlx::query_as::<_,Input>(
-            "UPDATE run_inputs SET status='sending' WHERE run_id=$1 AND status='pending' AND id=(
-             SELECT i.id FROM run_inputs i JOIN runs r ON r.id=i.run_id
+    /// One adapter reads this run. An interrupt only stops the current
+    /// answer. Keep the correction queued until the adapter can send it.
+    pub async fn next(&self) -> Result<Option<Input>> {
+        Ok(sqlx::query_as::<_, Input>(
+            "SELECT i.id,i.body,gen_random_uuid() AS native_id,r.input_invocation AS invocation
+             FROM run_inputs i JOIN runs r ON r.id=i.run_id
              JOIN conversations c ON c.id=r.conversation_id JOIN members m ON m.login=c.owner_login AND m.project_id=c.project_id
              WHERE r.id=$1 AND r.status='running' AND r.input_open AND NOT r.cancel_requested AND i.status='pending'
              AND i.unit IS NOT DISTINCT FROM (r.delivery->>'active_unit')::int
              AND i.stage IS NOT DISTINCT FROM (r.delivery->>'stage')
              AND i.round IS NOT DISTINCT FROM (jsonb_array_length(r.delivery->'rounds')+1)
-             ORDER BY i.position LIMIT 1 FOR UPDATE OF i)
-             RETURNING id,body,gen_random_uuid() AS native_id").bind(self.run).fetch_optional(&self.app.db).await?;
-        if let Some(update) = input.as_mut() {
-            // The provider gets fresh reference material. The durable
-            // correction, deduplication key and delivery scope stay intact.
-            if let Some(guide) = crate::doc_context::requested(&update.body) {
-                update.body = format!("{}\nOperator correction\n{}", guide.text, update.body);
-            }
-            if let Some(rules) = &self.rules
-                && let Some(changed) = rules.update().await?
-            {
-                update.body = format!("{changed}\n{}", update.body);
-            }
-            self.bring(update).await;
-            if let Some(open) = crate::questions::still_open(&self.app, self.run).await? {
-                update.body += &format!("\n\n(Host note: still open with the person: {open}.)");
-            }
-            self.app.private_changed(&self.login);
+             ORDER BY i.position LIMIT 1",
+        )
+        .bind(self.run)
+        .fetch_optional(&self.app.db)
+        .await?)
+    }
+
+    /// Prepare only after any interrupt handshake. Commit the claim just
+    /// before writing the prompt so a lost acknowledgement cannot replay it.
+    pub async fn dispatch(&self, mut update: Input) -> Result<Input> {
+        if let Some(guide) = crate::doc_context::requested(&update.body) {
+            update.body = format!("{}\nOperator correction\n{}", guide.text, update.body);
         }
-        Ok(input)
+        if let Some(rules) = &self.rules
+            && let Some(changed) = rules.update().await?
+        {
+            update.body = format!("{changed}\n{}", update.body);
+        }
+        self.bring(&mut update).await;
+        if let Some(open) = crate::questions::still_open(&self.app, self.run).await? {
+            update.body += &format!("\n\n(Host note: still open with the person: {open}.)");
+        }
+        sqlx::query(
+            "UPDATE run_inputs i SET status='sending' FROM runs r
+             JOIN conversations c ON c.id=r.conversation_id JOIN members m ON m.login=c.owner_login AND m.project_id=c.project_id
+             WHERE i.run_id=$1 AND i.id=$2 AND i.status='pending' AND r.id=i.run_id
+             AND r.input_invocation=$3 AND r.status='running' AND r.input_open AND NOT r.cancel_requested
+             RETURNING i.id",
+        )
+        .bind(self.run)
+        .bind(update.id)
+        .bind(update.invocation)
+        .fetch_one(&self.app.db)
+        .await?;
+        self.app.private_changed(&self.login);
+        Ok(update)
     }
     /// The files that came with an update. They reach the turn before it does.
     async fn bring(&self, update: &mut Input) {
@@ -337,8 +356,8 @@ impl Inbox {
     pub async fn settle(&self, id: Uuid, accepted: bool) -> Result<()> {
         let update = sqlx::query_scalar::<_, String>(
             "UPDATE run_inputs SET status=CASE WHEN $3 THEN 'accepted' ELSE 'missed' END,
-            accepted_at=CASE WHEN $3 THEN now() END WHERE run_id=$1 AND id=$2 AND status='sending'
-            RETURNING body",
+            accepted_at=CASE WHEN $3 THEN now() END WHERE run_id=$1 AND id=$2
+            AND (status='sending' OR (NOT $3 AND status='pending')) RETURNING body",
         )
         .bind(self.run)
         .bind(id)

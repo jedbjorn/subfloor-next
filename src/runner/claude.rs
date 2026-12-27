@@ -421,7 +421,7 @@ async fn stream(
                 continue;
             }
             _=steering::notified(inbox),if open && interrupt.is_none() && awaiting.is_none()=>{
-                if let Some(update)=inbox.unwrap().take().await? {
+                if let Some(update)=inbox.unwrap().next().await? {
                     // Streaming another prompt alone queues it behind a full
                     // response. Interrupt first, then redirect this session.
                     server.send(&json!({"type":"control_request","request_id":update.native_id,
@@ -603,6 +603,7 @@ async fn stream(
                     // A research call of the interrupted message is over
                     // for the CLI; its run keeps going.
                     daemon.abandon();
+                    let update = inbox.unwrap().dispatch(update).await?;
                     let content = message(&update.body, &update.pictures);
                     user(server, update.native_id, content).await?;
                     fault = Value::Null;

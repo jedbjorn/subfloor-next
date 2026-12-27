@@ -984,6 +984,12 @@ if "hold for steering" in request or request.startswith("Long running"):
     while select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))[0]:
         event = json.loads(sys.stdin.readline())
         assert event["type"] == "control_request" and event["request"] == {"subtype":"interrupt"}
+        if "reject interrupt" in request:
+            emit("control_response", response={"request_id":event["request_id"], "subtype":"error"})
+            break
+        if "hold interrupt" in request:
+            emit("assistant", message={"content": [{"type":"text", "text":"Interrupt received"}]})
+            time.sleep(120)
         emit("control_response",response={"request_id":event["request_id"], "subtype":"success"})
         emit("result",subtype="error_during_execution",is_error=True,num_turns=1)
         previous = key
@@ -992,6 +998,9 @@ if "hold for steering" in request or request.startswith("Long running"):
         if isinstance(message, list):
             blocks += message[1:]
             message = message[0]["text"]
+        if message.startswith("hold acknowledgement"):
+            emit("assistant", message={"content": [{"type":"text", "text":"Correction received"}]})
+            time.sleep(120)
         updates.append(message)
         emit("system",subtype="init",user_message_uuids=[key],**permissions)
         emit("result",subtype="success",num_turns=1,is_error=False,result="private tool answer",

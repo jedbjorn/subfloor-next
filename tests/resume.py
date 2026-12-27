@@ -84,12 +84,14 @@ def exercise(h, project, fresh):
     print("✓ A Build cut off with its edits, server and database killed together, goes on in its own session and checkout", flush=True)
 
     # 2. Recover the queued update, without repeating a possibly delivered one.
-    ask = submit("ask", "Look around. CUT:ask", CLAUDE)
+    ask = submit("ask", "Long running CUT:ask", CLAUDE)
     halfway(ask)
     (holds["claude"] / "listen").touch()
-    for body in ("Use euros", "round to cents and finish now"):
+    (holds["claude"] / "ask").touch()
+    for body in ("hold acknowledgement", "round to cents and finish now"):
         api(f"runs/{ask['id']}/steer", h.update(body))
-    until(lambda: [i["status"] for i in row(ask)["inputs"]] == ["sending", "pending"], "steer not taken")
+    until(lambda: "Correction received" in row(ask)["live_message"], "steer not taken")
+    assert [i["status"] for i in row(ask)["inputs"]] == ["sending", "pending"]
     cut()
     done = ended(ask, "complete")
     assert done["answer"].endswith("Applied round to cents and finish now"), done["answer"]
