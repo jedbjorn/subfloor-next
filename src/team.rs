@@ -73,7 +73,7 @@ pub(crate) async fn seat(
     if prior.is_some() && requested.is_some() && requested != prior {
         return Err(conflict("The selected agent does not own this chat."));
     }
-    let lane = prior.or(requested).or_else(|| {
+    let lane = prior.or(requested).or({
         if let [only] = open.as_slice() {
             Some(*only)
         } else {
