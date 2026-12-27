@@ -148,7 +148,11 @@ export async function team(page, url, { project, first, second, phase, a, b, c }
   for (const role of ['Planners', 'Developers', 'Reviewers']) {
     await rail.getByRole('heading', { name: role }).waitFor()
   }
-  await draining.getByText('Draining').waitFor()
+  await draining.getByText(/Draining/).waitFor()
+  await draining.getByText('Long running import check').waitFor()
+  await seat('DEV 1').getByText('Working', { exact: true }).waitFor()
+  await seat('PLN 1').getByText('Available', { exact: true }).waitFor()
+  await rail.getByTitle('0 of 1 available').waitFor()
   await seat('PLN 1').waitFor()
   await seat('REV 1').waitFor()
   assert.equal(await button('New chat').isDisabled(), true)

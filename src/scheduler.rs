@@ -536,24 +536,7 @@ const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_a
             run_ms(e.created_at)) AS created,c.project_id,
         coalesce(p.mode,'') AS mode,c.id AS conversation_id,
         CASE WHEN r.parent_run IS NULL THEN c.role ELSE coalesce(r.seat,'') END AS role,
-        coalesce(r.lane,
-          CASE WHEN r.parent_run IS NULL OR r.seat=c.role THEN c.lane END,
-          -- Siblings share an assignment, parallel units have their own
-          -- envelopes. Continuing a stopped unit keeps its previous seats.
-          (SELECT s.lane FROM runs s WHERE s.parent_run=r.parent_run AND s.seat=r.seat
-              AND s.lane IS NOT NULL ORDER BY s.created_at DESC,s.id DESC LIMIT 1),
-          CASE WHEN e.sprint_item IS NOT NULL THEN (
-            SELECT s.lane FROM runs earlier JOIN runs s ON s.parent_run=earlier.id
-            WHERE earlier.conversation_id=c.id AND earlier.sprint_item=e.sprint_item
-              AND s.seat=r.seat AND s.lane IS NOT NULL
-            ORDER BY s.created_at DESC,s.id DESC LIMIT 1) END,
-          CASE WHEN r.seat='PLN' THEN e.planner_lane END,
-          -- An agreed launch belongs to the actual agent that proposed it.
-          (SELECT coalesce(origin.lane,source.lane) FROM launch_proposals p
-            JOIN runs origin ON origin.id=p.run_id JOIN conversations source ON source.id=origin.conversation_id
-            WHERE p.launched_run=e.id AND source.role=r.seat AND source.project_id=c.project_id
-              AND source.owner_login=c.owner_login LIMIT 1)
-        ) AS previous,
+        assignment_lane(r,e,c) AS previous,
         r.lane,r.provider,
         CASE WHEN e.job_parent IS NOT NULL OR EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=e.id) THEN 2
              WHEN r.delivery IS NOT NULL OR r.kind IN ('sprint','step') OR r.role_message IS NOT NULL

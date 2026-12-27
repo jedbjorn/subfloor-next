@@ -258,6 +258,7 @@ pub async fn state(
     .await?;
     let (cid, threads) = chat_index(&app, &login, pid, selected, None).await?;
     let agent_history = crate::team::histories(db, pid, &login).await?;
+    let agent_work = crate::team::work(db, pid, &login).await?;
     let decisions = sqlx::query_scalar::<_, Value>(
         "SELECT to_jsonb(d)-'later_changed'||jsonb_build_object('number',n.number,'title',decision_title(d.body),
              'author',credit(d.author,NULL,(SELECT sole_member($1)),$3),
@@ -324,7 +325,7 @@ pub async fn state(
         None
     };
     Ok(Json(
-        json!({"build":crate::server_update::running(),"update_result":update_result,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,"agent_history":agent_history,
+        json!({"build":crate::server_update::running(),"update_result":update_result,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,"agent_history":agent_history,"agent_work":agent_work,
         "decisions":decisions,"team_work":team_work,"release":release,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
         "commands_default":crate::commands::server_default(db).await?,

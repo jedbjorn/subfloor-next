@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { drainNotice, seatLabel, teamSizes } from '../src/team.ts'
+import { agentState, drainNotice, seatLabel, teamSizes } from '../src/team.ts'
 import type { Seat } from '../src/api.ts'
 
 const seat = (role: Seat['role'], lane: number, busy = false, state: Seat['state'] = 'open'): Seat => ({ role, lane, busy, state })
@@ -26,4 +26,33 @@ test('chats name their seat only where the role has more than one', () => {
   assert.equal(seatLabel({ seats: small }, 'REV', 1), 'REV 1')
   assert.equal(seatLabel({ seats: small }, 'DEV', null), 'DEV')
   assert.equal(seatLabel({ seats: small }, 'ADM'), 'ADM')
+})
+
+test('the assigned turn supplies the work while the waiting chat stays queued', () => {
+  const running = { id: 'sprint', conversation_id: 'sprint-chat', title: 'Rounding', kind: 'sprint' as const, stage: 'repair' }
+  const next = { id: 'ask', conversation_id: 'other-chat', title: 'Totals', kind: 'ask' as const }
+  const data = {
+    project_id: 'mine',
+    projects: [{ id: 'mine', seats: small }],
+    agent_work: [
+      { role: 'DEV' as const, lane: 2, work: running, next, queued: 1, paused: 0 },
+      { role: 'PLN' as const, lane: 1, next, queued: 2, paused: 0 },
+    ],
+  }
+  const two = agentState(data, 'DEV', 2)
+  assert.equal(two.available, false)
+  assert.equal(two.label, 'Working · 1 queued')
+  assert.equal(two.detail, 'Repair · Rounding')
+  assert.equal(two.work?.id, running.id)
+  assert.equal(two.next?.id, next.id)
+  const one = agentState(data, 'DEV', 1)
+  assert.equal(one.label, 'Busy')
+  assert.equal(one.detail, '')
+  assert.equal(one.queued, 0)
+  const wait = agentState(data, 'PLN', 1)
+  assert.equal(wait.label, '2 queued')
+  assert.equal(wait.busy, false)
+  assert.equal(wait.work, undefined)
+  assert.equal(agentState(data, 'REV', 1).label, 'Available')
+  assert.equal(agentState(data, 'DEV', 3).available, false)
 })

@@ -143,6 +143,9 @@ def exercise(h, project):
     assert other_row["worktree"] != before_tree and other["conversation_id"] != task["conversation_id"]
     h.await_input(task, lambda r: r["progress"] == "Waiting for DEV 2", timeout=12)
     assert ("DEV", 1) not in busy()
+    assigned, = [r for r in request("state?project=" + pid)["agent_work"] if r["role"] == "DEV"]
+    assert assigned["lane"] == 2 and assigned["work"]["id"] == other["id"]
+    assert assigned["queued"] == 1 and assigned["next"]["stage"] == "repair"
     request("runs/" + task["id"] + "/hold", {"paused": True})
     request("runs/" + task["id"] + "/hold", {"paused": False})
     h.await_input(task, lambda r: r["progress"] == "Waiting for DEV 2")
@@ -203,6 +206,11 @@ def exercise(h, project):
     assert marker(2) == b and lane(queued_plan) == "2"
     h.await_input(queued_plan, lambda row: row["status"] == "queued" and "Waiting for PLN 2" in row["progress"])
     assert ("PLN", 1) not in busy()
+    activity_rows = request("state?project=" + pid)["agent_work"]
+    queued_work, = [r for r in activity_rows if r["role"] == "PLN"]
+    assert queued_work["lane"] == 2 and queued_work["queued"] == 1
+    assert (queued_work["work"]["id"], queued_work["next"]["id"]) == (busy_plan["id"], queued_plan["id"])
+    assert not request("state?project=" + pid, remote=h.USER)["agent_work"]
     finish(busy_plan)
     wait(busy_plan, "complete")
     follow = wait(queued_plan, "complete")

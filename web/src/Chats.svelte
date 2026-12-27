@@ -15,7 +15,7 @@
   import Server from '@lucide/svelte/icons/server'
   import GitCompare from '@lucide/svelte/icons/git-compare'
   import { active, api, message, timestamp } from './api'
-  import { modeNames, roster, sameAgent, seatLabel, type Agent } from './team'
+  import { agentState, modeNames, roster, sameAgent, seatLabel, type Agent } from './team'
   import { agentHistory } from './agentHistory.svelte'
   import { workspace as ws } from './workspace.svelte'
   import Composer from './Composer.svelte'
@@ -121,18 +121,30 @@
 {#snippet agentRows()}
   {#each groups as group}
     {const Icon = $derived(icons[group.role])}
+    {const rows = $derived(agents.filter(a => a.role === group.role))}
+    {const capacity = $derived(rows.filter(a => a.state === 'open').length)}
+    {const available = $derived(rows.filter(a => agentState(ws.data!, a.role, a.lane).available).length)}
     <div class={['agent-group', { admin: group.role === 'ADM' }]}>
-      {#if group.title}<h3>{group.title}</h3>{/if}
-      {#each agents.filter(a => a.role === group.role) as agent (agent.lane)}
+      {#if group.title}
+        <h3>{group.title}
+          <span class="capacity" title={available + ' of ' + capacity + ' available'}>
+            {available}<span class="dim">/{capacity}</span><span class="visually-hidden"> available</span>
+          </span>
+        </h3>
+      {/if}
+      {#each rows as agent (agent.lane)}
         {const list = $derived(ws.data!.conversations.filter(t => sameAgent(agent, t)))}
-        {const live = $derived(list.some(t => t.status === 'running'))}
+        {const state = $derived(agentState(ws.data!, agent.role, agent.lane))}
+        {const live = $derived(!!state.work)}
         <button class={['seat', { draining: agent.state === 'draining' }]}
-          onclick={() => openSeat(agent)} aria-pressed={sameAgent(agent, selected)}>
+          onclick={() => openSeat(agent)} aria-pressed={sameAgent(agent, selected)}
+          title={[state.label, state.detail].filter(Boolean).join(' · ')}>
           <Icon size={15}/>
           <span class="name">
             {seatLabel(ws.project!, agent.role, agent.lane)}
-            {#if agent.state !== 'open'}
-              <small>{agent.state === 'draining' ? 'Draining' : agent.state === 'former' ? 'Former' : 'Unnumbered'}</small>
+            {#if agent.role !== 'ADM'}
+              <small>{state.label}</small>
+              {#if state.detail}<small class="assignment-title">{state.detail}</small>{/if}
             {/if}
           </span>
           {#if !ws.stale && list.some(waiting)}<Status state="you" label={list.some(questionLabel) ? 'Question for you' : 'Ready to merge'} size="dense" embedded/>
@@ -316,7 +328,7 @@
   .rail { flex: 0 0 var(--role-width); padding: 0 9px; overflow-y: auto; background: var(--rail); border-right: 1px solid var(--line) }
   .rail :global(h2.eyebrow) { min-height: var(--pane-bar-height); display: flex; align-items: center; padding-left: 9px }
   .agent-group { display: grid; gap: 4px; padding: 0 0 14px }
-  .agent-group h3 { margin: 0; padding: 0 9px 3px; font-size: 12px; font-weight: 560; line-height: 1.4; color: var(--dim) }
+  .agent-group h3 { display: flex; justify-content: space-between; gap: 4px; margin: 0; padding: 0 9px 3px; font-size: 12px; font-weight: 560; line-height: 1.4; color: var(--dim) }
   .seat {
     position: relative; width: 100%; min-height: 38px; padding: 7px 8px; justify-content: flex-start;
     gap: 7px; border: 1px solid transparent; border-radius: 9px;
@@ -324,7 +336,10 @@
   }
   .seat :global(.lucide) { color: var(--faint); flex: none }
   .name { text-align: left; min-width: 0 }
-  .name small { display: block; font-size: 10px; letter-spacing: 0 }
+  .capacity { font: 500 11px/1.5 var(--mono) }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .name small { display: block; font: 400 11px/1.3 var(--sans); color: var(--dim); letter-spacing: 0; overflow-wrap: anywhere }
+  .name .assignment-title { display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
   .seat:hover { color: var(--ink) }
   .seat[aria-pressed=true] {
     color: var(--ink); background: var(--raised); border-color: var(--line-2);
@@ -387,7 +402,7 @@
     padding: 10px var(--gutter); border-bottom: 1px solid var(--line); max-height: 38dvh; overflow-y: auto }
   .roles .agent-group { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 }
   .roles h3 { flex: 0 0 100%; padding: 0 2px }
-  .roles .seat { width: auto; min-height: 40px; padding-inline: 8px }
+  .roles .seat { width: auto; max-width: 128px; min-height: 40px; padding-inline: 8px }
   .roles .seat :global(.lucide) { display: none }
   .preview { font-size: 12.5px; color: var(--dim); font-weight: 400; display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
   .preview.question { color: var(--accent) }

@@ -57,6 +57,22 @@ export interface WorkRefs {
   feature_ref?: ItemRef | null
 }
 
+export interface AgentTask {
+  id: string
+  conversation_id: string
+  title: string
+  kind: Kind
+  stage?: string
+}
+export interface AgentWork {
+  role: Role
+  lane?: number
+  queued: number
+  paused: number
+  work?: AgentTask
+  next?: AgentTask
+}
+
 export interface AgentHistory {
   role: Role
   lane?: number
@@ -728,6 +744,7 @@ export interface State {
   project_id: string | null
   conversations: Thread[]
   agent_history?: AgentHistory[]
+  agent_work?: AgentWork[]
   presets: Preset[]
   delivery_defaults: DeliveryDefaults | null
   /** The person's presets and delivery defaults for every project without its own. */

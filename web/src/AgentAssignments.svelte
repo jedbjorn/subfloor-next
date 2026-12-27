@@ -1,16 +1,11 @@
 <script lang="ts">
   import type { Run } from './api'
-  import { seatName } from './team'
+  import { seatName, stepNames } from './team'
 
   type Assignment = NonNullable<Run['assignments']>[number]
   let { steps }: { steps: Assignment[] } = $props()
-  const names: Record<string, string> = {
-    plan: 'Planning', develop: 'Development', unit: 'Development', check: 'Check',
-    review: 'Review', repair: 'Repair', respec: 'Spec correction', verify: 'Verification',
-    assess: 'Assessment', sync: 'Sync', conclude: 'Conclusion', liberties: 'Liberty check',
-  }
   function stage(step: Assignment) {
-    return [step.unit && 'Unit ' + step.unit, names[step.step] ?? step.step,
+    return [step.unit && 'Unit ' + step.unit, stepNames[step.step] ?? step.step,
       step.round && 'round ' + step.round].filter(Boolean).join(' · ')
   }
   let running = $derived(steps.filter(s => s.status === 'running'))

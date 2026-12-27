@@ -119,6 +119,38 @@ pub(crate) async fn histories(
     ).bind(project).bind(login).fetch_all(db).await?)
 }
 
+/// Actual turns only. A conducted envelope holds no agent, and a queued
+/// step is a wait, even if its parent is running. A different member's
+/// private assignments never supply a title, chat, queue count or stage.
+pub(crate) async fn work(db: &sqlx::PgPool, project: Option<Uuid>, login: &str) -> Api<Vec<Value>> {
+    Ok(sqlx::query_scalar(
+        "WITH assigned AS (
+            SELECT coalesce(r.seat,c.role) AS role,
+                CASE WHEN r.status='running' THEN r.lane ELSE assignment_lane(r,e,c) END AS lane,
+                CASE WHEN r.status='blocked' OR (r.status='queued' AND r.parent_run IS NOT NULL AND work_on_hold(e))
+                     THEN 'paused' ELSE r.status END AS state,
+                e.created_at,e.id,c.id AS conversation_id,c.title,e.kind,r.step AS stage
+            FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id)
+            JOIN conversations c ON c.id=e.conversation_id
+            JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+            WHERE c.project_id=$1 AND c.owner_login=$2 AND c.role<>'OPS'
+              AND NOT r.conducted AND (r.status IN ('queued','running') OR
+                (r.status='blocked' AND r.resume_at IS NOT NULL))
+              AND (r.status='running' OR NOT r.cancel_requested)
+        ), items AS (
+            SELECT role,lane,state,created_at,id,jsonb_build_object('id',id,'conversation_id',conversation_id,
+                   'title',title,'kind',kind,'stage',stage) AS detail
+            FROM assigned WHERE lane IS NOT NULL OR role='ADM'
+        )
+        SELECT jsonb_strip_nulls(jsonb_build_object('role',role,'lane',lane,
+            'queued',count(*) FILTER(WHERE state='queued'),
+            'paused',count(*) FILTER(WHERE state='paused'),
+            'work',(array_agg(detail ORDER BY created_at,id) FILTER(WHERE state='running'))[1],
+            'next',(array_agg(detail ORDER BY created_at,id) FILTER(WHERE state='queued'))[1]))
+        FROM items GROUP BY role,lane"
+    ).bind(project).bind(login).fetch_all(db).await?)
+}
+
 /// Only a deliberate foreground entry writes this pointer.
 async fn enter(
     State(app): State<App>,
