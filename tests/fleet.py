@@ -307,26 +307,34 @@ def follow_ups(h, url, local, machine):
     second = turn("ask", "Long running until child visible")
     pause(True)
     request(url + "/runs", {"kind": "build", "prompt": "new spend"}, status=409)
-    assert h.wait_for(parent, "verified")["job_wake"] == "pending"
-    h.await_input(first)
+    original = h.wait_for(parent, "verified")
+    assert original["job_wake"] == "pending" and original["lane"] == 1
+    assert h.await_input(first)["lane"] == original["lane"]
     assert counts(machine(local)) == (0, 0, 1)
     request(f"jobs/{task['id']}/kill", {})
     until(lambda: progress(parent)[0]["jobs"], lambda jobs: all(
         j["state"] in ("failed", "succeeded") for j in jobs))
-    # The continuation joins the queue as soon as its jobs finish, and waits
-    # with a reason while the Ask holds the only turn.
-    until(lambda: progress(parent)[-1], lambda child: child.get("job_parent") == parent["id"])
-    child = progress(parent)[-1]
-    until(lambda: h.sql(f"SELECT held FROM runs WHERE id='{child['id']}'"),
-          lambda held: held == "Waiting for a free turn")
-    assert counts(machine(local)) == (0, 1, 0)
+    # The continuation belongs to the original developer. Each Ask holds
+    # DEV 1 in turn, even though DEV 2 is available.
+    child = until(lambda: progress(parent)[-1], lambda row: row.get("job_parent") == parent["id"])
+
+    def waiting_behind(ask):
+        until(lambda: h.sql(f"SELECT held FROM runs WHERE id='{child['id']}'"),
+              lambda held: held == "Waiting for DEV 1")
+        assert counts(machine(local)) == (0, 1, 0)
+        state = request("state?conversation=" + parent["conversation_id"])
+        _, queued = state["runs"]
+        assert queued["id"] == child["id"] and queued["job_parent"] == parent["id"] and queued["status"] == "queued"
+        dev, = [a for a in state["agent_work"] if a["role"] == "DEV" and a.get("lane") == original["lane"]]
+        assert dev["work"]["id"] == ask["id"] and dev["queued"] == 1 and dev["next"]["id"] == child["id"]
+
+    waiting_behind(first)
     request(f"runs/{first['id']}/cancel", {})
-    h.await_input(second)
-    assert counts(machine(local)) == (0, 1, 0)
-    child = progress(parent)[-1]
-    assert child["job_parent"] == parent["id"] and child["status"] == "queued"
+    assert h.await_input(second)["lane"] == original["lane"]
+    waiting_behind(second)
     request(f"runs/{second['id']}/cancel", {})
-    h.wait_for(child, "verified")
+    resumed = h.wait_for(child, "verified")
+    assert resumed["conversation_id"] == parent["conversation_id"] and resumed["lane"] == original["lane"]
     assert counts(machine(local)) == (0, 0, 0)
     assert len(progress(parent)) == 2 and progress(parent)[-1]["job_wake"] == "off"
     pause(False)

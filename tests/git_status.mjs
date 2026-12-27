@@ -50,6 +50,7 @@ const lines = () => list.locator('li').evaluateAll(rows => rows.map(li =>
 
 try {
   await page.goto(origin + '/?project=' + pid)
+  await page.getByRole('heading', { name: 'DEV 1 history', exact: true }).waitFor()
   await row('Add a tax rate').waitFor()
   const states = {
     'Add a tax rate': ['ready', '#101 · Ready to merge'],
@@ -69,7 +70,10 @@ try {
   // Work that stopped keeps its sign; a question and work without a pull request have no icon.
   assert.equal(await icon('Speed up totals').getAttribute('data-git'), 'ready')
   assert.equal(await row('Speed up totals').locator('.item [data-status]').getAttribute('data-status'), 'blocked')
-  for (const title of ['Which currency is used?', 'Fix the header']) assert.equal(await row(title).locator('[data-git]').count(), 0, title)
+  for (const title of ['Which currency is used?', 'Fix the header']) {
+    await row(title).waitFor()
+    assert.equal(await row(title).locator('[data-git]').count(), 0, title)
+  }
   assert.equal(await page.locator('.threads button button, .threads a button, .threads button a').count(), 0)
   await fits(1920, 1080)
   await shot('chats')
