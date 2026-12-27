@@ -15,7 +15,7 @@ import integration as host
 import launcher
 import legacy_export
 import pilot
-from upgrade_review import previous_codex, unpack
+from upgrade_review import previous_tools, unpack
 
 
 @contextmanager
@@ -41,7 +41,7 @@ def check(previous, candidate, root):
     home = root / "home"
     home.mkdir(mode=0o700)
     env = pilot.trial_environment(home)
-    prior_env = dict(env, SF_CODEX=str(previous_codex(root / "previous-tools", old.name)))
+    prior_env = dict(env, **previous_tools(root / "previous-tools", old.name))
     state = home / ".local/state/subfloor-next-trial"
     backup = root / "stopped-copy"
     with trial(old, prior_env):

@@ -27,17 +27,21 @@ def unpack(archive, dest):
     return root
 
 
-def previous_codex(folder, release):
-    """Keep earlier tool shapes local to the old side of an upgrade.
-
-    Releases from 0.4.0-alpha.16 on speak to Codex as this one does."""
+def previous_tools(folder, release):
+    """Keep old protocol and native delegation expectations on the old host only."""
     folder.mkdir(mode=0o700)
     tools = Path(__file__).resolve().parent
     for module in tools.glob("fixture_*.py"):
         shutil.copy2(module, folder)
     alpha = re.search(r"-0\.4\.0-alpha\.(\d+)-", release)
-    name = "upgrade-previous-codex" if alpha and int(alpha[1]) < 16 else "fixture-codex"
-    return shutil.copy2(tools / "fixture-codex", folder / name)
+    # Preserve the old fixture expectations for the separate 0.3.0 trial.
+    native = "-0.3.0-" in release or (alpha and int(alpha[1]) < 29)
+    codex = "upgrade-native-codex" if native else "fixture-codex"
+    if alpha and int(alpha[1]) < 16:
+        codex = "upgrade-previous-codex"
+    claude = "upgrade-native-claude" if native else "fixture-claude"
+    return {"SF_CODEX": str(shutil.copy2(tools / "fixture-codex", folder / codex)),
+            "SF_CLAUDE": str(shutil.copy2(tools / "fixture-claude", folder / claude))}
 
 
 def exercise(h, project):
@@ -69,6 +73,7 @@ def exercise(h, project):
     h.stop()
     os.chdir(next_host)
     h.env["SF_CODEX"] = str(running / "tests/fixture-codex")
+    h.env["SF_CLAUDE"] = str(running / "tests/fixture-claude")
     for attempt in (1, 2):
         h.launch()
         view = h.request(endpoint(run))
