@@ -9,6 +9,15 @@
     "dist/subfloor-next-{version}-linux-*.tar.gz.sha256",
     "docs/feature-guide.html"
   ],
+  "test_box": {
+    "platform": "linux",
+    "arch": "build",
+    "tools": [
+      "git", "tar", "python3", "curl", "psql", "pg_config", "initdb", "pg_ctl", "pg_isready",
+      "bwrap", "node", "npm", "cargo", "rustc", "cc", "pkg-config", "chromium", "ffmpeg", "Xvfb"
+    ],
+    "user_namespaces": true
+  },
   "test": [
     {"name": "Upgrade", "run": "scripts/release/test-upgrade", "on": "test box"},
     {"name": "All suites", "run": "scripts/release/test-all", "on": "test box"}

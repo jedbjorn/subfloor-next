@@ -180,9 +180,10 @@ mod tests {
         let plan = Plan::read(include_str!("../../.subfloor/release.json")).unwrap();
         let version = env!("CARGO_PKG_VERSION");
         assert_eq!(plan.tag_for(version).unwrap(), format!("v{version}"));
-        // The build that first ships test_box support must still be readable
-        // by the previous host, which rejects unknown fields.
-        assert!(plan.test_box.is_none());
+        let needs = plan.test_box.as_ref().unwrap();
+        assert_eq!(needs.platform, "linux");
+        assert_eq!(needs.arch.as_deref(), Some(std::env::consts::ARCH));
+        assert!(needs.user_namespaces && needs.tools.iter().any(|tool| tool == "cargo"));
         assert_eq!(plan.test.iter().filter(|s| s.on == On::TestBox).count(), 2);
         for step in plan.build.iter().chain(&plan.test) {
             assert!(root.join(&step.run).is_file(), "{}", step.run);
