@@ -25,7 +25,7 @@ UNREACHABLE = "Add-on downloads could not be reached. The installed version keep
 SIGNER = "The installer is not signed by the expected publisher."
 POSTPONED = "The update was postponed because the desktop was in use."
 FAILED = "The installer did not finish. Check again later."
-ELEVATED = "Desktop control runs as administrator. Reinstall it from a normal account."
+ELEVATED = "Desktop control is elevated. Reinstall it from an unelevated session."
 SIGN_IN = "Sign the dev account in to the Windows desktop."
 
 

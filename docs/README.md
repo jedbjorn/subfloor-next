@@ -18,6 +18,7 @@
 | Leave a check running and return for the results | [Background jobs](jobs.md) |
 | Set up a machine, manage add-ons or bring over v1 work | [Admin and DevOps](admin.md) |
 | Connect a person, server or dev runner | [Tailscale and devices](tailscale.md) |
+| Prepare a shared Mac for builds and UI tests | [Mac test bench](tailscale.md#share-a-mac-test-bench) |
 | Read the tray indicator or change servers | [Desktop client](../desktop/README.md) |
 
 Ask an agent to [look up the manual](workspace.md#ask-an-agent-to-use-the-docs) or walk you through setup. From the extracted Linux package, use `./scripts/subfloor cli docs --list` for offline help. The public manuals also open in a browser directly from the app.

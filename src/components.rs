@@ -45,8 +45,7 @@ pub const SIGNER: &str = "The installer is not signed by the expected publisher.
 pub const POSTPONED: &str = "The update was postponed because the desktop was in use.";
 pub const FAILED: &str = "The installer did not finish. Check again later.";
 pub const NO_ANSWER: &str = "The machine did not answer during the install. Check again.";
-pub const ELEVATED: &str =
-    "Desktop control runs as administrator. Reinstall it from a normal account.";
+pub const ELEVATED: &str = "Desktop control is elevated. Reinstall it from an unelevated session.";
 pub const SIGN_IN: &str = "Sign the dev account in to the Windows desktop.";
 pub const LOCKED: &str = "The Windows desktop is locked. Unlock it to continue.";
 pub const INSTALLING: &str = "Desktop control is being installed. Check again in a minute.";

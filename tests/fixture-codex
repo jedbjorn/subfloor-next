@@ -595,6 +595,9 @@ if unit:
     if request == "noisy":
         print("x"*17_000_000,flush=True)
         print("x"*750000,file=sys.stderr,flush=True)
+    elif request == "sandbox-search":
+        emit("item/completed",item={"type":"commandExecution","status":"failed","exitCode":2,
+            "aggregatedOutput":'src/runner/codex.rs:861:    || message.contains("failed to initialize sandbox")\nls: missing path\n'})
     elif request == "sandbox":
         emit("item/completed",item={"type":"commandExecution","status":"failed",
             "aggregatedOutput":"error building bubblewrap command: app-server socket directory must be a user-owned directory with mode 0700"})

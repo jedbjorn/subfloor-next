@@ -140,11 +140,13 @@ DEV, PLN, REV and ADM can run commands on the project's other machines, in a Bui
 - A sprint's planning, review and conclusion steps have no such tool. An Ask leaves this computer's project files unchanged, but a command it runs on another machine can change that machine.
 - A command ends with its turn. **Stop**, detaching the machine or removing the person's access ends it too, as far as the connection reaches. If the connection drops, the result is reported as unknown and nothing is repeated.
 - What a command started ends with it, background processes included. Exceptions: a process that `sudo` runs as root can stay, and so can a daemon in a session of its own on macOS, or on Linux if it also cleared its environment. What it hands to a service manager, such as `systemctl start` or `docker run -d`, keeps running until someone stops it.
-- Commands run as the dev account, so they can change anything that account can. Give each machine a dedicated account.
+- Commands run as the dev account, so they can change anything that account can. On a test VM all attached projects share the same bench account and its guest administration rights.
 
 Every command is kept with who ran it, the project, the machine and the exit code; its output is not. Ask DevOps for an audit of machines to see the latest.
 
 ### Share a machine across projects
+
+Apply the [shared test VM baseline](tailscale.md#baseline-for-every-test-vm) to all development and testing VMs. Use one account with automatic desktop login, passwordless sudo on Linux and macOS, and a clean restore snapshot.
 
 A server-wide machine represents one connection and runner identity. **Edit machine** updates the connection for every attached project. Each project's command and add-ons belong to its own environment settings. The server owner manages registration, connection edits and machine removal. Project admins can configure and activate attached environments. They can **Detach** an inactive remote environment from the project. Local stays attached. The owner can **Forget machine** after its last project is detached and work has finished.
 
@@ -378,7 +380,7 @@ The host installs [dos-win-mcp](https://github.com/jedbjorn/dos-win-mcp) on ever
 - A new patch release within the pinned minor (0.5.0 → 0.5.1) is adopted automatically. A new minor or major release waits: the owner sees `Newer: dos-win-mcp 0.6.0` and **Use** on the line, and an amber badge on **Server**. The next Check installs it.
 - If a download fails or does not match, the installed version keeps working. The line or the Server badge says so in one sentence.
 - A DEV or ADM agent that edits a project with a Windows machine can see and use its desktop: screenshots, clicks, typing and keys. One run holds the desktop at a time, and gives it back when its turn ends or after five minutes without a call. What it did is recorded with the machine's commands.
-- Desktop control runs in the dev account's signed-in desktop session. On a VM, set up autologon for the dev account, turn off sleep and the lock screen, and use a display of at least 1920×1080. Do not leave the session on RDP: ending RDP disconnects the console session. Install the service from a normal account, not an administrator.
+- Desktop control runs in the dev account's signed-in desktop session. On a VM, set up autologon for the dev account, turn off sleep and the lock screen, and use a display of at least 1920×1080. Do not leave the session on RDP: ending RDP disconnects the console session. Install desktop control from an unelevated session of that user.
 - After updating Subfloor, update the paired Windows runner by hand to runner 1.1.0 and use **Review v2** then **Update** on the Windows add-on.
 
 ### Let an agent see your browser
