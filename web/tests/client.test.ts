@@ -91,9 +91,12 @@ test('copied reading links drop chat, draft and stream context and keep the curr
     const [tab, record] = route.split('&')
     assert.deepEqual(open('/?tab=' + tab + '&draft=DEV&stream=' + stream + '&' + record +
       '&context=' + feature + '&project=' + project), { reading })
+    assert.deepEqual(open(origin + reading + '&draft=DEV&lane=1&context=' + feature), { reading })
     for (const extra of [
       '&tab=docs', '&' + record, '&project=' + project, '&conversation=unknown', '&stream=' + doc,
       '&conversation=' + conversation + '&draft=DEV', '&draft=OPS', '&context=' + feature,
+      '&lane=1', '&draft=ADM&lane=1', '&draft=DEV&lane=0', '&draft=DEV&lane=01',
+      '&draft=PLN&lane=3', '&draft=DEV&lane=1&lane=2',
       '&draft=PLN&context=' + doc, '&turn=' + conversation, '&review=' + feature, '&output=one',
       '&outputs=1', '&inbox=1', '&ops=1', '&', '#details',
     ]) assert.equal(open(origin + reading + extra), undefined, extra)
@@ -111,6 +114,7 @@ test('proof viewer addresses resolve only within the turn that published the fil
     assert.equal(open(copied + '&doc=' + doc), undefined)
     assert.equal(open(copied + '&output=one'), undefined)
     assert.equal(open(copied + '&ops=1'), undefined)
+    assert.equal(open('/?tab=' + route + '&output=one&draft=DEV&lane=1'), undefined)
   }
 })
 
