@@ -7,8 +7,11 @@ export async function contextIntegrity(browser, page, url, fixture) {
   const image = () => page.waitForFunction(() => document.querySelector('dialog img')?.naturalWidth === 1)
   await page.setViewportSize({ width: 390, height: 844 })
   const pages = []
+  const entries = []
+  const current = url + '/api/conversations/' + conversation + '/current'
   page.on('request', req => {
     if (req.url().includes('/turns?before=')) pages.push(req.url())
+    if (new URL(req.url()).pathname.endsWith('/current')) entries.push(req.url())
   })
   // Each navigation starts from a fresh document without cached transcript pages.
   await page.goto(chat + '&output=' + outputs.image)
@@ -48,7 +51,11 @@ export async function contextIntegrity(browser, page, url, fixture) {
   assert.equal(await page.getByLabel('Select run').inputValue(), review)
   assert.equal(await page.getByText('Download patch').getAttribute('href'), '/api/runs/' + review + '/patch')
   assert.equal(pages.length, 0)
+  // Resolving a review or output to this old chat must not change Current.
+  assert.deepEqual(entries, [])
+  const entered = page.waitForResponse(r => r.url() === current && r.request().method() === 'POST')
   await button('Chat').click()
+  assert((await entered).ok())
   const message = page.getByLabel('Message', { exact: true })
   await message.fill('Continue in the historical chat')
   await button('Load older turns').click()
@@ -63,6 +70,7 @@ export async function contextIntegrity(browser, page, url, fixture) {
   // historical run before counting the options in its picker.
   assert.equal(await page.getByLabel('Select run').inputValue(), review)
   assert.equal(await page.getByLabel('Select run').locator('option').count(), 1)
+  assert.deepEqual(entries, [current])
   await button('Chat').click()
   assert.equal(await message.inputValue(), 'Continue in the historical chat')
   console.log('✓ Fresh phone image, Markdown sibling, expiry, link denial, candidate review, paging and draft preservation')

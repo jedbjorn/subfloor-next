@@ -164,12 +164,19 @@ function openedLink() {
   return route.project || route.conversation || route.review || route.output ? route : undefined
 }
 
+// A review or output can resolve to its owning chat without opening the transcript.
+function transcript(route?: Location) {
+  if (route?.tab !== 'Chats' || route.review || route.output || route.draft || route.global ||
+      route.research || route.ops || (compact.current && route.inbox)) return
+  return route.conversation
+}
+
 class Workspace {
   data = $state.raw<State>()
   receivedAt = $state(0)
   route = $state.raw<Location>(readLocation())
   private link = openedLink()
-  private entering = !!(this.link?.conversation || this.link?.review || this.link?.output)
+  private entering = transcript(this.link)
   private writing = Promise.resolve()
   plan = $state.raw<Plan>(emptyPlan)
   private listening = $state(false)
@@ -389,14 +396,15 @@ class Workspace {
   // never compete with another window for that marker.
   private rememberEntry() {
     if (!this.entering || document.hidden) return
-    const { tab, conversation, draft, inbox, global, research, ops } = this.route
-    // A direct review or split can be waiting for its first available
-    // agent. Remember that entry only while this very chat stays open.
-    if (conversation && this.thread?.id === conversation && this.thread.role !== 'ADM' &&
-        !this.thread.lane && active(this.thread.status)) return
-    this.entering = false
-    if (tab !== 'Chats' || draft || global || research || ops || (compact.current && inbox) ||
-        !conversation || this.thread?.id !== conversation || !this.thread.lane) return
+    const conversation = this.entering
+    this.entering = undefined
+    if (transcript(this.route) !== conversation || this.thread?.id !== conversation) return
+    // A split can be waiting for its first available agent. Remember
+    // that entry only while this very chat stays open.
+    if (!this.thread.lane) {
+      if (this.thread.role !== 'ADM' && active(this.thread.status)) this.entering = conversation
+      return
+    }
     this.writing = this.writing.then(async () => {
       await api('/conversations/' + conversation + '/current', {}, AbortSignal.timeout(10_000))
       if (!this.connected) this.changed()
@@ -406,10 +414,9 @@ class Workspace {
   }
 
   private routeTo(next: Location) {
-    this.entering = next.tab === 'Chats' && !!(next.conversation || next.review || next.output)
-      && (this.route.conversation !== next.conversation || this.route.project !== next.project ||
-        this.route.tab !== next.tab || !!this.route.draft || !!this.route.inbox ||
-        !!(next.review && next.review !== this.route.review) || !!(next.output && next.output !== this.route.output))
+    const changed = this.route.conversation !== next.conversation || this.route.project !== next.project ||
+      this.route.tab !== next.tab || this.route.draft || this.route.inbox || this.route.review
+    this.entering = changed ? transcript(next) : undefined
     // Going to another project is the person using it.
     if (this.data && next.project && next.project !== this.route.project) used(this.data.user, next.project)
     // Remember the underlying page in this window. A project switch should
@@ -487,11 +494,11 @@ class Workspace {
   }
 
   openThread(conversation: string, review?: string, project = this.route.project) {
-    const same = conversation === this.route.conversation && this.route.tab === 'Chats' && !this.route.inbox
+    const same = conversation === this.route.conversation && this.route.tab === 'Chats' && !this.route.inbox && !this.route.review
     this.navigate({ tab: 'Chats', project, conversation, review, draft: undefined, context: undefined,
       stream: project === this.route.project ? this.route.stream : undefined })
     if (same && !this.loading && !review) {
-      this.entering = true
+      this.entering = conversation
       this.rememberEntry()
     }
   }

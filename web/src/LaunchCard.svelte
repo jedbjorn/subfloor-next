@@ -23,7 +23,7 @@
 
   // On screen in a visible tab counts as looked at: it leaves Check in.
   $effect(() => {
-    if (!waits || proposal.seen) return
+    if (!waits || proposal.seen || ws.route.output || ws.route.review) return
     const look = () => { if (!document.hidden) void api('/runs/' + turn + '/launch-seen', {}).catch(() => {}) }
     look()
     document.addEventListener('visibilitychange', look)
