@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { result } from './visibleResults'
   import { tick, untrack } from 'svelte'
   import ArrowDown from '@lucide/svelte/icons/arrow-down'
   import GitCompare from '@lucide/svelte/icons/git-compare'
@@ -203,7 +204,7 @@
   </div>
 {/if}
 <div class="transcript">
-  <div class="scroll" bind:this={scroll} bind:clientHeight={height} role="log" aria-label="Conversation" onscroll={position}>
+  <div class="scroll" data-result-chat={ws.thread?.id} bind:this={scroll} bind:clientHeight={height} role="log" aria-label="Conversation" onscroll={position}>
     <div class="messages">
       {#if ws.runs.length >= 50}
         <div class="history">
@@ -317,7 +318,7 @@
               <div><MachineSetup/></div>
             {/if}
           {:else if run.answer}
-            <Markdown text={run.answer} outputs={run.outputs}/>
+            <Markdown text={run.answer} outputs={run.outputs} receipt={result(run.result_id)}/>
           {/if}
           {#if unit}
             <div class="unit">
@@ -385,7 +386,7 @@
             <button class="link small" disabled={!canRestore} onclick={() => restore(run.prompt)}><CornerDownLeft size={13}/> Use as draft</button>
           {/if}
           {#if !pending && (run.kind !== 'ask' || run.answer || run.stream_split)}
-            <div class="row wrap summary">
+            <div class="row wrap summary" {@attach result(run.result_id)}>
               {#if run.kind !== 'ask'}
                 <Button size="sm" onclick={() => ws.navigate({ review: run.id })}>
                   <GitCompare size={14}/>{run.diff ? 'Review changes' : 'Review run'}

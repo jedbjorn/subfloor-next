@@ -57,11 +57,15 @@ export interface WorkRefs {
   feature_ref?: ItemRef | null
 }
 
-export interface AgentTask {
+interface AgentItem {
   id: string
   conversation_id: string
   title: string
-  kind: Kind
+  kind: string
+}
+
+export interface AgentTask extends AgentItem {
+  kind: Kind | 'mini'
   stage?: string
 }
 export interface AgentWork {
@@ -71,6 +75,10 @@ export interface AgentWork {
   paused: number
   work?: AgentTask
   next?: AgentTask
+  pause?: AgentTask
+  request?: AgentItem
+  result?: AgentItem
+  results?: number
 }
 
 export interface AgentHistory {
@@ -82,6 +90,7 @@ export interface AgentHistory {
 }
 
 export interface Thread extends WorkRefs {
+  activity?: import('./activitySignals').ChatActivity[]
   current?: true
   setup?: boolean
   id: string
@@ -243,6 +252,7 @@ export type MergeWait = {
 }
 
 export interface Output {
+  result_id?: string
   id: string
   name: string
   kind: 'image' | 'video' | 'markdown' | 'deck'
@@ -555,6 +565,7 @@ export type Leftover = {
   at_ms: number
 }
 export interface Run extends WorkRefs {
+  result_id?: string
   /** Recorded on the turn itself. Never infer earlier turns from the current roster. */
   lane?: number | null
   assignments?: { role: SeatRole; lane: number; step: string; round?: number; unit?: number; status: Status }[]

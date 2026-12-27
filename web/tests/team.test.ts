@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { agentState, drainNotice, seatLabel, teamSizes } from '../src/team.ts'
-import type { Seat } from '../src/api.ts'
+import type { AgentTask, AgentWork, Seat } from '../src/api.ts'
 
 const seat = (role: Seat['role'], lane: number, busy = false, state: Seat['state'] = 'open'): Seat => ({ role, lane, busy, state })
 const small = [seat('PLN', 1), seat('DEV', 1, true), seat('DEV', 2, true), seat('REV', 1)]
@@ -43,16 +43,52 @@ test('the assigned turn supplies the work while the waiting chat stays queued', 
   assert.equal(two.available, false)
   assert.equal(two.label, 'Working · 1 queued')
   assert.equal(two.detail, 'Repair · Rounding')
+  assert.equal(two.signal, 'running')
+  assert(two.stripe)
   assert.equal(two.work?.id, running.id)
   assert.equal(two.next?.id, next.id)
   const one = agentState(data, 'DEV', 1)
   assert.equal(one.label, 'Busy')
   assert.equal(one.detail, '')
   assert.equal(one.queued, 0)
+  assert.equal(one.signal, undefined)
   const wait = agentState(data, 'PLN', 1)
   assert.equal(wait.label, '2 queued')
   assert.equal(wait.busy, false)
   assert.equal(wait.work, undefined)
+  assert.equal(wait.signal, undefined)
   assert.equal(agentState(data, 'REV', 1).label, 'Available')
   assert.equal(agentState(data, 'DEV', 3).available, false)
+})
+
+test('one mark across chats, with the stripe reserved for the active sprint participant', () => {
+  const task: AgentTask = { id: 'one', conversation_id: 'a', title: 'Update invoices', kind: 'mini', stage: 'develop' }
+  const assignment: AgentWork = {
+    role: 'DEV', lane: 2, work: task, queued: 0, paused: 1, results: 2,
+    request: { ...task, kind: 'question', conversation_id: 'b' },
+    result: { ...task, kind: 'file', conversation_id: 'c' },
+  }
+  const data = { project_id: 'this', projects: [{ id: 'this', seats: small }], agent_work: [assignment] }
+  const show = (signal?: string, stripe = false) => {
+    const state = agentState(data, 'DEV', 2)
+    assert.deepEqual([state.signal, state.stripe], [signal, stripe])
+    assert.equal(agentState(data, 'DEV', 1).signal, undefined)
+    assert.equal(agentState(data, 'REV', 1).signal, undefined)
+  }
+  show('needs')
+  delete assignment.request
+  show('result')
+  assignment.results = 1
+  show('result')
+  assignment.results = 0
+  delete assignment.result
+  show('paused')
+  assignment.paused = 0
+  show('running', true)
+  task.kind = 'sprint'
+  show('running', true)
+  task.kind = 'build'
+  show('running')
+  delete assignment.work
+  show()
 })

@@ -29,6 +29,8 @@ An existing chat keeps its working context and model across turns. A change to i
 
 Start with the person's goal. Inspect what the server and project already know. Consult the current feature docs before suggesting a step or a command. Do the work that belongs to the role and check the result. If another role controls it, point there directly with enough context to continue.
 
+When showing someone [how to find a chat](workspace.md#find-the-right-conversation), distinguish the raised selection, the open transcript and the agent's **Current** return point. Each agent shows one sign in priority order. Amber needs the person's help, green marks an unseen result, purple means paused and blue means working. The indigo stripe marks a sprint or mini-sprint stage underway on that agent. Point to the chat with the request or result. A new result clears when its message is visible in the foreground.
+
 Some steps really do need a person. Explain the next one and how to tell it worked. Link to the exact section of the guide. Never collect a login, key, token or production data in chat. After a person says they are ready, check the state again and pick up the original goal. Report a saved change only from a real receipt.
 
 ## Let each role finish its work

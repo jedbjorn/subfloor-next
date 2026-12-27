@@ -25,6 +25,8 @@
   import { pullRequests } from './pullRequests.svelte'
   import Deferred from './Deferred.svelte'
   import RunStatus from './RunStatus.svelte'
+  import ActivityMark from './ActivityMark.svelte'
+  import { describe } from './activitySignals'
   import GitWork from './GitWork.svelte'
   import { Button, QuickIcon, RoleCode, SectionLabel, Segmented, Status, worstGit } from './lib/ui'
   import { gitEntries } from './gitWork'
@@ -77,12 +79,22 @@
     const open = seats.filter(s => s.role === role && s.state === 'open')
     return open.filter(s => agentState(ws.data!, role, s.lane).available).length + '/' + open.length + ' free'
   }
-  function needsYou(agent: Agent) {
-    return ws.stale ? undefined : ws.data!.conversations.find(t => sameAgent(agent, t) && waiting(t))
+  type Assignment = ReturnType<typeof agentState>
+  function requestLabel(state: Assignment) {
+    if (!state.request) return ''
+    const chat = ws.data!.conversations.find(t => t.id === state.request?.conversation_id)
+    return (chat && waiting(chat)) ?? describe('needs', { detail: state.request.kind })
+  }
+  function markLabel(state: Assignment) {
+    if (state.request) return requestLabel(state)
+    if (state.results) return state.results > 1 ? state.results + ' new results' : 'New result'
+    if (state.paused) return 'Paused'
+    if (state.work) return describe('running', { detail: state.work.kind, stage: state.work.stage })
+    return ''
   }
   let status = $derived(agentState(ws.data!, selected.role, selected.lane))
-  let task = $derived(status.work ?? status.next)
-  let attention = $derived(needsYou(selected))
+  let task = $derived(status.work ?? status.next ?? status.pause)
+  let attention = $derived(ws.stale ? undefined : status.request)
   function openAsker(q: Question) {
     if (compact.current) projectQuestions.fold(ws.role)
     ws.openThread(q.conversation_id!)
@@ -139,12 +151,13 @@
         </h3>
       {/if}
       {#each rows as agent (agent.lane)}
-        {const request = $derived(needsYou(agent))}
         {const state = $derived(agentState(ws.data!, agent.role, agent.lane))}
-        {const live = $derived(!!state.work)}
-        <button class={['seat', { draining: agent.state === 'draining' }]}
+        {const request = $derived(ws.stale ? undefined : state.request)}
+        {const signal = $derived(ws.stale ? undefined : state.signal)}
+        <button class={['seat', { draining: agent.state === 'draining', striped: !!signal && state.stripe }]}
+          data-activity={signal}
           onclick={() => openSeat(agent)} aria-pressed={sameAgent(agent, selected)}
-          title={[state.label, state.detail, request && waiting(request), request?.title].filter(Boolean).join(' · ')}>
+          title={[state.label, state.detail, signal && markLabel(state), request?.title ?? state.result?.title].filter(Boolean).join(' · ')}>
           <Icon size={15}/>
           <span class="name">
             {seatLabel(ws.project!, agent.role, agent.lane)}
@@ -153,11 +166,12 @@
               {#if state.detail}<small class="assignment-title">{state.detail}</small>{/if}
             {/if}
             {#if request}
-              <small class="assignment-title attention">{waiting(request)}{request.id !== state.work?.conversation_id ? ' · ' + request.title : ''}</small>
+              <small class="assignment-title attention">{requestLabel(state)}{request.conversation_id !== state.work?.conversation_id ? ' · ' + request.title : ''}</small>
+            {:else if signal === 'result' && state.result}
+              <small class="assignment-title good">{describe('result', { detail: state.result.kind })} · {state.result.title}</small>
             {/if}
           </span>
-          {#if request}<Status state="you" label={waiting(request)} size="dense" embedded/>
-          {:else if live}<Status state="working" label="Active" size="dense" embedded/>{/if}
+          {#if signal}<ActivityMark state={signal} label={markLabel(state)} dense/>{/if}
         </button>
       {/each}
     </div>
@@ -213,7 +227,9 @@
             {#each threads as t (t.id)}
               {const preview = $derived(t.question ?? chatPreview(t.preview))}
               {const began = $derived(startedWith(t.starter))}
-              {const settled = $derived(!waiting(t) && runState(t.status) === 'done')}
+              {const facts = $derived(ws.stale ? [] : t.activity ?? [])}
+              {const signal = $derived(facts[0])}
+              {const settled = $derived(!signal && !waiting(t) && runState(t.status) === 'done')}
               {const git = $derived(!!worstGit(gitEntries(t.git, ws.project!.github).map(e => e.state)))}
               <div class={['thread', git && (settled ? 'git' : 'git beside')]}>
               <button class="item" title={t.title} aria-current={!inbox && ws.thread?.id === t.id ? 'true' : undefined}
@@ -223,10 +239,20 @@
                   <span class="grow">{t.work_ref ? workLabel(t) : t.title}</span>
                   {#if waiting(t) && !ws.stale}
                     <Status state="you" label={waiting(t)} embedded class={'status ' + t.status}/>
+                  {:else if signal}
+                    <ActivityMark state={signal.state} label={describe(signal.state, signal)}/>
                   {:else if !git || !settled}
                     <RunStatus status={t.status} paused={t.paused} embedded/>
                   {/if}
                 </span>
+                {#if facts.length}
+                  <span class="chat-activity">
+                    {#each facts as item (item.state)}
+                      <span data-activity={item.state}>{describe(item.state, item, item.role !== t.role || item.lane !== (t.lane ?? undefined))}
+                        {#if item.count > 1} × {item.count}{/if}</span>
+                    {/each}
+                  </span>
+                {/if}
                 {#if t.work_ref && !t.work_ref.title.startsWith(t.title)}<span class="dim">Chat · {t.title}</span>{/if}
                 {#if t.feature_ref && !t.title.endsWith(featureLabel(t.feature_ref))}<span class="dim">{featureLabel(t.feature_ref)}</span>{/if}
                 <small class="row wrap">
@@ -287,13 +313,19 @@
             {/if}
           </div>
           {#if compact.current && selected.role !== 'ADM'}
-            <div class="agent-summary">
-              <div class="row"><span class="grow">{status.label}</span><span>{capacity(selected.role)}</span></div>
+            <div class={['agent-summary', { striped: !ws.stale && status.stripe }]}
+              data-activity={ws.stale ? undefined : status.signal}>
+              <div class="row">
+                {#if status.signal && !ws.stale}<ActivityMark state={status.signal} label={markLabel(status)} dense/>{/if}
+                <span class="grow">{status.label}</span><span>{capacity(selected.role)}</span>
+              </div>
               {#if task && task.conversation_id !== ws.thread?.id}
                 <button class="link truncate" onclick={() => open(task!.conversation_id)}>{status.detail}</button>
               {/if}
               {#if attention}
-                <button class="link truncate attention" onclick={() => open(attention!.id)}>{waiting(attention)} · {attention.title}</button>
+                <button class="link truncate attention" onclick={() => open(attention!.conversation_id)}>{requestLabel(status)} · {attention.title}</button>
+              {:else if !ws.stale && status.result}
+                <button class="link truncate good" onclick={() => open(status.result!.conversation_id)}>New result · {status.result.title}</button>
               {/if}
             </div>
           {/if}
@@ -345,7 +377,7 @@
   .feature small { flex: none }
   aside { display: flex }
   .rail, .history, section { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
-  .rail { flex: 0 0 var(--role-width); padding: 0 9px; overflow-y: auto; background: var(--rail); border-right: 1px solid var(--line) }
+  .rail { flex: 0 0 var(--role-width); padding: 0 8px 0 15px; overflow-y: auto; background: var(--rail); border-right: 1px solid var(--line) }
   .rail :global(h2.eyebrow) { min-height: var(--pane-bar-height); display: flex; align-items: center; padding-left: 9px }
   .agent-group { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; padding: 0 0 14px }
   .agent-group h3 { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 3px; margin: 0; padding: 0 1px 3px; font-size: 11.5px; font-weight: 560; line-height: 1.4; color: var(--dim) }
@@ -354,7 +386,7 @@
     gap: 7px; border: 1px solid transparent; border-radius: 9px;
     font: 500 12px/1.3 var(--mono); letter-spacing: .04em; color: var(--dim);
   }
-  .seat :global(.lucide) { color: var(--faint); flex: none }
+  .seat > :global(.lucide) { color: var(--faint); flex: none }
   .name { text-align: left; min-width: 0 }
   .capacity { font-weight: 400; white-space: nowrap }
   .agent-summary { padding: 4px var(--gutter); font-size: 12px; line-height: 1.4; color: var(--dim); border-bottom: 1px solid var(--line) }
@@ -363,12 +395,32 @@
   .name small { display: block; font: 400 11px/1.3 var(--sans); color: var(--dim); letter-spacing: 0; overflow-wrap: anywhere }
   .name .assignment-title.attention { line-clamp: 3; -webkit-line-clamp: 3 }
   .name .assignment-title { display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+  /* Let long stage and chat names use the full width under the icons. */
+  .rail .seat:not(.ops) { display: grid; grid-template-columns: 15px minmax(0,1fr) 16px; row-gap: 2px; text-align: left }
+  .rail .name { display: contents }
+  .rail .name small { grid-column: 1/-1 }
+  .rail .seat > :global([data-status]) { grid-area: 1/3 }
   .seat:hover { color: var(--ink) }
   .seat[aria-pressed=true] {
     color: var(--ink); background: var(--raised); border-color: var(--line-2);
     font-weight: 650; box-shadow: var(--lit), var(--lift-1); transform: translateY(-1px);
   }
-  .seat[aria-pressed=true] :global(.lucide) { color: var(--blue-text) }
+  .seat[aria-pressed=true] > :global(.lucide) { color: var(--blue-text) }
+  [data-activity=needs] { --tint: var(--amber) }
+  [data-activity=result] { --tint: var(--ok) }
+  [data-activity=paused] { --tint: var(--purple-text) }
+  [data-activity=running] { --tint: var(--blue-text) }
+  .seat[data-activity], .agent-summary[data-activity] {
+    background: color-mix(in srgb, var(--tint) 10%, var(--rail));
+  }
+  .seat[aria-pressed=true][data-activity] { background: color-mix(in srgb, var(--tint) 15%, var(--raised)) }
+  .striped { position: relative }
+  .striped::before {
+    content: ''; position: absolute; width: 3px; border-radius: 2px; background: var(--indigo);
+    inset: 5px auto 5px 0;
+  }
+  .chat-activity { display: flex; flex-wrap: wrap; column-gap: 8px; font-size: 12px; font-weight: 500; overflow-wrap: anywhere }
+  .chat-activity span { color: var(--tint, var(--dim)) }
   .seat :global(.st), .seat :global(.sig) { margin-left: auto; --st: 14px; --sg: 14px; --pad: 2px }
   .rail .admin { border-top: 1px solid var(--line); padding-block: 8px 4px }
   .rail .ops { margin-bottom: 12px }
@@ -426,7 +478,7 @@
   .roles .agent-group { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 }
   .roles h3 { flex: 0 0 100%; padding: 0 2px }
   .roles .seat { width: auto; max-width: 128px; min-height: 40px; padding-inline: 8px }
-  .roles .seat :global(.lucide) { display: none }
+  .roles .seat > :global(.lucide) { display: none }
   .preview { font-size: 12.5px; color: var(--dim); font-weight: 400; display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
   .preview.question { color: var(--accent) }
   .question :global(svg) { margin-right: 5px; vertical-align: -2px }

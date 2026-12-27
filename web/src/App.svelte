@@ -77,9 +77,30 @@
     })
   })
   let navigation = $state(false)
+  let preview = $state(false)
+  let hover: ReturnType<typeof setTimeout> | undefined
+
+  function peek(event: PointerEvent) {
+    if (event.pointerType !== 'mouse' || event.buttons) return
+    clearTimeout(hover)
+    hover = setTimeout(() => {
+      if (!showWorkspace || navigation || document.hidden || document.querySelector('dialog[open]')) return
+      preview = true
+      navigation = true
+    }, 140)
+  }
+  function openNavigation() {
+    clearTimeout(hover)
+    preview = false
+    navigation = true
+  }
   // The drawer's dot and badges follow workspace state; the open drawer reads at once.
+  // Merely crossing the rail reuses the already authorized snapshot.
   $effect(() => {
-    if (ws.receivedAt && ws.data && !ws.stale) attention.refresh(navigation)
+    if (ws.receivedAt && ws.data && !ws.stale) attention.refresh(untrack(() => navigation && !preview))
+  })
+  $effect(() => {
+    if (navigation && !preview) untrack(() => attention.refresh(true))
   })
   let drawerLevel = $derived(attention.levels.drawer)
   let projectSettings = $derived((ws.project && attention.levels.projectSettings[ws.project.id]) || 'none')
@@ -120,6 +141,7 @@
     if (planningTabs.includes(ws.route.tab) && !ws.route.outputs) void loadPlanning().catch(() => {})
     window.addEventListener('subfloor:check-in', trayCheckIn)
     return () => {
+      clearTimeout(hover)
       window.removeEventListener('subfloor:check-in', trayCheckIn)
       stopAttention()
       stop()
@@ -149,7 +171,7 @@
       aria-label={showWorkspace ? 'Switch project, current project ' + ws.project!.name : 'Open navigation'}
       aria-describedby={ws.data?.invitations.length ? 'navigation-status navigation-invitations' : 'navigation-status'}
       title={(showWorkspace ? 'Open navigation · ' + ws.project!.name : 'Open navigation') + ' · ' + levelLabels[drawerLevel]}
-      onclick={() => navigation = true}>
+      onclick={openNavigation}>
       <Lockup size={compact.current ? 23 : 26} idle><Badge level={drawerLevel} decorative/></Lockup>
       <span id="navigation-status" hidden>{levelLabels[drawerLevel]}</span>
       {#if showWorkspace}
@@ -199,7 +221,7 @@
       {#if canCheck}
         <HeaderCount blocked={stopped} you={questions} blockedLabel={stopped + (stopped === 1 ? ' needs attention now' : ' need attention now')}
           youLabel={questions + (questions === 1 ? ' question for you' : ' questions for you')}
-          onselect={kind => { if (kind === 'you' || attention.levels.exposure !== 'none' || attention.levels.evidence !== 'none') checking = true; else navigation = true }}/>
+          onselect={kind => { if (kind === 'you' || attention.levels.exposure !== 'none' || attention.levels.evidence !== 'none') checking = true; else openNavigation() }}/>
         <Button size="sm" class={['check-in', {waiting: questions > 0}]} aria-label="Check in" aria-haspopup="dialog"
           aria-expanded={checking} aria-describedby={questions ? 'question-count' : undefined}
           title="Check in on this server" onclick={() => checking = true}>
@@ -210,6 +232,10 @@
       {#if ws.data}<Usage showUsage={showWorkspace}/>{/if}
     </div>
   </header>
+  {#if showWorkspace && !ws.loading && !ws.error}
+    <button class="project-rail" aria-label="Switch projects" aria-haspopup="dialog" aria-expanded={navigation}
+      onpointerenter={peek} onpointerleave={() => clearTimeout(hover)} onclick={openNavigation}></button>
+  {/if}
   <UpdateResult/>
 
   {#if ws.error && !ws.loading}
@@ -338,9 +364,11 @@
 </div>
 
 {#if navigation}
-  <NavigationDrawer close={() => navigation = false}
+  {#key preview}
+  <NavigationDrawer {preview} close={() => navigation = false}
     add={() => { navigation = false; adding = true }}
     invite={() => { navigation = false; invitations = true }}/>
+  {/key}
 {/if}
 
 {#if checking && canCheck}
@@ -375,6 +403,16 @@
 
 <style>
   .shell { display: flex; flex-direction: column; height: 100% }
+  .project-rail {
+    position: fixed; inset: var(--header-height) auto 0 0; width: 10px; padding: 0;
+    background: var(--rail); border-right: 1px solid var(--line); z-index: 3;
+  }
+  .project-rail::before { content: ''; width: 3px; height: 46px; border-radius: 2px; background: var(--line-2) }
+  .project-rail:hover::before, .project-rail:focus-visible::before { background: var(--blue-text) }
+  .project-rail:focus-visible { outline-offset: -2px }
+  @media (pointer: coarse) {
+    .project-rail { width: 14px; background: transparent; border: 0 }
+  }
   header {
     flex: none;
     display: grid;
