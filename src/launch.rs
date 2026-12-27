@@ -129,12 +129,6 @@ const SWITCHES: &[Switch] = &[
         grant: false,
     },
     Switch {
-        key: "wake",
-        field: "wake_on_jobs",
-        kinds: &[Kind::Quick],
-        grant: false,
-    },
-    Switch {
         key: "merge",
         field: "merge_approved",
         kinds: &[Kind::Mini, Kind::Sprint],
@@ -1091,7 +1085,7 @@ mod tests {
                 "Live drive is not set up on this dev target. Left off.",
                 "“repair” is on or off. Left as it was.",
                 "“turbo” is not a launch option.",
-                "“wake” does not apply to a sprint.",
+                "“wake” is not a launch option.",
             ]
         );
         let closed = Feature::Closed(7, "shipped".into());

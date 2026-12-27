@@ -109,9 +109,6 @@ fn project_devops_has_a_closed_list() {
         json!({"action":"request","kind":"vm","platform":"linux"}),
         json!({"action":"cancel"}),
         json!({"action":"message","to":"ADM","kind":"info","body":"Ready"}),
-        json!({"action":"test_box","target":"m1","do":"check"}),
-        json!({"action":"test_box","target":"m1","do":"restart"}),
-        json!({"action":"test_box","target":"m1","do":"reset"}),
     ];
     for op in allowed {
         assert!(action(op.clone()).allowed(Who::Project), "{op}");
@@ -131,6 +128,9 @@ fn project_devops_has_a_closed_list() {
 }
 
 const SERVER_ONLY: &[&str] = &[
+    r#"{"action":"test_box","target":"m1","do":"reset"}"#,
+    r#"{"action":"test_box","target":"m1","do":"restart"}"#,
+    r#"{"action":"test_box","target":"m1","do":"check"}"#,
     r#"{"action":"enroll","target":"m1"}"#,
     r#"{"action":"pause","target":"m1"}"#,
     r#"{"action":"resume","target":"m1"}"#,
@@ -157,6 +157,9 @@ fn only_the_owner_reaches_what_cannot_be_undone() {
         json!({"action":"pause","target":"m1"}),
         json!({"action":"offer","target":"m1","request":"r1"}),
         json!({"action":"test_box","target":"m1","do":"reset"}),
+        json!({"action":"test_box","target":"m1","do":"prepare"}),
+        json!({"action":"test_box","target":"m1","do":"update"}),
+        json!({"action":"test_box","target":"m1","do":"reboot"}),
         json!({"action":"test_box","target":"m1","do":"recheck"}),
         json!({"action":"box_command","target":"m1","command":"ls"}),
         json!({"action":"trust_device","device":"d1","account":"sfdev"}),

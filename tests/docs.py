@@ -16,6 +16,7 @@ import ops_server
 SKILL = "subfloor-docs"
 MARKER = "$subfloor-docs · Public reference only"
 VM = docs_url("help/tailscale.html#let-devops-enroll-a-trusted-dev-machine")
+SHARED = docs_url("help/tailscale.html#test-boxes")
 LIVE = docs_url("help/admin.html#live-drive")
 FIRST_RUN = docs_url("help/workspace.html#start-the-server-and-connect-an-account")
 
@@ -63,6 +64,8 @@ def before_project(h):
     assert section == cli("/help/admin.html#live-drive")
     assert "SF_PROOF_DIR" in section and section.count("```") % 2 == 0
     assert "sc job start" in cli("background", "test")
+    assert "Let the server connect to Builder?" in cli("private dev machine")
+    assert "Change box account" in cli("onboard a test VM")
     for value in ("../../private-profile", "admin#missing-section", "https://example.test/help/admin.html#live-drive",
                   LIVE + "?private", LIVE.replace("#", "?private#"),
                   "no-such-product-azqx", "é" * 129):
@@ -113,7 +116,8 @@ def before_project(h):
     assert "Done so far for this request" in after and second["answer"].startswith("Local · ")
     for text in (initial, follow):
         assert text.startswith("Subfloor. Role OPS.") and text.count(MARKER) == 1
-        assert VM in text and "Let the server connect to Builder?" in text
+        assert SHARED in text and "tag:sf-test" in text and "Prepare guest" in text
+        assert "Let the server connect to Builder?" not in text and VM not in text
         assert "Current inventory" in text and "one whole JSON object" in text
     assert first["answer"] in follow and not h.request("state")["projects"]
     assert not list((h.state / "worktrees").iterdir())
@@ -171,7 +175,7 @@ def exercise(h, project, fresh):
         assert final["context_stats"]["resumed"] and SKILL not in final["skills"]
         # An Ask's output folder is its own each turn.
         assert "For shareable outputs, use directory " in prompts(h)[-1]
-        delta = "\n".join(line for line in prompts(h)[-1].split("\n")
+        delta = "\n".join(line for line in communication.without_follow_up(prompts(h)[-1]).split("\n")
                           if not line.startswith("For shareable outputs, use directory ")).strip()
         if role == "ADM":
             assert delta.startswith("Current project dev facts\n")

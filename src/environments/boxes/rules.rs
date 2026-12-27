@@ -22,37 +22,6 @@ pub fn may_take(role: &str, kind: &str) -> bool {
     matches!(role, "ADM" | "PLN" | "REV" | "DEV") && matches!(kind, "ask" | "build" | "sprint")
 }
 
-#[derive(Clone, Debug)]
-pub struct Waiter {
-    pub id: Uuid,
-    pub machine: Uuid,
-    pub lane: i16,
-    /// Seconds since the epoch, with sub-second order preserved.
-    pub created: f64,
-}
-
-fn order(a: &Waiter, b: &Waiter) -> std::cmp::Ordering {
-    (a.lane, a.created, a.id)
-        .partial_cmp(&(b.lane, b.created, b.id))
-        .unwrap_or(std::cmp::Ordering::Equal)
-}
-
-/// Waiters for one box in the order they will get it.
-pub fn ordered(machine: Uuid, waiters: &[Waiter]) -> Vec<&Waiter> {
-    let mut mine: Vec<_> = waiters.iter().filter(|w| w.machine == machine).collect();
-    mine.sort_by(|a, b| order(a, b));
-    mine
-}
-
-/// One-based position of a waiter on its box, or None.
-pub fn position(waiters: &[Waiter], id: Uuid) -> Option<usize> {
-    let me = waiters.iter().find(|w| w.id == id)?;
-    ordered(me.machine, waiters)
-        .iter()
-        .position(|w| w.id == id)
-        .map(|i| i + 1)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Preparing,
@@ -189,40 +158,6 @@ pub fn holder(viewer: Viewer, h: &Holder) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn waiter(machine: Uuid, lane: i16, created: f64, n: u128) -> Waiter {
-        Waiter {
-            id: Uuid::from_u128(n),
-            machine,
-            lane,
-            created,
-        }
-    }
-
-    #[test]
-    fn queue_is_fifo_with_the_owner_lane_first() {
-        let a = Uuid::from_u128(100);
-        let b = Uuid::from_u128(200);
-        let waiters = vec![
-            waiter(a, 2, 10.0, 1),
-            waiter(a, 2, 5.0, 2),
-            waiter(b, 2, 1.0, 3),
-            waiter(a, 0, 20.0, 4),
-            waiter(a, 1, 15.0, 5),
-            waiter(a, 2, 5.0, 6),
-        ];
-        let ids: Vec<_> = ordered(a, &waiters)
-            .iter()
-            .map(|w| w.id.as_u128())
-            .collect();
-        // Owner lane first, then upkeep, then runs by arrival; ties by ID.
-        assert_eq!(ids, vec![4, 5, 2, 6, 1]);
-        assert_eq!(position(&waiters, Uuid::from_u128(1)), Some(5));
-        assert_eq!(position(&waiters, Uuid::from_u128(3)), Some(1));
-        assert_eq!(position(&waiters, Uuid::from_u128(9)), None);
-        assert_eq!(lane(crate::auth::LOCAL), 0);
-        assert_eq!(lane("member@example.test"), 2);
-    }
 
     #[test]
     fn leases_end_with_the_run_heartbeat_or_time() {

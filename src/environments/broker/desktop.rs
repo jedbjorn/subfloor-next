@@ -8,6 +8,7 @@
 //! from its first call until its turn ends or it leaves the desktop alone.
 use super::{Grant, State, UNAVAILABLE, Usable, WATCH, connect, finish, listing, no, yes};
 use crate::{
+    environments::boxes::{exclusion, lease},
     relay::{self, Relay},
     research::tool::Reply,
     runner::dev::{Target, withdrawn},
@@ -61,6 +62,7 @@ pub(super) struct Session {
     granted: Option<Target>,
     used: Instant,
     _hold: Hold,
+    _check: Option<exclusion::Check>,
 }
 
 #[derive(Deserialize)]
@@ -121,12 +123,30 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
         }
     };
     let home = &grant.app.cfg.state;
+    // A desktop call must finish before cleanup; its session never
+    // crosses a lease boundary. Paired dev sessions retain their guard.
+    let _using = if target.test_box {
+        Some(lease::using(machine).await)
+    } else {
+        None
+    };
     // Out of the turn's state while in use: a dropped call closes it.
     let open = state.lock().unwrap().desktops.remove(&machine);
     // One that may not go on closes here, before another is opened.
     let open = open.filter(|session| {
-        !target.paused && !target.setup && session.granted.as_ref().is_none_or(|t| t.granted(home))
+        !target.test_box
+            && !target.paused
+            && !target.setup
+            && session.granted.as_ref().is_none_or(|t| t.granted(home))
     });
+    // Reusing a paired desktop skips connect(). Do not let an open
+    // session outlive a tag change or an inventory transition.
+    if open.is_some()
+        && (target.machine.preflight(home).await.is_err() || !grant.still(&target).await)
+    {
+        close("refused").await;
+        return no(UNAVAILABLE);
+    }
     let mut session = match open {
         Some(session) => session,
         None => match start(grant, &target).await {
@@ -148,7 +168,7 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
     let revoked = async {
         loop {
             tokio::time::sleep(WATCH).await;
-            if !grant.still(machine).await {
+            if !grant.still(&target).await {
                 break;
             }
         }
@@ -161,6 +181,9 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
                 () = withdrawn(granted.as_ref(), home) => {}
             }
         } => {
+            if target.test_box {
+                grant.caller().unseen(machine).await;
+            }
             close("stopped").await;
             return no(format!("Stopped: this run may no longer use {name}."));
         }
@@ -168,6 +191,9 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
     let value = match answer {
         Ok(Ok(value)) => value,
         failed => {
+            if target.test_box {
+                grant.caller().unseen(machine).await;
+            }
             close("lost").await;
             let why = match failed {
                 Ok(Err(e)) => format!("{e}."),
@@ -179,7 +205,9 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
         }
     };
     close("exited").await;
-    keep(state, machine, session);
+    if !target.test_box {
+        keep(state, machine, session);
+    }
     if tool.is_empty() {
         return yes(relay::manual(&value));
     }
@@ -201,7 +229,9 @@ async fn start(grant: &Grant, target: &Usable) -> Result<Session, String> {
             "Another run is using the desktop of {name}. Do something else first, then try again."
         ));
     };
-    let granted = target.machine.granted(&grant.app.cfg.state);
+    let granted = (!target.test_box)
+        .then(|| target.machine.granted(&grant.app.cfg.state))
+        .flatten();
     let (mut cmd, _, _check) = connect(grant, target, String::new()).await?;
     cmd.arg(ATTACH);
     match tokio::time::timeout(START, Relay::open(&mut cmd)).await {
@@ -210,6 +240,7 @@ async fn start(grant: &Grant, target: &Usable) -> Result<Session, String> {
             granted,
             used: Instant::now(),
             _hold: hold,
+            _check,
         }),
         Ok(Err(e)) => Err(format!("Desktop control on {name} did not start. {e}")),
         Err(_) => Err(format!("Desktop control on {name} did not start in time.")),

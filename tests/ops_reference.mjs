@@ -103,9 +103,9 @@ export async function reference(page, url, { project, other }, shot) {
   const machine = name => machines.locator('[data-machine="' + name + '"]')
   await machine('Runner Two').waitFor()
   const expected = {
-    Local: [/server/i, null], Builder: [/dev\s*Linux · /i, 'connected'], 'Runner Two': [/dev\s*Linux/i, 'connected'],
-    'Win Bench': [/dev\s*Windows/i, 'offline'], 'Mac Mini': [/dev\s*macOS/i, 'waiting'], 'Box One': [/test box\s*Linux/i, 'you'],
-    spare: [/tagged\s*Linux · Not added/i, 'connected'], release: [/prod\s*Linux · Off limits/i, 'connected'],
+    Local: [/server/i, null], Builder: [/dev\s*test box\s*Linux · /i, 'connected'], 'Runner Two': [/dev\s*test box\s*Linux/i, 'connected'],
+    'Win Bench': [/dev\s*test box\s*Windows/i, 'offline'], 'Mac Mini': [/dev\s*test box\s*macOS/i, 'waiting'], 'Box One': [/test box\s*Linux/i, 'you'],
+    spare: [/test box\s*Linux/i, 'connected'], release: [/prod\s*Linux · Off limits/i, 'connected'],
   }
   // A long list folds: six rows, then the rest on request.
   assert.equal(await machines.locator('[data-machine]').count(), 6)
@@ -116,7 +116,7 @@ export async function reference(page, url, { project, other }, shot) {
     if (state) assert.equal(await status(machine(name)), state, name)
   }
   assert.match(await machine('Builder').innerText(), new RegExp(project.name))
-  assert.equal(await machine('Mac Mini').getByRole('img').getAttribute('aria-label'), 'Paused · Disk swap · Online')
+  assert.equal(await machine('Mac Mini').getByRole('img').getAttribute('aria-label'), 'Box paused · Online · Paused · Disk swap')
   assert.equal(await machine('Box One').getByRole('img').getAttribute('aria-label'), 'Box needs a look · Reachable · Checked just now')
   // The projects and where each lives.
   const projects = panel.getByRole('region', { name: 'Projects' })

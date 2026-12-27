@@ -12,14 +12,14 @@ use std::{fmt, path::Path, time::Duration};
 use tokio::{process::Command, time::timeout};
 use uuid::Uuid;
 
-const RUNNER: &[u8] = include_bytes!("../../../scripts/subfloor-dev-runner");
+pub(super) const RUNNER: &[u8] = include_bytes!("../../../scripts/subfloor-dev-runner");
 const LINUX: &str = include_str!("enroll/linux.py");
 const CHANGED: &str = "The trusted dev connection changed. Refresh the device selection.";
 const MISMATCH: &str = "Check that the dev machine matches its owner-approved connection.";
 /// Runners earlier servers bundled and installed, by SHA-256. A copy that
 /// still matches one is exactly what a server put there. Add the outgoing
 /// digest here whenever scripts/subfloor-dev-runner changes.
-const INSTALLED_BEFORE: [&str; 8] = [
+const INSTALLED_BEFORE: [&str; 12] = [
     "d5aaf8e4f8fd4bd83ce7044244045076adeb4ead6edc00d778d0faf68535ed39", // 1.0.0
     "98f4d28570b7b73d020c12d6435f9e48cc15cb94ca28f5fd01d58082709a2d64", // 1.1.0
     "aed5d0720cfb6392ff58892ba6accac3a09cfb9b0e3b10e94cd4027848f3e87a", // 1.2.0
@@ -28,6 +28,10 @@ const INSTALLED_BEFORE: [&str; 8] = [
     "4a83947ffbd03927a75f8a4019981d67bb8b9b373b91cceda971cbec3687ed8e", // 1.5.0
     "78117aef3bb97251f36533be272448c390774cbb86054ed9c3fc5d1fab214039", // 1.5.1
     "b563aefd26a02d9f5d1b486232af00e90697fb76f9d3c331daac27e01d8cfe4c", // 1.6.0
+    "fe040f9ec9686467a1a298d206dd7424ec2ffd03eb8fd2f13940a062aeafd895", // 1.7.0 (alpha.25 and alpha.26)
+    "be2df9779b7ffdb386b1ecb7fff83c8190b2d79a474cafed344914f8ac4cb749", // 1.7.1
+    "16ae22649dcc624694439fca19aad0bfa8348570a98605703574466303e04783", // 1.7.2
+    "8d541dd84275beabfe25886bb09cd7642c3122cdfe206d376afaed3c2a3c20ba", // 1.7.2
 ];
 
 /// The bundled runner's version, as it reports itself.
@@ -43,6 +47,20 @@ fn digest() -> String {
     format!("{:x}", Sha256::digest(RUNNER))
 }
 
+/// A normal call can only run the exact current bundle. Only setup under
+/// the host reservation can install or replace it, on Linux or a tagged Mac.
+pub(super) fn tagged_run() -> String {
+    format!("/usr/bin/python3 -IS -c '{LINUX}' run {} tagged", digest())
+}
+
+pub(super) fn tagged_install(state: &Path, machine: Uuid) -> String {
+    format!(
+        "/usr/bin/python3 -IS -c '{LINUX}' install {} {} tagged",
+        digest(),
+        previous_digests(state, machine)
+    )
+}
+
 /// What this server installed on a machine, kept in its private state.
 fn pin_path(state: &Path, machine: Uuid) -> std::path::PathBuf {
     state.join("runner-pins").join(machine.to_string())
@@ -54,7 +72,16 @@ fn read_pin(state: &Path, machine: Uuid) -> Option<String> {
     (pin.len() == 64 && pin.bytes().all(|c| c.is_ascii_hexdigit())).then(|| pin.to_owned())
 }
 
-fn write_pin(state: &Path, machine: Uuid) -> Result<()> {
+fn previous_digests(state: &Path, machine: Uuid) -> String {
+    let mut pins = INSTALLED_BEFORE.join(",");
+    if let Some(pin) = read_pin(state, machine) {
+        pins.push(',');
+        pins.push_str(&pin);
+    }
+    pins
+}
+
+pub(super) fn write_pin(state: &Path, machine: Uuid) -> Result<()> {
     use std::{
         fs,
         io::Write,
@@ -252,7 +279,7 @@ impl Target {
                 Some("tools") =>
                     "Install Git and a POSIX shell on the Linux dev account and retry.",
                 Some("account") =>
-                    "Check that the dedicated Linux account is unprivileged and its runner files are private and link-free.",
+                    "Check that the Linux account has a nonzero UID and its runner files are private and link-free.",
                 _ =>
                     "Check the verified SSH host key, dedicated dev account and /usr/bin/python3, then retry.",
             });
@@ -275,14 +302,14 @@ impl Target {
             self.install && machine.target.as_ref() == Some(self) && self.matches(machine),
             MISMATCH
         );
-        let mut pins: Vec<String> = INSTALLED_BEFORE.iter().map(|p| p.to_string()).collect();
-        pins.extend(read_pin(state, machine.id));
+        let pins = previous_digests(state, machine.id);
         let mut data = serde_json::to_vec(
             &json!({"protocol":1, "operation":"upgrade", "machine":machine.id}),
         )?;
         data.push(b'\n');
         data.extend_from_slice(RUNNER);
-        let mut cmd = self.command(state, machine, "upgrade", Some(&pins.join(",")))?;
+        machine.preflight(state).await?;
+        let mut cmd = self.command(state, machine, "upgrade", Some(&pins))?;
         let (status, out, _) = timeout(
             Duration::from_secs(15),
             process::execute(&mut cmd, &data, |p| process::capture(p, 1024)),
@@ -386,12 +413,10 @@ impl Machine {
         Ok(opted)
     }
 
-    pub(super) async fn preflight(&self, state: &Path) -> Result<Option<Target>> {
+    pub(crate) async fn preflight(&self, state: &Path) -> Result<Option<Target>> {
         let target = self.target(state)?;
-        if target.is_some() {
-            let (available, why) = self.availability(true).await;
-            ensure!(available == Some(true), why);
-        }
+        let (available, why) = self.availability(state, target.is_some()).await;
+        ensure!(available == Some(true), why);
         Ok(target)
     }
 }

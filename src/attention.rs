@@ -166,9 +166,6 @@ fn research_items(not_ready: bool) -> Vec<Item> {
     }]
 }
 
-/// One red item per test box that needs a look: changes left after a run,
-/// saved credentials, a box the host could not check, or a snapshot box
-/// whose reset stopped or has an unknown outcome.
 /// What waits for the owner in DevOps itself: a connection to approve, or a
 /// question it asked.
 fn devops_items(approvals: i64, questions: i64) -> Vec<Item> {
@@ -190,6 +187,7 @@ fn devops_items(approvals: i64, questions: i64) -> Vec<Item> {
     .collect()
 }
 
+/// One actionable issue per box, without project or machine details.
 fn box_items(reasons: &[String]) -> Vec<Item> {
     reasons
         .iter()
@@ -197,6 +195,7 @@ fn box_items(reasons: &[String]) -> Vec<Item> {
             area: "server",
             source: match reason.as_str() {
                 "credentials" => "test-box-credentials",
+                "access" | "setup" | "capability" => "test-box-setup",
                 "unknown" | "reset_failed" | "no_answer" | "no_client" | "not_let_in" => {
                     "test-box-reset"
                 }
@@ -556,6 +555,9 @@ mod tests {
             "unreachable",
             "unknown",
             "reset_failed",
+            "access",
+            "setup",
+            "capability",
         ]
         .map(String::from);
         assert_eq!(
@@ -565,7 +567,10 @@ mod tests {
                 ("server", "test-box-credentials", Level::Red),
                 ("server", "test-box-changes", Level::Red),
                 ("server", "test-box-reset", Level::Red),
-                ("server", "test-box-reset", Level::Red)
+                ("server", "test-box-reset", Level::Red),
+                ("server", "test-box-setup", Level::Red),
+                ("server", "test-box-setup", Level::Red),
+                ("server", "test-box-setup", Level::Red)
             ]
         );
         assert!(box_items(&[]).is_empty());

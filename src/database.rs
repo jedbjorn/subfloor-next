@@ -29,6 +29,27 @@ mod tests {
         task::Poll,
     };
 
+    #[tokio::test]
+    async fn migration_numbers_are_unique() {
+        // Read the directory on each run. A newly added file alone may not
+        // cause Cargo to rebuild the migrations embedded in the daemon.
+        let migrations = sqlx::migrate::Migrator::new(std::path::Path::new("migrations"))
+            .await
+            .unwrap();
+        let mut versions = std::collections::HashMap::new();
+        for migration in migrations
+            .iter()
+            .filter(|m| m.migration_type.is_up_migration())
+        {
+            if let Some(other) = versions.insert(migration.version, &migration.description) {
+                panic!(
+                    "Migration {:04} is used by both {other} and {}",
+                    migration.version, migration.description
+                );
+            }
+        }
+    }
+
     /// Drops `work` where it waits for the `polls`-th time, as axum drops a
     /// handler whose client went away. False when it finished before that.
     async fn dropped_at(polls: usize, work: impl Future) -> bool {

@@ -1,5 +1,5 @@
-//! A release goes step by step, and each step can run again: after a restart
-//! of the server, or when someone lets a failed one go on.
+//! A restart can continue a test plan, but cannot authorize a second
+//! execution of an interrupted test.
 use super::plan::{FILE, On, Plan, SIGNATURE, SIGNERS, SUMS, Step, name};
 use crate::{
     App,
@@ -143,6 +143,29 @@ pub(super) fn folder(app: &App, id: Uuid) -> PathBuf {
 }
 
 pub async fn recover(app: &App) -> sqlx::Result<()> {
+    // A lease can already be gone. An exit receipt survives a crash
+    // between seeing the result and recording the release's final status.
+    let mut tx = app.db.begin().await?;
+    sqlx::query(
+        "UPDATE box_release_actions SET state='uncertain',finished_at=now() WHERE state='started'",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "WITH stopped AS (
+            SELECT DISTINCT ON (v.id) v.id,a.state,a.code
+            FROM releases v JOIN box_release_actions a ON a.release_id=v.id
+            WHERE v.status='running' AND v.step='test'
+              AND a.started_at>=coalesce(v.started_at,'-infinity')
+              AND (a.state<>'exited' OR a.code IS DISTINCT FROM 0
+                   OR (a.action='test' AND (a.test_index IS NULL OR a.test_batch IS DISTINCT FROM v.test_batch)))
+            ORDER BY v.id,a.id DESC)
+         UPDATE releases v SET status='failed',finished_at=now(),detail=NULL,
+            problem=CASE WHEN s.state='exited' AND s.code<>0
+                THEN 'Release testing failed (exit '||s.code||'). Check the log before retrying.'
+                ELSE 'The release test operation was not confirmed. Check its effects before retrying.' END
+         FROM stopped s WHERE v.id=s.id"
+    ).execute(&mut *tx).await?;
     sqlx::query(
         "UPDATE releases SET crashes=next_crash(crashes,started_at),
             status=CASE WHEN next_crash(crashes,started_at)>=$1 THEN 'failed' ELSE 'waiting' END,
@@ -151,9 +174,9 @@ pub async fn recover(app: &App) -> sqlx::Result<()> {
          WHERE status='running'",
     )
     .bind(crate::resume::MOST)
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    tx.commit().await
 }
 
 /// Built files stay until the release is published or cleaned up, a month at
@@ -218,7 +241,7 @@ async fn next(app: &App, running: usize) -> sqlx::Result<Option<Uuid>> {
     let stopped = sqlx::query_scalar::<_, Uuid>(
         "SELECT v.id FROM releases v WHERE status IN ('waiting','held','failed') AND (cancel_requested
             OR (status<>'failed' AND NOT EXISTS(
-                SELECT FROM members m WHERE m.project_id=v.project_id AND m.login=v.login)))
+                SELECT FROM members m WHERE m.project_id=v.project_id AND m.login=v.login AND m.grant_id=v.grant_id)))
             AND (retry_at IS NULL OR retry_at<=now())",
     )
     .fetch_all(&app.db)
@@ -249,8 +272,9 @@ async fn next(app: &App, running: usize) -> sqlx::Result<Option<Uuid>> {
             continue;
         }
         let claimed = sqlx::query(
-            "UPDATE releases SET status='running',started_at=now(),problem=NULL,findings=NULL,retry_at=NULL
-             WHERE id=$1 AND status='waiting' AND NOT cancel_requested",
+            "UPDATE releases v SET status='running',started_at=now(),problem=NULL,findings=NULL,retry_at=NULL
+             WHERE id=$1 AND status='waiting' AND NOT cancel_requested
+               AND EXISTS(SELECT FROM members m WHERE m.project_id=v.project_id AND m.login=v.login AND m.grant_id=v.grant_id)",
         )
         .bind(id)
         .execute(&app.db)
@@ -346,10 +370,13 @@ async fn drive(app: &App, id: Uuid, mut stopping: watch::Receiver<bool>) -> sqlx
         // A stop that came while the step ended still counts: the next one may
         // be one that no click interrupts.
         let moved = sqlx::query(
-            "UPDATE releases SET step=$2,detail=NULL,tries=0 WHERE id=$1 AND NOT cancel_requested",
+            "UPDATE releases v SET step=$2,detail=NULL,tries=0 WHERE id=$1 AND NOT cancel_requested
+                AND ($3 OR EXISTS(SELECT FROM members m WHERE m.project_id=v.project_id
+                    AND m.login=v.login AND m.grant_id=v.grant_id))",
         )
         .bind(id)
         .bind(next)
+        .bind(firm)
         .execute(&app.db)
         .await?;
         if moved.rows_affected() == 0 {
@@ -371,24 +398,31 @@ async fn drive(app: &App, id: Uuid, mut stopping: watch::Receiver<bool>) -> sqlx
             work.end("failed", Some(&text), &[]).await
         }
         Halt::Problem(text, findings) => {
+            // A lease can observe a revocation before the stop watcher.
+            if work.row.step == "test" && stopped(app, id).await? {
+                return work.clean_up().await;
+            }
             work.log(&format!("\n{text}\n"));
             work.end("failed", Some(&text), &findings).await
         }
     }
 }
 
-/// Ends when someone stopped this release or its owner left the project.
-async fn asked_to_stop(app: &App, id: Uuid) {
-    loop {
-        let stopped = sqlx::query_scalar::<_, bool>(
+async fn stopped(app: &App, id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar::<_, bool>(
             "SELECT cancel_requested OR NOT EXISTS(
-                SELECT FROM members m WHERE m.project_id=v.project_id AND m.login=v.login)
+                SELECT FROM members m WHERE m.project_id=v.project_id AND m.login=v.login AND m.grant_id=v.grant_id)
              FROM releases v WHERE id=$1",
         )
         .bind(id)
         .fetch_optional(&app.db)
-        .await;
-        if matches!(stopped, Ok(None | Some(true))) {
+        .await.map(|row| row.unwrap_or(true))
+}
+
+/// Ends when someone stopped this release or its owner left the project.
+async fn asked_to_stop(app: &App, id: Uuid) {
+    loop {
+        if matches!(stopped(app, id).await, Ok(true)) {
             return;
         }
         sleep(Duration::from_secs(1)).await;
@@ -704,7 +738,8 @@ impl Work {
     }
 
     async fn record(&mut self, files: Vec<Built>) -> Outcome {
-        sqlx::query("UPDATE releases SET files=$2 WHERE id=$1")
+        sqlx::query("UPDATE releases SET files=$2,
+            test_batch=CASE WHEN step='build' THEN gen_random_uuid() ELSE test_batch END WHERE id=$1")
             .bind(self.row.id)
             .bind(Json(&files))
             .execute(&self.app.db)
@@ -755,7 +790,20 @@ impl Work {
     async fn test(&mut self) -> Outcome {
         self.whole()?;
         let plan = self.plan()?;
-        let (here, there): (Vec<_>, Vec<_>) = plan.test.iter().partition(|s| s.on == On::Server);
+        // Use the position in the saved plan, before partitioning. Two
+        // tests can have the same display name, or even the same command.
+        let passed = sqlx::query_scalar::<_, i32>(
+            "SELECT a.test_index FROM releases v JOIN box_release_actions a
+             ON a.release_id=v.id AND a.test_batch=v.test_batch
+             WHERE v.id=$1 AND a.test_index IS NOT NULL AND a.state='exited' AND a.code=0",
+        )
+        .bind(self.row.id)
+        .fetch_all(&self.app.db)
+        .await?;
+        let (here, there): (Vec<_>, Vec<_>) = (0i32..)
+            .zip(&plan.test)
+            .filter(|(index, _)| !passed.contains(index))
+            .partition(|(_, s)| s.on == On::Server);
         if !here.is_empty() {
             let copy = self.copy().await?;
             let commit = self.row.commit_id.clone().ok_or(Halt::Back("check"))?;
@@ -763,13 +811,12 @@ impl Work {
                 .checks(self.repo_path(), &commit)
                 .await
                 .map_err(|e| stop(format!("{e:#}")))?;
-            for step in here {
-                self.here(&copy, step, Some(&self.files()), tests.as_ref())
-                    .await?;
+            for (index, step) in here {
+                self.here(&copy, step, Some(index), tests.as_ref()).await?;
             }
         }
         if !there.is_empty() {
-            self.on_box(&there).await?;
+            self.on_box(&there, plan.test_box.as_ref()).await?;
         }
         Ok(())
     }
@@ -779,16 +826,34 @@ impl Work {
         &self,
         copy: &release::Copy,
         step: &Step,
-        files: Option<&Path>,
+        test_index: Option<i32>,
         tests: Option<&crate::test_files::Set>,
     ) -> Outcome {
         self.now(Some(&step.name)).await?;
         self.log(&format!("\n== {}\n", step.name));
-        let mut cmd = copy.command(&step.run, &self.env(), files, tests)?;
+        let files = test_index.map(|_| self.files());
+        let mut cmd = copy.command(&step.run, &self.env(), files.as_deref(), tests)?;
         let (reader, writer) = std::io::pipe().context("pipe")?;
         let mut out =
             tokio::net::unix::pipe::Receiver::from_owned_fd(std::os::fd::OwnedFd::from(reader))
                 .context("pipe")?;
+        // Server tests precede box tests in the same plan. Do not replay
+        // them after a crash on the guest either.
+        let receipt = if let Some(index) = test_index {
+            Some(sqlx::query_scalar::<_,i64>(
+                "INSERT INTO box_release_actions(release_id,machine_id,action,test_batch,test_index)
+                 SELECT id,$2,'test',test_batch,$3 FROM releases v
+                 WHERE id=$1 AND status='running' AND NOT cancel_requested
+                   AND EXISTS(SELECT FROM members m WHERE m.project_id=v.project_id
+                       AND m.login=v.login AND m.grant_id=v.grant_id)
+                   AND NOT EXISTS(SELECT FROM box_release_actions a WHERE a.test_batch=v.test_batch
+                       AND a.test_index=$3 AND (a.state IN ('started','uncertain','timed_out') OR a.code=0))
+                 RETURNING id"
+            ).bind(self.row.id).bind(crate::environments::HERE).bind(index)
+                .fetch_one(&self.app.db).await?)
+        } else {
+            None
+        };
         let mut child = cmd
             .stdin(Stdio::null())
             .stdout(writer.try_clone().context("pipe")?)
@@ -808,6 +873,10 @@ impl Work {
         }
         let status = timeout(SILENT, child.wait()).await.map_err(|_| hangs())?;
         let status = status.context("wait for a step")?;
+        if let Some(id) = receipt {
+            sqlx::query("UPDATE box_release_actions SET state='exited',code=$2,finished_at=now() WHERE id=$1")
+                .bind(id).bind(status.code()).execute(&self.app.db).await?;
+        }
         if status.success() {
             return Ok(());
         }
@@ -819,8 +888,18 @@ impl Work {
         stop(format!("{name} failed{code}. The log has the reason."))
     }
 
-    async fn on_box(&self, steps: &[&Step]) -> Outcome {
-        self.now(Some("Waiting for a test box")).await?;
+    async fn on_box(&self, steps: &[(i32, &Step)], needs: Option<&boxes::Requirements>) -> Outcome {
+        let detail = needs.map_or_else(
+            || "Waiting for a test box".to_owned(),
+            |r| {
+                let arch = r
+                    .arch
+                    .as_ref()
+                    .map_or_else(String::new, |arch| format!(" {arch}"));
+                format!("Waiting for a compatible {}{arch} test box", r.platform)
+            },
+        );
+        self.now(Some(&detail)).await?;
         let why: String = format!("Release {}", self.row.version)
             .chars()
             .take(80)
@@ -831,6 +910,7 @@ impl Work {
             &self.row.login,
             self.row.id,
             &why,
+            needs,
         )
         .await?
         .map_err(stop)?;
@@ -840,7 +920,7 @@ impl Work {
         result
     }
 
-    async fn use_box(&self, held: &boxes::TestBox, steps: &[&Step]) -> Outcome {
+    async fn use_box(&self, held: &boxes::TestBox, steps: &[(i32, &Step)]) -> Outcome {
         self.now(Some("Sending the files to the test box")).await?;
         let files: Vec<_> = self
             .row
@@ -852,16 +932,16 @@ impl Work {
         if !held.put(self.repo_path(), commit, &files).await? {
             return Err(stop("The test box did not take the files. Try again."));
         }
-        for step in steps {
+        for &(index, step) in steps {
             self.now(Some(&step.name)).await?;
             self.log(&format!("\n== {}\n", step.name));
-            let (output, code) = held.run(&step.run, &self.env()).await?;
+            let (output, code) = held.run(index, &step.run, &self.env()).await?;
             self.log(&output);
             match code {
                 Some(0) => {}
                 None => {
                     return Err(stop(format!(
-                        "The connection to the test box ended during {}. Try again.",
+                        "The connection ended during {}. Check what ran before starting a new release.",
                         step.name
                     )));
                 }
@@ -943,4 +1023,63 @@ fn fingerprint(path: &Path) -> std::io::Result<Built> {
         size,
         sha256: format!("{:x}", sum.finalize()),
     })
+}
+
+/// Run inside the handoff fixture, with its real queue and simulated guest.
+/// Neither recovery nor the test phase needs to publish anything.
+#[cfg(test)]
+pub(crate) async fn test_recovery(app: &App, project: Uuid, commit: &str) {
+    let steps = serde_json::json!({"build":[],"files":["fixture"],"test":[
+        {"name":"same","on":"test box","run":"exit 0"},
+        {"name":"same","on":"test box","run":"exit 0"},
+        {"name":"same","on":"test box","run":"exit 7"}
+    ]});
+    let id:Uuid = sqlx::query_scalar(
+        "INSERT INTO releases(project_id,login,version,notes,prerelease,repository,status,step,started_at,commit_id,steps,grant_id)
+         SELECT $1,'local','steps','',true,'fixture','running','test',now(),$2,$3,grant_id FROM members
+         WHERE project_id=$1 AND login='local' RETURNING id"
+    ).bind(project).bind(commit).bind(steps).fetch_one(&app.db).await.unwrap();
+    let mut work = load(app, id).await.unwrap().unwrap();
+    private_dir(&work.files()).unwrap();
+    let file = work.files().join("fixture");
+    fs::write(&file, b"artifact").unwrap();
+    assert!(work.record(vec![fingerprint(&file).unwrap()]).await.is_ok());
+    let held = boxes::take(app, project, "local", id, "Restart between tests", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(held.put(work.repo_path(), commit, &[file]).await.unwrap());
+    assert_eq!(held.run(0, "exit 0", &[]).await.unwrap().1, Some(0));
+    // Admission also guards against a stale caller bypassing the plan filter.
+    assert!(held.run(0, "exit 8", &[]).await.is_err());
+    held.release().await;
+    // Lose the worker between successful steps. Resume the saved plan.
+    recover(app).await.unwrap();
+    sqlx::query_scalar::<_, Uuid>(
+        "UPDATE releases SET status='running',started_at=now()
+        WHERE id=$1 AND status='waiting' RETURNING id",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let mut work = load(app, id).await.unwrap().unwrap();
+    let result = timeout(Duration::from_secs(30), work.test()).await.unwrap();
+    assert!(matches!(result,Err(Halt::Problem(ref text,_)) if text.contains("exit 7")));
+    // Lose the worker after recording exit 7 but before Work::end.
+    recover(app).await.unwrap();
+    let observed:Vec<(i32,i32)>=sqlx::query_as(
+        "SELECT test_index,code FROM box_release_actions WHERE release_id=$1 AND action='test' ORDER BY id"
+    ).bind(id).fetch_all(&app.db).await.unwrap();
+    assert_eq!(observed, [(0, 0), (1, 0), (2, 7)]);
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT status='failed' AND problem LIKE '%exit 7%'
+        FROM releases WHERE id=$1"
+        )
+        .bind(id)
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+    );
 }

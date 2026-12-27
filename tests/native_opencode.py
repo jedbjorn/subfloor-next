@@ -54,8 +54,10 @@ BRAVE = "BSA-test-native-brave-1f3e5d"
 REFUSED = "That address is not on the public internet."
 RESEARCH = []
 PORTS = {}
-# The daemon's lead tools, as OpenCode names a config MCP server's tools.
+# A project can request a shared guest before any machine is attached.
+# These are the exact tools for an eligible project lead, including on Local.
 LEAD_TOOLS = {"subfloor_subfloor_docs", "subfloor_research", "subfloor_research_result",
+              "subfloor_machine_output", "subfloor_run_on_machine", "subfloor_test_box",
               "subfloor_project_records", "subfloor_update_project_record", "subfloor_sf_question"}
 LEAD = "Look up how jobs work, then research what example.com is for."
 LONG = "Wait for the slow research to finish."

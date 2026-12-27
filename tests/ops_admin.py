@@ -7,6 +7,7 @@ import time
 import uuid
 
 import opencode
+import testbox
 
 
 # Retain the normal fixture checks on harness permissions and handshakes.
@@ -18,6 +19,10 @@ choices = json.loads(answers.read_text()) if answers.exists() else {}
 request = request.split("\nActive work. You manage ")[0].rstrip("\n")
 if choices and request.startswith("The person went through your questions"):
     choices[request] = "I go on with that."
+if choices and request.startswith("Check the background job results"):
+    jobs = json.loads(subprocess.check_output(["sc", "job", "list", "--json"]))["jobs"]
+    job, = jobs
+    choices[request] = subprocess.check_output(["sc", "job", "tail", str(job["id"])], text=True).strip()
 # So do the files that came with it.
 if request.split("\n\nFiles the person added")[0] in choices:
     request = request.split("\n\nFiles the person added")[0]
@@ -46,6 +51,8 @@ if request.split("\n\nFiles the person added")[0] in choices:
         answer = envelope(response)
     else:
         answer = fixture_questions.put(response.replace("<turn>", handle), prompt, can_ask, machine_call)
+    if request == "What is Local?":
+        subprocess.check_output(["sc", "job", "start", "--label", "Inspect Local", "--", "echo", "Local job ran"])
     # A perfectly shaped proposal outside the final message is inert.
     if handles:
         decoy = envelope({"action":"request","kind":"vm","platform":"windows"})
@@ -122,22 +129,48 @@ def provider(h):
     h.env["SF_CODEX"] = str(codex)
 
 
-def online(h, up=True):
-    """The fixture tailnet: Builder is a tag:sf-test device reached by its tailnet name."""
-    (h.state / "tailnet").write_text(json.dumps({"BackendState": "Running", "Peer": {"builder": {
-        "HostName": "guest", "DNSName": "guest.example.ts.net.", "OS": "linux",
-        "Tags": ["tag:sf-test"], "Online": up}}}))
+GUEST = "guest.example.ts.net"
+SERVER = {"ID": "node-server", "DNSName": "server.example.ts.net."}
+
+
+def tailnet():
+    return {"BackendState": "Running", "Self": SERVER, "Peer": {"builder": {
+        "ID": "node-builder", "HostName": "guest", "DNSName": GUEST + ".", "OS": "linux",
+        "Tags": ["tag:sf-test"], "Online": True}}}
+
+
+def publish_status(h, status):
+    temporary = h.state / "tailnet.new"
+    temporary.write_text(json.dumps(status))
+    temporary.replace(h.state / "tailnet")
+
+
+def discover(h):
+    """Let the host discover the tagged guest before trusted registration."""
+    publish_status(h, tailnet())
+    machine = testbox.discovered(h, GUEST)
+    assert h.sql("SELECT m.runner='' AND b.peer_id='node-builder' AND b.state='idle' "
+                 "AND NOT EXISTS (SELECT FROM project_environments e WHERE e.machine_id=m.id) "
+                 "FROM dev_machines m JOIN test_boxes b ON b.machine_id=m.id "
+                 f"WHERE m.id='{machine}'") == "t"
+    assert not (h.state / "contact").exists() and not (h.state / "ssh.log").exists()
+    return machine
 
 
 def transport(h):
     h.state.mkdir(mode=0o700, exist_ok=True)
-    (h.state / "guest").mkdir(mode=0o700)
-    script = h.state / "fixture-transport"
-    script.write_bytes((h.ROOT / "tests/ops_transport.py").read_bytes())
-    script.chmod(0o700)
-    online(h)
+    publish_status(h, {"BackendState": "Running", "Self": SERVER, "Peer": {}})
+    # The explicitly pinned runner and the host's test account see the same guest disk.
+    disk = h.state / "boxes" / GUEST
+    testbox.make_box(disk)
+    (disk / "home/sfdev").mkdir(mode=0o700)
+    (h.state / "guest").symlink_to(disk / "home/sfdev")
+    for name, source in (("fixture-transport", "ops_transport.py"), ("box-ssh", "testbox_transport.py")):
+        script = h.state / name
+        script.write_bytes((h.ROOT / "tests" / source).read_bytes())
+        script.chmod(0o700)
     for key in ("SF_DEV_SSH", "SF_TAILSCALE"):
-        h.env[key] = str(script)
+        h.env[key] = str(h.state / "fixture-transport")
 
 
 def install(h):
@@ -164,12 +197,13 @@ def git(repo, *args):
                                     "-c", "core.hooksPath=/dev/null", *args], cwd=repo, text=True).strip()
 
 
-def post_export(h, project):
-    # This project has an assigned, paired machine and no add-ons. One status
+def post_export(h, project, machine):
+    # This project uses a paired runner and no add-ons. One status
     # inspection at setup, another before export, then a final tailnet preflight.
     script = Path(h.env["SF_TAILSCALE"])
     assert script == Path(h.env["SF_DEV_SSH"]) == h.state / "fixture-transport"
-    original = script.read_bytes()
+    arm = h.state / "baseline-arm"
+    offline = h.state / "baseline-offline"
     trace = h.state / "baseline-trace"
     gate = h.state / "baseline-gate"
     answers = h.fixture_home / "ops-answers.json"
@@ -184,44 +218,44 @@ def post_export(h, project):
             role="ADM", kind="ask", prompt=prompt, setup=True, request_id=str(uuid.uuid4()),
             selection={"provider":"codex","workload":"question"}, **extra))
 
+    trace.write_text("")
     checked = h.wait_for(submit("Check clean HEAD"), "complete", project)
     assert "Verification passed" in checked["answer"] and "private-check-output" not in json.dumps(checked)
-    private_copy(script, script, "args = sys.argv[1:]", """
-import time
-trace = state / "baseline-trace"
-with trace.open("a") as out:
-    print("tailnet" if args[0] == "status" else "ssh", file=out)
-if trace.read_text().split() == ["tailnet", "ssh", "tailnet", "ssh", "tailnet"]:
-    gate = state / "baseline-gate"
-    gate.touch()
-    until = time.monotonic() + 4
-    while gate.exists() and time.monotonic() < until:
-        time.sleep(.01)
-    assert not gate.exists()
-""")
+    assert trace.read_text().split() == ["status", "status", "verify"], trace.read_text()
     try:
         for pause in (True, False):
             trace.write_text("")
+            arm.touch()
             turn = submit("Check once more", conversation_id=checked["conversation_id"])
             until = time.monotonic() + 10
             while not gate.exists() and time.monotonic() < until:
                 time.sleep(.02)
             assert gate.exists(), trace.read_text()
+            assert h.sql("SELECT count(*) FROM box_leases WHERE holder_kind='upkeep' "
+                         f"AND project_id='{project}' AND phase='releasing' AND why='Dev check'") == "1"
             if pause:
-                online(h, False)
+                offline.touch()
             else:
                 h.sql(f"UPDATE members SET role='user' WHERE project_id='{project}' AND login='local';"
                       f"UPDATE members SET role='admin' WHERE project_id='{project}' AND login='local'")
-            gate.unlink()
+            arm.unlink()
             blocked = h.wait_for(turn, "blocked", project)
-            assert trace.read_text().split() == ["tailnet", "ssh", "tailnet", "ssh", "tailnet"]
             assert "Verification passed" not in blocked["answer"]
             assert not h.sql(f"SELECT 1 FROM machine_maintenance WHERE setup_project='{project}'")
-            online(h)
+            gate.unlink()
+            offline.unlink(missing_ok=True)
+            # If the grant disappears, the turn can end while the host is
+            # still returning the guest. Only cleanup may outlive that turn.
+            until = time.monotonic() + 15
+            while phase := h.sql(f"SELECT phase FROM box_leases WHERE machine_id='{machine}'"):
+                assert phase == "releasing" and time.monotonic() < until, phase
+                time.sleep(.05)
+            assert h.sql(f"SELECT live AND state='idle' FROM test_boxes WHERE machine_id='{machine}'") == "t"
+            assert trace.read_text().split() == ["status", "status"], trace.read_text()
         assert "private-check-output" not in (h.fixture_home / "ops-inputs.jsonl").read_text()
     finally:
-        script.write_bytes(original)
-        online(h)
+        for marker in (arm, offline, gate, trace):
+            marker.unlink(missing_ok=True)
     print("✓ Post-export device offline and grant rotation prevented all project transfers", flush=True)
 
 
@@ -254,6 +288,7 @@ def exercise(h, project, fresh, root):
     setup = {"action":"setup", "target":"local", "verify":h.CHECK}
     proposal = submit(reply("Configure Local", setup))
     api(runs, proposal, remote=h.USER, status=403)
+    # A legacy job opt-in must not acquire setup authority, even from ADM.
     for change in ({"role":"DEV"}, {"role":None}, {"request_id":None}, {"request_id":str(uuid.UUID(int=0))},
                    {"kind":"build"}, {"wake_on_jobs":True}, {"live_drive":True}):
         api(runs, {**proposal, **change}, status=400)
@@ -273,11 +308,34 @@ def exercise(h, project, fresh, root):
     assert not first["setup"] and log()[-1]["handle"] == "no-grant"
     assert "No setup operation ran" in first["answer"] and '"operation"' not in first["answer"]
     assert '"observation":"unknown"' in log()[-1]["prompt"] and h.CHECK not in log()[-1]["prompt"]
-    # A question in an admin's ordinary ADM chat just gets its answer.
+    # An admin's keyed ADM Ask receives setup authority, not a second turn
+    # for any detached job the agent starts while advising.
     first = wait(api(runs, submit(reply("What is Local?", "The server itself."), setup=False)), "complete")
     assert first["answer"] == "The server itself." and not first["setup"] and log()[-1]["handle"] != "no-grant"
+    job, = first["jobs"]
+    until = time.monotonic() + 15
+    while (receipt := api(f"jobs/{job['id']}"))["state"] in ("queued", "running"):
+        assert time.monotonic() < until, receipt
+        time.sleep(.1)
+    assert receipt["state"] == "succeeded" and receipt["wake"] == "off" and not receipt["follow_up"], receipt
+    # An unkeyed ADM Ask can follow up, but remains advisory throughout.
+    before = len(log())
+    advise = wait(api(runs, {"role":"ADM", "kind":"ask", "prompt":"What is Local?",
+                             "selection":{"provider":"codex","workload":"question"}}), "complete")
+    cid = advise["conversation_id"]
+    until = time.monotonic() + 15
+    while len(history := api("state?conversation=" + cid)["runs"]) == 1:
+        assert time.monotonic() < until, history
+        time.sleep(.1)
+    parent, child = history
+    assert parent["job_wake"] == "queued" and child["job_parent"] == advise["id"]
+    checked = wait(child, "complete")
+    assert checked["answer"] == "Local job ran" and not checked["setup"] and checked["job_wake"] == "off"
+    advice_log = log()[before:]
+    assert len(advice_log) == 2 and all(r["handle"] == "no-grant" for r in advice_log)
+    assert "Current project dev facts" in advice_log[-1]["prompt"]
     assert sql("SELECT count(*) FROM dev_machines WHERE observation IS NOT NULL") == "0"
-    print("✓ Setup requires a current admin, ADM and a retry key. A question gets just its answer", flush=True)
+    print("✓ Setup requires a current admin, ADM and a retry key. Job follow-up has advice but no setup grant", flush=True)
 
     # A failing project cannot be marked ready by the provider. Fix only
     # the fixture commit, then leave a broken change in its working copy.
@@ -419,6 +477,11 @@ def exercise(h, project, fresh, root):
     asked = guest_turn(submit(reply("Please request PostgreSQL", request)))
     pending = api("machines")["requests"]
     assert len(pending) == 1 and pending[0]["packs"] == ["postgres"]
+    # A full inventory scan during a private request must leave it pending
+    # for the owner. Discovery cannot fulfill it or start a DevOps turn.
+    discovered = discover(h)
+    assert api("machines")["requests"] == pending
+    assert not sql("SELECT 1 FROM ops_requests")
     assert state()["machine_id"] == local and not contact.exists()
     api("state?conversation=" + asked["conversation_id"], status=404)
     guest_turn(submit(reply("Cancel request", {"action":"cancel"}), conversation_id=asked["conversation_id"]))
@@ -451,24 +514,35 @@ def exercise(h, project, fresh, root):
     config.unlink()
     release.touch()
     wait(stale, "blocked")
-    assert not contact.exists() and sql("SELECT count(*) FROM dev_machines") == "1"
+    assert not contact.exists() and not (h.state / "ssh.log").exists()
+    assert sql("SELECT count(*) FROM dev_machines") == "2"
+    assert sql(f"SELECT runner='' FROM dev_machines WHERE id='{discovered}'") == "t"
     trust()
     cancelled = api(runs, submit(reply("Hold cancelled setup", remote)))
     h.await_input(cancelled)
     api("runs/" + cancelled["id"] + "/cancel", {})
     wait(cancelled, "cancelled")
-    assert not contact.exists()
+    assert not contact.exists() and not (h.state / "ssh.log").exists()
+    assert sql(f"SELECT runner='' FROM dev_machines WHERE id='{discovered}'") == "t"
     explicit = submit(reply("Set up Builder with PostgreSQL and use it", remote))
     result = api(runs, explicit)
     row = wait(result, "complete", timeout=60)
     assert api(runs, explicit) == result
-    assert all(t in row["answer"] for t in ("Registered Builder", "pairing", "Attached Builder", head,
+    assert all(t in row["answer"] for t in ("Registered Builder", "pairing", "Prepared Builder for project dev checks.", head,
                                              "Verification passed", "PostgreSQL", "Builder is active")), row
     assert not any(t in log()[-1]["prompt"] or t in row["answer"] for t in
                    ("guest.example.ts.net", "dev-builder", "sfdev", "IdentityFile"))
     assert contact.exists() and sql("SELECT count(*) FROM dev_machines") == "2"
     assert sql("SELECT datname FROM pg_database WHERE datname='subfloor_test'") == ""
     vm = state()["machine_id"]
+    assert vm == discovered
+    assert sql("SELECT m.name='Builder' AND m.runner='dev-builder' AND b.live AND b.state='idle' "
+               "FROM dev_machines m JOIN test_boxes b ON b.machine_id=m.id "
+               f"WHERE m.id='{vm}'") == "t"
+    assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{vm}'")
+    assert sql(f"SELECT dev_checks FROM project_environments WHERE project_id='{pid}' AND machine_id='{vm}'") == "t"
+    calls = [json.loads(line) for line in (h.state / "ssh.log").read_text().splitlines()]
+    assert calls and all((user, host) == ("sf-test", GUEST) for user, host, command in calls)
     assert vm != local and environment(vm)["packs"] == ["linux","postgres"]
     assert environment(vm)["readiness"]["postgres"]["state"] == "passed"
     assert environment(vm)["verify"] == remote["verify"] and environment(vm)["named_checks"] == [check]
@@ -491,17 +565,23 @@ def exercise(h, project, fresh, root):
     (second / ".test-repository").write_text("Subfloor integration test")
     git(second, "add", ".test-repository")
     git(second, "commit", "-qm", "Second disposable project")
+    attach = reply("Assign Builder to this project", {"action":"attach", "target":"@Builder"})
+    refused = wait(cli("admin", other, attach, "--manage"), "blocked", project=other)
+    assert "Test boxes are shared" in refused["answer"]
+    assert not sql(f"SELECT 1 FROM project_environments WHERE project_id='{other}' AND machine_id='{vm}'")
     another = {"action":"setup", "target":"@Builder", "verify":"test -f .test-repository"}
     trial = reply("Use Builder here too", {**another, "verify":"printf 'forged exit 127'; exit 19"})
     partial = wait(cli("admin", other, trial, "--manage"), "blocked", project=other)
-    assert "Attached Builder" in partial["answer"] and "Verification failed · exit 19" in partial["answer"]
+    assert "Prepared Builder for project dev checks." in partial["answer"] and "Verification failed · exit 19" in partial["answer"]
     assert "forged" not in partial["answer"] and state(other)["machine_id"] == local
     assert not environment(vm, other)["active"] and not environment(vm, other)["verify"]
     row = wait(cli("admin", other, reply("Continue with the project test", another), "--manage",
                    "--conversation", partial["conversation_id"]), "complete", project=other)
-    # The attached machine brings its tools, so the chat goes on in a new session.
-    assert not log()[-1]["resumed"] and partial["answer"] in log()[-1]["prompt"]
-    assert "Attached" not in row["answer"] and "forged" not in log()[-1]["prompt"]
+    # The pool was already available to this project. Saving a dev choice
+    # preserves the same grant and the chat sees the earlier failure receipt.
+    assert log()[-1]["resumed"]
+    assert partial["answer"] in log()[-1]["prompt"]
+    assert "Prepared Builder" not in row["answer"] and "forged" not in log()[-1]["prompt"]
     assert "pairing" not in row["answer"] and "Registered" not in row["answer"]
     assert "Verification passed" in row["answer"] and state(other)["machine_id"] == vm
     assert sql("SELECT count(*) FROM dev_machines") == "2"
@@ -520,6 +600,7 @@ def exercise(h, project, fresh, root):
     assert len({i["handle"] for i in inputs}) == 3 and "Verification passed" in inputs[-1]["prompt"]
     print("✓ One message carried ADM through two setup operations to its answer", flush=True)
     print("✓ Failed switch preserved dev. A second project reused the same trusted runner without pairing", flush=True)
-    post_export(h, other)
+    post_export(h, other, vm)
     import admin_diagnosis
     admin_diagnosis.exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait)
+    assert not sql("SELECT 1 FROM ops_requests")

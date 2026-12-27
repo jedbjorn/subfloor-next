@@ -519,6 +519,12 @@ impl Sprint<'_> {
         .bind(self.id)
         .fetch_one(&self.app.db)
         .await?;
+        let check = machine
+            .wait_for_check(self.app, Some(self.id), || current(self.app, self.id))
+            .await?;
+        let _guest = machine
+            .prepare_tagged_probe(self.app, check.as_ref(), Some(self.project))
+            .await?;
         let probe = machine.inspect(&self.app.cfg.state).await;
         ensure!(
             probe["runner"] == true && probe["available"] == true,

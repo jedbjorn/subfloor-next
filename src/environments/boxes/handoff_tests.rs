@@ -1,0 +1,1278 @@
+//! Exercise the real lease driver and file transport against a controlled
+//! guest directory. No harness, actual tailnet or hypervisor is needed.
+use super::*;
+use crate::{Config, connections::Access, runner, test_db::Cluster, test_files};
+use clap::Parser;
+use sha2::{Digest, Sha256};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command, sync::Arc};
+use tokio::sync::{broadcast, watch};
+
+// As in the enrollment tests, isolate the transport override in a child
+// process: changing the environment of the whole test runner isn't safe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rolling_handoff() {
+    let Some(dir) = std::env::var_os("SF_HANDOFF_FIXTURE") else {
+        let tmp = tempfile::tempdir().unwrap();
+        let script = tmp.path().join("tailscale");
+        fs::copy("tests/testbox_transport.py", &script).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        let status = Command::new("python3")
+            .current_dir("tests")
+            .args([
+                "-B",
+                "-c",
+                "import testbox, sys; testbox.make_box(testbox.Path(sys.argv[1]))",
+            ])
+            .arg(tmp.path().join("boxes/box.example.ts.net"))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        fs::write(tmp.path().join("status.json"), json!({"BackendState":"Running",
+            "Self":{"ID":"host"},"Peer":{"box":{"ID":"box","OS":"linux","DNSName":"box.example.ts.net.","Tags":["tag:sf-test"],"Online":true}}
+        }).to_string()).unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "environments::boxes::handoff_tests::rolling_handoff",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("TMPDIR", std::env::temp_dir())
+            .env("SF_HANDOFF_FIXTURE", tmp.path())
+            .env("SF_VIRSH", tmp.path().join("virsh"))
+            .env("SF_BOX_BOOT_SECONDS", "15")
+            .env("SF_TAILSCALE", script)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    };
+    let dir = Path::new(&dir);
+    assert_eq!(
+        Path::new(&std::env::var_os("SF_TAILSCALE").unwrap()),
+        dir.join("tailscale")
+    );
+    let Some(cluster) = Cluster::start() else {
+        eprintln!("handoff test skipped: PostgreSQL server tools are not installed");
+        return;
+    };
+    runner::process::configure_disk(dir);
+    fs::create_dir(dir.join("runner-scratch")).unwrap();
+    let app = App {
+        cfg: Arc::new(Config::parse_from([
+            "subfloord",
+            "--state",
+            dir.to_str().unwrap(),
+        ])),
+        db: cluster.pool("postgres").await,
+        events: broadcast::channel(4).0,
+        input: Arc::default(),
+        permissions: watch::channel(()).0,
+        markdown: Arc::default(),
+        access: Arc::new(std::sync::RwLock::new(Access {
+            owner: LOCAL.into(),
+            host: None,
+            port: None,
+            operators: false,
+        })),
+        harness: Arc::default(),
+    };
+    sqlx::migrate!().run(&app.db).await.unwrap();
+    let a = project(&app, "A").await;
+    let b = project(&app, "B").await;
+    let machine: Uuid = sqlx::query_scalar(
+        "INSERT INTO dev_machines(name,kind,address,platform)
+         VALUES('Pool','tailscale','box.example.ts.net','linux') RETURNING id",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO machine_maintenance(machine_id) VALUES($1) ON CONFLICT DO NOTHING")
+        .bind(machine)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let root = dir.join("boxes/box.example.ts.net");
+    inventory::refresh(&app).await.unwrap();
+    let home = root.join("home/sf-test");
+    for path in [
+        ".cargo/registry/cache/registry-a/shared.crate",
+        ".cargo/registry/index/registry-a/config.json",
+        ".npm/_cacache/content-v2/shared",
+        ".npm/_cacache/index-v5/shared",
+        ".npm/_logs/old.log",
+    ] {
+        fs::create_dir_all(home.join(path).parent().unwrap()).unwrap();
+        fs::write(home.join(path), b"keep").unwrap();
+    }
+    let cache = home.join(".cache/subfloor/test-files");
+    let old = cache.join("pre-pool/s");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(old.join("private"), b"legacy").unwrap();
+    let paired = home.join(".sf-tests/1234abcd/files");
+    fs::create_dir_all(&paired).unwrap();
+    fs::write(paired.join("private"), b"legacy").unwrap();
+    fs::write(root.join("opt/shared"), b"installed").unwrap();
+    fs::write(
+        root.join("etc/os-release"),
+        b"ID=arch\nVERSION_ID=updated\n",
+    )
+    .unwrap();
+    recovery(&app, machine, b).await;
+    capability_wait(&app, machine, a, b).await;
+    macos_gap(&app, machine, &root, a, b).await;
+    let (stop, listen) = watch::channel(false);
+    let agent = empty_pool(&app, a, listen).await;
+    fs::write(
+        home.join(".config/subfloor-next/dev-machine"),
+        machine.to_string(),
+    )
+    .unwrap();
+    batches(&app, a, b).await;
+    let disk = || {
+        let used = Command::new("du").arg("-sk").arg(&home).output().unwrap();
+        assert!(used.status.success());
+        used.stdout
+    };
+    for cancel in [false, true] {
+        let first = turn(&app, a).await;
+        let second = turn(&app, b).await;
+        let bytes = vec![if cancel { 41 } else { 42 }; 8 << 20];
+        let digest = test_files::hex(&Sha256::digest(&bytes));
+        let original = test_files::Project::of(&app, a).object(&digest);
+        fs::create_dir_all(original.parent().unwrap()).unwrap();
+        fs::write(&original, &bytes).unwrap();
+        sqlx::query(
+            "INSERT INTO test_files(project_id,path,folded,size,sha256,added_by)
+            VALUES($1,'input','input',$2,$3,'local')
+            ON CONFLICT(project_id,path) DO UPDATE SET sha256=excluded.sha256",
+        )
+        .bind(a)
+        .bind(bytes.len() as i64)
+        .bind(&digest)
+        .execute(&app.db)
+        .await
+        .unwrap();
+
+        borrow(&first, "Pool").await.unwrap();
+        assert!(!cache.exists() && !paired.exists());
+        let baseline = disk();
+        let sent = first.handle(Request::Put).await.unwrap();
+        assert_eq!(sent["state"], "put");
+        run(
+            &first,
+            r#"test "$PWD" = "$HOME/.cache/subfloor/scratch/output"
+            test "$(cat "$CARGO_HOME/registry/cache/registry-a/shared.crate")" = keep
+            test "$(cat "$npm_config_cache/_cacache/content-v2/shared")" = keep
+            test ! -e "$CARGO_HOME/credentials.toml"
+            test ! -e "$npm_config_cache/_logs/old.log"
+            echo refreshed > "$CARGO_HOME/registry/index/registry-a/config.json"
+            echo refreshed >> "$npm_config_cache/_cacache/index-v5/shared"
+            cp "$SF_TEST_FILES/input" "$CARGO_HOME/registry/cache/registry-a/new.crate"
+            cp "$SF_TEST_FILES/input" "$npm_config_cache/_cacache/content-v2/new"
+            echo private > "$CARGO_HOME/credentials.toml"
+            mkdir -p -m 700 ~/.config/subfloor-next/drive-workspaces
+            : > ~/.config/subfloor-next/runner.lock
+            echo metadata > "$CARGO_HOME/.global-cache"
+            echo tag > "$CARGO_HOME/registry/CACHEDIR.TAG"
+            mkdir -p "$npm_config_cache/_logs"
+            echo trace > "$npm_config_cache/_logs/debug.log"
+            cp "$SF_TEST_FILES/input" screenshot.png
+            cp "$SF_TEST_FILES/input" recording.webm
+            cp "$SF_TEST_FILES/input" result.md"#,
+        )
+        .await;
+        let output = run(
+            &first,
+            r#"
+            cmp "$SF_TEST_FILES/input" "$CARGO_HOME/registry/cache/registry-a/new.crate"
+            cmp "$SF_TEST_FILES/input" "$npm_config_cache/_cacache/content-v2/new"
+            test "$(cat "$HOME/.cargo/registry/index/registry-a/config.json")" = keep
+            test "$(cat "$HOME/.npm/_cacache/index-v5/shared")" = keep
+            test ! -e "$HOME/.cargo/registry/cache/registry-a/new.crate"
+            test ! -e "$HOME/.npm/_cacache/content-v2/new"
+            cp "$SF_TEST_FILES/input" "$TMPDIR/copy"
+            ln -s /usr/bin/true "$XDG_CACHE_HOME/temporary-tool"
+            "$XDG_CACHE_HOME/temporary-tool"
+            echo enabled > "$XDG_CONFIG_HOME/setting"
+            setsid /bin/sleep 30 </dev/null >/dev/null 2>&1 &
+            echo $!
+        "#,
+        )
+        .await;
+        let pid: u32 = output.trim().parse().unwrap();
+        let scratch = home.join(".cache/subfloor/scratch");
+        assert_eq!(
+            fs::metadata(&scratch).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        for path in ["screenshot.png", "recording.webm", "result.md"] {
+            assert_eq!(fs::read(scratch.join("output").join(path)).unwrap(), bytes);
+        }
+        assert_eq!(fs::read_dir(home.join(".npm/_logs")).unwrap().count(), 1);
+        assert!(!home.join(".cargo/.global-cache").exists());
+        assert_eq!(fs::read(home.join(".npm/_logs/old.log")).unwrap(), b"keep");
+        assert_eq!(fs::read(scratch.join("tmp/copy")).unwrap(), bytes);
+        assert!(scratch.join("cache/temporary-tool").exists());
+        assert_eq!(
+            fs::read(scratch.join("config/setting")).unwrap(),
+            b"enabled\n"
+        );
+        assert!(cache.is_dir() && home.join("work").is_dir());
+        if cancel {
+            cancel_and_wait(&first).await;
+        } else {
+            // A service and a setting outside scratch are not the host's to
+            // erase. Require the borrower to undo them before the next loan.
+            run(
+                &first,
+                r#"touch "$SF_BOX_ROOT/etc/run-setting"
+                echo "temporary.service enabled" >> "$SF_BOX_ROOT/fake-state/units-enabled""#,
+            )
+            .await;
+            let reply = first.release(None).await.unwrap();
+            assert_eq!(reply["state"], "cleanup", "{reply}");
+            let changes = reply["changes"].as_array().unwrap();
+            assert!(changes.contains(&json!("path added: /etc/run-setting")));
+            assert!(changes.contains(&json!("unit added: temporary.service enabled")));
+            run(
+                &first,
+                r#"rm "$SF_BOX_ROOT/etc/run-setting"
+                sed -i '/^temporary.service enabled$/d' "$SF_BOX_ROOT/fake-state/units-enabled""#,
+            )
+            .await;
+            release(&first).await;
+        }
+
+        assert!(!cache.exists() && !scratch.exists() && !home.join("work").exists());
+        assert_eq!(disk(), baseline);
+        assert_eq!(fs::read(&original).unwrap(), bytes);
+        assert_eq!(fs::read(root.join("opt/shared")).unwrap(), b"installed");
+        assert_eq!(
+            fs::read(root.join("etc/os-release")).unwrap(),
+            b"ID=arch\nVERSION_ID=updated\n"
+        );
+        if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) {
+            assert!(stat.contains(") Z "), "left a live process: {pid}");
+        }
+        borrow(&second, "Pool").await.unwrap();
+        run(
+            &second,
+            r#"test ! -e "$HOME/.cache/subfloor/test-files"
+            test -z "${SF_TEST_FILES:-}"
+            test ! -e "$SF_BOX_ROOT/etc/run-setting"
+            ! grep -q temporary.service "$SF_BOX_ROOT/fake-state/units-enabled"
+            test ! -e "$XDG_CACHE_HOME/temporary-tool"
+            test ! -e "$XDG_CONFIG_HOME/setting"
+            test ! -e screenshot.png && test ! -e recording.webm && test ! -e result.md
+            test -z "$(ls -A)"
+            test ! -e "$CARGO_HOME/.global-cache"
+            test ! -e "$npm_config_cache/_logs/debug.log"
+            test ! -e "$CARGO_HOME/credentials.toml"
+            test ! -e "$CARGO_HOME/registry/cache/registry-a/new.crate"
+            test ! -e "$npm_config_cache/_cacache/content-v2/new"
+            test "$(cat "$CARGO_HOME/registry/index/registry-a/config.json")" = keep
+            test "$(cat "$npm_config_cache/_cacache/index-v5/shared")" = keep
+            test "$(cat "$CARGO_HOME/registry/cache/registry-a/shared.crate")" = keep
+            test "$(cat "$npm_config_cache/_cacache/content-v2/shared")" = keep"#,
+        )
+        .await;
+        release(&second).await;
+        assert_eq!(disk(), baseline);
+    }
+    application_data(&app, machine, a, b, &root).await;
+    restored_setting(&app, machine, a, &home).await;
+    verified_drift(&app, machine, b, &root).await;
+    assert!(looks(&app).await.unwrap().is_empty());
+    assert!(!dir.join("libvirt/calls.log").exists());
+    withdrawn(&app, machine, a, &home).await;
+    interrupted_pair(&app, machine, a, &home).await;
+    assert!(!home.with_file_name("sfdev").join(".sf-tests").exists());
+    readiness(&app, machine, &root, a).await;
+    automatic_login(&app, machine, &root, a).await;
+    super::release::interrupted(&app, a, &dir.join("A")).await;
+    let revision = withheld(&app, machine).await;
+    let residue = manage::recheck(&app, machine, revision).await.unwrap();
+    assert!(residue.is_empty(), "{residue:?}");
+    stop.send(true).unwrap();
+    agent.await.unwrap();
+    super::managed_tests::exercise(&app, a, b).await;
+    let project = project(&app, "Tagged").await;
+    let caller = turn(&app, project).await;
+    runner::dev::recovery_tests::exercise(&app, machine, project, caller.run, &root)
+        .await
+        .unwrap();
+    let (stop, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    for cancel in [true, false] {
+        let holder = turn(&app, b).await;
+        borrow(&holder, "Pool").await.unwrap();
+        let caller = turn(&app, project).await;
+        let saved = runner::dev::recovery_tests::verify_saved(&app, machine, project, caller.run);
+        tokio::pin!(saved);
+        // Keep the other project's loan live. The request must yield,
+        // with no error or guest access until it is cancelled or admitted.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), &mut saved)
+                .await
+                .is_err()
+        );
+        assert!(!exclusion::checking(machine) && !lease::busy(machine));
+        if cancel {
+            sqlx::query("UPDATE runs SET cancel_requested=true WHERE id=$1")
+                .bind(caller.run)
+                .execute(&app.db)
+                .await
+                .unwrap();
+            app.changed();
+            let stopped = tokio::time::timeout(Duration::from_secs(5), saved)
+                .await
+                .unwrap();
+            assert!(stopped.is_err());
+            release(&holder).await;
+        } else {
+            release(&holder).await;
+            tokio::time::timeout(Duration::from_secs(30), saved)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let executions = fs::read_to_string(root.join("fake-state/executions")).unwrap();
+        assert_eq!(executions.lines().count(), if cancel { 1 } else { 2 });
+    }
+    stop.send(true).unwrap();
+    agent.await.unwrap();
+}
+
+// A native turn gets its tools once. Wait before discovery, then let
+// the real lease driver refresh the inventory and finish that same call.
+async fn empty_pool(
+    app: &App,
+    project: Uuid,
+    listen: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    use crate::environments::broker::{BOX, Grant, RUN, Turn};
+    sqlx::query("UPDATE test_boxes SET live=false,online=false")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let caller = turn(app, project).await;
+    let grant = Grant::new(
+        app,
+        LOCAL,
+        project,
+        caller.conversation,
+        caller.run,
+        "DEV",
+        "build",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let native = Turn::new(&grant);
+    assert!(native.handles(BOX) && native.specs().iter().any(|s| s.name == BOX));
+    let empty = native.call(RUN, "empty", json!({})).await;
+    assert!(empty.ok && empty.text.contains("No machines"), "{empty:?}");
+    let mut changes = app.events.subscribe();
+    let take = tokio::spawn(native.call(
+        BOX,
+        "borrow",
+        json!({"action":"take","platform":"linux","capabilities":["git"]}),
+    ));
+    tokio::time::timeout(Duration::from_secs(10), changes.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    wait_status(&caller, "waiting").await;
+    let driver = tokio::spawn(driver(app.clone(), listen));
+    let reply = tokio::time::timeout(Duration::from_secs(20), take)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(reply.ok, "{reply:?}");
+    let loan: Value = serde_json::from_str(&reply.text).unwrap();
+    assert_eq!(loan["state"], "held");
+    assert_eq!(loan["box"], "Pool");
+    // Neither folder existed before. The runner requires its own state
+    // directory to be private, even with a default 022 umask.
+    run(
+        &caller,
+        "mkdir -p -m 700 ~/.config/subfloor-next ~/.config/subfloor-next/drive-workspaces",
+    )
+    .await;
+    release(&caller).await;
+    driver
+}
+
+async fn cancel_and_wait(caller: &Caller) {
+    sqlx::query("UPDATE runs SET cancel_requested=true WHERE id=$1")
+        .bind(caller.run)
+        .execute(&caller.app.db)
+        .await
+        .unwrap();
+    lease::poke();
+    tokio::time::timeout(Duration::from_secs(20), wait_for_release(caller))
+        .await
+        .unwrap();
+}
+
+async fn withheld(app: &App, machine: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT revision FROM test_boxes WHERE machine_id=$1 AND state='needs_look'")
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+}
+
+async fn application_data(app: &App, machine: Uuid, a: Uuid, b: Uuid, root: &Path) {
+    let cache = root.join("var/cache/demo");
+    let data = root.join("var/lib/demo");
+    let admin = root.join("root/.cache/demo");
+    let tail = root.join("var/lib/tailscale");
+    let clock = root.join("var/lib/systemd/timesync/clock");
+    fs::create_dir_all(&tail).unwrap();
+    fs::create_dir_all(clock.parent().unwrap()).unwrap();
+    fs::create_dir_all(&cache).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir_all(&admin).unwrap();
+    fs::write(cache.join("shared"), b"keep").unwrap();
+    fs::write(admin.join("shared"), b"keep").unwrap();
+    for cancel in [false, true] {
+        let first = turn(app, a).await;
+        borrow(&first, "Pool").await.unwrap();
+        run(
+            &first,
+            r#"cp "$SF_TEST_FILES/input" "$SF_BOX_ROOT/var/cache/demo/input"
+            cp "$SF_TEST_FILES/input" "$SF_BOX_ROOT/var/lib/demo/input"
+            cp "$SF_TEST_FILES/input" "$SF_BOX_ROOT/var/lib/tailscale/notes.md"
+            cat "$SF_TEST_FILES/input" > "$SF_BOX_ROOT/var/lib/systemd/timesync/clock"
+            echo activity >> "$SF_BOX_ROOT/var/lib/tailscale/tailscaled.log1.txt"
+            touch "$SF_BOX_ROOT/var/lib/tailscale/tailscaled.log2.txt"
+            cp "$SF_TEST_FILES/input" "$SF_BOX_ROOT/root/.cache/demo/input"
+            cp "$SF_TEST_FILES/input" "$HOME/.cargo/registry/cache/input"
+            cp "$SF_TEST_FILES/input" "$HOME/.npm/_cacache/input"
+            cmp "$SF_TEST_FILES/input" "$SF_BOX_ROOT/root/.cache/demo/input"
+            cmp "$SF_TEST_FILES/input" "$SF_BOX_ROOT/var/cache/demo/input""#,
+        )
+        .await;
+        if cancel {
+            cancel_and_wait(&first).await;
+        } else {
+            assert_eq!(first.release(None).await.unwrap()["state"], "cleanup");
+            assert_eq!(first.release(None).await.unwrap()["result"], "needs_look");
+        }
+        let revision = withheld(app, machine).await;
+        let second = turn(app, b).await;
+        assert_eq!(
+            borrow(&second, "Pool").await.unwrap_err().1,
+            lease::NEEDS_LOOK
+        );
+        let residue = manage::recheck(app, machine, revision).await.unwrap();
+        for path in [
+            "/var/cache/demo",
+            "/var/lib/demo",
+            "/var/lib/tailscale",
+            "/var/lib/systemd",
+            "/root/.cache",
+            "/home/sf-test/.cargo",
+            "/home/sf-test/.npm",
+        ] {
+            assert!(
+                residue.iter().any(|line| line.contains(path)),
+                "{residue:?}"
+            );
+        }
+        // Simulate targeted repair. Even the admin copy alone must block reuse.
+        assert!(manage::accept(app, machine, revision).await.is_err());
+        fs::remove_file(root.join("home/sf-test/.cargo/registry/cache/input")).unwrap();
+        fs::remove_file(root.join("home/sf-test/.npm/_cacache/input")).unwrap();
+        fs::remove_file(data.join("input")).unwrap();
+        fs::remove_file(tail.join("notes.md")).unwrap();
+        // A nonempty clock file is still a change. Rotation and an empty
+        // timestamp must allow the next project through on their own.
+        fs::write(&clock, b"").unwrap();
+        assert!(manage::accept(app, machine, revision).await.is_err());
+        fs::remove_file(cache.join("input")).unwrap();
+        assert!(manage::accept(app, machine, revision).await.is_err());
+        assert!(
+            !manage::recheck(app, machine, revision)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        fs::remove_file(admin.join("input")).unwrap();
+        assert!(
+            manage::recheck(app, machine, revision)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        borrow(&second, "Pool").await.unwrap();
+        run(
+            &second,
+            r#"test ! -e "$SF_BOX_ROOT/var/cache/demo/input"
+            test ! -e "$SF_BOX_ROOT/var/lib/demo/input"
+            test ! -e "$SF_BOX_ROOT/root/.cache/demo/input"
+            test "$(cat "$SF_BOX_ROOT/root/.cache/demo/shared")" = keep
+            test "$(cat "$SF_BOX_ROOT/var/cache/demo/shared")" = keep"#,
+        )
+        .await;
+        release(&second).await;
+    }
+}
+
+async fn restored_setting(app: &App, machine: Uuid, project: Uuid, home: &Path) {
+    let setting = home.join(".config/setting");
+    let config = home.join(".config/demo/config.json");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, br#"{"scale":1}"#).unwrap();
+    fs::write(&setting, b"initial").unwrap();
+    fs::set_permissions(&setting, fs::Permissions::from_mode(0o600)).unwrap();
+    let caller = turn(app, project).await;
+    borrow(&caller, "Pool").await.unwrap();
+    run(&caller, r#"printf changed > "$HOME/.config/setting""#).await;
+    assert_eq!(caller.release(None).await.unwrap()["state"], "cleanup");
+    run(
+        &caller,
+        r#"printf initial > "$HOME/.config/setting"
+        chmod 644 "$HOME/.config/setting""#,
+    )
+    .await;
+    assert_eq!(caller.release(None).await.unwrap()["result"], "needs_look");
+    let revision = withheld(app, machine).await;
+    assert!(
+        !manage::recheck(app, machine, revision)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    fs::set_permissions(&setting, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&config, br#"{"scale":2}"#).unwrap();
+    assert!(
+        !manage::recheck(app, machine, revision)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    fs::write(&config, br#"{"scale":1}"#).unwrap();
+    assert!(
+        manage::recheck(app, machine, revision)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+async fn verified_drift(app: &App, machine: Uuid, project: Uuid, root: &Path) {
+    let caller = turn(app, project).await;
+    borrow(&caller, "Pool").await.unwrap();
+    run(
+        &caller,
+        r#""$SF_BOX_ROOT/fakebin/pacman" -S system
+        touch "$SF_BOX_ROOT/opt/unexplained""#,
+    )
+    .await;
+    cancel_and_wait(&caller).await;
+    let revision = withheld(app, machine).await;
+    assert!(manage::accept(app, machine, revision).await.is_err());
+    fs::remove_file(root.join("opt/unexplained")).unwrap();
+    manage::accept(app, machine, revision).await.unwrap();
+    assert_eq!(fs::read(root.join("opt/system")).unwrap(), b"updated 1\n");
+
+    // A verified update of an existing package needs no intervention.
+    let next = turn(app, project).await;
+    borrow(&next, "Pool").await.unwrap();
+    run(
+        &next,
+        r#""$SF_BOX_ROOT/fakebin/pacman" -S system
+        touch "$SF_BOX_ROOT/etc/ld.so.cache""#,
+    )
+    .await;
+    release(&next).await;
+    assert_eq!(fs::read(root.join("opt/system")).unwrap(), b"updated 2\n");
+}
+
+async fn withdrawn(app: &App, machine: Uuid, project: Uuid, home: &Path) {
+    let caller = turn(app, project).await;
+    borrow(&caller, "Pool").await.unwrap();
+    run(&caller, r#"cp "$SF_TEST_FILES/input" "$HOME/leftover""#).await;
+    let status = app.cfg.state.join("status.json");
+    let log = app.cfg.state.join("ssh.log");
+    let saved = fs::read(&status).unwrap();
+    let before = fs::metadata(&log).unwrap().len();
+    let mut withdrawn: Value = serde_json::from_slice(&saved).unwrap();
+    withdrawn["Peer"]["box"]["Tags"] = json!([]);
+    fs::write(&status, withdrawn.to_string()).unwrap();
+    assert_eq!(caller.release(None).await.unwrap()["result"], "needs_look");
+    assert_eq!(fs::metadata(log).unwrap().len(), before);
+    assert!(home.join(".cache/subfloor/test-files").is_dir());
+    fs::write(status, saved).unwrap();
+    inventory::refresh(app).await.unwrap();
+    let revision = withheld(app, machine).await;
+    assert!(
+        manage::accept(app, machine, revision)
+            .await
+            .unwrap_err()
+            .1
+            .contains("workspace")
+    );
+    assert!(!home.join(".cache/subfloor/test-files").exists());
+    fs::remove_file(home.join("leftover")).unwrap();
+    assert!(
+        manage::recheck(app, machine, revision)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+async fn interrupted_pair(app: &App, machine: Uuid, project: Uuid, home: &Path) {
+    let check = exclusion::begin(&app.db, machine).await.unwrap();
+    let claim = check.paired(app, project).await.unwrap().unwrap();
+    super::paired_tests::stage(app, machine, project, home).await;
+    assert!(exclusion::begin(&app.db, machine).await.is_err());
+    let orphan = home.join(".sf-tests/1234abcd/s");
+    fs::create_dir_all(&orphan).unwrap();
+    fs::write(orphan.join("part"), b"interrupted").unwrap();
+    // A hard stop can leave the paired runner's private candidate and a
+    // detached process. Keep a second process beside it as a control.
+    let mut children = Vec::new();
+    let sleeper = |folder: &Path| {
+        tokio::process::Command::new("/bin/sleep")
+            .arg("30")
+            .env_clear()
+            .env("HOME", folder)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+    };
+    for account in [home.to_owned(), home.with_file_name("sfdev")] {
+        let candidate = account.join(".config/subfloor-next/drive-workspaces/candidate-0123abcd");
+        fs::create_dir(&candidate).unwrap();
+        fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700)).unwrap();
+        let private = candidate.join("home");
+        fs::create_dir(&private).unwrap();
+        fs::write(private.join("recording.webm"), b"interrupted").unwrap();
+        children.push((candidate, sleeper(&private)));
+    }
+    let mut other = sleeper(home);
+    let mut changes = app.events.subscribe();
+    drop(claim);
+    drop(check);
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let idle = sqlx::query_scalar::<_, bool>(
+                "SELECT state='idle' FROM test_boxes WHERE machine_id=$1
+                 AND NOT EXISTS(SELECT FROM box_leases WHERE machine_id=$1)",
+            )
+            .bind(machine)
+            .fetch_optional(&app.db)
+            .await
+            .unwrap();
+            if let Some(idle) = idle {
+                assert!(idle && !orphan.exists(), "paired staging was not cleared");
+                return;
+            }
+            let _ = changes.recv().await;
+        }
+    })
+    .await
+    .unwrap();
+    for (candidate, mut child) in children {
+        assert!(!candidate.exists());
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(2), child.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
+    }
+    assert!(other.try_wait().unwrap().is_none());
+    other.kill().await.unwrap();
+}
+
+// A shell alone is not proof of readiness. Break each prerequisite on a
+// previously usable machine and check the actual loan and its diagnosis.
+async fn readiness(app: &App, machine: Uuid, root: &Path, project: Uuid) {
+    let enabled = root.join("fake-state/units-enabled");
+    for (path, broken, gap) in [
+        (enabled.clone(), "", "starts automatically"),
+        (
+            enabled,
+            "tailscaled.service enabled\ndisplay-manager.service enabled\n",
+            "automatic desktop login",
+        ),
+        (
+            root.join("fakebin/sudo"),
+            "#!/bin/sh\nexit 1\n",
+            "passwordless sudo",
+        ),
+    ] {
+        let saved = fs::read(&path).unwrap();
+        fs::write(&path, broken).unwrap();
+        let caller = turn(app, project).await;
+        caller.handle(request(Uuid::new_v4())).await.unwrap();
+        wait_status(&caller, "blocked").await;
+        wait_blocker(app, machine).await;
+        cancel_and_wait(&caller).await;
+        wait_status(&caller, "cancelled").await;
+        let (revision, note): (i64, String) = sqlx::query_as(
+            "SELECT revision,look->>'note' FROM test_boxes
+             WHERE machine_id=$1 AND state='needs_look'",
+        )
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        assert!(note.contains(gap), "{note}");
+        fs::write(path, saved).unwrap();
+        assert!(
+            manage::recheck(app, machine, revision)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+// A known display manager starts only under the repair claim. A successful
+// command is insufficient when the independent login check cannot see it.
+async fn automatic_login(app: &App, machine: Uuid, root: &Path, project: Uuid) {
+    let setup = Command::new("python3")
+        .args(["-B", "tests/testbox_desktop.py"])
+        .arg(root)
+        .status()
+        .unwrap();
+    assert!(setup.success());
+    let state = root.join("fake-state");
+    let caller = turn(app, project).await;
+    borrow(&caller, "Pool").await.unwrap();
+    release(&caller).await;
+    let verified: bool = sqlx::query_scalar(
+        "SELECT count(*)=1 FROM box_repairs WHERE machine_id=$1
+           AND action=ARRAY['desktop'] AND code=0 AND verified_at IS NOT NULL",
+    )
+    .bind(machine)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(verified);
+    fs::remove_file(state.join("desktop")).unwrap();
+    fs::write(state.join("unverified"), b"").unwrap();
+    let next = turn(app, project).await;
+    next.handle(request(Uuid::new_v4())).await.unwrap();
+    wait_status(&next, "blocked").await;
+    wait_blocker(app, machine).await;
+    let revision = withheld(app, machine).await;
+    let missing: bool = sqlx::query_scalar(
+        "SELECT code=0 AND verified_at IS NULL FROM box_repairs WHERE machine_id=$1 AND revision=$2",
+    )
+    .bind(machine)
+    .bind(revision)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(missing);
+    cancel_and_wait(&next).await;
+    fs::remove_file(state.join("unverified")).unwrap();
+    assert!(
+        manage::recheck(app, machine, revision)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        fs::read_to_string(state.join("restarts")).unwrap(),
+        "restart\nrestart\n"
+    );
+}
+
+pub(super) async fn project(app: &App, name: &str) -> Uuid {
+    let path = app.cfg.state.join(name);
+    fs::create_dir(&path).unwrap();
+    runner::init_repo(&path).await.unwrap();
+    sqlx::query("INSERT INTO operators(login) VALUES('local') ON CONFLICT DO NOTHING")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    sqlx::query_scalar(
+        "WITH p AS (INSERT INTO projects(path,name,mode,dev,verify)
+             VALUES($1,$2,'small','Local','') RETURNING id,machine_id),
+         env AS (INSERT INTO project_environments(project_id,machine_id) SELECT id,machine_id FROM p)
+         INSERT INTO members(project_id,login,role) SELECT id,'local','admin' FROM p RETURNING project_id")
+        .bind(path.to_str().unwrap()).bind(name).fetch_one(&app.db).await.unwrap()
+}
+
+pub(super) async fn turn(app: &App, project: Uuid) -> Caller {
+    let (run, conversation) = sqlx::query_as(
+        "WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
+              VALUES($1,'local','Check','DEV') RETURNING id)
+         INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify)
+         SELECT id,'build','Check','running','Local','' FROM c RETURNING id,conversation_id",
+    )
+    .bind(project)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    Caller {
+        app: app.clone(),
+        run,
+        conversation,
+        project,
+        login: LOCAL.into(),
+    }
+}
+
+pub(super) async fn borrow(caller: &Caller, name: &str) -> Api<Value> {
+    borrow_with(caller, name, vec![]).await
+}
+
+pub(super) async fn borrow_with(
+    caller: &Caller,
+    name: &str,
+    capabilities: Vec<String>,
+) -> Api<Value> {
+    let request_key = Uuid::new_v4();
+    let mut changes = caller.app.events.subscribe();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let reply = caller
+                .handle(Request::Take {
+                    name: Some(name.into()),
+                    image: None,
+                    platform: None,
+                    capabilities: capabilities.clone(),
+                    minutes: 30,
+                    why: "Check".into(),
+                    request_key,
+                })
+                .await?;
+            if reply["state"] == "held" {
+                return Ok(reply);
+            }
+            let _ = changes.recv().await;
+        }
+    })
+    .await
+    .expect("test box loan did not finish")
+}
+
+pub(super) async fn run(caller: &Caller, script: &str) -> String {
+    let reply = caller
+        .handle(Request::Run {
+            argv: vec!["sh".into(), "-ec".into(), script.into()],
+            timeout: Some(15),
+        })
+        .await
+        .unwrap();
+    assert_eq!(reply["exit_code"], 0, "{reply}");
+    reply["output"]["stdout"].as_str().unwrap().to_owned()
+}
+
+pub(super) async fn wait_for_release(caller: &Caller) {
+    let mut changes = caller.app.events.subscribe();
+    while sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM box_leases WHERE run_id=$1)")
+        .bind(caller.run)
+        .fetch_one(&caller.app.db)
+        .await
+        .unwrap()
+    {
+        let _ = changes.recv().await;
+    }
+}
+
+async fn release(caller: &Caller) {
+    let reply = caller
+        .handle(Request::Release { note: None })
+        .await
+        .unwrap();
+    assert_eq!(reply["result"], "clean", "{reply}");
+}
+
+fn request(request_key: Uuid) -> Request {
+    Request::Take {
+        name: Some("Pool".into()),
+        platform: Some("linux".into()),
+        capabilities: vec!["git".into()],
+        minutes: 30,
+        why: "Two tests".into(),
+        image: None,
+        request_key,
+    }
+}
+
+// A Linux-only installer cannot fix a clean Mac. Change the live platform
+// without changing the dev registration, and hide any host Chromium.
+async fn macos_gap(app: &App, machine: Uuid, root: &Path, a: Uuid, b: Uuid) {
+    use std::os::unix::fs::symlink;
+    let path = app.cfg.state.join("status.json");
+    let original = fs::read(&path).unwrap();
+    let mut peers: Value = serde_json::from_slice(&original).unwrap();
+    peers["Peer"]["box"]["OS"] = json!("macOS");
+    fs::write(&path, serde_json::to_vec(&peers).unwrap()).unwrap();
+    let commands = tempfile::tempdir().unwrap();
+    for file in fs::read_dir("/usr/bin").unwrap() {
+        let file = file.unwrap();
+        if file.file_name() != "chromium" {
+            symlink(file.path(), commands.path().join(file.file_name())).unwrap();
+        }
+    }
+    symlink(commands.path(), root.join("test-path")).unwrap();
+    inventory::refresh(app).await.unwrap();
+    let (stop, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    let caller = turn(app, a).await;
+    let key = Uuid::new_v4();
+    caller
+        .handle(Request::Take {
+            name: Some("Pool".into()),
+            platform: None,
+            capabilities: vec!["chromium".into()],
+            minutes: 30,
+            why: "Browser test".into(),
+            image: None,
+            request_key: key,
+        })
+        .await
+        .unwrap();
+    wait_status(&caller, "blocked").await;
+    let gap: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM box_capability_gaps g JOIN box_queue q ON q.id=g.queue_id
+          JOIN test_boxes b ON b.machine_id=g.machine_id WHERE q.request_key=$1 AND g.machine_id=$2
+          AND g.tool='chromium' AND b.platform='macos' AND b.state='idle' AND b.look IS NULL)",
+    )
+    .bind(key)
+    .bind(machine)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(gap);
+    let other = turn(app, b).await;
+    borrow(&other, "Pool").await.unwrap();
+    let result = other
+        .handle(Request::Check {
+            requires: "chromium".into(),
+            argv: vec!["sh".into(), "-c".into(), "chromium --version".into()],
+            timeout: Some(10),
+        })
+        .await
+        .unwrap();
+    assert_eq!(result["exit_code"], 127, "{result}");
+    assert!(
+        result["output"]["stderr"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .any(|line| {
+                line.ends_with(": chromium: not found")
+                    || line.ends_with(": chromium: command not found")
+            }),
+        "{result}"
+    );
+    assert!(result.get("retried").is_none());
+    release(&other).await;
+    caller.cancel(key).await.unwrap();
+    stop.send(true).unwrap();
+    agent.await.unwrap();
+    let claim = lease::Claim::take(machine).unwrap();
+    assert!(
+        !repair::prerequisites(app, &claim, &["git".to_owned(), "bwrap".to_owned()])
+            .await
+            .unwrap()
+    );
+    let clean: bool = sqlx::query_scalar(
+        "SELECT state='idle' AND look IS NULL AND NOT EXISTS(
+           SELECT FROM box_repairs WHERE machine_id=$1 AND reason='capability')
+         FROM test_boxes WHERE machine_id=$1",
+    )
+    .bind(machine)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(clean);
+    drop(claim);
+    fs::remove_file(root.join("test-path")).unwrap();
+    fs::write(path, original).unwrap();
+    inventory::refresh(app).await.unwrap();
+}
+
+// A proven mismatch follows one request through a restart. The same guest
+// can serve unrelated work, and the original goal can move to a new peer.
+async fn capability_wait(app: &App, machine: Uuid, a: Uuid, b: Uuid) {
+    let caller = turn(app, a).await;
+    let need = |request_key| Request::Take {
+        name: None,
+        platform: Some("linux".into()),
+        capabilities: vec!["mytool".into()],
+        minutes: 30,
+        why: "Private check".into(),
+        image: None,
+        request_key,
+    };
+    let first = Uuid::new_v4();
+    caller.handle(need(first)).await.unwrap();
+    let (stop, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    wait_status(&caller, "blocked").await;
+    stop.send(true).unwrap();
+    agent.await.unwrap();
+    let pending = caller.handle(need(first)).await.unwrap();
+    assert_eq!(pending["state"], "waiting");
+    assert_eq!(pending["position"], 0);
+    assert!(pending["message"].as_str().unwrap().contains("mytool"));
+    assert_eq!(looks(app).await.unwrap(), ["capability"]);
+    let row = rows(&app.db, true).await.unwrap().pop().unwrap();
+    assert_eq!(view(&row, Viewer::Owner)["missing"], json!(["mytool"]));
+    let public = pool(app, b).await.unwrap();
+    assert_eq!(public[0]["box"]["state"], "idle");
+    assert!(public[0]["box"].get("missing").is_none());
+    let (stop, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    let other = turn(app, b).await;
+    borrow(&other, "Pool").await.unwrap();
+    assert_eq!(run(&other, "echo other").await, "other\n");
+    release(&other).await;
+    wait_status(&caller, "blocked").await;
+    caller.cancel(first).await.unwrap();
+    assert!(looks(app).await.unwrap().is_empty());
+    let second = Uuid::new_v4();
+    caller.handle(need(second)).await.unwrap();
+    wait_status(&caller, "blocked").await;
+
+    let path = app.cfg.state.join("status.json");
+    let original = fs::read(&path).unwrap();
+    let mut peers: Value = serde_json::from_slice(&original).unwrap();
+    peers["Peer"]["alternate"] = json!({"ID":"alternate","HostName":"Alternate","OS":"linux",
+        "DNSName":"alternate.example.ts.net.","Tags":["tag:sf-test"],"Online":true});
+    let root = app.cfg.state.join("boxes/alternate.example.ts.net");
+    assert!(
+        Command::new("python3")
+            .current_dir("tests")
+            .args([
+                "-B",
+                "-c",
+                "import testbox, sys; testbox.make_box(testbox.Path(sys.argv[1]))",
+            ])
+            .arg(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let tool = root.join("fakebin/mytool");
+    fs::write(&tool, "#!/bin/sh\ntouch \"$SF_BOX_ROOT/ran\"\n").unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    let publish = |status| {
+        let fresh = path.with_extension("tmp");
+        fs::write(&fresh, status).unwrap();
+        fs::rename(fresh, &path).unwrap();
+    };
+    publish(serde_json::to_vec(&peers).unwrap());
+    inventory::refresh(app).await.unwrap();
+    wait_status(&caller, "held").await;
+    assert_eq!(
+        caller.handle(need(second)).await.unwrap()["box"],
+        "Alternate"
+    );
+    assert!(
+        !root.join("ran").exists(),
+        "an arbitrary program ran during discovery"
+    );
+    assert!(looks(app).await.unwrap().is_empty());
+    release(&caller).await;
+    stop.send(true).unwrap();
+    agent.await.unwrap();
+    publish(original);
+    inventory::refresh(app).await.unwrap();
+    let events: Vec<String> =
+        sqlx::query_scalar("SELECT kind FROM box_events WHERE request_key IN ($1,$2) ORDER BY id")
+            .bind(first)
+            .bind(second)
+            .fetch_all(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(events, ["refused", "refused", "taken", "released"]);
+    let clean: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS(SELECT FROM box_repairs WHERE machine_id=$1 AND reason='capability')
+            AND NOT EXISTS(SELECT FROM ops_requests)
+            AND NOT EXISTS(SELECT FROM box_leases)",
+    )
+    .bind(machine)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(clean);
+}
+
+pub(super) async fn wait_status(caller: &Caller, wanted: &str) {
+    let mut changes = caller.app.events.subscribe();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let state: String = sqlx::query_scalar(
+                "SELECT status FROM box_queue WHERE run_id=$1 ORDER BY created_at DESC LIMIT 1",
+            )
+            .bind(caller.run)
+            .fetch_one(&caller.app.db)
+            .await
+            .unwrap();
+            if state == wanted {
+                return;
+            }
+            let _ = changes.recv().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("did not reach {wanted}"));
+}
+
+// A new invocation resumes an existing wait. Its timeout must use the
+// original batch, not the UUID generated by the second invocation.
+async fn resumed_wait(caller: &Caller) -> Uuid {
+    let first = Uuid::new_v4();
+    caller.handle(request(first)).await.unwrap();
+    let resumed = caller.handle(request(Uuid::new_v4())).await.unwrap();
+    assert_eq!(resumed["state"], "waiting");
+    let key = serde_json::from_value(resumed["request_key"].clone()).unwrap();
+    assert_eq!(first, key);
+    key
+}
+
+async fn batches(app: &App, a: Uuid, b: Uuid) {
+    let holder = turn(app, a).await;
+    let waiter = turn(app, b).await;
+    let key = Uuid::new_v4();
+    holder.handle(request(key)).await.unwrap();
+    wait_status(&holder, "held").await;
+    assert_eq!(run(&holder, "echo first").await, "first\n");
+    let withdrawn = resumed_wait(&waiter).await;
+    waiter
+        .handle(Request::Cancel {
+            request_key: withdrawn,
+        })
+        .await
+        .unwrap();
+    assert!(waiter.handle(request(withdrawn)).await.is_err());
+    waiter.handle(request(Uuid::new_v4())).await.unwrap();
+    assert!(waiter.cancel(withdrawn).await.is_err());
+    assert_eq!(holder.handle(request(key)).await.unwrap()["state"], "held");
+    assert_eq!(
+        holder.handle(request(Uuid::new_v4())).await.unwrap_err().1,
+        Caller::YIELD
+    );
+    assert_eq!(holder.extend(5).await.unwrap_err().1, Caller::YIELD);
+    assert_eq!(run(&holder, "echo second").await, "second\n");
+    release(&holder).await;
+    assert!(holder.handle(request(key)).await.is_err());
+    wait_status(&waiter, "held").await;
+    // Promotion wins between the last waiting response and the timeout.
+    // The cancelled batch cannot act and the host still returns the box.
+    let late = turn(app, a).await;
+    let promoted = resumed_wait(&late).await;
+    release(&waiter).await;
+    wait_status(&late, "held").await;
+    late.cancel(promoted).await.unwrap();
+    assert!(late.holding().await.is_err());
+    tokio::time::timeout(Duration::from_secs(20), wait_for_release(&late))
+        .await
+        .unwrap();
+    wait_status(&late, "cancelled").await;
+    let pool = pool(app, b).await.unwrap();
+    assert_eq!(pool.len(), 1);
+    let unchanged:bool = sqlx::query_scalar(
+        "SELECT bool_and(dev='Local' AND verify='') AND (SELECT count(*) FROM project_environments)=2 FROM projects")
+        .fetch_one(&app.db).await.unwrap();
+    assert!(unchanged);
+}
+
+// A first contact fails. Stop the driver, put the caller back in the
+// scheduler queue, and restart without sending another take.
+async fn recovery(app: &App, machine: Uuid, project: Uuid) {
+    let marker = app.cfg.state.join("no-ssh");
+    fs::write(&marker, b"").unwrap();
+    let caller = turn(app, project).await;
+    let key = Uuid::new_v4();
+    caller.handle(request(key)).await.unwrap();
+    let (stop, listen) = watch::channel(false);
+    let driver1 = tokio::spawn(driver(app.clone(), listen));
+    wait_status(&caller, "blocked").await;
+    wait_blocker(app, machine).await;
+    stop.send(true).unwrap();
+    driver1.await.unwrap();
+    // Two reports of the same access problem share one host finding.
+    let second = turn(app, project).await;
+    let another = Uuid::new_v4();
+    second.handle(request(another)).await.unwrap();
+    tokio::try_join!(repair::poll(app), repair::poll(app)).unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM ops_requests WHERE machine_id=$1")
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM box_repairs WHERE machine_id=$1")
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    second
+        .handle(Request::Cancel {
+            request_key: another,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        caller.handle(request(key)).await.unwrap()["message"],
+        lease::NEEDS_LOOK
+    );
+    sqlx::query("UPDATE runs SET status='queued' WHERE id=$1")
+        .bind(caller.run)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    fs::remove_file(marker).unwrap();
+    let (stop, listen) = watch::channel(false);
+    let driver2 = tokio::spawn(driver(app.clone(), listen));
+    // A restart while queued must not consume the request. The host
+    // resumes it when access returns, without an owner action or chat.
+    wait_status(&caller, "blocked").await;
+    sqlx::query("UPDATE runs SET status='running' WHERE id=$1")
+        .bind(caller.run)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    lease::poke();
+    wait_status(&caller, "held").await;
+    release(&caller).await;
+    stop.send(true).unwrap();
+    driver2.await.unwrap();
+    let events: Vec<String> =
+        sqlx::query_scalar("SELECT kind FROM box_events WHERE request_key=$1 ORDER BY id")
+            .bind(key)
+            .fetch_all(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(events, ["refused", "taken", "released"]);
+}
+
+async fn wait_blocker(app: &App, machine: Uuid) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT coalesce(look->>'repair'='blocked',false)
+                AND NOT box_in_hand(look,false) FROM test_boxes WHERE machine_id=$1",
+            )
+            .bind(machine)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+            if blocked && !lease::busy(machine) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("host did not record the blocker");
+}

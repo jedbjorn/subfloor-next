@@ -10,15 +10,27 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 args = sys.argv[1:]
-at = args.index("--")
-options, alias, command = args[:at], args[at + 1], args[at + 2:]
-assert options[options.index("-F") + 1].endswith("/dev_ssh_config") or options[:2] == ["-F", "none"], options
-assert {"-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oServerAliveInterval=15",
-        "-oServerAliveCountMax=4"} <= set(options), options
-if "-G" in options:
-    assert not command, args
-    print("user dev\nhostname " + json.loads((HERE / "aliases.json").read_text())[alias] + "\nport 22")
-    sys.exit(0)
+if not args[0].startswith("-"):
+    # The same inventory, setup and cleanup as the test-box fixture. For
+    # broker operations use our command/desktop simulator and its trace.
+    address = args[1].removeprefix("sf-test@") if args[0] == "ssh" else None
+    aliases = json.loads((HERE / "aliases.json").read_text())
+    alias = next((a for a, host in aliases.items() if host == address), None)
+    if not alias or args[-1].startswith("echo SFEXIT-"):
+        transport = str(HERE.parent / "testbox/tailscale")
+        os.execv(transport, [transport, *args])
+    assert args[1] == "sf-test@" + address and "-oIdentityFile=none" in args
+    command = [args[-1]]
+else:
+    at = args.index("--")
+    options, alias, command = args[:at], args[at + 1], args[at + 2:]
+    assert options[options.index("-F") + 1].endswith("/dev_ssh_config") or options[:2] == ["-F", "none"], options
+    assert {"-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oServerAliveInterval=15",
+            "-oServerAliveCountMax=4"} <= set(options), options
+    if "-G" in options:
+        assert not command, args
+        print("user dev\nhostname " + json.loads((HERE / "aliases.json").read_text())[alias] + "\nport 22")
+        sys.exit(0)
 home = HERE / alias
 with (HERE / "ssh.log").open("a") as log:
     log.write(json.dumps([alias, command]) + "\n")

@@ -21,14 +21,31 @@ use tokio::{
 };
 
 pub mod hypervisor;
+mod update;
+pub use update::Update;
 
 const SCRIPT: &str = include_str!("boxes/fingerprint.sh");
+pub const STAGING: &str = include_str!("boxes/staging.sh");
+const TIDY: &str = concat!(
+    include_str!("boxes/staging.sh"),
+    include_str!("boxes/tidy.sh")
+);
+
+/// Per-loan scratch lives with, but never inside, the read-only Test files.
+pub const SCRATCH: &str = concat!(
+    include_str!("boxes/staging.sh"),
+    include_str!("boxes/scratch.sh")
+);
+/// Relative outputs belong to this loan. An explicit ~/work or $HOME still
+/// names the real checkout or account, including its preinstalled tools.
+pub const ROLLING_CWD: &str = "cd \"$sf_work/output\" || exit 1\n";
 pub const TEST_TAG: &str = "tag:sf-test";
 
-/// Where the host reaches one box. Both values come from owner-onboarded
-/// records, never from a model or the browser.
-#[derive(Clone, Debug)]
+/// The host binds a configured address to a live Tailscale node ID.
+/// No command may run while an upgraded record is still unbound.
+#[derive(Clone, Debug, sqlx::FromRow)]
 pub struct Target {
+    pub peer_id: Option<String>,
     pub address: String,
     pub account: String,
 }
@@ -48,6 +65,7 @@ pub async fn status() -> Result<Value> {
 
 /// Whether the tailnet still offers this device as a test box. One fixed
 /// sentence for each refusal.
+#[cfg(test)]
 pub fn device(overview: &Value, address: &str) -> Result<(), &'static str> {
     if !tagged(overview, address)? {
         return Err("The test box is offline.");
@@ -58,37 +76,118 @@ pub fn device(overview: &Value, address: &str) -> Result<(), &'static str> {
 /// The same checks without requiring the device to be online, for a VM that
 /// is powered off between runs. Ok(online) when the device qualifies.
 pub fn tagged(overview: &Value, address: &str) -> Result<bool, &'static str> {
+    Ok(peer(overview, address)?["Online"] == true)
+}
+
+const MISSING: &str = "The test box is not on the tailnet.";
+const AMBIGUOUS: &str = "Several devices match this test box.";
+const WRONG_ID: &str = "The test box identity could not be verified.";
+
+fn names(device: &Value, wanted: &str) -> bool {
+    let dns = device["DNSName"]
+        .as_str()
+        .unwrap_or("")
+        .trim_end_matches('.');
+    let host = device["HostName"].as_str().unwrap_or("");
+    !wanted.is_empty()
+        && (dns.eq_ignore_ascii_case(wanted)
+            || host.eq_ignore_ascii_case(wanted)
+            || dns
+                .split('.')
+                .next()
+                .is_some_and(|s| s.eq_ignore_ascii_case(wanted))
+            || device["TailscaleIPs"]
+                .as_array()
+                .is_some_and(|ips| ips.iter().any(|ip| ip == wanted)))
+}
+
+/// Resolve among *all* live peers before checking the tag: an untagged
+/// namesake is ambiguous too. Never use a peer-map key as the node ID.
+fn peer<'a>(overview: &'a Value, address: &str) -> Result<&'a Value, &'static str> {
     if overview["BackendState"] != "Running" {
         return Err("Connect the server to Tailscale first.");
     }
     let wanted = address.trim_end_matches('.');
-    let mut peers = overview["Peer"]
-        .as_object()
-        .into_iter()
-        .flat_map(|p| p.values())
-        .filter(|p| {
-            ["DNSName", "HostName"].iter().any(|field| {
-                p[*field]
-                    .as_str()
-                    .is_some_and(|v| v.trim_end_matches('.').eq_ignore_ascii_case(wanted))
-            })
-        });
-    let Some(peer) = peers.next() else {
-        return Err("The test box is not on the tailnet.");
-    };
-    if peers.next().is_some() {
-        return Err("Several devices match this test box.");
+    let peers = overview["Peer"].as_object().ok_or(MISSING)?;
+    let mut matching = peers.values().filter(|p| names(p, wanted));
+    let found = matching.next().ok_or(MISSING)?;
+    if matching.next().is_some() {
+        return Err(AMBIGUOUS);
     }
-    if super::dev::production(peer) {
+    if super::dev::production(found) {
         return Err("Production devices cannot be test boxes.");
     }
-    if !peer["Tags"]
+    if !found["Tags"]
         .as_array()
-        .is_some_and(|tags| tags.iter().any(|t| t == TEST_TAG))
+        .is_some_and(|tags| tags.iter().all(Value::is_string) && tags.iter().any(|t| t == TEST_TAG))
     {
         return Err("The device must carry tag:sf-test.");
     }
-    Ok(peer["Online"].as_bool() == Some(true))
+    let server = &overview["Self"];
+    let valid_id = |v: &Value| v["ID"].as_str().is_some_and(|s| !s.is_empty());
+    if !valid_id(server)
+        || !valid_id(found)
+        || server["ID"] == found["ID"]
+        || names(server, wanted)
+        || peers.values().filter(|p| p["ID"] == found["ID"]).count() != 1
+    {
+        return Err(WRONG_ID);
+    }
+    Ok(found)
+}
+
+pub fn identity<'a>(overview: &'a Value, address: &str) -> Result<&'a str, &'static str> {
+    peer(overview, address)?["ID"].as_str().ok_or(WRONG_ID)
+}
+
+/// Always dispatch to the canonical route from this observation, even
+/// when the record was created with a short name or an address alias.
+pub fn route(device: &Value) -> Option<&str> {
+    let dns = device["DNSName"]
+        .as_str()
+        .unwrap_or("")
+        .trim_end_matches('.');
+    let ips = device["TailscaleIPs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
+    std::iter::once(dns)
+        .chain(ips)
+        .chain(device["HostName"].as_str())
+        .find(|s| super::dev::tailnet_address(s))
+}
+
+/// A peer can be renamed in Tailscale. Follow its stable ID only when
+/// the old name is gone, never when it is ambiguous or has been reused.
+pub fn binding<'a>(
+    overview: &'a Value,
+    address: &str,
+    known: Option<&str>,
+) -> Result<&'a Value, &'static str> {
+    let found = match (peer(overview, address), known) {
+        (Err(MISSING), Some(id)) => overview["Peer"]
+            .as_object()
+            .and_then(|peers| peers.values().find(|p| p["ID"] == id))
+            .ok_or(MISSING)?,
+        (result, _) => result?,
+    };
+    let id = found["ID"].as_str().ok_or(WRONG_ID)?;
+    if known.is_some_and(|expected| id != expected)
+        || identity(overview, route(found).ok_or(WRONG_ID)?)? != id
+    {
+        return Err(WRONG_ID);
+    }
+    Ok(found)
+}
+
+fn bound<'a>(overview: &'a Value, target: &Target) -> Result<&'a Value, &'static str> {
+    let id = target.peer_id.as_deref().ok_or(WRONG_ID)?;
+    binding(overview, &target.address, Some(id))
+}
+
+pub fn authorize(overview: &Value, target: &Target) -> Result<bool, &'static str> {
+    Ok(bound(overview, target)?["Online"] == true)
 }
 
 /// Quote one argument for the box's POSIX login shell.
@@ -124,6 +223,15 @@ pub struct Ran {
 }
 
 impl Ran {
+    fn refused(fault: Fault) -> Self {
+        Self {
+            outcome: Outcome::NotStarted(fault),
+            stdout: String::new(),
+            stderr: String::new(),
+            truncated: false,
+        }
+    }
+
     /// Why this is no answer from the box.
     pub fn fault(&self) -> Fault {
         match self.outcome {
@@ -266,14 +374,20 @@ enum Input {
 /// `tailscale ssh` hands what follows the name to OpenSSH. That finds the
 /// account's own `~/.ssh` whatever HOME says, so it is told to leave the
 /// settings and keys there alone: Tailscale's sign-in needs neither.
-pub fn connect(target: &Target) -> Result<tokio::process::Command> {
-    ensure!(
-        valid_account(&target.account) && valid_address(&target.address),
-        "invalid test box target"
-    );
+pub async fn connect(target: &Target) -> Result<tokio::process::Command, Fault> {
+    if !valid_account(&target.account) {
+        return Err(Fault::Refused);
+    }
+    // Neither an old grant nor pending cleanup authorizes a new dispatch.
+    let overview = status().await.map_err(|_| Fault::Client)?;
+    let chosen = bound(&overview, target).map_err(|_| Fault::Refused)?;
+    if chosen["Online"] != true {
+        return Err(Fault::NoAnswer);
+    }
+    let address = route(chosen).ok_or(Fault::Refused)?;
     let mut cmd = client::tailscale();
     cmd.arg("ssh")
-        .arg(format!("{}@{}", target.account, target.address))
+        .arg(format!("{}@{}", target.account, address))
         .args(["-F", "none", "-T", "-oBatchMode=yes", "-oIdentityFile=none"])
         .args(super::dev::ALIVE);
     Ok(cmd)
@@ -287,8 +401,22 @@ async fn run_on(
     wait: Duration,
 ) -> Result<Ran> {
     let mark = marker();
-    let line = format!("echo {mark} start >&2; {remote}; printf '\\n%s %s\\n' {mark} \"$?\" >&2");
-    let mut cmd = connect(target)?;
+    // Debian packages keep the server tools in a versioned directory.
+    // Check and run with the same PATH without changing the guest profile.
+    const POSTGRES: &str = r#"if ! command -v initdb >/dev/null 2>&1; then
+        for sf_pg in /usr/lib/postgresql/*/bin; do
+            if [ -x "$sf_pg/initdb" ]; then PATH="$sf_pg:$PATH"; fi
+        done
+        unset sf_pg
+        export PATH
+    fi"#;
+    let line = format!(
+        "echo {mark} start >&2; {POSTGRES}; {remote}; printf '\\n%s %s\\n' {mark} \"$?\" >&2"
+    );
+    let mut cmd = match connect(target).await {
+        Ok(cmd) => cmd,
+        Err(fault) => return Ok(Ran::refused(fault)),
+    };
     cmd.arg(line)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -297,12 +425,7 @@ async fn run_on(
         Ok(child) => child,
         Err(e) => {
             Fault::Client.log(&e.to_string());
-            return Ok(Ran {
-                outcome: Outcome::NotStarted(Fault::Client),
-                stdout: String::new(),
-                stderr: String::new(),
-                truncated: false,
-            });
+            return Ok(Ran::refused(Fault::Client));
         }
     };
     let _group = ProcessGroup(child.id().context("missing child PID")? as i32);
@@ -389,17 +512,6 @@ pub fn valid_account(account: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(c))
 }
 
-fn valid_address(address: &str) -> bool {
-    address.len() <= 253
-        && address
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        && address
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"-.".contains(&c))
-}
-
 /// The host-owned directory a `put` writes to. Named from the project ID,
 /// never from user text.
 pub fn work_dir(project: uuid::Uuid) -> String {
@@ -422,7 +534,7 @@ fn object_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-async fn git_line(worktree: &Path, args: &[&str]) -> Result<String> {
+pub(crate) async fn git_line(worktree: &Path, args: &[&str]) -> Result<String> {
     let mut cmd = super::git::git(worktree);
     cmd.args(args);
     let text = process::output(&mut cmd, 16 * 1024).await?;
@@ -507,7 +619,8 @@ pub struct Put {
 /// work dir. It prints the checked-out commit. No remote is configured.
 fn unpack(dir: &str, reference: &str) -> String {
     format!(
-        "( set -e; b=$(mktemp); trap 'rm -f \"$b\"' EXIT; cat > \"$b\"; rm -rf -- {dir}; mkdir -p -- {dir}; \
+        "( set -e; {SCRATCH}sf_dir {dir}; b=$(mktemp); trap 'rm -f \"$b\"' EXIT; cat > \"$b\"; \
+         [ -d \"$HOME/work\" ] || mkdir -p \"$sf_work/new-work\"; rm -rf -- {dir}; mkdir -p -- {dir}; \
          cd {dir}; git -c init.defaultBranch=main init -q; \
          git fetch -q --no-tags \"$b\" '+{reference}:refs/heads/work'; \
          git -c advice.detachedHead=false checkout -q work; git rev-parse HEAD )"
@@ -551,15 +664,48 @@ pub async fn send(target: &Target, bundle: &Bundle, project: uuid::Uuid) -> Resu
     })
 }
 
-/// Remove what the host itself put on the box during a lease.
-pub async fn tidy(target: &Target, project: uuid::Uuid) -> Result<Outcome> {
-    let dir = work_dir(project);
-    let remote = format!("rm -rf -- {dir}; rmdir -- \"$HOME/work\" 2>/dev/null; true");
-    Ok(
-        exec(target, &remote, vec![], 4096, Duration::from_secs(120))
-            .await?
-            .outcome,
+/// Before grant, after use and before any capture. No project needed to
+/// clear private guest inputs; never depend on a list of known copies.
+pub async fn tidy(
+    target: &Target,
+    aliases: &[uuid::Uuid],
+    project: Option<uuid::Uuid>,
+) -> Result<Outcome> {
+    let machine = aliases
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let command = match project {
+        Some(id) => format!(
+            "sh -s -- remove {} {machine}",
+            &id.simple().to_string()[..12]
+        ),
+        None => format!("sh -s -- remove '' {machine}"),
+    };
+    staging(target, &command).await
+}
+
+/// Check the image as it booted, without cleaning away evidence.
+pub async fn no_staging(target: &Target) -> Result<Outcome> {
+    staging(target, "sh -s -- inspect").await
+}
+
+async fn staging(target: &Target, command: &str) -> Result<Outcome> {
+    let ran = exec(
+        target,
+        command,
+        TIDY.as_bytes().to_vec(),
+        4096,
+        Duration::from_secs(120),
     )
+    .await?;
+    Ok(match ran.outcome {
+        Outcome::Exited(0) if ran.truncated || ran.stdout.lines().last() != Some("clean") => {
+            Outcome::Uncertain
+        }
+        other => other,
+    })
 }
 
 /// What the host can see of a box: category → observations.
@@ -634,7 +780,8 @@ fn label(category: &str) -> Option<&'static str> {
 // The key an observation is compared by. A same-key pair is a change.
 fn key<'a>(category: &str, item: &'a str) -> &'a str {
     match category {
-        "pkg" | "path" | "user" => item.split(' ').next().unwrap_or(item),
+        "path" => item.rsplitn(4, ' ').last().unwrap_or(item),
+        "pkg" | "user" => item.split(' ').next().unwrap_or(item),
         "group" => item.split(':').next().unwrap_or(item),
         _ => item,
     }
@@ -659,17 +806,11 @@ const HOME_CHURN: &[&str] = &[
     ".viminfo",
     ".wget-hsts",
     ".sudo_as_admin_successful",
-    ".cache",
 ];
-
-/// What the host itself installs and keeps on a box: the add-on components
-/// under /opt/subfloor. Never a leftover of the agent that held the box.
-const HOST_OWNED: &[&str] = &["/opt/subfloor"];
 
 fn churn(category: &str, key: &str, home: Option<&str>) -> bool {
     category == "path"
         && (CHURN.contains(&key)
-            || HOST_OWNED.contains(&key)
             || home.is_some_and(|home| {
                 key.strip_prefix(home)
                     .and_then(|rest| rest.strip_prefix('/'))
@@ -682,6 +823,16 @@ fn home(fingerprint: &Fingerprint) -> Option<&str> {
         .get("os")?
         .iter()
         .find_map(|item| item.strip_prefix("home="))
+}
+
+/// Changed filesystem roots, including caches and application data. An
+/// owner can accept system drift, never an unexplained private workspace.
+pub fn workspace_unchanged(before: &Fingerprint, after: &Fingerprint) -> bool {
+    let (Some(old), Some(new)) = (before.get("path"), after.get("path")) else {
+        return false;
+    };
+    !old.symmetric_difference(new)
+        .any(|s| !churn("path", key("path", s), home(before)))
 }
 
 /// What appeared, disappeared or changed between two fingerprints, as short
@@ -747,6 +898,111 @@ mod tests {
     }
 
     #[test]
+    fn remove_guest_copies_not_a_shared_tool_or_another_accounts_workspace() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let home = root.join("home/sf-test");
+        let cache = home.join(".cache/subfloor/test-files/old/files");
+        let paired = home.join(".sf-tests/1234abcd");
+        let tool = home.join(".cache/tool");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::create_dir_all(&paired).unwrap();
+        std::fs::write(cache.join("old"), "private").unwrap();
+        std::fs::write(paired.join("input"), "private").unwrap();
+        std::fs::write(&tool, "shared").unwrap();
+        let tidy = |mode: &str| {
+            std::process::Command::new("/bin/sh")
+                .args(["-c", &format!("sudo() {{ shift; \"$@\"; }}\n{TIDY}")])
+                .args(["sh", mode])
+                .env_clear()
+                .env("HOME", &home)
+                .env("SF_BOX_ROOT", root)
+                .env("PATH", "/usr/bin:/bin")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        assert!(!tidy("inspect"));
+        let state = home.join(".config/subfloor-next");
+        std::fs::create_dir_all(&state).unwrap();
+        let lock = std::fs::File::create(state.join("runner.lock")).unwrap();
+        lock.try_lock().unwrap();
+        assert!(!tidy("remove"));
+        assert!(cache.exists() && paired.exists());
+        drop(lock);
+        assert!(tidy("remove"));
+        assert!(!cache.exists() && !paired.exists());
+        assert!(tidy("inspect"));
+        let other = root.join("home/another/.sf-tests");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("input"), "private").unwrap();
+        assert!(!tidy("remove"));
+        assert!(other.join("input").exists());
+        std::fs::remove_file(other.join("input")).unwrap();
+        std::os::unix::fs::symlink(&home, home.join(".cache/subfloor/test-files")).unwrap();
+        assert!(!tidy("remove"));
+        assert!(tool.exists());
+    }
+
+    #[test]
+    fn scratch_reuses_archives_without_sharing_writes_or_copying_sign_ins() {
+        let home = tempfile::tempdir().unwrap();
+        let script = format!(
+            r#"set -eu
+            mkdir -p .cargo/registry/cache .cargo/registry/src .npm/_cacache/content-v2
+            echo keep > .cargo/registry/cache/warm.crate
+            echo keep > .npm/_cacache/content-v2/warm
+            echo unpacked > .cargo/registry/src/source
+            echo private > .cargo/credentials.toml
+            ln -s "$HOME/.cargo/credentials.toml" .cargo/registry/cache/redirect
+            {SCRATCH}
+            test ! -e "$CARGO_HOME/credentials.toml"
+            test ! -e "$CARGO_HOME/registry/cache/redirect"
+            test ! -L "$CARGO_HOME/registry/cache/redirect"
+            test ! -e "$CARGO_HOME/registry/src/source"
+            test "$(cat "$CARGO_HOME/registry/cache/warm.crate")" = keep
+            test "$(cat "$npm_config_cache/_cacache/content-v2/warm")" = keep
+            echo replaced > "$CARGO_HOME/registry/cache/warm.crate"
+            echo replaced > "$npm_config_cache/_cacache/content-v2/warm"
+            test "$(cat .cargo/registry/cache/warm.crate)" = keep
+            test "$(cat .npm/_cacache/content-v2/warm)" = keep
+            test "$(cat .cargo/credentials.toml)" = private"#
+        );
+        let result = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .current_dir(home.path())
+            .env_clear()
+            .env("HOME", home.path().canonicalize().unwrap())
+            .env("PATH", "/usr/bin:/bin")
+            .status()
+            .unwrap();
+        assert!(result.success());
+    }
+
+    #[test]
+    fn cache_drift_and_paths_with_spaces_are_not_hidden() {
+        let before = print(&[
+            "os\thome=/home/sf-test",
+            "path\t/home/sf-test/.cache 1 11 22",
+            "path\t/home/sf-test/App A 1 11 22",
+            "path\t/home/sf-test/App B 1 11 22",
+        ]);
+        let after = print(&[
+            "os\thome=/home/sf-test",
+            "path\t/home/sf-test/.cache 2 11 22",
+            "path\t/home/sf-test/App B 1 11 22",
+        ]);
+        assert_eq!(
+            diff(&before, &after),
+            [
+                "path changed: /home/sf-test/.cache",
+                "path removed: /home/sf-test/App A",
+            ]
+        );
+    }
+
+    #[test]
     fn diff_reports_added_removed_and_changed() {
         let before = print(&[
             "os\thome=/home/sf-test",
@@ -802,14 +1058,17 @@ mod tests {
         ]);
         assert_eq!(
             diff(&before, &after),
-            vec!["path added: /home/sf-test/project"]
+            vec![
+                "path added: /home/sf-test/project",
+                "path added: /opt/subfloor"
+            ]
         );
     }
 
     #[test]
     fn device_refuses_production_and_untagged() {
         let status = |tags: Value, online: bool| {
-            json!({"BackendState":"Running","Peer":{"k":{"DNSName":"box.example.ts.net.",
+            json!({"BackendState":"Running","Self":{"ID":"server"},"Peer":{"k":{"ID":"box-id","DNSName":"box.example.ts.net.",
                 "HostName":"box","Tags":tags,"Online":online}}})
         };
         assert_eq!(
@@ -838,6 +1097,48 @@ mod tests {
     }
 
     #[test]
+    fn alias_cannot_rebind_a_box_or_override_withdrawal() {
+        let status = json!({"BackendState":"Running","Self":{"ID":"server"},
+          "Peer":{"a":{"ID":"first","HostName":"guest","DNSName":"box.example.ts.net.",
+                    "TailscaleIPs":["100.64.1.1"],"Online":true,"Tags":[TEST_TAG]}}});
+        let target = Target {
+            address: "guest".into(),
+            account: "sf-test".into(),
+            peer_id: Some("first".into()),
+        };
+        for alias in ["100.64.1.1", "box", "guest", "BOX.example.ts.net"] {
+            assert_eq!(identity(&status, alias), Ok("first"));
+        }
+        assert_eq!(authorize(&status, &target), Ok(true));
+        for change in [
+            json!({"Tags":[]}),
+            json!({"Tags":[TEST_TAG,"tag:production"]}),
+            json!({"ID":"server"}),
+            json!({"ID":"other"}),
+            json!({"ID":null}),
+        ] {
+            let mut changed = status.clone();
+            changed["Peer"]["a"]
+                .as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            assert!(authorize(&changed, &target).is_err());
+        }
+        let mut renamed = status.clone();
+        renamed["Peer"]["a"]["HostName"] = json!("renamed");
+        renamed["Peer"]["a"]["DNSName"] = json!("renamed.example.ts.net.");
+        assert_eq!(authorize(&renamed, &target), Ok(true));
+        renamed["Peer"]["b"] = json!({"ID":"other","HostName":"guest","Tags":[TEST_TAG]});
+        assert_eq!(authorize(&renamed, &target), Err(WRONG_ID));
+        let mut bad = status.clone();
+        bad["Self"] = Value::Null;
+        assert!(authorize(&bad, &target).is_err());
+        bad = status;
+        bad["Peer"]["b"] = json!({"ID":"other","HostName":"guest","Tags":[]});
+        assert_eq!(authorize(&bad, &target), Err(AMBIGUOUS));
+    }
+
+    #[test]
     fn agent_words_stay_words() {
         let argv = ["sh", "-c", "echo 'hi' $HOME; exit 3"].map(String::from);
         assert_eq!(
@@ -845,7 +1146,7 @@ mod tests {
             r#"( 'sh' '-c' 'echo '\''hi'\'' $HOME; exit 3' )"#
         );
         assert!(valid_account("sf-test") && !valid_account("-oProxy") && !valid_account("Root"));
-        assert!(valid_address("box.example.ts.net") && !valid_address("-oProxyCommand=x"));
+        assert_eq!(route(&json!({"HostName":"-oProxyCommand=x"})), None);
     }
 
     #[test]

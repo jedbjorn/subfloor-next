@@ -546,8 +546,16 @@ mod tests {
             ),
             ("add-ons", "admin#add-ons"),
             ("configure SSH", "tailscale#what-a-person-does-once"),
+            ("local VM", "tailscale#test-boxes"),
             (
-                "local VM",
+                "Help me connect my first Linux dev VM.",
+                "tailscale#test-boxes",
+            ),
+            ("onboard a test VM", "tailscale#test-boxes"),
+            ("request a VM", "admin#use-test-boxes"),
+            ("change box account", "admin#use-test-boxes"),
+            (
+                "private dev machine",
                 "tailscale#let-devops-enroll-a-trusted-dev-machine",
             ),
             ("pair a dev machine", "tailscale#4-pair-the-dev-runner"),
@@ -563,6 +571,10 @@ mod tests {
             ("project invite", "tailscale#invite-collaborators"),
             ("CLI jobs", "jobs#start-a-job"),
             ("background test", "jobs#start-a-job"),
+            (
+                "job follow-up",
+                "jobs#inspect-jobs-and-continue-automatically",
+            ),
             ("Quality", "delivery#delivery-defaults"),
             ("policies", "delivery#delivery-defaults"),
             (

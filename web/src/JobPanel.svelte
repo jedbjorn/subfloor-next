@@ -125,7 +125,7 @@
             follow = box.scrollHeight - box.clientHeight - box.scrollTop < 36
           }}>{current.expired ? 'Output expired.' : current.log || (active(current.state) ? 'Waiting for output…' : 'No output recorded.')}</pre>
         </div>
-        {#if current.source_run}
+        {#if current.source_run && (current.follow_up_status || current.wake !== 'off')}
           <small class="dim">{current.follow_up_status ? 'Follow-up · ' + current.follow_up_status : wakeLabel[current.wake]}</small>
         {/if}
         {#if active(current.state)}

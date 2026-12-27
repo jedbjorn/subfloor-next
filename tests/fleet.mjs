@@ -79,16 +79,19 @@ try {
   await shot()
   await page.setViewportSize(desktop)
 
-  // Assignments stay pinned even after the second project switches to Local and detaches the VM.
+  // Switching to Local retires a legacy shared selection. It still owns work already assigned.
   const path = 'projects/' + other + '/environments'
   const { environments } = await (await page.request.get(url + '/api/' + path)).json()
   const revision = id => environments.find(e => e.id === id).settings_revision
   await post(path, { action: 'configure', activate: true, id: local, revision: revision(local), verify: '', packs: [] })
-  await post(path, { action: 'detach', id: vm, revision: revision(vm) })
+  const updated = await (await page.request.get(url + '/api/' + path)).json()
+  assert(!updated.environments.some(e => e.id === vm))
+  assert(updated.boxes.some(e => e.id === vm))
   await button('Refresh counts').click()
-  await machine().getByText('Detached').waitFor()
   await machine().getByText('1 selected for dev').waitFor()
   await counts('Invoices', [0, 1, 0])
+  const former = machine().getByRole('row').filter({ hasText: 'Invoices' })
+  assert.doesNotMatch(await former.innerText(), /Selected for dev|Attached|Detached|Add-ons/)
   await change('Edit machine')
   await counts('All projects', [1, 2, 1], dialog)
   await dialog.getByText(/invalidate checks/).waitFor()
@@ -185,7 +188,7 @@ try {
   }
   await machine().getByText(/No outstanding Subfloor assignments/).waitFor()
   await counts('All projects', [0, 0, 0])
-  assert.equal(await machine().getByText('Detached').count(), 0)
+  assert.equal(await former.count(), 0)
   await shot('fleet-drained-light')
   await change('Resume')
   await confirm('Resume')

@@ -5,6 +5,7 @@ git_push.py's file:// repository and the gh fixture stand in for GitHub
 release or to publish before the tag is there. The checksums and the signature
 are checked with the tools a person has, sha256sum and ssh-keygen."""
 import json
+import platform
 import secrets
 import subprocess
 import time
@@ -351,9 +352,7 @@ def exercise(h, project, fresh):
     print("✓ A stopped build ends; a server that went away while it built or tagged goes on by itself.", flush=True)
 
     # Tests on a machine of their own, in the queue every agent uses.
-    machine = api(path + "/environments", {"action": "register", "machine": {
-        "name": "Test box", "kind": "tailscale", "address": testbox.BOX, "platform": "linux"}})["id"]
-    api(f"machines/{machine}/test-box", {"revision": 1})
+    machine = testbox.discovered(h, testbox.BOX)
     onbox = {**PLAN, "test": [*PLAN["test"], {"name": "Install", "on": "test box", "run":
              "git log -1 --format=%H; sh release/test.sh; test \"$(git rev-parse HEAD)\" = \"$RELEASE_COMMIT\"; echo on $USER"}]}
     # A real box has its files to itself. This one's are the test's own, so they can be written.
@@ -366,6 +365,107 @@ def exercise(h, project, fresh):
     assert box["state"] == "idle", box
     assert not (root / "testbox/boxes" / testbox.BOX / "home/sf-test/work").exists()
     print("✓ Tests that need a machine ran on a test box with the commit and the files, and gave it back clean.", flush=True)
+
+    # A mixed pool, deliberately in the wrong order. The Linux guest from
+    # the previous release has a stale architecture fingerprint.
+    pool = root / "testbox"
+    status = pool / "status.json"
+    inventory = json.loads(status.read_text())
+    del inventory["Peer"]["vmbox"]
+    start = len((pool / "ssh.log").read_text().splitlines())
+    target = (f"SELECT machine_id,dev,verify,environment_revision,"
+              f"(SELECT array_agg(assignment_id ORDER BY assignment_id) FROM project_environments WHERE project_id=p.id) "
+              f"FROM projects p WHERE p.id='{project['id']}'")
+    original = sql(target)
+    arch = platform.machine()
+    wrong = "aarch64" if arch == "x86_64" else "x86_64"
+
+    def stub(host, tool, body):
+        executable = pool / "boxes" / host / "fakebin" / tool
+        executable.write_text("#!/bin/sh\n" + body + "\n")
+        executable.chmod(0o755)
+
+    def reveal(name, system, tools):
+        host = name + ".example.ts.net"
+        testbox.make_box(pool / "boxes" / host)
+        for tool, body in tools.items():
+            stub(host, tool, body)
+        inventory["Peer"][name] = {"ID": "node-" + name, "HostName": name, "DNSName": host + ".",
+                                    "OS": system, "Tags": ["tag:sf-test"], "Online": True}
+        tmp = status.with_suffix(".tmp")
+        tmp.write_text(json.dumps(inventory))
+        tmp.replace(status)
+        return host, testbox.discovered(h, host)
+
+    stub(testbox.BOX, "uname", f'[ "$1" != -m ] || {{ echo {wrong}; exit 0; }}; exec /usr/bin/uname "$@"')
+    mac, _ = reveal("aaa-mac", "darwin", {})
+    assert sql("SELECT platform FROM box_pool WHERE live ORDER BY lower(name) LIMIT 1") == "macos"
+    plan = {**PLAN, "test_box": {"platform": "linux", "arch": "build",
+            "tools": ["git", "tar", "release-fixture-tool"], "user_namespaces": True},
+            "test": [{"name": "Upgrade", "on": "test box", "run":
+                      'test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"; sh release/test.sh; touch .upgrade'},
+                     {"name": "All suites", "on": "test box", "run":
+                      'test -f .upgrade; release-fixture-tool; test -s "$RELEASE_FILES/calculator-$RELEASE_VERSION.txt"'}]}
+    commit({".subfloor/release.json": json.dumps(plan)}, "Require a compatible Linux test machine")
+
+    def waiting(version):
+        [[code, said]] = agent(["start", version, "--notes", "Exercise release selection."])
+        assert code == 0, said
+        rid = last()["id"]
+        queued = until(lambda: sql(f"SELECT id FROM box_queue WHERE release_id='{rid}' AND finished_at IS NULL "
+                                   f"AND platform='linux' AND arch='{arch}' AND user_namespaces "
+                                   f"AND 'release-fixture-tool'=ANY(capabilities)"), "a compatible machine request")
+        assert "Waiting for a compatible" in last()["line"]
+        assert sql(f"SELECT steps->'test_box'->>'arch' FROM releases WHERE id='{rid}'") == arch
+        return rid, queued
+
+    # No right guest yet. Reject the wrong CPU before it gets any project
+    # files. A restart retains the same queue position and requirements.
+    rid, queued = waiting("1.6.1")
+    until(lambda: sql(f"SELECT state FROM test_boxes WHERE machine_id='{machine}' AND os ? 'arch={wrong}'") == "idle",
+          "the actual CPU, without breaking the box")
+    assert sql(f"SELECT count(*) FROM box_matches WHERE queue_id='{queued}'") == "0"
+    h.crash()
+    h.launch()
+    until(lambda: last()["status"] == "running" and "Waiting for a compatible" in last()["line"], "resumed wait")
+    assert sql(f"SELECT id FROM box_queue WHERE release_id='{rid}' AND finished_at IS NULL") == queued
+    api(f"releases/{rid}/stop", {})
+    reaches("cancelled")
+    until(lambda: sql(f"SELECT status FROM box_queue WHERE id='{queued}'") == "cancelled", "withdrawn request")
+
+    # A removed and immediately re-invited person has a different grant.
+    rid, queued = waiting("1.6.2")
+    sql(f"UPDATE members SET grant_id=gen_random_uuid() WHERE project_id='{project['id']}' "
+        f"AND login=(SELECT login FROM releases WHERE id='{rid}')")
+    reaches("cancelled")
+    until(lambda: sql(f"SELECT status FROM box_queue WHERE id='{queued}'") == "cancelled", "revoked grant")
+    assert sql("SELECT count(*) FROM box_release_actions a JOIN releases v ON a.release_id=v.id "
+               "WHERE version IN ('1.6.1','1.6.2')") == "0"
+    print("✓ An incompatible free guest received no release. Restart retained the wait, and stop or lost membership ended it.", flush=True)
+
+    # The next request waits in place until the right machine appears.
+    api(path + "/releases", {"deploys": True})
+    rid, queued = waiting("1.6.3")
+    ready, chosen = reveal("zzz-linux", "linux", {
+        "release-fixture-tool": "exit 0",
+        "bwrap": 'test "$*" = "--unshare-all --unshare-user --disable-userns --die-with-parent --ro-bind / / --proc /proc --dev /dev true"',
+    })
+    reaches("held")
+    until(lambda: sql(f"SELECT status FROM box_queue WHERE id='{queued}'") == "finished", "returned release box")
+    assert sql(f"SELECT string_agg(test_index::text,',' ORDER BY id),count(DISTINCT lease_id),"
+               f"bool_and(machine_id='{chosen}' AND state='exited' AND code=0) "
+               f"FROM box_release_actions WHERE release_id='{rid}'") == "0,1|1|t"
+    trace = [json.loads(line) for line in (pool / "ssh.log").read_text().splitlines()[start:]]
+    transfers = [host for _, host, cmd in trace if any(part in cmd for part in
+                 ("refs/subfloor/box-put/", ".subfloor-release", "RELEASE_FILES=", "head -c"))]
+    assert transfers and set(transfers) == {ready}, transfers
+    assert not any(host == mac for _, host, _ in trace)
+    assert sql(target) == original
+    api(f"releases/{rid}/stop", {})
+    reaches("cancelled")
+    api(path + "/releases", {"deploys": False})
+    assert "v1.6.3" not in git("tag").split()
+    print("✓ Both steps and every file used one late Linux guest. The Mac, wrong CPU, dev target and tags stayed untouched.", flush=True)
 
     # Released after a merge: the pull request of this chat, from its merge commit.
     commit({".subfloor/release.json": json.dumps(PLAN)}, "Back")
@@ -390,6 +490,26 @@ def exercise(h, project, fresh):
     assert git("rev-parse", "refs/tags/v2.0.0") == git("rev-parse", "refs/heads/main")
     published("2.0.0")
     print("✓ A release after the merge waits for it and takes its merge commit.", flush=True)
+
+    # Lose the transport response after the second command really executed.
+    # A restart or a blind Continue must not duplicate its side effect.
+    plan["test"][0]["run"] += '; touch "$SF_BOX_ROOT/.drop"'
+    plan["test"][1]["run"] += '; echo ran >> "$SF_BOX_ROOT/fake-state/executions"'
+    commit({".subfloor/release.json": json.dumps(plan)}, "Lose one test result")
+    api(path + "/releases", {"deploys": True})
+    agent(["start", "2.0.1", "--notes", "Interrupted release."])
+    row = reaches("failed")
+    rid = row["id"]
+    assert row["step"] == "test" and not row["can"]["continue"], row
+    assert sql(f"SELECT string_agg(state,',' ORDER BY id) FROM box_release_actions "
+               f"WHERE release_id='{rid}' AND action='test'") == "exited,uncertain"
+    h.crash()
+    h.launch()
+    assert last()["status"] == "failed"
+    api(f"releases/{rid}/continue", {}, status=409)
+    assert (pool / "boxes" / ready / "fake-state/executions").read_text() == "ran\n"
+    assert "v2.0.1" not in git("tag").split() and sql(target) == original
+    print("✓ A guest executed the interrupted test once. Recovery and Continue both kept the unknown result closed.", flush=True)
 
     # The key stays the same from release to release until the vault gets a new one.
     assert releases()["key"] == first

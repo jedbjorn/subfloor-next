@@ -2,9 +2,9 @@
 import json
 from pathlib import Path
 import subprocess
-import time
 
 import ops_admin
+import testbox
 
 
 def install(h):
@@ -23,7 +23,7 @@ def exercise(h, root):
     head = ops_admin.git(root, "rev-parse", "HEAD")
     local = {"action": "setup", "target": "local", "verify": h.CHECK}
     answers = {
-        "How do I onboard my Linux VM?":
+        "How do I enroll a private dev machine?":
             "Verify its SSH host key first. [Prepare the Linux VM]"
             "(/help/tailscale.html#let-devops-enroll-a-trusted-dev-machine) and tell me its display name.",
         "Done. Enroll Builder and check it.": {"action": "enroll", "target": "@Builder"},
@@ -40,14 +40,17 @@ def exercise(h, root):
     (h.fixture_home / "ops-answers.json").write_text(json.dumps(answers))
     offline = h.fixture_home / "offline"
     offline.touch()
-    payload = dict(repo=str(root), guest=h.USER, head=head, offline=str(offline),
+    (h.state / "tailnet.new").write_text(json.dumps(ops_admin.tailnet()))
+    payload = dict(tailnet=str(h.state / "tailnet"), repo=str(root), guest=h.USER, head=head, offline=str(offline),
                    trust=str(h.state / "dev_ssh_config"), config=ops_admin.CONFIG)
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--ops-ui", json.dumps(payload)], check=True)
     records = (h.fixture_home / "ops-inputs.jsonl").read_text()
     assert "guest.example.ts.net" not in records and "dev-builder" not in records
     assert h.sql("SELECT count(*) FROM dev_machines WHERE name='Builder'") == "1"
+    before_request = h.sql("SELECT count(*) FROM ops_requests")
     payload = fuller(h, root)
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--ops-reference", json.dumps(payload)], check=True)
+    assert h.sql("SELECT count(*) FROM ops_requests") == before_request
 
 
 def fuller(h, root):
@@ -56,12 +59,9 @@ def fuller(h, root):
     a second project with a machine request, and an admin's escalation that
     now waits on the owner."""
     def peer(name, system="linux", tag="tag:sf-test", up=True):
-        return {"HostName": name, "DNSName": name + ".example.ts.net.", "OS": system, "Tags": [tag], "Online": up}
+        return {"ID": "node-" + name, "HostName": name, "DNSName": name + ".example.ts.net.",
+                "OS": system, "Tags": [tag], "Online": up}
 
-    (h.state / "tailnet").write_text(json.dumps({"BackendState": "Running", "Peer": {
-        "builder": peer("guest"), "runner2": peer("runner2"), "bench": peer("bench", "windows", up=False),
-        "mini": peer("mini", "macOS"), "box1": peer("box1"), "spare": peer("spare"),
-        "release": peer("release", tag="tag:sf-prod")}}))
     seen = '{"available":true,"runner":true,"tools":[],"detail":"Online on Tailscale."}'
     lost = '{"available":false,"runner":false,"tools":[],"detail":"The Tailscale device is offline."}'
     h.sql(f"""
@@ -79,20 +79,24 @@ def fuller(h, root):
         SELECT id,'rolling','needs_look',jsonb_build_object('reason','changes','at',extract(epoch FROM now())::bigint,
             'devops',gen_random_uuid()) -- DevOps had its turn: this one is the owner's
         FROM dev_machines WHERE name='Box One'""")
+    status = ops_admin.tailnet()
+    status["Peer"].update({
+        "runner2": peer("runner2"), "bench": peer("bench", "windows", up=False),
+        "mini": peer("mini", "macOS"), "box1": peer("box1"), "spare": peer("spare"),
+        "release": peer("release", tag="tag:sf-prod")})
     project = next(p for p in h.request("state")["projects"] if p["path"] == str(root))
     other = h.request("projects", {"name": "Billing", "path": str(root.parent / "billing"), "create": True})
     revision = h.request(f"projects/{other['id']}/environments")["request_revision"]
     h.request(f"projects/{other['id']}/environments/request",
               {"revision": revision, "action": "request", "kind": "vm", "platform": "windows", "packs": [],
                "note": "For the installer build"})
-    # The request starts DevOps by itself, in a chat of its own.
-    for _ in range(400):
-        if h.sql("""SELECT r.status FROM ops_requests q JOIN runs r ON r.id=q.run_id
-                    WHERE q.started_by='request'""") == "complete":
-            break
-        time.sleep(.05)
-    else:
-        raise AssertionError("DevOps did not start on the machine request")
+    # Let the automatic scan discover compatible boxes while the request
+    # waits for the owner. No DevOps chat is opened on the project's behalf.
+    ops_admin.publish_status(h, status)
+    testbox.discovered(h, "box1.example.ts.net")
+    testbox.discovered(h, "spare.example.ts.net")
+    assert h.request(f"projects/{other['id']}/environments")["request"]["status"] == "pending"
+    assert not h.sql("SELECT 1 FROM ops_requests WHERE started_by='request'")
     # The owner's newest DevOps question was woken by the project admin's escalation.
     run, chat = h.sql("""SELECT run_id||' '||conversation_id FROM questions
         WHERE role='OPS' AND status='open' ORDER BY number DESC LIMIT 1""").split()

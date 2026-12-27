@@ -122,7 +122,7 @@ def exercise(h, project, fresh):
                    dict(grant=other["grant"]), dict(expected=DIRECT)):
         api(runs, {**draft, "launch": {**draft["launch"], **change}}, status=409)
     api(runs, {**draft, "kind": "ask"}, status=409)
-    for change in (dict(role="PLN"), dict(request_id=None), dict(wake_on_jobs=True),
+    for change in (dict(role="PLN"), dict(request_id=None),
                    dict(selection={"workload": "quick"}), dict(reviewer={"workload": "quick"}),
                    dict(expected_environment_revision=None), dict(repairs=2), dict(live_drive=False),
                    dict(reviewer=None, repairs=None, live_drive=False)):
@@ -131,7 +131,7 @@ def exercise(h, project, fresh):
                        launch={"use_current": True}, request_id=key())
     for remote in (h.USER, h.OWNER):
         api(runs, cli_request, remote=remote, status=403)
-    for change in (dict(kind="ask"), dict(kind="sprint"), dict(wake_on_jobs=True),
+    for change in (dict(kind="ask"), dict(kind="sprint"),
                    dict(selection={"workload": "question"}), dict(launch={"use_current": False})):
         api(runs, {**cli_request, **change}, status=400)
     assert "Live drive" in api(runs, draft, status=400)["error"]
@@ -260,7 +260,7 @@ def exercise(h, project, fresh):
                     max_units=3, repairs=1, live_drive=True, **revisions())
     for change in (dict(planner=None),
                    dict(planner={**custom, "continue_from": source["id"]}), dict(reviewer=None),
-                   dict(max_units=1), dict(live_drive=False), dict(wake_on_jobs=True)):
+                   dict(max_units=1), dict(live_drive=False)):
         api(runs, {**shortcut, **change}, status=400)
     api(runs, {**shortcut, "reviewer": route("big", "stale")}, status=409)
     # Two units one after the other, each reviewed, then the whole.

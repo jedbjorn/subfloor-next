@@ -37,7 +37,7 @@ pub(super) async fn load(tx: &mut Tx<'_>, pid: Uuid, id: Uuid) -> Api<Option<(Se
         platform: String,
     }
     Ok(sqlx::query_as::<_, Row>(
-        "SELECT e.*,m.platform FROM project_environments e JOIN dev_machines m ON m.id=e.machine_id
+        "SELECT e.*,m.platform FROM dev_environments e JOIN dev_machines m ON m.id=e.machine_id
          WHERE project_id=$1 AND machine_id=$2 FOR UPDATE OF e",
     )
     .bind(pid)

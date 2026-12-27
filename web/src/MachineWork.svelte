@@ -40,7 +40,9 @@
           <th scope="row">
             <div class="row wrap">
               {p.name}
-              <small><Status state={linkState(p.attached || p.active)} label={p.active ? 'Selected for dev' : p.attached ? 'Attached' : 'Detached'} size="dense" written/></small>
+              {#if !machine.box || p.active}
+                <small><Status state={linkState(p.attached || p.active)} label={p.active ? 'Selected for dev' : p.attached ? 'Attached' : 'Detached'} size="dense" written/></small>
+              {/if}
               {#if catalog && p.attached && p.packs.length}
                 <button class="link" aria-label={'Add-ons for ' + p.name + ' on ' + machine.name} onclick={() => addons(p.id)}>Add-ons</button>
               {/if}
@@ -60,7 +62,7 @@
           {@render counts(p)}
         </tr>
       {:else}
-        <tr><td class="dim" colspan="4">No projects attached</td></tr>
+        <tr><td class="dim" colspan="4">{machine.box ? 'Shared by all projects' : 'No projects attached'}</td></tr>
       {/each}
     {/if}
   </tbody>

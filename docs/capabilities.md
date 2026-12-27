@@ -1,4 +1,4 @@
-# Subfloor Next 0.4.0-alpha.26 MVP capability map
+# Subfloor Next 0.4.0-alpha.27 MVP capability map
 
 The Linux host builds as one Rust package with two binaries. The Tauri client has its own Cargo workspace. Each server owns its state, projects and execution. This map identifies the implementation to extend.
 
@@ -40,7 +40,7 @@ The Linux host builds as one Rust package with two binaries. The Tauri client ha
 | Token vault | `src/vault.rs`, `src/vault/`, `migrations/0055_vault.sql`, `src/bin/sf/vault.rs`, `web/src/Vault.svelte` | Sealed provider keys, each person's own and for their runs only, plus the owner's project tokens and stash values; global and per project, one Rotate action, loopback-only reveal, delete and key reset. See [token vault](workspace.md#token-vault). Exact-match redaction of agent text lives in `src/vault/scrub.rs`. The OpenCode key proxy (`src/vault/proxy.rs`) swaps a per-run token for the stored key; OpenCode reaches it through the forwarder in `src/runner/opencode/forward.rs`, and `src/vault/import.rs` imports a legacy plaintext `account.json` |
 | Production health | `src/diagnostics.rs`, `src/diagnostics/schema.rs` | Owner-only import of two already-filtered windows with typed counts and limited comparisons |
 | Dependency maintenance | `src/maintenance.rs`, `src/maintenance/`, `src/github/dependabot.rs` | Shared DEV setting, per-project opt-in, manual Dependabot sync, signed event import, selective pickup, reviewed Build with private evidence and optional ntfy alerts for the paired owner |
-| Background jobs | `src/background.rs`, `scripts/sc` | One local command worker, immutable tree snapshots, private bounded logs, cancellation/recovery, from every Ask, Build and unit, with an optional single wake for unreviewed work |
+| Background jobs | `src/background.rs`, `scripts/sc` | Parallel local commands on immutable tree snapshots, with private bounded logs, cancellation and recovery. Eligible turns get one automatic follow-up for unhandled results. |
 | Progress and timing | `src/progress.rs`, `web/src/Progress.svelte`, `web/src/Timeline.svelte` | Durable phase timeline, server-timed board, per-operator comparable history, preserved starting and PLN forecasts, private calibration report |
 | Markdown reader | `src/markdown.rs`, `web/src/converter/` | Bundled original MD Converter renderer, personal document/deck profiles and style, temporary authenticated Markdown file lifecycle |
 | v1 transfer | `scripts/subfloor-v1-export`, `src/legacy.rs`, `web/src/LegacyImport.svelte`, `src/environments/operations/v1.rs` | Explicit completed backup export, bounded preview, knowledge import with IDs and relationships, current-decision activation opt-in, receipt/retry/undo while pristine, newer exports of the same project, project skills switched off, `sf import-v1`, `sf clear-v1-decisions`, `sf clear-v1-flags`. DevOps finds, adds, exports, secret-checks and imports v1 projects on the server through host operations |
@@ -49,9 +49,9 @@ The Linux host builds as one Rust package with two binaries. The Tauri client ha
 
 ## Can Next replace v1 for a project?
 
-Use Next 0.4.0-alpha.26 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See [transfer procedure](admin.md#transfer-v1-project-knowledge), [v1 transfer mapping](research/v1-transfer.md) and [original Subfloor parity inventory](research/v1-feature-parity.md).
+Use Next 0.4.0-alpha.27 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See [transfer procedure](admin.md#transfer-v1-project-knowledge), [v1 transfer mapping](research/v1-transfer.md) and [original Subfloor parity inventory](research/v1-feature-parity.md).
 
-| Workflow | Available in 0.4.0-alpha.26 | Longer-term capability |
+| Workflow | Available in 0.4.0-alpha.27 | Longer-term capability |
 | --- | --- | --- |
 | Plan a feature | Shared roadmap, scoped specs, frozen copy on full sprint, editable successor, blockers and flags, proposals, review and consolidation of active decisions, up to five dependent DEV assignments per full sprint | Work across independent branches and larger graphs |
 | Choose leads and roles | Default models for each role with the rest of its row behind them (`src/models/defaults.rs`), saved Codex, Claude Code and OpenCode presets, per-turn reserve, opt-in idle updates, native sub-agents, read-only helpers on another model, explicit independent roles, original calibrated role prompts | Wider installer support, parallel cross-provider editing |

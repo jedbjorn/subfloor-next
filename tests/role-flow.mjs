@@ -199,7 +199,7 @@ export async function roleFlow(page, browser, shot) {
     assert.equal(quick.repairs, 1)
     assert.equal(quick.reviewer.expected.provider, 'claude')
     assert.equal(quick.reviewer.expected.model, 'sonnet')
-    assert.equal(quick.wake_on_jobs, false)
+    assert(!Object.hasOwn(quick, 'wake_on_jobs'))
     await button('Review changes').waitFor({ timeout: 20000 })
     assert.equal(await options.getAttribute('aria-pressed'), 'false')
     await button('Review changes').click()

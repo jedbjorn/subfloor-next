@@ -5,6 +5,7 @@ from threading import Barrier
 import json
 import re
 import subprocess
+import time
 import uuid
 
 
@@ -36,6 +37,7 @@ def exercise(h, project, other, browser_port):
     assert h.await_input(original)["request_id"] == first["request_id"]
     assert request(runs, dict(reversed(list(first.items()))), remote=h.OWNER) == original
     assert sql("SELECT count(*) FROM runs WHERE prompt='Long running receipt test'") == "1"
+    # Keep the legacy opt-in in the hash so old receipts still compare exactly.
     for edit in ({"prompt": "changed"}, {"kind": "build"}, {"role": "PLN"}, {"feature_id": key()},
                  {"expected_plan_revision": -1}, {"expected_environment_revision": -1},
                  {"conversation_id": cid}, {"selection": {"workload": "big"}}, {"wake_on_jobs": True}):
@@ -181,7 +183,12 @@ def cli_retries(h, pid):
         assert retry(args, key) == receipt
         run = h.wait_for(receipt, "verified")
         assert run["delivery"]["stage"] == "concluded" and run["delivery"]["rounds"][0]["drive"]["passed"]
-        assert len(run["jobs"]) == 1
+        job, = run["jobs"]
+        until = time.monotonic() + 15
+        while (result := h.request(f"jobs/{job['id']}"))["state"] in ("queued", "running"):
+            assert time.monotonic() < until, result
+            time.sleep(.1)
+        assert result["state"] == "succeeded" and result["wake"] == "off" and not result["follow_up"], result
     finally:
         configure(previous)
     assert retry(args, key) == receipt

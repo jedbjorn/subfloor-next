@@ -35,7 +35,6 @@ const allow = button('Allow for this Build', dialog)
 const transcript = page.getByRole('log', { name: 'Conversation' })
 const ticket = transcript.locator('details').filter({ has: page.locator('summary', { hasText: 'Mixed helpers' }) }).last()
 const completed = () => transcript.getByLabel('Check passed', { exact: true }).last().waitFor({ timeout: 20000 })
-const wake = page.getByLabel('Wake DEV when jobs finish', { exact: true })
 async function size(width, height) {
   await page.setViewportSize({ width, height })
   await page.evaluate(() => document.fonts.ready)
@@ -83,14 +82,12 @@ try {
   await button('Edit DEV preset').waitFor()
   await page.goto(fresh(project))
   await message.waitFor()
-  // An Ask has both too.
+  // Mixed helpers are also available for an Ask.
   await shot('ask-composer')
   await mixed.click()
   await button('Allow for this Ask', dialog).waitFor()
   await button('Cancel', dialog).click()
-  await wake.check()
-  assert(await mixed.isVisible())
-  await wake.uncheck()
+  assert.equal(await page.getByLabel(/Wake .* when jobs finish/).count(), 0)
   await button('Build').click()
   await pickPreset(page, 'big')
   await button('Choose lead model').click()
@@ -167,7 +164,7 @@ try {
   assert.equal(await mixed.count(), 0)
   assert.deepEqual(posts[2], posts[0])
   assert.equal(posts[0].selection.expected.model, 'lead')
-  assert.equal(posts[0].wake_on_jobs, false)
+  assert(!Object.hasOwn(posts[0], 'wake_on_jobs'))
   assert.deepEqual(posts[0].mixed_helpers, [
     {workload:'quick', expected:{provider:'codex', model:'mini', effort:'low'}, expected_fallback:null},
     {workload:'medium', expected:{provider:'claude', model:'sonnet', effort:'medium'}, expected_fallback:null},

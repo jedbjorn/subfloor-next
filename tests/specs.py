@@ -111,7 +111,7 @@ def check(h, project, fresh):
     request(other + f"/docs/{spec}/reviews", status=404)
     request(runs, launch(spec, 2), status=409)
     for edit in ({"role": "DEV"}, {"kind": "build"}, {"prompt": "Fake spec"}, {"request_id": None},
-                 {"feature_id": dependency}, {"wake_on_jobs": True}, {"conversation_id": key()},
+                 {"feature_id": dependency}, {"conversation_id": key()},
                  {"reviewer": {"workload": "medium"}}, {"selection": {"workload": "unknown"}}):
         request(runs, {**first, **edit}, status=400)
     for invalid in [add("Retired", body, retired=True), add("Doc", body, kind="doc")]:

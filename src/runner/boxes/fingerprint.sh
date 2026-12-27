@@ -1,16 +1,28 @@
 # Subfloor test box fingerprint. Sent on stdin to `sh -s` as the box account.
 # Prints one "category<TAB>item" line per observation. It lists names, sizes,
-# times and locations only. It never prints file contents or secret values.
+# times, locations and setting digests only. It never prints file contents or secret values.
 # SF_BOX_ROOT is unset on a real box; the integration fixture sets it.
 R="${SF_BOX_ROOT:-}"
 H="${HOME:-/nonexistent}"
 emit() { printf '%s\t%s\n' "$1" "$2"; }
 S=""
-if [ "$(id -u)" != 0 ]; then
-    if sudo -n true 2>/dev/null; then S="sudo -n"; else emit limit sudo; fi
+if [ "${USER:-}" = root ] && [ "$(id -u)" = 0 ]; then
+    emit access admin
+elif admin=$(sudo -kn /usr/bin/id -u 2>/dev/null) && [ "$admin" = 0 ]; then
+    S="sudo -n"
+    emit access admin
+else
+    emit limit sudo
 fi
 has() { command -v "$1" >/dev/null 2>&1; }
 tag() { awk -v c="$1" 'NF { print c "\t" $0 }'; }
+
+if [ -w "$H" ] && git --version >/dev/null 2>&1 && tar --version >/dev/null 2>&1; then
+    emit access tools
+fi
+for tool in git python3 node cargo dotnet java cmake npm gcc docker sudo; do
+    has "$tool" && emit os "tool=$tool"
+done
 
 if [ -r "$R/etc/os-release" ]; then
     (. "$R/etc/os-release"; emit os "id=${ID:-} like=${ID_LIKE:-} version=${VERSION_ID:-}")
@@ -28,12 +40,42 @@ else
     emit limit packages
 fi
 
+# A graphical login must be this account's actual auto-login session,
+# not just a running display manager or a successful SSH command.
+desktop() {
+    session=$(loginctl show-user "$USER" -p Display --value 2>/dev/null)
+    [ -n "$session" ] || return 1
+    properties=$(loginctl show-session "$session" -p Type -p Service -p Active 2>/dev/null) || return 1
+    echo "$properties" | grep -qx 'Active=yes' &&
+    echo "$properties" | grep -Eq '^Type=(x11|wayland)$' &&
+    echo "$properties" | grep -Eq '^Service=(gdm|lightdm|sddm)-autologin$'
+}
+
 if has systemctl; then
     emit os init=systemd
-    systemctl list-unit-files --no-legend --no-pager --plain --state=enabled 2>/dev/null \
-        | awk 'NF { print "unit\t" $1 " enabled" }'
-    systemctl list-units --no-legend --no-pager --plain --type=service --state=running 2>/dev/null \
-        | awk 'NF { print "unit\t" $1 " running" }'
+    enabled=$(systemctl list-unit-files --no-legend --no-pager --plain --state=enabled 2>/dev/null) || exit 1
+    running=$(systemctl list-units --no-legend --no-pager --plain --type=service --state=running 2>/dev/null) || exit 1
+    echo "$enabled" | awk 'NF { print "unit\t" $1 " enabled" }'
+    echo "$running" | awk 'NF { print "unit\t" $1 " running" }'
+    # A user service can survive the end of the command that started it.
+    runtime="$R/run/user/$(id -u)"
+    if [ -S "$runtime/bus" ]; then
+        services=$(XDG_RUNTIME_DIR="$runtime" systemctl --user list-units --no-legend --no-pager --plain --type=service --state=running 2>/dev/null) || exit 1
+        echo "$services" | awk 'NF { print "unit\tuser " $1 " running" }'
+    fi
+    echo "$enabled" | grep -Eq '^tailscaled\.service[[:space:]]+enabled' && emit access startup
+    if [ -L "$R/etc/systemd/system/display-manager.service" ] ||
+        printf '%s\n' "$enabled" "$running" | grep -Eq '^(display-manager|gdm3?|lightdm|sddm|xdm|lxdm|greetd)\.service '; then
+        desktop && emit access desktop
+    else
+        emit access headless
+    fi
+elif [ "$(uname -s)" = Darwin ]; then
+    launchctl print system/com.tailscale.tailscaled >/dev/null 2>&1 && emit access startup
+    if [ "$(defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2>/dev/null)" = "$USER" ] &&
+        [ "$(stat -f %Su /dev/console)" = "$USER" ]; then
+        emit access desktop
+    fi
 else
     emit limit units
 fi
@@ -72,24 +114,119 @@ engine() {
 if has docker; then engine $S docker; fi
 if has podman; then engine podman; [ -z "$S" ] || engine $S podman; fi
 
-# One digest per entry directly under each watched root: entry count, total
-# file size and summed file modification time. Cheap, and any add, remove or
-# edit shows. Directory sizes and times change without a net change; zero them.
+# Ordinary settings can be restored byte for byte, but not ctime. Hash
+# them as the account, not root. For sign-in locations, links and unrelated
+# files use only metadata; no file contents leave the guest.
+settings() {
+    python3 -IS - "$H/.config" <<'SETTINGS'
+import hashlib, os, re, stat, sys
+
+def failed(error):
+    raise error
+
+def evidence(relative, parent, name, info):
+    if stat.S_ISDIR(info.st_mode):
+        return b""
+    # Match the configuration format, not a particular application's basename.
+    setting = name.lower().endswith((".conf", ".cfg", ".ini", ".prefs", ".json", ".jsonc",
+                                     ".toml", ".yaml", ".yml", ".xml", ".properties",
+                                     "setting", "settings", "preference", "preferences"))
+    private = re.search(r"auth|credential|secret|passw|token|key|login|session|account|cookie|(^|/)(id_|\.)"
+                        r"|^(gh|gcloud|docker|kube|subfloor-next)/", relative, re.I)
+    if private or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or ("." in name and not setting):
+        return str((info.st_size, info.st_ctime_ns)).encode()
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    with os.fdopen(fd, "rb") as file:
+        if not os.path.samestat(info, os.fstat(fd)):
+            sys.exit(1)
+        digest = hashlib.sha256()
+        for block in iter(lambda: file.read(65536), b""):
+            digest.update(block)
+        return digest.digest()
+
+root = sys.argv[1]
+info = os.lstat(root)
+summary = hashlib.sha256(str((info.st_mode, info.st_uid, info.st_gid)).encode())
+included = False
+for path, dirs, files, parent in os.fwalk(root, onerror=failed):
+    dirs.sort()
+    for name in sorted(dirs + files):
+        relative = os.path.relpath(os.path.join(path, name), root)
+        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        # A first runner check may create these parents too. Still walk
+        # every child, including unexpected contents in either directory.
+        if (relative == "subfloor-next" and stat.S_ISDIR(info.st_mode)
+                and set(os.listdir(os.path.join(path, name))) <= {"drive-workspaces", "runner.lock"}):
+            continue
+        if relative == "subfloor-next/drive-workspaces" and stat.S_ISDIR(info.st_mode):
+            continue
+        if relative == "subfloor-next/runner.lock" and stat.S_ISREG(info.st_mode) and not info.st_size:
+            continue
+        included = True
+        summary.update(os.fsencode(relative) + b"\0")
+        summary.update(str((info.st_mode, info.st_uid, info.st_gid)).encode())
+        summary.update(evidence(relative, parent, name, info))
+print(summary.hexdigest() if included else "empty")
+SETTINGS
+}
+
+# One metadata digest per entry under each watched root. Never accept a
+# partial walk (including an unsupported find) as an empty inventory.
+walk() {
+    if [ "$(uname -s)" = Darwin ]; then
+        $S find -H "$1" -xdev -exec stat -f '%Sp %z %Fc %N' {} +
+    else
+        $S find "$1" -xdev -printf '%M %s %C@ %p\n'
+    fi
+}
 digest() {
     root="$1"
     [ -d "$root" ] || return 0
-    $S find "$root" -xdev -path "$H/.cache" -prune -o -printf '%y %s %T@ %p\n' 2>/dev/null \
-        | awk -v root="$root" -v r="$R" '
+    config=""
+    if [ "$root" = "$H" ] && [ -d "$H/.config" ] && has python3; then
+        [ ! -L "$H/.config" ] || return 1
+        config=$(settings) || return 1
+    fi
+    { walk "$root" && echo complete; } 2>/dev/null \
+        | awk -v root="$root" -v r="$R" -v h="$H" -v config="$config" '
+            $0 == "complete" { complete=1; next }
             { size = $2; mt = $3; p = substr($0, length($1) + length($2) + length($3) + 4)
+              if (index(p, root) != 1) { invalid=1; next }
               if (p == root) next
-              if ($1 == "d") { size = 0; mt = 0 }
+              if (config == "empty" && p == h "/.config") next
+              if (config != "" && index(p, h "/.config/") == 1) next
+              if ($1 ~ /^d/ && (p == h "/.cache" || p == h "/.cache/subfloor" ||
+                  p == h "/.config/subfloor-next/drive-workspaces")) next
+              if ($1 ~ /^-/ && size == 0 && p == h "/.config/subfloor-next/runner.lock") next
+              if ($1 ~ /^d/) { size = 0; mt = 0 }
               rel = substr(p, length(root) + 2); slash = index(rel, "/")
               key = root "/" (slash ? substr(rel, 1, slash - 1) : rel)
-              n[key]++; s[key] += size; m[key] += int(mt) }
-            END { for (k in n) { kk = k; if (r != "" && index(kk, r) == 1) kk = substr(kk, length(r) + 1)
-                  printf "path\t%s %.0f %.0f %.0f\n", kk, n[k], s[k], m[k] } }'
+              # Split package records from application data. A package
+              # change never excuses other files in the same directory.
+              if (root == r "/var/lib") {
+                  # Each real SSH session can rotate these two transport
+                  # logs. The empty time sync stamp moves even when idle.
+                  # Keep state, configuration and every other entry visible.
+                  if ($1 ~ /^-/ && rel ~ /^tailscale\/tailscaled\.log[12]\.txt$/) next
+                  if ($1 ~ /^-/ && rel == "systemd/timesync/clock" && !size) next
+                  if (rel ~ /^pacman\/local\/[^/]+(\/(desc|files|mtree|install|changelog))?$/) {
+                      key = p; sub(/\/(desc|files|mtree|install|changelog)$/, "", key)
+                  }
+                  if (rel ~ /^dpkg\/info\/[^/]+\.(list|md5sums|conffiles|preinst|postinst|prerm|postrm|triggers|symbols|shlibs)$/) {
+                      key = p; sub(/(:[^/.]+)?\.[^.]+$/, "", key)
+                  }
+                  if (rel ~ /^(dpkg\/status-?|rpm\/rpmdb\.sqlite(-wal|-shm)?)$/) key = p
+              }
+              n[key]++; s[key] += size; m[key] += int(mt); frac[key] += substr(mt, index(mt,".")+1, 9)+0 }
+            END { if (!complete || invalid) exit 1
+                  for (k in n) { kk = k; if (r != "" && index(kk, r) == 1) kk = substr(kk, length(r) + 1)
+                  extra = (k == h "/.config" ? config : "")
+                  printf "path\t%s %.0f %.0f %.0f.%.0f%s\n", kk, n[k], s[k], m[k], frac[k], extra } }'
 }
-for root in "$R/etc" "$R/opt" "$R/usr/local" "$R/srv" "$H"; do digest "$root"; done
+for root in "$R/etc" "$R/opt" "$R/usr/local" "$R/srv" "$R/tmp" "$R/var/tmp" \
+            "$R/var/cache" "$R/var/lib" "$R/var/local" "$H"; do
+    digest "$root" || exit 1
+done
 
 # Credentials by location only: a file exists and is not empty. Values are
 # never read. Root's home is checked only where sudo works.
@@ -101,8 +238,14 @@ strip() { awk -v r="$R" '{ p = $0; if (r != "" && index(p, r) == 1) p = substr(p
 for f in $places; do [ -s "$H/$f" ] && printf '%s\n' "$H/$f"; done | strip
 find "$H/.ssh" -maxdepth 1 -type f -name 'id_*' ! -name '*.pub' -size +0 -print 2>/dev/null | strip
 if [ -n "$S" ] || [ "$(id -u)" = 0 ]; then
-    for f in $places; do $S test -s "$R/root/$f" 2>/dev/null && printf '%s\n' "$R/root/$f"; done | strip
-    $S find "$R/root/.ssh" -maxdepth 1 -type f -name 'id_*' ! -name '*.pub' -size +0 -print 2>/dev/null | strip
+    # Privileged commands can also leave caches and application data here.
+    # Inventory the whole home for rolling return and shared image capture.
+    admin_home="$R/root"
+    if [ "$(uname -s)" = Darwin ]; then admin_home="$R/var/root"; fi
+    [ ! -L "$admin_home" ] || exit 1
+    [ "$admin_home" = "$H" ] || digest "$admin_home" || exit 1
+    for f in $places; do $S test -s "$admin_home/$f" 2>/dev/null && printf '%s\n' "$admin_home/$f"; done | strip
+    $S find "$admin_home/.ssh" -maxdepth 1 -type f -name 'id_*' ! -name '*.pub' -size +0 -print 2>/dev/null | strip
 fi
 find "$H" -maxdepth 5 \( -name node_modules -o -name .git -o -path "$H/.cache" \) -prune -o -type f \
     \( -name .env -o -name '.env.*' \) ! -name '.env.example' ! -name '.env.sample' ! -name '.env.template' \

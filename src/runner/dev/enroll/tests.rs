@@ -25,6 +25,107 @@ fn private() -> tempfile::TempDir {
 }
 
 #[test]
+fn tagged_setup_replaces_only_a_paired_known_copy() {
+    for platform in ["linux", "darwin"] {
+        let state = private();
+        let state = state.path();
+        let home = private();
+        let root = home.path().join(".config/subfloor-next");
+        let binary = root.join("bin/subfloor-dev-runner");
+        let pair = root.join("dev-machine");
+        let id = Uuid::new_v4();
+        let header = json!({"protocol":1,"operation":"install","machine":id});
+        let input = state.join("input");
+        write(
+            &input,
+            [format!("{header}\n").as_bytes(), RUNNER].concat(),
+            0o600,
+        );
+        // Execute the fixed command locally. Only the bootstrap's platform
+        // check is simulated for the isolated Mac account.
+        let invoke = |command: String| {
+            let script = command.replace(
+                "import sys\n",
+                &format!("import sys\nsys.platform = \"{platform}\"\n"),
+            );
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-c", &script])
+                .env_clear()
+                .env("HOME", home.path())
+                .env("PATH", "/usr/bin:/bin")
+                .stdin(fs::File::open(&input).unwrap())
+                .output()
+                .unwrap();
+            let receipt: Value = serde_json::from_slice(&out.stdout)
+                .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+            assert_eq!(out.status.success(), receipt["blocked"].is_null());
+            receipt
+        };
+        let setup = || invoke(tagged_install(state, id));
+        assert!(
+            tagged_install(state, id)
+                .contains("fe040f9ec9686467a1a298d206dd7424ec2ffd03eb8fd2f13940a062aeafd895")
+        );
+        if platform == "darwin" {
+            let untagged = format!("/usr/bin/python3 -IS -c '{LINUX}' install {}", digest());
+            assert_eq!(invoke(untagged)["blocked"], "account");
+        }
+        assert_eq!(setup()["paired"], true);
+        let old = b"previous server bundle";
+        write(&binary, old, 0o700);
+        assert_eq!(setup()["blocked"], "binary");
+        assert_eq!(fs::read(&binary).unwrap(), old);
+
+        write_pin(state, id).unwrap();
+        write(
+            &pin_path(state, id),
+            format!("{:x}", Sha256::digest(old)),
+            0o600,
+        );
+        assert_eq!(invoke(tagged_run())["blocked"], "binary");
+        fs::remove_file(&pair).unwrap();
+        assert_eq!(setup()["blocked"], "pair");
+        assert!(!pair.exists());
+        let other = Uuid::new_v4().to_string();
+        write(&pair, &other, 0o600);
+        assert_eq!(setup()["blocked"], "pair");
+        assert_eq!(fs::read_to_string(&pair).unwrap(), other);
+        assert_eq!(fs::read(&binary).unwrap(), old);
+        write(&pair, id.to_string(), 0o600);
+        let marker = pair.metadata().unwrap().ino();
+        write(&binary, "person changed this copy", 0o700);
+        assert_eq!(setup()["blocked"], "binary");
+        assert_eq!(
+            fs::read_to_string(&binary).unwrap(),
+            "person changed this copy"
+        );
+        write(&binary, old, 0o700);
+        let link = root.join("second-copy");
+        fs::hard_link(&binary, &link).unwrap();
+        assert_eq!(setup()["blocked"], "account");
+        fs::remove_file(link).unwrap();
+        let lock = root.join("runner.lock");
+        write(&lock, "", 0o600);
+        let running = fs::File::open(&lock).unwrap();
+        running.try_lock().unwrap();
+        assert_eq!(setup()["blocked"], "busy");
+        assert_eq!(fs::read(&binary).unwrap(), old);
+        drop(running);
+        let receipt = setup();
+        assert_eq!(
+            receipt,
+            json!({"protocol":1,"machine":id,"paired":true,"replaced":true})
+        );
+        assert_eq!(fs::read(&binary).unwrap(), RUNNER);
+        assert_eq!(binary.metadata().unwrap().mode() & 0o777, 0o700);
+        let installed = binary.metadata().unwrap().ino();
+        assert_eq!(setup()["paired"], true);
+        assert_eq!(binary.metadata().unwrap().ino(), installed);
+        assert_eq!(pair.metadata().unwrap().ino(), marker);
+    }
+}
+
+#[test]
 fn config_uses_only_exact_private_literal_grants() {
     let state = private();
     let config = state.path().join("dev_ssh_config");
@@ -168,12 +269,13 @@ async fn isolated_enrollment() {
     // The device is reached only by its tailnet name.
     let inventory = |tags: Value, os: &str, online: bool| {
         write(&state.join("tailnet"), json!({
-        "BackendState":"Running", "Peer":{"a":{"Online":online, "OS":os, "DNSName":"guest.example.ts.net.", "Tags":tags}}
+        "BackendState":"Running", "Self":{"ID":"host"}, "Peer":{"a":{"ID":"guest","Online":online, "OS":os, "DNSName":"guest.example.ts.net.", "Tags":tags}}
     }).to_string(), 0o600)
     };
     fs::create_dir(&home).unwrap();
     write(&config, CONFIG, 0o600);
     let id = Uuid::new_v4();
+    let _reservation = crate::environments::boxes::exclusion::fixture(id, "guest");
     let t = trusted_targets(state).unwrap().remove(0);
     let mut m = machine(&t, id);
     assert!(!m.bound());

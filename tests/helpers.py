@@ -121,10 +121,10 @@ def exercise(h, project, fresh):
     assert [c["status"] for c in calls(send("MIXED-FAIL"))] == ["failed", "complete"]
     print("✓ Live 90% reserve, unknown fallback permissions and private provider failures", flush=True)
 
-    # Any role, an Ask too, on a lead with a fallback, and with a job follow-up.
+    # Any role, an Ask too, on a lead with a fallback.
     api(url, {**project, "mode": "small"})
     for role, lead in (("PLN", {**medium, **medium["expected"]}), ("REV", {**quick, **quick["expected"]}), ("DEV", big)):
-        turn = send("CONSULT quick", [quick], kind="ask", role=role, wake_on_jobs=True, selection=lead)
+        turn = send("CONSULT quick", [quick], kind="ask", role=role, selection=lead)
         row = wait(turn, "complete")
         assert row["answer"].endswith(" Consulted twice."), row["answer"]
         assert [c["status"] for c in row["mixed_helpers"]["calls"]] == ["complete"] * 2, row
@@ -133,8 +133,15 @@ def exercise(h, project, fresh):
     print("✓ Claude Code and Codex consult from an Ask and a Build, in every role", flush=True)
 
     detached = wait(send("MIXED-CALL queue background"), "verified")
-    assert len(detached["jobs"]) == 1 and detached["job_wake"] == "off"
+    assert len(detached["jobs"]) == 1
     assert detached["mixed_helpers"]["calls"][0]["status"] == "complete"
+    until = time.monotonic() + 20
+    while len(history := api("state?conversation=" + detached["conversation_id"])["runs"]) == 1:
+        assert time.monotonic() < until, history
+        time.sleep(.1)
+    parent, follow_up = history
+    assert parent["job_wake"] == "queued" and follow_up["job_parent"] == parent["id"]
+    assert not wait(follow_up, "verified").get("mixed_helpers")
     target = next(e for e in api(url + "/environments")["environments"] if e["id"] == project["machine_id"])
     scenario = "python3 -B -c 'from calculator import add; print(add(2, 3))'"
     api(url + "/environments", {"action": "configure", "id": target["id"], "activate": True,
@@ -162,8 +169,7 @@ def exercise(h, project, fresh):
     assert [c["provider"] for c in receipts] == ["codex", "claude", "codex", "claude", "codex", "claude"]
     plan = wait(reviewed, "verified")["delivery"]
     assert plan["stage"] == "approved" and all(r["drive"]["passed"] for r in plan["rounds"])
-    assert not sql(f"SELECT id FROM runs WHERE job_parent='{detached['id']}'")
-    print("✓ Lead jobs without wake and six consultations across Live drive, review and both repairs", flush=True)
+    print("✓ Automatic job follow-up carries no consultation grant; six consultations across Live drive, review and both repairs", flush=True)
 
     terminal(h, project, lambda: save(choice("quick", "codex", "changed")))
 

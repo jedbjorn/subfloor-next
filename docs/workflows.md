@@ -80,10 +80,10 @@ Checks I01 I02 I03 I05 I07 Q01 S01 U04 U06
 
 ## Onboard a machine with DevOps
 
-1. As server owner, open **DevOps** on the welcome screen or **Chats → OPS** after adding a project. You can also use `sf ops` on the server. For local dev, go straight to [project setup](#set-up-a-project-with-adm).
-2. Ask “How do I onboard my Linux VM?” DevOps hands you only what a person does: a dedicated dev account on a tagged machine. Keep credentials out of chat.
-3. Send “Set up Builder for checks.” DevOps proposes the connection; choose **Approve** on the card. It then registers, pairs and checks the machine by itself. The host’s receipt shows pairing, availability and installed tools.
-4. Ask DevOps to offer the machine to a requesting project. Projects using it keep their own checks. The owner can ask what else uses the machine before pausing assignments.
+1. Give a disposable test guest a [shared test account and unattended access](tailscale.md#baseline-for-every-test-vm). Enable Tailscale SSH for that account and designate the guest with `tag:sf-test`. The host discovers it automatically.
+2. Check the [shared test boxes](admin.md#use-test-boxes) in **Admin → Environments**. Every project can borrow a compatible guest. The host checks it before lending. To prepare it early, open **Admin → Server → Guest maintenance**, choose **Prepare guest** and select **Run when idle**.
+3. For saved dev checks, use **Add environment** and choose the shared machine. Each project keeps its own checks. A loan leaves the current dev target unchanged.
+4. Only for a separate pinned SSH connection, use **DevOps** and the [private connection steps](tailscale.md#let-devops-enroll-a-trusted-dev-machine). The approval and enrollment screens below cover that option.
 
 Checks D19 D07 S07 A06 D03
 
@@ -97,7 +97,7 @@ Checks D19 D07 S07 A06 D03
 1. As a project admin, choose **ADM → New chat → Set up this project** or **Admin → Environments → Manage with ADM**. Check any draft already open. There is no mode to switch: ADM answers a question and acts on a request.
 2. Describe the outcome, such as “Use Builder with PostgreSQL, run the usual checks and exercise the checkout flow.” ADM inspects the repository and runs the setup. The server checks its authority before acting.
 3. Look for the committed revision, check results and active target in the receipt. A failed baseline keeps the old settings. A machine that was attached during setup can remain available.
-4. If the project needs a shared machine, ask ADM to request one. The owner can offer it through DevOps. Tell ADM to continue with the assigned machine. Another project can reuse it without repeating enrollment.
+4. For a test on a shared guest, specify the platform and required tools. The host handles reservations and supported repairs. Only request a separate dev target if the project needs one.
 
 Checks D18 D07 D05 D08 A06
 
@@ -123,7 +123,7 @@ Checks U12 Q04 M16
 
 1. Give any role the goal. For example, ask “What do I need to use Live drive in this project?” The agent can use the current product docs and explain the next step.
 2. To request an exact section, type `$subfloor-docs admin#live-drive` on its own line. Add your question below. Product help is separate from project Docs.
-3. If you want ADM to change the dev setup, tell it the result you want. Check the host receipt before relying on the change. Use DevOps for a shared machine.
+3. If you want ADM to change the dev setup, tell it the result you want. Check the host receipt before relying on the change. Use shared test boxes directly for a test.
 4. For offline manual lookup before signing in, run `./scripts/subfloor cli docs` from the Linux installation. Try `./scripts/subfloor cli docs "mixed helpers"` or use `--list` to see the available sections.
 
 Checks M20 D20 U13
@@ -630,7 +630,7 @@ Checks M02 M06 M07 M14 W07
 ## Run a background job
 
 1. In any Ask, Build or sprint, ask the agent to start a long test using `sc job` and report its ID. It runs locally on a snapshot of the candidate. A job started separately by the operator uses the source repository’s committed HEAD.
-2. For an Ask or an unreviewed Build, select **Wake DEV when jobs finish** before sending to authorize one extra model turn. Independent review excludes that wake. Newer work, cancellation, lost jobs or changed environment settings can prevent it.
+2. If an eligible turn leaves any job result unhandled, one **Job follow-up** starts in the same chat after the turn and all its jobs finish. Reviewed work keeps its own workflow. Newer work, cancellation, lost jobs or changed environment settings can prevent a follow-up.
 3. Open **Chats → Jobs** and choose a job to inspect the log. On a phone, use **Background jobs** in the inbox. **Stop job → Confirm stop** cancels the command. The output stays for 24 hours.
 4. A passing job shows that its snapshot command succeeded. Check **Review changes** for the separate verification result on the assigned dev environment.
 
@@ -760,7 +760,7 @@ Checks S02 S03 S04 S05 S06 S09 A02 A03 A05
 ## Manage dev machines
 
 1. An admin sets each project’s verification command and optional Live drive script in **Admin → Environments → Configure**. Local means the Subfloor server.
-2. For a VM or Tailscale device, the server owner chooses **Add environment**. For discovery, choose **New Tailscale device** and select a tagged dev machine. Use **Runner setup** to pair a dedicated dev runner over SSH. Under **Admin → Server**, review other projects using the machine before editing it.
+2. To save project checks on a VM, the owner chooses **Add environment** and selects a shared machine. For a separate private connection, follow [runner setup](tailscale.md#4-pair-the-dev-runner).
 3. In **Admin → Add-ons**, select the environment and choose **Add** for the required tools. Install prerequisites separately. Return to **Environments → Check**. Available describes reachability. Ready includes the saved command and tool checks.
 4. Choose **Use for dev** to change the target for future work. A missing remote runner blocks verification. Inspect **Admin → Worktrees** for candidates, and **Dependencies** or **Services** for declarations from the checkout.
 5. After a hard stop, restart the host and choose **Check** on the affected remote environment. The next valid request on an idle runner removes abandoned copies. Review records and conversation worktrees remain. Check the remote machine for surviving add-on processes.
@@ -803,6 +803,8 @@ Checks D03 D04 D06 D07 W16
 ![Ask ADM](preview/bridge-phone-adm-draft.png)
 
 ## Prepare a shared machine for maintenance
+
+For [guest maintenance](admin.md#use-test-boxes), choose a task on the Server card and select **Run when idle**. The host waits for the current test, checks the result and updates the card. For other manual changes, pause new work first.
 
 1. As server owner, open **Admin → Server** and select **Refresh counts**. **Selected for dev** tells you which projects currently use a machine as their target. **In flight**, **Queued** and **Follow-ups** show work assigned to the machine across all operators.
 2. Select **Pause new work**. You can leave a maintenance note for project admins. Already accepted work can finish. Other people can still ask a question, use ADM or review a result.

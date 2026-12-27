@@ -474,6 +474,9 @@ async fn run(
     if let Some(effort) = &job.effort {
         params["effort"] = json!(effort);
     }
+    // A shell command can finish before we receive the turn ID. For an
+    // empty patch the read itself is the evidence, so watch before dispatch.
+    let reading = (job.kind == "review" && job.shell()).then(|| Reading::new(cwd));
     let started = rpc(&mut server, 4, "turn/start", params)
         .await
         .map_err(|e| match e.downcast_ref::<super::limits::Limited>() {
@@ -488,7 +491,16 @@ async fn run(
         input.open().await?;
     }
     progress.stage("Codex is working on your request");
-    listen(server, job, cwd, progress, session, turn, telemetry).await
+    listen(
+        server,
+        job,
+        cwd,
+        progress,
+        (session, turn),
+        telemetry,
+        reading,
+    )
+    .await
 }
 
 /// The daemon's lead tools as Codex dynamic tools.
@@ -529,15 +541,14 @@ async fn listen(
     job: &Job,
     cwd: &Path,
     progress: &Progress,
-    session: Uuid,
-    turn: &str,
+    (session, turn): (Uuid, &str),
     mut telemetry: Telemetry,
+    reading: Option<Reading>,
 ) -> Result<Reply> {
     let mut in_flight: Option<Uuid> = None;
     let mut serial = 4i64;
     let mut answer = String::new();
     let mut review_read = false;
-    let reading = (job.kind == "review" && job.shell()).then(|| Reading::new(cwd));
     let mut streaming: Option<(String, bool)> = None;
     let mut compacted = false;
     let mut issue = None;
@@ -760,8 +771,10 @@ async fn listen(
                     }
                 }
                 Some("commandExecution") if item["status"] == "failed" => {
-                    issue = sandbox_error(item["aggregatedOutput"].as_str().unwrap_or_default())
-                        .or(issue);
+                    issue = command_sandbox_error(
+                        item["aggregatedOutput"].as_str().unwrap_or_default(),
+                    )
+                    .or(issue);
                 }
                 Some("commandExecution") if item["exitCode"] == 0 => {
                     review_read |= reading
@@ -850,17 +863,49 @@ fn request_id(frame: &Value) -> Option<&Value> {
         .filter(|id| id.is_i64() || id.as_str().is_some_and(|s| valid_id(s, 128)))
 }
 
+// A failed shell command can print arbitrary project text, including these
+// diagnostics in search results. A launch failure precedes any tool output.
+// Rust may print a panic location before the actual sandbox diagnostic.
+fn command_sandbox_error(output: &str) -> Option<&'static str> {
+    let mut lines = output.trim_start().lines();
+    let mut line = lines.next()?;
+    if line.starts_with("thread '") && line.contains(" panicked at ") {
+        line = lines.next()?.trim_start();
+    }
+    let diagnostic = line
+        .strip_prefix("Error: ")
+        .or_else(|| line.strip_prefix("error: "))
+        .unwrap_or(line);
+    for marker in SANDBOX_ERRORS {
+        if let Some(rest) = diagnostic.strip_prefix(marker)
+            && (rest.is_empty()
+                || rest.starts_with(':')
+                || (marker == NAMESPACE_ERROR && rest.starts_with(", likely because "))
+                || (marker == SOCKET_ERROR && rest.starts_with(" with mode ")))
+        {
+            return sandbox_error(diagnostic);
+        }
+    }
+    None
+}
+
+const SOCKET_ERROR: &str = "app-server socket directory must be a user-owned directory";
+const NAMESPACE_ERROR: &str = "bwrap: Creating new namespace failed";
+const SANDBOX_ERRORS: [&str; 4] = [
+    SOCKET_ERROR,
+    "error building bubblewrap command",
+    "failed to initialize sandbox",
+    NAMESPACE_ERROR,
+];
+
 // A model may still return a final answer after every command was rejected by
 // the host sandbox. Never treat that as a completed investigation or build.
 fn sandbox_error(message: &str) -> Option<&'static str> {
-    if message.contains("app-server socket directory must be a user-owned directory") {
+    if message.contains(SOCKET_ERROR) {
         Some(
             "Codex requires a private app-server socket directory (mode 0700). Run the host outside nested Codex sandboxes.",
         )
-    } else if message.contains("error building bubblewrap command")
-        || message.contains("failed to initialize sandbox")
-        || message.contains("bwrap: Creating new namespace failed")
-    {
+    } else if SANDBOX_ERRORS.iter().any(|marker| message.contains(marker)) {
         Some(
             "Codex could not start its command sandbox. Check Bubblewrap and Linux user namespace support.",
         )
@@ -958,6 +1003,27 @@ mod tests {
                 assert_eq!(Policy::of(&job), confined, "{kind}");
             }
         }
+    }
+
+    #[test]
+    fn only_a_leading_sandbox_diagnostic_is_a_command_launch_failure() {
+        for marker in SANDBOX_ERRORS {
+            assert!(command_sandbox_error(&format!("src/file.rs:9: {marker}")).is_none());
+            assert!(command_sandbox_error(&format!("search results\n{marker}: details")).is_none());
+            assert!(command_sandbox_error(&format!("\nError: {marker}: details")).is_some());
+        }
+        for diagnostic in [
+            "bwrap: Creating new namespace failed, likely because the kernel does not support user namespaces.",
+            "bwrap: Creating new namespace failed: nesting depth or /proc/sys/user/max_*_namespaces exceeded (ENOSPC)",
+        ] {
+            assert!(command_sandbox_error(diagnostic).is_some());
+        }
+        let panic = "thread 'main' (123) panicked at sandbox.rs:1:2:\nerror building bubblewrap command: app-server socket directory must be a user-owned directory with mode 0700";
+        assert!(
+            command_sandbox_error(panic)
+                .unwrap()
+                .contains("socket directory")
+        );
     }
 
     // The prompt is withheld unless Codex confirms what the mode asked for.

@@ -424,6 +424,16 @@ async fn claude_api_failures_map_to_fixed_messages() {
 }
 
 #[tokio::test]
+async fn sandbox_search_result_does_not_override_successful_turn() {
+    let f = Fixture::new();
+    let result = perform(f.job("build", "sandbox-search", None))
+        .await
+        .unwrap();
+    assert!(result.success);
+    assert_eq!(result.answer, "initial");
+}
+
+#[tokio::test]
 async fn sandbox_error_overrides_successful_turn() {
     let f = Fixture::new();
     let err = perform(f.job("build", "sandbox", Some("true")))

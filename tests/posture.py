@@ -83,15 +83,16 @@ def exercise(h, project, fresh):
             assert not turn["worktree"] and not turn["diff"]
     turn = ask(f"Look around PERM_NETWORK {h.port}", OPENCODE)
     assert "Network open." in turn["answer"], turn["answer"]
-    # A background job runs on a copy, and the follow-up the person asked for reads it.
+    # A background job runs on a copy, and the automatic follow-up reads it.
     for selection in (CODEX, CLAUDE, OPENCODE):
-        turn = ask("Look around ASK_JOB", selection, wake_on_jobs=True)
+        turn = ask("Look around ASK_JOB", selection)
         number, = re.findall(r"Job (\d+) started\.", turn["answer"])
         until = time.monotonic() + 60
         while len(rows := api("state?conversation=" + turn["conversation_id"])["runs"]) < 2 or rows[-1]["status"] in ("queued", "running"):
             assert time.monotonic() < until, rows
             time.sleep(.1)
-        assert rows[-1]["job_parent"] == turn["id"] and "Job said changed." in rows[-1]["answer"], (number, rows[-1])
+        assert len(rows) == 2 and rows[-1]["job_parent"] == turn["id"], (number, rows)
+        assert "Job said changed." in rows[-1]["answer"], (number, rows[-1])
     api("server/commands", {"mode": "approve"})
     assert before == (ops_admin.git(root, "rev-parse", "HEAD"), (root / "calculator.py").read_text())
     assert ops_admin.git(root, "status", "--porcelain") == ""

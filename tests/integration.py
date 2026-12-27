@@ -541,7 +541,7 @@ def environments(url, pid, other_pid):
     win=register(machine)["id"]
     register({**machine,"name":"Other"},status=409)
     observation=probe(win)["observation"]
-    assert observation["available"] and not observation["runner"]
+    assert observation["available"] is False and "identity" in observation["detail"], observation
     probe(win,other,status=404)
     request(other,{"action":"attach","id":win})
     def target(which):
@@ -560,7 +560,7 @@ def environments(url, pid, other_pid):
     assert not probe(win)["observation"]["available"]
     assert not target(other)["observation"]["available"]
     request("machines/"+win,{"registration":machine,"revision":2})
-    assert probe(win,other)["observation"]["available"]
+    assert "identity" in probe(win,other)["observation"]["detail"]
     assert target(endpoint)["verify"]=="dotnet test"
     request(endpoint,{"action":"detach","id":win,"revision":target(endpoint)["settings_revision"]})
     request("machines/"+win,{"revision":3,"remove":True},status=409)
@@ -574,6 +574,13 @@ def environments(url, pid, other_pid):
     config.write_text("fixture only")
     config.chmod(0o600)
     subprocess.run(["scripts/subfloor-dev-runner","--pair",remote],env={"PATH":os.environ["PATH"],"HOME":str(state/"dev-home")},check=True)
+    # A pairing is not a reservation. Discover the legacy active target,
+    # then prove the real paired runner works under shared exclusion.
+    assert "identity" in probe(remote)["observation"]["detail"]
+    dev=next(e for e in request(endpoint)["environments"] if e["id"]==remote)
+    configure(endpoint,dev,CHECK+"\ntest -d .git\necho dev-guest",["linux"])
+    import testbox
+    assert testbox.designate(sys.modules[__name__], "devbox")==remote
     observed=probe(remote)["observation"]
     assert observed["available"] and observed["runner"] and "other-private-device" not in str(observed)
     import fcntl
@@ -582,8 +589,6 @@ def environments(url, pid, other_pid):
         busy=probe(remote)["observation"]
         assert busy["available"] and not busy["runner"] and "busy" in busy["detail"]
     assert probe(remote)["observation"]["runner"]
-    dev=next(e for e in request(endpoint)["environments"] if e["id"]==remote)
-    configure(endpoint,dev,CHECK+"\ntest -d .git\necho dev-guest",["linux"])
     assert active()["name"]=="Dev host"
     run=build("verified")
     assert run["machine_id"]==remote and "dev-guest" in run["verification"]
@@ -592,7 +597,14 @@ def environments(url, pid, other_pid):
     configure(endpoint,active(),"exit 3",[])
     assert "Check exit 3" in build("failed")["verification"]
     config.unlink()
-    assert "No local check substituted" in build("blocked")["verification"]
+    # A missing SSH alias leaves the live tagged route available.
+    assert "Check exit 3" in build("failed")["verification"]
+    unavailable=state/"fixture-boxes/no-ssh"
+    unavailable.touch()
+    try:
+        assert "No local check substituted" in build("blocked")["verification"]
+    finally:
+        unavailable.unlink()
     local=next(e for e in request(endpoint)["environments"] if e["kind"]=="local")
     configure(endpoint,local,CHECK,[])
     assert active()["kind"]=="local"
@@ -670,7 +682,7 @@ def revoke(url):
         return request(url+"/runs",{"prompt":prompt,"kind":"ask",**body},remote=USER)
     def turn(item):
         return request("state?conversation="+item["conversation_id"],remote=USER)["runs"][-1]
-    parent=submit("queue background long command",kind="build",wake_on_jobs=True)
+    parent=submit("queue background long command",kind="build")
     for _ in range(120):
         report=turn(parent)
         if report["status"] not in ("running","queued"): break
@@ -1493,48 +1505,61 @@ def background(project):
     print("✓ An agent learns which program uses a port or the memory, by name only",flush=True)
     assert not sql("SELECT argv FROM background_jobs WHERE argv IS NOT NULL")
     print("✓ Detached command queue, exact argv, job ownership, bounded tail, timeout, wait and cancellation",flush=True)
-    started=request(url+"/runs",new)
+    started=request(url+"/runs",{**new,"prompt":"queue background two commands handled"})
     run=wait_for(started,"verified")
-    assert len(run["jobs"])==1 and run["jobs"][0]["state"]=="running",run
-    task=run["jobs"][0]["id"]
-    assert check(task,"succeeded")["wake"]=="off"
+    assert [j["state"] for j in run["jobs"]]==["succeeded","failed"],run
+    for _ in range(60):
+        run=request("state?conversation="+started["conversation_id"])["runs"][0]
+        if run["job_wake"]!="pending": break
+        time.sleep(.1)
+    assert run["job_wake"]=="off",run
     assert "changed by job" not in (Path(run["worktree"])/"calculator.py").read_text()
     assert len(request("state?conversation="+started["conversation_id"])["runs"])==1
-    started=request(url+"/runs",{**new,"prompt":"queue background two commands","wake_on_jobs":True})
+    empty=wait_for(request(url+"/runs",{"kind":"build","prompt":"No background checks"}),"verified")
+    assert not empty["jobs"] and empty["job_wake"]=="off" and not empty["job_followup"],empty
+    started=request(url+"/runs",{**new,"prompt":"queue background five commands"})
     run=wait_for(started,"verified")
-    assert run["job_wake"]=="pending" and len(run["jobs"])==2
-    for _ in range(120):
+    assert run["job_wake"]=="pending" and len(run["jobs"])==5
+    partial=False
+    for _ in range(450):
         history=request("state?conversation="+started["conversation_id"])["runs"]
+        states=[j["state"] for j in history[0]["jobs"]]
+        if any(s in ("queued","running") for s in states):
+            assert len(history)==1,history
+            partial |= any(s in ("succeeded","failed") for s in states)
         if len(history)>1 and history[-1]["status"] not in ("queued","running"): break
         time.sleep(.1)
-    assert len(history)==2 and history[0]["job_wake"]=="queued" and history[1]["job_parent"]==run["id"], history
+    assert partial and len(history)==2 and history[0]["job_wake"]=="queued" and history[1]["job_parent"]==run["id"], history
     assert history[1]["status"]=="verified" and history[1]["context_stats"]["resumed"],history[1]
-    assert not history[1]["wake_on_jobs"]
-    states=[j["state"] for j in history[0]["jobs"]]
-    assert states==["succeeded","failed"],states
+    assert states==["failed","succeeded","failed","succeeded","failed"],states
+    assert len(history[1]["jobs"])==1 and history[1]["job_wake"]=="off",history[1]
+    assert check(history[1]["jobs"][0]["id"],"succeeded")["wake"]=="off"
     receipt=request("jobs/"+str(run["jobs"][0]["id"]))
     assert receipt["follow_up"]==history[1]["id"] and receipt["follow_up_status"]=="verified"
     assert receipt["run_kind"]=="build" and receipt["work_ref"]==history[0]["work_ref"]==history[1]["work_ref"]
     request("jobs/"+str(receipt["id"]),remote=USER,status=404)
     assert not request(url+"/jobs",remote=USER)["jobs"]
-    started=request(url+"/runs",{**new,"prompt":"queue background long command","wake_on_jobs":True})
+    started=request(url+"/runs",{**new,"prompt":"queue background long command"})
     run=wait_for(started,"verified")
     task=run["jobs"][0]["id"]
     request(f"jobs/{task}/kill",{})
     check(task,"cancelled")
-    started=request(url+"/runs",{**new,"wake_on_jobs":True})
+    started=request(url+"/runs",{**new,"prompt":"queue background slowly"})
     run=wait_for(started,"verified")
     wait_for(request(url+"/runs",{"kind":"build","prompt":"Follow my newer instruction","conversation_id":started["conversation_id"]}),"verified")
     check(run["jobs"][0]["id"],"succeeded")
     for _ in range(60):
-        if request(f"jobs/{task}")["wake"]=="skipped" and request("jobs/"+str(run["jobs"][0]["id"]))["wake"]=="skipped": break
+        stopped=[request(f"jobs/{job}") for job in (task,run["jobs"][0]["id"])]
+        if all(j["wake"]=="skipped" for j in stopped): break
         time.sleep(.1)
+    assert all(j["wake"]=="skipped" and not j["follow_up"] for j in stopped),stopped
     assert not sql("SELECT id FROM runs WHERE job_wake='pending'")
     lost=start("sleep","60")
     check(lost,"running")
     sql(f"UPDATE background_jobs SET finished_at=now()-interval '25 hours' WHERE id={first['id']}")
     stop()
     launch()
+    assert len(request("state?conversation="+history[0]["conversation_id"])["runs"])==2
     again=check(lost,"running")
     assert again["restarts"]==1 and again["exit_code"] is None
     request(f"jobs/{lost}/kill",{})
@@ -1542,7 +1567,13 @@ def background(project):
     expired=request(f"jobs/{first['id']}")
     assert expired["expired"] and expired["log"] is None and expired["exit_code"]==0
     assert "work_ref" not in expired and request("jobs/"+str(receipt["id"]))["work_ref"]==receipt["work_ref"]
-    print("✓ Agent job outlives harness, scoped snapshot, one requested wake, exact resume, newer turn wins, a job that runs again after a restart and log expiry",flush=True)
+    print("✓ Five staggered results, one automatic follow-up after the final result, no wake for handled or absent jobs, no recursion or replay, cancellation and supersession",flush=True)
+
+
+def commit_fixture(repo):
+    subprocess.run(["git","add","."],cwd=repo,check=True)
+    subprocess.run(["git","-c","user.name=Test","-c","user.email=test@example.test",
+                    "-c","core.hooksPath=/dev/null","commit","-qm","fixture"],cwd=repo,check=True)
 
 
 def exercise(root):
@@ -1582,7 +1613,14 @@ def exercise(root):
     new_path = root.parent/"fresh"
     request("projects",{"path":str(new_path),"create":True},remote=USER,status=403)
     assert not new_path.exists()
-    fresh=request("projects",{"path":str(new_path),"create":True})
+    # Both borrowers run builds in worktrees, so each needs the fixture
+    # guard and the input to its saved check in its own committed tree.
+    second_borrower = "--testbox" in sys.argv or "--test-files" in sys.argv
+    fresh=request("projects",{"path":str(new_path),"create":True,"verify":CHECK if second_borrower else ""})
+    if second_borrower:
+        for name in (".test-repository", "calculator.py"):
+            (new_path / name).write_bytes((root / name).read_bytes())
+        commit_fixture(new_path)
     assert fresh["mode"]=="solo" and fresh["name"]=="fresh"
     assert subprocess.check_output(["git","-C",str(new_path),"branch","--show-current"],text=True).strip()=="main"
     request("projects",{"path":str(root),"create":True},status=409)
@@ -2494,9 +2532,7 @@ if __name__=="__main__":
             (repo/".gitignore").write_text("dist/\n")
         if not disk_test:
             subprocess.run(["git","init","-q",str(repo)],check=True)
-            subprocess.run(["git","add","."],cwd=repo,check=True)
-            subprocess.run(["git","-c","user.name=Test","-c","user.email=test@example.test",
-                            "-c","core.hooksPath=/dev/null","commit","-qm","fixture"],cwd=repo,check=True)
+            commit_fixture(repo)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0))
             port=sock.getsockname()[1]
@@ -2625,6 +2661,9 @@ if __name__=="__main__":
             fixture_home=Path(tmp)/"fixture-codex-home"
             fixture_home.mkdir(mode=0o700)
             env.update(CODEX_HOME=str(fixture_home))
+        if "--testbox" in sys.argv and not testbox.LIVE:
+            import ops_admin
+            ops_admin.provider(sys.modules[__name__])
         if "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv:
             import default_leads
             default_leads.install(sys.modules[__name__])

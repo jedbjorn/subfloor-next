@@ -72,7 +72,7 @@ export async function units(page, browser, url, { project, title, question }, sh
   assert.equal(await units.count(), 0)
   await dialog.getByText('Up to 2 model turns').waitFor()
   await reviewer.uncheck()
-  await dialog.getByText('1 model turn', { exact: true }).waitFor()
+  await dialog.getByText('1 model turn, plus a job follow-up if needed', { exact: true }).waitFor()
   await planner.check()
   assert.equal(await units.inputValue(), '1')
   await units.selectOption('4')

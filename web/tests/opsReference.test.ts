@@ -144,6 +144,10 @@ test('examples follow what the panel shows', () => {
     ['Check the machines', 'Which dev machines are available and what do I need to do next?'],
     ['Add spare', 'Add spare as a dev machine and check it.'],
   ])
+  for (const reason of ['setup', 'access', 'capability', 'credentials'] as const) {
+    const pending = { ...box, box: { ...box.box!, look: { reason } } }
+    assert(!examples([pending], rows).some(e => e.label.includes('Clean up')))
+  }
 })
 
 test('a chat in the list shows what its latest turn left', () => {

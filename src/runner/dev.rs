@@ -2,10 +2,15 @@
 //! the host finds in its own Tailscale inventory. A remote check also needs a
 //! server-registered SSH connection and a runner paired to the machine ID.
 mod enroll;
+#[cfg(test)]
+pub(crate) mod recovery_tests;
+mod retry;
+mod tagged;
+mod windows;
 pub(crate) use enroll::{Target, approved, trusted_targets, withdrawn};
 
 use super::{check_dev, checks, client::Fault, drive, git::Checkout, process};
-use crate::{Api, bad};
+use crate::{Api, App, bad, environments::boxes};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -74,6 +79,8 @@ const STEP_LIMIT_RUNNER: (u64, u64, u64) = (1, 3, 0);
 /// Nothing replaces a paired runner on its own. A pinned Linux install whose
 /// copy differs from this server's refuses to run until the owner swaps it.
 pub(crate) const STALE_INSTALL: &str = "This machine's dev runner differs from this server's. Replace ~/.config/subfloor-next/bin/subfloor-dev-runner on the dev account with this server's scripts/subfloor-dev-runner (mode 0700), then check the machine.";
+const SHARED_SETUP: &str =
+    "The shared runner is not ready. Test setup prepares and checks it on this guest.";
 
 /// The machine check's line after the server replaced its own runner.
 static REPLACED: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -233,15 +240,13 @@ pub struct Machine {
     target: Option<Target>,
 }
 
-#[derive(Debug)]
 pub struct Remote {
-    pub db: sqlx::PgPool,
+    pub app: App,
     pub machine: Machine,
     pub project: Uuid,
     pub run: Uuid,
     pub acceptance: bool,
     pub revit_year: String,
-    pub state: PathBuf,
 }
 
 // CLI paths can be pinned on the server. No path, program or command line
@@ -420,7 +425,53 @@ impl Machine {
         &self.address
     }
 
-    async fn availability(&self, trusted: bool) -> (Option<bool>, &'static str) {
+    fn route(&self, status: &Value, trusted: bool) -> (Option<bool>, &'static str) {
+        let answer = tailnet(status, &self.address, trusted.then_some(&self.platform));
+        if answer.0 != Some(true) {
+            return answer;
+        }
+        if self.platform == "windows"
+            && !peers(status, &self.address).any(|p| {
+                p["OS"]
+                    .as_str()
+                    .is_some_and(|os| os.eq_ignore_ascii_case("windows"))
+            })
+        {
+            return (Some(false), "The Windows dev target changed.");
+        }
+        // A shared dev target may be a DNS or IP alias of a different box
+        // row. The same name on another node is not the reserved guest.
+        let Ok(peer) = super::boxes::identity(status, &self.address) else {
+            return (Some(false), "The test box identity could not be verified.");
+        };
+        if boxes::exclusion::peer(self.id).as_deref() != Some(peer) {
+            return (Some(false), "The host has not reserved this test box.");
+        }
+        answer
+    }
+
+    fn runner_route(
+        &self,
+        status: &Value,
+        state: &Path,
+        trusted: bool,
+    ) -> (Option<bool>, &'static str) {
+        if !trusted && let Some(target) = self.tagged_route(state) {
+            // Check this dev alias against the reservation. Transport also
+            // checks the box's own address again when it opens the connection.
+            let route = target.peer_id.as_deref().and_then(|peer| {
+                let device = super::boxes::binding(status, &self.address, Some(peer)).ok()?;
+                super::boxes::route(device)
+            });
+            return match route {
+                Some(address) => tailnet(status, address, None),
+                None => (Some(false), "The test box identity could not be verified."),
+            };
+        }
+        self.route(status, trusted)
+    }
+
+    async fn availability(&self, state: &Path, trusted: bool) -> (Option<bool>, &'static str) {
         if self.kind == "local" {
             return (Some(true), "The server is online.");
         }
@@ -431,12 +482,20 @@ impl Machine {
             return (Some(false), NOT_TAILNET);
         }
         if let Ok(status) = super::boxes::status().await {
-            return tailnet(&status, &self.address, trusted.then_some(&self.platform));
+            return self.runner_route(&status, state, trusted);
         }
         (None, "Cannot read Tailscale status on the server.")
     }
 
     async fn manual_ssh(&self, state: &Path) -> Result<tokio::process::Command> {
+        if let Some(target) = self.tagged_route(state) {
+            let mut cmd = super::boxes::connect(&target)
+                .await
+                .map_err(|_| anyhow::anyhow!("Check Tailscale access to the tagged runner."))?;
+            cmd.arg(enroll::tagged_run());
+            return Ok(cmd);
+        }
+        self.check_alias(state).await?;
         let mut cmd = self.manual(state, false).await?;
         cmd.arg("subfloor-dev-runner");
         Ok(cmd)
@@ -448,12 +507,17 @@ impl Machine {
     pub async fn connect(&self, state: &Path) -> Result<tokio::process::Command> {
         ensure!(self.kind != "local", "This is the server itself.");
         let target = self.target(state)?;
-        let (available, why) = self.availability(target.is_some()).await;
+        let (available, why) = self.availability(state, target.is_some()).await;
         ensure!(available == Some(true), why);
         if let Some(target) = target {
             return target.connect(state, self);
         }
         ensure!(!self.runner.is_empty(), "Its dev runner is not set up yet.");
+        self.check_alias(state).await?;
+        self.manual(state, false).await
+    }
+
+    async fn check_alias(&self, state: &Path) -> Result<()> {
         // The alias must lead to the device just checked, not elsewhere.
         let mut ask = self.manual(state, true).await?;
         let settings = process::output(&mut ask, 256 * 1024).await?;
@@ -462,12 +526,13 @@ impl Machine {
             .find_map(|l| l.strip_prefix("hostname "))
             .unwrap_or_default();
         let status = super::boxes::status().await?;
-        let same = |name| peers(&status, name).map(std::ptr::from_ref).next();
+        let (available, why) = self.route(&status, false);
+        ensure!(available == Some(true), why);
         ensure!(
-            same(host).is_some() && same(host) == same(&self.address),
+            super::boxes::identity(&status, host) == super::boxes::identity(&status, &self.address),
             "Its SSH alias leads to another machine."
         );
-        self.manual(state, false).await
+        Ok(())
     }
 
     /// `settings` only prints what the connection would use (`ssh -G`).
@@ -524,6 +589,9 @@ impl Machine {
         drop(pack);
         let mut replaced = false;
         let (status, out) = loop {
+            if replaced {
+                self.preflight(state).await?;
+            }
             let mut cmd = match target {
                 Some(t) => t.ssh(state, self, false)?,
                 None => self.manual_ssh(state).await?,
@@ -531,6 +599,19 @@ impl Machine {
             let run = process::execute(&mut cmd, &data, |p| process::capture(p, limit));
             let (status, out, err) = enroll::while_granted(target, state, run).await?;
             unreached(status, &err);
+            if !status.success()
+                && header["operation"] == "status"
+                && target.is_none()
+                && self.tagged_route(state).is_some()
+                && (status.code() == Some(127)
+                    || (status.code() == Some(1)
+                        && !out.truncated
+                        && serde_json::from_slice::<Value>(&out.bytes).is_ok_and(|v| {
+                            matches!(v["blocked"].as_str(), Some("missing" | "tools"))
+                        })))
+            {
+                anyhow::bail!(SHARED_SETUP);
+            }
             if !status.success()
                 && let Some(t) = target.filter(|t| t.install)
                 && serde_json::from_slice::<Value>(&out.bytes)
@@ -572,6 +653,17 @@ impl Machine {
         Ok(value)
     }
 
+    /// Even a runner status probe can install an update on the guest.
+    pub async fn checking(
+        &self,
+        db: &sqlx::PgPool,
+    ) -> Result<Option<boxes::exclusion::Check>, &'static str> {
+        if self.kind == "local" {
+            return Ok(None);
+        }
+        boxes::exclusion::begin(db, self.id).await.map(Some)
+    }
+
     pub async fn inspect(&self, state: &Path) -> Value {
         let target = match self.target(state) {
             Ok(target) => target,
@@ -579,7 +671,7 @@ impl Machine {
                 return json!({"available":null,"runner":false,"tools":[],"detail":e.to_string()});
             }
         };
-        let (available, why) = self.availability(target.is_some()).await;
+        let (available, why) = self.availability(state, target.is_some()).await;
         let unavailable =
             |detail: &str| json!({"available":available,"runner":false,"tools":[],"detail":detail});
         if available != Some(true) {
@@ -617,7 +709,7 @@ impl Machine {
                 ),
             };
         }
-        if self.runner.is_empty() {
+        if self.runner.is_empty() && self.tagged_route(state).is_none() {
             return unavailable("Pair a dev runner to run checks here.");
         }
         let request = json!({"protocol":1,"machine":self.id,"operation":"status"});
@@ -683,7 +775,7 @@ impl Machine {
                         .map(|v| v.to_string())
                         .collect::<Vec<_>>()
                 });
-                json!({"available":true,"runner":true,"tools":tools,"live_drive":v["live_drive"] == 1,"components":components,"project_browsers":kept,
+                let mut probe = json!({"available":true,"runner":true,"tools":tools,"live_drive":v["live_drive"] == 1,"components":components,"project_browsers":kept,
                     "detail":if v["replaced_runner"] == true {
                         REPLACED.as_str()
                     } else if fifteen_minute_runner(&json!(version)) {
@@ -693,12 +785,36 @@ impl Machine {
                     },"named_checks":v["named_checks"]==1,"runner_version":version,"pack_versions":versions,
                     "test_packs":tests,"setup_test":v["setup_test"] == true && version.is_some(), "revit_years":years,
                     "test_files":v["test_files"] == 1,
-                    "legacy":v.get("pack_versions").is_none() && v.get("runner_version").is_none()})
+                    "legacy":v.get("pack_versions").is_none() && v.get("runner_version").is_none()});
+                // The bundled Linux runner remains online without Bubblewrap
+                // but drops all isolated tests. Only the reserved Tailscale
+                // route can repair this prerequisite during Test setup.
+                if self.platform == "linux"
+                    && version == Some(enroll::bundled_version())
+                    && v["setup_test"] == false
+                    && v["live_drive"] == 0
+                    && v["test_packs"].as_array().is_some_and(Vec::is_empty)
+                    && self.tagged_route(state).is_some()
+                {
+                    probe["can_prepare"] = json!(true);
+                    probe["detail"] = json!(
+                        "Test setup can restore Bubblewrap for isolated checks on this shared machine."
+                    );
+                }
+                probe
             }
             Ok(Ok(_)) => {
                 unavailable("Runner found. Check Git, the shell and free space on the dev target.")
             }
             Ok(Err(e)) if e.to_string() == STALE_INSTALL => unavailable(STALE_INSTALL),
+            Ok(Err(e)) if e.to_string() == SHARED_SETUP => {
+                let mut missing = unavailable(SHARED_SETUP);
+                missing["can_prepare"] = json!(true);
+                missing
+            }
+            _ if self.tagged_route(state).is_some() => unavailable(
+                "The shared runner could not be verified. Check Tailscale access and the box account.",
+            ),
             _ => unavailable(
                 "Check the connection to the machine, its SSH host key, runner pairing and operating system.",
             ),
@@ -929,6 +1045,30 @@ impl Remote {
         serde_json::from_value(v["observation"].take()).context("Missing Live drive observation")
     }
 
+    async fn authorized(&self, mode: Verification<'_>) -> Result<()> {
+        let m = &self.machine;
+        // Reconfirm the grant just before any project bytes leave the server.
+        let valid = if let Verification::Baseline(lease) = mode {
+            ensure!(m.bound() || m.reserved_tagged());
+            lease.authorized().await?;
+            true
+        } else if self.acceptance {
+            crate::acceptance::authorized(&self.app.db, self.run)
+                .await
+                .is_ok()
+        } else {
+            sqlx::query_scalar::<_,bool>(
+            "SELECT EXISTS(SELECT FROM runs r JOIN conversations c ON r.conversation_id=c.id
+             JOIN members a ON a.project_id=c.project_id AND a.login=c.owner_login
+             JOIN projects p ON p.id=c.project_id JOIN dev_machines d ON d.id=p.machine_id
+             WHERE r.id=$1 AND p.id=$2 AND p.machine_id=$3 AND p.environment_revision=r.environment_revision
+               AND d.revision=$4 AND NOT r.cancel_requested AND r.status='running')"
+        ).bind(self.run).bind(self.project).bind(m.id).bind(m.revision).fetch_one(&self.app.db).await?
+        };
+        ensure!(valid, "Dev settings or project access changed.");
+        Ok(())
+    }
+
     async fn execute(
         &self,
         checkout: &Checkout,
@@ -938,14 +1078,118 @@ impl Remote {
         round: Option<usize>,
         mode: Verification<'_>,
     ) -> Result<Value> {
+        let run =
+            (!self.acceptance && !matches!(mode, Verification::Baseline(_))).then_some(self.run);
+        let check = self
+            .machine
+            .wait_for_check(&self.app, run, || async {
+                // The tagged identity is reserved only after the wait.
+                if let Verification::Baseline(lease) = mode {
+                    lease.authorized().await
+                } else {
+                    self.authorized(mode).await
+                }
+            })
+            .await?
+            .context("Remote verification requires a dev machine")?;
+        let _lease = lease(self.machine.id).await;
+        self.authorized(mode).await?;
+        if self.machine.platform == "windows" && check.shared() {
+            let reservation = windows::Reservation::begin(self, check).await?;
+            let result = self
+                .checked(checkout, tree, script, packs, (round, mode), None)
+                .await;
+            reservation.finish().await?;
+            return result;
+        }
+        let guard = if round.is_none() && check.shared() {
+            retry::Guard::capture(self, checkout, mode).await
+        } else {
+            None
+        };
+        let mut retrying = false;
+        loop {
+            self.authorized(mode).await?;
+            let prepared = self
+                .machine
+                .prepare_tagged_probe(&self.app, Some(&check), Some(self.project))
+                .await?;
+            let claim = match prepared {
+                Some(loan) => Some(loan),
+                None => check.paired(&self.app, self.project).await?,
+            };
+            let result = self
+                .checked(
+                    checkout,
+                    tree,
+                    script,
+                    packs,
+                    (round, mode),
+                    guard.as_ref().filter(|_| retrying),
+                )
+                .await;
+            let Some(claim) = claim else { return result };
+            // A managed guest powers down on release. Observe the actual
+            // executable before that reset, then change only a clean machine.
+            let gap = match (
+                guard.as_ref().filter(|_| !retrying),
+                result
+                    .as_ref()
+                    .ok()
+                    .and_then(|receipt| retry::missing(receipt, &self.machine.platform)),
+                boxes::exclusion::reserved(self.machine.id),
+            ) {
+                (Some(guard), Some(tool), Some((machine, target)))
+                    if boxes::repair::missing(&target, tool).await == Ok(true) =>
+                {
+                    Some((guard, tool, machine))
+                }
+                _ => None,
+            };
+            let released = boxes::lease::release(&self.app, &claim, false).await?;
+            let Some((guard, tool, machine)) = gap else {
+                return result;
+            };
+            if !matches!(
+                released,
+                boxes::lease::Released::Clean | boxes::lease::Released::Reset
+            ) {
+                return result;
+            }
+            guard.check(self, checkout, tree, mode).await?;
+            if !boxes::repair::prerequisites(&self.app, &claim, &[tool.to_owned()]).await? {
+                return result;
+            }
+            guard.check(self, checkout, tree, mode).await?;
+            boxes::lease::event(
+                &self.app,
+                machine,
+                "check_retry",
+                None,
+                Some(self.run),
+                json!({"code":127,"tool":tool,"tree":tree}),
+            )
+            .await;
+            retrying = true;
+        }
+    }
+
+    async fn checked(
+        &self,
+        checkout: &Checkout,
+        tree: &str,
+        script: &str,
+        packs: &[String],
+        invocation: (Option<usize>, Verification<'_>),
+        retry: Option<&retry::Guard>,
+    ) -> Result<Value> {
+        let (round, mode) = invocation;
+        let original = (checkout, tree);
         let m = &self.machine;
+        let state = &self.app.cfg.state;
         let named =
             round.is_none() && matches!(mode, Verification::Named | Verification::Baseline(_));
-        if let Verification::Baseline(lease) = mode {
-            ensure!(m.bound());
-            lease.authorized().await?;
-        }
-        let probe = m.inspect(&self.state).await;
+        let probe = m.inspect(state).await;
         if let Verification::Baseline(lease) = mode {
             ensure!(
                 lease.matches(self, tree, packs, &probe),
@@ -995,17 +1239,18 @@ impl Remote {
             !named || (probe["named_checks"] == true && current(packs, &probe["pack_versions"])),
             "Update the paired runner to enable named checks."
         );
-        let _lease = lease(m.id).await;
-        // A test box being reset is never also running a check.
-        let _check = if m.kind == "local" {
-            None
-        } else {
-            Some(
-                crate::environments::boxes::exclusion::begin(&self.db, m.id)
-                    .await
-                    .map_err(anyhow::Error::msg)?,
-            )
-        };
+        if retry.is_some() && packs.iter().any(|id| id == "linux") {
+            let linux = PACKS
+                .iter()
+                .find(|pack| pack.id == "linux")
+                .expect("Linux pack");
+            ensure!(
+                m.test_setup(state, linux, "", &probe["runner_version"])
+                    .await?
+                    .is_some(),
+                "The repaired runner could not verify the Linux add-on."
+            );
+        }
         let flat = super::git::flat(checkout, tree).await?;
         let (checkout, tree) = flat
             .as_ref()
@@ -1019,7 +1264,7 @@ impl Remote {
             let files = super::lockfiles(&checkout.path, tree).await?;
             match project_browsers::wanted(prepared, &files) {
                 Some(version) => {
-                    browser = project_browsers::remote(&self.state, m, &probe, version).await?;
+                    browser = project_browsers::remote(state, m, &probe, version).await?;
                 }
                 None => ensure!(has("browser"), "{}", component::NOT_PREPARED),
             }
@@ -1028,12 +1273,12 @@ impl Remote {
         // check does not start and says which machine could not.
         let name: String = sqlx::query_scalar("SELECT name FROM dev_machines WHERE id=$1")
             .bind(m.id)
-            .fetch_one(&self.db)
+            .fetch_one(&self.app.db)
             .await?;
-        let project =
-            crate::test_files::Project::new(self.db.clone(), self.state.clone(), self.project);
+        let project = crate::test_files::Project::of(&self.app, self.project);
+        self.authorized(mode).await?;
         let tests = crate::test_files::to_runner(
-            &self.state,
+            state,
             m,
             &name,
             &project,
@@ -1044,26 +1289,11 @@ impl Remote {
         )
         .await?;
         let pack = checkout.export(tree).await?;
-        let target = m.preflight(&self.state).await?;
-        // Reconfirm the grant just before any project bytes leave the server.
-        let valid = if let Verification::Baseline(lease) = mode {
-            ensure!(target.is_some());
-            lease.authorized().await?;
-            true
-        } else if self.acceptance {
-            crate::acceptance::authorized(&self.db, self.run)
-                .await
-                .is_ok()
-        } else {
-            sqlx::query_scalar::<_,bool>(
-            "SELECT EXISTS(SELECT FROM runs r JOIN conversations c ON r.conversation_id=c.id
-             JOIN members a ON a.project_id=c.project_id AND a.login=c.owner_login
-             JOIN projects p ON p.id=c.project_id JOIN dev_machines d ON d.id=p.machine_id
-             WHERE r.id=$1 AND p.id=$2 AND p.machine_id=$3 AND p.environment_revision=r.environment_revision
-               AND d.revision=$4 AND NOT r.cancel_requested AND r.status='running')"
-        ).bind(self.run).bind(self.project).bind(m.id).bind(m.revision).fetch_one(&self.db).await?
-        };
-        ensure!(valid, "Dev settings or project access changed.");
+        let target = m.preflight(state).await?;
+        if matches!(mode, Verification::Baseline(_)) {
+            ensure!(target.is_some() || m.reserved_tagged());
+        }
+        self.authorized(mode).await?;
         // A runner before 1.5.0 has a clock: this is the most it takes. One
         // before 1.3.0 ignores it and keeps its own 15 minutes.
         let mut header = json!({"protocol":1,"operation":"verify","machine":m.id,"project":self.project,
@@ -1095,8 +1325,11 @@ impl Remote {
             // A runner before 1.5.0 returns the first 32 KiB of the output.
             header["log_bytes"] = json!(crate::scheduler::memory::room() / 4);
         }
+        if let Some(guard) = retry {
+            guard.check(self, original.0, original.1, mode).await?;
+        }
         let started = std::time::Instant::now();
-        let v = match m.call(&self.state, target.as_ref(), header, pack).await {
+        let v = match m.call(state, target.as_ref(), header, pack).await {
             Ok(v) => v,
             // An older runner ends a long step itself, after its own 15 minutes.
             Err(_)
@@ -1165,6 +1398,76 @@ mod tests {
             .unwrap();
         assert!(!fifteen_minute_runner(&json!(version)));
     }
+    #[test]
+    fn a_tagged_runner_requires_live_identity_and_the_same_reservation() {
+        let machine = Machine {
+            id: Uuid::new_v4(),
+            revision: 1,
+            kind: "tailscale".into(),
+            address: "builder.example.ts.net".into(),
+            platform: "linux".into(),
+            runner: "builder".into(),
+            target: None,
+        };
+        let mut status = json!({"BackendState":"Running", "Self":{"ID":"host"},
+            "Peer":{"guest":{"Online":true,"Tags":["tag:sf-test"],
+            "OS":"linux","DNSName":"builder.example.ts.net."}}});
+        for approved in [false, true] {
+            status["Peer"]["guest"]["ID"] = Value::Null;
+            assert_eq!(machine.route(&status, approved).0, Some(false));
+            status["Peer"]["guest"]["ID"] = json!("guest");
+            assert_eq!(machine.route(&status, approved).0, Some(false));
+            let _reservation = boxes::exclusion::fixture(machine.id, "guest");
+            assert_eq!(machine.route(&status, approved).0, Some(true));
+            status["Peer"]["guest"]["ID"] = json!("another");
+            assert_eq!(machine.route(&status, approved).0, Some(false));
+            status["Peer"]["guest"]
+                .as_object_mut()
+                .unwrap()
+                .remove("ID");
+            assert_eq!(machine.route(&status, approved).0, Some(false));
+        }
+    }
+
+    #[test]
+    fn only_a_shared_runner_follows_the_renamed_reserved_guest() {
+        let state = tempfile::tempdir().unwrap();
+        let state = state.path();
+        let mut machine = Machine {
+            id: Uuid::new_v4(),
+            revision: 1,
+            kind: "tailscale".into(),
+            address: "old.example.ts.net".into(),
+            platform: "linux".into(),
+            runner: String::new(),
+            target: None,
+        };
+        let mut status = json!({"BackendState":"Running", "Self":{"ID":"host"},
+            "Peer":{"guest":{"ID":"stable","Online":true,"Tags":["tag:sf-test"],
+            "OS":"linux","DNSName":"new.example.ts.net."}}});
+        assert_ne!(machine.runner_route(&status, state, false).0, Some(true));
+        let _reservation = boxes::exclusion::fixture(machine.id, "stable");
+        assert!(machine.matches_peer(state, &status, "stable"));
+        assert_eq!(machine.runner_route(&status, state, false).0, Some(true));
+        assert_ne!(machine.runner_route(&status, state, true).0, Some(true));
+        status["Peer"]["guest"]["Online"] = json!(false);
+        assert_eq!(machine.runner_route(&status, state, false).0, Some(false));
+        status["Peer"]["guest"]["Online"] = json!(true);
+        status["Peer"]["guest"]["Tags"] = json!(["tag:sf-test", "tag:prod"]);
+        assert!(!machine.matches_peer(state, &status, "stable"));
+        assert_eq!(machine.runner_route(&status, state, false).0, Some(false));
+        status["Peer"]["guest"]["Tags"] = json!(["tag:sf-test"]);
+        status["Peer"]["other"] = json!({"ID":"other","Online":true,"Tags":["tag:sf-test"],
+            "OS":"linux","DNSName":"old.example.ts.net."});
+        assert!(!machine.matches_peer(state, &status, "stable"));
+        assert_eq!(machine.runner_route(&status, state, false).0, Some(false));
+        status["Peer"].as_object_mut().unwrap().remove("other");
+        machine.runner = "manual-alias".into();
+        std::fs::write(state.join("dev_ssh_config"), "").unwrap();
+        assert!(!machine.matches_peer(state, &status, "stable"));
+        assert_ne!(machine.runner_route(&status, state, false).0, Some(true));
+    }
+
     #[test]
     fn checks_only_the_named_dev_peer() {
         let state = json!({"Peer":{"one":{"HostName":"work","TailscaleIPs":["100.64.0.8"],"Online":true,"Tags":["tag:sf-test"]},

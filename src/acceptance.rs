@@ -127,7 +127,7 @@ impl<'a> Preview<'a> {
             } else if binding.paused {
                 Some("The active dev machine is paused.")
             } else if !binding.paired {
-                Some("Pair a runner with the active dev machine.")
+                Some("Check the active dev machine's Tailscale test tag and runner setup.")
             } else if target["verify"]
                 .as_str()
                 .is_none_or(|v| v.trim().is_empty())
@@ -228,14 +228,20 @@ impl<'a> Preview<'a> {
 }
 
 pub(crate) async fn busy(db: &mut PgConnection, machine: Uuid) -> sqlx::Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM machine_work WHERE machine_id=$1)
+    // The setup or acceptance caller locks its maintenance row. A host
+    // repair may be holding the same guest under its canonical name.
+    let (canonical, busy) = sqlx::query_as::<_, (Uuid, bool)>(
+        "SELECT coalesce((SELECT box_id FROM box_aliases WHERE machine_id=$1),$1),
+        EXISTS(SELECT FROM machine_work WHERE machine_id=$1 OR machine_id IN (
+            SELECT sibling.machine_id FROM box_aliases a JOIN box_aliases sibling USING(box_id)
+            WHERE a.machine_id=$1))
         OR ($1=$2 AND EXISTS(SELECT FROM background_jobs WHERE state IN ('queued','running')))",
     )
     .bind(machine)
     .bind(crate::environments::HERE)
     .fetch_one(db)
-    .await
+    .await?;
+    Ok(busy || crate::environments::boxes::lease::busy(canonical))
 }
 
 async fn show(

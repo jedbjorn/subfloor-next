@@ -182,13 +182,6 @@ def install(h):
     components.install(h)
     components.upstream.stop()
     testbox.install(h)
-    # The dev VMs are tag:sf-test devices on the same fake tailnet as the boxes.
-    status = h.state.parent / "testbox/status.json"
-    listed = json.loads(status.read_text())
-    for name, os_name in (("linux-dev", "linux"), ("win-dev", "windows")):
-        listed["Peer"][name] = {"HostName": name, "DNSName": name + ".example.ts.net.", "OS": os_name,
-                                "Tags": ["tag:sf-test"], "Online": True}
-    status.write_text(json.dumps(listed))
     upstream.start()
     h.env["SF_COMPONENTS_UPSTREAM"] = upstream.origin
     h.env["SF_COMPONENTS_PINS"] = str(test_pins(h.state.parent / "test-pins.json"))
@@ -218,6 +211,7 @@ def calls(h, **match):
 
 
 def exercise(h, project, fresh):
+    import testbox
     call, cli, sql = h.request, h.cli, h.sql
     pid, local = project["id"], project["machine_id"]
     url = f"projects/{pid}"
@@ -326,34 +320,6 @@ def exercise(h, project, fresh):
     assert len(upstream.downloads) == before and sql("SELECT count(*) FROM component_installs") == installs
     print("✓ Already current: nothing is fetched or unpacked again", flush=True)
 
-    # ---- A Linux dev account gets the same verified archives over the runner.
-    linux = register("Shared Linux", "linux", "linux-dev", "runner-fixture", "dev-home")
-    configure(linux, ["linux", "browser"])
-    check(linux)
-    assert line(linux)["installed"] == "1.58.0" and line(linux)["label"] == "Ready", line(linux)
-    sent = calls(h, platform="linux", operation="component")
-    assert [(c["id"], c["version"], [a["name"] for a in c["archives"]]) for c in sent] == \
-        [("playwright-browsers", "1.58.0", ["chromium", "chromium-headless-shell", "ffmpeg"])], sent
-    assert len(upstream.downloads) == before, "the server's cache serves every machine"
-    remote = h.state / "dev-home/.config/subfloor-next/components/browser/1.58.0"
-    assert (remote / "chromium-1190/chrome-linux64/chrome").read_bytes() == TRUE
-    receipt = test(linux)
-    assert receipt["status"] == "passed" and receipt["observed"] == "Playwright 1.58.0 / Chrome 140.0.7339.16", receipt
-    print("✓ A Linux dev runner gets the verified archives from the server's cache and passes its setup test",
-          flush=True)
-
-    # A check on the dev runner gets a short TMPDIR: Chrome's singleton socket
-    # lives under it, and a long home path exceeds the Unix socket limit.
-    runner_check = ('test -n "$TMPDIR" && test "${#TMPDIR}" -le 40 && test -w "$TMPDIR"\n'
-                    'test "$SF_CHROME" = "$PLAYWRIGHT_BROWSERS_PATH/chromium-1190/chrome-linux64/chrome"\n'
-                    '"$SF_CHROME"\n')
-    assert len(str(remote)) > 60, "the fixture home is long enough to matter"
-    configure(linux, ["linux", "browser"], verify=runner_check + h.CHECK, activate=True)
-    checked = h.wait_for(call(url + "/runs", {"kind": "build", "prompt": "Correct addition"}), "verified",
-                         timeout=120)
-    assert "Check exit 0" in checked["verification"], checked["verification"]
-    print("✓ A check on the dev runner gets a TMPDIR short enough for Chrome's socket", flush=True)
-
     # ---- Checks and Live drive see the variables and the browser; proof lands.
     env_check = ('test "$PLAYWRIGHT_BROWSERS_PATH" = /opt/subfloor/browser/1.58.0\n'
                  'test "$PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD" = 1 && test "$SF_PLAYWRIGHT_VERSION" = 1.58.0\n'
@@ -420,7 +386,41 @@ def exercise(h, project, fresh):
     check()
     assert (line()["installed"], line()["label"]) == ("1.58.0", "Ready"), line()
 
+    # Keep the Linux cases together before switching away from this
+    # pooled dev target. Its saved settings then become historical.
+    pin("1.58.0")
+    before = len(upstream.downloads)
+    # ---- A Linux dev account gets the same verified archives over the runner.
+    linux = register("Shared Linux", "linux", "linux-dev", "runner-fixture", "dev-home")
+    configure(linux, ["linux", "browser"], activate=True)
+    assert testbox.designate(h, "linux-dev", "linux") == linux
+    check(linux)
+    assert line(linux)["installed"] == "1.58.0" and line(linux)["label"] == "Ready", line(linux)
+    sent = calls(h, platform="linux", operation="component")
+    assert [(c["id"], c["version"], [a["name"] for a in c["archives"]]) for c in sent] == \
+        [("playwright-browsers", "1.58.0", ["chromium", "chromium-headless-shell", "ffmpeg"])], sent
+    assert len(upstream.downloads) == before, "the server's cache serves every machine"
+    remote = h.state / "dev-home/.config/subfloor-next/components/browser/1.58.0"
+    assert (remote / "chromium-1190/chrome-linux64/chrome").read_bytes() == TRUE
+    receipt = test(linux)
+    assert receipt["status"] == "passed" and receipt["observed"] == "Playwright 1.58.0 / Chrome 140.0.7339.16", receipt
+    print("✓ A Linux dev runner gets the verified archives from the server's cache and passes its setup test",
+          flush=True)
+
+    # A check on the dev runner gets a short TMPDIR: Chrome's singleton socket
+    # lives under it, and a long home path exceeds the Unix socket limit.
+    runner_check = ('test -n "$TMPDIR" && test "${#TMPDIR}" -le 40 && test -w "$TMPDIR"\n'
+                    'test "$SF_CHROME" = "$PLAYWRIGHT_BROWSERS_PATH/chromium-1190/chrome-linux64/chrome"\n'
+                    '"$SF_CHROME"\n')
+    assert len(str(remote)) > 60, "the fixture home is long enough to matter"
+    configure(linux, ["linux", "browser"], verify=runner_check + h.CHECK, activate=True)
+    checked = h.wait_for(call(url + "/runs", {"kind": "build", "prompt": "Correct addition"}), "verified",
+                         timeout=120)
+    assert "Check exit 0" in checked["verification"], checked["verification"]
+    print("✓ A check on the dev runner gets a TMPDIR short enough for Chrome's socket", flush=True)
+
     # The dev runner keeps it beside its own too, and says so.
+    pin("1.56.0")
     configure(linux, ["linux", "browser"], verify=older.replace("/opt/subfloor/browser", str(
         h.state / "dev-home/.config/subfloor-next/components/project-browsers")) + h.CHECK, activate=True)
     sent = len(calls(h, platform="linux", operation="component"))
@@ -433,6 +433,13 @@ def exercise(h, project, fresh):
     assert line(linux)["installed"] == "1.58.0"
     print("✓ A project lockfile naming another Playwright gets those browsers for its checks and Live drive, "
           "fetched once and kept beside the prepared ones", flush=True)
+
+    remote_chrome = remote / "chromium-1190/chrome-linux64/chrome"
+    remote_chrome.write_bytes(broken())
+    receipt = test(linux)
+    assert (receipt["status"], receipt["detail"]) == ("failed", LIBRARIES), receipt
+    remote_chrome.write_bytes(TRUE)
+    assert test(linux)["status"] == "passed"
 
     # One that cannot be had says so, and the next check tries again.
     pin("1.54.0")
@@ -458,13 +465,8 @@ def exercise(h, project, fresh):
     receipt = test(local)
     assert (receipt["status"], receipt["detail"]) == ("failed", LIBRARIES), receipt
     assert target(local)["readiness"]["browser"]["test"]["detail"] == LIBRARIES
-    remote_chrome = remote / "chromium-1190/chrome-linux64/chrome"
-    remote_chrome.write_bytes(broken())
-    receipt = test(linux)
-    assert (receipt["status"], receipt["detail"]) == ("failed", LIBRARIES), receipt
     chrome.write_bytes(TRUE)
-    remote_chrome.write_bytes(TRUE)
-    assert test(local)["status"] == "passed" and test(linux)["status"] == "passed"
+    assert test(local)["status"] == "passed"
     print("✓ Missing system libraries fail the setup test with one fixed message", flush=True)
 
     # ---- Upstream unreachable: everything keeps working, one amber item.
@@ -487,10 +489,12 @@ def exercise(h, project, fresh):
 
     # ---- A Windows machine gets the Windows builds, from a pin and a cache of their own.
     win = register("Windows dev", "windows", "win-dev", "windows-fixture", "windows-home")
+    cli("env", "use", pid, win, "--revision", "1")
+    assert testbox.designate(h, "win-dev", "windows") == win
     call(f"{endpoint}/{win}/check", {})
     assert lines(win) == [], "no line until a project uses the add-on"
     before = len(upstream.downloads)
-    configure(win, ["windows", "browser"])
+    configure(win, ["windows", "browser"], activate=True)
     check(win)
     current = line(win)
     assert (current["label"], current["newer"]) == ("Not available", "1.58.0"), current
@@ -567,6 +571,7 @@ def exercise(h, project, fresh):
     relist()
     check()
     assert line()["newer"] == "1.62.0"
+    cli("env", "use", pid, local, "--revision", str(target(local)["settings_revision"]))
     screens(h, pid, local)
 
 
@@ -574,11 +579,8 @@ def boxes(h, pid, fresh):
     import testbox
     import testbox_snapshots
     api, sql = h.request, h.sql
-    endpoint = f"projects/{pid}/environments"
-    machine = api(endpoint, {"action": "register", "machine": {"name": "Test box", "kind": "tailscale",
-                                                               "address": testbox.BOX, "platform": "linux"}})["id"]
-    api(f"machines/{machine}/test-box", {"revision": 1})
-    sql(f"UPDATE project_environments SET packs='{{linux,browser}}' WHERE machine_id='{machine}'")
+    machine = testbox.discovered(h, testbox.BOX)
+    assert not sql(f"SELECT 1 FROM project_environments WHERE machine_id='{machine}'")
     box = testbox.Box(h, machine, pid, fresh["id"])
     folder = box.root / "opt/subfloor/browser/1.58.0"
     expected = ("/opt/subfloor/browser/1.58.0|1|1.58.0|"
@@ -594,13 +596,13 @@ def boxes(h, pid, fresh):
         assert not (box.root / "opt/subfloor/browser/.incoming").exists()
     layer = json.loads(sql(f"SELECT pack_layer FROM box_leases WHERE machine_id='{machine}'") or "null")
     assert layer is None, "the lease ended"
-    sends = [l for l in (box.folder / "ssh.log").read_text().splitlines() if "sha256sum" in l]
+    sends = [l for l in (box.folder / "ssh.log").read_text().splitlines() if "sha256sum" in l and json.loads(l)[1] == testbox.BOX]
     assert len(sends) == 1, "a rolling box keeps the files: the second take only checks them"
     print("✓ A rolling test box gets the verified browsers once; its cleanup check does not count them",
           flush=True)
 
-    snap = testbox_snapshots.register(h, pid)
-    sql(f"UPDATE project_environments SET packs='{{linux,browser}}' WHERE machine_id='{snap}'")
+    snap = testbox.discovered(h, testbox.VMBOX)
+    assert not sql(f"SELECT 1 FROM project_environments WHERE machine_id='{snap}'")
     sbox = testbox_snapshots.Snap(h, snap, pid, fresh["id"])
     api(f"machines/{snap}/test-box", {"revision": 1, "reset": "snapshots", "vm": testbox.DOMAIN,
                                       "snapshot": "clean"})

@@ -97,6 +97,7 @@ test('GitHub watch items stay with their project and name the cause and since wh
 test('the Server badge names what needs a look', () => {
   const item = (source: string, level: 'amber' | 'red'): AttentionItem => ({ area: 'server', source, level })
   assert.equal(serverLabel([item('test-box-changes', 'red')]), 'Test box needs a look')
+  assert.equal(serverLabel([item('test-box-setup', 'red')]), 'Test box setup needs attention')
   assert.equal(serverLabel([item('addon-update', 'amber')]), 'Add-on needs a look')
   assert.equal(serverLabel([item('addon-download', 'amber'), item('test-box-reset', 'red')]), 'Server needs a look')
   assert.equal(serverLabel([item('server-update', 'amber'), item('addon-update', 'amber')]), 'Add-on needs a look')

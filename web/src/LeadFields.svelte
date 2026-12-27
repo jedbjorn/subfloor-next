@@ -120,8 +120,6 @@
     {/if}
     {#if issue && (model || !available)}
       <p class="small warn" role="status">{issue}</p>
-    {:else if !alternate}
-      <p class="small dim">No job wake.</p>
     {/if}
   {:else}
     {#snippet modelLabel()}Model{#if inherited && !trimmed && !typing && source}<small>{' · From ' + source}</small>{/if}{/snippet}

@@ -3,7 +3,6 @@
 pub(crate) mod advice;
 pub(crate) mod boxes;
 pub(crate) mod broker;
-pub(crate) mod duty;
 pub(crate) mod operations;
 mod requests;
 mod settings;
@@ -28,6 +27,7 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 pub const HERE: Uuid = Uuid::from_u128(1);
+const SHARED_BOX: &str = "Test boxes are shared. Borrow one instead of attaching it to a project.";
 type Tx<'a> = Transaction<'a, Postgres>;
 type Actor = Extension<Operator>;
 
@@ -131,7 +131,7 @@ async fn legacy_target(tx: &mut Tx<'_>, pid: Uuid, label: &str, owner: bool) -> 
         return Ok(HERE);
     }
     if let Some(id) = sqlx::query_scalar(
-        "SELECT m.id FROM dev_machines m JOIN project_environments e ON e.machine_id=m.id
+        "SELECT m.id FROM dev_machines m JOIN dev_environments e ON e.machine_id=m.id
          WHERE e.project_id=$1 AND lower(m.name)=lower($2)",
     )
     .bind(pid)
@@ -153,17 +153,75 @@ async fn legacy_target(tx: &mut Tx<'_>, pid: Uuid, label: &str, owner: bool) -> 
     Ok(id)
 }
 
+// A newly entered DNS alias may not be in the inventory yet.
+async fn shared_address(address: &str) -> bool {
+    !address.is_empty()
+        && runner::boxes::status()
+            .await
+            .is_ok_and(|status| runner::boxes::identity(&status, address).is_ok())
+}
+
 async fn attach(tx: &mut Tx<'_>, pid: Uuid, machine: Uuid, packs: &[String]) -> Api<bool> {
-    sqlx::query("SELECT id FROM dev_machines WHERE id=$1 FOR SHARE")
-        .bind(machine)
-        .fetch_one(&mut **tx)
-        .await?;
+    let (address, pooled) = sqlx::query_as::<_, (String, bool)>(
+        "SELECT address,EXISTS(SELECT FROM pooled_machines WHERE id=$1)
+         FROM dev_machines WHERE id=$1 FOR SHARE",
+    )
+    .bind(machine)
+    .fetch_one(&mut **tx)
+    .await?;
+    if pooled || shared_address(&address).await {
+        return Err(conflict(SHARED_BOX));
+    }
     // Legacy labels may still need a maintenance row.
     let result = sqlx::query("WITH maintenance AS (
             INSERT INTO machine_maintenance(machine_id) VALUES($2) ON CONFLICT DO NOTHING
         ) INSERT INTO project_environments(project_id,machine_id,packs,pack_versions) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
         .bind(pid).bind(machine).bind(packs).bind(runner::dev::versions(packs)).execute(&mut **tx).await?;
     Ok(result.rows_affected() == 1)
+}
+
+// Only an explicit dev setup creates project settings. Ordinary test loans
+// never visit this path. Recover any dormant scripts and add-ons in place.
+async fn prepare_dev(
+    tx: &mut Tx<'_>,
+    pid: Uuid,
+    machine: Uuid,
+    state: &std::path::Path,
+) -> Api<()> {
+    #[derive(sqlx::FromRow)]
+    struct Candidate {
+        #[sqlx(flatten)]
+        dev: runner::dev::Machine,
+        peer_id: String,
+    }
+    let candidate = sqlx::query_as::<_, Candidate>(
+        "SELECT d.*,b.peer_id FROM dev_machines d
+         JOIN box_aliases a ON a.machine_id=d.id JOIN test_boxes b ON b.machine_id=a.box_id
+         WHERE d.id=$1 AND d.platform=b.platform AND b.live AND b.peer_id IS NOT NULL
+         FOR SHARE OF d,b",
+    )
+    .bind(machine)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| conflict("Choose a current shared test machine for dev checks."))?;
+    if !runner::boxes::status().await.is_ok_and(|status| {
+        candidate
+            .dev
+            .matches_peer(state, &status, &candidate.peer_id)
+    }) {
+        return Err(conflict(
+            "The machine's Tailscale identity or test tag changed. Refresh and retry.",
+        ));
+    }
+    sqlx::query(
+        "INSERT INTO project_environments(project_id,machine_id,dev_checks) VALUES($1,$2,true)
+         ON CONFLICT(project_id,machine_id) DO UPDATE SET dev_checks=true",
+    )
+    .bind(pid)
+    .bind(machine)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 // The project snapshot keeps compatibility with the CLI and old run evidence.
@@ -173,7 +231,7 @@ async fn activate(tx: &mut Tx<'_>, pid: Uuid, machine: Uuid, settings_changed: b
         "UPDATE projects p SET dev=m.name, verify=e.verify, live_drive=e.live_drive, machine_id=m.id,
            environment_revision=environment_revision+CASE WHEN $3 OR p.machine_id<>m.id
              OR p.verify<>e.verify OR p.live_drive<>e.live_drive THEN 1 ELSE 0 END
-         FROM dev_machines m JOIN project_environments e ON e.machine_id=m.id
+         FROM dev_machines m JOIN dev_environments e ON e.machine_id=m.id
          WHERE e.project_id=p.id AND p.id=$1 AND e.machine_id=$2"
     ).bind(pid).bind(machine).bind(settings_changed).execute(&mut **tx).await?;
     Ok(())
@@ -195,7 +253,13 @@ pub async fn project_target(
         (Some(machine), _) => machine,
         _ => legacy_target(tx, id, label, owner).await?,
     };
-    if owner {
+    if owner
+        && !sqlx::query_scalar::<_, bool>("SELECT machine_id=$2 FROM projects WHERE id=$1")
+            .bind(id)
+            .bind(machine)
+            .fetch_one(&mut **tx)
+            .await?
+    {
         attach(tx, id, machine, &[]).await?;
     }
     // The basic project form only shows the active check labels. Switching
@@ -203,7 +267,7 @@ pub async fn project_target(
     let allowed = sqlx::query_scalar::<_, bool>(
         "WITH target AS (
             SELECT e.project_id,e.machine_id,named_checks='[]' OR ($3<>'' AND e.machine_id=p.machine_id) AS allowed
-            FROM project_environments e JOIN projects p ON p.id=e.project_id
+            FROM dev_environments e JOIN projects p ON p.id=e.project_id
             WHERE project_id=$1 AND e.machine_id=$2 FOR UPDATE OF e
         ), changed AS (
             UPDATE project_environments e SET revision=revision+(verify<>$3)::int, verify=$3
@@ -237,7 +301,7 @@ async fn fleet(State(app): State<App>, Extension(Operator(login)): Actor) -> Api
         .fetch_one(&app.db)
         .await?;
     setup::describe(&mut inventory["machines"]);
-    boxes::annotate(&app, &mut inventory["machines"], boxes::owner()).await?;
+    boxes::annotate_owner(&app, &mut inventory["machines"]).await?;
     crate::components::annotate(&app, &mut inventory["machines"], true).await?;
     inventory["packs"] = json!(runner::dev::catalog());
     Ok(Json(inventory))
@@ -322,14 +386,26 @@ async fn edit_machine(
         return Err(bad("Local belongs to this server."));
     }
     let mut tx = app.db.begin().await?;
-    let old = sqlx::query_as::<_, (String, String)>(
-        "SELECT name,platform FROM dev_machines WHERE id=$1 AND revision=$2 FOR UPDATE",
+    let (address, platform, pooled) = sqlx::query_as::<_, (String, String, bool)>(
+        "SELECT address,platform,EXISTS(SELECT FROM pooled_machines WHERE id=$1)
+         FROM dev_machines WHERE id=$1 AND revision=$2 FOR UPDATE",
     )
     .bind(id)
     .bind(edit.revision)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| conflict("The machine changed. Refresh the server inventory."))?;
+    if pooled
+        && (edit.remove
+            || edit
+                .registration
+                .as_ref()
+                .is_some_and(|r| r.address != address))
+    {
+        return Err(conflict(
+            "A shared test box cannot be forgotten or pointed at another device.",
+        ));
+    }
     if edit.remove {
         if sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT FROM project_environments WHERE machine_id=$1)",
@@ -362,7 +438,10 @@ async fn edit_machine(
             .registration
             .ok_or_else(|| bad("Enter connection details."))?;
         reg.validate()?;
-        if old.1 != "unknown" && reg.platform != old.1 {
+        if reg.address != address && shared_address(&reg.address).await {
+            return Err(conflict(SHARED_BOX));
+        }
+        if platform != "unknown" && reg.platform != platform {
             return Err(bad(
                 "Register a different machine to change operating systems.",
             ));
@@ -398,12 +477,12 @@ async fn list(
     let (admin, mut environments, request, revision) = sqlx::query_as::<_, (bool, Value, Option<Value>, i64)>(
         "SELECT a.role='admin',(
              SELECT jsonb_agg((to_jsonb(m)-'runner')||jsonb_build_object('active',p.machine_id=m.id,
-                'has_runner',m.kind='local' OR m.runner<>'', 'verify',e.verify, 'named_checks',e.named_checks, 'live_drive',e.live_drive, 'packs',e.packs,
+                'has_runner',m.kind='local' OR m.runner<>'' OR coalesce(m.observation->'runner'='true'::jsonb,false), 'verify',e.verify, 'named_checks',e.named_checks, 'live_drive',e.live_drive, 'packs',e.packs,
                 'settings_revision',e.revision,'checked_at',m.checked_at,'pack_versions',e.pack_versions,
                 'revit_year',e.revit_year,'inventory',to_jsonb(i),
                 'paused',s.paused,'pause_note',s.pause_note)
                 ORDER BY p.machine_id=m.id DESC,m.kind<>'local',lower(m.name))
-             FROM project_environments e JOIN dev_machines m ON m.id=e.machine_id
+             FROM dev_environments e JOIN dev_machines m ON m.id=e.machine_id
              JOIN machine_maintenance s ON s.machine_id=m.id JOIN setup_inventory i ON i.id=m.id WHERE e.project_id=p.id
          ),r.request,coalesce(r.revision,0)
          FROM projects p JOIN members a ON a.project_id=p.id
@@ -418,10 +497,11 @@ async fn list(
         return Err(denied());
     }
     setup::describe(&mut environments);
-    boxes::annotate(&app, &mut environments, boxes::project(id)).await?;
+    let pool = boxes::pool(&app, id).await?;
+    boxes::annotate(&mut environments, &pool);
     crate::components::annotate(&app, &mut environments, login == LOCAL).await?;
     Ok(Json(
-        json!({"environments":environments,"packs":runner::dev::catalog(),
+        json!({"environments":environments,"boxes":pool,"packs":runner::dev::catalog(),
         "request":request,"request_revision":revision}),
     ))
 }
@@ -438,6 +518,9 @@ enum Change {
         machine: Registration,
     },
     Attach {
+        id: Uuid,
+    },
+    PrepareDev {
         id: Uuid,
     },
     Detach {
@@ -497,11 +580,18 @@ async fn change(
             attach(&mut tx, pid, id, &[]).await?;
             id
         }
+        Change::PrepareDev { id } => {
+            if login != LOCAL {
+                return Err(denied());
+            }
+            prepare_dev(&mut tx, pid, id, &app.cfg.state).await?;
+            id
+        }
         Change::Detach { id, revision } => {
             if id == HERE || id == active {
                 return Err(conflict("Keep Local and the active environment attached."));
             }
-            sqlx::query("DELETE FROM project_environments WHERE project_id=$1 AND machine_id=$2 AND revision=$3 RETURNING machine_id")
+            sqlx::query("DELETE FROM dev_environments WHERE project_id=$1 AND machine_id=$2 AND revision=$3 RETURNING machine_id")
                 .bind(pid).bind(id).bind(revision).fetch_optional(&mut *tx).await?
                 .ok_or_else(||conflict("Environment changed. Refresh before detaching."))?;
             id
@@ -571,13 +661,16 @@ async fn probe(app: &App, id: Uuid, project: Option<(Uuid, &str)>) -> Api {
         .map_err(|_| conflict("Two machine checks are running. Try again shortly."))?;
     let machine = sqlx::query_as::<_, runner::dev::Machine>(
         "SELECT m.* FROM dev_machines m WHERE m.id=$2 AND ($1::uuid IS NULL OR EXISTS(
-            SELECT 1 FROM project_environments e WHERE e.project_id=$1 AND e.machine_id=m.id))",
+            SELECT 1 FROM dev_environments e WHERE e.project_id=$1 AND e.machine_id=m.id))",
     )
     .bind(project.map(|(pid, _)| pid))
     .bind(id)
     .fetch_one(&app.db)
     .await?;
-    let observation = machine.inspect(&app.cfg.state).await;
+    let observation = {
+        let _check = machine.checking(&app.db).await.map_err(conflict)?;
+        machine.inspect(&app.cfg.state).await
+    };
     if let Some((pid, login)) = project {
         access(app, pid, login, true).await?;
     }

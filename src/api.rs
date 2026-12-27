@@ -649,8 +649,10 @@ pub struct Turn {
     maintenance_base: Option<String>,
     #[serde(skip)]
     bot_pr: Option<crate::github::bot_pr::Source>,
-    #[serde(default)]
-    wake_on_jobs: bool,
+    // Retain the old wire spelling for saved request hashes. A legacy
+    // request that disclaimed setup still cannot acquire setup authority.
+    #[serde(default, rename = "wake_on_jobs")]
+    legacy_wake_on_jobs: bool,
     conversation_id: Option<Uuid>,
     prompt: String,
     kind: String,
@@ -888,6 +890,7 @@ impl Turn {
             reviewer: None,
             repairs: None,
             bot_pr: None,
+            returns: true,
             ..Self::maintenance(
                 prompt,
                 crate::models::Selection::default(),
@@ -939,7 +942,7 @@ impl Turn {
     /// role's proposal can carry a switch only if a launch would take it.
     /// Setup is not a switch on a Build or a Sprint.
     pub(crate) fn has_switch(key: &str) -> bool {
-        key != "setup"
+        !matches!(key, "setup" | "wake_on_jobs")
             && serde_json::from_value::<Self>(json!({"prompt":"","kind":"build",key:true}))
                 .ok()
                 .and_then(|turn| serde_json::to_value(turn).ok())
@@ -959,7 +962,7 @@ impl Turn {
             maintenance_base: Some(base),
             bot_pr,
             mixed_helpers: None,
-            wake_on_jobs: false,
+            legacy_wake_on_jobs: false,
             conversation_id: None,
             prompt,
             kind: "build".into(),
@@ -1017,7 +1020,7 @@ pub(crate) async fn enqueue(
             || t.sprint_go.is_some()
             || t.spec_review.is_some()
             || t.stream_split.is_some()
-            || t.wake_on_jobs
+            || t.legacy_wake_on_jobs
         {
             return Err(bad("Send a setup request from ADM with a request ID."));
         }
@@ -1045,7 +1048,6 @@ pub(crate) async fn enqueue(
         && t.conversation_id.is_none()
         && t.feature_id.is_none()
         && t.prompt.is_empty()
-        && !t.wake_on_jobs
         && t.max_units.is_none();
     let source = if let Some(review) = &t.spec_review {
         if !new_ask || t.role.as_deref() != Some("REV") || t.stream_split.is_some() {
@@ -1243,10 +1245,8 @@ pub(crate) async fn enqueue(
     }
     let mut delivery = None;
     if let Some(reviewer) = t.reviewer.as_ref() {
-        if t.kind == "ask" || t.wake_on_jobs {
-            return Err(bad(
-                "Choose Build or Sprint without a separate job follow-up for independent review.",
-            ));
+        if t.kind == "ask" {
+            return Err(bad("Choose Build or Sprint for independent review."));
         }
         if verify.trim().is_empty() {
             return Err(bad("Save a dev check before launching independent review."));
@@ -1284,19 +1284,26 @@ pub(crate) async fn enqueue(
         role == "ADM"
             && t.kind == "ask"
             && t.request_id.is_some_and(|key| !key.is_nil())
-            && !t.wake_on_jobs
+            && !t.legacy_wake_on_jobs
     });
+    // Only ordinary submissions get a job follow-up. Delivery and setup
+    // own their next steps; host-generated turns keep the column default.
+    let job_follow_up = delivery.is_none()
+        && setup_grant.is_none()
+        && source.is_none()
+        && !t.returns
+        && t.maintenance_base.is_none();
     let decisions = delivery
         .as_ref()
         .and_then(|plan| plan.decision_ids.as_deref())
         .unwrap_or_default();
     sqlx::query("INSERT INTO runs
-        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken)
+        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up)
         SELECT $1,$2,$3,$4,$5,$6,$7,p.machine_id,p.environment_revision,e.packs,e.pack_versions,e.revit_year,$9,$10,$11,
-               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15
+               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16
         FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
         WHERE p.id=$8 RETURNING id")
-        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken)
+        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken).bind(job_follow_up)
         .fetch_one(&mut **tx).await?;
     let to = crate::files::Message {
         project: id,
@@ -1352,12 +1359,6 @@ pub(crate) async fn enqueue(
         crate::helpers::authorize(app, tx, id, login, rid, choices).await?;
     } else if role == "REV" && t.kind == "ask" {
         crate::helpers::attackers(app, tx, login, rid, prompt).await?;
-    }
-    if t.wake_on_jobs {
-        sqlx::query("UPDATE runs SET wake_on_jobs=true WHERE id=$1")
-            .bind(rid)
-            .execute(&mut **tx)
-            .await?;
     }
     Ok(Json(json!({"id":rid,"conversation_id":cid})))
 }
@@ -1915,11 +1916,12 @@ mod batch_tests {
     /// the launch request has an on/off field by that name.
     #[test]
     fn a_launch_switch_is_a_boolean_field_of_the_request() {
-        for key in ["live_drive", "merge_approved", "wake_on_jobs", "yolo"] {
+        for key in ["live_drive", "merge_approved", "yolo"] {
             assert!(Turn::has_switch(key), "{key}");
         }
         for key in [
             "setup",
+            "wake_on_jobs",
             "prompt",
             "max_units",
             "repairs",

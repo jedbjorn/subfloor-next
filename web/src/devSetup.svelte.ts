@@ -14,7 +14,6 @@ export type LaunchValues = {
   /** Seats whose preset the person or a proposal chose: a change of kind keeps them. */
   chosen: { DEV: boolean; REV: boolean; PLN: boolean }
   review: boolean; plan: boolean; drive: boolean; repairs: RepairLimit; maxUnits: UnitLimit
-  wake: boolean
   /** Merge when verified. Unset, the project decides. */
   merge?: boolean
   /** Other switches, by key (`launchOptions.ts`). */

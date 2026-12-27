@@ -10,6 +10,7 @@ import uuid
 
 from git_handoff import git, snapshot
 import test_files
+import testbox
 
 
 def approve(h, project):
@@ -406,6 +407,7 @@ def check_drive(h, project, run):
     cfg.chmod(0o600)
     home = h.state / "dev-home"
     settings(h, project, target=target, packs=["linux"], drive=DRIVE)
+    assert testbox.designate(h, "devbox") == target
     start(h, run)
     blocked = wait(h, run, "blocked")
     assert blocked["passed"] is None and not blocked["log"]
@@ -425,6 +427,73 @@ def check_drive(h, project, run):
     settings(h, project)
     assert ask(url)["checks"][0]["stale"]
     print("✓ Missing paired target stops safely, paired runner uses the chosen tree, packs and Live drive", flush=True)
+
+
+def check_tagged(h, project, run):
+    """The host can pair a newly discovered guest without a private SSH target."""
+    ask, sql, url = h.request, h.sql, endpoint(run)
+    env = f"projects/{project['id']}/environments"
+    address = "build-lab.example.ts.net"
+    guest = h.state / "fixture-boxes/boxes" / address
+    testbox.make_box(guest)
+    machine = testbox.discovered(h, address)
+    ask(env, {"action": "prepare_dev", "id": machine})
+    settings(h, project, target=machine, packs=["linux"])
+    preview = ask(url)
+    assert not preview["blocked"] and preview["target"]["id"] == machine, preview
+    assert sql(f"SELECT runner='' FROM dev_machines WHERE id='{machine}'") == "t"
+    marker = guest / "home/sf-test/.config/subfloor-next/dev-machine"
+    assert not marker.exists()
+    before = sql("SELECT count(*) FROM runs")
+
+    # Hold a repair pending until the integration worker has seen the request.
+    # Its sole slot stays free, and cancellation works while waiting.
+    sql(f"""WITH gap AS (
+        UPDATE test_boxes SET state='needs_look',revision=revision+1,look='{{"reason":"access"}}'
+        WHERE machine_id='{machine}' RETURNING machine_id,revision)
+        INSERT INTO box_repairs(machine_id,revision,reason,tools,observed_at,next_probe)
+        SELECT machine_id,revision,'access','{{}}',now(),'infinity' FROM gap""")
+    queued = start(h, run)
+    time.sleep(.5)
+    assert ask(url)["checks"][0]["status"] == "queued" and not marker.exists()
+    ask(url + "/cancel", {"id": queued["id"]})
+    wait(h, run, "cancelled")
+    check = start(h, run)
+    sql(f"UPDATE box_repairs SET next_probe=now() WHERE machine_id='{machine}'")
+    receipt = wait(h, run)
+    assert receipt["id"] == check["id"] and receipt["current"] and receipt["passed"]
+    assert receipt["target"]["id"] == machine and "Remote dev check" in receipt["log"]
+    assert marker.read_text().strip() == machine
+
+    # Also inject a fault at the exact transition to running. A repair can
+    # reserve the idle guest even though the check has already started.
+    sql(f"""CREATE FUNCTION acceptance_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            UPDATE test_boxes SET state='needs_look',revision=revision+1,look='{{"reason":"access"}}'
+                WHERE machine_id=NEW.machine_id;
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER acceptance_fault AFTER UPDATE OF status ON acceptance_checks
+        FOR EACH ROW WHEN (NEW.status='running' AND NEW.machine_id='{machine}')
+        EXECUTE FUNCTION acceptance_fault()""")
+    check = start(h, run)
+    receipt = wait(h, run)
+    sql("DROP TRIGGER acceptance_fault ON acceptance_checks; DROP FUNCTION acceptance_fault()")
+    assert receipt["id"] == check["id"] and receipt["current"] and receipt["passed"]
+    assert sql(f"SELECT count(*) FROM box_repairs WHERE machine_id='{machine}' AND verified_at IS NOT NULL") == "2"
+    # The fixture keeps the same name but ceases advertising the peer ID.
+    # Neither a past receipt nor the saved runner grants a new dispatch.
+    guest.rename(guest.with_name("withdrawn"))
+    end = time.monotonic() + 15
+    while sql(f"SELECT live FROM test_boxes WHERE machine_id='{machine}'") == "t":
+        assert time.monotonic() < end, "The guest stayed eligible without its peer ID"
+        time.sleep(.2)
+    withdrawn = ask(url)
+    assert "Tailscale" in withdrawn["blocked"] and not withdrawn["checks"][0]["current"]
+    ask(url, packet(withdrawn), status=409)
+    assert sql("SELECT count(*) FROM runs") == before
+    settings(h, project)
+    print("✓ Integration on a tag-only guest resumes after repair before and during the check without extra turns", flush=True)
 
 
 def check_pending_position(h, url, sprint, queued):
@@ -526,5 +595,6 @@ def exercise(h, project, other):
     check_git(h, project, run)
     check_queue(h, project, run)
     check_drive(h, project, run)
+    check_tagged(h, project, run)
     check_named(h, project, run)
     check_sprint_and_member(h, project, run)

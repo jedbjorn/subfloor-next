@@ -1,6 +1,6 @@
 -- Recent chat page ($4 NULL) or a bounded board slice by assignment kind.
 -- Select before loading patches, evidence or clocks. Job wakes stay attached
--- to their authorized parent, including when a follow-up is still running.
+-- to their originating turn, including when a follow-up is still running.
 WITH selected AS MATERIALIZED (
  SELECT r.id
  FROM runs r JOIN conversations c ON r.conversation_id=c.id
@@ -67,7 +67,7 @@ WITH selected AS MATERIALIZED (
             FROM run_questions q WHERE q.run_id=r.id),'[]'::jsonb) END AS questions,
         CASE WHEN $4 IS NULL THEN answer_items(r.id) END AS answers,
         CASE WHEN $4 IS NULL THEN asked_items(r.id) END AS asked,
-        r.dev,r.verify,r.checks,r.machine_id,r.environment_revision,r.packs,r.pack_versions,r.revit_year,r.wake_on_jobs,r.job_wake,r.job_parent,
+        r.dev,r.verify,r.checks,r.machine_id,r.environment_revision,r.packs,r.pack_versions,r.revit_year,r.job_wake,r.job_parent,
         (SELECT jsonb_build_object('id',f.id,'status',f.status,'progress',f.progress,'input_open',f.input_open,
             'live_message',f.live_message,'timing',run_clock(f),'cancel_requested',f.cancel_requested)
             FROM runs f WHERE f.job_parent=r.id AND f.conversation_id=r.conversation_id) AS job_followup,

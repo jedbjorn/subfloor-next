@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 args=sys.argv[1:]
+boxes=Path(os.environ.get("HOME","/nonexistent")).parent/"fixture-boxes"
 # Other tailnet nodes the tests add, by address, in the JSON file FIXTURE_NODES names:
 # {"100.64.0.7": {"name": "laptop", "tags": [...], "online": true, "tailnet": "example.ts.net"}}.
 # {"fail": true} makes every lookup fail.
@@ -21,14 +22,16 @@ if args==["status","--json"]:
     logins=named.read_text().split() if named.exists() else []
     users={str(200+n):{"LoginName":login} for n,login in enumerate(logins)}
     owned={f"user{n}":{"HostName":f"laptop{n}","UserID":200+n,"OS":"linux","Online":True} for n in range(len(logins))}
+    def identity(name):
+        return {"ID":"node-"+name} if (boxes/"boxes"/(name+".example.ts.net")).is_dir() else {}
     print(json.dumps({"BackendState":"Running",
-        "Self":{"UserID":42,"DNSName":"subfloor.example.ts.net.",**({"Tags":tags} if tags else {})},
+        "Self":{"ID":"node-server","UserID":42,"DNSName":"subfloor.example.ts.net.",**({"Tags":tags} if tags else {})},
         "User":{"42":{"LoginName":"admin@example.test"},"99":{"LoginName":"other-private-user"},
                 "77":{"LoginName":"tagged-devices"},**users},
         "Peer":{
-        "dev":{"HostName":"devbox","DNSName":"devbox.example.ts.net.","OS":"linux","Tags":["tag:sf-test"],"Online":True,"UserID":77},
+        "dev":{**identity("devbox"),"HostName":"devbox","DNSName":"devbox.example.ts.net.","OS":"linux","Tags":["tag:sf-test"],"Online":True,"UserID":77},
         # Local VMs are tailnet devices too.
-        **{n:{"HostName":n,"DNSName":f"{n}.example.ts.net.","OS":os,"Tags":["tag:sf-test"],"Online":True,"UserID":77}
+        **{n:{**identity(n),"HostName":n,"DNSName":f"{n}.example.ts.net.","OS":os,"Tags":["tag:sf-test"],"Online":True,"UserID":77}
            for n,os in (("linux-dev","linux"),("win-dev","windows"),("build-lab","linux"))},
         "retired":{"HostName":"old-dev","OS":"linux","Tags":["tag:sf-dev"],"Online":True,"UserID":77},
         "protected":{"HostName":"release","OS":"linux","Tags":["tag:sf-prod","tag:sf-test"],"Online":True,"UserID":77},
@@ -95,6 +98,14 @@ elif args[:1]==["serve"]:
     path.write_text(json.dumps(config,indent=2,sort_keys=True))
 elif args==["auth","status","--hostname","github.com"]:
     print("token: fake-private-value")
+elif args[:1]==["ssh"]:
+    transport=boxes/"tailscale"
+    os.execv(transport,[transport,*args])
+elif args[:1]==["-G"]:
+    assert args[-2:]==["--","runner-fixture"]
+    state=Path(args[args.index("-F")+1]).parent
+    name="linux-dev" if (state/"fixture-boxes/boxes/linux-dev.example.ts.net").is_dir() else "devbox"
+    print("hostname "+name+".example.ts.net")
 else:
     assert args[:1]==["-F"] and args[-3:]==["--","runner-fixture","subfloor-dev-runner"]
     assert "-oStrictHostKeyChecking=yes" in args and "-oBatchMode=yes" in args

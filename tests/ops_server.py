@@ -68,8 +68,9 @@ def exercise(h, root):
         "Hold pause": pause, "Check Builder now": {"action": "check", "target": "@Builder"}, "Pause Builder": pause, "Resume Builder": {"action": "resume", "target": "@Builder"},
         "Private admin request": {"action": "request", "kind": "vm", "platform": "linux",
                                   "packs": ["linux"], "note": "Private request note"},
-        "Offer Builder": offer, "Hold offer": offer,
-        "What uses Builder?": "Calculator uses Builder for dev checks.",
+        "Offer Builder": offer,
+        "Hold response": {"action": "block", "request": "r1", "note": "The original request needs details."},
+        "What uses Builder?": "Builder is available for shared tests.",
         "Another check": check, "Which machine?": "Question for you: Which dedicated machine should I check?",
         "Malformed": {**pause, "ssh": "arbitrary"},
         "Project operation": {"action": "setup", "target": "local", "verify": "exit 1"},
@@ -152,6 +153,7 @@ def exercise(h, root):
     assert not contact.exists()
     print("✓ Private DevOps before the first project, login guidance and one model call across concurrent retries", flush=True)
 
+    discovered = ops_admin.discover(h)
     config = h.state / "dev_ssh_config"
     config.write_text(ops_admin.CONFIG)
     config.chmod(0o600)
@@ -159,14 +161,17 @@ def exercise(h, root):
     config.unlink()
     release.touch()
     wait(held, "blocked")
-    assert not contact.exists() and sql("SELECT count(*) FROM dev_machines") == "1"
+    assert not contact.exists() and not (h.state / "ssh.log").exists()
+    assert sql("SELECT count(*) FROM dev_machines") == "2"
+    assert sql(f"SELECT runner='' FROM dev_machines WHERE id='{discovered}'") == "t"
     config.write_text(ops_admin.CONFIG.replace(" install ", " "))
     config.chmod(0o600)
     start = request("Enroll Builder", conversation_id=cid)
     registration = api(path, start)
     steps = wait(registration, "blocked")
     vm = sql("SELECT id FROM dev_machines WHERE name='Builder'")
-    assert vm and "--pair " + vm in steps["answer"] and contact.exists(), steps
+    assert vm == discovered and "Registered Builder" in steps["answer"]
+    assert "--pair " + vm in steps["answer"] and contact.exists(), steps
     assert "Mark the dedicated dev connection" in logged()[-1]["prompt"]
     assert api(path, start) == registration
     config.write_text(ops_admin.CONFIG)
@@ -177,7 +182,10 @@ def exercise(h, root):
     assert paired["request_id"] == code and cli(*args) == result
     assert "pairing" in paired["answer"] and "Registered" not in paired["answer"], paired
     assert steps["answer"] in logged()[-1]["prompt"]
-    assert inventory()["targets"][-1]["automatic_pairing"] and inventory()["targets"][-1]["registered"]
+    builder = inventory()["targets"][-1]
+    assert builder["label"] == "Builder" and builder["shared_test_box"]
+    assert builder["automatic_pairing"] and builder["registered"]
+    assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{vm}'")
     pairing = h.state / "guest/.config/subfloor-next/dev-machine"
     assert pairing.read_text().strip() == vm
     identity = pairing.stat().st_ino
@@ -326,6 +334,7 @@ def exercise(h, root):
     # without access to the guest's private conversation or request note.
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
     ops_admin.answer(h, replies)
+    before_request = sql("SELECT count(*) FROM ops_requests")
     guest = api(url + "/runs", request("Private admin request", role="ADM", kind="ask", setup=True), remote=h.USER)
     for _ in range(150):
         turns = api("state?conversation=" + guest["conversation_id"], remote=h.USER)["runs"]
@@ -338,7 +347,8 @@ def exercise(h, root):
     env = url + "/environments"
     pending = api(env, remote=h.USER)["request"]
     assert pending["status"] == "pending" and pending["note"] == "Private request note"
-    held = hold("Hold offer")
+    assert sql("SELECT count(*) FROM ops_requests") == before_request
+    held = hold("Hold response")
     assert inventory()["pending"] == [{"request": "r1", "project": "Calculator", "kind": "vm",
                                        "platform": "linux", "packs": ["linux"]}]
     api(env + "/request", {"action": "request", "revision": pending["revision"], "kind": "vm",
@@ -348,23 +358,40 @@ def exercise(h, root):
     assert api(env, remote=h.USER)["request"]["status"] == "pending"
     body = request("Offer Builder")
     done = api(path, body, remote=h.OWNER)
-    assert "Offered Builder to Calculator" in wait(done)["answer"]
+    assert "Test boxes are shared" in wait(done, "blocked")["answer"]
     assert api(path, body) == done and pairing.stat().st_ino == identity
+    pending = api(env, remote=h.USER)["request"]
+    assert pending["status"] == "pending" and pending["note"] == "New note"
+    assert not sql(f"SELECT 1 FROM project_environments WHERE machine_id='{vm}'")
+    # A private offer still works for a dedicated machine outside the pool.
+    sql("""WITH spare AS (
+        INSERT INTO dev_machines(name,kind,address,platform,runner)
+        VALUES ('Spare','tailscale','spare.example.ts.net','linux','dev-spare') RETURNING id)
+        INSERT INTO machine_maintenance(machine_id) SELECT id FROM spare""")
+    spare = next(m for m in api("machines")["machines"] if m["name"] == "Spare")
+    api(env + "/request", {"action": "offer", "revision": pending["revision"], "id": spare["id"],
+        "machine_revision": spare["revision"], "pause_revision": spare["pause_revision"], "note": "Private offer"})
     offered = api(env, remote=h.USER)["request"]
-    assert offered["status"] == "offered" and offered["machine_id"] == vm
+    assert offered["status"] == "offered" and offered["machine_id"] == spare["id"]
     assert api("state")["projects"][0]["machine_id"] == project["machine_id"]
     assert not api("machines")["requests"]
     wait(cli("ops", "What uses Builder?"))
-    local, builder = inventory()["targets"]
+    targets = inventory()["targets"]
+    local = next(t for t in targets if t["target"] == "local")
+    builder = next(t for t in targets if t["label"] == "Builder")
+    spare = next(t for t in targets if t.get("name") == "Spare")
     assert local["work"]["projects"] == [{"name": "Calculator", "active": True, "work": []}]
-    assert builder["work"]["projects"] == [{"name": "Calculator", "active": False, "work": []}]
+    assert builder["work"]["projects"] == [] and builder["shared_test_box"]
+    assert spare["work"]["projects"] == [{"name": "Calculator", "active": False, "work": []}]
     for item in logged():
         if not item["prompt"].startswith("Subfloor. Role OPS."):
             continue
         assert not item["resumed"]
-        for secret in ("Private admin request", "Private request note", "New note", "calculator.py",
+        for secret in ("Private admin request", "Private request note", "New note", "Private offer",
+                       "dev-spare", "spare.example.ts.net", "calculator.py",
                        str(root), str(h.state), h.OWNER, h.USER, "dev-builder", "builder-01",
                        "guest.example.ts.net", "IdentityFile", "sfdev", "sample-access-key"):
             assert secret not in item["prompt"], secret
     assert api("status")["running"] == 0
-    print("✓ Real member ADM request, stale offer refused, shared pairing reused and private data excluded from OPS", flush=True)
+    assert not sql("SELECT 1 FROM ops_requests WHERE started_by='request'")
+    print("✓ Real member ADM request, stale response and shared offer refused, dedicated machine offered and private data excluded from OPS", flush=True)

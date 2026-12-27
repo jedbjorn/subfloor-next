@@ -163,7 +163,7 @@ impl Proposal {
         };
         if !approved::valid(&app.cfg.state, &proposal.entry()) {
             return Err(bad(
-                "Name the machine's dedicated dev account: not root or an administrator, letters, digits, dots, dashes and underscores only.",
+                "Enter the bench username using letters, digits, dots, dashes or underscores. The names root, Administrator and 0 are reserved.",
             ));
         }
         Ok(proposal)

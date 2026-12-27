@@ -82,8 +82,8 @@ def exercise(h, project, fresh):
     said = prompts()[-1]
     assert said["role"] == "DEV" and said["prompt"].count(GUIDE) == 1
     line = next(l for l in said["prompt"].splitlines() if l.startswith(NOW))
-    assert line.startswith(NOW + "quick-fix, mini-sprint. Options: repair, wake."), line
-    assert "live_drive" not in line and "merge" not in line, line
+    assert line.startswith(NOW + "quick-fix, mini-sprint. Options: repair."), line
+    assert "live_drive" not in line and "merge" not in line and "wake" not in line, line
     # A new chat has the open features where it reads how things stand.
     assert "Open features" not in line and "Old tax rates" not in said["prompt"], line
     assert "Other open features: #1 Line totals; #3 Show tax." in said["prompt"], said["prompt"]

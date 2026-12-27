@@ -2,7 +2,7 @@
 //! every release, and adopts an owner-picked snapshot as the first image.
 //! Every hypervisor change is marked in the database while it runs, so a
 //! restart in the middle is reported as an unknown outcome, never retried.
-use super::{exclusion, lease};
+use super::lease;
 use crate::{
     Api, App, bad, conflict,
     runner::{
@@ -46,7 +46,7 @@ pub const SUDO: &str = "The box account needs passwordless sudo.";
 pub const DISK: &str = "The test box needs at least 2 GiB free.";
 pub const CREDENTIALS: &str = "Remove the saved credentials first.";
 pub const SAVE_FAILED: &str = "The host could not save the Fresh image. Check the VM.";
-pub const REREGISTER: &str = "Stop using it as a test box first.";
+pub const REREGISTER: &str = "This box already has a managed reset image.";
 pub const CHECKING: &str = "A check is running on this machine. Try again shortly.";
 pub const NO_IMAGE: &str = "This test box has no image yet. Ask the owner.";
 
@@ -72,6 +72,19 @@ impl Vm {
                 domain: Domain::parse(&domain)?,
             })
         }))
+    }
+
+    // A powered-off peer can be offline, but must still be a test box.
+    // Recheck even during adoption, before saving a VM binding.
+    async fn change<T>(
+        &self,
+        app: &App,
+        call: impl std::future::Future<Output = Outcome<T>>,
+    ) -> Outcome<T> {
+        if super::manage::qualifies(app, self.machine).await.is_err() {
+            return Outcome::Refused;
+        }
+        call.await
     }
 }
 
@@ -117,15 +130,6 @@ impl Stop {
     }
 }
 
-async fn mark(app: &App, machine: Uuid, op: Option<Value>) -> sqlx::Result<()> {
-    sqlx::query("UPDATE test_boxes SET operation=$2 WHERE machine_id=$1")
-        .bind(machine)
-        .bind(op)
-        .execute(&app.db)
-        .await?;
-    Ok(())
-}
-
 pub(super) async fn power(app: &App, machine: Uuid, power: Power) -> sqlx::Result<()> {
     sqlx::query("UPDATE test_boxes SET power=$2 WHERE machine_id=$1")
         .bind(machine)
@@ -137,7 +141,7 @@ pub(super) async fn power(app: &App, machine: Uuid, power: Power) -> sqlx::Resul
 }
 
 /// Run one hypervisor change with the in-flight marker around it. The
-/// marker stays only if this process dies before the call returns.
+/// marker stays until an uncertain result has put the box on hold.
 pub(super) async fn guarded<T>(
     app: &App,
     vm: &Vm,
@@ -146,15 +150,23 @@ pub(super) async fn guarded<T>(
     lease: Option<Uuid>,
     call: impl std::future::Future<Output = Outcome<T>>,
 ) -> sqlx::Result<Outcome<T>> {
-    let at = now_seconds();
-    mark(
-        app,
-        vm.machine,
-        Some(json!({"op":op,"snapshot":snapshot,"lease":lease,"at":at})),
-    )
-    .await?;
-    let outcome = call.await;
-    mark(app, vm.machine, None).await?;
+    let marker = json!({"op":op,"snapshot":snapshot,"lease":lease,"at":now_seconds()});
+    let marked =
+        sqlx::query("UPDATE test_boxes SET operation=$2 WHERE machine_id=$1 AND operation IS NULL")
+            .bind(vm.machine)
+            .bind(marker)
+            .execute(&app.db)
+            .await?;
+    if marked.rows_affected() != 1 {
+        return Ok(Outcome::Unknown);
+    }
+    let outcome = vm.change(app, call).await;
+    if !matches!(outcome, Outcome::Unknown) {
+        sqlx::query("UPDATE test_boxes SET operation=NULL WHERE machine_id=$1")
+            .bind(vm.machine)
+            .execute(&app.db)
+            .await?;
+    }
     Ok(outcome)
 }
 
@@ -262,7 +274,7 @@ pub async fn answer(target: &Target, wait: Duration) -> Result<(), Fault> {
     let mut since = tokio::time::Instant::now();
     loop {
         let online = match transport::status().await {
-            Ok(status) => transport::device(&status, &target.address).is_ok(),
+            Ok(status) => transport::authorize(&status, target) == Ok(true),
             Err(_) => false,
         };
         if online
@@ -313,6 +325,7 @@ pub async fn blocked(app: &App, machine: Uuid, stop: &Stop) -> sqlx::Result<()> 
 /// Its outcome is unknown: the box waits for the owner.
 pub async fn interrupted(app: &App, machine: Uuid, op: &str) -> sqlx::Result<()> {
     let op = match op {
+        "adopt" => "adopt",
         "shutdown" => "shutdown",
         "destroy" => "destroy",
         "start" => "start",
@@ -391,8 +404,7 @@ pub async fn adoptable(provider: &Provider, domain: &Domain) -> Api<Vec<Value>> 
 
 pub struct Adoption<'a> {
     pub machine: Uuid,
-    pub address: String,
-    pub account: String,
+    pub target: Target,
     pub domain: &'a str,
     pub snapshot: &'a str,
 }
@@ -408,7 +420,7 @@ fn adoption_stop(stop: Stop) -> crate::ApiError {
 /// Adopt an owner-picked snapshot as Fresh generation 1: reset to it, boot,
 /// prove the box healthy and free of credentials, reset again and save the
 /// server's own copy offline. The adopted snapshot becomes the recovery
-/// image, never deleted or overwritten. Nothing is recorded on failure.
+/// image, never deleted or overwritten. Never repeat an interrupted change.
 pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
     let provider = Provider::for_box(crate::environments::HERE).ok_or_else(|| conflict(NO_VMS))?;
     let domain = picked_domain(&provider, a.domain).await?;
@@ -443,11 +455,11 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
     let status = transport::status()
         .await
         .map_err(|_| bad("Check Tailscale on the server."))?;
-    transport::tagged(&status, &a.address).map_err(bad)?;
+    transport::authorize(&status, &a.target).map_err(bad)?;
     // Before the VM's power is read: a check that goes on after its page was
     // closed runs the VM itself, and nobody should shut it down then.
-    let _claim = lease::Claim::take(a.machine)
-        .ok_or_else(|| conflict("The host is already checking this box."))?;
+    let _claim = super::manage::reserve(app, a.machine).await?;
+    super::manage::free_to_register(app, a.machine).await?;
     match provider.state(&domain).await {
         Outcome::Done(Power::Off) => {}
         Outcome::Done(_) => return Err(conflict(SHUT_DOWN)),
@@ -461,54 +473,70 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
         .unwrap_or(0)
         + 1;
     let fresh = Owned::fresh(generation);
-    {
-        let _gate = exclusion::gate().await;
-        if exclusion::checking(a.machine) {
-            return Err(conflict(CHECKING));
-        }
-    }
     let vm = Vm {
         machine: a.machine,
         provider,
         domain,
     };
-    let target = Target {
-        address: a.address,
-        account: a.account.clone(),
-    };
-    // The box row does not exist yet: hypervisor changes here are not
-    // marked, and a failure is reported straight back to the owner.
+    // Keep an interrupted adoption out of the rolling pool even when
+    // the host died between changing the VM and saving the new binding.
+    // Two proposed bindings can name one VM. Reserve the domain before
+    // either starts a change, not just when saving the finished image.
+    let gate = super::exclusion::gate().await;
+    let marker = sqlx::query(
+        "UPDATE test_boxes SET operation=jsonb_build_object('op','adopt','domain',$2::text)
+         WHERE machine_id=$1 AND reset='rolling' AND operation IS NULL AND live
+           AND NOT EXISTS(SELECT FROM test_boxes WHERE domain=$2 OR operation->>'domain'=$2)",
+    )
+    .bind(a.machine)
+    .bind(vm.domain.as_str())
+    .execute(&app.db)
+    .await?;
+    drop(gate);
+    if marker.rows_affected() != 1 {
+        return Err(conflict(DOMAIN_TAKEN));
+    }
     let p = &vm.provider;
-    match p.revert(&vm.domain, &snapshot).await {
+    match vm.change(app, p.revert(&vm.domain, &snapshot)).await {
         Outcome::Done(()) => {}
         Outcome::Refused => return Err(conflict(RESET_REFUSED)),
         Outcome::Unknown => return Err(conflict(RESET_UNKNOWN)),
     }
-    match p.start(&vm.domain).await {
+    match vm.change(app, p.start(&vm.domain)).await {
         Outcome::Done(()) => {}
         Outcome::Refused => return Err(conflict(RESET_REFUSED)),
         Outcome::Unknown => return Err(conflict(RESET_UNKNOWN)),
     }
-    let health = health(&target).await;
+    let health = health(&a.target).await;
     // Whatever the health check found, the VM goes back off and back to
     // the snapshot: nothing from this boot is kept.
-    let off = match p.shutdown(&vm.domain, SHUTDOWN_WAIT).await {
+    let off = match vm.change(app, p.shutdown(&vm.domain, SHUTDOWN_WAIT)).await {
         Outcome::Done(true) => Ok(()),
-        Outcome::Done(false) | Outcome::Refused => match p.destroy(&vm.domain).await {
-            Outcome::Done(()) => Ok(()),
-            Outcome::Refused => Err(Stop::Refused("destroy")),
-            Outcome::Unknown => Err(Stop::Unknown("destroy")),
-        },
+        Outcome::Done(false) | Outcome::Refused => {
+            match vm.change(app, p.destroy(&vm.domain)).await {
+                Outcome::Done(()) => Ok(()),
+                Outcome::Refused => Err(Stop::Refused("destroy")),
+                Outcome::Unknown => Err(Stop::Unknown("destroy")),
+            }
+        }
         Outcome::Unknown => Err(Stop::Unknown("shutdown")),
     };
     off.map_err(adoption_stop)?;
-    match p.revert(&vm.domain, &snapshot).await {
+    match vm.change(app, p.revert(&vm.domain, &snapshot)).await {
         Outcome::Done(()) => {}
         Outcome::Refused => return Err(conflict(RESET_REFUSED)),
         Outcome::Unknown => return Err(conflict(RESET_UNKNOWN)),
     }
+    // A definite refusal of the image, with the VM safely back off, is
+    // not an interrupted operation. The owner can pick a different one.
+    if health.is_err() {
+        sqlx::query("UPDATE test_boxes SET operation=NULL WHERE machine_id=$1")
+            .bind(a.machine)
+            .execute(&app.db)
+            .await?;
+    }
     let fingerprint = health?;
-    if p.create(&vm.domain, &fresh).await != Outcome::Done(()) {
+    if vm.change(app, p.create(&vm.domain, &fresh)).await != Outcome::Done(()) {
         return Err(conflict(SAVE_FAILED));
     }
     match p.info(&vm.domain, fresh.snapshot()).await {
@@ -516,7 +544,7 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
         Outcome::Done(_) => {
             // Not the offline internal image the server asked for: remove
             // the server's own copy. The adopted snapshot is never touched.
-            let _ = p.delete(&vm.domain, &fresh).await;
+            let _ = vm.change(app, p.delete(&vm.domain, &fresh)).await;
             return Err(conflict(SAVE_FAILED));
         }
         _ => return Err(conflict(SAVE_FAILED)),
@@ -526,12 +554,12 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
         "INSERT INTO test_boxes(machine_id,reset,account,os,checked_at,hypervisor_id,domain,power)
          VALUES($1,'snapshots',$2,$3,now(),$4,$5,'off')
          ON CONFLICT (machine_id) DO UPDATE SET reset='snapshots',account=$2,os=$3,checked_at=now(),
-            hypervisor_id=$4,domain=$5,power='off',reference=NULL,cleanup=NULL,revision=test_boxes.revision+1
+            hypervisor_id=$4,domain=$5,power='off',reference=NULL,cleanup=NULL,operation=NULL,revision=test_boxes.revision+1
          WHERE test_boxes.reset='rolling' AND test_boxes.state='idle'
             AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=$1)",
     )
     .bind(a.machine)
-    .bind(&a.account)
+    .bind(&a.target.account)
     .bind(json!(fingerprint.get("os")))
     .bind(crate::environments::HERE)
     .bind(vm.domain.as_str())
@@ -574,11 +602,18 @@ async fn health(target: &Target) -> Api<transport::Fingerprint> {
     let unreached = |fault| bad(lease::unreached(fault, NO_ANSWER));
     answer(target, boot_wait()).await.map_err(unreached)?;
     let fingerprint = transport::fingerprint(target).await.map_err(unreached)?;
-    if fingerprint.get("limit").is_some_and(|l| l.contains("sudo")) {
-        return Err(bad(SUDO));
+    if let Some(gap) = super::manage::setup_gap(&fingerprint) {
+        return Err(bad(gap));
     }
     if !transport::credentials(&fingerprint).is_empty() {
         return Err(conflict(CREDENTIALS));
+    }
+    // We copy the unmodified snapshot, not this temporary boot. Removing
+    // staging here would not remove it from the image.
+    if !matches!(transport::no_staging(target).await, Ok(Ran::Exited(0))) {
+        return Err(conflict(
+            "Choose a snapshot without cached Test files or workspaces.",
+        ));
     }
     let free = transport::exec(
         target,
@@ -589,6 +624,9 @@ async fn health(target: &Target) -> Api<transport::Fingerprint> {
     )
     .await
     .map_err(|_| bad(NO_ANSWER))?;
+    if free.outcome != Ran::Exited(0) || free.truncated {
+        return Err(bad(NO_ANSWER));
+    }
     let kib: u64 = free.stdout.trim().parse().map_err(|_| bad(NO_ANSWER))?;
     if kib < FREE_KIB {
         return Err(bad(DISK));

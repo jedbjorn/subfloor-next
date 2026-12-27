@@ -31,7 +31,7 @@ def exercise(h, project, fresh):
     assert chat["role"] == "ADM" and chat["kind"] == "ask"
     run = h.wait_for(state["runs"][0], "complete")
     assert run["prompt"].endswith("Which test should I start with?")
-    assert "2.4.0" in run["prompt"] and not run["wake_on_jobs"]
+    assert "2.4.0" in run["prompt"] and run["job_wake"] == "off"
     assert not h.request("state?project=" + pid, remote=h.USER)["conversations"]
     assert not h.request("state?project=" + other)["conversations"]
     print("✓ Only one explicit private ADM Ask reached the disposable adapter. Its chat survived clearance.", flush=True)

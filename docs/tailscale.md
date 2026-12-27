@@ -6,7 +6,7 @@ Tailscale is the access boundary: Subfloor is reached only over your tailnet, ne
 | --- | --- | --- |
 | `tag:sf-server` | Hosts the Subfloor server | Runs the server; may give `tag:sf-operator` devices access |
 | `tag:sf-operator` | Your own client devices | A visit from one is the server owner |
-| `tag:sf-test` | Any non-production machine the server works on | Offered as a dev machine and as a test box; you choose which in the app |
+| `tag:sf-test` | Disposable shared test VM | Joins the test pool automatically. It can also run project dev checks |
 | `tag:sf-prod` | Production | Listed as Production and never used for dev or tests |
 
 One machine may carry both `tag:sf-server` and `tag:sf-operator`. Phones and collaborators' devices stay untagged: a tag replaces a device's user identity, and Subfloor matches owner pairing and invitations by login. Every machine Subfloor works on is a tailnet device reached by its tailnet name, local VMs included. Subfloor also refuses any device with another tag containing `prod`.
@@ -47,14 +47,18 @@ Tagging changes access immediately. Review [device tags](https://tailscale.com/d
 ```
 
 - **People to servers.** Subfloor's Serve address uses HTTPS 443. When another app already holds 443, it takes the first free port from 39443 upward and prints it. `tcp:39443-39449` covers a server with a few other HTTPS apps; widen it if setup prints a higher port.
-- **Servers to test and production.** SSH on TCP 22 only. Dev runners use OpenSSH; test boxes use Tailscale SSH as the box account `sf-test`. Subfloor never works on production.
+- **Servers to test and production.** SSH on TCP 22 only. Shared guests use Tailscale SSH as the box account `sf-test`. Separate pinned dev connections use OpenSSH. Subfloor never works on production.
 - Nothing has `tag:sf-test` or `tag:sf-prod` as a source, so those machines reach nothing.
 
 ### Test boxes
 
-A test box is reached with Tailscale SSH as its box account, not with keys. On the box run `tailscale up --ssh --advertise-tags=tag:sf-test` and create `sf-test` with passwordless sudo and no password. The policy above already covers it.
+Use `tag:sf-test` only for disposable test guests. Every project can borrow a compatible tagged machine, and the server can administer the guest through the access Tailscale permits. Keep the tag off personal devices and production. The server verifies the live peer for each operation. A saved name or inventory record is insufficient.
 
-The server connects with `tailscale ssh`, without your `~/.ssh` settings or keys. Tailscale vouches for the box's host key; its client keeps the list in `$SF_STATE/tailscale-home`.
+Enable Tailscale SSH on a supported guest with `tailscale up --ssh --advertise-tags=tag:sf-test`. The policy above permits the default `sf-test` account. Use one [shared test account](#baseline-for-every-test-vm) per machine. There is no separate Subfloor trust, assignment or snapshot step.
+
+The server connects with `tailscale ssh`, without your `~/.ssh` settings or keys. Tailscale vouches for the box's host key. Its client keeps the list in `$SF_STATE/tailscale-home`.
+
+Use [Guest maintenance → Prepare guest](admin.md#use-test-boxes) for a direct check on the Server card. If the first login is refused, use **Change box account**. For saved project checks, select the shared guest in **Add environment**. **Test setup** prepares and checks its runner on supported Linux and Mac guests.
 
 ## 2. Connect people to the server
 
@@ -116,20 +120,39 @@ OpenCode needs no sign-in on the server. Each member adds their own provider key
 
 Select the Subfloor logo and choose the current address under **Server**, or select **Switch server…** from the desktop tray. In the server chooser use **Add server**, name it, enter its trusted HTTPS origin and **Save server**. Use **Switch** in the desktop chooser or **Open** in the browser chooser. The browser remembers its server list for that site. The desktop stores its selection on this device. Projects, invites, profiles, model presets and jobs belong to their original server. See [desktop](../desktop/README.md).
 
+## Baseline for every test VM
+
+Treat every development and testing VM as a disposable bench shared by projects and models. This policy applies inside the guest only. Keep the Subfloor server, Local, the hypervisor, personal devices and production outside it.
+
+1. Create one named bench user such as `sf-test` per VM. Reuse its login and desktop across projects. Shared loans use Tailscale SSH. For saved dev checks the host can install and pair a runner on tagged Linux and Mac guests. Keep private files and production credentials out of the guest.
+2. On desktop VMs, enable automatic login at startup for that user and verify the console after a reboot. On a headless VM verify unattended remote login instead. On macOS choose **System Settings → Users & Groups → Automatically log in as**. On Linux use the display manager's automatic login setting. On Windows configure automatic sign-in for the shared user.
+3. Give every project on Linux and macOS unrestricted passwordless sudo inside the VM. Keep a named login. The sudo setting is independent of the login password. As a guest administrator use `visudo` to add the following rule, substituting the bench username. Validate with `sudo visudo -c`. From a fresh bench session, `sudo -kn /usr/bin/id -u` must print `0` without a prompt. On Linux verify this with a regular project command. Live drive and pack probes run inside Bubblewrap. On Windows give the shared user local administrator membership and verify the required operations under the actual runner. The desktop control helper still runs unelevated.
+
+   ```text
+   sf-test ALL=(ALL) NOPASSWD: ALL
+   ```
+
+4. Install shared tools, test a real command and check cleanup. Verify any dev runner and required add-ons separately. Keep the installed version of a dependency when it works. Keep incompatible temporary versions within the run.
+5. On a rolling guest, preserve OS updates and shared tools. Remove only the run’s own changes. **Recovery snapshots are optional fallbacks.** Owners of externally managed guests control their backups independently. Subfloor has no backup prompt or reminder. Only [managed reset boxes](admin.md#use-test-boxes) restore a working image at handoff.
+
 ## 3. Add a dev machine
 
-1. As server owner, open **Admin → Environments → Add environment**. Choose an existing machine or register a new **Tailscale device**.
+1. For a shared guest, open **Admin → Environments → Add environment** as server owner and select the listed shared machine. Configure and test the project checks, then choose **Use for dev** when ready. A loan alone needs no project setup.
+
+For a separate private dev connection, follow these steps.
+
+1. In **Add environment**, choose an existing machine or register a new **Tailscale device**.
 2. Select **Find tagged devices**. Choose a `tag:sf-test` device to fill in its address and operating system. Confirm both. You can also enter its Tailscale name or tailnet IP. Production devices are listed but cannot be chosen.
 3. Save the environment. **Available** means the device is online. **Ready** also needs a paired runner, the required tools and a saved verification command. A run becomes **Verified** after the actual check passes on the unchanged candidate with matching dev settings.
 4. Reuse an existing connection for another project. Each project keeps its own commands and add-ons. See [Admin](admin.md#share-a-machine-across-projects).
 
 ## Let DevOps enroll a trusted dev machine
 
-Use this route once per dedicated machine if you want agents to handle setup. A **Local** project skips it entirely. Sharing an enrolled machine with a second project uses the existing identity.
+The [shared test pool](#test-boxes) uses Tailscale directly. The approval and key steps below apply only to a separate pinned SSH connection.
 
 ### What a person does once
 
-1. Prepare and start an isolated dev VM or dev box and join it to your tailnet. Give it a dedicated, unprivileged account, Git, an SSH service and the tools the project needs. For automatic Linux installation include `/usr/bin/python3`, `/bin/sh` and a private home for the account. Linux pack checks and Live drive also need Bubblewrap and working user namespaces. Keep production credentials and private files away from that account.
+1. Prepare and start an isolated dev VM or dev box and join it to your tailnet. For a VM follow the [shared bench baseline](#baseline-for-every-test-vm). Provide a named dev account, Git, SSH and the project tools. For automatic Linux installation include `/usr/bin/python3`, `/bin/sh` and a private home for the account. Linux pack checks and Live drive also need Bubblewrap and working user namespaces. Keep production credentials and private files away from that account.
 2. Tag it `tag:sf-test` ([policy](#1-set-up-access-in-tailscale)). The server must see the exact peer online with `tag:sf-test`, no production tag and the expected OS.
 3. Tell DevOps “Set up Builder for checks.” It proposes the connection, and a card asks you: **Let the server connect to Builder?** with the account, the address and the machine's host key. Compare the host key if you like (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the machine), then choose **Approve**. DevOps sets the machine up, checks it and goes on with what it was for. If the machine does not let the server in, the receipt has the one public key line to add there, or turn on Tailscale SSH.
 
@@ -153,7 +176,7 @@ Host dev-builder
     IdentitiesOnly yes
 ```
 
-- The line starting with `# subfloor-dev` grants the host permission to use this specific connection for agent-operated dev work. An ordinary SSH entry, a tag or an agent's proposal cannot grant that authority.
+- The line starting with `# subfloor-dev` authorizes this specific pinned SSH connection for dev work. The shared Tailscale route uses the live peer identity independently.
 - **install** allows the Linux host to place the bundled runner privately on a new Linux dev account and pair it on an authorized enrollment request. It will refuse a different pairing or an existing conflicting binary. Leave out **install** to use an existing manually installed runner on PATH. Windows and macOS use that manual route. The OS values are `linux`, `windows` and `macos`.
 - Use one literal SSH alias immediately after each marker. The block accepts `HostName`, `User`, `IdentityFile`, optional `Port` and optional `IdentitiesOnly yes`. The identity path starts with `/` or `~/` and contains no spaces or variables. Use a short unique display name distinct from the host, address and alias. The file supports up to 64 marked entries and 64 KiB.
 
@@ -169,7 +192,9 @@ Automatic Linux installation pins the bundled executable. If a later server rele
 
 ## 4. Pair the dev runner
 
-Use an isolated, non-administrator account on a dev-only machine with Python 3, Git, an SSH server and a suitable shell. The machine joins your tailnet tagged `tag:sf-test`; Subfloor refuses untagged and production devices. Project code runs under this account. Keep production credentials and private files off it.
+For macOS, follow the [shared Mac bench setup](#share-a-mac-test-bench) before pairing. Reuse the same desktop, login and pairing across projects.
+
+Use the shared bench account on an isolated dev machine with Python 3, Git, an SSH server and a suitable shell. The machine joins your tailnet tagged `tag:sf-test`; Subfloor refuses untagged and production devices. Project code runs under this account. Keep production credentials and private files off it.
 
 - On Linux or macOS, install the executable `scripts/subfloor-dev-runner` on the account's non-interactive SSH PATH.
 - On Windows, put both `scripts/subfloor-dev-runner` and `scripts/subfloor-dev-runner.cmd` in the same directory on PATH. Ensure `python`, Git and PowerShell are available.
@@ -185,6 +210,50 @@ Host dev-builder
 ```
 
 Enter `dev-builder` as the **Dev runner SSH alias** under **Admin → Server → Edit machine**. Return to **Environments**, select **Check**, configure the project's verification command, enable any required **Add-ons**, then choose **Use for dev**. A VM is a tailnet device like any other: use its tailnet name as `HostName`.
+
+## Share a Mac test bench
+
+Use one test account, one desktop and one runner pairing on each bench. Projects and models take turns on that bench. Each project supplies its own commands, fixtures and dependency versions. The Linux server hosts Subfloor. The Mac can build and exercise the desktop client.
+
+### Prepare the machine once
+
+1. Use a disposable Apple silicon Mac or VM. Keep personal files, production credentials and signing identities off it. For VMs follow the [VM baseline](#baseline-for-every-test-vm) with the same test account for SSH and the console. Enable Remote Login for that account and join the test device to the [tailnet](#1-set-up-access-in-tailscale). Keep the test network policy intact.
+2. Install Xcode, finish first launch and select the developer directory. Check `xcode-select -p` and `xcrun clang --version`. For the shared client build baseline install Git, Python 3.10 or later, Node with npm, and Rust with Cargo. Apple's Python 3.9 can pass status and then fail when installing a component. An administrator or the Homebrew owner can provision the following tools once.
+
+   ```sh
+   brew install python@3.14 node cmake ninja pkgconf pnpm uv ripgrep ffmpeg imagemagick cliclick
+   ```
+
+   Keep Homebrew ownership with the installer. Skip tools already managed another way. Use the project's lockfiles for application dependencies. Avoid installing project packages globally. Install rustup for the shared test account, select a default toolchain and confirm `rustup which cargo`. For Subfloor, check the minimum Rust version in `desktop/Cargo.toml`.
+
+3. Copy the server checkout's `scripts/subfloor-dev-runner` and `scripts/mac-bench` to the Mac. As the test account, from the checkout or a folder with those two files under `scripts/`, run the following while the bench is idle.
+
+   ```sh
+   mkdir -p "$HOME/.local/bin"
+   install -m 700 scripts/subfloor-dev-runner scripts/mac-bench "$HOME/.local/bin/"
+   "$HOME/.local/bin/mac-bench" --setup /opt/homebrew/bin/python3.14
+   ```
+
+   Supply the actual Python path. Setup adds an SSH-only source line to `~/.zshenv` and `~/.zprofile` for standard macOS zsh accounts. It writes `bench-path.zsh` and `bench-bin/python3` under `~/.config/subfloor-next/`. It selects the real Rust toolchain directory because rustup shims lose the default when checks get a temporary home. Rerun setup after changing Python or the default Rust toolchain. To undo, remove the two marked blocks and the generated file and link. Preserve the runner pairing.
+
+4. Reconnect over SSH. [Pair the runner](#4-pair-the-dev-runner) once. On the VM run `mac-bench --vm --smoke` through the same SSH account Subfloor uses. It checks dependencies in a temporary home, checks the paired runner and Xcode, then sends two disposable Rust projects through verification. Each must confirm passwordless root access, run and leave its workspace removed. On physical Macs omit `--vm` to skip the guest sudo check. A busy runner fails the check. Retry when idle.
+5. For browser work install **Chrome for Testing** from Subfloor's Add-ons. Run `mac-bench --vm --smoke --browser`. This renders a local page in the pinned headless browser. Test the project's own browser version separately when its lockfile differs. No global Playwright install is needed.
+
+### Prepare the shared desktop
+
+In the VM window, switch to the same test account that runs SSH and leave that desktop unlocked during attended setup. Run `mac-bench --desktop` over SSH to check console ownership. A successful check alone cannot establish that the screen is unlocked or that an automation tool has permission.
+
+Use Xcode UI tests where possible. For pointer and keyboard checks, use a test window and `cliclick`. Allow Accessibility for the actual automation tool and Screen Recording for the capture tool when required in **System Settings → Privacy & Security**. Confirm the exact launch path the tester will use. A Terminal permission may differ from an SSH launch. Avoid granting broad permissions to unrelated apps.
+
+Prove the workflow by launching a disposable app window, entering a unique value, reading it back, saving a screenshot of just that window and quitting the test instance. Verify the screenshot contains the expected value. Check the client against an isolated Linux test server reachable under your test policy. Record browser, native UI and server connectivity results separately.
+
+### Hand off between projects
+
+- Schedule one desktop user at a time across all models. The runner locks individual operations. Reserve the bench for the whole interactive test when it spans several calls.
+- Use the runner workspace, temporary home and a fresh browser profile. Put generated files under `$TMPDIR`. Keep shared tools and the pairing in place. Save evidence to the project before the check returns.
+- Close only the windows, subprocesses and listeners started by the run. Use a cleanup handler on success, failure and cancellation. Remove only the run's own files and restore changed preferences. Never clear another project's downloads or kill all processes by name.
+- macOS apps can use the real login keychain, preferences and app containers despite a temporary home. Check for dialogs, leftover processes and persistent state after interrupted runs. The runner recovers abandoned candidate directories on a later check. It cannot reset the GUI or reliably reap detached Mac processes. Pause the bench if cleanup is uncertain.
+- After an update or restore, reconnect and run the checks above. Record tool versions, free disk space and the UI smoke result. Recheck pairing after a restore. Leave external recovery images to the owner.
 
 ## Troubleshooting
 

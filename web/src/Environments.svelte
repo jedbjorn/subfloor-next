@@ -27,7 +27,7 @@
   import { api, ApiError, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { matches } from './search'
-  import { platforms, kinds, expired, ready, requirements, forDev, type EnvironmentView, type Environment, type RequestChange,
+  import { platforms, kinds, expired, ready, requirements, forDev, offBetweenRuns, type EnvironmentView, type Environment, type RequestChange,
     type Machine, type Fleet, type Inventory, type Pack, type Registration, type ServerMachine } from './environments'
 
   let { view }: { view: EnvironmentView } = $props()
@@ -52,7 +52,9 @@
   let loaded = $derived(view === 'Server' ? !!asOf : !!inventory)
   let targets = $derived(inventory?.environments ?? [])
   let packs = $derived(inventory?.packs ?? [])
-  let unassigned = $derived(machines.filter(m => !targets.some(t => t.id === m.id)))
+  let unassigned = $derived(machines.filter(m => (!m.pooled || m.box?.live) && !targets.some(t => t.id === m.id)))
+  let pool = $derived((inventory?.boxes ?? []).filter(m => (!connection || connection === 'tailscale') &&
+    matches(query, m.name, platforms[m.platform], 'Shared test boxes', m.box.mode, ...(m.box.capabilities ?? []))))
   let selected = $derived(ws.route.target ? targets.find(t => t.id === ws.route.target) : targets.find(t => t.active))
   let showing = $derived(targets.filter(t => visible(t, t.verify, t.live_drive, ...t.packs,
     ...(t.named_checks ?? []).map(c => c.label))))
@@ -155,7 +157,7 @@
     try {
       await api(endpoint + '/' + id + '/test', {
         pack, revision: target.settings_revision, machine_revision: target.revision,
-      }, AbortSignal.timeout(60_000))
+      }, AbortSignal.timeout(600_000))
     } catch (e) {
       failure = message(e)
       if (e instanceof ApiError && [403, 404].includes(e.status)) void ws.refresh()
@@ -208,10 +210,12 @@
     const timer = setInterval(() => { now = Date.now() }, 1000)
     return () => clearInterval(timer)
   })
-  // The host installs add-on components after a Check; follow it until it ends.
-  let installing = $derived([...targets, ...machines].some(m => m.components?.some(line => line.label === 'Installing')))
+  // Follow host work until it ends. Background reads never probe a guest.
+  let hostWorking = $derived([...targets, ...machines].some(m =>
+    m.box?.devops || m.box?.upkeep || m.components?.some(line => line.label === 'Installing')) ||
+    inventory?.boxes?.some(m => m.box.devops))
   $effect(() => {
-    if (!installing) return
+    if (!hostWorking) return
     const timer = setInterval(() => { if (!edit && !change && !busy) void refresh('background') }, 3000)
     return () => clearInterval(timer)
   })
@@ -244,24 +248,33 @@
   {const stale = $derived(expired(m.checked_at, now))}
   {const available = $derived(stale ? null : m.observation?.available)}
   {const dev = $derived(forDev(m))}
+  {const off = $derived(offBetweenRuns(m))}
   <div class="health">
     <div class="row wrap">
-      {const reach = $derived(checking === m.id ? 'Checking…' : available ? 'Available' : available === false ? 'Offline' : 'Unknown')}
-      {const setup = $derived(state && dev ? (state.ready ? (m.paused ? 'Setup ready' : 'Ready') : stale ? 'Check needed' : 'Not ready')
+      {const reach = $derived(checking === m.id ? 'Checking…' : off ? 'Off between runs'
+        : available && m.box?.live && !m.observation?.runner ? 'Online on Tailscale'
+        : available ? 'Available' : available === false ? 'Offline' : 'Unknown')}
+      {const setup = $derived(state && dev ? (state.ready ? (m.paused || off ? 'Setup ready' : 'Ready')
+        : off ? 'Setup unverified' : stale ? 'Check needed' : 'Not ready')
         : m.paused && view === 'Server' && !comparison ? 'New work paused' : '')}
       <!-- One status for the machine: the more serious of the two facts is drawn, both are written. -->
-      {const health = $derived(combine([machineState(available, checking === m.id), reach],
+      {const health = $derived(combine([machineState(off ? null : available, checking === m.id), reach],
         setup && [state?.ready && dev ? 'done' : 'warning', setup]))}
       <strong class="st-written">
         {#if health}<Status state={health.state} live={false} decorative/>{/if}
         <span>{reach}</span>{#if setup}<span class="dim">·</span><span>{setup}</span>{/if}
       </strong>
     </div>
-    {#if dev}
+    {#if off}
+      <span class="dim small">The host starts this guest automatically for tests and saved checks.</span>
+    {/if}
+    {#if dev && off && !stale && m.observation && (m.observation.runner || available === false)}
+      <details class="dim small"><summary>Last runner check</summary>{state?.detail ?? m.observation.detail}</details>
+    {:else if dev}
       <span class="dim small">{state?.detail ?? (stale ? 'Refresh to check this machine.' : m.observation?.detail)}</span>
     {/if}
     {#if view !== 'Environments' && dev}
-      <div class="dim small">{stale ? 'Last runner' : 'Runner'} {m.observation?.runner_version || 'version unknown'} · Connection revision {m.revision}</div>
+      <div class="dim small">{stale || off ? 'Last runner' : 'Runner'} {m.observation?.runner_version || 'version unknown'} · Connection revision {m.revision}</div>
     {/if}
     {#if view === 'Server' && m.components?.length}
       <ComponentLines lines={m.components} {owner} {busy} checked={() => refresh('one', m.id)}/>
@@ -281,7 +294,7 @@
 {/snippet}
 
 {#snippet setup(m: Machine)}
-  {#if m.kind !== 'local' && forDev(m)}
+  {#if m.kind !== 'local' && forDev(m) && !(m.box?.live && m.platform !== 'windows')}
     <details class="small">
       <summary>Runner setup</summary>
       <p>Run as the dev account on this machine. <HelpLink page="tailscale" section="4-pair-the-dev-runner" label="How to pair the runner"/></p>
@@ -323,7 +336,7 @@
     {#if !error}<p class="page-note">Loading environments…</p>{/if}
   {:else if view === 'Server'}
     <div class="row wrap page-note">
-      <span class="grow">Manage dev machines and requests.</span>
+      <span class="grow">Manage dev machines, shared test boxes and requests.</span>
       <Button onclick={() => ws.devOps()}><MessagesSquare size={15}/> DevOps</Button>
     </div>
     {#if notice}<p class="page-note good" role="status">{notice}</p>{/if}
@@ -436,7 +449,6 @@
         {#if target.paused}
           <p class="warn small">New builds and sprints paused for maintenance{target.pause_note ? ' · ' + target.pause_note : ''}</p>
         {/if}
-        {#if target.box}<TestBox machine={target} {now} changed={() => refresh('reload')}/>{/if}
         <div class="row wrap footer">
           <div class="grow">
             {#if target.verify}<code class="command">{target.verify}</code>
@@ -466,7 +478,22 @@
         </div>
         {@render setup(target)}
       </Card>
-    {:else}<p class="page-note">No matching environments.</p>{/each}
+    {/each}
+    {#if !showing.length && !pool.length}<p class="page-note">No matching environments.</p>{/if}
+    {#if pool.length}
+      <h2>Shared test boxes</h2>
+      <p class="page-note">All projects can borrow the first free match. Tests wait automatically. Your active dev target stays the same.</p>
+      {#each pool as machine (machine.id)}
+        <Card as="article" pad aria-label={machine.name}>
+          <div class="row wrap"><h2>{machine.name}</h2><span class="small dim">{platforms[machine.platform]}</span></div>
+          <TestBox {machine} {now} changed={() => refresh('reload')}/>
+        </Card>
+      {/each}
+    {:else if inventory && !query && !connection}
+      <h2>Shared test boxes</h2>
+      <p class="page-note">No shared boxes are visible. A disposable VM joins when the server sees its Tailscale <code>tag:sf-test</code> tag.
+        <HelpLink page="admin" section="use-test-boxes" label="How shared test boxes work"/></p>
+    {/if}
   {:else if selected}
     <Card pad class="target">
       <div class="machine">

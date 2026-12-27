@@ -14,14 +14,34 @@ PROD = "prodbox.example.ts.net"
 VMBOX = "box2.example.ts.net"
 DOMAIN = "testbox1"
 STUBS = {
-    "sudo": '[ "$1" = -n ] && shift\nexec "$@"',
-    "pacman": '[ "$1" = -Q ] && exec cat "$SF_BOX_ROOT/var/lib/fake/packages"\nexit 1',
-    "systemctl": 'case "$1" in\n list-unit-files) exec cat "$SF_BOX_ROOT/var/lib/fake/units-enabled" ;;\n'
-                 ' list-units) exec cat "$SF_BOX_ROOT/var/lib/fake/units-running" ;;\nesac',
-    "ss": 'exec cat "$SF_BOX_ROOT/var/lib/fake/ports"',
-    "crontab": '[ -f "$SF_BOX_ROOT/var/lib/fake/crontab" ] && exec cat "$SF_BOX_ROOT/var/lib/fake/crontab"\n'
+    "sudo": '[ "$*" = "-kn /usr/bin/id -u" ] && { echo 0; exit 0; }\n[ "$1" = -n ] && shift\nexec "$@"',
+    "pacman": '''set -e
+db="$SF_BOX_ROOT/fake-state/packages"
+file="$SF_BOX_ROOT/opt/system"
+[ "$1" = -Q ] && exec cat "$db"
+[ "$2" = system ] || exit 1
+version=$(awk '$1 == "system" { print $2 }' "$db")
+case "$1" in
+    -S)
+        local="$SF_BOX_ROOT/var/lib/pacman/local"
+        if [ -n "$version" ]; then rm "$local/system-$version/desc"; rmdir "$local/system-$version"; fi
+        version=$((version + 1))
+        mkdir "$local/system-$version"
+        echo "$version" > "$local/system-$version/desc"
+        sed -i '/^system /d' "$db"
+        echo "system $version" >> "$db"
+        echo "updated $version" > "$file" ;;
+    -Qlq) test -n "$version"; echo /opt/system ;;
+    -Qkk) test -n "$version"; test ! -L "$file"; echo "updated $version" | cmp -s - "$file" ;;
+    *) exit 1 ;;
+esac''',
+    "systemctl": 'case "$1" in\n list-unit-files) exec cat "$SF_BOX_ROOT/fake-state/units-enabled" ;;\n'
+                 ' list-units) exec cat "$SF_BOX_ROOT/fake-state/units-running" ;;\nesac',
+    "loginctl": "exit 1",
+    "ss": 'exec cat "$SF_BOX_ROOT/fake-state/ports"',
+    "crontab": '[ -f "$SF_BOX_ROOT/fake-state/crontab" ] && exec cat "$SF_BOX_ROOT/fake-state/crontab"\n'
                'echo "no crontab" >&2\nexit 1',
-    "tailscale": 'cat "$SF_BOX_ROOT/var/lib/fake/serve.json" 2>/dev/null || echo "{}"',
+    "tailscale": 'cat "$SF_BOX_ROOT/fake-state/serve.json" 2>/dev/null || echo "{}"',
     "df": 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
           'echo "/dev/vda2 20000000 5000000 15000000 25% /"',
     "docker": "exit 0",
@@ -30,15 +50,15 @@ STUBS = {
 
 
 def make_box(root, account="sf-test"):
-    for path in ("etc", "opt", "usr/local/bin", "srv", "var/lib/fake", "fakebin", "home/" + account):
+    for path in ("etc", "opt", "usr/local/bin", "srv", "var/lib/pacman/local", "fake-state", "fakebin", "home/" + account):
         (root / path).mkdir(parents=True, exist_ok=True)
     (root / "etc/os-release").write_text("ID=arch\nVERSION_ID=rolling\n")
     (root / "etc/passwd").write_text(f"root:x:0:0::/root:/bin/sh\n{account}:x:1000:1000::/home/{account}:/bin/sh\n")
     (root / "etc/group").write_text(f"root:x:0:\nwheel:x:10:{account}\n")
-    (root / "var/lib/fake/packages").write_text("bash 5.2.37-1\ncoreutils 9.5-1\ntailscale 1.80.0-1\n")
-    (root / "var/lib/fake/units-enabled").write_text("sshd.service enabled\ntailscaled.service enabled\n")
-    (root / "var/lib/fake/units-running").write_text("sshd.service loaded active running\n")
-    (root / "var/lib/fake/ports").write_text(
+    (root / "fake-state/packages").write_text("bash 5.2.37-1\ncoreutils 9.5-1\ntailscale 1.80.0-1\n")
+    (root / "fake-state/units-enabled").write_text("sshd.service enabled\ntailscaled.service enabled\n")
+    (root / "fake-state/units-running").write_text("sshd.service loaded active running\n")
+    (root / "fake-state/ports").write_text(
         'LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))\n')
     for name, body in STUBS.items():
         stub = root / "fakebin" / name
@@ -65,10 +85,11 @@ def install(h):
     script.write_text((h.ROOT / "tests/testbox_transport.py").read_text()
                       .replace("@FIXTURE_DEV@", str(h.ROOT / "tests/fixture-dev")))
     script.chmod(0o700)
-    peer = lambda host, tags: {"HostName": host.split(".")[0], "DNSName": host + ".", "OS": "linux",
+    peer = lambda host, tags: {"ID": "node-" + host.split(".")[0],
+                               "HostName": host.split(".")[0], "DNSName": host + ".", "OS": "linux",
                                "Tags": tags, "Online": True}
     (folder / "status.json").write_text(json.dumps({"BackendState": "Running",
-        "Self": {"UserID": 42, "DNSName": "subfloor.example.ts.net."},
+        "Self": {"ID": "node-server", "UserID": 42, "DNSName": "subfloor.example.ts.net."},
         "User": {"42": {"LoginName": "admin@example.test"}},
         "Peer": {"retired": peer("devbox.example.ts.net", ["tag:sf-dev"]),
                  "release": peer("release.example.ts.net", ["tag:sf-prod"]),
@@ -111,6 +132,44 @@ def install_libvirt(h, folder):
     h.env.update(SF_VIRSH=str(virsh), SF_BOX_BOOT_SECONDS="15")
 
 
+def designate(h, name, platform=None, *, new=False):
+    """Reveal a stable peer. New guests use their full Tailscale name."""
+    dns = name + ".example.ts.net"
+    if platform:
+        # The browser suite uses the full test-box transport alongside its dev runners.
+        root = h.state.parent / "testbox"
+        make_box(root / "boxes" / dns)
+        status = root / "status.json"
+        listed = json.loads(status.read_text())
+        listed["Peer"][name] = {"ID": "node-" + name, "HostName": name, "DNSName": dns + ".",
+                                "OS": platform, "Tags": ["tag:sf-test"], "Online": True}
+        tmp = status.with_suffix(".tmp")
+        tmp.write_text(json.dumps(listed))
+        tmp.replace(status)
+    else:
+        root = h.state / "fixture-boxes"
+        root.mkdir(exist_ok=True)
+        client = root / "tailscale"
+        if not client.exists():
+            shutil.copy(h.ROOT / "tests/testbox_transport.py", client)
+            client.chmod(0o700)
+        make_box(root / "boxes" / dns)
+    return discovered(h, dns if new else name)
+
+
+def discovered(h, address):
+    """Wait for the host's automatic inventory. No enrollment or assignment."""
+    until = time.monotonic() + 30
+    while time.monotonic() < until:
+        by_address = h.sql("SELECT json_object_agg(m.address,m.id) FROM dev_machines m "
+                           "JOIN test_boxes b ON b.machine_id=m.id WHERE b.live")
+        machine = json.loads(by_address or "{}").get(address)
+        if machine:
+            return machine
+        time.sleep(.2)
+    raise AssertionError(f"Not discovered: {address}")
+
+
 class Box:
     def __init__(self, h, machine, pid, other):
         self.h, self.machine, self.pid, self.other = h, machine, pid, other
@@ -123,17 +182,25 @@ class Box:
         return next(m for m in self.h.request("machines")["machines"] if m["id"] == self.machine)
 
     def view(self, project=None):
-        found = self.h.request(f"projects/{project or self.pid}/environments")["environments"]
+        found = self.h.request(f"projects/{project or self.pid}/environments")["boxes"]
         return next(e for e in found if e["id"] == self.machine)["box"]
 
     def handed(self):
-        """DevOps looks at a box first. Here it only answers, so the box then waits for the owner."""
+        """A finding the host couldn't settle is visible to the owner."""
         self.until(lambda: self.owner()["box"]["state"] == "needs_look" and not self.owner()["box"].get("devops"),
-                   "DevOps's turn to end")
+                   "the host to leave a finding for the owner")
+        assert self.h.sql(f"SELECT count(*) FROM ops_requests WHERE started_by='box' AND machine_id='{self.machine}'") == "0"
         return self.owner()["box"]
 
     def lease(self):
         return self.h.sql(f"SELECT phase FROM box_leases WHERE machine_id='{self.machine}'")
+
+    def cancel_blocked(self, run, timeout=60):
+        state = lambda: self.h.sql(f"SELECT status FROM box_queue WHERE run_id='{run['id']}'")
+        self.until(lambda: state() == "blocked" and not self.lease(), "fault with a durable request", timeout)
+        self.h.request(f"runs/{run['id']}/cancel", {})
+        self.h.wait_for(run, "cancelled")
+        self.until(lambda: state() == "cancelled", "cancellation of the request")
 
     def until(self, condition, what, timeout=30):
         end = time.monotonic() + timeout
@@ -147,6 +214,8 @@ class Box:
         shutil.rmtree(self.signals, ignore_errors=True)
         self.signals.mkdir()
         (self.signals / "root").write_text(str(self.root))
+        if LIVE:
+            (self.signals / "machine").write_text(self.owner()["name"])
         prompt = f"Exercise the test box. TESTBOX {scenario} {self.signals}"
         return self.h.request(f"projects/{project or self.pid}/runs", {"kind": "build", "prompt": prompt})
 
@@ -177,7 +246,7 @@ class Box:
                           f"ORDER BY id) FROM box_events WHERE machine_id='{self.machine}'")
 
 
-NEEDS_LOOK = "This test box needs a clean-up first. DevOps is on it; try again later or take another."
+NEEDS_LOOK = "This test box needs attention. The host keeps waiting requests until it can verify a clean handoff."
 NO_CLIENT = "The server could not start its connection to the test box. The server log has the reason."
 
 
@@ -194,9 +263,25 @@ def broken_client(h):
 
 
 def exercise(h, project, fresh):
+    import live_testbox
     if LIVE:
-        import live_testbox
         return live_testbox.drive(h, project, json.loads(LIVE))
+    # The destructive opt-in test must recognize existing work even if
+    # this VM has an unrelated host name, address or domain name.
+    peer = {"HostName": "guest", "DNSName": BOX + ".", "TailscaleIPs": ["100.64.1.1"]}
+
+    def protected(**machine):
+        return live_testbox.in_service([machine], peer, DOMAIN)
+
+    for address in ("guest", "box1", BOX, BOX.upper() + ".", "100.64.1.1"):
+        assert protected(address=address, selected=1)
+    assert protected(address=BOX, box={"waiting": 1})
+    assert protected(address=BOX, box={"state": "needs_look"})
+    assert protected(address=VMBOX, box={"vm": DOMAIN})
+    assert protected(address="former.example.ts.net", box={"live": True}, selected=1)
+    assert protected(address="old-alias", pooled=True, in_flight=1)
+    assert not protected(address=VMBOX, selected=1)
+    assert not protected(address=BOX, selected=0)
     api, sql = h.request, h.sql
     pid, other = project["id"], fresh["id"]
     endpoint = f"projects/{pid}/environments"
@@ -209,8 +294,12 @@ def exercise(h, project, fresh):
     def register(name, address):
         return api(endpoint, {"action": "register", "machine": {"name": name, "kind": "tailscale",
                                                                 "address": address, "platform": "linux"}})["id"]
-    machine = register("Test box", BOX)
-    api(f"projects/{other}/environments", {"action": "attach", "id": machine})
+    machine = discovered(h, BOX)
+    box = Box(h, machine, pid, other)
+    before = sql(f"SELECT machine_id,dev,verify,environment_revision FROM projects WHERE id='{other}'")
+    assert [e["kind"] for e in api(f"projects/{other}/environments")["environments"]] == ["local"]
+    assert {e["name"] for e in api(endpoint)["boxes"]} == {"box1", "box2"}
+    api(f"projects/{other}/environments", {"action": "attach", "id": machine}, status=409)
     prod = register("Release box", PROD)
     assert api(endpoint, {"action": "register", "machine": {"name": "Plain VM", "kind": "vm",
                "address": "linux-dev", "platform": "linux"}}, status=400)["error"] == \
@@ -226,32 +315,29 @@ def exercise(h, project, fresh):
         "The device must carry tag:sf-test."
     assert api(f"machines/{machine}/test-box", {"revision": 1, "reset": "snapshots"}, status=400)["error"] == \
         "Pick a snapshot from the list."
-    # A connection that fails here or is refused there is not a box that did
-    # not answer. The reason is in the server log only.
-    with broken_client(h):
-        assert api(f"machines/{machine}/test-box", {"revision": 1}, status=400)["error"] == NO_CLIENT
-    assert api(f"machines/{machine}/test-box", {"revision": 1, "account": "nosuch"}, status=400)["error"] == \
-        "The test box refused the connection. Check its Tailscale SSH rule and account."
-    log = (h.state.parent / "daemon.log").read_text()
-    assert "could not start: no system 'ssh' command found" in log, log[-2000:]
-    assert "was refused: tailscale: tailnet policy does not permit" in log, log[-2000:]
-    api(f"machines/{machine}/test-box", {"revision": 1})
-    box = Box(h, machine, pid, other)
-    keys = h.state / "tailscale-home/.config/tailscale/ssh_known_hosts"
-    assert keys.is_file() and keys.parent.stat().st_mode & 0o077 == 0, "Tailscale's client has its own home"
     assert box.owner()["box"]["state"] == "idle" and box.owner()["box"]["mode"] == "rolling"
     assert "box" not in next(m for m in api("machines")["machines"] if m["id"] == prod)
-    print("✓ Owner marks a tag:sf-test device as a rolling test box; production, tag:sf-dev and libvirt-kind requests refused",
+    print("✓ The test tag alone puts the box in the pool; production, tag:sf-dev and libvirt-kind requests refused",
           flush=True)
+
+    if "--testbox" in __import__("sys").argv:
+        import testbox_repair
+        import testbox_upkeep
+        testbox_upkeep.before_first_use(box)
+        testbox_repair.exercise(h, box)
+        with renamed_peer(box):
+            project_checks(box)
 
     # Two projects contend. Calculator's DEV run holds the box; a waiting run
     # from the other project queues behind it and sees only "another project".
     held = box.start("hold")
     first = box.record("hold-1")
+    keys = h.state / "tailscale-home/.config/tailscale/ssh_known_hosts"
+    assert keys.is_file() and keys.parent.stat().st_mode & 0o077 == 0, "Tailscale's client has its own home"
     assert first["run"]["exit_code"] == 3 and first["run"]["output"]["stdout"] == "hello\n"
     assert first["run"]["output"]["stderr"] == "oops\n", first["run"]
     assert first["put"]["path"].startswith("~/work/") and first["made"]["output"]["stdout"] == "ok\n"
-    assert first["list"]["boxes"][0]["mine"] and first["list"]["boxes"][0]["name"] == "Test box"
+    assert [b["name"] for b in first["list"]["boxes"] if b["mine"]] == ["box1"]
     assert not any("address" in b or "account" in b for b in first["list"]["boxes"])
     assert not any(BOX in json.dumps(first[k]) for k in first), "the agent never sees the address"
     mine = box.owner()["box"]
@@ -270,28 +356,46 @@ def exercise(h, project, fresh):
                                                                 "minutes_left": mine["holder"]["minutes_left"]}
     assert theirs["waiting"] == 1 and box.owner()["box"]["waiting"] == 1
     counts = box.owner()
-    assert counts["in_flight"] >= 1 and counts["queued"] == 1, counts
+    assert counts["in_flight"] >= 1 and counts["queued"] == 0, "a waiter does not reserve the machine"
     (box.signals / "go").touch()
     second = box.record("hold-2")
+    assert second["extend"]["exit"] == 1 and "wait" in second["extend"]["error"].lower(), second
+    assert second["next"]["output"]["stdout"] == "second test\n"
     assert second["first"]["state"] == "cleanup", second["first"]
     assert "path added: /home/sf-test/made-by-agent" in second["first"]["changes"], second["first"]
+    assert "path added: /etc/run-setting" in second["first"]["changes"]
+    assert "unit added: temporary.service enabled" in second["first"]["changes"]
     assert "undo" in second["first"]["guidance"].lower() or "remove" in second["first"]["guidance"].lower()
     assert (second["second"]["state"], second["second"]["result"]) == ("released", "clean"), second["second"]
     box.finished(held)
     assert not (box.home / "work").exists() and not (box.home / "made-by-agent").exists()
+    assert not (box.root / "etc/run-setting").exists()
+    assert "temporary.service" not in (box.root / "fake-state/units-enabled").read_text()
     box.until(lambda: box.lease() == "held", "the waiter to get the box")
     assert sql(f"SELECT run_id FROM box_leases WHERE machine_id='{machine}'") == waiter
-    print("✓ Two projects queue for one box; the holder's leftovers go back once, then the next waiter gets it",
+    assert not sql(f"SELECT 1 FROM project_environments WHERE project_id='{other}' AND machine_id='{machine}'")
+    assert before == sql(f"SELECT machine_id,dev,verify,environment_revision FROM projects WHERE id='{other}'")
+    print("✓ Two tests finish without an extension, then the Local-only waiter gets a clean box and keeps its settings",
           flush=True)
 
     # Restart while the other project's run holds the box: the host ends the
     # lease with that run and checks the box without anyone asking.
     sql(f"UPDATE box_leases SET heartbeat_until=now()+interval '1 hour' WHERE machine_id='{machine}'")
+    if "--testbox" in __import__("sys").argv:
+        testbox_upkeep.while_held(box)
+    # Private copies left by a send interrupted before the guest was cleaned.
+    for staging in (".cache/subfloor/test-files/old", ".sf-tests/01234567"):
+        target = box.home / staging
+        target.mkdir(parents=True)
+        (target / "partial").write_bytes(b"partial transfer")
     h.stop()
     h.launch()
     box.until(lambda: not box.lease(), "release after restart")
+    if "--testbox" in __import__("sys").argv:
+        testbox_upkeep.after_return(box)
     assert box.events().endswith("released:clean:run_ended"), box.events()
     assert box.owner()["box"]["state"] == "idle"
+    assert not (box.home / ".cache/subfloor/test-files").exists() and not (box.home / ".sf-tests/01234567").exists()
     print("✓ Restart releases a held box with its cleanup check", flush=True)
 
     # A holder that dies mid-lease: its turn ends without a release. The host
@@ -305,17 +409,19 @@ def exercise(h, project, fresh):
     print("✓ A holder that dies is released and cleaned without anyone asking", flush=True)
 
     # The transport drops mid-command: uncertain, never retried.
-    before = len((box.folder / "ssh.log").read_text().splitlines())
-    lost = box.start("uncertain")
-    shaky = box.record("uncertain")
-    assert shaky["run"]["state"] == "uncertain", shaky["run"]
-    assert shaky["run"]["message"] == "The connection ended before the command finished. Its effect is unknown."
-    log = (box.folder / "ssh.log").read_text().splitlines()[before:]
-    assert sum("echo once" in line for line in log) == 1, log
-    assert "path added: /home/sf-test/count" in shaky["first"]["changes"]
-    assert shaky["second"]["result"] == "clean"
-    box.finished(lost)
-    assert sql("SELECT count(*) FROM box_events WHERE kind='uncertain'") == "1"
+    for expected, name in enumerate(("uncertain", "uncertain_check"), 1):
+        before = len((box.folder / "ssh.log").read_text().splitlines())
+        lost = box.start(name)
+        shaky = box.record(name)
+        assert shaky["run"]["state"] == "uncertain", shaky["run"]
+        assert shaky["run"]["message"] == "The connection ended before the command finished. Its effect is unknown."
+        log = (box.folder / "ssh.log").read_text().splitlines()[before:]
+        assert sum("echo once" in line for line in log) == 1, log
+        assert "path added: /home/sf-test/count" in shaky["first"]["changes"]
+        assert shaky["second"]["result"] == "needs_look"
+        box.finished(lost)
+        accept(box, box.handed())
+        assert sql("SELECT count(*) FROM box_events WHERE kind='uncertain'") == str(expected)
     print("✓ A command whose outcome is unknown is reported uncertain and never retried", flush=True)
 
     # A dirty release: back to the agent once, then Needs a look, then Accept.
@@ -331,7 +437,7 @@ def exercise(h, project, fresh):
     assert look["look"]["note"] == "nginx was installed before this run"
     assert box.view(other)["look"] == {"reason": "changes"}, "members see why, not what"
     items = [(i["area"], i["source"], i["level"]) for i in api("attention")["items"]]
-    assert ("server", "test-box-changes", "red") in items, items
+    assert items.count(("server", "test-box-changes", "red")) == 1, items
     assert not [i for i in api("attention", remote=h.USER)["items"] if i["area"] == "server"]
     blocked = box.start("blocked")
     assert box.record("blocked")["take"]["error"] == NEEDS_LOOK
@@ -345,6 +451,113 @@ def exercise(h, project, fresh):
     paused(box)
     import testbox_snapshots
     testbox_snapshots.exercise(h, project, fresh)
+    withdraw(box)
+
+
+@contextlib.contextmanager
+def renamed_peer(box):
+    """Keep the original node ID and guest, but remove every old live name."""
+    path = box.folder / "status.json"
+    original = path.read_text()
+    status = json.loads(original)
+    name = "renamed.example.ts.net"
+    status["Peer"]["box"].update(HostName="renamed", DNSName=name + ".")
+    home = box.home
+    route = box.root.rename(box.root.with_name(name))
+    box.home = route / home.relative_to(box.root)
+    log = box.folder / "ssh.log"
+    start = log.stat().st_size
+    temp = path.with_suffix(".new")
+    temp.write_text(json.dumps(status))
+    temp.replace(path)
+    try:
+        box.h.request(f"machines/{box.machine}/test-box", {"revision": box.owner()["revision"]})
+        yield
+        hosts = {json.loads(line)[1] for line in log.read_bytes()[start:].splitlines()}
+        assert hosts == {name}, hosts
+    finally:
+        temp.write_text(original)
+        temp.replace(path)
+        route.rename(box.root)
+        box.home = home
+    print("✓ Account configuration, dev setup and saved checks followed the renamed tagged peer", flush=True)
+
+
+def project_checks(box):
+    """Keep dev settings separate from pool membership and exercise the real runner."""
+    h, pid, machine = box.h, box.pid, box.machine
+    api = h.request
+    url = f"projects/{pid}/environments"
+    prior = api(url)["environments"]
+    other = f"projects/{box.other}/environments"
+    before = h.sql("SELECT count(*) FROM ops_requests")
+
+    def settings(endpoint=url):
+        return next(e for e in api(endpoint)["environments"] if e["id"] == machine)
+
+    api(url, {"action": "prepare_dev", "id": machine}, remote=h.USER, status=403)
+    assert h.cli("env", "prepare-dev", pid, machine)["id"] == machine
+    e = settings()
+    assert not e["active"] and not e["verify"] and not e["has_runner"]
+    probe = h.cli("env", "check", pid, machine)["observation"]
+    assert probe.get("can_prepare") and not probe["runner"] and "Test setup" in probe["detail"], probe
+    verify = "python3 -c 'print(42)'"
+    api(url, {"action": "configure", "id": machine, "revision": e["settings_revision"],
+              "verify": verify, "packs": ["linux"], "activate": False})
+    e = settings()
+    api(f"{url}/{machine}/test", {"revision": e["settings_revision"], "machine_revision": e["revision"],
+                                  "pack": "linux"})
+    paired = settings()
+    assert paired["has_runner"] and paired["readiness"]["linux"]["state"] == "passed", paired
+    assert not paired["observation"].get("can_prepare")
+    marker = box.home / ".config/subfloor-next/dev-machine"
+    assert marker.read_text().strip() == machine
+    installed = marker.stat().st_ino
+    api(other, {"action": "prepare_dev", "id": machine})
+    assert not settings(other)["verify"] and not settings(other)["packs"]
+    api(url, {"action": "prepare_dev", "id": machine})
+    assert settings()["verify"] == verify and not settings()["active"]
+    previous = next(env for env in prior if env["active"])
+    h.cli("env", "use", pid, machine, "--revision", str(settings()["settings_revision"]))
+    run = h.wait_for(api(f"projects/{pid}/runs", {"kind": "build", "prompt": "Correct the arithmetic"}),
+                     "verified", timeout=60)
+    assert run["machine_id"] == machine and "Remote dev check" in run["verification"]
+    assert "42" in run["verification"].splitlines(), run["verification"]
+    h.cli("env", "use", pid, previous["id"], "--revision", str(previous["settings_revision"]))
+    assert marker.stat().st_ino == installed
+    assert h.sql("SELECT count(*) FROM ops_requests") == before
+    for endpoint in (other, url):
+        api(endpoint, {"action": "detach", "id": machine, "revision": settings(endpoint)["settings_revision"]})
+        assert machine in {m["id"] for m in api(endpoint)["boxes"]}
+    assert prior == api(url)["environments"]
+    print("✓ Shared dev setup paired the runner without a relay and kept the project on Local until selected", flush=True)
+
+
+def withdraw(box):
+    """Keep the former address online and the grant cached, but remove the tag."""
+    run = box.start("withdraw")
+    box.record("started")
+    if "--testbox" in __import__("sys").argv:
+        import testbox_upkeep
+        testbox_upkeep.schedule(box, "update")
+    path = box.folder / "status.json"
+    status = json.loads(path.read_text())
+    status["Peer"]["box"]["Tags"] = []
+    before = (box.folder / "ssh.log").stat().st_size
+    temp = path.with_suffix(".new")
+    temp.write_text(json.dumps(status))
+    temp.replace(path)
+    (box.signals / "go").touch()
+    assert box.record("withdraw")["error"]
+    box.finished(run)
+    box.until(lambda: not box.lease(), "the revoked lease to end")
+    assert not (box.home / "forbidden").exists()
+    assert (box.folder / "ssh.log").stat().st_size == before, "no command, even for cleanup"
+    box.until(lambda: box.machine not in {e["id"] for e in box.h.request(
+        f"projects/{box.pid}/environments")["boxes"]}, "revoked guest to leave the shared list")
+    box.h.request(f"projects/{box.pid}/environments", {"action": "prepare_dev", "id": box.machine}, status=409)
+    assert "upkeep" not in box.owner()["box"]
+    print("✓ Live tag withdrawal stops the next command and prevents even cleanup dispatch", flush=True)
 
 
 def accept(box, look):
@@ -361,9 +574,7 @@ def credentials(box):
     hosts = box.home / ".config/gh/hosts.yml"
     hosts.parent.mkdir(parents=True)
     hosts.write_text("github.com:\n    oauth_token: test-dummy-value\n")
-    blocked = box.start("blocked")
-    assert box.record("blocked")["take"]["error"] == NEEDS_LOOK
-    box.finished(blocked)
+    box.cancel_blocked(box.start("blocked"))
     look = box.owner()["box"]
     assert look["state"] == "needs_look" and look["look"]["credentials"] == ["/home/sf-test/.config/gh/hosts.yml"]
     assert "test-dummy-value" not in json.dumps(look) and "test-dummy-value" not in box.h.sql("SELECT string_agg(detail::text,'') FROM box_events")
@@ -383,9 +594,16 @@ def paused(box):
     assert box.record("blocked")["take"]["error"] == "This test box is paused."
     box.finished(blocked)
     box.h.sql(f"UPDATE machine_maintenance SET paused=false WHERE machine_id='{box.machine}'")
+    api = box.h.request
+    url = f"machines/{box.machine}/test-box"
+    assert api(url, {"revision": 1, "account": "nosuch"}, status=400)["error"] == \
+        "The test box refused the connection. Check its Tailscale SSH rule and account."
     with broken_client(box.h):
-        blocked = box.start("blocked")
-        assert box.record("blocked")["take"]["error"] == NO_CLIENT
-        box.finished(blocked)
-    assert box.owner()["box"]["state"] == "idle"
-    print("✓ Pause stops new takes; a take the server cannot connect for says so", flush=True)
+        assert api(url, {"revision": 1}, status=400)["error"] == NO_CLIENT
+        box.cancel_blocked(box.start("blocked"))
+    log = (box.h.state.parent / "daemon.log").read_text()
+    assert "could not start: no system 'ssh' command found" in log
+    assert "was refused: tailscale: tailnet policy does not permit" in log
+    assert NO_CLIENT in box.h.sql(f"SELECT detail FROM box_events WHERE machine_id='{box.machine}' AND kind='refused'")
+    accept(box, box.handed())
+    print("✓ Pause stops new takes; a failed connection retains the request until cancellation", flush=True)

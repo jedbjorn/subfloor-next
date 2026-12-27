@@ -181,9 +181,9 @@ pub(crate) enum Cause {
     Owner,
     /// A role's message.
     Message,
-    /// A test box with something left on it.
+    /// An answer to a historical cleanup conversation.
     Box(Uuid),
-    /// A project asks for a machine.
+    /// An answer to a historical machine request.
     Request,
 }
 
@@ -551,10 +551,8 @@ async fn queue(
     .await
 }
 
-/// Queue a DevOps turn the person did not write: a role's message
-/// (src/messages.rs), a box to clean up or a machine request
-/// (src/environments/duty.rs), or their answers to its questions
-/// (src/questions). `cause` decides what it may do.
+/// A role message or an answer to a previous question can resume DevOps.
+/// Old cleanup and request conversations retain their authority limits.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn wake(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -640,8 +638,8 @@ struct Assignment {
 }
 
 /// What a project's DevOps is for. The host decides what it reads and does.
-const PROJECT: &str = "You look after the machines this project tests and builds on. The inventory has only this project's; you know nothing about other projects, other members, other machines or how the server is set up, so say so plainly when asked. Do every step your operations cover, then say what you did. A question stays read-only.
-If no machine fits, or none is free: wait for a busy one, or request a machine and say the server's DevOps takes it from there. Anything on the server itself (updates, add-on versions, access, a new machine's connection) is the server owner's: say what to ask them for. Setup, checks and the active machine are ADM's in this project.
+const PROJECT: &str = "You look after the machines this project tests and builds on. You see only this project's dev machines and the shared test boxes; you know nothing about other projects, other members, other machines or how the server is set up, so say so plainly when asked. Do every step your operations cover, then say what you did. A question stays read-only.
+For test work use the shared pool, even when the project uses Local. The host waits for capacity, prepares the guest and checks cleanup. No messages to other roles, dev assignment, snapshot confirmation or polling turns for shared tests. Only request a separate dev machine when the person asks for one. The project's ADM manages its saved checks and active dev selection.
 Never deploy, manage billing or ask for credentials.";
 
 pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result<()> {

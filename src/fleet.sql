@@ -12,7 +12,7 @@ WITH work AS (
            coalesce(e.pack_versions,'{}') AS pack_versions,coalesce(e.revit_year,'') AS revit_year,
            coalesce(w.in_flight,0) AS in_flight,coalesce(w.queued,0) AS queued,
            coalesce(w.follow_ups,0) AS follow_ups
-    FROM project_environments e FULL JOIN work w USING (machine_id,project_id)
+    FROM dev_environments e FULL JOIN work w USING (machine_id,project_id)
     JOIN projects p ON p.id=coalesce(e.project_id,w.project_id)
 ), totals AS (
     SELECT machine_id,count(*) FILTER (WHERE active) AS selected,
@@ -34,8 +34,9 @@ WITH work AS (
     JOIN dev_machines m ON m.kind<>'local' AND m.platform=r.platform
     JOIN machine_maintenance s ON s.machine_id=m.id
     LEFT JOIN totals t ON t.machine_id=m.id
-    WHERE r.status='pending' AND NOT EXISTS (
-        SELECT FROM project_environments e WHERE e.project_id=r.project_id AND e.machine_id=m.id)
+    WHERE r.status='pending' AND NOT EXISTS (SELECT FROM pooled_machines b WHERE b.id=m.id)
+      AND NOT EXISTS (
+        SELECT FROM dev_environments e WHERE e.project_id=r.project_id AND e.machine_id=m.id)
 ), matches AS (
     SELECT project_id,jsonb_agg(jsonb_build_object(
         'id',id,'missing',missing,'recommended',idle AND coalesce(cardinality(missing)=0,false))
@@ -50,6 +51,7 @@ WITH work AS (
 SELECT jsonb_build_object('as_of',statement_timestamp(),
     'requests',(SELECT coalesce(requests,'[]') FROM pending),'machines',jsonb_agg(
     to_jsonb(m) || jsonb_build_object('paused',s.paused,'pause_revision',s.pause_revision,
+        'pooled',EXISTS(SELECT FROM pooled_machines WHERE id=m.id),
         'pause_note',s.pause_note,'inventory',to_jsonb(i),
         'selected',coalesce(t.selected,0),'in_flight',coalesce(t.in_flight,0),
         'queued',coalesce(t.queued,0),'follow_ups',coalesce(t.follow_ups,0),

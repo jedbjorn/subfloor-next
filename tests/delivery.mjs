@@ -88,7 +88,7 @@ export async function delivery(page, browser, shot) {
     assert.equal(sprint.kind, 'sprint')
     assert.equal(sprint.conversation_id, null)
     assert.equal(sprint.feature_id, feature)
-    assert.equal(sprint.wake_on_jobs, false)
+    assert(!Object.hasOwn(sprint, 'wake_on_jobs'))
     assert.equal(sprint.reviewer.continue_from, undefined)
     assert.equal(sprint.reviewer.workload, 'medium')
     assert.deepEqual(sprint.reviewer.expected, { provider: 'claude', model: 'sonnet', effort: 'medium' })

@@ -72,6 +72,7 @@ export function serverLabel(items: AttentionItem[]) {
   const boxes = server.some(i => i.source.startsWith('test-box'))
   const addons = server.some(i => i.source.startsWith('addon-'))
   if (boxes && addons) return 'Server needs a look'
+  if (boxes && server.every(i => i.source === 'test-box-setup')) return 'Test box setup needs attention'
   return addons ? 'Add-on needs a look' : 'Test box needs a look'
 }
 

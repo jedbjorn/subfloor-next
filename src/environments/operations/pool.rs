@@ -13,28 +13,26 @@ fn tail(text: &str) -> &str {
 
 impl Session<'_> {
     /// Why sharing this machine with the project that asked needs the owner:
-    /// another admin's project gets their word, or a disposable test box.
+    /// another admin's project needs the owner's word.
     pub(super) async fn not_mine(&self, choice: &Choice) -> Api<Option<&'static str>> {
-        let (Some(q), Ok(m)) = (&self.request, choice.registration()) else {
+        let (Some(q), Ok(_)) = (&self.request, choice.registration()) else {
             return Ok(Some(
                 "Not done: this machine is not registered yet. Enroll it first.",
             ));
         };
         let fine = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT FROM machine_requests WHERE project_id=$1 AND requester=$2)
-                OR EXISTS(SELECT FROM test_boxes WHERE machine_id=$3)",
+            "SELECT EXISTS(SELECT FROM machine_requests WHERE project_id=$1 AND requester=$2)",
         )
         .bind(q.project)
         .bind(LOCAL)
-        .bind(m.machine.id)
         .fetch_one(&self.app.db)
         .await?;
         Ok((!fine).then_some(
-            "Not done: another member asked, and this machine is not a disposable test box. Ask the owner whether that project may use it.",
+            "Not done: another member asked. Ask the owner whether that project may use it.",
         ))
     }
 
-    /// Wait until no lease, check or queue uses the machine. The person can
+    /// Wait until no lease or check uses the machine. The person can
     /// cancel; nothing else ends it. Work that has not started is not waited
     /// for: it can need the turn this wait itself holds.
     pub(super) async fn wait(&mut self, choice: &Choice) -> Api<()> {
@@ -44,23 +42,33 @@ impl Session<'_> {
         let mut stop = self.stop.clone();
         let mut waited = false;
         loop {
-            let (paused, look, busy) = sqlx::query_as::<_, (bool, bool, bool)>(
-                "SELECT s.paused,EXISTS(SELECT FROM test_boxes WHERE machine_id=$1 AND state='needs_look'),
-                    s.setup_until>statement_timestamp()
-                    OR EXISTS(SELECT FROM machine_work WHERE machine_id=$1 AND status NOT IN ('queued','follow_up'))
-                    OR EXISTS(SELECT FROM box_leases WHERE machine_id=$1)
-                    OR EXISTS(SELECT FROM box_queue WHERE machine_id=$1)
-                 FROM machine_maintenance s WHERE s.machine_id=$1",
+            // The assigned sprint itself may need this repair. Only server
+            // recovery on an unpaused, withheld guest waits for actual use
+            // instead of the entire sprint. Ordinary drains stay unchanged.
+            let (machine, paused, look, busy) = sqlx::query_as::<_, (Uuid, bool, bool, bool)>(
+                "SELECT coalesce(b.machine_id,$1),coalesce(b.paused,s.paused),coalesce(b.state='needs_look',false),
+                    EXISTS(SELECT FROM test_boxes t WHERE t.machine_id=b.machine_id AND t.operation IS NOT NULL)
+                    OR CASE WHEN $2 AND b.state='needs_look' AND NOT b.paused THEN
+                        EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
+                        OR EXISTS(SELECT FROM box_aliases x JOIN machine_maintenance z USING(machine_id)
+                            WHERE x.box_id=b.machine_id AND (z.setup_until>statement_timestamp() OR
+                            EXISTS(SELECT FROM acceptance_checks c WHERE c.machine_id=x.machine_id AND c.status='running')))
+                    ELSE EXISTS(SELECT FROM machine_work w WHERE w.status NOT IN ('queued','follow_up') AND
+                        (w.machine_id=$1 OR w.machine_id IN
+                         (SELECT machine_id FROM box_aliases WHERE box_id=b.machine_id))) END
+                 FROM machine_maintenance s LEFT JOIN box_aliases a USING(machine_id)
+                 LEFT JOIN box_pool b ON b.machine_id=a.box_id WHERE s.machine_id=$1",
             )
             .bind(id)
+            .bind(self.who == Who::Server)
             .fetch_optional(&self.app.db)
             .await?
             .ok_or_else(stale)?;
-            if !busy && !manage::working(id) {
+            if !busy && !manage::working(machine) {
                 let state = if paused {
                     "is paused, and nothing uses it"
                 } else if look {
-                    "needs a look before its next use"
+                    "needs a look before its next use. No check or lease is active"
                 } else if waited {
                     "is free now"
                 } else {

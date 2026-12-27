@@ -16,6 +16,7 @@ import threading
 import time
 
 from fleet import until
+import testbox
 
 REPO = "jedbjorn/dos-win-mcp"
 SETUP = "dos-win-mcp-setup.exe"
@@ -25,7 +26,7 @@ UNREACHABLE = "Add-on downloads could not be reached. The installed version keep
 SIGNER = "The installer is not signed by the expected publisher."
 POSTPONED = "The update was postponed because the desktop was in use."
 FAILED = "The installer did not finish. Check again later."
-ELEVATED = "Desktop control runs as administrator. Reinstall it from a normal account."
+ELEVATED = "Desktop control is elevated. Reinstall it from an unelevated session."
 SIGN_IN = "Sign the dev account in to the Windows desktop."
 
 
@@ -120,6 +121,10 @@ def install(h):
     script.write_text(f"""#!/usr/bin/python3 -I
 import json, subprocess, sys
 from pathlib import Path
+if sys.argv[1] == "-G":
+    hosts = {{"runner-fixture": "linux-dev", "windows-fixture": "win-dev"}}
+    print("hostname " + hosts[sys.argv[-1]] + ".example.ts.net")
+    sys.exit(0)
 state = Path(sys.argv[2]).parent
 if sys.argv[-2] == "windows-fixture":
     child = ["/usr/bin/python3", "-I", {str(h.ROOT / "tests/fixture_windows_runner.py")!r},
@@ -193,17 +198,28 @@ def exercise(h, project, fresh):
     def pinned():
         return call("components")["components"][0]["pinned"]
 
-    cli("env", "configure", pid, win, "--revision", "1", "--pack", "windows", "--verify", "echo check")
+    # Each dev target is active when the pool discovers it. Check Linux
+    # before switching away: its saved assignment then becomes dormant.
+    upstream.publish("0.5.0")
+    cli("env", "configure", pid, linux, "--revision", "1", "--verify", "echo check", "--activate")
+    assert testbox.designate(h, "linux-dev") == linux
+    observed = check(linux)
+    assert observed["components"] == {"playwright-browsers": {"version": None}} and "components" not in target(linux)
+    assert not calls(h, platform="linux", operation="component") and calls(h, platform="linux", operation="status")
+    assert not upstream.downloads and sql(f"SELECT count(*) FROM component_installs WHERE machine_id='{linux}'") == "0"
+    print("✓ A Linux machine never gets the Windows component", flush=True)
+
+    cli("env", "configure", pid, win, "--revision", "1", "--pack", "windows", "--verify", "echo check", "--activate")
+    assert testbox.designate(h, "win-dev") == win
     assert target(win)["pack_versions"] == {"windows": 2}
     windows = next(p for p in call(endpoint)["packs"] if p["id"] == "windows")
     assert windows["version"] == 2 and "desktop control" in windows["summary"]
     assert pinned()["version"] == "0.5.0" and pinned()["source"] == "bundled"
-    assert "components" not in target(linux)
+    assert all(t["id"] != linux for t in call(endpoint)["environments"])
     call("components", remote=h.USER, status=403)
 
     # The bundled pin's recorded SHA-256 is that of the real release, so these
     # fixture bytes are refused before anything reaches the machine.
-    upstream.publish("0.5.0")
     check()
     current = line()
     assert current["installed"] is None and current["label"] == "Not installed", current
@@ -355,16 +371,45 @@ def exercise(h, project, fresh):
     fault.unlink()
     check()
 
-    observed = check(linux)
-    # Linux reports its own add-on (the browsers, none prepared) and no line without the Browser add-on.
-    assert observed["components"] == {"playwright-browsers": {"version": None}} and "components" not in target(linux)
-    assert not calls(h, platform="linux", operation="component") and calls(h, platform="linux", operation="status")
-    assert sql(f"SELECT count(*) FROM component_installs WHERE machine_id='{linux}'") == "0"
-    print("✓ A Linux machine never gets the Windows component", flush=True)
-
+    windows_check(h, pid, fresh["id"], win, home)
     import components_runner
     components_runner.exercise(h.ROOT)
     screens(h, pid, win)
+
+
+def windows_check(h, pid, previous, win, home):
+    """The native runner owns its files. The fixture has no POSIX guest shell."""
+    import test_files
+    # A previous host stopped after sending part of another project's input.
+    old = home / ".sf-tests" / previous[:8]
+    (old / "s").mkdir(parents=True)
+    (old / "s/part").write_bytes(b"previous project")
+    h.sql(f"INSERT INTO test_file_copies(project_id,machine_id) VALUES ('{previous}','{win}')")
+    test_files.put(h, pid, "private.rfa", b"private sample")
+    root = h.state / "fixture-boxes"
+    hold = home / "hold-check"
+    (root / "no-ssh").touch()
+    hold.touch()
+    try:
+        job = h.request(f"projects/{pid}/runs", {"kind": "build", "prompt": "Correct the arithmetic",
+                                              "selection": {"provider": "codex", "workload": "medium"}})
+        until(lambda: (home / "checking").exists(), bool, timeout=30)
+        assert not old.exists()
+        assert not h.sql(f"SELECT 1 FROM box_leases WHERE machine_id='{win}'")
+        assert h.sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{win}'") == "1"
+        h.request(f"projects/{pid}/environments/{win}/check", {}, status=409)
+        hold.unlink()
+        done = h.wait_for(job, "verified")
+        assert done["machine_id"] == win and "verified with Windows runner" in done["verification"]
+        assert not (home / ".sf-tests" / pid[:8]).exists()
+        assert not h.sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{win}'")
+        assert not h.sql(f"SELECT 1 FROM box_repairs WHERE machine_id='{win}'")
+        assert h.sql(f"SELECT state FROM test_boxes WHERE machine_id='{win}'") == "idle"
+    finally:
+        hold.unlink(missing_ok=True)
+        (root / "no-ssh").unlink()
+    print("✓ The paired Windows runner excludes competing checks and clears Test files without a POSIX loan",
+          flush=True)
 
 
 def screens(h, pid, win):

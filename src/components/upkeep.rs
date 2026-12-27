@@ -365,7 +365,7 @@ async fn wanted(app: &App, machine: &Machine, c: &Component) -> sqlx::Result<boo
         return Ok(machine.kind != "local");
     }
     sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM project_environments WHERE machine_id=$1 AND $2=ANY(packs))",
+        "SELECT EXISTS(SELECT FROM dev_environments WHERE machine_id=$1 AND $2=ANY(packs))",
     )
     .bind(machine.id)
     .bind(&c.pack)
@@ -406,7 +406,7 @@ pub fn ensure(app: &App, machine: Machine, observation: &Value) {
                 Err(e) => eprintln!("Component {} upkeep stopped: {e}", c.id),
             }
         }
-        if changed {
+        if changed && let Ok(_check) = machine.checking(&app.db).await {
             let probe = machine.inspect(&app.cfg.state).await;
             if let Ok(mut tx) = app.db.begin().await
                 && crate::environments::setup::save(&mut tx, &machine, &probe, None)

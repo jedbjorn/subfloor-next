@@ -45,8 +45,7 @@ pub const SIGNER: &str = "The installer is not signed by the expected publisher.
 pub const POSTPONED: &str = "The update was postponed because the desktop was in use.";
 pub const FAILED: &str = "The installer did not finish. Check again later.";
 pub const NO_ANSWER: &str = "The machine did not answer during the install. Check again.";
-pub const ELEVATED: &str =
-    "Desktop control runs as administrator. Reinstall it from a normal account.";
+pub const ELEVATED: &str = "Desktop control is elevated. Reinstall it from an unelevated session.";
 pub const SIGN_IN: &str = "Sign the dev account in to the Windows desktop.";
 pub const LOCKED: &str = "The Windows desktop is locked. Unlock it to continue.";
 pub const INSTALLING: &str = "Desktop control is being installed. Check again in a minute.";
@@ -230,7 +229,7 @@ pub async fn annotate(app: &App, machines: &mut Value, owner: bool) -> sqlx::Res
     // Desktop control is on every Windows machine; other components only
     // where a project enabled their add-on.
     let used = sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT DISTINCT machine_id,unnest(packs) FROM project_environments",
+        "SELECT DISTINCT machine_id,unnest(packs) FROM dev_environments",
     )
     .fetch_all(&app.db)
     .await?;
@@ -275,7 +274,7 @@ pub async fn attention(app: &App) -> sqlx::Result<Vec<&'static str>> {
         "WITH paired AS (SELECT id,platform,observation FROM dev_machines WHERE runner<>'' OR kind='local'),
          uses AS (SELECT w.id,w.platform,w.observation,c.component FROM paired w
                   CROSS JOIN (SELECT DISTINCT component FROM component_pins) c
-                  WHERE c.component<>$1 OR EXISTS(SELECT FROM project_environments e
+                  WHERE c.component<>$1 OR EXISTS(SELECT FROM dev_environments e
                         WHERE e.machine_id=w.id AND $2=ANY(e.packs))),
          latest AS (SELECT DISTINCT ON (machine_id,component) machine_id,component,version,outcome
                     FROM component_installs ORDER BY machine_id,component,id DESC)

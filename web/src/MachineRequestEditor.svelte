@@ -62,6 +62,7 @@
 <Dialog {title} close={() => { if (!busy) close() }}>
   <form class="fields" onsubmit={submit}>
     {#if current.action === 'request'}
+      <p class="dim small">Use Shared test boxes for tests. This request lists a separate dev target for the server owner to review. It starts no model turn.</p>
       <p><strong>{ws.project!.name}</strong> · {request
         ? changing ? 'Replaces the pending request.' : 'Replaces the request and its answer.'
         : 'Your active target stays the same.'}</p>
