@@ -23,12 +23,17 @@ def check(h, project, fresh, root):
     stalled = wait(start("Handle discounts on imported invoices\nPLN_ESTIMATE REV_STALL",
                          kind="sprint", selection=lead, planner=lead, reviewer=lead), "blocked")
     assert stalled["delivery"]["stage"] == "stalled"
+    assert len(stalled["outputs"]) == 4 and all(output.get("result_id") for output in stalled["outputs"])
     question = wait(start("Plan tax rounding\nCHECK_IN_QUESTION Should I round tax on each line or once on the invoice total?",
                           role="PLN"), "complete")
     # Keep the actual signal and replace the fixture prose with a small example.
     sql(f"""UPDATE runs SET created_at=now()-interval '16 minutes',
               started_at=now()-interval '15 minutes',finished_at=now()-interval '15 minutes'
               WHERE id='{stalled["id"]}';
+            -- Keep the four files out of the default foreground chat on
+            -- switch. Opening Review later must leave them all unread.
+            UPDATE conversations SET updated_at=now()-interval '15 minutes'
+              WHERE id='{stalled["conversation_id"]}';
             UPDATE runs SET prompt='Plan tax rounding for invoices with multiple line items.',
               answer=E'Two lines of $0.05 at 10% tax give different results.\\n\\n- **Per line** rounds each half-cent up to $0.01, for $0.02 in total.\\n- **Per invoice** adds the lines first and rounds to $0.01.',
               created_at=now()-interval '9 minutes', started_at=now()-interval '9 minutes',

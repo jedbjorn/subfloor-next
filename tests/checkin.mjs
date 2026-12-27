@@ -318,8 +318,10 @@ async function checkIn() {
   await panel.waitFor({ state: 'hidden' })
   await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/attention') && r.ok()), openNavigation()])
   await navigation.locator('[aria-busy="false"]').waitFor()
-  await navigation.locator('.signal.result').waitFor({ state: 'detached' })
-  assert.equal(await navigation.locator('.signal.result').count(), 0, 'ordinary replies are not new work results')
+  await badge('Calculator', 'New result · 4').waitFor()
+  assert.equal(await projectRow('Invoice export').locator('..').locator('.signal.result').count(), 0,
+    'ordinary replies are not new work results')
+  assert.equal(await navigation.locator('.signal.result').count(), 1, 'only the four files, even after Review')
   const ask = await api('projects/' + other + '/runs', {
     prompt:'Check export permissions\nCHECK_IN_QUESTION Which account owns these exports?', kind:'ask', role:'ADM',
   })
