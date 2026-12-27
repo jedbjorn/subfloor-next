@@ -386,9 +386,9 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   const state = await api('state')
   const id = state.project_id
   assert(state.projects[0].verify.includes('calculator'))
-  await click('DEV')
+  await page.locator('.rail').getByRole('button', { name: /^DEV 1\b/ }).click()
   assert.equal(await prompt.inputValue(), 'Leave this project goal here')
-  await click('ADM')
+  await page.locator('.rail').getByRole('button', { name: /^ADM\b/ }).click()
   await page.getByText('Can change dev settings').waitFor({ state: 'attached' })
   await prompt.fill('Use Builder and run our checks.')
   await send()

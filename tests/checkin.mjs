@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
+import { currentMarker } from './chat_marker.mjs'
 import { pickModel, modelValue, keepUsual } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
@@ -86,7 +87,9 @@ page.on('request', req => {
   if (req.url().endsWith('/api/project-badges')) badgeReads++
   if (req.url().endsWith('/repository')) repositories.push(new URL(req.url()).pathname)
   if (req.url().includes('/api/state?')) states++
-  if (req.method() === 'POST' && !req.url().endsWith('/new-chat')) posts.push({ path: new URL(req.url()).pathname, body: req.postDataJSON() })
+  if (req.method() === 'POST' && !req.url().endsWith('/new-chat') && !currentMarker(req)) {
+    posts.push({ path: new URL(req.url()).pathname, body: req.postDataJSON() })
+  }
 })
 
 try {
@@ -218,8 +221,10 @@ try {
   await page.waitForURL(url => url.searchParams.get('project') === other && url.searchParams.get('draft') === 'ADM')
   await message.waitFor()
   assert.equal(await message.inputValue(), 'Retain this ADM draft during project navigation')
-  await button('DEV').click()
+  // The seeded CSV conversations predate numbered assignments.
+  await page.locator('.rail').getByRole('button', {name: /^DEV\s+Unnumbered\b/}).click()
   await page.locator('.threads .item').filter({ hasText: 'Check the CSV layout' }).click()
+  await page.waitForURL(url => url.searchParams.get('conversation') === draft)
   assert.equal(await message.inputValue(), 'Save this draft for exports')
   assert.deepEqual(posts, [])
   console.log('✓ Left navigation badges, project lookup, owner tools, focus restoration and drafts across project switches')
