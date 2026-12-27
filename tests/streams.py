@@ -59,7 +59,7 @@ def exercise(h, project, fresh):
     first = launch(sid)
     for override in ({"role": "DEV"}, {"kind": "build"}, {"prompt": "Fake"}, {"request_id": None},
                      {"expected_plan_revision": None}, {"feature_id": a}, {"conversation_id": key()},
-                     {"wake_on_jobs": True}, {"selection": {"workload": "unknown"}},
+                     {"selection": {"workload": "unknown"}},
                      {"reviewer": {"workload": "quick"}}, {"spec_review": {"document_id": doc["id"], "revision": 1}}):
         api(runs, {**first, **override}, status=400)
     api(runs, launch(sid, expected_plan_revision=revision()-1), status=409)

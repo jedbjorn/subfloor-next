@@ -257,9 +257,6 @@ enum Action {
         /// New chats default to DEV. Only DEV can build or sprint.
         #[arg(long, value_parser=["DEV","ADM","REV","PLN"], conflicts_with = "conversation")]
         role: Option<String>,
-        /// Request one follow-up when this build's background jobs finish
-        #[arg(long)]
-        wake_on_jobs: bool,
         /// Confirm saved DEV presets this turn may ask for advice, e.g. quick,medium
         #[arg(long, value_delimiter=',', value_parser=["quick","medium","big"])]
         consult: Vec<String>,
@@ -409,10 +406,10 @@ struct HarnessRequest {
 #[derive(clap::Args)]
 struct Handoff {
     /// Authorize independent REV on Build or Sprint, including shared low-priority flags
-    #[arg(long, conflicts_with = "wake_on_jobs")]
+    #[arg(long)]
     review: bool,
     /// Run the saved interaction on dev. Includes independent review
-    #[arg(long, conflicts_with = "wake_on_jobs")]
+    #[arg(long)]
     live_drive: bool,
     /// Automatic repair: 1 (default) repairs while REV requests changes, asking you after every few rounds; 0 stops at the first request
     #[arg(long,value_parser=clap::value_parser!(u8).range(0..=1))]
@@ -428,7 +425,7 @@ struct Handoff {
     #[arg(long)]
     review_effort: Option<String>,
     /// Full Team sprint, including REV and PLN feasibility, conclusion and shared docs
-    #[arg(long, conflicts_with = "wake_on_jobs")]
+    #[arg(long)]
     plan: bool,
     /// Allow PLN to divide the sprint into at most this many DEV units (default 1)
     #[arg(long, requires="plan",value_parser=clap::value_parser!(u8).range(1..=10))]
@@ -940,7 +937,6 @@ async fn main() -> Result<()> {
             prompt,
             conversation,
             role,
-            wake_on_jobs,
             consult,
             feature,
             handoff: h,
@@ -975,7 +971,7 @@ async fn main() -> Result<()> {
                 helpers::confirm(&client, &base, project, kind, &consult).await?;
             options.submit(&client, &base, project,
                 json!({"kind":kind.to_possible_value().unwrap().get_name(),"prompt":prompt,
-                    "conversation_id":conversation,"role":role,"wake_on_jobs":wake_on_jobs,"selection":selection,"mixed_helpers":choices,
+                    "conversation_id":conversation,"role":role,"selection":selection,"mixed_helpers":choices,
                     "feature_id":feature,"reviewer":reviewer,"planner":planner,"repairs":h.repairs,"max_units":h.max_units,"live_drive":h.live_drive}))
         }
         Action::Cancel { run } => client

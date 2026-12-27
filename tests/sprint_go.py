@@ -154,7 +154,7 @@ def exercise(h, project, fresh):
                    {"planner": None}, {"selection": {"workload": "big"}}, {"reviewer": None},
                    {"request_id": None},
                    {"expected_plan_revision": None}, {"expected_environment_revision": None},
-                   {"wake_on_jobs": True}, {"mixed_helpers": []}, {"stream_split": {"stream_id": key()}}):
+                   {"mixed_helpers": []}, {"stream_split": {"stream_id": key()}}):
         api(runs, {**ready, **change}, status=400)
     for change in ({"user": h.USER}, {"number": 0}, {"number": 2}):
         api(runs, {**ready, "sprint_go": {**go, **change}}, status=409)

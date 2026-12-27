@@ -116,16 +116,16 @@ def exercise(h, project, fresh):
     sql(f"UPDATE runs SET finished_at=now()-interval '25 hours' WHERE id='{failed}'")
     badges("finished", "attention")
     # An active command or acceptance check wins over a prior successful run.
-    # Failed jobs awaiting authorized continuation use the same suppression as status.
+    # Failed jobs with a queued continuation use the same suppression as status.
     job = sql(f"""INSERT INTO background_jobs(project_id,owner_login,source_run,request_key,label,tree,
              timeout_seconds,state) VALUES ('{pid}','local','{completed}',gen_random_uuid(),'fixture','',50,'running')
              RETURNING id""").splitlines()[0]
     badges("running", "attention")
     sql(f"UPDATE background_jobs SET state='failed',finished_at=now() WHERE id={job}")
     badges("attention", "attention")
-    sql(f"UPDATE runs SET job_wake='queued',wake_on_jobs=true WHERE id='{completed}'")
+    sql(f"UPDATE runs SET job_wake='queued',job_follow_up=true WHERE id='{completed}'")
     badges("finished", "attention")
-    sql(f"UPDATE runs SET job_wake='off',wake_on_jobs=false WHERE id='{completed}'; "
+    sql(f"UPDATE runs SET job_wake='off',job_follow_up=false WHERE id='{completed}'; "
         f"UPDATE background_jobs SET finished_at=now()-interval '25 hours' WHERE id={job}")
     badges("finished", "attention")
 

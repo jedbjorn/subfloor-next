@@ -129,12 +129,6 @@ const SWITCHES: &[Switch] = &[
         grant: false,
     },
     Switch {
-        key: "wake",
-        field: "wake_on_jobs",
-        kinds: &[Kind::Quick],
-        grant: false,
-    },
-    Switch {
         key: "merge",
         field: "merge_approved",
         kinds: &[Kind::Mini, Kind::Sprint],

@@ -26,12 +26,12 @@ export function chatAssignment(draft: Draft) {
   const choices = saved.flatMap(slot => eligible.filter(option => option.workload === slot))
   const mixed = draft.helpers === undefined ? saved.length ? choices : undefined : draft.helpers ?? undefined
   const helpersChanged = !!mixed && (choices.length !== saved.length || !!draft.helpers && !stillSaved(draft.helpers))
-  const custom = build && (draft.review !== undefined || draft.helpers !== undefined || draft.wake)
+  const custom = build && (draft.review !== undefined || draft.helpers !== undefined)
   const fields: Omit<Assignment, 'prompt'> = {
     kind: draft.kind, role: ws.role, conversation_id: ws.thread?.id ?? null,
     feature_id: !ws.thread ? linked : undefined,
     starter: !ws.thread && !!card?.build === build ? card?.key : undefined,
-    selection, wake_on_jobs: !review && draft.wake,
+    selection,
     mixed_helpers: mixed, reviewer: review?.reviewer, live_drive: review?.live_drive, repairs: review?.repairs,
     yolo: review && 'yolo' in review && review.yolo ? true : undefined,
     expected_environment_revision: build ? project.environment_revision : undefined,

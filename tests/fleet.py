@@ -141,7 +141,7 @@ def exercise(h, project, fresh):
     initial = footprint()
     assert request(url + "/runs", payload) == accepted
     assert "different assignment" in request(url + "/runs", {**payload, "prompt": "changed"}, status=409)["error"]
-    for change in ({}, {"kind": "sprint"}, {"conversation_id": held["conversation_id"]}, {"wake_on_jobs": True}):
+    for change in ({}, {"kind": "sprint"}, {"conversation_id": held["conversation_id"]}):
         message = request(url + "/runs", {**denied, **change}, remote=h.USER, status=409)["error"]
         assert "paused" in message and note not in message
     rejected("run", pid, "build", "blocked attempt", "--request-id", denied["request_id"], expected="paused")
@@ -279,7 +279,7 @@ def follow_ups(h, url, local, machine):
     assert counts(machine(local)) == (0, 0, 0)
     # Hold the only turn while the jobs finish. The queued Ask runs before
     # the continuation, which is background work.
-    parent = turn("build", "queue background two commands", wake_on_jobs=True)
+    parent = turn("build", "queue background two commands")
     first = turn("ask", "Long running until jobs finish")
     second = turn("ask", "Long running until child visible")
     pause(True)
@@ -305,10 +305,10 @@ def follow_ups(h, url, local, machine):
     request(f"runs/{second['id']}/cancel", {})
     h.wait_for(child, "verified")
     assert counts(machine(local)) == (0, 0, 0)
-    assert len(progress(parent)) == 2 and not progress(parent)[-1]["wake_on_jobs"]
+    assert len(progress(parent)) == 2 and progress(parent)[-1]["job_wake"] == "off"
     pause(False)
 
-    stopped = turn("build", "queue background long command", wake_on_jobs=True)
+    stopped = turn("build", "queue background long command")
     report = h.wait_for(stopped, "verified")
     assert counts(machine(local)) == (0, 0, 1)
     request(f"jobs/{report['jobs'][0]['id']}/kill", {})
@@ -316,4 +316,4 @@ def follow_ups(h, url, local, machine):
     until(lambda: progress(stopped)[0]["job_wake"], lambda value: value == "skipped")
     assert len(progress(stopped)) == 1
     request("server/turns", {"turns": None})
-    print("✓ Local pause, authorized job follow-up through the queue, cancelled and unrelated jobs excluded", flush=True)
+    print("✓ Local pause, automatic job follow-up through the queue, cancelled and unrelated jobs excluded", flush=True)

@@ -563,6 +563,10 @@ mod tests {
             ("project invite", "tailscale#invite-collaborators"),
             ("CLI jobs", "jobs#start-a-job"),
             ("background test", "jobs#start-a-job"),
+            (
+                "job follow-up",
+                "jobs#inspect-jobs-and-continue-automatically",
+            ),
             ("Quality", "delivery#delivery-defaults"),
             ("policies", "delivery#delivery-defaults"),
             (

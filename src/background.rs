@@ -162,7 +162,7 @@ impl<'a> Scope<'a> {
         }
         if let Some(parent) = source {
             sqlx::query(
-                "UPDATE runs SET job_wake=CASE WHEN wake_on_jobs THEN 'pending' ELSE 'off' END
+                "UPDATE runs SET job_wake=CASE WHEN job_follow_up THEN 'pending' ELSE 'off' END
                 WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id",
             )
             .bind(parent)

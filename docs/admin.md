@@ -170,12 +170,12 @@ The server owner can open **Admin → Server** from any project. Check the obser
 | Selected for dev | A project's current target. The machine can be idle. |
 | In flight | An accepted Build or sprint is running. It could still be planning, implementing, checking or reviewing. |
 | Queued | Accepted work is waiting for a free turn, a seat or memory on the host. |
-| Follow-ups | An earlier run can still use this machine for a requested continuation after background jobs finish. When the continuation enters the queue, it counts as queued. |
+| Follow-ups | An earlier run can still use this machine for an automatic continuation after background jobs finish. When the continuation enters the queue, it counts as queued. |
 
 Assignments keep their original target. A project can remain in this view after a target switch or detachment until its outstanding work finishes. The inventory counts work across operators. It leaves out chat titles, prompts and account details. Project admins see their own environment and any maintenance note.
 
 1. Select **Pause new work**. Use the optional note for a short explanation such as “Updating the Windows SDK”. Project admins can read it. Leave private details out.
-2. Let accepted work finish. Pausing preserves active assignments, the queue and previously requested job follow-ups. A new Build or sprint on this machine stops at submission. Ask, ADM, setup, checking and review remain available. You can switch the project to another ready target for new work.
+2. Let accepted work finish. Pausing preserves active assignments, the queue and pending job follow-ups. A new Build or sprint on this machine stops at submission. Ask, ADM, setup, checking and review remain available. You can switch the project to another ready target for new work.
 3. Before changing the machine, refresh the counts and confirm that all work has cleared. Check for use outside Subfloor separately. The pause remains in effect across a server restart.
 4. Perform maintenance with your usual infrastructure tools. Check the connection, runner and required tools. Then **Resume** to accept new work. Pausing and resuming do not start an agent.
 

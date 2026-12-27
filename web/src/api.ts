@@ -576,7 +576,6 @@ export interface Run extends WorkRefs {
   answers?: AnswerCard[]
   asked?: { count: number; open: number }
   jobs: JobSummary[]
-  wake_on_jobs: boolean
   job_wake: 'off' | 'pending' | 'queued' | 'skipped'
   job_parent: string | null
   job_followup: Pick<Run, 'id' | 'status' | 'progress' | 'input_open' | 'live_message' | 'timing' | 'cancel_requested'> | null

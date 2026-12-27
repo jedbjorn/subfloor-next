@@ -352,7 +352,7 @@
                     label={jobLabel(command)} embedded live={false}/>
                 </button>
               {/each}
-              {#if run.wake_on_jobs}<small class="dim">{wakeLabel[run.job_wake]}</small>{/if}
+              {#if run.job_wake !== 'off'}<small class="dim">{wakeLabel[run.job_wake]}</small>{/if}
             </div>
           {/if}
           {#if run.delivery && (pending || run.delivery.units?.length)}

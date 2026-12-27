@@ -58,7 +58,7 @@
     const revision = report?.revision
     const submission = action === 'send' && draft ? pending ?? {
       role: 'ADM' as const, kind: draft.kind, prompt: draft.prompt.trim(), conversation_id: null,
-      selection: models.request('ADM', draft.selection), wake_on_jobs: false,
+      selection: models.request('ADM', draft.selection),
     } : undefined
     open = busy = true
     error = ''

@@ -12,11 +12,11 @@ export function draftKey(role: Role, thread?: string, context?: string) {
 export function hasDraft(role: Role) {
   const key = draftKey(role)
   const draft = ws.drafts[key]
-  return !!(draft?.prompt || draft?.busy || draft?.wake || draft?.kind === 'build' || draft?.review || draft?.helpers || ws.pending[key])
+  return !!(draft?.prompt || draft?.busy || draft?.kind === 'build' || draft?.review || draft?.helpers || ws.pending[key])
 }
 
 export function createAskDraft(role: Role, prompt: string, selection = initialSelection(role)) {
-  return { kind: 'ask' as const, prompt, selection, wake: false, literal: true }
+  return { kind: 'ask' as const, prompt, selection, literal: true }
 }
 
 // Keep text out of browser history and leave existing drafts and retries intact.

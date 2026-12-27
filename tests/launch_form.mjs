@@ -87,7 +87,8 @@ export async function launchForm(page, url, data, shot) {
   // DEV's chat starts a fix; new work is PLN's to plan.
   assert.deepEqual(await kinds(quick), ['Quick fix'])
   assert.equal(await focused(), 'Start quick fix')
-  assert.equal(await quick.locator('.limits').innerText(), '1 model turn')
+  assert.equal(await quick.locator('.limits').innerText(), '1 model turn, plus a job follow-up if needed')
+  assert.equal(await quick.getByLabel(/Wake .* when jobs finish/).count(), 0)
   // The block is gone from the reply; the chat reads as prose.
   assert.equal(await log.locator('.markdown').last().innerText(), 'add subtracts where it should sum. One line in calculator.py.')
   assert.equal(await launched(), 0)

@@ -33,7 +33,7 @@
     error = ''
     try {
       await ws.send(key, pending ?? {
-        kind: 'ask', role: 'REV', conversation_id: null, prompt: '', wake_on_jobs: false,
+        kind: 'ask', role: 'REV', conversation_id: null, prompt: '',
         selection: models.request('REV', selection), spec_review: { document_id: doc.id, revision: doc.revision },
       })
       close()

@@ -163,8 +163,9 @@ try {
   assert.equal(calls.length, before + 2)
   assert.equal(attempts.length, 2)
   assert.deepEqual(attempts[1], attempts[0])
-  const { prompt, kind, role, conversation_id, wake_on_jobs } = attempts[1]
-  assert.deepEqual([prompt, kind, role, conversation_id, wake_on_jobs], [edited, 'ask', 'ADM', null, false])
+  const { prompt, kind, role, conversation_id } = attempts[1]
+  assert.deepEqual([prompt, kind, role, conversation_id], [edited, 'ask', 'ADM', null])
+  assert(!Object.hasOwn(attempts[1], 'wake_on_jobs'))
   await button('New chat').click()
   await ordinary.waitFor()
   assert.equal(await ordinary.inputValue(), 'Keep my existing question')

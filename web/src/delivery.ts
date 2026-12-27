@@ -54,6 +54,8 @@ export function turnText(repairs: RepairLimit, planner: Planner, maxUnits: UnitL
   return repairs ? `About ${n} model turns for a typical ${typicalRounds} review rounds` : `Up to ${n} model turns`
 }
 
+export const directTurnText = '1 model turn, plus a job follow-up if needed'
+
 export function repairText(repairs: RepairLimit | undefined, rounds = 5) {
   return repairs === 0 ? 'No automatic repair' : `Automatic repair · asks you after ${rounds} rounds`
 }

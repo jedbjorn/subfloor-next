@@ -273,7 +273,7 @@ impl Session<'_> {
               AND ((c.role IN ('ADM','OPS') AND c.project_id IS NOT NULL AND r.setup_grant IS NOT NULL)
                 OR (c.role='OPS' AND c.project_id IS NULL AND r.setup_grant IS NULL AND c.owner_login=$5))
               AND r.kind='ask' AND r.status='running' AND NOT r.cancel_requested AND NOT r.interrupted
-              AND r.job_parent IS NULL AND NOT r.wake_on_jobs AND r.setup_taken=$6 FOR UPDATE OF r FOR SHARE OF c")
+              AND r.job_parent IS NULL AND NOT r.job_follow_up AND r.setup_taken=$6 FOR UPDATE OF r FOR SHARE OF c")
             .bind(self.run).bind(&self.login).bind(self.project.as_ref().map(|p|p.id))
             .bind(self.project.as_ref().map(|p|p.grant)).bind(LOCAL).bind(self.taken)
             .fetch_optional(&mut *tx).await?.ok_or_else(stale)?;

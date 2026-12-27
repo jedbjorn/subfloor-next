@@ -27,7 +27,6 @@
       {#if request.max_units} · Up to {request.max_units} DEV units{/if}
       · {repairText(request.repairs ?? 1)} · {turnText(request.repairs ?? 1, !!request.planner && (request.kind === 'sprint' || 'concludes'), request.max_units)}
     {:else if request.kind === 'sprint'} · DEV only{/if}
-    {#if request.wake_on_jobs} · Wake {request.role} when jobs finish{/if}
   </p>
   {#if request.mixed_helpers}
     <details>

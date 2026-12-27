@@ -238,6 +238,8 @@ def exercise(h, project, fresh):
         UPDATE launch_proposals SET proposal=jsonb_build_object('kind','mini-sprint','request','Add both inputs')
             WHERE run_id='{before["id"]}';
         UPDATE runs SET delivery=NULL WHERE delivery->>'agreed'='true';
+        ALTER TABLE runs RENAME COLUMN job_follow_up TO wake_on_jobs;
+        ALTER TABLE background_jobs DROP COLUMN result_read;
         ALTER TABLE runs DROP CONSTRAINT reviewed_delivery;
         ALTER TABLE runs ADD CONSTRAINT reviewed_delivery CHECK (delivery IS NULL OR
             (kind IN ('sprint','build') AND NOT wake_on_jobs AND job_parent IS NULL AND verify<>''
@@ -249,10 +251,12 @@ def exercise(h, project, fresh):
         DROP FUNCTION handoff_offer_item(uuid);
         DROP TABLE handoff_offers;
         DELETE FROM _sqlx_migrations WHERE version BETWEEN 106 AND 108;
+        DELETE FROM _sqlx_migrations WHERE version=145;
         COMMIT;""")
     assert not count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'")
     h.launch()
     assert count("_sqlx_migrations", "version BETWEEN 106 AND 108") == 3
+    assert count("_sqlx_migrations", "version=145") == 1
     assert count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'") == 1
     for run in (going, queued):
         run = wait(run, "verified", timeout=120)

@@ -191,7 +191,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             NOT EXISTS(SELECT FROM ops_requests q WHERE q.run_id=r.id AND q.started_by<>'owner')
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND r.kind='ask' AND r.status='running' AND NOT r.cancel_requested
-           AND r.setup_taken=$3 AND NOT r.interrupted AND r.job_parent IS NULL AND NOT r.wake_on_jobs
+           AND r.setup_taken=$3 AND NOT r.interrupted AND r.job_parent IS NULL AND NOT r.job_follow_up
            AND ((c.role IN ('ADM','OPS') AND c.project_id IS NOT NULL AND r.setup_grant IS NOT NULL)
              OR (c.role='OPS' AND c.project_id IS NULL AND r.setup_grant IS NULL AND c.owner_login=$2))"
     ).bind(run).bind(LOCAL).bind(taken).fetch_optional(&mut *tx).await?.ok_or_else(denied)?;

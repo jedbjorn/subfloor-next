@@ -40,6 +40,8 @@ def check(previous, candidate, base):
     def value(query):
         return subprocess.check_output(["psql","-XAt","-v","ON_ERROR_STOP=1","-c",query],text=True,
                        env={**env,"PGHOST":str(state/"pg"),"PGDATABASE":"postgres"},timeout=15).strip()
+    def migration(version):
+        return value(f"SELECT row_to_json(m) FROM _sqlx_migrations m WHERE version={version} AND success")
     def fingerprint():
         # Compare user data and schema from this fixture's private PostgreSQL socket.
         fields = ["_sqlx_migrations", "projects", "decisions", "conversations", "runs"]
@@ -123,6 +125,14 @@ def check(previous, candidate, base):
         assert call("state?project="+p)["runs"][0]["status"] == "running"
         assert not (base / ".local/share/applications/dev.subfloor.next.local.desktop").exists()
         sql("UPDATE runs SET status='complete' WHERE prompt='Original request'")
+        # Alpha.26 already applied decision review before the job migration landed.
+        review = migration(146)
+        backfill = review and not migration(145)
+        if backfill:
+            sql(f"""UPDATE runs SET wake_on_jobs=true WHERE prompt='Original request';
+                    INSERT INTO background_jobs(project_id,owner_login,request_key,label,tree,
+                                                timeout_seconds,state,finished_at)
+                    VALUES ('{p}','local',gen_random_uuid(),'Earlier job','',5,'succeeded',now())""")
         previous_data = fingerprint()
         launcher.install_running(candidate, env, state)
     finally:
@@ -150,6 +160,16 @@ def check(previous, candidate, base):
             assert original.get("inputs")==[] and not original["input_open"]
             assert original.get("jobs")==[] and original["job_wake"]=="off"
             assert not original["lead_policy"] and not original["route_reason"]
+            if backfill:
+                assert migration(146) == review
+                assert value("SELECT job_follow_up FROM runs WHERE prompt='Original request'") == "t"
+                assert value("SELECT result_read FROM background_jobs WHERE label='Earlier job'") == "f"
+                if i == 0:
+                    follow_up = migration(145)
+                    assert follow_up
+                else:
+                    assert migration(145) == follow_up
+                    print("✓ Backfilled 0145 once, keeping the original 0146 receipt and earlier job settings.")
             other=call("state?project="+second)
             targets=call(f"projects/{second}/environments")["environments"]
             if per_project:

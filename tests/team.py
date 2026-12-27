@@ -170,7 +170,11 @@ def exercise(h, project):
         ALTER TABLE projects DROP CONSTRAINT projects_mode_check;
         UPDATE projects SET mode=CASE WHEN mode='solo' THEN 'solo' ELSE 'team' END;
         ALTER TABLE projects ADD CONSTRAINT projects_mode_check CHECK (mode IN ('solo','team'));
-    """ + (migrations / "0065_team.sql").read_text() + seat_work(migrations) + seats(migrations) + "COMMIT;")
+        -- The follow-up view in 0065 uses the column name from before 0145.
+        ALTER TABLE runs RENAME COLUMN job_follow_up TO wake_on_jobs;
+    """ + (migrations / "0065_team.sql").read_text() + seat_work(migrations) + seats(migrations) + """
+        ALTER TABLE runs RENAME COLUMN wake_on_jobs TO job_follow_up;
+        COMMIT;""")
     h.launch()
     assert roster("small") == SMALL
     assert sql(f"SELECT count(*) FROM conversations WHERE project_id='{pid}'") == chats
