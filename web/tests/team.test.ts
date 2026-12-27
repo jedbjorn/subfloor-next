@@ -23,7 +23,7 @@ test('a smaller team says what drains and lets running work finish', () => {
 
 test('chats name their seat only where the role has more than one', () => {
   assert.equal(seatLabel({ seats: small }, 'DEV', 2), 'DEV 2')
-  assert.equal(seatLabel({ seats: small }, 'REV', 1), 'REV')
+  assert.equal(seatLabel({ seats: small }, 'REV', 1), 'REV 1')
   assert.equal(seatLabel({ seats: small }, 'DEV', null), 'DEV')
   assert.equal(seatLabel({ seats: small }, 'ADM'), 'ADM')
 })

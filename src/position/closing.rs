@@ -26,35 +26,38 @@ const AT_ONCE: i64 = 3;
 /// compaction, so the note is written from the whole session.
 const AHEAD: i64 = 3;
 
-/// The person's last chat with a role: the one they last wrote in. A
-/// sprint's unit and a chat only another role wrote in are not theirs.
-macro_rules! last_chat {
-    ($and:literal) => {
-        concat!(
-            "SELECT c.id FROM conversations c
-             WHERE c.project_id=$1 AND c.owner_login=$2 AND c.role=$3 ",
-            $and,
-            " AND EXISTS(SELECT FROM runs r WHERE r.conversation_id=c.id
-                AND r.role_message IS NULL AND r.sprint_run IS NULL AND r.job_parent IS NULL)
-             ORDER BY c.updated_at DESC,c.id LIMIT 1"
-        )
-    };
-}
-
+/// The person's last chat with this specific agent. Only a turn the person
+/// wrote can make a chat a predecessor. Wakes, units and a later simultaneous
+/// submission must not change the destination while a new chat is queued.
 pub(super) async fn last(
     app: &App,
     project: Uuid,
     login: &str,
     role: &str,
     besides: Option<Uuid>,
+    lane: Option<i32>,
 ) -> sqlx::Result<Option<Uuid>> {
-    sqlx::query_scalar(last_chat!("AND c.id IS DISTINCT FROM $4"))
-        .bind(project)
-        .bind(login)
-        .bind(role)
-        .bind(besides)
-        .fetch_optional(&app.db)
-        .await
+    sqlx::query_scalar(
+        "SELECT c.id FROM conversations c
+         JOIN LATERAL (
+           SELECT r.created_at FROM runs r WHERE r.conversation_id=c.id
+             AND r.role_message IS NULL AND r.sprint_run IS NULL AND r.job_parent IS NULL
+             AND ($4::uuid IS NULL OR r.created_at < (
+                SELECT created_at FROM runs WHERE conversation_id=$4 ORDER BY created_at,id LIMIT 1))
+           ORDER BY r.created_at DESC,r.id DESC LIMIT 1
+         ) person ON true
+         WHERE c.project_id=$1 AND c.owner_login=$2 AND c.role=$3 AND c.id IS DISTINCT FROM $4
+           AND (c.role='ADM' OR c.lane=CASE WHEN $4 IS NOT NULL THEN (
+               SELECT lane FROM conversations WHERE id=$4) ELSE coalesce($5,1) END)
+         ORDER BY person.created_at DESC,c.id LIMIT 1"
+    )
+    .bind(project)
+    .bind(login)
+    .bind(role)
+    .bind(besides)
+    .bind(lane)
+    .fetch_optional(&app.db)
+    .await
 }
 
 /// A chat's latest turn, and the latest one whose session can be resumed.
@@ -124,7 +127,7 @@ pub(super) async fn request(app: &App, chat: Uuid) -> sqlx::Result<()> {
 }
 
 /// Queue the notes of chats that went quiet: each person's last chat with a
-/// role, shortly before its prompt cache expires.
+/// agent, shortly before its prompt cache expires.
 async fn quiet(app: &App) -> sqlx::Result<()> {
     let from = |provider| idle_minutes(provider).unwrap_or_default() - AHEAD;
     let until = |provider| cache_minutes(provider).unwrap_or_default();
@@ -138,7 +141,7 @@ async fn quiet(app: &App) -> sqlx::Result<()> {
            AND NOT {WRITTEN}
            AND NOT EXISTS(SELECT FROM chat_closings k WHERE k.conversation_id=c.id AND k.run_id=r.id)
            AND NOT EXISTS(SELECT FROM conversations n WHERE n.project_id=c.project_id AND n.owner_login=c.owner_login
-               AND n.role=c.role AND n.updated_at>c.updated_at AND EXISTS(SELECT FROM runs w WHERE w.conversation_id=n.id
+               AND n.role=c.role AND n.lane IS NOT DISTINCT FROM c.lane AND n.updated_at>c.updated_at AND EXISTS(SELECT FROM runs w WHERE w.conversation_id=n.id
                    AND w.role_message IS NULL AND w.sprint_run IS NULL AND w.job_parent IS NULL))
            AND EXISTS(SELECT FROM runs w WHERE w.conversation_id=c.id
                AND w.role_message IS NULL AND w.sprint_run IS NULL AND w.job_parent IS NULL)

@@ -141,6 +141,8 @@ In a full sprint, leave **DEV work units** at **Single unit** for the usual path
 
 Each unit has a task and lists the units it needs first. You can close the app. A **report** investigates a copy of the code, can run its tests, and hands findings to later work. A **build** changes the code. At least one unit must implement a change. For an investigation alone use **Ask**.
 
+Open **Agent handoffs** in the sprint chat or Review to see the numbered agent and stage for each step that started. The developer can take other work while the reviewer checks the candidate. A repair waits for the same developer, even if another developer is free. Pauses and retries preserve the assignment. A sprint leaves the agent’s **Current** interactive chat in place.
+
 Open the sprint to see each unit's execution order, dependencies, lead, time, tree and result. The unit number in the plan stays with it even if a prerequisite runs first. You can steer an editing DEV unit while it accepts input. If DEV has moved on, check the intended recipient before reusing a draft. An explicit question or interruption stops further handoffs. Earlier results and the partial candidate remain available for inspection.
 
 #### Side by side, on one branch

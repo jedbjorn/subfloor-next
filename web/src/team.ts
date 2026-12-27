@@ -1,6 +1,6 @@
 // The project's team: Solo, Small team or Large team, and the seats each mode gives.
 // A seat is a numbered lane of a role, such as DEV 2. ADM is one per project and not a seat.
-import type { Mode, Project, Role, Seat, SeatRole } from './api.ts'
+import type { AgentHistory, Mode, Project, Role, Seat, SeatRole } from './api.ts'
 
 export const teamSizes: Record<Mode, Record<SeatRole, number>> = {
   solo: { PLN: 1, DEV: 1, REV: 1 },
@@ -19,10 +19,25 @@ export function seatName(seat: Pick<Seat, 'role' | 'lane'>) {
   return seat.role + ' ' + seat.lane
 }
 
-/** DEV 2 where the role has more than one seat, else just the role. */
-export function seatLabel(project: Pick<Project, 'seats'>, role: Role, lane?: number | null) {
-  const seats = project.seats?.filter(s => s.role === role) ?? []
-  return lane && seats.length > 1 ? role + ' ' + lane : role
+/** A recorded number stays visible after shrinking to a single agent. */
+export function seatLabel(_project: Pick<Project, 'seats'>, role: Role, lane?: number | null) {
+  return lane ? role + ' ' + lane : role
+}
+
+export type Agent = { role: Role; lane?: number; state: Seat['state'] | 'former' | 'history' }
+export function sameAgent(a: { role: Role; lane?: number | null }, b: { role: Role; lane?: number | null }) {
+  return a.role === b.role && (a.lane ?? undefined) === (b.lane ?? undefined)
+}
+
+export function roster(role: Role, seats: Seat[], histories: AgentHistory[]): Agent[] {
+  if (role === 'ADM') return [{ role, state: 'open' }]
+  const rows: Agent[] = seats.filter(s => s.role === role)
+  for (const history of histories) {
+    if (history.role !== role || rows.some(s => sameAgent(s, history))) continue
+    const lane = history.lane
+    rows.push({ role, lane, state: lane ? 'former' : 'history' })
+  }
+  return rows.sort((a, b) => (a.lane ?? Infinity) - (b.lane ?? Infinity))
 }
 
 function list(names: string[]) {

@@ -17,7 +17,7 @@ WITH selected AS MATERIALIZED (
                WHEN coalesce(f.status,r.status)='blocked' THEN 1 ELSE 2 END,
           r.created_at DESC,r.id DESC LIMIT 50
 ), page AS (
- SELECT r.id,(r.reserve_held AND r.status='blocked') AS reserve_held,q.request_id,r.mixed_helpers,u.cached_input_tokens,r.skills,r.feature_id,w.work_ref,w.feature_ref,r.workload,r.provider,r.model_override,r.context_stats,r.model,r.effort,r.kind,r.conversation_id,r.created_at,r.finished_at,r.status,r.progress,r.on_hold,r.worktree,
+ SELECT r.id,r.lane,(r.reserve_held AND r.status='blocked') AS reserve_held,q.request_id,r.mixed_helpers,u.cached_input_tokens,r.skills,r.feature_id,w.work_ref,w.feature_ref,r.workload,r.provider,r.model_override,r.context_stats,r.model,r.effort,r.kind,r.conversation_id,r.created_at,r.finished_at,r.status,r.progress,r.on_hold,r.worktree,
         (r.setup_grant IS NOT NULL AND (r.setup_taken OR coalesce((r.context_stats->>'receipt')::int,0)>0)) AS setup,r.cancel_requested,CASE WHEN r.kind<>'ask' THEN
             run_clock(r) || jsonb_build_object('waits',operator_waits(r.id,r.conversation_id)) END AS timing,
         CASE WHEN $4 IS NULL AND r.delivery IS NOT NULL AND (r.status='verified' OR (r.status='running' AND r.delivery->>'stage'='merging'))
@@ -127,6 +127,18 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
  ,'handoff',CASE WHEN $4 IS NULL THEN handoff_offer_item(page.id) END
  -- What approved work meant for its Roadmap card (`delivery::card`).
  ,'card',CASE WHEN page.delivery IS NOT NULL THEN delivery_card_item(page.id) END
+ -- Actual sprint handoffs survive transitions and reload. The envelope
+ -- and its parallel units each have their own durable step history.
+ ,'assignments',CASE WHEN $4 IS NULL AND (page.kind='sprint' OR page.work_ref ? 'unit') THEN (
+    SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+        'role',s.seat,'lane',s.lane,'step',s.step,'round',s.step_round+1,
+        'unit',coalesce(w.unit,i.unit),'status',s.status))
+        ORDER BY s.created_at,s.id)
+    FROM (SELECT id,sprint_item FROM runs WHERE id=page.id OR sprint_run=page.id) e
+    JOIN runs s ON s.parent_run=e.id AND s.seat IS NOT NULL AND s.lane IS NOT NULL
+    LEFT JOIN work_items w ON w.id=e.sprint_item
+    LEFT JOIN work_items i ON i.id=s.item_id
+ ) END
  -- Units that run side by side, each with the run that builds it.
  ,'unit_runs',CASE WHEN page.kind='sprint' AND (page.delivery->>'parallel'='true' OR page.delivery ? 'branch') THEN (
     SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('unit',w.unit,'order',w.position,'title',w.title,'kind',w.kind,

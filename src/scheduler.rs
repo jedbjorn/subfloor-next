@@ -8,8 +8,8 @@
 //!   reports memory pressure; a person's own turn may start down to 1 GiB;
 //! - processors: background work waits while they are overloaded and
 //!   something is already running;
-//! - seats: a free open seat of the run's role in its project, preferring
-//!   the chat's previous seat (Solo: one turn per role at a time);
+//! - seats: one turn per named agent. Only a new assignment with no
+//!   selected agent can take any free seat of its role;
 //! - one turn per chat, as the `one_active_turn` index already holds; a
 //!   chat's compaction counts as its turn (`crate::compaction`);
 //! - none of a CLI's turns while that CLI is being updated.
@@ -275,7 +275,7 @@ pub(crate) struct Queued {
     /// The open lanes of the role in the project; None when the role takes
     /// no seat (ADM, DevOps).
     pub seats: Option<Vec<i32>>,
-    /// The seat the chat had last.
+    /// The selected or already assigned seat. Wait for this exact one.
     pub previous: Option<i32>,
     pub provider: String,
     pub class: Class,
@@ -307,6 +307,8 @@ pub(crate) enum Wait {
     /// Solo: the role has one turn at a time.
     Role(String),
     Seat(String),
+    Assigned(String, i32),
+    Unavailable(String, i32),
     Memory,
     Processor,
     Turn,
@@ -333,6 +335,10 @@ impl Wait {
             Self::Update(cli) => format!("Waiting for the {} update", cli_name(cli)),
             Self::Role(role) => format!("Waiting for {role}'s current turn"),
             Self::Seat(role) => format!("Waiting for a {role} seat"),
+            Self::Assigned(role, lane) => format!("Waiting for {role} {lane}"),
+            Self::Unavailable(role, lane) => {
+                format!("Waiting for {role} {lane} to rejoin the team")
+            }
             Self::Memory => "Waiting for memory".into(),
             Self::Processor => "Waiting for the processor".into(),
             Self::Turn => "Waiting for a free turn".into(),
@@ -375,14 +381,21 @@ fn check(
                 .filter(|r| r.role == q.role)
                 .filter_map(|r| r.lane)
                 .collect();
-            let free: Vec<i32> = open.iter().copied().filter(|l| !busy.contains(l)).collect();
-            lane = q
-                .previous
-                .filter(|l| free.contains(l))
-                .or_else(|| free.iter().min().copied());
-            if lane.is_none() {
-                return Err(Wait::Seat(q.role.clone()));
-            }
+            lane = Some(if let Some(pinned) = q.previous {
+                if !open.contains(&pinned) {
+                    return Err(Wait::Unavailable(q.role.clone(), pinned));
+                }
+                if busy.contains(&pinned) {
+                    return Err(Wait::Assigned(q.role.clone(), pinned));
+                }
+                pinned
+            } else {
+                open.iter()
+                    .copied()
+                    .filter(|l| !busy.contains(l))
+                    .min()
+                    .ok_or_else(|| Wait::Seat(q.role.clone()))?
+            });
         }
     }
     let interactive = q.class == Class::Interactive;
@@ -511,7 +524,7 @@ struct Row {
 }
 
 // A conducted envelope is never a turn: its steps are (src/conductor). A
-// step takes a seat of its own role, preferring the seat its work last had,
+// step keeps the seat previously assigned to that role in its own work,
 // and keeps its work's place in the queue, so work already running goes on
 // before work launched after it, as when it held one turn throughout. The
 // units of a sprint go in the sprint's order, at the sprint's place. The
@@ -521,11 +534,26 @@ struct Row {
 const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_at)+i.position FROM runs s
             JOIN work_items i ON i.id=e.sprint_item WHERE s.id=e.sprint_run AND e.sprint_launched),
             run_ms(e.created_at)) AS created,c.project_id,
-        coalesce(p.mode,'') AS mode,c.id AS conversation_id,coalesce(r.seat,c.role) AS role,
-        CASE WHEN r.parent_run IS NULL THEN c.lane ELSE coalesce(
-            (SELECT s.lane FROM runs s WHERE s.parent_run=r.parent_run AND s.seat=r.seat
-               AND s.lane IS NOT NULL AND s.id<>r.id ORDER BY s.created_at DESC,s.id DESC LIMIT 1),
-            CASE WHEN r.seat=c.role THEN c.lane END) END AS previous,
+        coalesce(p.mode,'') AS mode,c.id AS conversation_id,
+        CASE WHEN r.parent_run IS NULL THEN c.role ELSE coalesce(r.seat,'') END AS role,
+        coalesce(r.lane,
+          CASE WHEN r.parent_run IS NULL OR r.seat=c.role THEN c.lane END,
+          -- Siblings share an assignment, parallel units have their own
+          -- envelopes. Continuing a stopped unit keeps its previous seats.
+          (SELECT s.lane FROM runs s WHERE s.parent_run=r.parent_run AND s.seat=r.seat
+              AND s.lane IS NOT NULL ORDER BY s.created_at DESC,s.id DESC LIMIT 1),
+          CASE WHEN e.sprint_item IS NOT NULL THEN (
+            SELECT s.lane FROM runs earlier JOIN runs s ON s.parent_run=earlier.id
+            WHERE earlier.conversation_id=c.id AND earlier.sprint_item=e.sprint_item
+              AND s.seat=r.seat AND s.lane IS NOT NULL
+            ORDER BY s.created_at DESC,s.id DESC LIMIT 1) END,
+          CASE WHEN r.seat='PLN' THEN e.planner_lane END,
+          -- An agreed launch belongs to the actual agent that proposed it.
+          (SELECT coalesce(origin.lane,source.lane) FROM launch_proposals p
+            JOIN runs origin ON origin.id=p.run_id JOIN conversations source ON source.id=origin.conversation_id
+            WHERE p.launched_run=e.id AND source.role=r.seat AND source.project_id=c.project_id
+              AND source.owner_login=c.owner_login LIMIT 1)
+        ) AS previous,
         r.lane,r.provider,
         CASE WHEN e.job_parent IS NOT NULL OR EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=e.id) THEN 2
              WHEN r.delivery IS NOT NULL OR r.kind IN ('sprint','step') OR r.role_message IS NOT NULL
@@ -533,7 +561,7 @@ const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_a
              ELSE 0 END AS class,
         r.parent_run IS NOT NULL AS step,
         r.parent_run IS NOT NULL AND r.status='queued' AND work_on_hold(e) AS on_hold,
-        coalesce(team_size(p.mode,coalesce(r.seat,c.role))>0,false) AS seated
+        ((r.parent_run IS NULL OR r.seat IS NOT NULL) AND team_size(p.mode,coalesce(r.seat,c.role))>0) AS seated
     FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id) JOIN conversations c ON c.id=e.conversation_id
     LEFT JOIN projects p ON p.id=c.project_id
     WHERE (r.status='running' OR (r.status='queued' AND NOT r.cancel_requested)) AND NOT r.conducted
@@ -1113,11 +1141,23 @@ mod tests {
     }
 
     #[test]
-    fn seats_prefer_the_previous_one_and_skip_draining_ones() {
+    fn assignments_wait_for_their_exact_open_seat() {
         let mut first = queued(1, 1, "DEV", Class::Interactive);
         first.previous = Some(2);
         let out = admit(&limits(4), &[], &[first.clone()]);
         assert_eq!(out.admit, vec![(first.id, Some(2))]);
+        let occupied = [running(&first, Some(2))];
+        let blocked = admit(&limits(4), &occupied, std::slice::from_ref(&first));
+        assert_eq!(
+            blocked.held,
+            vec![(first.id, Wait::Assigned("DEV".into(), 2))]
+        );
+        first.seats = Some(vec![1]);
+        let closed = admit(&limits(4), &[], std::slice::from_ref(&first));
+        assert_eq!(
+            closed.held,
+            vec![(first.id, Wait::Unavailable("DEV".into(), 2))]
+        );
         // DEV 2 is draining: only DEV 1 is open, and it is busy.
         let mut second = queued(2, 1, "DEV", Class::Interactive);
         second.seats = Some(vec![1]);

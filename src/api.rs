@@ -256,54 +256,8 @@ pub async fn state(
     .bind(&login)
     .fetch_all(db)
     .await?;
-    // Reserve a slot for the selected chat without sorting every thread.
-    // Pick its latest turn before looking up the label. Keep the unique run
-    // lookup separate from the scope checks even without label statistics.
-    let rows=sqlx::query_as::<_,(Uuid,Value)>("WITH threads AS (
-        (SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS' AND id IS DISTINCT FROM $3
-         ORDER BY updated_at DESC LIMIT (CASE WHEN $3::uuid IS NULL THEN 500 ELSE 499 END))
-        UNION ALL
-        SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS' AND id=$3)
-        SELECT c.id,(to_jsonb(c)-'owner_login')||jsonb_strip_nulls(to_jsonb(last_turn))||jsonb_strip_nulls(to_jsonb(added)) FROM threads c
-        JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
-        JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,CASE WHEN status='running' THEN id END AS running_id,paused,
-            CASE WHEN NOT question_set_aside THEN question END AS question,
-            CASE WHEN input_open THEN (SELECT q.id FROM pending_questions q WHERE q.run_id=r.id) END AS live_question_id,
-            (SELECT nullif(count(*),0) FROM questions q WHERE q.conversation_id=c.id AND q.status='open') AS open_questions,
-            CASE WHEN input_open AND live_message<>'' THEN left(live_message,240)
-                 WHEN status IN ('queued','running','blocked','failed','cancelled') THEN left(progress,240)
-                 WHEN length(answer)>480 THEN left(answer,240)||E'\n…\n'||right(answer,240)
-                 ELSE answer END AS preview
-            FROM (SELECT id,job_parent,status,kind,(setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0)) AS setup,
-                         question_set_aside,question,input_open,live_message,progress,answer,
-                         CASE WHEN status='blocked' AND delivery IS NULL AND resume_at IS NOT NULL THEN true END AS paused
-                  FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) r
-            LEFT JOIN LATERAL (
-                SELECT * FROM work_references WHERE run_id=coalesce(r.job_parent,r.id) LIMIT 1
-            ) w ON w.conversation_id=c.id AND w.project_id=c.project_id AND w.owner_login=c.owner_login
-        ) last_turn ON true
-        CROSS JOIN LATERAL (SELECT nullif(count(*) FILTER (WHERE kind='picture'),0) AS pictures,
-            nullif(count(*) FILTER (WHERE kind<>'picture'),0) AS files FROM chat_files
-            WHERE conversation_id=c.id AND spec_id IS NULL) added
-        ORDER BY c.updated_at DESC")
-        .bind(&login).bind(pid).bind(selected).fetch_all(db).await?;
-    if let Some(cid) = selected
-        && !rows.iter().any(|r| r.0 == cid)
-    {
-        return Err(unavailable_link());
-    }
-    let cid = selected.or_else(|| rows.first().map(|r| r.0));
-    let chats: Vec<Uuid> = rows.iter().map(|r| r.0).collect();
-    let mut git = crate::github::overview::chats(&app, &login, &chats).await?;
-    let threads: Vec<_> = rows
-        .into_iter()
-        .map(|(id, mut chat)| {
-            if let Some(git) = git.remove(&id) {
-                chat["git"] = json!(git);
-            }
-            chat
-        })
-        .collect();
+    let (cid, threads) = chat_index(&app, &login, pid, selected, None).await?;
+    let agent_history = crate::team::histories(db, pid, &login).await?;
     let decisions = sqlx::query_scalar::<_, Value>(
         "SELECT to_jsonb(d)-'later_changed'||jsonb_build_object('number',n.number,'title',decision_title(d.body),
              'author',credit(d.author,NULL,(SELECT sole_member($1)),$3),
@@ -370,7 +324,7 @@ pub async fn state(
         None
     };
     Ok(Json(
-        json!({"build":crate::server_update::running(),"update_result":update_result,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,
+        json!({"build":crate::server_update::running(),"update_result":update_result,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,"agent_history":agent_history,
         "decisions":decisions,"team_work":team_work,"release":release,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
         "commands_default":crate::commands::server_default(db).await?,
@@ -381,6 +335,111 @@ pub async fn state(
         "runs":runs,"linked_run":linked_run,"sprints":sprints,
         "mini_sprints":minis,"server_ms":now,"questions":questions,"questions_mark":mark}),
     ))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct HistoryPage {
+    role: String,
+    lane: Option<i32>,
+    before: Option<Uuid>,
+}
+
+/// A separate, indexed cursor only when a history is longer than the
+/// project-wide recent window. It never loads a transcript or takes Current.
+pub(crate) async fn history_page(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(id): Path<Uuid>,
+    Query(page): Query<HistoryPage>,
+) -> Api {
+    access(&app, id, &login, false).await?;
+    Ok(Json(json!(
+        chat_index(&app, &login, Some(id), None, Some(page))
+            .await?
+            .1
+    )))
+}
+
+async fn chat_index(
+    app: &App,
+    login: &str,
+    pid: Option<Uuid>,
+    selected: Option<Uuid>,
+    page: Option<HistoryPage>,
+) -> Api<(Option<Uuid>, Vec<Value>)> {
+    // Reserve a slot for the selected chat without sorting every thread.
+    // Rare off-page histories use the exact same scoped previews and links.
+    let with = if page.is_some() {
+        "WITH threads AS (
+            SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS'
+              AND role=$3 AND coalesce(lane,0)=coalesce($4,0)
+              AND ($5::uuid IS NULL OR (updated_at,id)<(
+                SELECT updated_at,id FROM conversations WHERE owner_login=$1 AND project_id=$2
+                  AND role=$3 AND coalesce(lane,0)=coalesce($4,0) AND id=$5))
+            ORDER BY updated_at DESC,id DESC LIMIT 200)"
+    } else {
+        "WITH threads AS (
+        (SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS' AND id IS DISTINCT FROM $3
+         ORDER BY updated_at DESC LIMIT (CASE WHEN $3::uuid IS NULL THEN 500 ELSE 499 END))
+        UNION ALL
+        SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS' AND id=$3)"
+    };
+    let sql = with.to_owned()+"
+        SELECT c.id,(to_jsonb(c)-'owner_login')||CASE WHEN h.conversation_id IS NOT NULL THEN jsonb_build_object('current',true) ELSE '{}'::jsonb END||jsonb_strip_nulls(to_jsonb(last_turn))||jsonb_strip_nulls(to_jsonb(added)) FROM threads c
+        JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+        LEFT JOIN current_chats h ON h.conversation_id=c.id AND h.project_id=c.project_id
+            AND h.login=c.owner_login AND h.role=c.role AND h.lane=c.lane
+        JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,CASE WHEN status='running' THEN id END AS running_id,paused,
+            CASE WHEN NOT question_set_aside THEN question END AS question,
+            CASE WHEN input_open THEN (SELECT q.id FROM pending_questions q WHERE q.run_id=r.id) END AS live_question_id,
+            (SELECT nullif(count(*),0) FROM questions q WHERE q.conversation_id=c.id AND q.status='open') AS open_questions,
+            CASE WHEN input_open AND live_message<>'' THEN left(live_message,240)
+                 WHEN status IN ('queued','running','blocked','failed','cancelled') THEN left(progress,240)
+                 WHEN length(answer)>480 THEN left(answer,240)||E'\n…\n'||right(answer,240)
+                 ELSE answer END AS preview
+            FROM (SELECT id,job_parent,status,kind,(setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0)) AS setup,
+                         question_set_aside,question,input_open,live_message,progress,answer,
+                         CASE WHEN status='blocked' AND delivery IS NULL AND resume_at IS NOT NULL THEN true END AS paused
+                  FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) r
+            LEFT JOIN LATERAL (
+                SELECT * FROM work_references WHERE run_id=coalesce(r.job_parent,r.id) LIMIT 1
+            ) w ON w.conversation_id=c.id AND w.project_id=c.project_id AND w.owner_login=c.owner_login
+        ) last_turn ON true
+        CROSS JOIN LATERAL (SELECT nullif(count(*) FILTER (WHERE kind='picture'),0) AS pictures,
+            nullif(count(*) FILTER (WHERE kind<>'picture'),0) AS files FROM chat_files
+            WHERE conversation_id=c.id AND spec_id IS NULL) added
+        ORDER BY c.updated_at DESC,c.id DESC";
+    let query = sqlx::query_as::<_, (Uuid, Value)>(&sql)
+        .bind(login)
+        .bind(pid);
+    let rows = if let Some(page) = page {
+        query
+            .bind(page.role)
+            .bind(page.lane)
+            .bind(page.before)
+            .fetch_all(&app.db)
+            .await?
+    } else {
+        query.bind(selected).fetch_all(&app.db).await?
+    };
+    if let Some(cid) = selected
+        && !rows.iter().any(|r| r.0 == cid)
+    {
+        return Err(unavailable_link());
+    }
+    let cid = selected.or_else(|| rows.first().map(|r| r.0));
+    let chats: Vec<Uuid> = rows.iter().map(|r| r.0).collect();
+    let mut git = crate::github::overview::chats(app, login, &chats).await?;
+    let threads: Vec<_> = rows
+        .into_iter()
+        .map(|(id, mut chat)| {
+            if let Some(git) = git.remove(&id) {
+                chat["git"] = json!(git);
+            }
+            chat
+        })
+        .collect();
+    Ok((cid, threads))
 }
 
 async fn turns(
@@ -657,6 +716,10 @@ pub struct Turn {
     prompt: String,
     kind: String,
     role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lane: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    planner_lane: Option<i32>,
     selection: Option<crate::models::Selection>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mixed_helpers: Option<Vec<crate::helpers::Choice>>,
@@ -967,6 +1030,8 @@ impl Turn {
             prompt,
             kind: "build".into(),
             role: None,
+            lane: None,
+            planner_lane: None,
             selection: Some(lead),
             reviewer: Some(crate::models::Selection::medium(None)),
             planner: None,
@@ -1114,20 +1179,17 @@ pub(crate) async fn enqueue(
         return Err(bad("A quick start begins a new chat."));
     }
     let (cid, role) = if let Some(cid) = t.conversation_id {
-        let (cid, role, closed) = sqlx::query_as::<_, (Uuid, String, bool)>(
-            "UPDATE conversations SET updated_at=now() WHERE id=$1 AND project_id=$2
-            AND owner_login=$3 AND role<>'OPS' RETURNING id,role,closed_at IS NOT NULL",
+        // The next actual submission reopens a closed transcript in the
+        // same transaction as the turn. Browsing it never reopens anything.
+        let (cid, role) = sqlx::query_as::<_, (Uuid, String)>(
+            "UPDATE conversations SET updated_at=now(),closed_at=NULL WHERE id=$1 AND project_id=$2
+            AND owner_login=$3 AND role<>'OPS' RETURNING id,role",
         )
         .bind(cid)
         .bind(id)
         .bind(login)
         .fetch_one(&mut **tx)
         .await?;
-        if closed && !t.returns {
-            return Err(conflict(
-                "This chat is closed. Open it again to write here.",
-            ));
-        }
         (cid, role)
     } else {
         let role = t.role.as_deref().unwrap_or("DEV");
@@ -1176,7 +1238,17 @@ pub(crate) async fn enqueue(
     if (t.kind != "ask" && role != "DEV") || (t.kind == "sprint" && !team(&mode)) {
         return Err(bad("Build with DEV. Sprints require Team mode."));
     }
-    crate::team::seat(tx, cid).await?;
+    if !t.mini {
+        crate::team::seat(tx, cid, t.lane, t.returns).await?;
+    }
+    if let Some(lane) = t.planner_lane
+        && (t.kind!="sprint" || t.planner.is_none()
+        || !sqlx::query_scalar::<_,bool>(
+            "SELECT EXISTS(SELECT FROM project_seats WHERE project_id=$1 AND role='PLN' AND lane=$2 AND state='open')"
+        ).bind(id).bind(lane).fetch_one(&mut **tx).await?)
+    {
+        return Err(conflict("Select an available planner for this sprint."));
+    }
     let feature_id = if t.conversation_id.is_some() {
         let (linked, last, active) = sqlx::query_as::<_, (Option<Uuid>, Uuid, bool)>(
             "SELECT feature_id,id,status IN ('running','queued') FROM runs
@@ -1298,12 +1370,12 @@ pub(crate) async fn enqueue(
         .and_then(|plan| plan.decision_ids.as_deref())
         .unwrap_or_default();
     sqlx::query("INSERT INTO runs
-        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up)
+        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane)
         SELECT $1,$2,$3,$4,$5,$6,$7,p.machine_id,p.environment_revision,e.packs,e.pack_versions,e.revit_year,$9,$10,$11,
-               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16
+               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16,$17
         FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
         WHERE p.id=$8 RETURNING id")
-        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken).bind(job_follow_up)
+        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken).bind(job_follow_up).bind(t.planner_lane)
         .fetch_one(&mut **tx).await?;
     let to = crate::files::Message {
         project: id,

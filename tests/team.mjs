@@ -1,7 +1,7 @@
 // Run through integration.py --team: a Small team project with DEV 1 busy and DEV 2 queued.
 import { strict as assert } from 'node:assert'
 
-export async function team(page, url, { project, first, second }) {
+export async function team(page, url, { project, first, second, phase, a, b, c }) {
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
   const control = page.getByRole('group', { name: 'Project mode' })
   const field = page.locator('.field').filter({ has: control })
@@ -19,6 +19,100 @@ export async function team(page, url, { project, first, second }) {
     const overflow = await page.locator('.rail, .rail button, form .field')
       .evaluateAll(rows => rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName))
     assert.deepEqual(overflow, [])
+  }
+  const seat = (name, scope = rail) => scope.getByRole('button', { name: new RegExp('^' + name + '\\b') })
+  const chat = id => url + '/?tab=chats&project=' + project + '&conversation=' + id
+  const box = page.getByLabel('Message', { exact: true })
+  const items = page.locator('.threads .item')
+  const urlFor = id => page.waitForURL(u => u.searchParams.get('conversation') === id)
+  const opened = []
+  page.on('request', r => {
+    if (r.method() === 'POST' && /\/(new-chat|runs|compact|reopen)$/.test(r.url())) opened.push(r.url())
+  })
+  if (phase === 'empty') {
+    await page.goto(chat(a))
+    await items.locator('.current').waitFor()
+    await box.fill('Private answer draft')
+    for (let i = 0; i < 2; i++) {
+      await seat('PLN 2').press('Enter')
+      await page.getByText('No chats with PLN 2 yet.').waitFor()
+      assert.equal(await box.inputValue(), i ? 'Second agent draft' : '')
+      if (!i) {
+        await box.fill('Second agent draft')
+        await page.locator('.composer input[type=file]').setInputFiles({
+          name: 'only-two.txt', mimeType: 'text/plain', buffer: Buffer.from('local draft'),
+        })
+      }
+      await page.getByText('only-two.txt').first().waitFor()
+      await seat('PLN 1').click()
+      await urlFor(a)
+      assert.equal(await box.inputValue(), 'Private answer draft')
+      assert.equal(await page.getByText('only-two.txt').count(), 0)
+    }
+    await page.goBack()
+    await page.getByText('No chats with PLN 2 yet.').waitFor()
+    assert.equal(await box.inputValue(), 'Second agent draft')
+    await page.reload()
+    await page.getByText('No chats with PLN 2 yet.').waitFor()
+    assert.deepEqual(opened, [])
+    return
+  }
+  if (phase === 'history') {
+    await page.goto(chat(a))
+    await seat('PLN 2').click()
+    await urlFor(b)
+    await items.filter({ hasText: 'Common phrase newer' }).waitFor()
+    assert.equal(await items.count(), 2)
+    assert.equal(await rail.locator('.seat[aria-pressed=true]').count(), 1)
+    assert.notEqual(await seat('PLN 2').evaluate(el => getComputedStyle(el).boxShadow), 'none')
+    const search = page.getByRole('searchbox', { name: 'Search chats' })
+    await search.fill('Common phrase')
+    assert.equal(await items.count(), 2)
+    assert.equal(await page.locator('.history .pane-bar small').innerText(), '2')
+    await search.fill('newer')
+    assert.equal(await items.count(), 1)
+    await urlFor(b)
+    await box.fill('Draft for the older chat')
+    await items.first().click()
+    await urlFor(c)
+    await items.filter({ hasText: 'newer' }).locator('.current').waitFor()
+    assert.equal(await box.inputValue(), '')
+    await page.goBack()
+    await urlFor(b)
+    await items.filter({ hasText: 'older' }).locator('.current').waitFor()
+    assert.equal(await box.inputValue(), 'Draft for the older chat')
+    // A second foreground link wins Current. A background refresh must
+    // neither navigate the first window nor take the marker back.
+    const other = await page.context().browser().newPage()
+    try {
+      await other.goto(chat(c))
+      await items.filter({ hasText: 'newer' }).locator('.current').waitFor()
+      await urlFor(b)
+      assert.equal(await box.inputValue(), 'Draft for the older chat')
+    } finally { await other.close() }
+    await seat('PLN 1').click()
+    await urlFor(a)
+    await items.filter({ hasText: 'Common phrase one' }).getByText('Closed').waitFor()
+    assert.equal(await items.count(), 1)
+    await seat('PLN 2').click()
+    await urlFor(c)
+    await page.reload()
+    await items.filter({ hasText: 'newer' }).locator('.current').waitFor()
+    await rail.getByRole('button', { name: /PLN.*Unnumbered/ }).click()
+    await page.locator('.chatbar h3').getByText('Unnumbered planner').waitFor()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await button('Back to chats').click()
+    const mobile = page.getByLabel('Filter by role')
+    await seat('PLN 2', mobile).click()
+    await items.filter({ hasText: 'older' }).waitFor()
+    assert.equal(await items.count(), 2)
+    await items.filter({ hasText: 'older' }).click()
+    await urlFor(b)
+    assert.equal(await page.locator('.chatbar .code').innerText(), 'PLN 2')
+    assert.equal(await box.inputValue(), '')
+    assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+    assert.deepEqual(opened, [])
+    return
   }
   const settings = url + '/?tab=settings&project=' + project
   const notice = 'DEV 2 finishes its work, then closes. Chats stay.'
@@ -51,20 +145,24 @@ export async function team(page, url, { project, first, second }) {
   const draining = rail.locator('.seat.draining')
   await draining.filter({ hasText: 'DEV 2' }).waitFor()
   assert.equal(await draining.count(), 1)
-  assert.deepEqual(await rail.locator('.seat .name').allTextContents(), ['DEV 1', 'DEV 2'])
-  await rail.getByRole('img', { name: 'Draining' }).waitFor()
+  for (const role of ['Planners', 'Developers', 'Reviewers']) {
+    await rail.getByRole('heading', { name: role }).waitFor()
+  }
+  await draining.getByText('Draining').waitFor()
+  await seat('PLN 1').waitFor()
+  await seat('REV 1').waitFor()
+  assert.equal(await button('New chat').isDisabled(), true)
   assert.equal(await page.locator('.chatbar .code').innerText(), 'DEV 2')
-  const items = page.locator('.threads .item')
   await items.filter({ hasText: 'Long running import check' }).locator('.code', { hasText: 'DEV 2' }).waitFor()
-  await items.filter({ hasText: 'Long running export check' }).locator('.code', { hasText: 'DEV 1' }).waitFor()
-  assert.equal(await button('PLN', rail).count(), 1)
+  assert.equal(await items.filter({ hasText: 'Long running export check' }).count(), 0)
+  assert.equal(await button('PLN', rail).count(), 0)
   await fits()
   await capture(page.locator('aside.sidebar'), 'roster-dark')
   await theme('Light')
   await draining.waitFor()
   await capture(page.locator('aside.sidebar'), 'roster-light')
   // A seat opens its latest chat.
-  await rail.locator('.seat').filter({ hasText: 'DEV 1' }).click()
+  await seat('DEV 1').click()
   await page.waitForURL(u => u.searchParams.get('conversation') === first)
   assert.equal(await page.locator('.chatbar .code').innerText(), 'DEV 1')
   assert.match(await rail.locator('.mode').innerText(), /^solo$/i)

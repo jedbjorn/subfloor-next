@@ -20,6 +20,7 @@ type Location = {
   conversation?: string
   turn?: string
   draft?: Role
+  lane?: number
   review?: string
   integration?: '1'
   output?: string
@@ -69,7 +70,7 @@ export type BuildReview = {
 }
 export type Assignment = {
   launch?: Launch
-  prompt: string; kind: Kind; role: Role; conversation_id: string | null
+  prompt: string; kind: Kind; role: Role; conversation_id: string | null; lane?: number; planner_lane?: number
   sprint_go?: { number: number; user: string; from_run?: string }
   spec_review?: Run['spec_review']
   mixed_helpers?: HelperChoice[]
@@ -110,12 +111,13 @@ function readLocation(): Location {
   const params = new URLSearchParams(location.search)
   const tab = tabs.find(t => t.toLowerCase() === params.get('tab')) ?? 'Chats'
   const linked = !!(params.get('review') || params.get('output'))
-  const draft = linked ? undefined : allRoles.find(r => r === params.get('draft'))
+  const draft = linked || params.has('conversation') ? undefined : allRoles.find(r => r === params.get('draft'))
   const settings = params.get('settings')
   return {
     tab, draft,
-    inbox: tab === 'Chats' && !draft && !linked && (params.get('inbox') === '1' ||
-      (compact.current && !params.has('conversation'))) ? '1' : undefined,
+    lane: draft && draft !== 'ADM' && /^[1-9]$/.test(params.get('lane') ?? '') ? Number(params.get('lane')) : undefined,
+    inbox: tab === 'Chats' && !linked && (params.get('inbox') === '1' ||
+      (compact.current && !draft && !params.has('conversation'))) ? '1' : undefined,
     settings: settings === 'presets' || settings === 'skills' || settings === 'members' || settings === 'github' || settings === 'connections' || settings === 'tokens' || settings === 'releases' ? settings : undefined,
     preset: params.get('preset') || undefined,
     admin: adminViews.find(t => t === params.get('admin')),
@@ -148,7 +150,7 @@ function readLocation(): Location {
 function href(route: Location) {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(route)) {
-    if (value) params.set(key, key === 'tab' ? value.toLowerCase() : value)
+    if (value) params.set(key, key === 'tab' ? String(value).toLowerCase() : String(value))
   }
   return '?' + params
 }
@@ -166,6 +168,8 @@ class Workspace {
   receivedAt = $state(0)
   route = $state.raw<Location>(readLocation())
   private link = openedLink()
+  private entering = !!(this.link?.conversation || this.link?.review || this.link?.output)
+  private writing = Promise.resolve()
   plan = $state.raw<Plan>(emptyPlan)
   private listening = $state(false)
   stale = $state(false)
@@ -178,6 +182,14 @@ class Workspace {
   project = $derived(this.data?.projects.find(p => p.id === this.data?.project_id))
   thread = $derived(this.route.draft ? undefined : this.data?.conversations.find(t => t.id === this.data?.conversation_id))
   role = $derived(this.thread?.role ?? this.route.draft ?? 'DEV')
+  lane = $derived(this.thread ? this.thread.lane ?? undefined : this.role === 'ADM' ? undefined : this.route.lane ?? 1)
+  available = $derived(!this.lane || !!this.project?.seats?.some(s => s.role === this.role && s.lane === this.lane && s.state === 'open'))
+
+  /** Quick starts stay on the selected agent for that role. */
+  draftLane(role: Role) {
+    return role === 'ADM' ? undefined : this.role === role && this.available ? this.lane ?? 1 : 1
+  }
+
   /** When New chat was last pressed, for the moment the new chat opens with. */
   opened = $state(-Infinity)
   /** A person asked for a new chat: the model choice opens over it, once. */
@@ -346,6 +358,7 @@ class Workspace {
         conversation: draft ? undefined : data.conversation_id ?? undefined,
       }
       history.replaceState(history.state, '', href(this.route))
+      this.rememberEntry()
     } catch (e) {
       if (request.signal.aborted) return
       // Keep the current chat (including the keyboard and draft) mounted
@@ -369,7 +382,28 @@ class Workspace {
     }
   }
 
+  // Only an explicit transition into the foreground transcript can move
+  // Current. Server refreshes, drafts, inbox previews and inactive windows
+  // never compete with another window for that marker.
+  private rememberEntry() {
+    if (!this.entering || document.hidden) return
+    this.entering = false
+    const { tab, conversation, draft, inbox, global, research, ops } = this.route
+    if (tab !== 'Chats' || draft || global || research || ops || (compact.current && inbox) ||
+        !conversation || this.thread?.id !== conversation || !this.thread.lane) return
+    this.writing = this.writing.then(async () => {
+      await api('/conversations/' + conversation + '/current', {}, AbortSignal.timeout(10_000))
+      if (!this.connected) this.changed()
+    }).catch(() => {
+      if (this.route.conversation === conversation) this.changed()
+    })
+  }
+
   private routeTo(next: Location) {
+    this.entering = next.tab === 'Chats' && !!(next.conversation || next.review || next.output)
+      && (this.route.conversation !== next.conversation || this.route.project !== next.project ||
+        this.route.tab !== next.tab || !!this.route.draft || !!this.route.inbox ||
+        !!(next.review && next.review !== this.route.review) || !!(next.output && next.output !== this.route.output))
     // Going to another project is the person using it.
     if (this.data && next.project && next.project !== this.route.project) used(this.data.user, next.project)
     // Remember the underlying page in this window. A project switch should
@@ -386,6 +420,7 @@ class Workspace {
     this.route = next
     if (needsData) this.loading = true
     if (needsData || (linkChanged && this.request)) void this.refresh()
+    else this.rememberEntry()
   }
 
   navigate(next: Partial<Location>) {
@@ -403,6 +438,7 @@ class Workspace {
       ...(next.research ? { global: undefined, ops: undefined } : {}),
       ...(next.tab ? { ops: undefined, decision: undefined, filter: undefined, feature: undefined, flag: undefined, doc: undefined, inbox: undefined,
         settings: undefined, preset: undefined, admin: undefined, target: undefined, outputs: undefined } : {}), ...next }
+    if (!route.draft || route.draft === 'ADM') route.lane = undefined
     this.openLocation(route)
   }
 
@@ -441,25 +477,35 @@ class Workspace {
   }
 
   showInbox() {
-    this.navigate({ tab: 'Chats', inbox: '1', draft: undefined, context: undefined })
+    this.navigate({ tab: 'Chats', inbox: '1' })
   }
 
   openThread(conversation: string, review?: string, project = this.route.project) {
+    const same = conversation === this.route.conversation && this.route.tab === 'Chats' && !this.route.inbox
     this.navigate({ tab: 'Chats', project, conversation, review, draft: undefined, context: undefined,
       stream: project === this.route.project ? this.route.stream : undefined })
+    if (same && !this.loading && !review) {
+      this.entering = true
+      this.rememberEntry()
+    }
   }
 
-  newChat(draft: Role, context?: string) {
+  /** Empty-agent navigation is passive, including on Back and reload. */
+  selectEmpty(draft: Role, lane?: number) {
+    this.opened = -Infinity
+    this.asked = false
+    this.navigate({ tab: 'Chats', draft, lane, conversation: undefined, context: undefined })
+  }
+
+  newChat(draft: Role, context?: string, lane = this.draftLane(draft)) {
     this.opened = performance.now()
-    this.navigate({ tab: 'Chats', draft, conversation: undefined, context })
-    // The person's last chat with this role writes down where it stopped, in
-    // the background. The new one is open either way.
-    if (this.project) void api('/projects/' + this.project.id + '/new-chat', { role: draft }).catch(() => {})
+    this.navigate({ tab: 'Chats', draft, lane, conversation: undefined, context })
+    if (this.project) void api('/projects/' + this.project.id + '/new-chat', { role: draft, lane }).catch(() => {})
   }
 
   /** New chat as the person's own click. Quick starts, links and hand-offs bring their preset and use `newChat`. */
-  askNewChat(draft: Role, context?: string) {
-    this.newChat(draft, context)
+  askNewChat(draft: Role, context?: string, lane = this.draftLane(draft)) {
+    this.newChat(draft, context, lane)
     this.asked = true
   }
 
@@ -563,13 +609,16 @@ class Workspace {
       throw new Error('Couldn’t confirm delivery.')
     }
     delete this.pending[key]
-    if (project !== this.project?.id || locationKey() !== origin) return
+    if (project !== this.project?.id || locationKey() !== origin) return result.conversation_id
     if (kind === 'sprint') {
-      this.navigate({ tab: 'Sprints', conversation: result.conversation_id, draft: undefined, context: undefined })
+      // A sprint's envelope has its own chat. Launching it must not replace
+      // the interactive draft or transcript the person returns to.
+      this.navigate({ tab: 'Sprints' })
     } else if (dedicated || (role === this.role && conversation_id === (this.thread?.id ?? null))) {
       this.openThread(result.conversation_id)
     }
     if (!this.loading) void this.refresh()
+    return result.conversation_id
   }
 
   start() {

@@ -73,13 +73,21 @@ The screens say which applies: **Project**, **Global** or **Suggested**. A chang
 
 ## Pick up where you left off
 
-Start a new chat whenever you like and write **continue**. Your last chat with that role leaves a short note of what was in hand, by record number. The new chat reads it with each record's current title and state, the work under way, what just finished, the questions still open for you and the flags that wait for you or are urgent. It opens the records your message needs.
+Start a new chat whenever you like and write **continue**. Your preceding chat with the same numbered agent leaves a short note of what was in hand, by record number. The new chat reads it with each record's current title and state, the work under way, what just finished, the questions still open for you and the flags that wait for you or are urgent. It opens the records your message needs.
 
-The note is only a pointer. What is worth keeping belongs in the project's records. A chat still at work leaves its note when it is done, and the new chat gets it then. Without a note, such as at your provider's limit, a new chat starts with the project's facts alone. Only you, with that role, get the note.
+The note is only a pointer. What is worth keeping belongs in the project's records. A chat still at work leaves its note when it is done, and the new chat gets it then. Without a note, such as at your provider's limit, a new chat starts with the project's facts alone. Only you and that agent get the note. For example, opening a new chat with PLN 2 never asks PLN 1 for a note. Selecting an agent or browsing an old chat uses no model turn.
 
 ## Find the right conversation
 
-In **Chats**, choose a role and select **New chat**, then [a preset or a model](models.md#choose-a-lead). Each chat keeps its own history. A new chat knows [where the last one stopped](#pick-up-where-you-left-off). Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-questions) for an agent's questions or **Reply in chat** if reviewed work stopped. To dismiss a recent issue, check its box or open it.
+In **Chats**, select a numbered agent under **Planners**, **Developers** or **Reviewers**. The raised card shows your selection. Its history includes closed chats, most recent first. Search and the count apply to that agent. On a phone, use **Back to chats**, pick an agent and open a conversation.
+
+**Current** marks the conversation you return to for that agent. It’s personal to you in this project. The highlighted row shows which transcript is open in this window. Enter an older chat or follow its result link to move **Current**. A search, preview, unsent draft or background reply leaves the marker in place.
+
+Choose **New chat** and [a preset or a model](models.md#choose-a-lead) to start with the selected agent. A new chat knows [where the preceding one stopped](#pick-up-where-you-left-off). Drafts and unsent files stay with their chat or new-chat draft in this window. Returning to a closed transcript lets you write immediately. Sending a compatible follow-up resumes that chat's own session.
+
+Each numbered agent handles one turn at a time. If PLN 2 is busy, your next message in another PLN 2 chat waits for PLN 2. A different agent can keep working. Each DEV chat has its own worktree. Older chats without a recorded number are under **Unnumbered**. **Draining** and **Former** agents keep their history. Choose an available agent for new work.
+
+Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-questions) for an agent's questions or **Reply in chat** if reviewed work stopped. To dismiss a recent issue, check its box or open it.
 
 | What you need | Where to start |
 | --- | --- |
@@ -118,7 +126,7 @@ The server owner can add a project. Choose **Existing repo** and enter its path 
 
 Coming from original Subfloor? [Transfer your selected project knowledge](admin.md#transfer-v1-project-knowledge) before starting a conversation.
 
-**Solo** includes one PLN, one DEV and one REV chat seat, ADM, direct work, mini-sprints and independent review. Each role has its own turn, so a question to PLN need not wait for DEV. A team adds more seats and full sprints, even for one person: **Small team** has 1 PLN, 2 DEV and 1 REV, **Large team** 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose **Settings → General → Project mode**, then **Save changes**. Grow or shrink by switching mode. A new project starts with the [team set for new projects](#set-defaults-for-every-project). A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the role list to open project settings.
+**Solo** includes one PLN, one DEV and one REV chat seat, ADM, direct work, mini-sprints and independent review. Each role has its own turn, so a question to PLN need not wait for DEV. A team adds more seats and full sprints, even for one person: **Small team** has 1 PLN, 2 DEV and 1 REV, **Large team** 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose **Settings → General → Project mode**, then **Save changes**. Grow or shrink by switching mode. A new project starts with the [team set for new projects](#set-defaults-for-every-project). A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the agent list to open project settings.
 
 **Settings → General → Commands** chooses **Approve for me** or **Full access** for the project, or follows the [global default](#set-defaults-for-every-project). See [command access](models.md#command-access).
 

@@ -216,6 +216,8 @@ def exercise(h, project, fresh):
     allow(n3)
     done = finished(run, 60)
     assert merged() == [n1, n2, n3] and notes() == ["one.txt", "shared.txt", "three.txt", "two.txt"]
+    assert {(s["unit"], s["lane"]) for s in done["assignments"] if s["step"] == "develop" and s.get("unit") in (1, 2)} == {
+        (1, now[1]["lane"]), (2, now[2]["lane"])}
     assert done["delivery"]["stage"] == "concluded" and done["delivery"]["merged"] == git("rev-parse", "main")
     assert f"All units are merged: #{n1} #{n2} #{n3}. Files: one.txt shared.txt three.txt two.txt." in done["answer"], done["answer"]
     report = request("runs/" + run["id"] + "/report", raw=True)[1].decode()
