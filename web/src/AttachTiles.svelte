@@ -28,7 +28,7 @@
         </div>
       {/if}
     {/each}
-    {#if told && files.ready.length}<span class="told">Deleted when this chat closes.</span>{/if}
+    {#if told && files.ready.length}<span class="told">Sent files are deleted when this chat closes, including automatically when work is done.</span>{/if}
   </div>
 {/if}
 

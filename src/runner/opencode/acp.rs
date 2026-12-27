@@ -678,46 +678,6 @@ impl Answer {
     }
 }
 
-/// OpenCode's own sub-agents. They always run in the background: the lead's
-/// prompt can end before they do.
-#[derive(Default)]
-pub(super) struct Children(HashMap<String, bool>);
-
-/// The next prompt once the last sub-agent of an ended prompt is done.
-/// OpenCode has given the lead their results by then.
-const JOIN: &str = "Your sub-agents have finished. Give your final answer.";
-
-impl Children {
-    fn update(&mut self, frame: &Value) {
-        let params = &frame["params"];
-        if frame["method"] != "opencode/session/child_update" || params["type"] != "status" {
-            return;
-        }
-        if let Some(id) = params["childSessionId"]
-            .as_str()
-            .filter(|id| session_id(id))
-        {
-            let working = !matches!(
-                params["status"].as_str(),
-                Some("completed" | "failed" | "interrupted")
-            );
-            self.0.insert(id.to_owned(), working);
-        }
-    }
-
-    pub(super) fn any(&self) -> bool {
-        !self.0.is_empty()
-    }
-
-    fn working(&self) -> bool {
-        self.0.values().any(|working| *working)
-    }
-
-    pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
-        self.0.keys().map(String::as_str)
-    }
-}
-
 /// A step of the session's compaction this frame reports.
 pub(in crate::runner) fn compaction(frame: &Value) -> Option<&str> {
     frame["params"]["update"]["_meta"]["opencode/compaction"]["status"].as_str()
@@ -922,7 +882,7 @@ pub(super) async fn prompt<'a>(
     job: &'a Job,
     progress: &Progress,
     daemon: &mut Daemon,
-    (mut receipt, children, folders): (Option<&mut Receipt>, &mut Children, &mut Folders<'a>),
+    (mut receipt, folders): (Option<&mut Receipt>, &mut Folders<'a>),
 ) -> Result<(String, Value, bool)> {
     let inbox = job.inbox.as_ref();
     let mut id = 4;
@@ -967,37 +927,29 @@ pub(super) async fn prompt<'a>(
         // Notify can coalesce a burst while the previous prompt is
         // cancelling. Check once for a queued correction on redirect.
         let mut queued = current.is_some();
-        // The prompt's own end, while its sub-agents still work.
-        let mut ended: Option<Value> = None;
-        let mut waited = false;
         let response = loop {
-            if (!waited || interrupt.is_some() || !children.working())
-                && let Some(response) = ended.take()
-            {
-                break response;
-            }
             let frame = tokio::select! {
                 biased;
                 frame=cli.recv()=>frame?,
                 served=daemon.serve(progress), if daemon.offered()=>{
                     served?;
                     while let Some(call) = daemon.folder() {
-                        folders.ask(cli, job, sid, call, approvals.waiting()).await?;
+                        daemon.alongside(folders.ask(cli, job, sid, call, approvals.waiting())).await?;
                     }
                     continue;
                 }
                 reply=approvals.reply(), if approvals.waiting()=>{
-                    approvals.send(cli, job, reply?).await?;
+                    daemon.alongside(approvals.send(cli, job, reply?)).await?;
                     continue;
                 }
                 reply=folders.next(), if folders.waiting()=>{
-                    folders.settle(cli, job, reply?).await?;
+                    daemon.alongside(folders.settle(cli, job, reply?)).await?;
                     continue;
                 }
                 _=async { if !queued { steering::notified(inbox).await } },if interrupt.is_none() && !approvals.waiting() && !folders.waiting()=>{
                     queued=false;
-                    if let Some(input)=inbox.unwrap().take().await? {
-                        if ended.is_none() { cli.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}})).await?; }
+                    if let Some(input)=daemon.alongside(inbox.unwrap().next()).await? {
+                        cli.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}})).await?;
                         interrupt=Some(input);
                     }
                     continue;
@@ -1009,7 +961,9 @@ pub(super) async fn prompt<'a>(
                 && job.shell()
             {
                 let busy = folders.waiting();
-                approvals.request(cli, job, &frame, sid, busy).await?;
+                daemon
+                    .alongside(approvals.request(cli, job, &frame, sid, busy))
+                    .await?;
                 continue;
             }
             // Its own question tool is off: agents ask with the daemon's.
@@ -1030,14 +984,12 @@ pub(super) async fn prompt<'a>(
                 ),
             )? {
                 spend(&mut usage, &r["usage"]);
-                if r["stopReason"] == "end_turn" && children.working() {
-                    waited = true;
-                    progress.note("OpenCode is waiting for its sub-agents");
-                }
-                ended = Some(r);
-                continue;
+                break r;
             }
-            children.update(&frame);
+            ensure!(
+                frame["method"] != "opencode/session/child_update",
+                "OpenCode tried to run a subagent outside the server's control"
+            );
             if frame["params"]["sessionId"] == sid {
                 progress.opencode_context(&frame);
                 compacted |= compaction(&frame) == Some("completed");
@@ -1049,7 +1001,7 @@ pub(super) async fn prompt<'a>(
                     Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call")
                 )
             {
-                inbox.began(Some(handle)).await?;
+                daemon.alongside(inbox.began(Some(handle))).await?;
             }
             daemon.screen(&frame)?;
             taps.opencode(&frame, progress);
@@ -1058,11 +1010,11 @@ pub(super) async fn prompt<'a>(
             }
             answer.update(&frame, sid, model, progress)?;
         };
-        approvals.withdraw(job).await?;
-        folders.withdraw(job).await?;
         // OpenCode waits for no tool answer once its prompt has ended.
         daemon.abandon();
-        let cancelled = interrupt.is_some() && (response["stopReason"] == "cancelled" || waited);
+        approvals.withdraw(job).await?;
+        folders.withdraw(job).await?;
+        let cancelled = interrupt.is_some() && response["stopReason"] == "cancelled";
         ensure!(
             response["sessionId"].is_null() || response["sessionId"] == sid,
             "OpenCode changed sessions during a turn"
@@ -1081,8 +1033,8 @@ pub(super) async fn prompt<'a>(
             inbox.unwrap().settle(input.id, true).await?;
             progress.note("OpenCode accepted your update");
         }
-        if cancelled {
-            current = interrupt;
+        if cancelled && let Some(input) = interrupt.take() {
+            current = Some(daemon.alongside(inbox.unwrap().dispatch(input)).await?);
             id += 1;
             continue;
         }
@@ -1092,11 +1044,6 @@ pub(super) async fn prompt<'a>(
             continue;
         }
         approvals.refused = None;
-        if waited {
-            follow = Some(JOIN.to_owned());
-            id += 1;
-            continue;
-        }
         if let Some(input) = interrupt {
             // A completed answer won the race with cancellation.
             inbox.unwrap().settle(input.id, false).await?;

@@ -80,6 +80,42 @@ try {
     await block().getByText('Idle', { exact: true }).waitFor()
     await block().getByText(/^Accepted as normal · \d+ min ago$/).waitFor()
     console.log('✓ Needs a look shows the review and both choices; Accept returns the box to Idle')
+  } else if (phase === 'temporary') {
+    // Serve the previous genuine reading until the first click. Both
+    // accepts and the refreshed inventory go through the real server.
+    const { machine, first, latest } = JSON.parse(json)
+    const endpoint = local + '/api/machines/' + machine + '/test-box/accept'
+    const posts = []
+    page.on('request', r => { if (r.url() === endpoint) posts.push(r.postDataJSON()) })
+    await page.route(local + '/api/machines', async route => {
+      if (posts.length) return route.continue()
+      const response = await route.fetch()
+      const data = await response.json()
+      data.machines.find(m => m.id === machine).box = first
+      return route.fulfill({ response, json: data })
+    })
+    await page.goto(server)
+    const card = block()
+    const accept = card.getByRole('button', { name: 'Accept listed removals' })
+    await accept.waitFor()
+    assert.equal(await card.getByRole('button', { name: 'Accept as normal' }).count(), 0)
+    await card.getByText(first.look.residue[0], { exact: true }).waitFor()
+    const old = await accept.elementHandle()
+    const rejected = page.waitForResponse(r => r.url() === endpoint)
+    await accept.click()
+    assert.equal((await rejected).status(), 409)
+    for (const item of latest.look.residue) await card.getByText(item, { exact: true }).waitFor()
+    assert.equal(await old.evaluate(el => el.isConnected), false)
+    assert.deepEqual(posts, [{ revision: first.revision }])
+    await page.setViewportSize(phone)
+    await noOverflow()
+    await accept.click()
+    await card.getByText('Idle', { exact: true }).waitFor()
+    assert.deepEqual(posts, [{ revision: first.revision }, { revision: latest.revision }])
+    await page.reload()
+    await block().getByText('Accepted removals (2)', { exact: true }).click()
+    for (const item of latest.look.residue) await block().getByText(item, { exact: true }).waitFor()
+    console.log('✓ A stale click refreshes the visible removal list. Only a new click accepts the new revision')
   } else if (phase === 'setup') {
     await page.goto(server)
     const card = block()

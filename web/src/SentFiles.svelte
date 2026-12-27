@@ -4,13 +4,16 @@
   import Lightbox from './Lightbox.svelte'
   import { about, fileUrl, size } from './attach.svelte'
   import type { ChatFile } from './api'
+  import { workspace as ws } from './workspace.svelte'
 
   // What went with a message. Pictures show and open large. Of a deleted file only the name stays; a redline
   // attached to a spec outlives its chat.
   let { files }: { files: ChatFile[] } = $props()
-  let open = $state<number>()
-  let gone = $derived(files.filter(f => f.deleted))
-  let here = $derived(files.filter(f => !f.deleted))
+  let open = $state<string>()
+  // A loaded older page can outlive a close in this or another window.
+  const deleted = (file: ChatFile) => file.deleted || (ws.retainedFiles && !ws.retainedFiles.has(file.id))
+  let gone = $derived(files.filter(deleted))
+  let here = $derived(files.filter(f => !deleted(f)))
   let pictures = $derived(here.filter(f => f.kind === 'picture'))
   let shown = $derived(pictures.map(f => ({
     name: f.name, bytes: f.bytes, src: fileUrl(f.id), redline: f.redline ? { id: f.id, spec: f.spec } : undefined,
@@ -21,7 +24,7 @@
 {#if gone.length}
   <div class="gone">
     {#each gone as file (file.id)}
-      <span>{#if file.kind === 'picture'}<Image size={13}/>{:else}<FileIcon name={file.name} unread={file.kind === 'raw'} size={13}/>{/if}{file.name}</span>
+      <span>{#if file.kind === 'picture'}<Image size={13}/>{:else}<FileIcon name={file.name} unread={file.kind === 'raw'} size={13}/>{/if}{file.name} <strong>Deleted</strong></span>
     {/each}
   </div>
 {/if}
@@ -30,7 +33,7 @@
     {#each here as file (file.id)}
       {#if file.kind === 'picture'}
         <button type="button" class="shot" aria-label="Open {file.name} large" title="{file.name} · {size(file.bytes)}"
-          onclick={() => open = pictures.indexOf(file)}><img src={fileUrl(file.id)} alt={file.name}></button>
+          onclick={() => open = file.id}><img src={fileUrl(file.id)} alt={file.name}></button>
       {:else}
         <a class="doc" href={fileUrl(file.id)} download={file.name} title="Download {file.name}">
           <FileIcon name={file.name} unread={file.kind === 'raw'}/><span><b>{file.name}</b><small>{about(file)}</small></span>
@@ -42,7 +45,9 @@
     <p class="blind">This model can’t see pictures. {blind.sight ? blind.sight + ' described ' + (pictures.length > 1 ? 'them.' : 'it.') : 'It was told so.'}</p>
   {/if}
 {/if}
-{#if open !== undefined}<Lightbox items={shown} start={open} close={() => open = undefined}/>{/if}
+{#if open && pictures.some(f => f.id === open)}
+  <Lightbox items={shown} start={pictures.findIndex(f => f.id === open)} close={() => open = undefined}/>
+{/if}
 
 <style>
   .sent, .gone { align-self: flex-end; display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: 94%; margin-top: 8px }
@@ -63,6 +68,7 @@
   .doc small { font-size: 11.5px; line-height: 1.35; color: var(--dim); font-variant-numeric: tabular-nums }
   .gone { align-items: center; gap: 6px 8px; font-size: 12px }
   .gone span { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px 0 8px; border: 1px dashed var(--line-2); border-radius: 8px; color: var(--dim); overflow-wrap: anywhere }
+  .gone strong { font-weight: 500 }
   .blind { align-self: flex-end; margin-top: 6px; font-size: 12px; color: var(--faint) }
   @media (max-width: 600px) {
     .sent { max-width: 100% }

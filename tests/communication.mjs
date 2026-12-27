@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { keepUsual } from './model_field.mjs'
 import { openHelp } from './help.mjs'
-import { currentMarker } from './chat_marker.mjs'
+import { chatMetadata } from './chat_marker.mjs'
 
 export async function communication(page, url, data, shot) {
   const unexpected = []
@@ -16,7 +16,7 @@ export async function communication(page, url, data, shot) {
       || new URL(request.url()).pathname.startsWith('/api/markdown/views')) return
     // Only the original tab enters chats or starts the feature draft.
     if (request.frame().page() === page) {
-      if (currentMarker(request)) return
+      if (chatMetadata(request)) return
       if (request.method() === 'POST' && request.url() === url + '/api/projects/' + data.project + '/new-chat') {
         assert.deepEqual(request.postDataJSON(), { role: 'DEV', lane: 1 })
         return

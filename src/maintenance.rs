@@ -1,5 +1,6 @@
 //! Private maintenance. Manual and explicitly authorized event requests
 //! share one admission path. A dashboard read never starts a provider.
+mod defaults;
 mod event_input;
 pub(crate) mod events;
 mod intake;
@@ -33,6 +34,10 @@ type Connection = Extension<LocalConnection>;
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/maintenance", get(read).post(lead))
+        .route(
+            "/api/maintenance/defaults",
+            get(defaults::read).post(defaults::change),
+        )
         .route("/api/projects/{id}/maintenance", post(change))
         .route(
             "/api/projects/{id}/maintenance/events",
@@ -94,6 +99,7 @@ async fn read(State(app): State<App>, Extension(Operator(login)): Actor) -> Api 
 #[serde(deny_unknown_fields)]
 struct Settings {
     revision: i64,
+    roster_revision: Option<String>,
     lead: Shared,
 }
 
@@ -128,7 +134,10 @@ async fn lead(
     for lead in leads().filter(|l| l.provider == "opencode") {
         models::check_opencode(&app, &login, lead.model.as_deref()).await?;
     }
-    own_lead(&mut *app.db.acquire().await?, &login).await?;
+    let mut tx = app.db.begin().await?;
+    defaults::lock(&mut tx, &login)
+        .await?
+        .check_lead(s.roster_revision.as_deref())?;
     sqlx::query(
         "UPDATE maintenance_lead SET revision=revision+(lead IS DISTINCT FROM $2)::integer,lead=$2
         WHERE revision=$1 AND login=$3 RETURNING revision",
@@ -136,9 +145,10 @@ async fn lead(
     .bind(s.revision)
     .bind(json!(l))
     .bind(&login)
-    .fetch_optional(&app.db)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(stale)?;
+    tx.commit().await?;
     app.private_changed(&login);
     dashboard(&app, &login).await
 }
@@ -267,7 +277,7 @@ impl Project {
         }
         sqlx::query(
             "INSERT INTO maintenance_projects(project_id,mode,login) VALUES ($1,$2,$3)
-             ON CONFLICT(project_id) DO UPDATE SET mode=$2,login=$3,revision=maintenance_projects.revision+1,
+             ON CONFLICT(project_id) DO UPDATE SET mode=$2,login=$3,follow_default=false,revision=maintenance_projects.revision+1,
                 policy=gen_random_uuid(),
                 checked_at=CASE WHEN $2<>'off' THEN maintenance_projects.checked_at END,
                 alerts=CASE WHEN $2<>'off' THEN maintenance_projects.alerts END,

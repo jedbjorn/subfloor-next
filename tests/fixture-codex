@@ -115,8 +115,8 @@ isolated = "features.shell_tool=false" in sys.argv
 # a read-only host, in a fresh thread. Only a Dependabot PR's has none.
 judging = not isolated and Path("candidate").is_dir() and Path("changes.patch").is_file()
 fresh = isolated or judging
-# A host-issued compaction is the one turn with a shell and no delegation.
-compacting = not fresh and "features.multi_agent_v2=false" in sys.argv
+# A compaction also disables web search. Ordinary turns only delegate via the host.
+compacting = not fresh and 'web_search="disabled"' in sys.argv
 pr_repair = isolated and Path(".git").is_file()
 snapshot = isolated and not pr_repair and not Path("candidate").exists()
 reviewing = judging or isolated and not pr_repair and not snapshot
@@ -133,11 +133,8 @@ online = "sandbox_workspace_write.network_access=true" in sys.argv
 for setting in ('features.hooks=false', 'features.apps=false', 'features.plugins=false',
                 'web_search="disabled"' if isolated or compacting else 'web_search="live"'):
     assert setting in sys.argv, setting
-if compacting or isolated:
-    assert "--enable" not in sys.argv
-    assert {"features.multi_agent=false", "features.multi_agent_v2=false"}.issubset(sys.argv)
-else:
-    assert sys.argv[sys.argv.index("--enable")+1] == "multi_agent_v2"
+assert "--enable" not in sys.argv
+assert {"features.multi_agent=false", "features.multi_agent_v2=false"}.issubset(sys.argv)
 def launched(key, default):
     """The merged value config/read reports for a -c override, as codex-cli 0.178.0 does."""
     values = [arg.split("=", 1)[1] for arg in sys.argv if arg.startswith(key + "=")]
@@ -146,7 +143,7 @@ if not previous:
     # Catalog models are code_mode_only: every tool call needs the host, and
     # only agents.enabled withholds collaboration tools from them.
     assert launched("features.code_mode_host", False) is True
-    assert launched("agents.enabled", True) is not (compacting or isolated)
+    assert launched("agents.enabled", True) is False
     # Its own question tool is off in every turn; sf_question asks instead.
     assert launched("tools.experimental_request_user_input.enabled", True) is False
     assert launched("features.default_mode_request_user_input", False) is False
@@ -173,6 +170,8 @@ def without_machines(names):
     if names[-1:] == [BROWSER]:
         names = names[:-1]
     if names[-1:] == [HELPER]:
+        names = names[:-1]
+    if names[-1:] == ["delegate_subagent"]:
         names = names[:-1]
     if names[-1:] == [DESKTOP] and "run_on_machine" in names:
         names = names[:-1]
@@ -361,6 +360,8 @@ if not resumed:
     if can_ask:
         assert tools[-1]["type"] == "function" and not tools[-1]["deferLoading"]
         tools = tools[:-1]
+    if tools and tools[-1]["name"] == "delegate_subagent":
+        tools = tools[:-1]
     machines = tools[len(without_machines([t["name"] for t in tools])):]
     assert not machines or not judging or prompt.startswith("Subfloor. Role DEV. Verification.")
     assert all(t["type"] == "function" and not t["deferLoading"] for t in machines)
@@ -482,6 +483,9 @@ if "\nBENCH {" in "\n" + request and not reviewing:
 _asked = prompt.split("\nActive work. You manage")[0]
 if "HOLD:" in _asked:
     hold_turn(_asked, Path(os.environ["CODEX_HOME"]))
+if "Round half up." in request and (home_dir / "holds/checkin-answer.waiting").exists():
+    # Keep the second real process observable alongside the export check.
+    hold_turn("HOLD:checkin-answer", home_dir)
 def say_halfway():
     emit("item/started",item={"type":"agentMessage","id":"halfway"})
     emit("item/completed",item={"type":"agentMessage","id":"halfway","phase":"commentary","text":"I’m halfway there."})
@@ -572,12 +576,18 @@ if "RELEASE_SC " in request:
     import fixture_jobs
     lead_research += fixture_jobs.release(request)
 # The tools stay with the thread: a resumed one names none.
-if mixed or "MIXED-FORGE" in request or resumed and "MIXED-SERIES" in request:
+if "BATCH " in request:
+    import fixture_helpers
+    lead_research += fixture_helpers.batch(request, prompt, machine_call)
+elif mixed or "MIXED-FORGE" in request or resumed and "MIXED-SERIES" in request:
     sys.dont_write_bytecode = True
     import fixture_helpers
     fixture_helpers.lead(params, session, turn, prompt, request, mixed, resumed and "MIXED-SERIES" in request)
 aside = None
-if prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:")):
+if prompt.startswith("Subfloor. You are a read-only subagent."):
+    import fixture_helpers
+    aside = fixture_helpers.worker(readonly, names)
+elif prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:")):
     sys.dont_write_bytecode = True
     import fixture_helpers
     aside = fixture_helpers.advice(prompt, resumed)
@@ -762,7 +772,7 @@ while early or select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))
     uuid.UUID(params["clientUserMessageId"])
     message = params["input"][0]["text"]
     blocks += params["input"][1:]
-    if message == "reject this steering":
+    if message.partition("\n")[0] == "reject this steering":
         print(json.dumps({"id":frame["id"],"error":{"code":-32000,"message":"already finished"}}),flush=True)
     elif message == "lose connection":
         sys.exit(2)
@@ -789,6 +799,9 @@ while early or select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))
     elif message == "hold acknowledgement":
         time.sleep(120)
     else:
+        if message == "codex first":
+            while not (home_dir / "ack-first").exists() and time.monotonic() < deadline:
+                time.sleep(.025)
         updates.append(message)
         reply(frame, turnId=turn)
         if message in ("Stream private samples", "Include tax in private samples"):

@@ -1,8 +1,8 @@
 import { strict as assert } from 'node:assert'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 
-export async function progress(page, url, { project, active, old, recent }, shot) {
+export async function progress(page, url, { project, active, old, recent, release }, shot) {
   const button = name => page.getByRole('button', { name, exact: true })
   const card = name => page.locator('.board article').filter({ hasText: name })
   const board = url + '/?tab=sprints&project=' + project
@@ -63,7 +63,7 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await filter('Builds').click()
   assert.equal(await page.locator('.board article').count(), 4)
   assert.match(await oldCard.innerText(), /1m execution/)
-  await oldCard.getByRole('button', { name: 'Review run' }).click()
+  await oldCard.getByRole('button').press('Enter')
   await review(old)
   await page.locator('.timeline summary').click()
   assert.match(await timeline.innerText(), /59m/)
@@ -241,8 +241,14 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await button('Sprints').click()
   await working.getByLabel('Sprint concluded').waitFor({ timeout: 15000 })
   assert.doesNotMatch(await working.innerText(), /run limit|Past .* estimate/)
-  assert.equal(await bar.getAttribute('aria-valuenow'), '9')
-  assert.equal(await working.getByRole('link', { name: 'Open report' }).getAttribute('href'), '/api/runs/' + active + '/report')
+  assert.equal(await bar.count(), 0)
+  assert.equal(await working.locator('footer').count(), 0)
+  await working.getByRole('button').click()
+  await review(active)
+  await page.locator('.timeline summary').click()
+  assert.equal(await page.locator('.timeline [role=progressbar]').getAttribute('aria-valuenow'), '9')
+  assert.equal(await page.getByRole('link', { name: 'Open report' }).getAttribute('href'), '/api/runs/' + active + '/report')
+  await button('Sprints').click()
 
   const current = state.projects.find(p => p.id === project)
   const target = url + '/api/projects/' + project
@@ -257,12 +263,12 @@ export async function progress(page, url, { project, active, old, recent }, shot
   } })
   assert(question.ok())
   const { id } = await question.json()
-  const answer = async () => {
+  const answer = async (comment = '') => {
     const { questions } = await (await page.request.get(url + '/api/questions')).json()
     const mine = questions.filter(q => q.run_id === id)
     assert.equal(mine.length, 1)
     const reply = await page.request.post(url + '/api/questions/submit',
-      { data: { id: randomUUID(), answers: [{ id: mine[0].id, version: mine[0].version, choice: 0 }] } })
+      { data: { id: randomUUID(), answers: [{ id: mine[0].id, version: mine[0].version, choice: 0, comment }] } })
     assert(reply.ok())
   }
   const waiting = card('Choose a report layout')
@@ -285,11 +291,15 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await fits()
   await viewport(390, 844)
   await shot('phone-progress-question')
-  await answer()
-  await progress.getByText(/Adjusted finish/).waitFor()
-  await forecasts.getByText(/Original finish/).first().waitFor()
-  await viewport(1440, 960)
-  await shot('progress-answer')
+  // The next step starts a fresh forecast. Keep the answering turn
+  // live until the browser has seen the repair forecast shift.
+  await answer('HOLD:timing-answer')
+  try {
+    await progress.getByText(/Adjusted finish/).waitFor()
+    await forecasts.getByText(/Original finish/).first().waitFor()
+    await viewport(1440, 960)
+    await shot('progress-answer')
+  } finally { writeFileSync(release, '') }
   await button('Sprints').click()
   await waiting.getByLabel('Sprint concluded').waitFor({ timeout: 15000 })
   await viewport(320, 740)
@@ -325,7 +335,11 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await mini.getByText(/Too little history/).waitFor()
   await mini.getByRole('button', { name: 'Cancel' }).click()
-  await mini.getByText('Stopped at DEV build').waitFor()
+  await mini.getByText('Cancelled', { exact: true }).waitFor()
+  assert.equal(await mini.locator('footer, [role=progressbar]').count(), 0)
+  await mini.getByRole('button').press('Enter')
+  await page.locator('.timeline summary').click()
+  await page.locator('.timeline').getByText('Stopped at DEV build').waitFor()
   console.log('✓ Mobile and desktop, both themes, reduced motion, Solo access, DEV steering and final sprint report')
 
   // A stale client bundle may point at a removed panel after an upgrade.

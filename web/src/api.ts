@@ -57,11 +57,16 @@ export interface WorkRefs {
   feature_ref?: ItemRef | null
 }
 
-export interface AgentTask {
+interface AgentItem {
   id: string
   conversation_id: string
   title: string
-  kind: Kind
+  kind: string
+}
+
+export interface AgentTask extends AgentItem {
+  subagents?: number
+  kind: Kind | 'mini'
   stage?: string
 }
 export interface AgentWork {
@@ -71,6 +76,10 @@ export interface AgentWork {
   paused: number
   work?: AgentTask
   next?: AgentTask
+  pause?: AgentTask
+  request?: AgentItem
+  result?: AgentItem
+  results?: number
 }
 
 export interface AgentHistory {
@@ -82,6 +91,8 @@ export interface AgentHistory {
 }
 
 export interface Thread extends WorkRefs {
+  subagents?: number
+  activity?: import('./activitySignals').ChatActivity[]
   current?: true
   setup?: boolean
   id: string
@@ -104,7 +115,7 @@ export interface Thread extends WorkRefs {
   preview: string
   /** The quick start it began with (starters.ts). */
   starter?: string | null
-  /** Closed by the person: its files are deleted. */
+  /** In history, ready for a compatible next send. */
   closed_at?: string | null
   /** How many files people added to it. */
   pictures?: number
@@ -243,6 +254,7 @@ export type MergeWait = {
 }
 
 export interface Output {
+  result_id?: string
   id: string
   name: string
   kind: 'image' | 'video' | 'markdown' | 'deck'
@@ -555,6 +567,8 @@ export type Leftover = {
   at_ms: number
 }
 export interface Run extends WorkRefs {
+  subagents?: number
+  result_id?: string
   /** Recorded on the turn itself. Never infer earlier turns from the current roster. */
   lane?: number | null
   assignments?: { role: SeatRole; lane: number; step: string; round?: number; unit?: number; status: Status }[]
@@ -568,6 +582,19 @@ export interface Run extends WorkRefs {
   role_messages?: RoleMessage[]
   /** What the role proposed to start in this turn: the launch form opens with it. */
   launch?: LaunchProposal
+  /** A sprint started from a plain planner reply without a proposal. */
+  plan_sprint?: { id: string; conversation_id: string }
+  /** Current next step when the recorded sprint had no dev check. */
+  check_advice?: string
+  /** Placement of a stopped assignment on this person's board. */
+  board?: {
+    root: string
+    history: boolean
+    token?: string
+    replaced_by?: { id: string; conversation_id: string; number: number }
+    question_chat?: string
+    request?: 'question' | 'answer' | 'working' | 'paused' | 'merge'
+  }
   /** The role it offered to take the work to (src/handoff.rs). */
   handoff?: { to: Role; what: string; notes: string; replaced: boolean }
   spec_review?: {
@@ -745,6 +772,8 @@ export interface State {
   conversations: Thread[]
   agent_history?: AgentHistory[]
   agent_work?: AgentWork[]
+  /** Still available in this chat, including earlier transcript pages. */
+  retained_files?: string[]
   presets: Preset[]
   delivery_defaults: DeliveryDefaults | null
   /** The person's presets and delivery defaults for every project without its own. */

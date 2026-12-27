@@ -1,5 +1,5 @@
 //! A chat's worktree goes by itself: once its work is merged, and otherwise
-//! once the chat is closed or was quiet for a week. No agent turn and no
+//! once the chat was quiet for a week. No agent turn and no
 //! question. What matters is in the database or the remote repository by then,
 //! and the next turn of the chat gets its folder back.
 //!
@@ -32,7 +32,7 @@ use uuid::Uuid;
 const LOOK: f64 = 60.0;
 const RETRY: f64 = 300.0;
 const DAY: f64 = 86_400.0;
-/// A chat nobody closed keeps its worktree this long after its last turn.
+/// Closing a chat leaves this interval and the compatible session alone.
 const QUIET: f64 = 7.0 * DAY;
 /// A folder put back for a turn stays this long after the last one.
 const AGAIN: f64 = 3_600.0;
@@ -51,7 +51,7 @@ fn slot(chat: Uuid) -> Arc<tokio::sync::Mutex<()>> {
     slots.entry(chat).or_default().clone()
 }
 
-/// Look now: something was merged or a chat was closed.
+/// Look now after a merge.
 pub(crate) fn wake() {
     WAKE.notify_one();
 }
@@ -181,7 +181,6 @@ struct Facts {
     gone: bool,
     busy: bool,
     waiting: bool,
-    closed: bool,
     /// Seconds since anything happened in the chat.
     idle: f64,
     /// The folder was put back at some time, and after its last edit.
@@ -221,7 +220,6 @@ async fn facts(db: impl sqlx::PgExecutor<'_>, chats: &[Uuid]) -> Result<Vec<Fact
               OR coalesce((SELECT r.status='blocked' FROM runs r WHERE r.conversation_id=c.id
                   ORDER BY r.created_at DESC,r.id DESC LIMIT 1),false)
               OR EXISTS(SELECT FROM questions q WHERE q.conversation_id=c.id AND q.status='open') AS waiting,
-            c.closed_at IS NOT NULL AS closed,
             extract(epoch FROM now()-greatest(c.updated_at,s.restored_at,
                 (SELECT max(greatest(r.created_at,r.finished_at)) FROM runs r WHERE r.conversation_id=c.id),
                 (SELECT max(greatest(t.created_at,t.finished_at)) FROM runs t JOIN runs r ON r.id=t.parent_run
@@ -271,7 +269,7 @@ impl Facts {
             Due::No
         } else if landed {
             Due::Merged
-        } else if self.closed || quiet {
+        } else if quiet {
             Due::Quiet
         } else {
             Due::No
@@ -866,7 +864,6 @@ mod tests {
             gone: false,
             busy: false,
             waiting: false,
-            closed: false,
             idle: 60.0,
             restored: false,
             renewed: false,
@@ -882,14 +879,9 @@ mod tests {
     }
 
     #[test]
-    fn a_worktree_goes_when_merged_closed_or_quiet_and_never_in_use() {
+    fn a_worktree_goes_when_merged_or_quiet_and_never_in_use() {
         assert_eq!(chat().due(false), Due::No);
         assert_eq!(chat().due(true), Due::Merged);
-        let closed = Facts {
-            closed: true,
-            ..chat()
-        };
-        assert_eq!(closed.due(false), Due::Quiet);
         let quiet = Facts {
             idle: 7.0 * DAY,
             ..chat()
@@ -899,14 +891,13 @@ mod tests {
             // In use: never, however long.
             let busy = Facts {
                 busy: true,
-                closed: true,
                 ..quiet.clone()
             };
             assert_eq!(busy.due(landed), Due::No);
             // A question holds it for the week.
             let asks = Facts {
                 waiting: true,
-                ..closed.clone()
+                ..chat()
             };
             assert_eq!(asks.due(landed), Due::No);
             let long = Facts {
@@ -917,7 +908,7 @@ mod tests {
             // Put back for a turn just now.
             let back = Facts {
                 restored: true,
-                ..closed.clone()
+                ..chat()
             };
             assert_eq!(back.due(landed), Due::No);
         }

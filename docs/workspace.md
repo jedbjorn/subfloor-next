@@ -10,6 +10,8 @@
 2. On Welcome, **Ask DevOps** opens a chat that can walk you through setup. Choose **Check connections**. [Sign in to Codex or Claude Code](tailscale.md#pair-the-host-and-use-official-sign-in) on the host. Refresh until your chosen provider shows a connection. Claude Code warns when its sign-in ends within seven days. Choose **Sign in** on the host to renew it. Keep passwords, tokens and login codes out of chat.
 3. For a first local project, [add the repository](#add-a-project) and ask ADM to prepare its checks. For a shared guest, [enable tagged access](tailscale.md#test-boxes). Subfloor discovers it and handles preparation, waiting and cleanup.
 
+In [Chats](#find-the-right-conversation), the raised card is your selection. Each agent shows one sign, in order of priority. Amber asks for your help, green marks a new result, purple means paused and blue means working. An indigo stripe on blue identifies the agent running a sprint or mini-sprint stage.
+
 Leave the server running during unattended work. Closing the desktop window hides it in the tray. The tray icon is the Subfloor mark, two blue tiles over an orange one. An amber dot means **Action needed**. Open the menu for counts or a connection warning. Choose **Check in** for waiting questions across your projects. Choose **Answer in chat** to reply. A waiting lead counts in both **Running** and **Action needed**. Check **Jobs** for failed background commands. Check the host with `./scripts/subfloor status` in the installation directory.
 
 ## Try Next on two small projects
@@ -35,23 +37,31 @@ To return to v1, let active Next work finish or stop it deliberately. Preserve c
 
 ## Switch projects
 
-Select the **Subfloor logo** at the top left. Search by name or checkout path, then choose a project. In the same window, returning to a project brings back its last page and selected chat or draft. Save anything important before reloading or quitting.
+Point at the slim rail on the left below the header, then click a project. Your cursor stays in the message box while the list opens. You can also tap the **Subfloor logo** at the top left or focus it and press Enter. Press Escape or click away to close the list.
+
+Search by project name, checkout path, **Personal** or **Shared**. In the same window, returning to a project brings back its last page and selected chat or draft. Save anything important before reloading or quitting.
 
 Projects are listed by when you last used them on this device. **Star** one to keep it on top. Stars stay in this browser or app.
 
-The drawer summarizes your work on this server, with one sign per project. A question for you or a recent issue comes before the file reminder. Otherwise red comes before amber, and an amber or red sign before blue and green.
+The signs beneath the project name summarize your own work. A number means two or more items of that kind. Point at a sign, focus it with Tab or tap it to see the details. For more than 100 items, use **Next** and **Previous** to see them all. This leaves the project, star and new results alone.
 
 | Indicator | What it means |
 | --- | --- |
-| Amber exclamation | An agent needs an answer or a recent issue needs attention. Open [Check in](delivery.md#check-in-across-projects) for the exact chat. Check **Jobs** for a failed command and **Review** for integration check results. |
-| Blue activity | Work is running or queued. You can switch projects and let it continue. A queued turn says what it waits for: a seat, memory or a free turn. |
-| Green check | Work finished successfully within the last 24 hours. Review the result before you deploy. |
-| No badge | No current work or recent result to show. |
-| Amber asterisk or red stop sign | A feature's files will be deleted within three days (amber) or one day (red), or a project token expires soon or has a problem. Point at the sign to read which. The files are listed in [Check in](delivery.md#evidence-of-a-feature); tokens are under the project's **Settings → Tokens**. |
+| Amber question | An agent needs your answer or another action. Open [Check in](delivery.md#check-in-across-projects) to find a question. |
+| Red alert | Recent work failed or stopped. Check **Jobs** for failed commands and **Review** for integration checks. |
+| Green package | A saved spec, delivered file or finished work result awaits you in chat. |
+| Purple pause | Work is paused. |
+| Blue activity | Work is running. Look for its agent and stage in the details. |
+| Clock | A turn is queued. |
+| File, key and access reminders | Check [files about to expire](delivery.md#evidence-of-a-feature), **Settings → Tokens** or **Settings → GitHub**. Red needs attention now. |
+
+A new result stays green until its own message comes into view in the foreground chat, even after a day. If there are two files, seeing one leaves the other waiting. A plain reply, a file you uploaded and a successful background command alone never count. The dot on the logo continues to summarize recent activity and reminders across the server.
 
 Open the **Status** gauge for the current project's repository. **Repository** opens the linked remote. For a local checkout without a supported web address, choose **Copy path** to copy its path on the server.
 
 Choose **Global settings** in the drawer to change your theme, Markdown defaults, [defaults for every project](#set-defaults-for-every-project) or connections across projects on this server. It also shows [chat history](models.md#history-and-provider-changes) for the selected chat. Use the project's **Settings** tab for model presets, members and skills.
+
+**Global settings → Dependabot** lets a project admin [review and manage dependency maintenance](delivery.md#maintain-dependencies-across-projects) across projects. **Global settings → VM pool** shows [shared test boxes](admin.md#share-a-machine-across-projects) and each project's dev target. Only the server owner can change a shared machine. These changes can affect other people. Appearance and chat history are personal.
 
 ## Set defaults for every project
 
@@ -81,6 +91,8 @@ The note is only a pointer. What is worth keeping belongs in the project's recor
 
 In **Chats**, select a numbered agent under **Planners**, **Developers** or **Reviewers**. The raised card shows your selection. Each heading shows free seats out of the team’s open seats. On a phone, the chat header shows the selected agent’s number, availability and queue. Tap the work title beneath it to open that agent’s other active chat. **Working** names the current assignment. **Queued** counts your messages waiting to run. A question names the chat that needs you. A shared seat in use by someone else shows **Busy** without their chat details. Its history includes closed chats, most recent first. Search and the count apply to that agent. On a phone, use **Back to chats**, pick an agent and open a conversation.
 
+Selected or not, each agent shows the highest priority across your chats. An amber request comes first, then a green [new result](#switch-projects), a purple pause and blue work in progress. Answer a question and the next sign takes its place. An indigo stripe on blue means that agent is running a sprint or mini-sprint stage. A queued turn has no working sign. Look in the chat list for the individual requests, results and stages.
+
 **Current** marks the conversation you return to for that agent. It’s personal to you in this project. The highlighted row shows which transcript is open in this window. Enter an older chat or follow its result link to move **Current**. A search, preview, unsent draft or background reply leaves the marker in place.
 
 Choose **New chat** and [a preset or a model](models.md#choose-a-lead) to start with the selected agent. A new chat knows [where the preceding one stopped](#pick-up-where-you-left-off). Drafts and unsent files stay with their chat or new-chat draft in this window. Returning to a closed transcript lets you write immediately. Sending a compatible follow-up resumes that chat's own session.
@@ -108,7 +120,15 @@ Drop files on the message box, choose them with the paperclip, paste a screensho
 - Agents read text, Markdown, code, data, logs and the text of a PDF. Anything else is passed on unread and says so.
 - A file can be up to 25 MB. A larger one stays in the box with the reason until you remove it. The rest is sent.
 
-Only you can open the files of your chats. They stay while the chat is open. **Close chat** deletes them and keeps their names in the history; **Open again** lets you write on without them.
+A [live update](start.md#steer-while-work-is-running) can contain files alone. Check its receipt before sending them again. Only files from accepted updates carry over to later turns while the chat stays open.
+
+Only you can open the files you send. **Keep a copy of anything you need later.** A chat closes automatically once its work and outstanding actions are clear. A plain reply can close it right away. Questions, unseen results, paused work, queued subagents, jobs and pending follow-ups keep it open. You can also choose **Close chat** when no work needs the files.
+
+The server removes temporary working copies, including extracted PDF text, when a turn ends, fails or stops. If the server exits unexpectedly, it clears those copies at startup before work resumes.
+
+Both ways of closing delete your sent attachments, including previews. The original messages keep each filename marked **Deleted**. Old download links stop working. A closed chat can still be **Current**. Select it in history and write your next message to continue. Closing leaves your draft, compatible session and [worktree retention](delivery.md#worktrees-go-by-themselves) unchanged.
+
+Unsent uploads expire after seven days. Generated outputs keep their own expiry. A redline already attached to a spec follows that spec’s rules. Attach it while the chat is open. Existing inactive chats keep their files on upgrade until you use or close the chat.
 
 ## Find an item by number and name
 
@@ -230,7 +250,7 @@ From the Linux installation directory you can read the manual without signing in
 
 ```sh
 ./scripts/subfloor cli docs
-./scripts/subfloor cli docs "mixed helpers"
+./scripts/subfloor cli docs "subagents"
 ./scripts/subfloor cli docs admin#live-drive
 ./scripts/subfloor cli docs --list
 ```
@@ -247,7 +267,7 @@ Built-in skills are read-only. Add a project procedure under its own name to cov
 
 The dot on the Subfloor logo is always there. Its colour is the most urgent thing inside the drawer: **red** needs attention now or something is broken, **amber** needs attention soon or is waiting on you, **blue** means work is running, **green** means work finished since it was last reported, and grey means nothing to report. Hover the logo, or use a screen reader, to hear the meaning.
 
-Inside the drawer each project keeps its own badge, and **Global settings** shows an amber or red triangle when a server setting needs you. The same triangle marks the section that holds the problem, such as **Connections**, **Vault** or **Research**, and the row there explains what to do. Notifications cover:
+Inside the drawer each project shows its own [activity and reminders](#switch-projects), and **Global settings** shows an amber or red triangle when a server setting needs you. The same triangle marks the section that holds the problem, such as **Connections**, **Vault** or **Research**, and the row there explains what to do. Notifications cover:
 
 - **Claude Code sign-in**: amber in the last 7 days before it ends, red in the last day, after it ends or when the owner is signed out. Sign in again from **Connections**.
 - **Codex signed out**: amber for the server owner.
@@ -356,7 +376,7 @@ Every role can research, in chats, Builds and each step of a sprint, and DevOps 
 
 The server owner sees what all projects used in **Global settings → Token analytics**: tokens by kind, agents per day, a chart, each role's favorite model, the peak day, shipped features and specs, outstanding docs and each day's sessions. Narrow it by **Project**, **Harness** and **Model**, and pick **1W**, **1M**, **3M** or **6M**; **More** adds 7 days. **Av. / Shell** divides by the shells at work each day, **Shell Hours** by the hours their turns ran.
 
-It counts what Subfloor records for turns, sprint steps, compactions, closing notes, research and helpers. A session is what one seat did in one chat with one harness on one day. You see your own chat titles; another member's sessions show without one.
+It counts what Subfloor records for turns, sprint steps, compactions, closing notes, research and subagents. A session is what one seat did in one chat with one harness on one day. You see your own chat titles; another member's sessions show without one.
 
 ## Appearance and motion
 

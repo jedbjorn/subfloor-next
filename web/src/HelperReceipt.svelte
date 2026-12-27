@@ -6,13 +6,12 @@
 
   let { receipt, open = false }: { receipt: HelperReceipt; open?: boolean } = $props()
   let calls = $derived(receipt.calls)
-  let last = $derived(calls.at(-1))
   let warnings = $derived(['held', 'cancelled', 'failed'].map(status => {
     const n = calls.filter(call => call.status === status).length
     return n ? n + ' ' + status : ''
   }).filter(Boolean).join(' · '))
   const phases = { lead: '', repair: 'Repair 1', repair2: 'Repair 2' }
-  const labels = { running: 'Running', complete: 'Complete', failed: 'Failed', held: 'Held', cancelled: 'Cancelled' }
+  const labels = { queued: 'Queued', running: 'Running', complete: 'Complete', failed: 'Failed', held: 'Held', cancelled: 'Cancelled' }
   function count(n: number | null) { return n == null ? 'Unknown' : n.toLocaleString() }
 </script>
 
@@ -21,9 +20,8 @@
 }}>
   <summary class="row wrap">
     <ChevronRight size={14}/>
-    <strong>Mixed helpers</strong>
+    <strong>Subagents</strong>
     <span>{calls.length === 1 ? "1 request" : `${calls.length} requests`}</span>
-    {#if last?.status === 'running'}<Status state="working" label={helperName(last.workload) + ' running'} size="dense" live={false} written/>{/if}
     {#if warnings}<Status state="warning" label={warnings} size="dense" written/>{/if}
   </summary>
   <div class="info">
@@ -33,20 +31,22 @@
           <strong class="grow">{phases[call.phase]}{call.phase === 'lead' ? '' : ' · '}{helperName(call.workload)}</strong>
           <Status state={helperStates[call.status]} label={labels[call.status]} size="dense" live={false} written/>
         </div>
-        <p>{helperLabel(call)}</p>
-        {#if call.status !== 'running' && call.status !== 'held'}
+        <p>{helperLabel({ ...call, model: call.resolved ?? call.model })}</p>
+        {#if call.status === 'complete' || call.input_tokens != null || call.output_tokens != null}
           <p>Reported tokens · Input {count(call.input_tokens)} · Output {count(call.output_tokens)}</p>
         {/if}
         {#if call.reason}<p class={{ dim: call.status === 'complete' }}>{call.reason}</p>{/if}
       </div>
     {/each}
-    <div>
-      <strong>Allowed helpers</strong>
-      {#each receipt.choices as choice}
-        <p>{helperName(choice.workload)} · {helperLabel(choice.expected)}</p>
-        {#if choice.expected_fallback}<p>{fallbackLabel(choice.expected_fallback)}</p>{/if}
-      {/each}
-    </div>
+    {#if receipt.choices.length}
+      <div>
+        <strong>Advice presets</strong>
+        {#each receipt.choices as choice}
+          <p>{helperName(choice.workload)} · {helperLabel(choice.expected)}</p>
+          {#if choice.expected_fallback}<p>{fallbackLabel(choice.expected_fallback)}</p>{/if}
+        {/each}
+      </div>
+    {/if}
   </div>
 </details>
 

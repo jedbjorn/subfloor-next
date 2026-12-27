@@ -362,9 +362,86 @@ def exercise(h, project, fresh):
     assert records.startswith("spec:Correct the invoice total.") and "|doc:" in records, records
     assert "already started" in start(started, status=409, role="DEV", conversation_id=None)["error"]
 
-    # DEV's: DEV and REV, no planner, no spec, no docs.
+    # All named developers and reviewers stay with their own chats. The
+    # coordinator's result link reaches the separate mini checkout instead.
+    api("server/turns", {"turns": 6})
+    busy = []
+    for role, lane in (("DEV", 1), ("DEV", 2), ("REV", 1)):
+        occupied = api(path + "/runs", {"role": role, "lane": lane, "kind": "ask",
+                                         "prompt": "Long running separate chat"})
+        h.await_input(occupied)
+        busy.append(occupied)
+    original = api("state?project=" + pid)
+    keep = {r["id"] for r in busy}
+    histories = [a for a in original["agent_history"] if a["role"] in ("DEV", "REV")]
+    inside = turn("PLN", "Go ahead. Use the usual models, including fixes.\n" + unseen(
+        {**mini, "go": "Go ahead", "request": "Correct the total. REV_REPAIR REV_SLOW HOLD:minicheck",
+         "options": {"repair": True}}))
+    linked = inside["launch"]["launched"]
+
+    def observe(step):
+        timeout = time.monotonic() + 30
+        while time.monotonic() < timeout:
+            if sql(f"SELECT count(*) FROM runs WHERE parent_run='{linked['id']}' AND step='{step}' AND subagent_live") == "1":
+                break
+            time.sleep(.08)
+        else:
+            raise AssertionError((step, sql(f"SELECT status,progress FROM runs WHERE id='{linked['id']}'")))
+        now = api("state?conversation=" + inside["conversation_id"])
+        assert [a for a in now["agent_history"] if a["role"] in ("DEV", "REV")] == histories
+        names = [a for a in now["agent_work"] if a["role"] in ("DEV","REV")]
+        assert {a["work"]["id"] for a in names} == keep and all(not a["queued"] for a in names), names
+        assert next(c for c in now["conversations"] if c["id"] == inside["conversation_id"])["subagents"] == 1
+        assert next(c for c in now["mini_sprints"] if c["id"] == linked["id"])["subagents"] == 1
+        assert all(c["id"] != linked["conversation_id"] for c in now["conversations"])
+        assert chat(linked["conversation_id"])[-1]["subagents"] == 1
+
+    observe("develop")
+    for home in (h.fixture_home, Path(h.env["CLAUDE_CONFIG_DIR"])):
+        (home / "holds").mkdir(exist_ok=True)
+        (home / "holds" / "minicheck").touch()
+    observe("review")
+    done = h.wait_for(linked, "verified", timeout=70)
+    assert not done.get("subagents") and done["delivery"]["stage"] == "concluded"
+    assert [r["verdict"] for r in done["delivery"]["rounds"]] == ["changes_requested", "approved"]
+    assert "test_add.py" in done["diff"]
+    steps = sql(f"""SELECT step,coalesce(lane,0),subagent_live FROM runs
+        WHERE parent_run='{linked["id"]}' ORDER BY created_at,id""").splitlines()
+    assert "conclude|1|f" in steps and "repair|0|f" in steps and steps.count("check|0|f") >= 2, steps
+    assert all(s.endswith("|0|f") for s in steps if not s.startswith("conclude|")), steps
+    for run in busy:
+        api("runs/" + run["id"] + "/cancel", {})
+        h.wait_for(run, "cancelled")
+    api("server/turns", {"turns": None})
+    print("✓ Busy DEV and REV seats and histories stayed put through the mini's build, check, independent review and repair. PLN concluded.", flush=True)
+
+    # A read-only assignment can exhaust shared capacity. A mini started
+    # directly by a numbered DEV then queues without occupying that DEV.
+    from helpers import Workers
+    h.stop()
+    h.env["SF_MAX_SUBAGENTS"] = "1"
+    h.launch()
+    workers = Workers(h)
+    held = workers.batch(project, "alongside", 1, role="PLN")
+    workers.check(held, 1, 1, "alongside", 1)
     polish = turn("DEV", "Tidy the header. Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct the header.", "go": "Go."}))
     assert [s["role"] for s in polish["launch"]["launched"]["seats"]] == ["DEV", "REV"], polish["launch"]
+    waiting = polish["launch"]["launched"]["id"]
+    until = time.monotonic() + 15
+    while time.monotonic() < until:
+        rows = sql(f"""SELECT a.state,coalesce(a.lane,0),b.running,b.outstanding
+            FROM work_activity a JOIN subagent_activity b ON a.run_id=b.work_id
+            WHERE a.run_id='{waiting}' AND a.stage='develop'""")
+        if rows:
+            break
+        time.sleep(.1)
+    assert rows == "queued|0|0|1", rows
+    state = api("state?conversation=" + polish["conversation_id"])
+    assert not next(m for m in state["mini_sprints"] if m["id"] == waiting).get("subagents")
+    assert not any(a["queued"] or a.get("work") for a in state["agent_work"] if a["role"] == "DEV")
+    workers.release("alongside0")
+    h.wait_for(held, "complete")
+    # DEV's: DEV and REV, no planner, no spec, no docs.
     docs = sql("SELECT count(*) FROM documents")
     done = h.wait_for(polish["launch"]["launched"], "verified", timeout=90)
     assert done["delivery"]["stage"] == "approved" and not done["delivery"].get("planner"), done["delivery"]

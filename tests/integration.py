@@ -131,6 +131,104 @@ def cli(*args):
     return json.loads(subprocess.check_output(["scripts/subfloor","cli",*args],env=env))
 
 
+def concurrent_steering(url):
+    """Three live adapters. No other turn should need to move to deliver an update."""
+    import opencode
+    request(url + "/team", {"mode": "large"})
+    turns = {}
+    sent = {}
+    for pick in (opencode.CODEX, {"provider": "claude", "workload": "medium", "model": "sonnet"}, opencode.DEV):
+        name = pick["provider"]
+        turn = request(url + "/runs", {"kind": "ask", "prompt": "Long running hold for steering", "selection": pick})
+        row = await_input(turn, lambda r: r["input_open"] and r["live_message"])
+        assert row["provider"] == name
+        turns[name] = turn
+        sent[name] = []
+
+    for name in ("claude", "opencode", "codex"):
+        turn = turns[name]
+        path = f"runs/{turn['id']}/steer"
+        first, second = update(name + " first"), update(name + " second")
+        sent[name] = [first, second]
+        request(path, first)
+        # Codex deliberately holds the acknowledgement of its first update.
+        # OpenCode confirms a redirect only when its matching prompt ends.
+        if name != "claude":
+            await_input(turn, lambda r: [i["status"] for i in r["inputs"]] == ["sending"])
+        request(path, second)
+        if name == "codex":
+            await_input(turn, lambda r: [i["status"] for i in r["inputs"]] == ["sending", "pending"])
+            (Path(env["CODEX_HOME"]) / "ack-first").touch()
+        expected = ["accepted", "sending" if name == "opencode" else "accepted"]
+        await_input(turn, lambda r: r["input_open"] and [i["status"] for i in r["inputs"]] == expected)
+        assert request(path, first)["status"] == "accepted"
+        for other, active in turns.items():
+            row = await_input(active)
+            assert [i["id"] for i in row["inputs"]] == [i["id"] for i in sent[other]]
+
+    for name, turn in turns.items():
+        last = update(name + " finish now")
+        request(f"runs/{turn['id']}/steer", last)
+        row = wait_for(turn, "complete")
+        messages = sent[name] + [last]
+        assert row["answer"].endswith("Applied " + " / ".join(m["body"] for m in messages)), row
+        assert [i["id"] for i in row["inputs"]] == [m["id"] for m in messages]
+        assert all(i["status"] == "accepted" and i["accepted_at"] for i in row["inputs"])
+    request(url + "/team", {"mode": "solo"})
+    print("✓ Concurrent Codex, Claude and OpenCode turns take only their own ordered updates, even between waits", flush=True)
+
+
+def steering_interrupt(url):
+    """Cancel at known points on either side of the interrupt handshake."""
+    import attach
+    for selection in (attach.CLAUDE, attach.OPENCODE):
+        for phase in ("reject interrupt", "hold interrupt", "hold acknowledgement"):
+            prompt = "Long running hold for steering " + phase
+            turn = request(url + "/runs", {"kind": "ask", "prompt": prompt, "selection": selection})
+            await_input(turn)
+            path = "runs/" + turn["id"]
+            file = attach.put(sys.modules[__name__], url + "/files?name=correction.txt", b"correction")
+            item = {**update("hold acknowledgement"), "files": [file["id"]]}
+            request(path + "/steer", item)
+            copies = state / "asides" / turn["conversation_id"] / ".subfloor-outputs" / "files"
+            dispatched = phase == "hold acknowledgement"
+            if phase == "reject interrupt":
+                result = wait_for(turn, "complete")
+            else:
+                marker = "Correction received" if dispatched else "Interrupt received"
+                row = await_input(turn, lambda r: marker in r["live_message"])
+                assert row["inputs"][0]["status"] == ("sending" if dispatched else "pending")
+                assert (copies / "correction.txt").exists() == dispatched
+                request(path + "/cancel", {})
+                result = wait_for(turn, "cancelled")
+            receipt, = result["inputs"]
+            assert receipt["status"] == ("unconfirmed" if dispatched else "missed")
+            assert request(path + "/steer", item)["status"] == receipt["status"]
+            assert not copies.exists()
+    print("✓ Claude and OpenCode distinguish a stopped interrupt from a sent correction without acknowledgement", flush=True)
+
+
+def steering_files(url):
+    """An unseen Build result keeps chat files. Only accepted steering goes to the next provider."""
+    import attach
+    def add(name):
+        return attach.put(sys.modules[__name__], url + "/files?name=" + name, name.encode())["id"]
+
+    turn = request(url + "/runs", {"kind": "build", "prompt": "Long running files", "selection": attach.CODEX})
+    await_input(turn)
+    path = f"runs/{turn['id']}/steer"
+    request(path, {**update("reject this steering"), "files": [add("rejected.txt")]})
+    request(path, {**update(""), "files": [add("confirmed.txt")]})
+    request(path, update("finish now"))
+    row = wait_for(turn, "verified")
+    assert [i["status"] for i in row["inputs"]] == ["missed", "accepted", "accepted"]
+    other = request(url + "/runs", {"kind": "ask", "prompt": "SHOW FILES", "selection": attach.CLAUDE,
+                                   "conversation_id": turn["conversation_id"]})
+    seen = json.loads(wait_for(other, "complete")["answer"])
+    assert list(seen["files"]) == ["confirmed.txt"] and seen["earlier"] == ["confirmed.txt"], seen
+    print("✓ Only accepted update files follow the chat to another provider", flush=True)
+
+
 def steering(url):
     def selection(provider):
         return {"provider":provider,"workload":"question","model":"sonnet" if provider=="claude" else "first"}
@@ -1579,6 +1677,9 @@ def commit_fixture(repo):
 
 def exercise(root):
     assert request("state")["projects"] == []
+    if "--maintenance-ui" in sys.argv:
+        subprocess.run(["node", "tests/fresh_settings.mjs", str(port)], check=True)
+        assert not request("state")["projects"] and not request("maintenance/defaults")["projects"]
     request("state", status=403, headers={"Origin":"https://other.invalid"})
     request("state", status=403, headers={"host":"untrusted.invalid"})
     request("state", status=403, headers={"tailscale-user-login":OWNER})
@@ -1618,7 +1719,7 @@ def exercise(root):
     # guard and the input to its saved check in its own committed tree.
     second_borrower = "--testbox" in sys.argv or "--test-files" in sys.argv
     fresh=request("projects",{"path":str(new_path),"create":True,"verify":CHECK if second_borrower else ""})
-    if second_borrower:
+    if second_borrower or "--helpers" in sys.argv:
         for name in (".test-repository", "calculator.py"):
             (new_path / name).write_bytes((root / name).read_bytes())
         commit_fixture(new_path)
@@ -2133,7 +2234,7 @@ def exercise(root):
         return
     if '--progress-ui' in sys.argv:
         import progress_ui
-        progress_ui.check(request,sql,wait_for,await_input,project,port)
+        progress_ui.check(request,sql,wait_for,await_input,project,port,env)
         return
     if '--converter' in sys.argv:
         import converter
@@ -2223,7 +2324,26 @@ def exercise(root):
     if '--environments' in sys.argv:
         environments(url,pid,fresh["id"])
         return
+    if '--steering-ui' in sys.argv:
+        request(url + "/team", {"mode": "small"})
+        held = turn("ask", "Long running receipt check", selection={"provider":"codex","workload":"medium"})
+        await_input(held)
+        subprocess.run(["node", "tests/browser.mjs", str(port), "--steering-ui",
+                        json.dumps({"project": pid, "turn": held})], check=True, timeout=60)
+        done = wait_for(held, "cancelled")
+        assert [i["status"] for i in done["inputs"]] == ["accepted", "missed", "unconfirmed", "missed"]
+        assert [i["files"][0]["name"] for i in done["inputs"] if i.get("unspoken")] == ["confirmed.txt", "queued.txt"]
+        accepted, _, _, missed = done["inputs"]
+        path = "runs/" + held["id"] + "/steer"
+        exact = {"id": accepted["id"], "body": "", "files": [accepted["files"][0]["id"]]}
+        assert request(path, exact)["status"] == "accepted"
+        request(path, {**exact, "files": [missed["files"][0]["id"]]}, status=409)
+        assert accepted["files"][0]["deleted"] and missed["files"][0]["deleted"]
+        return
     if '--steering' in sys.argv:
+        concurrent_steering(url)
+        steering_interrupt(url)
+        steering_files(url)
         steering(url)
         return
     if '--jobs' in sys.argv:
@@ -2494,13 +2614,13 @@ if __name__=="__main__":
     # An Ask turn has a /tmp of its own. The installed CLIs' profiles and the
     # files they must not reach stay visible outside it, as in a real install.
     with scratch.folder("subfloor-", dir="/var/tmp" if NATIVE else None) as tmp:
-        fake_opencode = "--opencode" in sys.argv or "--attach" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--leftovers" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv or "--project-rules" in sys.argv or "--ssh-broker" in sys.argv or "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv or "--position" in sys.argv or member_keys_test
+        fake_opencode = "--steering" in sys.argv or "--opencode" in sys.argv or "--attach" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--leftovers" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv or "--project-rules" in sys.argv or "--ssh-broker" in sys.argv or "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv or "--position" in sys.argv or member_keys_test
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or private_test or pr_watch_test or git_status_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or worktrees_test or member_keys_test or release_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
         isolated = setup_test or teammates_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or launch_form_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--flags" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv or "--local-access" in sys.argv or "--test-files" in sys.argv or "--test-files-ui" in sys.argv
         # Move all writes into the server account's home: a disposable one.
-        isolated = isolated or bool(set(sys.argv) & {"--evidence", "--evidence-ui"})
+        isolated = isolated or bool(set(sys.argv) & {"--evidence", "--evidence-ui", "--steering-ui"})
         if isolated:
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")

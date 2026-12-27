@@ -1,5 +1,6 @@
 // Files in a chat and the quick starts' dialogs, in a browser. Run by integration.py --attach-ui.
 import { strict as assert } from 'node:assert'
+import { writeFileSync } from 'node:fs'
 
 export async function attach(page, url, data, shot) {
   const button = (name, on = page) => on.getByRole('button', { name, exact: true })
@@ -62,7 +63,7 @@ export async function attach(page, url, data, shot) {
   await box.getByText('· passed on unread').waitFor()
   assert.deepEqual(await tiles(box), ['week-overlap.png', 'notes.md', 'raw-export.zip', 'recording.mov'], 'pictures come first')
   await box.getByText('25.1 MB · over 25 MB').waitFor()
-  await box.getByText('Deleted when this chat closes.').waitFor()
+  await box.getByText(/Sent files are deleted when this chat closes/).waitFor()
   await give('paste', [{ name: 'image.png', type: 'image/png', data: data.tall }], 'textarea[aria-label=Message]')
   await page.waitForFunction(() => [...document.querySelectorAll('.tile')].some(t => /^Pasted \d\d\.\d\d\.png/.test(t.title)))
   assert(await page.locator('.composer input[type=file]').isHidden(), 'the browser\'s own file control stays out of sight')
@@ -167,27 +168,40 @@ export async function attach(page, url, data, shot) {
   assert.equal(await close.getAttribute('title'), 'Closing deletes 3 pictures and 4 files')
   const chat = new URL(page.url()).searchParams.get('conversation')
   const oldURL = await log.getByRole('link', { name: /notes\.md/ }).getAttribute('href')
+  await message.fill('Continue in the same chat')
+  await give('drop', [phone])
+  await page.waitForFunction(() => !document.querySelector('.tile.waiting'))
+  await close.click()
+  await log.locator('.gone').getByText('week-overlap.png').waitFor()
+  assert.equal(await message.inputValue(), 'Continue in the same chat')
+  assert.deepEqual(await tiles(box), ['phone.png'])
+  assert.equal(await log.locator('.shot, .doc').count(), 0)
+  assert.equal(await log.getByText('Deleted', { exact: true }).count(), 7)
+  assert.equal((await page.request.get(new URL(oldURL, url).href)).status(), 410)
+  await looks('chat-closed')
+  await page.reload()
+  await log.locator('.gone').getByText('week-overlap.png').waitFor()
+  assert.equal(await log.getByText('Deleted', { exact: true }).count(), 7)
+  await message.waitFor()
+  assert.equal(await button('Open again').count(), 0)
+  console.log('✓ Manual close keeps unsent files, and labels each sent one Deleted without a preview or download')
+
   const draft = 'Keep the old prices.'
   await message.fill(draft)
   const uploadNote = page.waitForResponse(r => r.url().endsWith('/files?name=next.txt'))
   await give('drop', [{ name: 'next.txt', data: Buffer.from('Keep these prices').toString('base64') }])
   const staged = await (await uploadNote).json()
   await page.waitForFunction(() => !document.querySelector('.tile.waiting'))
-  await close.click()
-  const closed = page.getByText('Chat closed · 3 pictures and 4 files deleted')
-  await closed.waitFor()
-  assert.equal(await log.locator('.shot, .doc').count(), 0)
-  assert.equal(await log.locator('.gone > span').count(), 7)
-  assert.equal((await page.request.get(new URL(oldURL, url).href)).status(), 410)
-  await log.locator('.gone').getByText('week-overlap.png').waitFor()
-  await looks('chat-closed')
 
   // Returning to DEV 1 restores the draft without reopening the chat or sending it.
   const reopens = []
   page.on('request', r => { if (r.url().endsWith('/reopen')) reopens.push(r.url()) })
   const rail = page.locator('.rail')
+  const closed = page.locator('.threads [aria-current="true"]').getByText('Closed', { exact: true })
+  await closed.waitFor()
   await rail.getByRole('button', { name: /^PLN 1\b/ }).click()
   await closed.waitFor({ state: 'hidden' })
+  assert.equal(await message.inputValue(), '')
   await rail.getByRole('button', { name: /^DEV 1\b/ }).click()
   await closed.waitFor()
   assert.equal(new URL(page.url()).searchParams.get('conversation'), chat)
@@ -201,10 +215,38 @@ export async function attach(page, url, data, shot) {
   const reply = posts[2]
   assert.deepEqual([reply.conversation_id, reply.role, reply.lane, reply.prompt, reply.files],
     [chat, 'DEV', 1, draft, [staged.id]])
-  assert.equal(await closed.count(), 0)
-  assert.equal(await log.locator('.gone > span').count(), 7)
+  assert.equal(await log.getByText('Deleted', { exact: true }).count(), 7)
   assert.equal((await page.request.get(new URL(oldURL, url).href)).status(), 410)
   console.log('✓ Returning to a closed chat keeps its draft. Only the new file goes with the reply to DEV 1.')
+
+  // Automatic close while the person types. The original picture is
+  // open in a second window when the reply settles.
+  await open('PLN')
+  await give('drop', [week])
+  await page.waitForFunction(() => document.querySelector('.tile') && !document.querySelector('.tile.waiting'))
+  await message.fill('Hold this note.')
+  await message.press('Enter')
+  await log.getByRole('button', { name: 'Open week-overlap.png large' }).waitFor()
+  await page.waitForURL(u => !!u.searchParams.get('conversation'))
+  const second = await page.context().browser().newPage()
+  try {
+    await second.goto(page.url())
+    await button('Open week-overlap.png large', second).click()
+    await second.getByRole('dialog', { name: 'week-overlap.png' }).waitFor()
+    await give('drop', [phone])
+    await message.fill('A new question for you')
+    writeFileSync(data.release, 'done')
+    await log.locator('.gone').getByText('week-overlap.png').waitFor({ timeout: 15000 })
+    await second.locator('.gone').getByText('week-overlap.png').waitFor()
+    assert.equal(await second.getByRole('dialog').count(), 0)
+    assert.equal(await message.inputValue(), 'A new question for you')
+    assert.deepEqual(await tiles(box), ['phone.png'])
+    assert.equal(await log.locator('.shot, .doc').count(), 0)
+    await page.reload()
+    await log.getByText('Deleted', { exact: true }).waitFor()
+    assert.equal(await log.locator('.shot, .doc').count(), 0)
+  } finally { await second.close() }
+  console.log('✓ Automatic close protects typing, removes open previews across windows and keeps filenames on reload')
 
   // ---- The dialogs: nothing is asked for. Closing gives the box its own back and keeps what was put in the card.
   await open('PLN')

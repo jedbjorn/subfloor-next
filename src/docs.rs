@@ -289,6 +289,10 @@ pub fn suggest(query: &str) -> Result<Excerpt, &'static str> {
 }
 
 fn matches_reference(section: &Section, reference: &str) -> bool {
+    // Older replies in saved chats still contain this section's former URL.
+    if let Some(base) = reference.strip_suffix("#native-helpers-and-independent-review") {
+        return matches_reference(section, &format!("{base}#subagents-and-independent-review"));
+    }
     reference == section.id
         || reference == section.url
         || reference
@@ -589,7 +593,7 @@ mod tests {
             ),
             (
                 "keep the reviewer separate",
-                "models#native-helpers-and-independent-review",
+                "models#subagents-and-independent-review",
             ),
             ("presets", "models#set-up-the-four-workloads"),
             ("How do I change the model?", "models#choose-a-lead"),

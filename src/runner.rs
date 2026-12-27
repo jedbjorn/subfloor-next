@@ -566,6 +566,9 @@ pub struct Proofs<'a> {
 /// No clock bounds a step or the whole delivery.
 pub enum Phase<'a> {
     Direct,
+    /// The host has already opened the lead's actual candidate. A delegated
+    /// edit is captured by that lead once all its workers have stopped.
+    Subagent,
     Develop,
     Check(Box<Outcome>),
     Review {
@@ -641,7 +644,7 @@ pub async fn run(
     }
     .await;
     // However the turn ended, what it measured is read.
-    if let Some(grant) = &job.records {
+    if let Some(grant) = job.records.as_ref().filter(|g| !g.delegated()) {
         let seat = job.rules.as_ref().map(|rules| rules.seat());
         let role = seat.filter(|s| !s.is_empty()).unwrap_or(grant.role());
         let db = &grant.reader().0.db;
@@ -671,14 +674,23 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     let peak = crate::scheduler::memory::Peak::watch(cwd);
     let aside = process::aside(job);
     let place = aside.as_deref().unwrap_or(cwd);
-    if let Some(full) = &job.full {
-        full.show(place).await;
-    }
+    let shown = if let Some(full) = &job.full {
+        // An Ask without a checkout uses a private aside. Never stage
+        // files in the original repository if that directory is unavailable.
+        ensure!(
+            job.kind != "ask" || aside.is_some() || cwd == job.worktree || job.snapshot(),
+            "Cannot prepare the private folder for this chat."
+        );
+        Some(full.show(place).await)
+    } else {
+        None
+    };
     // Where this turn's results are left: the folder it works in, and a
     // review's own copy. Never the project's own folder. Read when this ends.
     let _bench = match &job.records {
         Some(grant)
             if job.shell()
+                && !grant.delegated()
                 && !job.closing
                 && (aside.is_some() || job.kind == "review" || job.worktree.exists()) =>
         {
@@ -709,17 +721,22 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         // about the rules, and nothing of it is remembered for the chat.
         rules.brief(job.session.filter(|_| !job.closing)).await?;
     }
-    if let Some(inbox) = &job.inbox {
-        *inbox.place.lock().expect("a turn's folder") = Some((place.to_owned(), aside.is_some()));
+    if let (Some(inbox), Some(staged)) = (&job.inbox, &shown) {
+        *inbox.place.lock().expect("a turn's folder") = Some((staged.0.clone(), aside.is_some()));
     }
-    let reply = match job.provider.as_str() {
-        "claude" => claude::invoke(job, cwd, progress).await,
-        "opencode" => opencode::invoke(job, cwd, progress).await,
-        "codex" => codex::invoke(job, cwd, progress).await,
-        _ => bail!("Unknown provider"),
-    };
-    if let Some(full) = &job.full {
-        full.hide(place).await;
+    crate::scheduler::subagents::executing(true).await?;
+    let reply = crate::helpers::within(job, cwd, async {
+        match job.provider.as_str() {
+            "claude" => claude::invoke(job, cwd, progress).await,
+            "opencode" => opencode::invoke(job, cwd, progress).await,
+            "codex" => codex::invoke(job, cwd, progress).await,
+            _ => bail!("Unknown provider"),
+        }
+    })
+    .await;
+    crate::scheduler::subagents::executing(false).await?;
+    if let Some(staged) = shown {
+        staged.hide().await;
     }
     let mut reply = reply?;
     if let Some(rules) = &job.rules
@@ -854,6 +871,22 @@ fn captured(base: &str, tree: &str, left: &[String]) -> String {
 }
 
 async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Outcome> {
+    if matches!(phase, Phase::Subagent) {
+        ensure!(
+            matches!(job.kind.as_str(), "ask" | "build")
+                && job.mixed.is_none()
+                && job.lead_research.is_none()
+                && job.background.is_none()
+                && job.inbox.is_none()
+                && job.machines.is_none()
+                && job.browser.is_none()
+                && job.records.as_ref().is_none_or(|g| g.delegated())
+                && job.worktree.is_dir()
+                && job.repo == job.worktree,
+            "Invalid subagent permissions"
+        );
+        return invoke(job, &job.worktree, progress).await;
+    }
     if job.closing {
         ensure!(
             matches!(phase, Phase::Direct)

@@ -15,7 +15,7 @@ For example, choose **Use Quality for quick and medium** and save. In a DEV chat
 | Direct | DEV implements. The host runs any saved check in a fresh copy of the candidate. This is the initial Build setting for each size. |
 | Quality | DEV implements, the server verifies and REV judges the evidence. A saved check is required. |
 | Live drive | Adds a real interaction to the checks and includes independent review and automatic repairs. |
-| Mixed helpers | Lets the lead [consult the chosen DEV presets](models.md#consult-other-models-during-a-build). The server resolves the allowed choices anew for each Build. |
+| Subagents | At your direction the lead can [consult the chosen DEV presets](models.md#consult-other-models-during-a-build). The server resolves the allowed choices anew for each Build. |
 | Team sprint | Small or Large team. PLN scopes the work and checks feasibility. DEV builds, REV judges and PLN closes a passing sprint. Choose up to ten DEV units. |
 
 **Ask** never edits files. Workload and model choices alone leave a typed question in Ask. The labeled Build action starts an implementation draft. Review the current options next to Send if this request should be different. A one-off change leaves your saved defaults alone.
@@ -62,12 +62,14 @@ A card grants nothing. The role reads its procedure once, with the records you c
 ## Start a mini-sprint from chat
 
 1. Settle the work with PLN, or tell DEV about a bug or some UI polish.
-2. The role says what it would start and asks. Answer **go**, in your own words. Name models if you want: **go, DEV on Opus high**.
+2. Agree on the subagent models at the same time. You can name them, use your presets or leave the choice to the agent. Give your go in the same message that starts the work, for example **Go ahead, DEV on Opus high and REV on my usual model.** A model preference alone leaves the work unstarted.
 3. It starts at once. The reply shows what started, the words of yours it rests on, the model for each role, **View** and **Cancel**.
 
 Only your own message starts it. The server looks for the quoted words in what you typed in that turn. An earlier message, a quoted line, a file, a web page or another role's text does not count. If you name a model that does not exist, nothing starts and the reply says so. Without a named model, your presets decide.
 
-A mini-sprint shows on **Sprints**, not on the Roadmap.
+PLN coordinates two to four temporary, unnamed subagents for the agreed change. DEV builds one candidate, the host runs the saved check and an independent REV reviews it. A repair returns to the same candidate for another check and review. PLN concludes and saves the spec and docs. DEV can start its own reviewed mini for a small fix without those PLN stages. REV cannot launch work.
+
+A new mini can run while the numbered developers and reviewers are busy, subject to [server capacity](models.md#subagents-and-independent-review). Their chats and drafts stay in place. Earlier work keeps its original assignments. In **Chats**, the launch reply shows the number of subagents running. Choose **View** for questions, steering, pauses and the final result. One mini appears as one item in **Sprints**. Use a full sprint for a larger change with several independent units.
 
 ## Let a role open the launch form
 
@@ -84,6 +86,8 @@ PLN starts mini-sprints and sprints, DEV quick fixes and small mini-sprints, ADM
 When a Team feature is ready, send **sprint. feature 42. go** in an idle chat. Use the number on the Roadmap card for this project. The short form is **/sprint #42**. The browser also accepts an exact, unique feature title. Add **with live drive** or **without live drive** to override your saved sprint choice for this run. Sending the instruction starts the sprint. There is no separate confirmation or model call to interpret it.
 
 The composer shows the selected feature, target, role choices and allowance. Open **Scope and checks** for the details or **Customize** for one-off changes. Unless you customize the sprint, it uses your Something big models, one DEV unit and up to one repair. A new DEV chat follows the saved feature, acceptance criteria, decisions and active specs. Your previous conversation stays private. Use **Start sprint from plan** when you want a planner's reply to supply the scope.
+
+Once that sprint starts, **Go to sprint** on the reply opens its exact Review. This also works for a sprint you start from a prepared form. Closing the form or a refused submission leaves the start available. Reloading, changing the scope before launch or starting more work later keeps the link to the original sprint.
 
 The number belongs to the project and stays with the feature when a stream changes. A duplicate title, paused machine or missing check needs attention first. Open blockers are shown and do not hold the start. A feature without acceptance criteria starts too: PLN writes them with the spec and puts them on the card. While an agent is working, the composer still sends steering. A quoted example, an agent reply or a document cannot start a second assignment.
 
@@ -129,7 +133,7 @@ The original stream becomes a summary. Cards keep their ordering, IDs, history, 
 ## How each role works
 
 1. **PLN** examines the relevant repository and safe readiness evidence. It defines a concise implementation spec and assesses whether the agreed work and proof are feasible on the selected dev environment. An infeasible plan stops before DEV, with a reason to address. PLN may estimate remaining AI wall-clock minutes to help you plan your next check-in. Existing linked active specs and decisions inform this work.
-2. **DEV** implements the agreed scope in its local conversation worktree. The host captures the exact candidate tree, patch and checks. DEV can delegate to supported native Codex helpers. A single Build can instead [consult other models](models.md#consult-other-models-during-a-build) chosen from the project’s DEV presets. If you have enabled independent review, DEV hands off the candidate without issuing the verdict.
+2. **DEV** implements the agreed scope in its local conversation worktree. The host captures the exact candidate tree, patch and checks. At your direction DEV can delegate edits to subagents in the same candidate or [consult other models](models.md#consult-other-models-during-a-build) for read-only advice. If you have enabled independent review, DEV hands off the candidate without issuing the verdict.
 3. **REV** independently inspects the actual candidate, patch, spec, relevant active decisions, accepted steering updates and verification receipts. It starts fresh, without DEV's answer, tool history or private provider session. It cannot change the candidate, and it can [run the project's tests and other commands](models.md#command-access) in a copy of its own. Where it suspects a defect, it tries to prove it by running something. The host runs the saved check and, if selected, Live drive on the recorded dev target before REV judges the result.
 4. **PLN conclusion** follows REV approval on a full sprint. PLN examines the approved code and behavioral evidence, describes what was delivered, creates project documentation and freezes the exact governing spec. A failed conclusion preserves the candidate and approval evidence for inspection. It does not repeat the build. A conclusion interrupted by a server restart runs again.
 
@@ -193,7 +197,9 @@ Before the work settles, one cheap read-only step on your Quick fix REV preset (
 
 Reviewed work runs as steps: planning, each unit, each check, each review, each repair, the verification and the conclusion. Each step takes a seat of its own role while it runs: DEV for development, repair, checks and the verification, REV for review, PLN for planning and the conclusion. If the server restarts or updates during a step, that step runs again from the worktree as it was, with the edits so far. Finished steps are not repeated and their usage is not counted twice. **Update when idle** can go ahead between two steps; the next step waits for it.
 
-**Pause** on a sprint or mini-sprint lets the running step finish and starts nothing new until **Resume**. PLN manages your running sprints, mini-sprints and quick fixes for you: say in its chat what you want, for example "pause unit 3", "do unit 4 first", "tell unit 2 to use euros", "keep going" after review rounds, "cancel sprint 12", or which model a seat uses. PLN acts only on your word and shows what changed. What a cancelled sprint built stays in its chat. PLN can't merge, change the spec or allow a command for you.
+**Pause work** on a sprint or mini-sprint lets a running step finish and holds the next step until **Resume work**. A merge you already allowed can still go through. Use **Pause merges** separately to withdraw the sprint's merge permission. To withdraw permission for an individual pull request, use **Cancel merge** before merging starts.
+
+PLN manages your running sprints, mini-sprints and quick fixes for you: say in its chat what you want, for example "pause unit 3", "do unit 4 first", "tell unit 2 to use euros", "keep going" after review rounds, "cancel sprint 12", or which model a seat uses. PLN acts only on your word and shows what changed. What a cancelled sprint built stays in its chat. PLN can't merge, change the spec or allow a command for you.
 
 A usage limit is not a failure. When a step of reviewed work hits one, it continues on the preset's fallback in the same checkout, with the edits so far. With no usable fallback the step pauses and waits in **Check in**: no model turn is held, a restart keeps it, and nothing expires it. Choose **Continue…** to pick a model from the list, tell PLN in the sprint's chat which model to use, or wait: it resumes by itself when the reset time passes. When the provider names no reset, it tries again after 15 minutes, then less and less often, up to every four hours. A limit never counts as a review round.
 
@@ -256,6 +262,12 @@ Use `--you-decide` or `--defer` instead of a choice. A question that the agent r
 
 On **Sprints**, filter by **All**, **Builds** or **Sprints**. Quick fixes, mini-sprints and sprints share one series of numbers. Searching for a quick fix by its earlier name, such as `Mini-sprint #12`, still finds it. Cards show the active phase, completed steps, current role, repair round, elapsed time or queue position. Open a card to return to the exact run, then use its timeline and Review panel. The progress bar is completed durable steps divided by the recorded step count, with further phases added as needed. A long individual DEV step has unknown internal completion. The animated logo displays activity while a model is working, with a different indicator for checks, queues and job waits. It does not expose private reasoning.
 
+**Finished** includes history. Each row opens the exact Review, where the timeline, warnings, reports and merge actions remain available. The row shows the recorded execution duration when known. A duration marked **AI time** excludes time waiting for your answers. Look for **Unverified** and **Ready to merge** independently. Link labels in board titles appear as plain text, with the original prompt preserved in chat.
+
+A cancelled run moves to Finished once stopped. **Replaced by** points to the exact sprint that continued it, also available from Review. For an unrelated failure or blocker, choose **Move to history** in Needs attention. Open the row or follow the work link to Review and choose **Restore to Needs attention** to bring it back. This only changes your board. Your result, patch, chat, Check in and merge permissions stay intact. Live work, questions and pending merges take priority over an old filing. The board keeps up to 50 sprints and 50 builds, with active work and outstanding blockers first.
+
+If a sprint stopped because no dev check ran, Review keeps its original completion message and shows what to do with the saved settings today. Saving a check leaves the original result unverified. Request a fresh check on the preserved candidate before relying on it.
+
 The clock starts at server dispatch and uses the server timestamp so a reconnect or a phone's clock difference cannot change a recorded duration. Queue wait is shown separately. A waiting turn shows why it waits, such as **Waiting for a DEV seat**, **Waiting for memory** or **Waiting for a free turn**. Otherwise **Ahead** counts earlier queued assignments, without details of other people’s work. A job that outlives its initiating turn and a later opted-in continuation have their own timing. On failure, stall or cancellation, finished steps remain visible. Missing historical timestamps stay unavailable.
 
 While a step [waits for your answer](#answer-questions), the estimate pauses. Answer time appears separately. The projected finish moves by that wait when the agent continues. The original prediction remains visible.
@@ -268,7 +280,7 @@ PLN estimates remaining **AI wall-clock minutes** from the end of planning, incl
 
 Choose **Sprints → Timing** for the last 50 eligible successes of each kind. It compares original dispatch and PLN forecasts against actual durations from their respective start times. The report shows early, in-range and late totals, sample coverage and the typical miss (median absolute difference from the estimated midpoint). Runs without estimates stay visible in the list. All timing samples and reports belong to your login and project.
 
-Read each estimate from its own start. Suppose dispatch was at 09:00, planning finished at 09:03 and the work ended at 09:15. The initial estimate is compared with 15 minutes. PLN's remaining estimate is compared with 12. That 12-minute result falls inside a 10–16 minute PLN estimate and finishes one minute before its 13-minute midpoint. If two helpers ran at once during that interval, their concurrent time still counts once. If you spent two minutes answering a question during that work, the measured AI times would instead be 13 and 10 minutes.
+Read each estimate from its own start. Suppose dispatch was at 09:00, planning finished at 09:03 and the work ended at 09:15. The initial estimate is compared with 15 minutes. PLN's remaining estimate is compared with 12. That 12-minute result falls inside a 10–16 minute PLN estimate and finishes one minute before its 13-minute midpoint. If two subagents ran at once during that interval, their concurrent time still counts once. If you spent two minutes answering a question during that work, the measured AI times would instead be 13 and 10 minutes.
 
 After five comparisons for a source, look for a typical finish earlier or later than the midpoint. This is the median signed difference. A pattern of early finishes means that source usually allowed more time than the agents needed. Typical miss counts the distance in either direction. A small signed difference with a large miss means the estimates vary widely on both sides. The median execution time also counts eligible runs that had no forecast.
 
@@ -278,7 +290,7 @@ A concluded sprint carries both comparisons into its HTML report under **Executi
 
 ## Inspect and close
 
-From the board or chat, open **Review changes** or **Review run**. Inspect the base and candidate tree IDs, actual role/provider choices, round-specific verification, live receipts and findings. An earlier round stays available after later edits and a repaired tree gets distinct evidence. Download its Git patch from the round when available. If settings have changed or another turn has changed the worktree, use the historical patch and evidence and request a new check on the current candidate before relying on it.
+Select a board row or open **Review changes** or **Review run** in chat. Inspect the base and candidate tree IDs, actual role/provider choices, round-specific verification, live receipts and findings. An earlier round stays available after later edits and a repaired tree gets distinct evidence. Download its Git patch from the round when available. If settings have changed or another turn has changed the worktree, use the historical patch and evidence and request a new check on the current candidate before relying on it.
 
 A quick fix may show **Check passed**. A reviewed Build can end at **Review approved** and a mini-sprint at **Mini-sprint concluded**. **Sprint concluded** requires an approved final candidate and the successful PLN closeout. At that point **Open report** displays the private, printable HTML report and **Save offline** downloads a self-contained copy with proofs still available. **Project docs** and **Frozen spec** open the shared records. Model narrative is rendered as safe text inside a host-generated report. Media of a feature goes [seven days after its work is done](#evidence-of-a-feature); other media expires 72 hours after publication unless you keep it. The report retains the findings and receipt and says which proof is gone. Offline copies preserve captured media and belong to the operator. Keep them private. See the [sample sprint report](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) for a replay of a v1 analytics requirement with simulated roles, local checks and Firefox captures.
 
@@ -295,7 +307,7 @@ Subfloor cleans up temporary check, live-drive and inspection resources and proc
 The server clears a chat's worktree away without a question or an agent turn. The chat, its patches, reports and outputs stay as they are, and the next turn gets its folder back at the same path.
 
 - **Merged work**: right after the merge, once the integration check and PLN's conclusion are through. A pull request merged on GitHub counts, and so does work you merged by hand when its approved files are a commit of the local default branch. The units of a sprint and its private branch go too. The next turn starts from the current default branch.
-- **Other work**: when you close the chat, or after seven days without a turn. The server first saves its state, checks that the saved patch gives exactly the same files, and puts them back when the chat goes on or you open a pull request. A chat's saved work has no end date.
+- **Other work** stays in place for seven days without a turn, even if the chat closes. The server first saves its state, checks that the saved patch gives exactly the same files, and puts them back when the chat goes on or you open a pull request. A chat's saved work has no end date.
 
 Changes in merged work that are neither in the merge nor in the run's patch are saved as one patch for 30 days: download it in **Review**. Over 64 MiB, or with a value of the vault in it, they go, and Review names the files with their sizes. Other work over that size, or with a Git repository or changed submodule of its own inside, keeps its worktree. Ignored files such as dependencies, build output and `.env` files are never saved: install or create them again. A commit on no branch is kept, a staged state is not.
 
@@ -345,7 +357,7 @@ After it opens, the server watches the PR. It reads that one PR by number, with 
 
 ### Merge a pull request Subfloor opened
 
-Subfloor merges its own PR only on your word: choose **Merge when ready** on the Git handoff panel or beside the PR chip, type `merge #12` in that project's chat, or run `./scripts/subfloor cli merge PROJECT_ID 12`. Starting a sprint or a mini-sprint gives that word for its PR, once it is approved, verified and its checks pass; **Pause merges** on the sprint card takes it back, **Allow merges** or `cli merges RUN_ID --allow` gives it again. Only the person who owns the work or a project admin can give it. **Cancel merge** or `--revoke` takes it back until the merge starts. An agent's reply never counts, whatever it says.
+Subfloor merges its own PR only on your word: choose **Merge when ready** on the Git handoff panel or beside the PR chip, type `merge #12` in that project's chat, or run `./scripts/subfloor cli merge PROJECT_ID 12`. If you allow merging at launch, the sprint or mini-sprint can merge its PR once approved and verified with passing checks. **Pause merges** on the sprint card or in Review withdraws that permission. **Allow merges** or `cli merges RUN_ID --allow` gives it again. Only the person who owns the work or a project admin can give it. **Cancel merge** or `--revoke` takes it back until the merge starts. An agent's reply never counts, whatever it says.
 
 A sprint whose PR waits for your click stands under **Needs attention** and counts in the header like a question.
 
@@ -496,6 +508,12 @@ Cancellation and recording a decision are separate actions. Refresh the preview 
 ## Maintain dependencies across projects
 
 Any project admin can set this up for their projects, from any device. The work uses the model accounts of the admin who chose the mode. Another admin takes it over by choosing the mode. **Admin → Maintenance** shows the last scan. Opening it spends no model usage and reads no new GitHub data. Every project starts **Off**.
+
+Open **Global settings → Dependabot** to compare projects and choose a default for the projects you administer. **Set default** lists the connected repositories it affects, the current and proposed modes and any missing setup. Review all listed projects, including any hidden by your search. A newly connected repository stays **Off** until you include it. A project an admin already configured keeps that mode as a project override.
+
+Use **Override** for an exception, even to keep the current value when your default changes. Choose **Use global default** to follow your default again. If you have no default, **Use suggested** returns to **Off**. These same choices appear in the project's **Settings → GitHub**. A project managed by another admin stays out of your default. Use **Admin → Maintenance** to deliberately take over.
+
+Saving the mode starts no work and grants no event or merge permissions. Changing the effective mode clears GitHub event and ntfy opt-ins for that project. Changing only the source preserves those choices. If a fix needs a lead or a project check, select **Set lead** or open that project's **Dev checks**, save the missing setup and review the mode again.
 
 1. Connect the correct repository under [Settings → GitHub](#check-a-github-pull-request). Review the checkout, which may have a different local HEAD. The server uses its GitHub CLI to read [open Dependabot alerts](https://docs.github.com/en/rest/dependabot/alerts#list-dependabot-alerts-for-a-repository) and [open pull requests](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests). Review this access before enabling it.
 2. Start with **Track only** and choose **Sync GitHub**. Check coverage for both sources separately. Missing permissions, an unexpected response or 100 or more open records on either source prevent a complete scan. PR coverage counts all open PRs before filtering by the [Dependabot bot account](https://api.github.com/users/dependabot%5Bbot%5D). A failed scan keeps older findings. A previously open item can disappear from a complete scan for several reasons, including dismissal.

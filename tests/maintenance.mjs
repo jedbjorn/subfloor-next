@@ -80,6 +80,103 @@ async function sync(project = calc) {
   await act(button('Sync GitHub', project), 'sync')
   assert.equal(reads(), n + 2)
 }
+async function defaults() {
+  const entry = origin + '/?project=' + project + '&global='
+  const save = async name => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/maintenance/defaults') && r.request().method() === 'POST'),
+      button(name, dialog).press('Enter'),
+    ])
+    assert(response.ok(), await response.text())
+    await dialog.waitFor({state:'hidden'})
+  }
+  const header = page.getByRole('region', {name:'Dependabot default'})
+  const edit = dialog.getByRole('combobox')
+  const expect = async (item, mode, source) => {
+    await item.getByText(mode, {exact:true}).waitFor()
+    await item.getByText(source, {exact:true}).waitFor()
+  }
+  const writes = []
+  const monitor = r => { if (r.method() === 'POST') writes.push(new URL(r.url()).pathname) }
+  page.on('request', monitor)
+  await page.goto(entry + '1')
+  await button('Dependabot').press('Enter')
+  await expect(calc, 'Off', 'Suggested')
+  await expect(invoices, 'Off', 'Suggested')
+  await button('Set default').press('Enter')
+  await edit.selectOption('prepare')
+  assert(await button('Save default', dialog).isDisabled())
+  assert.equal(await dialog.getByText(/Set your maintenance lead/).count(), 2)
+  await edit.selectOption('track')
+  await dialog.getByText('Applies to 2 of 2 projects').waitFor()
+  for (const name of ['Calculator', 'Invoices']) await dialog.getByText(name, {exact:true}).waitFor()
+  await dialog.getByText(repository + ' · ', {exact:false}).waitFor()
+  await shot('defaults-preview')
+  await save('Save default')
+  await expect(calc, 'Track only', 'Global')
+  await page.reload()
+  await expect(invoices, 'Track only', 'Global')
+  await button('Override', calc).click()
+  await edit.selectOption('off')
+  await save('Save project mode')
+  await expect(calc, 'Off', 'Project')
+  await expect(invoices, 'Track only', 'Global')
+  await shot('defaults')
+  await page.setViewportSize(phone)
+  await shot('defaults-phone')
+  await page.setViewportSize({width:320,height:680})
+  await button('Use suggested', header).click()
+  await dialog.getByText('Applies to 1 of 2 projects').waitFor()
+  await dialog.getByText('Unchanged · Calculator').waitFor()
+  await shot('defaults-small')
+  await page.keyboard.press('Escape')
+  await button('GitHub settings', calc).click()
+  await page.getByRole('region', {name:'GitHub repository'}).waitFor()
+  await expect(calc, 'Off', 'Project')
+  await button('Use global default', calc).click()
+  await save('Save project mode')
+  await expect(calc, 'Track only', 'Global')
+  await page.setViewportSize(desktop)
+  await page.goto(entry + 'dependabot')
+  await button('Use suggested', header).press('Enter')
+  await save('Save default')
+  await expect(calc, 'Off', 'Suggested')
+  await expect(invoices, 'Off', 'Suggested')
+  await page.getByRole('searchbox', {name:'Find project or repository'}).fill('invoices')
+  assert(!await calc.count() && await invoices.count())
+  page.off('request', monitor)
+  assert.deepEqual(writes, Array(4).fill('/api/maintenance/defaults'))
+
+  // A concurrent save invalidates the displayed preview, even when both
+  // projects remain Off. Closing a stale dialog must never resubmit it.
+  await button('Set default').click()
+  await edit.selectOption('track')
+  const path = origin + '/api/maintenance/defaults'
+  const { revision } = await (await page.request.get(path)).json()
+  const changed = await post(path, { scope:'global', revision, mode:'off' })
+  await dialog.getByText(/Dependabot settings changed/).waitFor()
+  assert(await button('Save default', dialog).isDisabled())
+  await button('Cancel', dialog).click()
+  const previous = await post(path, { scope:'global', revision:changed.revision, mode:'inherit' })
+  await expect(invoices, 'Off', 'Suggested')
+  // During the POST, after the last client-side freshness check, let a
+  // second tab change the reviewed roster. The host must refuse the lead.
+  await button('Set lead').click()
+  await pickModel(dialog, 'maintenance')
+  await dialog.getByLabel('Reasoning effort').selectOption('high')
+  await page.route(origin + '/api/maintenance', async route => {
+    assert.equal(route.request().method(), 'POST')
+    assert.equal(route.request().postDataJSON().roster_revision, previous.revision)
+    await post(path, { scope:'global', revision:previous.revision, mode:'off' })
+    await route.fallback()
+  }, { times: 1 })
+  await act(button('Save lead', dialog), 'lead', 409)
+  await page.getByRole('alert').filter({ hasText:/Dependabot settings or project access changed/ }).waitFor()
+  const after = await (await page.request.get(path)).json()
+  assert.equal(after.lead, null)
+  await post(path, { scope:'global', revision:after.revision, mode:'inherit' })
+  assert.equal(reads(), 0)
+}
 async function setup() {
   const remote = await collaborator(browser, repo, owner)
   try {
@@ -95,6 +192,7 @@ async function setup() {
   await button('GitHub settings', calc).click()
   await page.getByLabel('GitHub.com repository').waitFor()
   await post(endpoint + '/github', { repository, revision: 0, ci: 'off', required: [] })
+  await defaults()
   await page.goto(origin + route)
   await button('Change mode · Off', calc).click()
   assert(await picker.locator('option[value=prepare]').isDisabled())
@@ -150,8 +248,9 @@ async function settings() {
   await pickModel(dialog, 'sonnet', { fallback: true })
   await dialog.getByLabel('Fallback effort').selectOption('high')
   await shot('lead')
+  const { revision: roster_revision } = await (await page.request.get(origin + '/api/maintenance/defaults')).json()
   await act(save, 'lead')
-  assert.deepEqual(posts.at(-1), { revision: 0, lead: { provider:'codex', model:'maintenance', effort:'high',
+  assert.deepEqual(posts.at(-1), { revision: 0, roster_revision, lead: { provider:'codex', model:'maintenance', effort:'high',
     fallback: { provider:'claude', model:'sonnet', effort:'high', allow_unknown:true, more: [] } } })
   await page.reload()
   await page.getByText('Codex · maintenance · high effort').waitFor()

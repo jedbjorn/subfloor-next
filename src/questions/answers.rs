@@ -141,7 +141,7 @@ async fn live(app: &App, due: &Due, turn: Uuid) -> Result<()> {
     .execute(&app.db)
     .await?;
     if sent.rows_affected() > 0 {
-        app.input.notify_one();
+        app.input.wake(turn);
         app.private_changed(&due.owner_login);
     }
     Ok(())
@@ -150,6 +150,7 @@ async fn live(app: &App, due: &Due, turn: Uuid) -> Result<()> {
 #[derive(sqlx::FromRow)]
 struct Last {
     id: Uuid,
+    mini_return: Option<Uuid>,
     kind: String,
     workload: Option<String>,
     delivered: bool,
@@ -162,6 +163,7 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
     // A message of the person's own can take the answers at the same time.
     let last = sqlx::query_as::<_, Last>(
         "SELECT r.id,r.kind,r.workload,r.delivery IS NOT NULL AS delivered,
+            CASE WHEN r.temporary_mini THEN r.id ELSE r.mini_return END AS mini_return,
             EXISTS(SELECT FROM runs b WHERE b.conversation_id=c.id AND b.status IN ('queued','running')) AS busy
          FROM conversations c JOIN LATERAL (SELECT * FROM runs WHERE conversation_id=c.id
              ORDER BY created_at DESC,id DESC LIMIT 1) r ON true WHERE c.id=$1 FOR UPDATE OF c",
@@ -263,7 +265,12 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
                     (Some(l), Some(chat)) => {
                         let workload = l.workload.clone().unwrap_or_else(|| "medium".into());
                         let selection = Selection::continuing(workload, l.id);
-                        Turn::follow_up(chat, kind.into(), prompt.clone(), selection)
+                        let mut turn =
+                            Turn::follow_up(chat, kind.into(), prompt.clone(), selection);
+                        // Only an automatic answer inherits the temporary
+                        // worker. A deliberate named turn starts normally.
+                        turn.mini_return = l.mini_return;
+                        turn
                     }
                     _ => Turn::answered(&due.role, prompt.clone()),
                 };

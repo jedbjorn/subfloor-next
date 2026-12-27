@@ -4,7 +4,7 @@ import { botLabel, type BotSource, type GitHubSettings, type Receipt } from './g
 
 export type Lead = ModelLead & { fallback?: Fallback | null }
 /** `owner`: the server owner looks, who alone connects events and alerts. */
-export type Dashboard = { revision: number; lead: Lead | null; owner: boolean; projects: Project[] }
+export type Dashboard = { revision: number; roster_revision: string; lead: Lead | null; owner: boolean; projects: Project[] }
 type Coverage = 'never' | 'incomplete' | 'complete'
 export type AlertSetting = { revision: string; enabled: boolean }
 type Notifications = AlertSetting & {

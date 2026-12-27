@@ -145,8 +145,12 @@ def check(h, project, fresh, root):
     carried, = [q for q in me.open() if q["run_id"] == old["id"]]
     api(f"conversations/{old['conversation_id']}/close", {})
     me.send(answer(carried, 0))
-    assert me.after(old)["answers"][0]["place"] == "woke"
-    assert sql(f"SELECT closed_at IS NULL FROM conversations WHERE id='{old['conversation_id']}'") == "t"
+    woken = me.after(old)
+    assert woken["answers"][0]["place"] == "woke"
+    # The completed wake can already have returned to history. Verify
+    # that the old manual close never remained in force through the turn.
+    assert sql(f"SELECT c.closed_at IS NULL OR c.closed_at>=r.finished_at FROM conversations c "
+               f"JOIN runs r ON r.conversation_id=c.id WHERE c.id='{old['conversation_id']}' AND r.id='{woken['id']}'") == "t"
     print("✓ The answer to a question from before the update reaches its chat, also when it was closed", flush=True)
 
     # One with more choices than a question has now keeps them in its text.

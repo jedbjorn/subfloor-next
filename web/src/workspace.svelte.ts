@@ -14,6 +14,8 @@ import { used } from './projectOrder'
 
 export const tabs = ['Chats', 'Sprints', 'Roadmap', 'Docs', 'Flags', 'Decisions', 'Admin', 'Settings'] as const
 export type Tab = typeof tabs[number]
+const globalPages = ['1', 'server', 'vault', 'defaults', 'analytics', 'connections', 'research', 'dependabot', 'machines'] as const
+export type GlobalPage = typeof globalPages[number]
 type Location = {
   tab: Tab
   project?: string
@@ -25,9 +27,8 @@ type Location = {
   integration?: '1'
   output?: string
   ops?: '1'
-  /** Global settings; 'server' opens its Server section (kept across the reload after an update), 'vault' the vault,
-   * 'defaults' the Defaults, 'analytics' Token analytics. */
-  global?: '1' | 'server' | 'vault' | 'defaults' | 'analytics'
+  /** Global settings. The original '1' address opens General. */
+  global?: GlobalPage
   /** A vault entry whose Rotate opens (from an exposure finding). */
   rotate?: string
   research?: '1'
@@ -50,7 +51,8 @@ type Location = {
 }
 export type Draft = {
   prompt: string; kind: Exclude<Kind, 'sprint'>; selection: Selection; last?: string
-  target?: string; updateId?: string; busy?: boolean; error?: string
+  target?: string; busy?: boolean; error?: string
+  update?: { id: string; run: string; files: string[] }
   review?: BuildReview | null
   helpers?: HelperChoice[] | null
   /** The New chat card chosen for this draft (starters.ts). */
@@ -89,6 +91,7 @@ export type Assignment = {
   expected_environment_revision?: number; expected_plan_revision?: number
   /** The turn whose launch proposal the person confirmed. */
   proposal?: string
+  plan_reply?: string
 }
 export type Submission = Assignment & { request_id: string; labels: string[] }
 
@@ -138,9 +141,7 @@ function readLocation(): Location {
       && params.get('integration') === '1' ? '1' : undefined,
     output: params.get('output') || undefined,
     ops: params.get('ops') === '1' ? '1' : undefined,
-    global: params.get('ops') === '1' ? undefined : params.get('global') === '1' ? '1' : params.get('global') === 'server' ? 'server'
-      : params.get('global') === 'vault' ? 'vault' : params.get('global') === 'defaults' ? 'defaults'
-      : params.get('global') === 'analytics' ? 'analytics' : undefined,
+    global: params.get('ops') === '1' ? undefined : globalPages.find(p => p === params.get('global')),
     rotate: params.get('rotate') || undefined,
     research: params.get('research') === '1' && params.get('ops') !== '1' && !params.get('global') ? '1' : undefined,
     run: params.get('research') === '1' ? params.get('run') || undefined : undefined,
@@ -201,6 +202,7 @@ class Workspace {
   opened = $state(-Infinity)
   /** A person asked for a new chat: the model choice opens over it, once. */
   asked = $state(false)
+  retainedFiles = $derived(this.data?.retained_files && new Set(this.data.retained_files))
   private older = $state.raw<Run[]>([])
   runs = $derived(this.thread ? [...this.older, ...this.data!.runs] : [])
   // Only the selected conversation carries the fields. Board rows can

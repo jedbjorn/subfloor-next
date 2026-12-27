@@ -38,6 +38,7 @@ export interface DecisionSubmission extends DecisionFiling {
 }
 
 export interface RecordWrite {
+  result_id?: string
   kind: RecordKind
   id: string
   action: RecordAction

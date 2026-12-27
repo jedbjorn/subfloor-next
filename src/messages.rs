@@ -873,7 +873,7 @@ async fn wake_one(app: &App, id: Uuid) -> Result<bool> {
         .await?,
         None => sqlx::query_scalar::<_, Uuid>(
             "SELECT id FROM conversations WHERE project_id=$1 AND owner_login=$2 AND role=$3
-               AND ($4::int IS NULL OR lane=$4) AND closed_at IS NULL
+               AND ($4::int IS NULL OR lane=$4) AND (closed_at IS NULL OR auto_close)
              ORDER BY updated_at DESC,id DESC LIMIT 1",
         )
         .bind(m.to_project)

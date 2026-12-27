@@ -19,6 +19,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/projects/{id}/team", get(show).post(set))
         .route("/api/conversations/{id}/current", post(enter))
+        .route("/api/conversations/{id}/seen", post(seen))
         .route("/api/projects/{id}/history", get(crate::api::history_page))
 }
 
@@ -105,50 +106,75 @@ pub(crate) async fn histories(
     Ok(sqlx::query_scalar(
         "WITH agents AS (
             SELECT role,coalesce(lane,0) AS n,count(*) AS total FROM conversations
-            WHERE project_id=$1 AND owner_login=$2 AND role<>'OPS'
+            WHERE project_id=$1 AND owner_login=$2 AND role<>'OPS' AND agent_history_chat(conversations)
             GROUP BY role,coalesce(lane,0))
          SELECT jsonb_strip_nulls(jsonb_build_object('role',a.role,'lane',nullif(a.n,0),
             'total',a.total,'latest',latest.id,'current',h.conversation_id))
          FROM agents a JOIN members m ON m.project_id=$1 AND m.login=$2
          JOIN LATERAL (
             SELECT id FROM conversations WHERE project_id=$1 AND owner_login=$2 AND role<>'OPS'
-               AND role=a.role AND coalesce(lane,0)=a.n ORDER BY updated_at DESC,id DESC LIMIT 1
+               AND role=a.role AND coalesce(lane,0)=a.n AND agent_history_chat(conversations) ORDER BY updated_at DESC,id DESC LIMIT 1
          ) latest ON true
          LEFT JOIN current_chats h ON h.project_id=$1 AND h.login=$2 AND h.role=a.role AND h.lane=a.n
          ORDER BY a.role,a.n",
     ).bind(project).bind(login).fetch_all(db).await?)
 }
 
-/// Actual turns only. A conducted envelope holds no agent, and a queued
-/// step is a wait, even if its parent is running. A different member's
-/// private assignments never supply a title, chat, queue count or stage.
-pub(crate) async fn work(db: &sqlx::PgPool, project: Option<Uuid>, login: &str) -> Api<Vec<Value>> {
-    Ok(sqlx::query_scalar(
-        "WITH assigned AS (
-            SELECT coalesce(r.seat,c.role) AS role,
-                CASE WHEN r.status='running' THEN r.lane ELSE assignment_lane(r,e,c) END AS lane,
-                CASE WHEN r.status='blocked' OR (r.status='queued' AND r.parent_run IS NOT NULL AND work_on_hold(e))
-                     THEN 'paused' ELSE r.status END AS state,
-                e.created_at,e.id,c.id AS conversation_id,c.title,e.kind,r.step AS stage
-            FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id)
-            JOIN conversations c ON c.id=e.conversation_id
-            JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
-            WHERE c.project_id=$1 AND c.owner_login=$2 AND c.role<>'OPS'
-              AND NOT r.conducted AND (r.status IN ('queued','running') OR
-                (r.status='blocked' AND r.resume_at IS NOT NULL))
-              AND (r.status='running' OR NOT r.cancel_requested)
-        ), items AS (
-            SELECT role,lane,state,created_at,id,jsonb_build_object('id',id,'conversation_id',conversation_id,
-                   'title',title,'kind',kind,'stage',stage) AS detail
-            FROM assigned WHERE lane IS NOT NULL OR role='ADM'
-        )
-        SELECT jsonb_strip_nulls(jsonb_build_object('role',role,'lane',lane,
-            'queued',count(*) FILTER(WHERE state='queued'),
-            'paused',count(*) FILTER(WHERE state='paused'),
-            'work',(array_agg(detail ORDER BY created_at,id) FILTER(WHERE state='running'))[1],
-            'next',(array_agg(detail ORDER BY created_at,id) FILTER(WHERE state='queued'))[1]))
-        FROM items GROUP BY role,lane"
-    ).bind(project).bind(login).fetch_all(db).await?)
+/// All chats contribute to an agent, including those outside the recent page.
+/// A different member's assignments never supply a title, count or stage.
+pub(crate) async fn work(
+    db: &sqlx::PgPool,
+    project: Option<Uuid>,
+    login: &str,
+    chats: &[Uuid],
+) -> Api<(Value, Value)> {
+    Ok(
+        sqlx::query_as(include_str!("api/conversation_activity.sql"))
+            .bind(project)
+            .bind(login)
+            .bind(chats)
+            .fetch_one(db)
+            .await?,
+    )
+}
+
+#[derive(Deserialize)]
+struct Seen {
+    results: Vec<Uuid>,
+}
+
+/// Acknowledge only exact receipt IDs in the person's own chat. Old tabs
+/// can retry safely and cannot accidentally clear later deliveries.
+async fn seen(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Seen>,
+) -> Api {
+    if body.results.is_empty() || body.results.len() > 100 {
+        return Err(bad("Send between 1 and 100 visible results."));
+    }
+    let changed = sqlx::query_scalar::<_, bool>(
+        "WITH owned AS (
+            SELECT c.id,c.project_id FROM conversations c JOIN members m
+                ON m.project_id=c.project_id AND m.login=c.owner_login
+            WHERE c.id=$1 AND c.owner_login=$2 AND c.role<>'OPS' FOR SHARE OF m
+         ), removed AS (
+            DELETE FROM unseen_results u USING owned c
+            WHERE u.owner_login=$2 AND u.conversation_id=c.id AND u.project_id=c.project_id
+              AND u.id=ANY($3) RETURNING 1
+         ) SELECT EXISTS(SELECT FROM removed) FROM owned",
+    )
+    .bind(id)
+    .bind(&login)
+    .bind(&body.results)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(missing)?;
+    if changed {
+        app.private_changed(&login);
+    }
+    crate::api::ok()
 }
 
 /// Only a deliberate foreground entry writes this pointer.

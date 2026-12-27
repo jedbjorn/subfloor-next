@@ -204,9 +204,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         )?;
     }
     let mut receipt = (job.kind == "review").then(|| acp::Receipt::new(cwd));
-    let mut children = acp::Children::default();
     let mut folders = outside::Folders::new(cwd, room.chat);
-    let started = now()?;
     let reply = tokio::select! {
         reply = acp::prompt(
             &mut cli,
@@ -215,34 +213,18 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             job,
             progress,
             &mut daemon,
-            (receipt.as_mut(), &mut children, &mut folders),
+            (receipt.as_mut(), &mut folders),
         ) => reply,
         () = serve => bail!("Job service stopped"),
     };
     if let (Some(fresh), Err(error)) = (&mut fresh, &reply) {
         fresh.keep = awake.slept() || error.is::<super::limits::Limited>();
     }
-    let (answer, mut usage, compacted) = reply?;
+    let (answer, usage, compacted) = reply?;
     if let Some(inbox) = &job.inbox {
         inbox.close().await?;
     }
     cli.finish().await?;
-    if children.any() {
-        // The prompt's own count leaves its sub-agents out.
-        let mut all = Value::Null;
-        for id in children.ids().chain([sid.as_str()]) {
-            let command = launch.command(&room, job, &account, &daemon)?;
-            let Some(export) = export(command, id).await else {
-                progress.note("OpenCode did not report all tokens its sub-agents used");
-                if id == sid {
-                    acp::spend(&mut all, &usage);
-                }
-                continue;
-            };
-            acp::exported(&mut all, &export, started);
-        }
-        usage = all;
-    }
     if let Some(fresh) = &mut fresh {
         fresh.keep = true;
     }

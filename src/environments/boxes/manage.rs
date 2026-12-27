@@ -282,15 +282,21 @@ async fn prove_tools(target: &Target, tools: &[String]) -> Api<()> {
 /// Accept a rolling box that needs a look as it is now, after a census
 /// proves it answers and holds no saved credentials.
 pub(crate) async fn accept(app: &App, id: Uuid, revision: i64) -> Api<()> {
+    accept_review(app, id, revision, false).await
+}
+
+/// Only the direct owner route can confirm reviewed temporary removals.
+/// DevOps and automatic return continue to require the original workspace.
+pub(super) async fn accept_review(app: &App, id: Uuid, revision: i64, owner: bool) -> Api<()> {
     let _claim = reserve(app, id).await?;
     type Row = (
         String,
-        bool,
+        Value,
         Option<sqlx::types::Json<transport::Fingerprint>>,
         Vec<String>,
     );
-    let (reset, returned, before, tools) = sqlx::query_as::<_, Row>(
-        "SELECT b.reset,b.look->>'ending' IS NOT NULL,b.reference,
+    let (reset, look, before, tools) = sqlx::query_as::<_, Row>(
+        "SELECT b.reset,b.look,b.reference,
               ARRAY(SELECT jsonb_array_elements_text(b.look->'residue') WHERE b.look->>'reason'='capability')
          FROM test_boxes b
          WHERE b.machine_id=$1 AND b.revision=$2 AND b.state='needs_look'
@@ -310,10 +316,24 @@ pub(crate) async fn accept(app: &App, id: Uuid, revision: i64) -> Api<()> {
         return Err(conflict(snapshot::CREDENTIALS));
     }
     prove_tools(&target, &tools).await?;
-    if returned {
+    let mut receipt = json!({});
+    if !look["ending"].is_null() {
         let refuse = || conflict("Remove private workspace changes before accepting the box.");
         let baseline = before.ok_or_else(refuse)?;
-        if !transport::workspace_unchanged(&baseline, &fingerprint)
+        if owner && look["temporary_removals"] == true {
+            let seen: Vec<String> =
+                serde_json::from_value(look["residue"].clone()).map_err(|_| refuse())?;
+            if look["reason"] != "changes"
+                || look["more"] != 0
+                || look["credentials"] != json!([])
+                || !transport::temporary_removals(&baseline, &fingerprint, &seen)
+            {
+                return Err(refuse());
+            }
+            // The owner inventory alone exposes cleanup details. Use the
+            // validated server observations, never a list from the client.
+            receipt = json!({"temporary_removals":seen,"reviewed_revision":revision});
+        } else if !transport::workspace_unchanged(&baseline, &fingerprint)
             && transport::Update::prove(&target, &baseline, &fingerprint)
                 .await
                 .is_none()
@@ -321,18 +341,24 @@ pub(crate) async fn accept(app: &App, id: Uuid, revision: i64) -> Api<()> {
             return Err(refuse());
         }
     }
-    sqlx::query(
+    let saved = sqlx::query(
         "UPDATE test_boxes SET state='idle',look=NULL,reference=$3,os=$4,checked_at=now(),revision=revision+1,
-            cleanup=jsonb_build_object('result','accepted','at',extract(epoch FROM now())::bigint)
-         WHERE machine_id=$1 AND revision=$2 AND state='needs_look'",
+            cleanup=jsonb_build_object('result','accepted','at',extract(epoch FROM now())::bigint)||$6::jsonb
+         WHERE machine_id=$1 AND revision=$2 AND state='needs_look' AND look=$5
+            AND live AND operation IS NULL AND NOT EXISTS(SELECT FROM box_leases WHERE machine_id=$1)",
     )
     .bind(id)
     .bind(revision)
     .bind(json!(fingerprint))
     .bind(json!(fingerprint.get("os")))
+    .bind(look)
+    .bind(&receipt)
     .execute(&app.db)
     .await?;
-    lease::event(app, id, "accepted", None, None, json!({})).await;
+    if saved.rows_affected() != 1 {
+        return Err(conflict(STALE));
+    }
+    lease::event(app, id, "accepted", None, None, receipt).await;
     app.changed();
     lease::poke();
     Ok(())
@@ -480,14 +506,13 @@ pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<Strin
             .map(crate::vault::scrub::scrub_owned)
             .collect()
     };
-    let residue = match before {
+    let residue = match before.as_ref() {
         Some(b)
-            if !tools.is_empty()
-                && transport::Update::prove(&guest, &b, &after).await.is_some() =>
+            if !tools.is_empty() && transport::Update::prove(&guest, b, &after).await.is_some() =>
         {
             vec![]
         }
-        Some(b) => scrub(transport::diff(&b, &after)),
+        Some(b) => scrub(transport::diff(b, &after)),
         None => vec![],
     };
     let credentials = scrub(transport::credentials(&after));
@@ -512,8 +537,15 @@ pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<Strin
         } else {
             "credentials"
         };
+        // Each eligible review gets its own revision. A stale browser must
+        // never approve a different list after a second check.
+        let removed = before
+            .as_ref()
+            .is_some_and(|b| transport::temporary_removals(b, &after, &residue));
         sqlx::query(
-            "UPDATE test_boxes SET look=look||jsonb_build_object('reason',$3::text,'residue',$4::jsonb,'more',$5::int,'credentials',$6::jsonb)
+            "UPDATE test_boxes SET revision=revision+($7 AND look->>'ending' IS NOT NULL)::int,
+                look=(look-'temporary_removals')||jsonb_build_object('reason',$3::text,'residue',$4::jsonb,'more',$5::int,'credentials',$6::jsonb)
+                    ||CASE WHEN $7 AND look->>'ending' IS NOT NULL THEN jsonb_build_object('temporary_removals',true) ELSE '{}'::jsonb END
              WHERE machine_id=$1 AND revision=$2 AND state='needs_look'",
         )
         .bind(id)
@@ -522,6 +554,7 @@ pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<Strin
         .bind(json!(residue.iter().take(100).collect::<Vec<_>>()))
         .bind(residue.len().saturating_sub(100) as i32)
         .bind(json!(credentials.iter().take(20).collect::<Vec<_>>()))
+        .bind(removed)
         .execute(&app.db)
         .await?;
     }

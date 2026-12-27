@@ -10,7 +10,6 @@
   import AttachLine from './AttachLine.svelte'
   import AttachTiles from './AttachTiles.svelte'
   import { attachments, intake, queued } from './attach.svelte'
-  import ClosedChat from './ClosedChat.svelte'
   import QuickStart from './QuickStart.svelte'
   import { giveBack, quickDraft, type Lent } from './quickStart.svelte'
   import { draftScope, workspace as ws } from './workspace.svelte'
@@ -102,7 +101,15 @@
   // Consecutive units share a stage, candidate round and sometimes a native session.
   let target = $derived((running ? 'live/' : 'next/') + (latest?.id ?? '') +
     (running && stage ? '/' + stage + '/' + round + '/' + (unit?.id ?? '') : ''))
-  let retarget = $derived(!!draft.prompt.trim() && draft.target !== undefined && draft.target !== target)
+  // An upload can be the entire message. Keep its original recipient even if
+  // a different stage opens while the browser is waiting for the upload.
+  $effect(() => {
+    if (!draft.prompt.trim()) {
+      if (files.ready.length) draft.target ??= target
+      else draft.target = undefined
+    }
+  })
+  let retarget = $derived((!!draft.prompt.trim() || !!files.ready.length) && draft.target !== undefined && draft.target !== target)
   let preview = $derived(draft.sprint && !running && !pending && !retarget ? sprintPreview(draft.sprint.command, draft.selection) : undefined)
   let changed = $derived(!!preview && draft.sprint?.snapshot !== preview.snapshot)
   let build = $derived(!running && !preview && draft.kind === 'build')
@@ -183,12 +190,13 @@
   function edit(value: string, authored = false) {
     if (!value.trim()) {
       if (draft.prompt.trim()) draft.helpers = undefined
-      draft.target = draft.snapshot = undefined
+      if (!files.ready.length) draft.target = undefined
+      draft.snapshot = undefined
     } else {
       if (draft.target === undefined) draft.target = target
       if (!draft.snapshot && !running) capture()
     }
-    if (draft.prompt.trim() !== value.trim()) draft.updateId = undefined
+    if (draft.prompt.trim() !== value.trim()) draft.update = undefined
     // Restored prompts, handoffs and late steering stay literal through edits
     // until cleared. A live refresh can invalidate a command, never create one.
     draft.literal = !!value.trim() && (draft.literal || !authored || running || !!draft.target?.startsWith('live/'))
@@ -201,7 +209,9 @@
     draft.error = ''
   }
 
+  let canRestore = $derived(!busy && !pending && !ws.question && !draft.prompt && !files.items.length && !files.looking)
   function restore(body: string) {
+    if (!canRestore) return
     if (ws.role === 'ADM') ask()
     edit(body)
     input.focus()
@@ -249,7 +259,7 @@
     }
     draft.target = target
     capture()
-    draft.updateId = undefined
+    draft.update = undefined
     draft.error = ''
     input.focus()
   }
@@ -264,10 +274,11 @@
   // If the POST response was lost but the receipt arrived over the live
   // connection, the transcript is authoritative, even while the POST hangs.
   $effect(() => {
-    const id = draft.updateId
-    if (id && ws.runs.some(run => run.inputs.some(item => item.id === id))) {
+    const update = draft.update
+    if (update && ws.runs.some(run => run.id === update.run && run.inputs.some(item => item.id === update.id))) {
+      draft.update = undefined
+      files.sent(update.files)
       edit('')
-      files.sent(updated.ids)
       if (busy) finish()
     }
   })
@@ -287,24 +298,23 @@
     }
   })
 
-  // The files of the update on its way: other files make it another update.
-  let updated = { id: '', ids: [] as string[] }
   async function steer(run: Run, prompt: string) {
     // Keep this ID across network retries. A late response must never
     // overwrite a new draft typed after seeing the original receipt.
     const ids = files.ids
-    if (draft.updateId === updated.id && String(updated.ids) !== String(ids)) draft.updateId = undefined
-    const id = draft.updateId ??= crypto.randomUUID()
-    updated = { id, ids }
+    const retry = draft.update
+    const id = retry?.run === run.id && String(retry.files) === String(ids) ? retry.id : crypto.randomUUID()
+    draft.update = { id, run: run.id, files: ids }
     used(ws.data!.user, ws.project!.id)
     try {
       await api('/runs/' + run.id + '/steer', { id, body: prompt, files: ids.length ? ids : undefined, stage: run.delivery?.stage,
         round: run.delivery ? liveRound(run.delivery) : undefined, unit: activeUnit(run.delivery)?.id }, AbortSignal.timeout(15_000))
       files.sent(ids)
-      if (draft.updateId !== id) return
+      if (draft.update?.id !== id) return
+      draft.update = undefined
       edit('')
     } catch (e) {
-      if (draft.updateId !== id) return
+      if (draft.update?.id !== id) return
       draft.error = e instanceof ApiError && e.status < 500 ? message(e) :
         'Couldn’t confirm delivery. Retry the same update to avoid sending it twice.'
     }
@@ -498,7 +508,7 @@
 </script>
 
 {#if ws.runs.length}
-  <Transcript {restore} canRestore={!busy && !ws.question && !draft.prompt.trim()}/>
+  <Transcript {restore} {canRestore}/>
 {:else}
   <div class={['start', { arriving }]}>
     <div class="intro">
@@ -529,9 +539,6 @@
 {#if !ws.question}<QuestionDock questions={projectQuestions} role={ws.role} conversation={ws.thread?.id}/>{/if}
 <div class="composer" hidden={!!ws.question}>
   <div class="inner">
-    {#if ws.thread?.closed_at && !running}
-      <ClosedChat chat={ws.thread}/>
-    {/if}
     {#if !ws.available && !running}
       <p class="notice small" role="status">This agent is unavailable. You can still read this chat and keep your draft.</p>
     {/if}
@@ -564,8 +571,8 @@
     {/if}
     {#if helpersChanged}
       <div class="row wrap notice small" role="status">
-        <span class="grow">Models changed. Check Mixed helpers before sending.</span>
-        <button class="link" onclick={() => change(() => draft.helpers = null)}>Remove helpers</button>
+        <span class="grow">Models changed. Check Subagents before sending.</span>
+        <button class="link" onclick={() => change(() => draft.helpers = null)}>Remove presets</button>
       </div>
     {/if}
     {#if paused}<p class="notice small" role="status">{ws.project!.dev} is paused for maintenance. New builds can’t start. Ask is still available.</p>{/if}
@@ -698,15 +705,15 @@
 
 {#snippet helpers()}
   {#if canChoose}
-    <button class="link helpers" aria-label="Mixed helpers" aria-pressed={!!mixed} aria-haspopup="dialog"
+    <button class="link helpers" aria-label="Subagents" aria-pressed={!!mixed} aria-haspopup="dialog"
       disabled={busy || retarget || ws.stale} onclick={() => helperOptions = true}>
-      Mixed helpers
+      Subagents
     </button>
   {/if}
 {/snippet}
 
 {#if helperOptions && canChoose}
-  <Deferred label="Mixed helpers" load={() => import('./MixedHelpers.svelte')} close={() => helperOptions = false}>
+  <Deferred label="Subagents" load={() => import('./MixedHelpers.svelte')} close={() => helperOptions = false}>
     {#snippet children(MixedHelpers)}
       <MixedHelpers role={ws.role} ask={!build} current={mixed} close={() => helperOptions = false}
         apply={choices => { change(() => draft.helpers = choices ?? null); helperOptions = false }}/>

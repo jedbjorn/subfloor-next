@@ -12,7 +12,8 @@
   import { active, github, modes, preparing, sourceLabel, type Action, type Dashboard, type Edit, type Mode } from './maintenance'
   import { Button, Checkbox, Field } from './lib/ui'
 
-  let { choice, dashboard, current, save, close, disabled }: {
+  let { choice, dashboard, current, save, close, disabled, changedElsewhere = false }: {
+    changedElsewhere?: boolean
     choice: Edit; dashboard: Dashboard; current: Dashboard; save: (action: Action) => void; close: () => void; disabled: boolean
   } = $props()
   // Keep the exact project, lead and revisions the owner opened. Another
@@ -38,8 +39,8 @@
   let next = $derived({ ...asLead({ provider, model, effort }), fallback: asFallback(fallbacks, unknown) })
   let latest = $derived(current.projects.find(p => p.id === project?.id))
   let stale = $derived.by(() => {
-    if (current.revision !== revision) return true
-    if (!project) return false
+    if (changedElsewhere || current.revision !== revision) return true
+    if (!project) return current.roster_revision !== dashboard.roster_revision
     if (latest?.revision !== project.revision || latest.github_revision !== project.github_revision ||
         latest.environment_revision !== project.environment_revision || latest.paused !== project.paused) return true
     if (choice.kind !== 'work') return false
@@ -57,6 +58,7 @@
   let invalid = $derived(disabled || stale || (choice.kind === 'lead' ? !changed || !valid
     : choice.kind === 'mode' ? mode === project?.mode || (preparing(mode) && !canFix) || (mode === 'drive' && !canDrive)
     : !!covered.length && !checked))
+  let affected = $derived(current.projects.filter(p => !p.run_by && preparing(p.mode)))
   let warning = $derived.by(() => {
     if (choice.kind === 'work' || (choice.kind === 'mode' && mode === project?.mode)) return ''
     const shared = choice.kind === 'lead'
@@ -89,6 +91,9 @@
       <p class="warn" role="alert">Settings or items changed. Close this dialog and review the latest records.</p>
     {:else if choice.kind === 'lead'}
       {#if !warning}<p>DEV handles fixes across projects.</p>{/if}
+      {#if affected.length}
+        <p>Uses this lead for {affected.map(p => p.name + ' · ' + modes[p.mode]).join(', ')}.</p>
+      {/if}
       <LeadFields bind:provider bind:model bind:effort/>
       <Fallbacks bind:leads={fallbacks} bind:unknown first={provider}/>
       {#if model && !/^[a-z0-9][^\s]*$/i.test(model.trim())}

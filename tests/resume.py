@@ -83,20 +83,22 @@ def exercise(h, project, fresh):
     assert after["context_stats"]["resumed"] and after["resume"] is None, after["context_stats"]
     print("✓ A Build cut off with its edits, server and database killed together, goes on in its own session and checkout", flush=True)
 
-    # 2. An Ask, with two messages queued behind it. They arrive in order.
-    ask = submit("ask", "Look around. CUT:ask", CLAUDE)
+    # 2. Recover the queued update, without repeating a possibly delivered one.
+    ask = submit("ask", "Long running CUT:ask", CLAUDE)
     halfway(ask)
     (holds["claude"] / "listen").touch()
-    for body in ("Use euros", "round to cents and finish now"):
+    (holds["claude"] / "ask").touch()
+    for body in ("hold acknowledgement", "round to cents and finish now"):
         api(f"runs/{ask['id']}/steer", h.update(body))
-    until(lambda: [i["status"] for i in row(ask)["inputs"]] == ["sending", "pending"], "steer not taken")
+    until(lambda: "Correction received" in row(ask)["live_message"], "steer not taken")
+    assert [i["status"] for i in row(ask)["inputs"]] == ["sending", "pending"]
     cut()
     done = ended(ask, "complete")
-    assert done["answer"].endswith("Applied Use euros / round to cents and finish now"), done["answer"]
-    assert [i["status"] for i in done["inputs"]] == ["accepted", "accepted"], done["inputs"]
+    assert done["answer"].endswith("Applied round to cents and finish now"), done["answer"]
+    assert [i["status"] for i in done["inputs"]] == ["unconfirmed", "accepted"], done["inputs"]
     assert told("claude")[-1]["resumed"] and NOTE in told("claude")[-1]["prompt"]
     (holds["claude"] / "listen").unlink()
-    print("✓ An Ask goes on, and the messages sent during it are delivered once, in order", flush=True)
+    print("✓ An Ask resumes with its queued message and never repeats an unconfirmed update", flush=True)
 
     # 3. Before the model said anything there is nothing to go on from.
     early = submit("ask", "repeat context HOLD:early")

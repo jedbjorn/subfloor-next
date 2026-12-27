@@ -19,7 +19,7 @@ use std::{
         unix::fs::{DirBuilderExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
 use uuid::Uuid;
@@ -43,6 +43,47 @@ pub struct Files {
     pub run: Uuid,
     /// An Ask in the project's own folder, which finds them beside it.
     pub aside: bool,
+}
+
+/// The daemon has exclusive ownership before any turn or restore starts.
+/// A process killed mid-copy left no guard to drop. Only a known chat's
+/// private input directory can go here, never the project or a result.
+pub(crate) async fn recover(app: &App) -> Result<()> {
+    let chats = sqlx::query_scalar::<_, Uuid>("SELECT id FROM conversations WHERE role<>'OPS'")
+        .fetch_all(&app.db)
+        .await?;
+    let state = app.cfg.state.clone();
+    tokio::task::spawn_blocking(move || {
+        let chats: std::collections::HashSet<_> = chats.into_iter().collect();
+        for name in ["worktrees", "asides"] {
+            if let Err(e) = clear_interrupted(&state.join(name), &chats)
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                eprintln!("Could not check for interrupted file copies in {name}: {e}");
+            }
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+fn clear_interrupted(root: &Path, chats: &std::collections::HashSet<Uuid>) -> io::Result<()> {
+    let root = open(root)?;
+    for item in fs::read_dir(at(&root))? {
+        let entry = item?;
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|s| Uuid::parse_str(s).ok()) else {
+            continue;
+        };
+        if name == id.to_string().as_str()
+            && chats.contains(&id)
+            && entry.file_type()?.is_dir()
+            && let Err(e) = clear(&entry.path(), crate::files::FOLDER)
+        {
+            eprintln!("Could not clear an interrupted turn's file copies: {e}");
+        }
+    }
+    Ok(())
 }
 
 /// Where an Ask in the project's own folder has its output folder and its
@@ -106,6 +147,56 @@ fn notice(place: Option<&str>, bytes: u64, cut: bool) -> String {
     }
 }
 
+/// Access to one invocation's two private staging folders. A blocking
+/// copy can outlive its cancelled future. Serialize it with cleanup and
+/// invalidate every outstanding writer before handing back the checkout.
+#[derive(Clone)]
+pub(crate) struct Stage(Arc<Mutex<Option<PathBuf>>>);
+
+impl Stage {
+    pub(crate) fn write(&self, copy: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+        let path = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match path.as_deref() {
+            Some(path) => copy(path),
+            None => Ok(()),
+        }
+    }
+
+    fn clear(&self) {
+        let mut path = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cwd) = path.take() {
+            for name in [FOLDER, crate::files::FOLDER] {
+                if let Err(e) = clear(&cwd, name) {
+                    eprintln!("Could not clear the turn's {name} folder: {e}");
+                }
+            }
+        }
+    }
+}
+
+/// Held across the provider invocation, including setup and live input.
+/// Only this guard owns cleanup. A delayed input can only borrow access.
+pub(crate) struct Shown(pub(crate) Stage);
+
+impl Shown {
+    fn new(cwd: &Path) -> Self {
+        Self(Stage(Arc::new(Mutex::new(Some(cwd.to_owned())))))
+    }
+
+    pub(crate) async fn hide(self) {
+        let stage = self.0.clone();
+        let _ = tokio::task::spawn_blocking(move || stage.clear()).await;
+    }
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        // Stop, a timeout or an early error can drop this future at any
+        // await point. Do not detach cleanup into a later turn's files.
+        self.0.clear();
+    }
+}
+
 impl Files {
     pub(crate) fn of(app: &App, login: &str, chat: Uuid, run: Uuid) -> Self {
         Self {
@@ -151,15 +242,17 @@ impl Files {
     }
 
     /// Put the chat's kept texts into the folder a turn works in.
-    pub(crate) async fn show(&self, cwd: &Path) {
-        if let Err(e) = crate::files::put_in(&self.app, self.run, cwd, false).await {
+    pub(crate) async fn show(&self, cwd: &Path) -> Shown {
+        let guard = Shown::new(cwd);
+        if let Err(e) = crate::files::put_in(&self.app, self.run, &guard.0, None).await {
             eprintln!("Could not give a turn the chat's files: {e}");
         }
-        let (chat, cwd) = (self.chat, cwd.to_owned());
-        let shown = tokio::task::spawn_blocking(move || show(chat, &cwd)).await;
+        let (chat, stage) = (self.chat, guard.0.clone());
+        let shown = tokio::task::spawn_blocking(move || stage.write(|cwd| show(chat, cwd))).await;
         if let Ok(Err(e)) = shown {
             eprintln!("Could not give a turn its long texts: {e}");
         }
+        guard
     }
 
     /// One text that came or grew while the turn runs.
@@ -171,14 +264,6 @@ impl Files {
                 true => copy(&from, &shelf(&cwd, FOLDER)?),
                 false => Ok(()),
             }
-        })
-        .await;
-    }
-
-    pub(crate) async fn hide(&self, cwd: &Path) {
-        let cwd = cwd.to_owned();
-        let _ = tokio::task::spawn_blocking(move || {
-            [FOLDER, crate::files::FOLDER].map(|name| clear(&cwd, name))
         })
         .await;
     }
@@ -694,6 +779,52 @@ mod tests {
         assert!(text.contains("First lines:\nline 0\n") && text.ends_with("\nline 49999\n"));
         let whole = Kept::of(None, "x", "test", "short\n").unwrap();
         assert_eq!(whole.show(None, "the check", 4096).await, "short\n");
+    }
+
+    #[test]
+    fn dropping_a_turn_revokes_delayed_inputs_before_reuse() {
+        let cwd = tempfile::tempdir().unwrap();
+        let copies = cwd.path().join(PARENT).join(crate::files::FOLDER);
+        let turn = Shown::new(cwd.path());
+        let delayed = turn.0.clone();
+        fs::create_dir_all(&copies).unwrap();
+        fs::write(copies.join("old.pdf"), "old").unwrap();
+        drop(turn);
+        assert!(!copies.exists());
+
+        // A live input queued on the blocking pool wakes during the next turn.
+        let _next = Shown::new(cwd.path());
+        fs::create_dir_all(&copies).unwrap();
+        fs::write(copies.join("new.pdf"), "new").unwrap();
+        delayed.write(|_| panic!("stale writer")).unwrap();
+        delayed.clear();
+        assert!(copies.join("new.pdf").is_file());
+    }
+
+    #[test]
+    fn recovery_only_removes_inputs_in_real_chat_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let chat = Uuid::new_v4();
+        let link = Uuid::new_v4();
+        let mine = root.path().join(Uuid::new_v4().to_string());
+        let known = root.path().join(chat.to_string());
+        for cwd in [&mine, &known] {
+            let outputs = cwd.join(PARENT);
+            let files = outputs.join(crate::files::FOLDER);
+            fs::create_dir_all(&files).unwrap();
+            fs::write(files.join("copy.pdf.txt"), "staged").unwrap();
+            fs::write(outputs.join("proof.txt"), "result").unwrap();
+        }
+        std::os::unix::fs::symlink(&mine, root.path().join(link.to_string())).unwrap();
+        clear_interrupted(root.path(), &[chat, link].into()).unwrap();
+        assert!(!known.join(PARENT).join(crate::files::FOLDER).exists());
+        assert!(known.join(PARENT).join("proof.txt").is_file());
+        assert!(
+            mine.join(PARENT)
+                .join(crate::files::FOLDER)
+                .join("copy.pdf.txt")
+                .is_file()
+        );
     }
 
     #[test]

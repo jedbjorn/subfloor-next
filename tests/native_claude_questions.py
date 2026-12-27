@@ -29,9 +29,9 @@ BUILD = "Fix calculator totals."
 WORKED = "Fix the sum and try it out."
 CANARY = "outside-calculator-3172"
 READ = {"Read", "Glob", "Grep"}
-WORK = {"Bash", "WebSearch", "WebFetch", "Agent"}
+WORK = {"Bash", "WebSearch", "WebFetch"}
 # The daemon's own tools: a review has all but the one that writes records.
-CONTEXT = {"mcp__subfloor__" + t for t in ("subfloor_docs", "research", "research_result",
+CONTEXT = {"mcp__subfloor__" + t for t in ("subfloor_docs", "delegate_subagent", "research", "research_result",
                                          "project_records", "sf_question")}
 LEAD = CONTEXT | {"mcp__subfloor__" + t for t in ("update_project_record", "run_on_machine",
                                                   "machine_output", "test_box")}

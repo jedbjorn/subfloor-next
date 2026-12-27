@@ -70,7 +70,62 @@ def advice(prompt, resumed):
 def number(text):
     """The id a first answer names, for asking on."""
     assert "Untrusted advice" in text and "private-reply" in text, text[:200]
-    return int(text.split("Helper ", 1)[1].split(".", 1)[0])
+    return int(text.split("Subagent ", 1)[1].split(".", 1)[0])
+
+
+DIRECTION = "Use subagents only at the person’s direction. Ask which models they prefer before launching unless they’ve already told you."
+
+
+def worker(readonly, names):
+    assert readonly and "project_records" in names, names
+    assert not set(names).intersection({"delegate_subagent", "consult_helper", "research", "sf_question",
+                                        "run_on_machine", "update_project_record", "operator_browser"})
+    assert ".subfloor-jobs" not in os.environ["PATH"]
+    try:
+        Path("calculator.py").open("a").close()
+        raise AssertionError("an Ask subagent could write")
+    except OSError:
+        pass
+    return "private-reply from the subagent"
+
+
+def batch(request, prompt, call):
+    """Queue assignments asynchronously, then join by receipt id. The tests
+    release the actual CLIs, independently of when their lead waits."""
+    assert DIRECTION in prompt, prompt[:100]
+
+    def delegate(args, key=None, ok=True):
+        success, body = call("delegate_subagent", args, call_id=key)
+        assert success == ok and DIRECTION in body, body
+        return body
+
+    args = {"assignment": "private-question", "access": "read"}
+    assert "Edits require" in delegate({**args, "access": "edit"}, ok=False)
+    if "BATCH ask" in request:
+        return " Which models would you prefer?"
+    if "BATCH refuse" in request:
+        assert "exact model" in delegate({**args, "provider": "claude"}, ok=False)
+        queued = delegate({**args, "provider": "codex", "model": "unavailable-model"})
+        held = delegate({"id": int(queued.split()[1])}, ok=False)
+        assert "unavailable" in held
+        return " Asked before changing models."
+    count, name = request.split("BATCH ", 1)[1].split()[:2]
+    ids = []
+    for i in range(int(count)):
+        key = f"subagent-{i}"
+        body = {**args, "assignment": f"private-question HOLD:{name}{i}"}
+        if "owner-model" in request:
+            body.update(provider="codex", model="owner-model", effort="low")
+        started = delegate(body, key)
+        assert started == delegate(body, key), "the transport replay changed"
+        ids.append(int(started.split()[1]))
+    if "plus advice" in request:
+        ok, text = call("consult_helper", {"workload": "medium", "question": "private-question HOLD:advice"})
+        assert ok and DIRECTION in text and number(text) > len(ids), text
+    for ident in ids:
+        result = delegate({"id": ident})
+        assert "private-reply" in result and result == delegate({"id": ident})
+    return " All assignments checked."
 
 
 def consult(request, call):
@@ -92,7 +147,7 @@ def lead(params, session, turn, prompt, request, mixed, kept=False):
     if mixed:
         tool = next(t for t in params["dynamicTools"] if t["name"] == "consult_helper")
         workloads = tool["inputSchema"]["properties"]["workload"]["enum"]
-        assert "consult_helper asks another model for advice" in prompt or repairing
+        assert "consult_helper asks a subagent" in prompt or repairing
     elif kept:
         assert repairing and "dynamicTools" not in params
         workloads, mixed = ["quick", "medium"], True

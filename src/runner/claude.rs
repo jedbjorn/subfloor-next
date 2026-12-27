@@ -4,9 +4,9 @@
 //! mode, where Claude Code's own reviewer stops risky commands and the host
 //! asks the person; Full access runs with no approvals. An Ask or a review
 //! has no edit tools and the project is read-only to its processes
-//! (confine.rs). Every turn with a shell has Claude Code's own web tools and
-//! sub-agents: those run in the same process, so they have the same mask,
-//! the same tools and no more. The review of a Dependabot PR keeps read-only
+//! (confine.rs). Every turn with a shell has Claude Code's own web tools.
+//! Subagents run separately after host admission, with at most the lead's
+//! access. The review of a Dependabot PR keeps read-only
 //! file tools and snapshots have none.
 
 use super::{Job, Progress, Reply, approval, process, reading::Reading, session_id};
@@ -70,8 +70,8 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
         crate::attribution::commits(&mut cmd, scratch.path(), job)?;
         if job.shell() {
-            // Its sub-agents answer within the turn, so the turn has one
-            // end. A long command runs with `sc job`.
+            // Long commands belong to `sc job`. Subfloor admits subagents
+            // separately and ends them with the turn.
             cmd.env("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1");
         }
         if view.is_some() {
@@ -103,7 +103,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         () => vec!["Read", "Glob", "Grep", "Edit", "Write"],
     };
     if job.shell() {
-        tools.extend(["Bash", "WebSearch", "WebFetch", AGENT]);
+        tools.extend(["Bash", "WebSearch", "WebFetch"]);
     }
     progress.note(match () {
         () if job.snapshot() => "Claude Code is reading the snapshot without tools",
@@ -122,7 +122,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         .filter(|_| !job.closing)
         .filter(|tool| match *tool {
             "Bash" | "Edit" | "Write" => job.shell() && job.commands == Mode::Full,
-            "WebSearch" | "WebFetch" | AGENT => true,
+            "WebSearch" | "WebFetch" => true,
             _ => false,
         })
         .collect();
@@ -356,10 +356,6 @@ fn message(text: &str, pictures: &[String]) -> Value {
 /// A closing turn answers at once; one that tries a tool gets to try again.
 const CLOSING_TURNS: &str = "4";
 
-/// Claude Code's sub-agent tool, and the name `init` lists it under.
-const AGENT: &str = "Agent";
-const AGENT_LISTED: &str = "Task";
-
 /// How a turn ended.
 struct Ended {
     event: Value,
@@ -425,7 +421,7 @@ async fn stream(
                 continue;
             }
             _=steering::notified(inbox),if open && interrupt.is_none() && awaiting.is_none()=>{
-                if let Some(update)=inbox.unwrap().take().await? {
+                if let Some(update)=inbox.unwrap().next().await? {
                     // Streaming another prompt alone queues it behind a full
                     // response. Interrupt first, then redirect this session.
                     server.send(&json!({"type":"control_request","request_id":update.native_id,
@@ -503,9 +499,7 @@ async fn stream(
             Some("system") if event["subtype"] == "init" => {
                 ensure!(seen.is_some(), "Claude did not identify this session");
                 if job.isolated() || job.shell() {
-                    let mut allowed: Vec<_> = (tools.iter())
-                        .map(|t| if *t == AGENT { AGENT_LISTED } else { t })
-                        .collect();
+                    let mut allowed = tools.to_vec();
                     allowed.extend(daemon.names().iter().map(String::as_str));
                     ensure!(
                         event["cwd"].as_str().is_some_and(|s| Path::new(s) == cwd)
@@ -609,6 +603,7 @@ async fn stream(
                     // A research call of the interrupted message is over
                     // for the CLI; its run keeps going.
                     daemon.abandon();
+                    let update = inbox.unwrap().dispatch(update).await?;
                     let content = message(&update.body, &update.pictures);
                     user(server, update.native_id, content).await?;
                     fault = Value::Null;

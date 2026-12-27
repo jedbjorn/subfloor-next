@@ -282,3 +282,55 @@ def exercise(h, calculator, fresh):
                + ",".join(f"'{t['id']}'" for t in four) + ")") == "4"
     request("server/turns", {"turns": None})
     print("✓ Four reviewed Builds of one project ran at once and each kept its delivery record", flush=True)
+    subagents(h, alpha, bravo)
+
+
+def subagents(h, alpha, bravo):
+    """Keep the lead alive while a new subagent waits on changing readings."""
+    from helpers import Workers
+    h.stop()
+    files = {key: Path(h.tmp) / key for key in ("SF_MAX_SUBAGENTS", "SF_MEMORY_AVAILABLE",
+                                                "SF_MEMORY_PRESSURE", "SF_CPU_LOAD")}
+    def set_reading(name, value):
+        writing = files[name].with_suffix(".next")
+        writing.write_text(str(value))
+        writing.replace(files[name])
+    h.env.update({key: str(path) for key, path in files.items()})
+    for key, value in zip(files, [2, 8192, 0, 0]):
+        set_reading(key, value)
+    h.launch()
+    w = Workers(h)
+    first = w.batch(alpha, "one", 1)
+    w.check(first, 1, 1, "one", 1)
+    other = w.batch(bravo, "two", 2)
+    w.check(other, 1, 2, "two", 1)
+    set_reading("SF_MAX_SUBAGENTS", 1)
+    time.sleep(1.2)
+    w.check(first, 1, 1, "one", 1)
+    w.release("one0")
+    h.wait_for(first, "complete")
+    time.sleep(1.2)
+    w.check(other, 1, 2, "two", 1)
+    set_reading("SF_MAX_SUBAGENTS", 2)
+    w.check(other, 2, 2, "two", 2)
+    w.release("two0", "two1")
+    h.wait_for(other, "complete")
+    for label, key, low, good in (("ram", "SF_MEMORY_AVAILABLE", 512, 8192),
+                                  ("psi", "SF_MEMORY_PRESSURE", 60, 0), ("cpu", "SF_CPU_LOAD", 5, 0)):
+        gate = "before_" + label
+        lead = w.batch(alpha, label, 1, note="HOLD:" + gate)
+        until = time.monotonic() + 15
+        while not w.starts(gate):
+            assert time.monotonic() < until, label
+            time.sleep(.05)
+        set_reading(key, low)
+        w.release(gate)
+        calls = w.check(lead, 0, 1, label, 0)
+        assert calls[0]["status"] == "queued" and not calls[0]["input_tokens"]
+        time.sleep(1.2)
+        assert not w.starts(label)
+        set_reading(key, good)
+        w.check(lead, 1, 1, label, 1)
+        w.release(label + "0")
+        h.wait_for(lead, "complete")
+    print("✓ Server capacity shared across projects. Low memory, pressure and CPU load each held new subagents until recovery.", flush=True)

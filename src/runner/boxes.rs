@@ -723,6 +723,9 @@ pub fn parse(text: &str) -> Option<Fingerprint> {
             continue;
         }
         if category.len() > 16 || item.len() > 2048 {
+            if matches!(category, "path" | "cred") {
+                return None;
+            }
             continue;
         }
         fingerprint
@@ -835,6 +838,62 @@ pub fn workspace_unchanged(before: &Fingerprint, after: &Fingerprint) -> bool {
         .any(|s| !churn("path", key("path", s), home(before)))
 }
 
+/// A short, complete list of vanished temporary roots. Compare raw records
+/// as well as display lines: a changed or recreated directory is not gone.
+/// Legacy records contain counts, sizes and times, but no ownership or
+/// purpose. Only the server owner can confirm these were disposable.
+pub fn temporary_removals(before: &Fingerprint, after: &Fingerprint, seen: &[String]) -> bool {
+    let (Some(old), Some(new), Some(account)) =
+        (before.get("path"), after.get("path"), home(before))
+    else {
+        return false;
+    };
+    if !(1..=100).contains(&seen.len())
+        || !credentials(after).is_empty()
+        || !credentials(before).is_empty()
+        || Some(account) != home(after)
+        || !new.is_subset(old)
+        || old.len() - new.len() != seen.len()
+        || diff(before, after) != seen
+    {
+        return false;
+    }
+    old.difference(new).zip(seen).all(|(item, line)| {
+        let path = key("path", item);
+        let Some(name) = path
+            .strip_prefix("/tmp/tmp")
+            .or_else(|| path.strip_prefix("/var/tmp/tmp"))
+        else {
+            return false;
+        };
+        // Conventional mkdtemp and mktemp -d names, never a parent,
+        // nested path, checkout, or the guest's own home.
+        let generated = if let Some(suffix) = name.strip_prefix('.') {
+            suffix.len() == 10 && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+        } else {
+            name.len() == 8
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        };
+        // The root plus at least one child distinguishes a vanished
+        // directory tree from an individual file or a link.
+        let mut fields = item[path.len()..].split_whitespace();
+        generated
+            && line == &format!("path removed: {path}")
+            && !Path::new(account).starts_with(path)
+            && fields
+                .next()
+                .and_then(|n| n.parse::<u64>().ok())
+                .is_some_and(|n| n > 1)
+            && fields.next().is_some_and(|n| n.parse::<u64>().is_ok())
+            && fields
+                .next()
+                .is_some_and(|n| n.parse::<f64>().is_ok_and(f64::is_finite))
+            && fields.next().is_none()
+    })
+}
+
 /// What appeared, disappeared or changed between two fingerprints, as short
 /// lines for the agent that holds the box. Excludes facts and OS churn.
 pub fn diff(before: &Fingerprint, after: &Fingerprint) -> Vec<String> {
@@ -895,6 +954,50 @@ mod tests {
         let fp = print(&["pkg\tbash 5.2", "garbage", "os\thome=/home/sf-test"]);
         assert_eq!(fp["pkg"].len(), 1);
         assert_eq!(home(&fp), Some("/home/sf-test"));
+    }
+
+    #[test]
+    fn owner_review_requires_complete_disappeared_temporary_roots() {
+        let after = print(&["os\thome=/home/test", "path\t/etc/os-release 1 4 5.0"]);
+        let removed = |name: &str, size: &str| {
+            let mut before = after.clone();
+            before
+                .get_mut("path")
+                .unwrap()
+                .insert(format!("{name} {size}"));
+            before
+        };
+        let old = removed("/tmp/tmpabc0_123", "2 30 55.0");
+        let seen = diff(&old, &after);
+        assert!(temporary_removals(&old, &after, &seen));
+        assert!(!workspace_unchanged(&old, &after));
+        assert!(!temporary_removals(&old, &after, &[]));
+        for path in [
+            "/tmp/worktree",
+            "/home/test/work/tmpabc0_123",
+            "/tmp/tmpabc0_123/.git",
+            "/srv/tmpabc0_123",
+        ] {
+            let before = removed(path, "2 30 55.0");
+            assert!(!temporary_removals(&before, &after, &diff(&before, &after)));
+        }
+        for item in ["1 30 55.0", "2 30 bad"] {
+            assert!(!temporary_removals(
+                &removed("/tmp/tmpabc0_123", item),
+                &after,
+                &seen
+            ));
+        }
+        let mut many = old.clone();
+        for n in 0..100 {
+            many.get_mut("path")
+                .unwrap()
+                .insert(format!("/tmp/tmp{n:08} 2 4 1.0"));
+        }
+        let all = diff(&many, &after);
+        assert!(!temporary_removals(&many, &after, &all));
+        assert!(!temporary_removals(&many, &after, &all[..100]));
+        assert!(parse(&format!("path\t{}\ndone\tok\n", "x".repeat(2050))).is_none());
     }
 
     #[test]

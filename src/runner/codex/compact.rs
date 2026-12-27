@@ -29,7 +29,7 @@ pub(in crate::runner) async fn compact(spec: &Compaction) -> Result<Compact> {
     cmd.env("XDG_RUNTIME_DIR", runtime.path())
         .env("TMPDIR", scratch.path())
         .args(["app-server", "--listen", "stdio://"]);
-    for setting in settings(false, Policy::ReadOnly) {
+    for setting in settings(Policy::ReadOnly) {
         cmd.args(["-c", setting]);
     }
     inspection::plain(&mut cmd, &spec.cwd);
@@ -47,7 +47,7 @@ pub(in crate::runner) async fn compact(spec: &Compaction) -> Result<Compact> {
         json!({"includeLayers":false,"cwd":spec.cwd}),
     )
     .await?;
-    posture(&config["config"], false)?;
+    posture(&config["config"])?;
     let mut disabled = serde_json::Map::new();
     if let Some(entries) = config["config"]["mcp_servers"].as_object() {
         for name in entries.keys() {

@@ -15,6 +15,8 @@
 //! A redline is one of these files: a picture the person marked up. Attached
 //! to a spec it outlives its chat, the owner's turns on that feature get it,
 //! and it is deleted when that work is done (`migrations/0144_redlines.sql`).
+pub(crate) mod retention;
+
 use crate::{
     Api, ApiError, App,
     auth::Operator,
@@ -72,7 +74,7 @@ pub fn routes() -> Router<App> {
         .route("/api/files/{id}", get(open).delete(remove))
         .route("/api/files/{id}/view", put(view))
         .route("/api/files/{id}/spec", post(to_spec))
-        .route("/api/conversations/{cid}/close", post(close))
+        .route("/api/conversations/{cid}/close", post(retention::close))
         .route("/api/conversations/{cid}/reopen", post(reopen))
 }
 
@@ -570,11 +572,20 @@ async fn view(
     if !plain_picture(kind("", &head).1) {
         return Err(bad("Send a PNG, JPEG or WebP picture."));
     }
+    // The upload can outlast the draft. Recheck under the same row
+    // lock as send, so a late preview cannot recreate a deleted copy.
+    let mut tx = app.db.begin().await?;
+    sqlx::query(&format!("{mine} FOR UPDATE"))
+        .bind(id)
+        .bind(&login)
+        .fetch_one(&mut *tx)
+        .await?;
     file.keep(&app, &format!("{id}.view"))?;
     sqlx::query("UPDATE chat_files SET view=true WHERE id=$1")
         .bind(id)
-        .execute(&app.db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     crate::api::ok()
 }
 
@@ -625,6 +636,10 @@ async fn open(
     let mut answer = bytes.into_response();
     let headers = answer.headers_mut();
     headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_str(&mime)
             .unwrap_or(HeaderValue::from_static("application/octet-stream")),
@@ -660,13 +675,23 @@ async fn remove(
     crate::api::ok()
 }
 
-async fn unlink(app: &App, ids: impl IntoIterator<Item = Uuid>) {
+async fn unlink(app: &App, ids: impl IntoIterator<Item = Uuid>) -> Vec<Uuid> {
     let folder = app.cfg.state.join(FOLDER);
+    let mut removed = Vec::new();
     for id in ids {
+        let mut complete = true;
         for end in ["", ".view", ".text"] {
-            let _ = tokio::fs::remove_file(folder.join(format!("{id}{end}"))).await;
+            if let Err(e) = tokio::fs::remove_file(folder.join(format!("{id}{end}"))).await
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                complete = false;
+            }
+        }
+        if complete {
+            removed.push(id);
         }
     }
+    removed
 }
 
 /// Attach these redlines of `login`, sent in a chat, to a current spec.
@@ -748,84 +773,7 @@ async fn to_spec(
     crate::api::ok()
 }
 
-/// Redlines deleted by the database, whatever ended their work: take their
-/// bytes from disk.
-async fn shred(app: &App) -> sqlx::Result<()> {
-    let gone: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT id,owner_login FROM chat_files WHERE redline AND deleted_at IS NOT NULL AND bytes>0",
-    )
-    .fetch_all(&app.db)
-    .await?;
-    if gone.is_empty() {
-        return Ok(());
-    }
-    let ids: Vec<Uuid> = gone.iter().map(|g| g.0).collect();
-    unlink(app, ids.iter().copied()).await;
-    sqlx::query("UPDATE chat_files SET bytes=0 WHERE id=ANY($1)")
-        .bind(&ids)
-        .execute(&app.db)
-        .await?;
-    let owners: std::collections::BTreeSet<_> = gone.into_iter().map(|g| g.1).collect();
-    for login in owners {
-        app.private_changed(&login);
-    }
-    Ok(())
-}
-
-/// A redline does not wait for the hourly sweep.
-pub(crate) async fn shredder(app: App) {
-    loop {
-        if let Err(e) = shred(&app).await {
-            eprintln!("Could not delete old redlines: {e}");
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
-}
-
-/// The chat ends: its files go, their names and the chat itself stay. A
-/// redline attached to a spec stays with that spec.
-async fn close(
-    State(app): State<App>,
-    Extension(Operator(login)): Actor,
-    Path(cid): Path<Uuid>,
-) -> Api {
-    let mut tx = app.db.begin().await?;
-    sqlx::query(
-        "SELECT c.id FROM conversations c JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
-         WHERE c.id=$1 AND c.owner_login=$2 FOR UPDATE OF c",
-    )
-    .bind(cid)
-    .bind(&login)
-    .fetch_one(&mut *tx)
-    .await?;
-    // Work that is only paused goes on by itself and may need them.
-    if sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT FROM runs WHERE conversation_id=$1 AND (status IN ('queued','running')
-            OR (status='blocked' AND resume_at IS NOT NULL)))",
-    )
-    .bind(cid)
-    .fetch_one(&mut *tx)
-    .await?
-    {
-        return Err(conflict("A turn is still at work. Stop it first."));
-    }
-    let gone: Vec<Uuid> = sqlx::query_scalar(
-        "UPDATE chat_files SET deleted_at=now() WHERE conversation_id=$1 AND deleted_at IS NULL AND spec_id IS NULL RETURNING id",
-    )
-    .bind(cid)
-    .fetch_all(&mut *tx)
-    .await?;
-    sqlx::query("UPDATE conversations SET closed_at=coalesce(closed_at,now()) WHERE id=$1")
-        .bind(cid)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    unlink(&app, gone).await;
-    crate::worktrees::wake();
-    app.private_changed(&login);
-    crate::api::ok()
-}
-
+// Compatibility for older clients. A normal send reopens atomically.
 async fn reopen(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
@@ -1061,7 +1009,8 @@ pub(crate) async fn given(
     let files: Vec<Given> = sqlx::query_as(
         "SELECT f.id,f.name,f.place,f.bytes,f.kind,f.mime,f.view,f.redline FROM chat_files f
          WHERE f.run_id IN (SELECT unnest(ARRAY[id,sprint_run]) FROM runs WHERE id=$1)
-           AND f.input_id IS NOT DISTINCT FROM $2 AND f.deleted_at IS NULL ORDER BY f.run_id=$1,f.position",
+           AND f.input_id IS NOT DISTINCT FROM $2 AND ($2 IS NULL OR f.run_id=$1)
+           AND f.deleted_at IS NULL ORDER BY f.run_id=$1,f.position",
     )
     .bind(run)
     .bind(input)
@@ -1072,7 +1021,10 @@ pub(crate) async fn given(
     } else {
         sqlx::query_scalar(
             "SELECT f.place FROM chat_files f JOIN runs r ON r.conversation_id=f.conversation_id
-             WHERE r.id=$1 AND (f.run_id<>r.id OR f.input_id IS NOT NULL) AND f.deleted_at IS NULL ORDER BY f.created_at",
+             WHERE r.id=$1 AND (f.run_id<>r.id OR f.input_id IS NOT NULL) AND f.deleted_at IS NULL
+               AND (f.input_id IS NULL OR EXISTS (SELECT FROM run_inputs i
+                    WHERE i.run_id=f.run_id AND i.id=f.input_id AND i.status='accepted'))
+             ORDER BY f.created_at",
         )
         .bind(run)
         .fetch_all(&app.db)
@@ -1190,40 +1142,52 @@ impl Attached {
 
 /// Copy the chat's files, and the redlines on its feature's spec, into the
 /// folder a turn works in.
-/// `more` only adds what came since: the turn may be reading the others.
-pub(crate) async fn put_in(app: &App, run: Uuid, cwd: &FsPath, more: bool) -> anyhow::Result<()> {
+/// Only the update being dispatched can bring new files. Later turns and
+/// stages inherit files from accepted updates alongside the original prompt.
+pub(crate) async fn put_in(
+    app: &App,
+    run: Uuid,
+    stage: &full::Stage,
+    input: Option<Uuid>,
+) -> anyhow::Result<()> {
+    let more = input.is_some();
     let mut files: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT f.id,f.place FROM chat_files f WHERE f.deleted_at IS NULL AND f.conversation_id IN (
             SELECT conversation_id FROM runs WHERE id=$1
             UNION SELECT s.conversation_id FROM runs r JOIN runs s ON s.id=r.sprint_run WHERE r.id=$1)
+         AND (f.input_id IS NULL OR (f.run_id=$1 AND f.input_id=$2) OR EXISTS (
+             SELECT FROM run_inputs i WHERE i.run_id=f.run_id AND i.id=f.input_id AND i.status='accepted'))
          ORDER BY f.created_at",
     )
     .bind(run)
+    .bind(input)
     .fetch_all(&app.db)
     .await?;
     let attached = on_spec(app, run).await?;
     files.extend(attached.into_iter().filter(|a| !a.2).map(|a| (a.0, a.1)));
-    let (from, cwd) = (app.cfg.state.join(FOLDER), cwd.to_owned());
+    let (from, stage) = (app.cfg.state.join(FOLDER), stage.clone());
     tokio::task::spawn_blocking(move || {
-        if !more {
-            full::clear(&cwd, FOLDER)?;
-        }
-        if files.is_empty() {
-            return Ok(());
-        }
-        let shelf = full::shelf(&cwd, FOLDER)?;
-        for (id, place) in files {
-            for (end, name) in [("", place.clone()), (".text", beside(&place))] {
-                if more && full::holds(&shelf, &name) {
-                    continue;
-                }
-                match full::copy_as(&from.join(format!("{id}{end}")), &shelf, &name) {
-                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                    _ => {}
+        stage.write(|cwd| {
+            if !more {
+                full::clear(cwd, FOLDER)?;
+            }
+            if files.is_empty() {
+                return Ok(());
+            }
+            let shelf = full::shelf(cwd, FOLDER)?;
+            for (id, place) in files {
+                for (end, name) in [("", place.clone()), (".text", beside(&place))] {
+                    if more && full::holds(&shelf, &name) {
+                        continue;
+                    }
+                    match full::copy_as(&from.join(format!("{id}{end}")), &shelf, &name) {
+                        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                        _ => {}
+                    }
                 }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     })
     .await??;
     Ok(())

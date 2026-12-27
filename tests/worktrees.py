@@ -1,6 +1,6 @@
 """The server clears worktrees away by itself, run via integration.py --worktrees.
 
-Merged work loses its worktree at once, a closed or week-old chat after its
+Merged work loses its worktree at once, a week-old chat after its
 state is saved, and every later turn finds its folder again. git_push.py's
 file:// repository and the gh fixture stand in for GitHub. The state folder's
 `hold-worktrees` stops the server at a named moment of a removal or restore."""
@@ -72,15 +72,12 @@ def exercise(h, project, fresh):
         body = {"prompt": prompt, "kind": "build", "selection": codex, "reviewer": claude, **extra}
         if old:
             body["conversation_id"] = old["conversation_id"]
-            request(f"conversations/{old['conversation_id']}/reopen", {})
         return request(path + "/runs", body, timeout=30)
 
     def built(*args, **kwargs):
         return h.wait_for(work(*args, **kwargs), "verified", timeout=60)
 
     def ask(old, words="What does it do?"):
-        # A closed chat is opened again to write in it.
-        request(f"conversations/{old['conversation_id']}/reopen", {})
         run = request(path + "/runs", {"prompt": words, "kind": "ask", "selection": {**codex, "workload": "question"},
                                        "conversation_id": old["conversation_id"]})
         return h.wait_for(run, "complete")
@@ -91,8 +88,11 @@ def exercise(h, project, fresh):
     def watch(run):
         return request(path + "/pull-requests")["pull_requests"].get(run["id"])
 
+    def reviewed(run):
+        return until(lambda: (w := watch(run)) and w["reviewed"] and w["number"], what="its pull request")
+
     def allow(run):
-        number = until(lambda: (w := watch(run)) and w["reviewed"] and w["number"], what="its pull request")
+        number = reviewed(run)
         request(f"{path}/pull-requests/{number}/merge", {"via": "button", "request_id": str(uuid.uuid4())})
 
     def land(run):
@@ -376,7 +376,7 @@ def exercise(h, project, fresh):
     print("✓ A merged sprint leaves no worktree of its own or its units, and no private branch.", flush=True)
 
     unmerged(**{k: v for k, v in locals().items() if k in (
-        "h built work ask current folder gone tidy looks hold held go close older state chat_refs until git sql repo home root land request path icon connect remote").split()})
+        "h built work ask current folder gone tidy looks hold held go close older state chat_refs until git sql repo home root land reviewed request path icon connect remote").split()})
 
     # ---- Nothing that is not the server's was touched
     assert (mine / "draft.txt").read_text() == "mine\n" and inside.is_dir() and {mine, inside} <= set(listed())
@@ -399,7 +399,22 @@ def exercise(h, project, fresh):
 
 
 def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held, go, close, older, state, chat_refs,
-             until, git, sql, repo, home, root, land, request, path, icon, connect, remote):
+             until, git, sql, repo, home, root, land, reviewed, request, path, icon, connect, remote):
+    def expire(run):
+        close(run)
+        older(run, "interval '8 days'")
+
+    def save_approved(run):
+        # The real approval covers finished_at. Wind only the fixture times
+        # back after collection, before asking GitHub to act on this work.
+        check = f"SELECT review_fingerprint FROM runs r WHERE id='{run['id']}' AND review_fingerprint=reviewed_version(r)"
+        approval = sql(check)
+        assert approval
+        older(run, "interval '8 days'")
+        tidy(run)
+        older(run, "interval '-8 days'")
+        assert sql(check) == approval
+
     def dirty(run):
         """Every kind of change Git can have, beside the candidate."""
         place = folder(run)
@@ -432,12 +447,15 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
         assert now[0] == was[0], [n for n in now[0] if now[0][n] != was[0][n]]
         assert not chat_refs(run)
 
-    # ---- Closed: saved, removed, and back exactly
+    # ---- Closed: kept until the normal retention interval, then restored exactly
     run = built({"work.txt": "work\n"})
     was = dirty(run)
     looks()
     assert folder(run).is_dir(), "an open chat keeps it"
     close(run)
+    looks()
+    assert folder(run).is_dir(), "closing preserves the worktree"
+    older(run, "interval '8 days'")
     tidy(run)
     kept = state(run)
     assert kept["head"] == was[1] and kept["base"] == was[2] and len(chat_refs(run)) == 2, kept
@@ -450,7 +468,7 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     close(run)
     looks()
     assert folder(run).is_dir(), "put back within the hour"
-    older(run, "interval '2 hours'")
+    older(run, "interval '8 days'")
     tidy(run)
     ask(run, "require resume")
     again = built({"more.txt": "more\n"}, old=run)
@@ -467,8 +485,9 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
 
     # ---- Merged once its worktree was saved: the chat goes on from the merge
     run = built({"afterwards.txt": "afterwards\n"})
+    reviewed(run)
     close(run)
-    tidy(run)
+    save_approved(run)
     assert state(run)["tree"] == run["delivery"]["rounds"][-1]["tree"] and len(chat_refs(run)) == 2
     sha = land(run)
     until(lambda: state(run)["landed"] == sha and state(run)["patch"] is None, what="the merge on record")
@@ -483,7 +502,7 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     was = dirty(run)
     for one in (run, saved):
         close(one)
-        tidy(one)
+        save_approved(one)
         assert icon(one) == ([], "approved"), icon(one)
     # Someone brought two of them to GitHub's default branch, and this clone does not know.
     commit = git("rev-parse", "refs/heads/main")
@@ -506,8 +525,7 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     pull = request(f"runs/{run['id']}/github/open", {}, timeout=60)["pull_request"]
     assert pull["number"] and icon(run) == (["open"], None), icon(run)
     same(run, was)
-    older(run, "interval '2 hours'")
-    tidy(run)
+    save_approved(run)
     assert icon(run) == (["open"], None), icon(run)
     # A review of it, too, has the files as they were.
     ask(run, "Review it")
@@ -543,7 +561,7 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     # ---- Not saved whole, not removed
     big = built({"wide.txt": "wide\n"})
     (folder(big) / "huge.bin").write_bytes(secrets.token_bytes(60 << 20))
-    close(big)
+    expire(big)
     nested = built({"nest.txt": "nest\n"})
     inner = folder(nested) / "inner"
     inner.mkdir()
@@ -551,11 +569,11 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     (inner / "file").write_text("inner\n")
     git("add", "file", at=inner)
     git("commit", "-qm", "Inner", at=inner)
-    close(nested)
+    expire(nested)
     used = built({"used.txt": "used\n"})
     terminal = subprocess.Popen(["sleep", "300"], cwd=folder(used))
     try:
-        close(used)
+        expire(used)
         looks(6)
         for run in (big, nested, used):
             assert folder(run).is_dir() and state(run) is None, run["id"]
@@ -569,7 +587,7 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     # shared/ files that are too big for the patch are in the project's own.
     wide = built({"wide2.txt": "wide\n"})
     (folder(wide) / "shared/video.bin").write_bytes(secrets.token_bytes(60 << 20))
-    close(wide)
+    expire(wide)
     tidy(wide)
     assert (repo / "shared/video.bin").stat().st_size == 60 << 20 and len(state(wide)["patch"]) < 10_000
     (repo / "shared/video.bin").unlink()
@@ -580,7 +598,7 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     was = dirty(run)
     for moment, stays in (("saved", True), ("recorded", False)):
         hold(moment)
-        close(run)
+        expire(run)
         held(moment)
         h.crash()
         assert folder(run).is_dir()
@@ -612,7 +630,7 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
 
     # ---- What was saved does not fit: the turn says so and nothing is lost
     older(run, "interval '2 hours'")
-    close(run)
+    expire(run)
     tidy(run)
     cid = run["conversation_id"]
     sql(f"CREATE TABLE saved_patch AS SELECT patch FROM worktree_states WHERE conversation_id='{cid}'; UPDATE worktree_states SET patch='' WHERE conversation_id='{cid}'")

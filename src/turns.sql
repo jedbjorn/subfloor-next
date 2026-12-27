@@ -14,7 +14,12 @@ WITH selected AS MATERIALIZED (
        (($4 IS NOT NULL AND r.kind=$4 AND r.job_parent IS NULL) OR ($4 IS NULL AND r.conversation_id=$1))
  ORDER BY CASE WHEN $4 IS NULL THEN 0
                WHEN r.job_wake='pending' OR coalesce(f.status,r.status) IN ('running','queued') THEN 0
-               WHEN coalesce(f.status,r.status)='blocked' THEN 1 ELSE 2 END,
+               WHEN (coalesce(f.status,r.status) IN ('failed','blocked','cancelled') OR r.job_wake='skipped')
+                 AND board_stop(r.id,$2,$3)->>'history'='false' THEN 1
+               -- A finished candidate with a pending merge still needs its row.
+               WHEN EXISTS(SELECT FROM pull_requests p WHERE p.run_id=r.id AND p.state='open'
+                    AND (p.approved_tree IS NOT NULL OR NOT p.draft)) THEN 1
+               ELSE 2 END,
           r.created_at DESC,r.id DESC LIMIT 50
 ), page AS (
  SELECT r.id,r.lane,(r.reserve_held AND r.status='blocked') AS reserve_held,q.request_id,r.mixed_helpers,u.cached_input_tokens,r.skills,r.feature_id,w.work_ref,w.feature_ref,r.workload,r.provider,r.model_override,r.context_stats,r.model,r.effort,r.kind,r.conversation_id,r.created_at,r.finished_at,r.status,r.progress,r.on_hold,r.worktree,
@@ -97,6 +102,10 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
  FROM stream_splits WHERE $4 IS NULL AND page.kind='ask' AND run_id=page.id
 ),'question',(
  SELECT question FROM check_in WHERE id=page.id AND owner_login=$3 AND question IS NOT NULL
+),'subagents',(
+ SELECT nullif(sum(a.running),0) FROM subagent_activity a
+ WHERE a.work_id=page.id OR (page.kind='sprint' AND a.work_id IN (
+     SELECT id FROM runs WHERE sprint_run=page.id))
 ),'research',(
  -- Receipts for research this turn started through the lead tool.
  SELECT jsonb_agg(jsonb_build_object('id',x.id,'number',x.seq,'title',
@@ -106,13 +115,17 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
           'wait_until',extract(epoch FROM x.wait_until)::bigint) ORDER BY x.seq)
  FROM (SELECT *,btrim(split_part(question,E'\n',1),E' \t\r') AS line FROM research_runs
        WHERE $4 IS NULL AND parent_run_id=page.id AND login=$3) x
+),'result_id',(
+ SELECT id FROM unseen_results WHERE $4 IS NULL AND run_id=page.id AND kind='work'
+   AND conversation_id=$1 AND project_id=$2 AND owner_login=$3
 ),'records',(
  -- What this turn's agent wrote to the project's records (`records`).
  SELECT jsonb_agg(jsonb_build_object('kind',w.kind,'id',w.item_id,'action',w.action,
           'number',w.number,'title',w.title,'detail',w.detail,'role',w.role)
-          ||jsonb_strip_nulls(jsonb_build_object('decision',
+          ||jsonb_strip_nulls(jsonb_build_object('result_id',u.id,'decision',
               CASE WHEN w.kind='decision' AND w.action<>'same' THEN decision_submission_item(w.item_id,$3) END)) ORDER BY w.id)
- FROM run_record_writes w WHERE $4 IS NULL AND w.run_id=page.id AND w.project_id=$2
+ FROM run_record_writes w LEFT JOIN unseen_results u ON u.receipt=w.id AND u.owner_login=$3
+     AND u.project_id=$2 AND u.conversation_id=$1 WHERE $4 IS NULL AND w.run_id=page.id AND w.project_id=$2
 ),'leftovers',(
  -- What was still in the worktree when its merged work was cleared away.
  SELECT jsonb_agg(jsonb_build_object('id',l.id,'saved',l.patch IS NOT NULL,'count',l.count,'size',l.size,
@@ -121,6 +134,16 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
 ),'role_messages',CASE WHEN $4 IS NULL THEN role_message_items(page.id,$3) END
  -- What the role proposed to start in this turn (`launch`).
  ,'launch',CASE WHEN $4 IS NULL THEN launch_proposal_item(page.id) END
+ -- A plain plan can be edited before launch. The reply remains the source.
+ ,'plan_sprint',CASE WHEN $4 IS NULL AND page.kind='ask' THEN (
+    SELECT jsonb_build_object('id',s.id,'conversation_id',s.conversation_id)
+    FROM plan_sprints l JOIN runs s ON s.id=l.sprint JOIN conversations c ON c.id=s.conversation_id
+    WHERE l.reply=page.id AND c.project_id=$2 AND c.owner_login=$3 AND s.kind='sprint') END
+ ,'check_advice',CASE WHEN page.kind='sprint' AND page.status='blocked' AND page.verify=''
+     THEN nullif(work_progress(page.kind,page.status,page.progress,$2),page.progress) END
+ ,'board',CASE WHEN page.kind<>'ask' AND
+     (page.status IN ('failed','blocked','cancelled') OR page.job_followup IS NOT NULL OR page.job_wake='skipped')
+     THEN board_stop(coalesce(page.job_parent,page.id),$2,$3) END
  -- What the person added to it (`files`).
  ,'files',CASE WHEN $4 IS NULL THEN chat_file_items(page.id,NULL) END
  -- The role it offered to take the work to (`handoff`).
@@ -171,6 +194,9 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
     WHERE f.run_id=page.id ORDER BY n.number)
 ) ELSE '{}'::jsonb END||jsonb_build_object('outputs', coalesce((
  SELECT jsonb_agg(output_info(o.id,o.name,o.kind,o.expires_at,o.kept_at,o.drive_round,
-        octet_length(o.bytes),page.status NOT IN ('queued','running')) ORDER BY o.name)
- FROM outputs o WHERE o.run_id=page.id AND o.acceptance_id IS NULL AND $4 IS DISTINCT FROM 'build'),'[]'::jsonb))
+        octet_length(o.bytes),page.status NOT IN ('queued','running'))
+        || jsonb_strip_nulls(jsonb_build_object('result_id',u.id)) ORDER BY o.name)
+ FROM outputs o LEFT JOIN unseen_results u ON $4 IS NULL AND u.kind='file' AND u.run_id=o.run_id
+       AND u.source_id=o.id AND u.owner_login=$3 AND u.project_id=$2 AND u.conversation_id=$1
+ WHERE o.run_id=page.id AND o.acceptance_id IS NULL AND $4 IS DISTINCT FROM 'build'),'[]'::jsonb))
 FROM page ORDER BY CASE WHEN $4 IS NOT NULL THEN page.created_at END DESC, page.created_at ASC,page.id ASC

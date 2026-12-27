@@ -447,6 +447,7 @@ def exercise(h, project, fresh):
     accept(box, look)
     print("✓ A dirty release goes back to the agent once, then Needs a look with one red item, then Accept",
           flush=True)
+    temporary(box)
     credentials(box)
     paused(box)
     import testbox_snapshots
@@ -567,6 +568,63 @@ def accept(box, look):
     api(f"machines/{box.machine}/test-box/accept", {"revision": look["revision"]})
     assert box.owner()["box"]["state"] == "idle" and box.owner()["box"]["cleanup"]["result"] == "accepted"
     assert not [i for i in api("attention")["items"] if i["area"] == "server"]
+
+
+def temporary(box, browser=None):
+    """Only the owner can recognize deliberate removals after a failed return."""
+    api = box.h.request
+    url = f"machines/{box.machine}/test-box"
+    roots = [box.root / "tmp" / name for name in ("tmp1z5e8e_r", "tmp.3h4z5A7b9C")]
+    for root in roots:
+        root.mkdir(mode=0o700, parents=True)
+        (root / "artifact").write_bytes(b"old temporary file")
+    run = box.start("temporary")
+    box.record("held")
+    shutil.rmtree(roots[0])
+    (box.signals / "go").touch()
+    assert box.record("returned")["result"] == "needs_look"
+    box.finished(run)
+    initial = box.handed()["revision"]
+
+    def reject(revision):
+        api(url + "/accept", {"revision": revision}, status=409)
+        assert box.owner()["box"]["state"] == "needs_look"
+
+    def review(revision):
+        assert api(url + "/recheck", {"revision": revision}) == {"ok": False}
+        return box.handed()
+
+    reject(initial)
+    first = review(initial)
+    revision = first["revision"]
+    assert revision != initial and first["look"]["residue"] == ["path removed: /tmp/" + roots[0].name]
+    reject(initial)
+    roots[0].mkdir(mode=0o700)
+    reject(revision)  # restored empty directory, different contents
+    roots[0].rmdir()
+    extra = box.root / "tmp/tmp9x1e0f3t"
+    extra.mkdir()
+    reject(revision)
+    extra.rmdir()
+    credential = box.home / ".netrc"
+    credential.write_text("fixture")
+    reject(revision)
+    credential.unlink()
+    shutil.rmtree(roots[1])
+    reject(revision)  # another deletion since the owner looked
+    latest = review(revision)
+    assert latest["revision"] != revision and len(latest["look"]["residue"]) == 2
+    reject(revision)
+    if browser:
+        browser("temporary", first=first, latest=latest, machine=box.machine)
+    else:
+        accept(box, latest)
+    receipt = box.owner()["box"]["cleanup"]
+    assert receipt["result"] == "accepted" and receipt["reviewed_revision"] == latest["revision"]
+    assert receipt["temporary_removals"] == latest["look"]["residue"]
+    assert "cleanup" not in box.view(box.other)
+    assert not any(root.name in json.dumps(box.view()) for root in roots)
+    print("✓ Only an exact, freshly reviewed list of vanished temporary directories can be accepted", flush=True)
 
 
 def credentials(box):

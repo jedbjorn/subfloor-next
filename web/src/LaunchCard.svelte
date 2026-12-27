@@ -3,6 +3,7 @@
   // a dismissed one is never lost. And what started from it: a form the
   // person sent, or a mini-sprint on their word, with its models and Stop.
   import Play from '@lucide/svelte/icons/play'
+  import { subagentCount } from './team'
   import { active, api } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { workLabel } from './delivery'
@@ -35,8 +36,9 @@
     <div class="row wrap">
       <span class="grow"><span class="dim">Started ·</span> {work ? workLabel(work)
         : started.number ? `${started.label} #${started.number}` : launchKinds[proposal.kind].label}</span>
+      {#if work?.subagents}<span class="small">{subagentCount(work.subagents)}</span>{/if}
       {#if proposal.said && status}<RunStatus {status} embedded/>{/if}
-      <button class="link" onclick={() => ws.openThread(started.conversation_id, started.id)}>View</button>
+      <button class="link" onclick={() => ws.openThread(started.conversation_id, started.id)}>{started.kind === 'sprint' ? 'Go to sprint' : 'View'}</button>
       {#if proposal.said && active(status) && !disabled}
         <Cancel run={{ id: started.id, progress: started.stopping ? 'Stopping…' : '' }}/>
       {/if}

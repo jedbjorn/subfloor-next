@@ -1,15 +1,17 @@
 import { api, type ProjectBadge } from './api'
 import { rollup, type AttentionItem } from './attention'
 import { workspace as ws } from './workspace.svelte'
+import type { ProjectActivity } from './activitySignals'
 import { exposures } from './exposure.svelte'
 
-// Closed-drawer reads are throttled; the open drawer reads on every state.
+// Closed and hover-preview reads are throttled. Explicit opening refreshes immediately.
 const GAP = 15_000
-const SLOW = 120_000
+const SLOW = 45_000
 
 class Attention {
   badges = $state.raw<Record<string, ProjectBadge>>({})
   items = $state.raw<AttentionItem[]>([])
+  activity = $state.raw<Record<string, ProjectActivity>>({})
   loading = $state(false)
   failed = $state(false)
   levels = $derived(rollup(this.badges, this.items))
@@ -33,13 +35,16 @@ class Attention {
     this.loading = true
     void Promise.allSettled([
       api<Record<string, ProjectBadge>>('/project-badges', undefined, request.signal),
-      api<{ items: AttentionItem[] }>('/attention', undefined, request.signal),
+      api<{ items: AttentionItem[]; activity: Record<string, ProjectActivity> }>('/attention', undefined, request.signal),
       exposures.read(request.signal),
     ]).then(([badges, items]) => {
       if (request.signal.aborted) return
-      this.failed = badges.status === 'rejected'
+      this.failed = badges.status === 'rejected' || items.status === 'rejected'
       this.badges = badges.status === 'fulfilled' ? badges.value : {}
-      if (items.status === 'fulfilled') this.items = items.value.items
+      if (items.status === 'fulfilled') {
+        this.items = items.value.items
+        this.activity = items.value.activity
+      } else this.activity = {}
       this.loading = false
     })
   }

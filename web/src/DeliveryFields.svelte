@@ -95,7 +95,7 @@
 </div>
 <div class="limits row wrap">
   <strong>{turns}</strong>
-  {#if mixed}<strong>Plus helpers across DEV and repairs</strong>{/if}
+  {#if mixed}<strong>Subagents for DEV and repairs</strong>{/if}
   <span>No merge or deployment</span>
 </div>
 

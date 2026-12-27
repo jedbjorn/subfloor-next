@@ -124,7 +124,7 @@ Checks U12 Q04 M16
 1. Give any role the goal. For example, ask “What do I need to use Live drive in this project?” The agent can use the current product docs and explain the next step.
 2. To request an exact section, type `$subfloor-docs admin#live-drive` on its own line. Add your question below. Product help is separate from project Docs.
 3. If you want ADM to change the dev setup, tell it the result you want. Check the host receipt before relying on the change. Use shared test boxes directly for a test.
-4. For offline manual lookup before signing in, run `./scripts/subfloor cli docs` from the Linux installation. Try `./scripts/subfloor cli docs "mixed helpers"` or use `--list` to see the available sections.
+4. For offline manual lookup before signing in, run `./scripts/subfloor cli docs` from the Linux installation. Try `./scripts/subfloor cli docs "subagents"` or use `--list` to see the available sections.
 
 Checks M20 D20 U13
 
@@ -137,7 +137,7 @@ Checks M20 D20 U13
 1. In **Chats → DEV → New chat → Ask**, try “Where does this project calculate the total?” Ask runs commands to find out and never edits files. For test suggestions, ask ADM.
 2. For a quick change, select **DEV → Build**. Sending the request starts one DEV turn and any saved check. The first edit uses a separate worktree from committed HEAD. Follow-ups keep that worktree until the work is merged. Uncommitted edits stay in the source checkout.
 3. To add a reviewer in Solo or Team, choose **Review & Live drive → Independent review with REV** before sending. Confirm the saved check and REV model. Optionally add [Live drive](#set-up-live-drive). Choose **Apply options**.
-4. Send the message. It appears under **Sprints → Builds** as a numbered quick fix. Every harness can use its own sub-agents. Open **Review changes** to inspect the result.
+4. Send the message. It appears under **Sprints → Builds** as a numbered quick fix. If you want subagents, name the models and assignments in chat. Open **Review changes** to inspect the result.
 
 Checks W01 W02 W03 W15 W17
 
@@ -179,10 +179,10 @@ Checks W23 V22 V16 W17 Q06
 
 ## Let an agent consult another model
 
-1. Save DEV choices in **Settings → Model presets**. Open a Build or an Ask with any role and any model, then open **Mixed helpers**.
+1. Save DEV choices in **Settings → Model presets**. Open a Build or an Ask with any role and any model, then open **Subagents**.
 2. Select the saved presets the agent can ask. Check their providers, efforts and fallback rules. Choose **Allow for this Build** (or **Ask**). Review your request and send it.
-3. The agent asks a helper a question. The helper reads the project itself, changes nothing and answers briefly; the agent can ask it on. Several can work at once, across development and repairs. The agent integrates the advice and the usual verification still applies.
-4. Open **Mixed helpers** in chat or Review to see the calls, status and reported input and output tokens. **Status** shows the selected result in Review or the latest turn in chat. An unknown count can still represent paid usage.
+3. Tell the agent which models to consult. Each subagent reads the project and gives read-only advice. Several can work at once, including during repairs. The agent integrates the advice and the usual verification still applies.
+4. Open **Subagents** in chat or Review to see the calls, status and reported input and output tokens. **Status** shows the selected result in Review or the latest turn in chat. An unknown count can still represent paid usage.
 
 Checks W03 M16 M05 M06 W07
 

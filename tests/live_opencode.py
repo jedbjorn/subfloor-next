@@ -19,11 +19,12 @@ Inputs come only from the environment, never from arguments or files:
 
 --opencode  absolute path of the executable (default: $SF_OPENCODE, `opencode` on PATH,
             then ~/.opencode/bin/opencode).
---strict    also FAIL when a rejected key only yields the generic "Check the key and
-            model" text, and when cached/total token fields are missing from the usage row.
+--strict    also require a specific rejected-key diagnostic, matching native session
+            handles and positive reported cache reads for the exact resumed lead.
+            This smoke test has no passage/control pair. It cannot prove a cache hit.
 --fake      exercise this script's control flow against the repository's fake ACP child
             (tests/opencode_acp.py) with a dummy key. No provider and no network are used.
---selftest  only unit-check the input rules and the leak scan.
+--selftest  only unit-check the input rules, leak scan and usage validation.
 Exit status: 0 all steps passed (or SKIP), 1 a step failed.
 """
 import argparse
@@ -36,6 +37,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import uuid
 
 import live_support as ls
 from live_support import Fail, Abort
@@ -101,6 +103,39 @@ def vault_entry(provider, base_url):
     return ["--kind", "openai-compatible", "--alias", provider, "--base-url", base_url]
 
 
+def resumed_usage(trial, run, model, strict):
+    """One exact lead only. The recent list has no run IDs and may mix chats.
+    OpenCode reports uncached input and cached reads separately. One ledger
+    row can cover several requests, so even positive reads are not hit proof."""
+    if not run or not run["context_stats"]["resumed"]:
+        raise Fail("no resumed turn to measure")
+    if any(run.get(key) for key in ("inputs", "research", "jobs")) or (run.get("mixed_helpers") or {}).get("calls"):
+        raise Fail("mixed turn, cache reads unverified")
+    rid = uuid.UUID(run["id"])
+    result = trial.sql(f"""SELECT coalesce(json_agg(json_build_object(
+        'lead',u.step='lead' AND u.part='' AND u.route IS NULL AND r.provider='opencode'
+            AND r.kind='ask' AND r.status='complete' AND NOT r.native_compacted AND r.model=u.model,
+        'model',u.model,'input',u.input_tokens,'cached',u.cached_input_tokens,'output',u.output_tokens)), '[]')
+        FROM model_usage u JOIN runs r ON r.id=u.run_id WHERE u.run_id='{rid}'""")
+    if result is None and not strict:
+        return "Exact usage unavailable without psql. Cache reads unverified."
+    rows = json.loads(result or "[]")
+    if len(rows) != 1 or rows[0]["lead"] is not True or rows[0]["model"] != model:
+        raise Fail("missing, ambiguous or mismatched lead usage")
+    used = rows[0]
+    counts = [used[k] for k in ("input", "cached", "output")]
+    if any(n is not None and (type(n) is not int or n < 0) for n in counts):
+        raise Fail("invalid reported token counts")
+    if strict and None in counts:
+        raise Fail("incomplete lead usage, cache reads unverified")
+    if strict and used["cached"] == 0:
+        raise Fail("zero cached input tokens, cache miss")
+    show = lambda n: "unknown" if n is None else str(n)
+    return (f"Resumed lead on {model}. Uncached input {show(used['input'])}, cached input "
+            f"{show(used['cached'])}, output {show(used['output'])}. " +
+            ("Cache miss." if used["cached"] == 0 else "Passage reuse unverified."))
+
+
 def selftest():
     for good in ("demo/office-8107", "my-team/api/name:v1.2", "ollama-cloud/gpt-oss:20b"):
         assert valid_model(good), good
@@ -126,6 +161,25 @@ def selftest():
         (state / "elsewhere").write_text("clean")
         assert leaks("secret-value", [state]) == []
     print("✓ Input rules match profile.rs and the vault; leak scan finds a planted key")
+    run = {"id": str(uuid.uuid4()), "context_stats": {"resumed": True}}
+    row = {"lead": True, "model": FAKE["model"], "input": 41, "cached": 500, "output": 7}
+    class Fixture:
+        def sql(self, stmt):
+            assert f"WHERE u.run_id='{run['id']}'" in stmt
+            return json.dumps(self.rows)
+    trial = Fixture()
+    trial.rows = [row]
+    report = resumed_usage(trial, run, FAKE["model"], True)
+    assert "cached input 500" in report and "unverified" in report
+    for trial.rows in ([], [row, row], [{**row, "lead": False}], [{**row, "model": "other"}],
+                       [{**row, "cached": None}], [{**row, "cached": 0}]):
+        try:
+            resumed_usage(trial, run, FAKE["model"], True)
+        except Fail:
+            continue
+        raise AssertionError("ambiguous or missing usage passed")
+    assert "Cache miss" in resumed_usage(trial, run, FAKE["model"], False)
+    print("✓ The exact resumed lead excludes mixed, missing, mismatched and zero cache evidence")
 
 
 # --- leak scan: the key may appear in no file at all (the vault stores ciphertext) ----------
@@ -286,30 +340,18 @@ def main(args):
             if not run["context_stats"]["resumed"]:
                 raise Fail("context_stats.resumed is False; the native OpenCode session was not resumed")
             before, after = trial.session(S["follow"]["id"]), trial.session(run["id"])
-            if before is not None and before != after:
-                raise Fail(f"native session changed {before[:8]} -> {after[:8]} although resumed=True")
-            return f"resumed=True, session {str(after)[:8] or 'n/a'} reused (ids read via psql on the trial socket)"
+            if not before or not after:
+                if args.strict or before is not None or after is not None:
+                    raise Fail("missing native session handle")
+                S["resumed"] = run
+                return "Agent reported a resume. Native handle unverified without psql."
+            if before != after:
+                raise Fail("native session changed although resumed=True")
+            S["resumed"] = run
+            return "The follow-ups shared a native session handle."
 
         def usage():
-            rows = [r for r in trial.api("models")["recent"] if r["provider"] == "opencode" and r["usage"]]
-            if not rows:
-                raise Fail("no OpenCode usage row recorded")
-            used = rows[0]["usage"]
-            fields = {k: used.get(k) for k in ("input_tokens", "output_tokens", "cached_input_tokens", "total_tokens")
-                      if k in used}
-            note = ("[strict: cached_input_tokens must be present; total_tokens is checked only if the daemon "
-                    "exposes it]")
-            missing = [k for k in ("input_tokens", "output_tokens") if used.get(k) is None]
-            if args.strict:
-                if used.get("cached_input_tokens") is None:
-                    missing.append("cached_input_tokens")
-                if "total_tokens" in used and used["total_tokens"] is None:
-                    missing.append("total_tokens")
-            if missing:
-                if args.strict:
-                    raise Fail(f"usage fields missing: {missing}; saw {fields}")
-                return f"tokens {fields} (missing {missing}: provider may not report them) {note}"
-            return f"tokens {fields} {note}"
+            return resumed_usage(trial, S.get("resumed"), model, args.strict)
 
         def scan():
             def check():
@@ -352,7 +394,7 @@ def main(args):
             rep.step("7a follow-up ask", follow_up)
             if "follow" in S:
                 rep.step("7b second follow-up resumes the native session", resume)
-        rep.step("8 usage recorded", usage)
+        rep.step("8 resumed lead telemetry", usage)
         rep.step("9 key in no plain-text file", scan())
         rep.step("10 rejected key", bad_key)
         rep.step("11 key still in no plain-text file", scan())
@@ -361,7 +403,7 @@ def main(args):
     finally:
         trial.close(rep)
     verdict = "FAILED" if rep.failed else "passed"
-    print(f"{'✗' if rep.failed else '✓'} live OpenCode check {verdict} "
+    print(f"{'✗' if rep.failed else '✓'} OpenCode smoke check {verdict}, passage reuse unverified "
           f"({rep.failed} failing step{'s' * (rep.failed != 1)}, {round(time.monotonic() - began)}s)", flush=True)
     return rep.failed
 

@@ -85,6 +85,11 @@ export async function live(page, browser, shot) {
     await shot('steering')
     await prompt.fill('reject this steering')
     await prompt.press('Enter')
+    await transcript.getByText('Not delivered', {exact:true}).waitFor()
+    await prompt.fill('Keep this draft')
+    assert(await button('Use as draft').isDisabled())
+    assert.equal(await prompt.inputValue(),'Keep this draft')
+    await prompt.fill('')
     await button('Use as draft').click()
     assert.equal(await prompt.inputValue(),'reject this steering')
     sleeping = true
@@ -178,7 +183,7 @@ export async function live(page, browser, shot) {
   await card.getByText('Job follow-up',{exact:true}).waitFor()
   await card.getByLabel('Check passed',{exact:true}).waitFor()
   assert.equal(await card.count(),1)
-  await card.getByRole('button',{name:'Review run'}).click()
+  await card.getByRole('button').click()
   await page.getByLabel('Select run').waitFor()
   const selected = await page.getByLabel('Select run').locator('option:checked').innerText()
   assert.match(selected, /^Sprint #\d+ · /)
@@ -200,4 +205,128 @@ export async function live(page, browser, shot) {
   await button('Close').click()
   await page.setViewportSize(previous)
   console.log('✓ Sprint redirect, job logs, single native follow-up, review link, mobile job list and stop')
+}
+
+// integration.py --steering-ui starts a disposable turn with the Codex fixture.
+export async function receipts(page, url, { project, turn }) {
+  const button = name => page.getByRole('button', { name, exact: true })
+  const prompt = page.getByLabel('Message', { exact: true })
+  const steer = button('Steer agent')
+  const transcript = page.getByRole('log', { name: 'Conversation' })
+  const updates = transcript.locator('.update.prompt')
+  const attach = async name => {
+    await page.locator('.composer input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(name) })
+    await button('Remove ' + name).waitFor()
+  }
+  const sent = []
+  page.on('request', req => {
+    if (req.method() === 'POST' && /\/(steer|runs)$/.test(req.url())) sent.push(req.postDataJSON())
+  })
+  await page.goto(url + '/?project=' + project + '&conversation=' + turn.conversation_id)
+  await steer.waitFor()
+
+  // Commit, lose the HTTP response and keep the transcript behind until
+  // the user retries. The same files-only update must get its first receipt.
+  await attach('confirmed.txt')
+  let release
+  const delayed = new Promise(resolve => { release = resolve })
+  await page.route('**/api/state?**', async route => {
+    await delayed
+    await route.continue()
+  })
+  await page.route('**/api/runs/*/steer', async route => {
+    assert((await route.fetch()).ok())
+    await route.abort('connectionreset')
+  }, { times: 1 })
+  await steer.click()
+  await page.getByRole('alert').filter({ hasText: 'Retry the same update' }).waitFor()
+  const retry = page.waitForResponse(response => response.url().endsWith('/steer'))
+  await steer.click()
+  const receipt = await (await retry).json()
+  release()
+  assert.deepEqual(sent[0], sent[1])
+  assert.equal(receipt.id, sent[0].id)
+  await updates.getByLabel('Accepted by Codex', { exact: true }).waitFor()
+  await transcript.getByText('confirmed.txt', { exact: true }).waitFor()
+  await button('Remove confirmed.txt').waitFor({ state: 'detached' })
+  assert.equal(await updates.count(), 1)
+
+  await prompt.fill('reject this steering')
+  await steer.click()
+  await updates.nth(1).getByText('Not delivered', { exact: true }).waitFor()
+  await prompt.fill('hold acknowledgement')
+  await steer.click()
+  await updates.nth(2).getByLabel('Sending to Codex…').waitFor()
+  await attach('queued.txt')
+  await steer.click()
+  await updates.nth(3).getByLabel('Queued for Codex').waitFor()
+  assert.notEqual(sent[0].id, sent[4].id)
+  await attach('unsent.txt')
+  await transcript.getByRole('button', { name: 'Cancel', exact: true }).click()
+  const uncertain = updates.nth(2)
+  await uncertain.getByText('Delivery unconfirmed', { exact: true }).waitFor()
+  await uncertain.getByText('Check the reply before resending.', { exact: true }).waitFor()
+  await updates.nth(3).getByText('Not delivered', { exact: true }).waitFor()
+  assert.equal(await updates.nth(3).getByRole('button', { name: 'Use as draft' }).count(), 0)
+  assert.doesNotMatch((await updates.allInnerTexts()).join(' '), /See the attached files/)
+  const restore = uncertain.getByRole('button', { name: 'Use as draft' })
+  await button('Use as next message').waitFor()
+  await transcript.locator('.gone').filter({ hasText: 'queued.txt' }).waitFor()
+  assert(await button('Send message').isDisabled())
+  assert(await restore.isDisabled())
+  await button('Remove unsent.txt').click()
+  await prompt.fill('Keep this draft')
+  assert(await restore.isDisabled())
+  assert.equal(await prompt.inputValue(), 'Keep this draft')
+  await prompt.fill('')
+  await restore.click()
+  assert.equal(await prompt.inputValue(), 'hold acknowledgement')
+  assert.equal(sent.length, 5)
+  await page.reload()
+  await uncertain.getByText('Delivery unconfirmed', { exact: true }).waitFor()
+  assert.equal(await updates.getByText('Not delivered', { exact: true }).count(), 2)
+  assert.equal(await updates.count(), 4)
+  assert.equal(sent.length, 5)
+  console.log('✓ Lost POST recovery, rejection, interrupted and queued receipts, files-only drafts and no automatic resend')
+
+  // The next DEV stage opens while this device still has a file-only draft.
+  // The review fixture rejects any prompt containing the refused update.
+  const sprint = await page.request.post(url + '/api/projects/' + project + '/runs', { data: {
+    kind: 'sprint', prompt: 'Correct addition. REV_HOLD_DEV REV_REPAIR_STEER',
+    selection: { provider: 'codex', workload: 'medium' },
+    reviewer: { provider: 'claude', workload: 'medium', model: 'sonnet' },
+  } })
+  assert(sprint.ok(), await sprint.text())
+  const work = await sprint.json()
+  await page.goto(url + '/?project=' + project + '&conversation=' + work.conversation_id)
+  await steer.waitFor()
+  await prompt.fill('reject this steering')
+  await steer.click()
+  await updates.getByText('Not delivered', { exact: true }).waitFor()
+  await attach('development.txt')
+  const path = url + '/api/runs/' + work.id + '/steer'
+  const original = { id: crypto.randomUUID(), stage: 'development', round: 1, body: 'Keep decimals and finish now' }
+  assert((await page.request.post(path, { data: original })).ok())
+  await page.getByText('Live · Codex · DEV repair 1', { exact: true }).waitFor({ timeout: 20000 })
+  await button('Use for repair').waitFor()
+  assert(await steer.isDisabled())
+  assert.equal(sent.length, 6)
+  assert.equal((await (await page.request.post(path, { data: original })).json()).status, 'accepted')
+  assert.equal((await page.request.post(path, { data: { ...original, id: crypto.randomUUID() } })).status(), 409)
+  await button('Remove development.txt').click()
+  await prompt.fill('Add the regression test and finish now')
+  await steer.click()
+  await button('Review changes').click({ timeout: 20000 })
+  const review = page.getByRole('region', { name: 'Sprint review' })
+  await review.getByText('Review approved', { exact: true }).waitFor()
+  await review.locator('summary').filter({ hasText: /Requirements · 2 accepted updates/ }).click()
+  const history = await review.innerText()
+  assert.match(history, /Keep decimals and finish now/)
+  assert.match(history, /Add the regression test and finish now/)
+  assert.doesNotMatch(history, /reject this steering|development.txt/)
+  assert.equal(sent.length, 7)
+  assert.equal(sent.at(-1).stage, 'repair')
+  assert.equal(sent.at(-1).round, 2)
+  assert.equal(sent.at(-1).files, undefined)
+  console.log('✓ A file draft stays with its original stage and only accepted updates reach review')
 }

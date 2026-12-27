@@ -30,7 +30,7 @@
   </p>
   {#if request.mixed_helpers}
     <details>
-      <summary>Mixed helpers</summary>
+      <summary>Subagents</summary>
       {#each request.mixed_helpers as choice}
         <p>{workloads[choice.workload]} · {helperLabel(choice.expected)}</p>
         {#if choice.expected_fallback}<p>{fallbackLabel(choice.expected_fallback)}</p>{/if}

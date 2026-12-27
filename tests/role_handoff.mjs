@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
-import { currentMarker } from './chat_marker.mjs'
+import { chatMetadata } from './chat_marker.mjs'
 import { pickModel, modelValue, keepUsual } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
@@ -27,7 +27,7 @@ async function setup(width, height) {
   })
   page.on('request', req => {
     // Opening a draft also lets the last chat close out; that launches nothing.
-    if (req.method() === 'POST' && !req.url().endsWith('/new-chat') && !currentMarker(req)) {
+    if (req.method() === 'POST' && !req.url().endsWith('/new-chat') && !chatMetadata(req)) {
       posts.push({ path: new URL(req.url()).pathname, body: req.postDataJSON() })
     }
     if (req.url().includes('/turns?before=')) history.push(req.url())

@@ -314,18 +314,25 @@ export async function redline(page, url, data, shot) {
   await button('Remove redline-proof.png').click()
   await message.fill('')
 
-  // To a closed chat: it opens again and has both.
-  while (!(await page.request.post(url + '/api/conversations/' + data.conversation + '/close', { data: {} })).ok()) await page.waitForTimeout(300)
-  await page.getByText(/^Chat closed/).waitFor()
+  // Close in another window while marking the delivered output.
+  const posts = []
+  page.on('request', r => {
+    if (r.method() === 'POST' && /\/(reopen|runs)$/.test(r.url())) posts.push(r.url())
+  })
   await open('proof.png')
   await drag([.2, .3], [.6, .7])
   await comment(1).fill('Open it again')
+  const result = await page.request.post(url + '/api/conversations/' + data.conversation + '/close', { data: {} })
+  assert(result.ok())
+  await page.locator('.threads .item[aria-current=true]').getByText('Closed').waitFor()
+  assert.equal(await comment(1).inputValue(), 'Open it again')
   await button('Add to chat').click()
   await dialog.waitFor({ state: 'detached' })
   await page.waitForFunction(() => document.querySelector('.composer textarea')?.value.includes('Open it again'))
   await page.waitForFunction(() => document.querySelector('.composer .tile.pic') && !document.querySelector('.tile.waiting'))
   await button('Remove redline-proof.png').click()
   await message.fill('')
+  assert.deepEqual(posts, [])
   assert.deepEqual(errors, [])
   console.log('✓ Draw, number, comment, stop at six, move, undo, zoom and add to the chat; keys in a field stay there')
 }

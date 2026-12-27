@@ -85,7 +85,7 @@
       const path = project ? '/projects/' + project.id + '/maintenance' : '/maintenance'
       const body = setting ? action
         : project ? { ...revisions(dashboard, project), request_id: crypto.randomUUID(), ...action }
-        : { revision: dashboard.revision, ...action }
+        : { revision: dashboard.revision, roster_revision: dashboard.roster_revision, ...action }
       data = await api<Dashboard>(path + setting, body, AbortSignal.timeout(setting ? 15000 : 60000))
       if (project && 'operation' in action && action.operation === 'pickup') {
         const updated = data.projects.find(p => p.id === project.id)
@@ -147,6 +147,7 @@
       <div class="grow">
         <h2>Dependabot · {enabled.length} of {data.projects.length} projects enabled</h2>
         <p>Sync reads GitHub without model calls.</p>
+        <button class="link" onclick={() => ws.navigate({ global: 'dependabot' })}>Dependabot defaults and project overrides</button>
       </div>
       <div class="lead row">
         <div class="grow">

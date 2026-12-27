@@ -1,6 +1,6 @@
 //! One stdio app-server per active assignment. Resume the exact native thread,
-//! accept input only for its current turn, and of Codex's own helpers' threads
-//! take only their usage and approval requests.
+//! accept input and approval requests only for its current turn. The host
+//! admits each subagent separately, with its own tools and usage.
 //! Editing work follows the
 //! command mode (commands.rs): Approve for me runs in Codex's workspace-write
 //! sandbox, asks for approval on request and routes requests to Codex's
@@ -22,11 +22,7 @@ use super::{
 use crate::{commands::Mode, held, models::Telemetry, steering};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-    time::Duration,
-};
+use std::{collections::HashSet, path::Path, time::Duration};
 use tokio::{process::Command, time::timeout};
 use uuid::Uuid;
 
@@ -44,17 +40,6 @@ fn cli(job: &Job, cwd: &Path, view: Option<&super::confine::ReadOnly>) -> Result
         view,
         job.test_files(),
     )
-}
-
-async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {
-    let features = process::output(cli(job, cwd, None)?.args(["features", "list"]), 65536)
-        .await
-        .context("Cannot inspect Codex. Check the CLI and SF_CODEX.")?;
-    Ok(["multi_agent_v2", "multi_agent"].into_iter().find(|name| {
-        features
-            .lines()
-            .any(|line| line.split_whitespace().next() == Some(*name) && !line.contains("removed"))
-    }))
 }
 
 // Current catalog models run every tool, dynamic tools included, through
@@ -106,18 +91,13 @@ impl Policy {
     }
 }
 
-/// How many sub-agents Codex may have open at once here. Its own default is
-/// three. Fixed for a computer, so the prompt cache holds from turn to turn.
-fn threads() -> &'static str {
-    static SETTING: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    SETTING.get_or_init(|| {
-        let most = crate::scheduler::sub_agents();
-        format!("agents.max_concurrent_threads_per_session={most}")
-    })
-}
-
-fn settings(delegation: bool, policy: Policy) -> Vec<&'static str> {
-    let mut settings = vec![
+// Codex cannot obtain a shared permit before starting a native worker.
+// Use the host tool on every turn, including resumed threads.
+fn settings(policy: Policy) -> Vec<&'static str> {
+    vec![
+        "features.multi_agent=false",
+        "features.multi_agent_v2=false",
+        "agents.enabled=false",
         if policy.asks() {
             "approval_policy=\"on-request\""
         } else {
@@ -149,28 +129,18 @@ fn settings(delegation: bool, policy: Policy) -> Vec<&'static str> {
         "features.remote_control=false",
         "features.memories=false",
         "features.remote_plugin=false",
-        threads(),
         // Agents ask with the daemon's own tool, which never holds them
         // (`questions`). Codex's stays off in every turn.
         "features.default_mode_request_user_input=false",
         "tools.experimental_request_user_input.enabled=false",
-    ];
-    if !delegation {
-        settings.extend([
-            "features.multi_agent=false",
-            "features.multi_agent_v2=false",
-            "agents.enabled=false",
-        ]);
-    }
-    settings
+    ]
 }
 
 // config/read reflects the merged launch settings. Fail closed if a profile
 // or CLI change leaves tools unreachable or delegation open.
-fn posture(config: &Value, delegation: bool) -> Result<()> {
+fn posture(config: &Value) -> Result<()> {
     ensure!(
-        config["features"]["code_mode_host"] != false
-            && (delegation || config["agents"]["enabled"] == false),
+        config["features"]["code_mode_host"] != false && config["agents"]["enabled"] == false,
         "Codex did not confirm the requested tool settings. Prompt withheld."
     );
     Ok(())
@@ -181,11 +151,6 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     if let Some(child) = &job.research {
         return research::invoke(job, child, cwd, progress).await;
     }
-    let feature = if !job.shell() {
-        None
-    } else {
-        capabilities(job, cwd).await?
-    };
     let runtime = process::scratch()?;
     let scratch = process::scratch()?;
     let view = process::ask_view(job, cwd, "CODEX_HOME", &[runtime.path(), scratch.path()])?;
@@ -197,16 +162,10 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     if view.is_some() {
         process::caches(&mut cmd, scratch.path());
     }
-    for setting in settings(feature.is_some(), Policy::of(job)) {
+    for setting in settings(Policy::of(job)) {
         cmd.args(["-c", setting]);
     }
     inspection::plain(&mut cmd, cwd);
-    if let Some(name) = feature {
-        cmd.args(["--enable", name]);
-        progress.note("Codex started with native delegation available");
-    } else {
-        progress.note("Codex started without native delegation");
-    }
     if job.isolated() || job.bot_pr {
         inspection::fresh(&mut cmd);
     }
@@ -233,7 +192,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         .map(|agent| agent.install(&mut cmd, scratch.path(), runtime.path()))
         .transpose()?;
     let session = Interactive::spawn(&mut cmd).context("Cannot start the Codex app-server")?;
-    let invocation = run(session, job, cwd, progress, feature.is_some());
+    let invocation = run(session, job, cwd, progress);
     if let (Some(agent), Some(dir)) = (&job.background, mailbox) {
         tokio::select! {
             result=invocation=>result,
@@ -342,13 +301,7 @@ fn sandbox(response: &Value, cwd: &Path, policy: Policy, profile: Option<&str>) 
     Ok(())
 }
 
-async fn run(
-    mut server: Interactive,
-    job: &Job,
-    cwd: &Path,
-    progress: &Progress,
-    delegation: bool,
-) -> Result<Reply> {
+async fn run(mut server: Interactive, job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
     let isolated = job.isolated();
     // Without a shell of its own a turn gets a permission profile instead.
     let restricted = !job.shell();
@@ -374,7 +327,7 @@ async fn run(
             config["config"].is_object(),
             "Cannot inspect Codex tool configuration"
         );
-        posture(&config["config"], delegation)?;
+        posture(&config["config"])?;
         if fresh {
             ensure!(
                 config["config"]["mcp_servers"].is_object(),
@@ -556,8 +509,6 @@ async fn listen(
     let inbox = job.inbox.as_ref();
     // The open tool calls by request ID, polled alongside provider events.
     let mut open: Open<Value> = Open::default();
-    // What Codex's own helpers used, by thread.
-    let mut helpers: HashMap<String, Telemetry> = HashMap::new();
     // Approve for me: one approval request at a time, put to the person.
     let mut approval: Option<(Value, held::Pending<'_>)> = None;
     let mut approvals = 0;
@@ -581,7 +532,8 @@ async fn listen(
                     continue;
                 }
                 _=steering::notified(inbox),if in_flight.is_none() && approval.is_none()=>{
-                    if let Some(input)=inbox.unwrap().take().await? {
+                    if let Some(input)=open.alongside(inbox.unwrap().next()).await? {
+                        let input=open.alongside(inbox.unwrap().dispatch(input)).await?;
                         serial+=1;
                         server.send(&json!({"id":serial,"method":"turn/steer","params":{
                             "threadId":session,"expectedTurnId":turn,"clientUserMessageId":input.native_id,
@@ -630,8 +582,8 @@ async fn listen(
                 params["itemId"].as_str().unwrap_or_default(),
                 params["approvalId"].as_str().unwrap_or_default()
             );
-            // A helper of Codex's own asks the same person.
-            if (params["threadId"] != thread || params["turnId"] == turn)
+            if params["threadId"] == thread
+                && params["turnId"] == turn
                 && valid_id(&key, 512)
                 && seen_ids.insert(id.clone())
                 && approval.is_none()
@@ -720,12 +672,6 @@ async fn listen(
         }
         super::taps::codex(&frame, progress);
         if params["threadId"] != thread {
-            if frame["method"] == "thread/tokenUsage/updated"
-                && let Some(helper) = params["threadId"].as_str()
-            {
-                let used = helpers.entry(helper.to_owned()).or_default();
-                used.codex_request(&params["tokenUsage"]);
-            }
             continue;
         }
         if (params.get("turnId").is_some() || params.get("item").is_some())
@@ -753,7 +699,7 @@ async fn listen(
                 }
                 Some("commandExecution") => progress.note("Running a project command"),
                 Some("fileChange") => progress.note("Updating project files"),
-                Some("collabAgentToolCall") => progress.note("Coordinating native helpers"),
+                Some("collabAgentToolCall") => bail!("Codex tried to start an unmanaged subagent"),
                 _ => {}
             },
             "item/completed" => match item["type"].as_str() {
@@ -839,9 +785,6 @@ async fn listen(
         "Codex completed without an answer"
     );
     server.finish().await?;
-    for used in helpers.into_values() {
-        telemetry.after(used);
-    }
     Ok(Reply {
         review_read,
         answer,
@@ -957,9 +900,15 @@ mod tests {
     // Codex 0.178 catalog models are code_mode_only. A disabled host made
     // every tool fail, including the guide, helper and review tools.
     #[test]
-    fn tools_stay_reachable_and_delegation_closes_when_off() {
-        for delegation in [false, true] {
-            let launch = settings(delegation, Policy::ReadOnly);
+    fn tools_stay_reachable_without_native_delegation() {
+        for policy in [
+            Policy::ReadOnly,
+            Policy::Ask,
+            Policy::Approve,
+            Policy::Full,
+            Policy::Closing,
+        ] {
+            let launch = settings(policy);
             let mut cmd = Command::new("codex");
             cmd.args(&launch);
             inspection::restrict(&mut cmd);
@@ -970,15 +919,14 @@ mod tests {
                 .collect();
             assert!(args.iter().any(|a| a == "features.code_mode_host=true"));
             assert!(!args.iter().any(|a| a == "features.code_mode_host=false"));
-            assert_eq!(launch.contains(&"agents.enabled=false"), !delegation);
+            assert!(launch.contains(&"agents.enabled=false"));
             assert!(launch.contains(&"tools.experimental_request_user_input.enabled=false"));
         }
         let read = |host: Value, agents: Value| json!({"features":{"code_mode_host":host},"agents":{"enabled":agents}});
-        posture(&read(json!(true), json!(false)), false).unwrap();
-        posture(&read(json!(true), Value::Null), true).unwrap();
-        assert!(posture(&read(json!(false), json!(false)), false).is_err());
-        assert!(posture(&read(json!(true), Value::Null), false).is_err());
-        assert!(posture(&read(json!(true), json!(true)), false).is_err());
+        posture(&read(json!(true), json!(false))).unwrap();
+        assert!(posture(&read(json!(false), json!(false))).is_err());
+        assert!(posture(&read(json!(true), Value::Null)).is_err());
+        assert!(posture(&read(json!(true), json!(true))).is_err());
     }
 
     // A review runs like editing work; only a Dependabot PR's has no shell.
@@ -1093,15 +1041,15 @@ mod tests {
                 "{path}"
             );
         }
-        let launch = settings(false, Policy::Approve);
+        let launch = settings(Policy::Approve);
         assert!(launch.contains(&"approval_policy=\"on-request\""));
-        assert!(settings(false, Policy::Full).contains(&"approval_policy=\"never\""));
+        assert!(settings(Policy::Full).contains(&"approval_policy=\"never\""));
     }
 
     /// A closing turn has the chat's tools and may neither write nor ask.
     #[test]
     fn a_closing_turn_only_reads() {
-        let launch = settings(true, Policy::Closing);
+        let launch = settings(Policy::Closing);
         assert!(launch.contains(&"approval_policy=\"never\""));
         assert!(launch.contains(&"web_search=\"live\""));
         assert!(launch.contains(&"sandbox_workspace_write.network_access=false"));
