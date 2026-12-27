@@ -381,8 +381,11 @@ judging = reviewing and shell
 assert not investigating or not os.access("candidate" if judging else ".", os.W_OK), "an Ask in a writable checkout"
 allow_rules = (json.loads(option("--settings")).get("permissions") or {}).get("allow", [])
 builtin_allow = [r for r in allow_rules if not r.startswith("mcp__")]
-# Beside the shell: the web and sub-agents, which answer within the turn.
+# Only the old side of an upgrade allowed native sub-agents alongside the web.
+native = Path(__file__).name == "upgrade-native-claude"
 BESIDE = ["WebSearch", "WebFetch"]
+if native:
+    BESIDE.append("Agent")
 assert (os.environ.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS") == "1") is shell
 if closing:
     assert mode == "dontAsk" and option("--max-turns") == "4" and not builtin_allow, args
@@ -407,7 +410,7 @@ elif shell:
 else:
     assert not builtin_allow, allow_rules
 # Its own question tool is off in every turn; sf_question asks instead.
-assert option("--tools") == files
+assert option("--tools") == files + (",Agent" if native and shell else "")
 _config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ.get("HOME", "/nonexistent")) / ".claude")
 if _config.is_dir() and not closing:
     with (_config / "permissions.log").open("a") as _log:
@@ -432,7 +435,7 @@ daemon_tools = []
 
 
 # A sub-agent works in this checkout: no cloud and no worktree of its own.
-rules = {}
+rules = {"deny": ["Agent(isolation:remote)", "Agent(isolation:worktree)"]} if native and shell and not closing else {}
 
 
 def lead_ask(request):

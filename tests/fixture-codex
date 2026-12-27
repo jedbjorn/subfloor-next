@@ -133,8 +133,12 @@ online = "sandbox_workspace_write.network_access=true" in sys.argv
 for setting in ('features.hooks=false', 'features.apps=false', 'features.plugins=false',
                 'web_search="disabled"' if isolated or compacting else 'web_search="live"'):
     assert setting in sys.argv, setting
-assert "--enable" not in sys.argv
-assert {"features.multi_agent=false", "features.multi_agent_v2=false"}.issubset(sys.argv)
+native = (previous or Path(__file__).name == "upgrade-native-codex") and not (compacting or isolated)
+if native:
+    assert sys.argv[sys.argv.index("--enable")+1] == "multi_agent_v2"
+else:
+    assert "--enable" not in sys.argv
+    assert {"features.multi_agent=false", "features.multi_agent_v2=false"}.issubset(sys.argv)
 def launched(key, default):
     """The merged value config/read reports for a -c override, as codex-cli 0.178.0 does."""
     values = [arg.split("=", 1)[1] for arg in sys.argv if arg.startswith(key + "=")]
@@ -143,7 +147,7 @@ if not previous:
     # Catalog models are code_mode_only: every tool call needs the host, and
     # only agents.enabled withholds collaboration tools from them.
     assert launched("features.code_mode_host", False) is True
-    assert launched("agents.enabled", True) is False
+    assert launched("agents.enabled", True) is native
     # Its own question tool is off in every turn; sf_question asks instead.
     assert launched("tools.experimental_request_user_input.enabled", True) is False
     assert launched("features.default_mode_request_user_input", False) is False

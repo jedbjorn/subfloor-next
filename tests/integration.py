@@ -2701,8 +2701,10 @@ if __name__=="__main__":
         claude_config.mkdir()
         env["CLAUDE_CONFIG_DIR"]=os.environ["CLAUDE_CONFIG_DIR"]=str(claude_config)
         if "--reviewed-upgrade" in sys.argv:
-            from upgrade_review import previous_codex
-            env["SF_CODEX"] = str(previous_codex(Path(tmp) / "previous-tools", Path.cwd().name))
+            from upgrade_review import previous_tools
+            # The extracted package is under ~/.cache. A fresh harness /tmp
+            # would hide the Python modules next to the fixture executables.
+            env.update(previous_tools(ROOT / "previous-tools", ROOT.name))
         if "--progress-ui" in sys.argv:
             # The synthetic repair is 333s into its run, inside one step's limit.
             env["SF_TIMEOUT"]="420"
