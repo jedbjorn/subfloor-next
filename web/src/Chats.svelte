@@ -50,7 +50,7 @@
   // On a phone the inbox is a preview until the person enters a chat.
   let filter = $state<Agent>()
   let selected = $derived(agents.find(a => sameAgent(a, inbox && filter ? filter : ws))
-    ?? { role: ws.role, lane: ws.lane, state: 'open' } as Agent)
+    ?? { role: ws.role, lane: ws.lane, state: ws.available ? 'open' : 'former' } as Agent)
   let selectedHistory = $derived(directory.find(h => sameAgent(h, selected)))
   let selectedCode = $derived(seatLabel(ws.project!, selected.role, selected.lane))
   const history = agentHistory(() => ws.project!.id, () => selected,
@@ -73,6 +73,16 @@
   })
   const waiting = (t: { id: string; question?: string | null; live_question_id?: string | null; open_questions?: number | null }) =>
     questionLabel(t) ?? (merging.some(r => r.conversation_id === t.id && pullRequests.waits(r)) ? 'Ready to merge' : undefined)
+  function capacity(role: Agent['role']) {
+    const open = seats.filter(s => s.role === role && s.state === 'open')
+    return open.filter(s => agentState(ws.data!, role, s.lane).available).length + '/' + open.length + ' free'
+  }
+  function needsYou(agent: Agent) {
+    return ws.stale ? undefined : ws.data!.conversations.find(t => sameAgent(agent, t) && waiting(t))
+  }
+  let status = $derived(agentState(ws.data!, selected.role, selected.lane))
+  let task = $derived(status.work ?? status.next)
+  let attention = $derived(needsYou(selected))
   function openAsker(q: Question) {
     if (compact.current) projectQuestions.fold(ws.role)
     ws.openThread(q.conversation_id!)
@@ -122,23 +132,19 @@
   {#each groups as group}
     {const Icon = $derived(icons[group.role])}
     {const rows = $derived(agents.filter(a => a.role === group.role))}
-    {const capacity = $derived(rows.filter(a => a.state === 'open').length)}
-    {const available = $derived(rows.filter(a => agentState(ws.data!, a.role, a.lane).available).length)}
     <div class={['agent-group', { admin: group.role === 'ADM' }]}>
       {#if group.title}
         <h3>{group.title}
-          <span class="capacity" title={available + ' of ' + capacity + ' available'}>
-            {available}<span class="dim">/{capacity}</span><span class="visually-hidden"> available</span>
-          </span>
+          <span class="capacity">{capacity(group.role)}</span>
         </h3>
       {/if}
       {#each rows as agent (agent.lane)}
-        {const list = $derived(ws.data!.conversations.filter(t => sameAgent(agent, t)))}
+        {const request = $derived(needsYou(agent))}
         {const state = $derived(agentState(ws.data!, agent.role, agent.lane))}
         {const live = $derived(!!state.work)}
         <button class={['seat', { draining: agent.state === 'draining' }]}
           onclick={() => openSeat(agent)} aria-pressed={sameAgent(agent, selected)}
-          title={[state.label, state.detail].filter(Boolean).join(' · ')}>
+          title={[state.label, state.detail, request && waiting(request), request?.title].filter(Boolean).join(' · ')}>
           <Icon size={15}/>
           <span class="name">
             {seatLabel(ws.project!, agent.role, agent.lane)}
@@ -146,8 +152,11 @@
               <small>{state.label}</small>
               {#if state.detail}<small class="assignment-title">{state.detail}</small>{/if}
             {/if}
+            {#if request}
+              <small class="assignment-title attention">{waiting(request)}{request.id !== state.work?.conversation_id ? ' · ' + request.title : ''}</small>
+            {/if}
           </span>
-          {#if !ws.stale && list.some(waiting)}<Status state="you" label={list.some(questionLabel) ? 'Question for you' : 'Ready to merge'} size="dense" embedded/>
+          {#if request}<Status state="you" label={waiting(request)} size="dense" embedded/>
           {:else if live}<Status state="working" label="Active" size="dense" embedded/>{/if}
         </button>
       {/each}
@@ -277,6 +286,17 @@
                 title={added ? 'Closing deletes ' + added : 'Close this chat'}>Close chat</Button>
             {/if}
           </div>
+          {#if compact.current && selected.role !== 'ADM'}
+            <div class="agent-summary">
+              <div class="row"><span class="grow">{status.label}</span><span>{capacity(selected.role)}</span></div>
+              {#if task && task.conversation_id !== ws.thread?.id}
+                <button class="link truncate" onclick={() => open(task!.conversation_id)}>{status.detail}</button>
+              {/if}
+              {#if attention}
+                <button class="link truncate attention" onclick={() => open(attention!.id)}>{waiting(attention)} · {attention.title}</button>
+              {/if}
+            </div>
+          {/if}
           {#if closeError?.chat === ws.thread?.id && closeError}<p class="alert small" role="alert">{closeError.text}</p>{/if}
           {#if feature && !current}
             <div class="feature row">
@@ -327,8 +347,8 @@
   .rail, .history, section { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
   .rail { flex: 0 0 var(--role-width); padding: 0 9px; overflow-y: auto; background: var(--rail); border-right: 1px solid var(--line) }
   .rail :global(h2.eyebrow) { min-height: var(--pane-bar-height); display: flex; align-items: center; padding-left: 9px }
-  .agent-group { display: grid; gap: 4px; padding: 0 0 14px }
-  .agent-group h3 { display: flex; justify-content: space-between; gap: 4px; margin: 0; padding: 0 9px 3px; font-size: 12px; font-weight: 560; line-height: 1.4; color: var(--dim) }
+  .agent-group { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; padding: 0 0 14px }
+  .agent-group h3 { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 3px; margin: 0; padding: 0 1px 3px; font-size: 11.5px; font-weight: 560; line-height: 1.4; color: var(--dim) }
   .seat {
     position: relative; width: 100%; min-height: 38px; padding: 7px 8px; justify-content: flex-start;
     gap: 7px; border: 1px solid transparent; border-radius: 9px;
@@ -336,9 +356,12 @@
   }
   .seat :global(.lucide) { color: var(--faint); flex: none }
   .name { text-align: left; min-width: 0 }
-  .capacity { font: 500 11px/1.5 var(--mono) }
-  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .capacity { font-weight: 400; white-space: nowrap }
+  .agent-summary { padding: 4px var(--gutter); font-size: 12px; line-height: 1.4; color: var(--dim); border-bottom: 1px solid var(--line) }
+  .agent-summary button { display: block; max-width: 100%; text-align: left; font-size: inherit; padding: 3px 0 }
+  .agent-summary .attention, .name small.attention { color: var(--accent) }
   .name small { display: block; font: 400 11px/1.3 var(--sans); color: var(--dim); letter-spacing: 0; overflow-wrap: anywhere }
+  .name .assignment-title.attention { line-clamp: 3; -webkit-line-clamp: 3 }
   .name .assignment-title { display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
   .seat:hover { color: var(--ink) }
   .seat[aria-pressed=true] {

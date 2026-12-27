@@ -28,12 +28,10 @@ UPDATE conversations c SET lane=a.lane FROM assigned a WHERE c.id=a.id;
 ALTER TABLE runs ADD COLUMN planner_lane integer CHECK (planner_lane>0);
 
 
--- The queue and the UI consult the same assignments. A host-only step or
--- an unnamed worker never holds a numbered agent. In particular a queued
--- first turn with no assignment is not work on lane 1.
+-- The queue and the UI consult the same assignments. A host-only step
+-- or a queued first turn without an assignment holds no numbered agent.
 CREATE FUNCTION assignment_lane(r runs,e runs,c conversations) RETURNS integer LANGUAGE sql STABLE AS $$
-    SELECT CASE WHEN r.parent_run IS NOT NULL AND
-        (r.seat IS NULL OR (e.kind='build' AND e.delivery->>'agreed'='true' AND r.seat<>'PLN'))
+    SELECT CASE WHEN r.parent_run IS NOT NULL AND r.seat IS NULL
         THEN NULL ELSE coalesce(r.lane,
           CASE WHEN r.parent_run IS NULL OR r.seat=c.role THEN c.lane END,
           -- Siblings share an assignment, parallel units have their own
@@ -64,12 +62,13 @@ UPDATE questions q SET run_id=NULL
 FROM runs r WHERE q.status='open' AND r.id=q.run_id
   AND r.conversation_id IS DISTINCT FROM q.conversation_id;
 
--- Restore pending answers saved by older clients before a restart. Only
--- unclaimed submissions are eligible. A sent message is never replayed.
+-- Restore the source for pending answers, including a live input that
+-- may be reclaimed after restart. Never requeue the input or change a
+-- recorded delivery. An accepted input still settles in place.
 UPDATE question_answers a SET conversation_id=q.conversation_id,
     asked_run=CASE WHEN EXISTS (SELECT FROM runs r WHERE r.id=a.asked_run
         AND r.conversation_id=q.conversation_id) THEN a.asked_run END
 FROM questions q
-WHERE a.delivered_at IS NULL AND a.run_id IS NULL AND a.place IS NULL
+WHERE a.delivered_at IS NULL AND ((a.run_id IS NULL AND a.place IS NULL) OR a.place='live')
   AND q.id=a.questions[1] AND q.submission=a.submission AND q.owner_login=a.owner_login
   AND q.project_id IS NOT DISTINCT FROM a.project_id AND q.role=a.role;

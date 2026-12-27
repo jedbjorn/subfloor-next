@@ -1,4 +1,4 @@
-import { api, ApiError, message, allRoles, type Role, type State, type Kind, type Run, type RepairLimit, type UnitLimit, type QuestionAnswer } from './api'
+import { active, api, ApiError, message, allRoles, type Role, type State, type Kind, type Run, type RepairLimit, type UnitLimit, type QuestionAnswer } from './api'
 
 import { readActivity } from './activity'
 import { emptyPlan, type Plan, type PlanDoc } from './planning'
@@ -187,7 +187,7 @@ class Workspace {
 
   /** Quick starts stay on the selected agent for that role. */
   draftLane(role: Role) {
-    return role === 'ADM' ? undefined : this.role === role && this.available ? this.lane ?? 1 : 1
+    return role === 'ADM' ? undefined : this.role === role ? this.lane ?? 1 : 1
   }
 
   /** When New chat was last pressed, for the moment the new chat opens with. */
@@ -387,8 +387,12 @@ class Workspace {
   // never compete with another window for that marker.
   private rememberEntry() {
     if (!this.entering || document.hidden) return
-    this.entering = false
     const { tab, conversation, draft, inbox, global, research, ops } = this.route
+    // A direct review or split can be waiting for its first available
+    // agent. Remember that entry only while this very chat stays open.
+    if (conversation && this.thread?.id === conversation && this.thread.role !== 'ADM' &&
+        !this.thread.lane && active(this.thread.status)) return
+    this.entering = false
     if (tab !== 'Chats' || draft || global || research || ops || (compact.current && inbox) ||
         !conversation || this.thread?.id !== conversation || !this.thread.lane) return
     this.writing = this.writing.then(async () => {

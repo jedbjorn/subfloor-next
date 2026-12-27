@@ -159,6 +159,14 @@ def exercise(h, project):
     assert len({s["lane"] for s in steps if s["role"] == "REV"}) == 1
     print("✓ Named sprint hands off by stage, keeps its seats through a hold and waits for DEV 2 on repair", flush=True)
 
+    # An agreed direct Build in a numbered DEV chat keeps that developer.
+    # Its check must still run once a lower-numbered seat is free.
+    agreed = request(runs, {"kind": "build", "prompt": "Add the two invoice amounts",
+                            "lane": 2, "selection": codex, "planner": claude, "reviewer": claude})
+    wait(agreed, "verified", timeout=45)
+    assert sql(f"SELECT string_agg(DISTINCT lane::text, ',') FROM runs WHERE parent_run='{agreed['id']}' "
+               "AND seat='DEV'") == "2"
+
     # A busy selected planner keeps the next turn. Automatic work and
     # another window must never replace a deliberate return address.
     def planner(prompt, lane, **extra):
@@ -211,6 +219,7 @@ def exercise(h, project):
     assert queued_work["lane"] == 2 and queued_work["queued"] == 1
     assert (queued_work["work"]["id"], queued_work["next"]["id"]) == (busy_plan["id"], queued_plan["id"])
     assert not request("state?project=" + pid, remote=h.USER)["agent_work"]
+    browser("busy", b=b, c=c)
     finish(busy_plan)
     wait(busy_plan, "complete")
     follow = wait(queued_plan, "complete")

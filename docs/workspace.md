@@ -79,7 +79,7 @@ The note is only a pointer. What is worth keeping belongs in the project's recor
 
 ## Find the right conversation
 
-In **Chats**, select a numbered agent under **Planners**, **Developers** or **Reviewers**. The raised card shows your selection. Each heading shows free seats out of the team’s open seats. **Working** names the current assignment. **Queued** counts your messages waiting to run. A shared seat in use by someone else shows **Busy** without their chat details. Its history includes closed chats, most recent first. Search and the count apply to that agent. On a phone, use **Back to chats**, pick an agent and open a conversation.
+In **Chats**, select a numbered agent under **Planners**, **Developers** or **Reviewers**. The raised card shows your selection. Each heading shows free seats out of the team’s open seats. On a phone, the chat header shows the selected agent’s number, availability and queue. Tap the work title beneath it to open that agent’s other active chat. **Working** names the current assignment. **Queued** counts your messages waiting to run. A question names the chat that needs you. A shared seat in use by someone else shows **Busy** without their chat details. Its history includes closed chats, most recent first. Search and the count apply to that agent. On a phone, use **Back to chats**, pick an agent and open a conversation.
 
 **Current** marks the conversation you return to for that agent. It’s personal to you in this project. The highlighted row shows which transcript is open in this window. Enter an older chat or follow its result link to move **Current**. A search, preview, unsent draft or background reply leaves the marker in place.
 
