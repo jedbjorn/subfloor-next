@@ -4,6 +4,7 @@
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import BookOpen from '@lucide/svelte/icons/book-open'
   import WorkspacePage from './WorkspacePage.svelte'
+  import Deferred from './Deferred.svelte'
   import PresetEditor from './PresetEditor.svelte'
   import Skills from './Skills.svelte'
   import Members from './Members.svelte'
@@ -21,24 +22,21 @@
   import HelpLink from './HelpLink.svelte'
   import { api, message } from './api'
   import { profiles, styles } from './converter/options'
-  import { workspace as ws } from './workspace.svelte'
+  import { workspace as ws, type GlobalPage } from './workspace.svelte'
   import Badge from './Badge.svelte'
   import { levelLabels, type Level } from './attention'
   import { attention } from './attention.svelte'
 
   let { global = false }: { global?: boolean } = $props()
-  type GlobalSection = 'general' | 'defaults' | 'connections' | 'vault' | 'research' | 'analytics' | 'server'
-  let globalSection = $state<GlobalSection>(ws.route.global && ws.route.global !== '1' ? ws.route.global : 'general')
-  // An exposure finding's Rotate lands here while Global settings is open.
-  $effect(() => { if (global && ws.route.global === 'vault') globalSection = 'vault' })
-  /** Server, Defaults and Token analytics are in the address too: a reload lands there again, as an update's does. */
-  function show(next: GlobalSection) {
-    globalSection = next
-    ws.navigate({ global: next === 'server' || next === 'defaults' || next === 'analytics' ? next : '1', preset: undefined })
+  let globalSection = $derived(ws.route.global ?? '1')
+  let managed = $derived(ws.data!.projects.filter(p => p.role === 'admin'))
+  let manage = $derived(ws.data!.is_owner || managed.length > 0)
+  function show(next: GlobalPage) {
+    ws.navigate({ global: next, preset: undefined })
   }
   /** A vault kind whose add form opens when Vault mounts, from Research → Add key. */
   let vaultAdd = $state<string>()
-  let section = $derived(global ? (globalSection === 'general' ? undefined : globalSection) : ws.route.settings)
+  let section = $derived(global ? (globalSection === '1' ? undefined : globalSection) : ws.route.settings)
   // Members keep their own keys there once they are in a project.
   let vault = $derived(!!ws.data && (ws.data.is_owner || ws.data.projects.length > 0))
   let areas = $derived({ ...attention.levels.areas,
@@ -117,7 +115,7 @@
     {#if global}
       <div class="page-tools">
         <Tabs label="Global settings sections">
-          <NavItem pressed={globalSection === 'general'} onclick={() => show('general')}>General</NavItem>
+          <NavItem pressed={globalSection === '1'} onclick={() => show('1')}>General</NavItem>
           <NavItem pressed={globalSection === 'defaults'} onclick={() => show('defaults')}>Defaults</NavItem>
           <NavItem pressed={globalSection === 'connections'} onclick={() => show('connections')}
             aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
@@ -127,6 +125,10 @@
           {/if}
           <NavItem pressed={globalSection === 'research'} onclick={() => show('research')}
             aria-describedby={areas.research === 'none' ? undefined : 'settings-research-status'}>Research{@render flag('research')}</NavItem>
+          {#if manage}
+            <NavItem pressed={globalSection === 'dependabot'} onclick={() => show('dependabot')}>Dependabot</NavItem>
+            <NavItem pressed={globalSection === 'machines'} onclick={() => show('machines')}>VM pool</NavItem>
+          {/if}
           {#if ws.data!.is_owner}
             <NavItem pressed={globalSection === 'analytics'} onclick={() => show('analytics')}>Token analytics</NavItem>
             <NavItem pressed={globalSection === 'server'} onclick={() => show('server')}
@@ -147,6 +149,18 @@
           <CommandsDefault/>
         {/if}
       </div>
+    {:else if global && (section === 'dependabot' || section === 'machines')}
+      {#if !manage}
+        <p class="page-note" role="status">Only project admins and the server owner can manage these settings.</p>
+      {:else if section === 'dependabot'}
+        <Deferred inline label="Dependabot settings" load={() => import('./DependabotSettings.svelte')}>
+          {#snippet children(Dependabot)}<Dependabot/>{/snippet}
+        </Deferred>
+      {:else}
+        <Deferred inline label="VM pool" load={() => import('./MachinePool.svelte')}>
+          {#snippet children(Pool)}<Pool/>{/snippet}
+        </Deferred>
+      {/if}
     {:else if section === 'github' && ws.project?.role === 'admin'}
       {#await import('./GitHubSettings.svelte')}
         <p class="dim" role="status">Opening GitHub settings…</p>
@@ -156,11 +170,11 @@
         <p class="alert" role="alert">Couldn’t open GitHub settings. Reload this page to try again.</p>
       {/await}
     {:else if section === 'connections'}
-      <Connections openVault={global && vault ? () => globalSection = 'vault' : undefined}/>
+      <Connections openVault={global && vault ? () => show('vault') : undefined}/>
     {:else if section === 'vault' && vault}
       <Vault add={vaultAdd} rotate={ws.route.rotate}/>
     {:else if section === 'research' && global}
-      <Research addKey={vault ? kind => { vaultAdd = kind; globalSection = 'vault' } : undefined}/>
+      <Research addKey={vault ? kind => { vaultAdd = kind; show('vault') } : undefined}/>
     {:else if section === 'analytics' && global && ws.data?.is_owner}
       {#await import('./TokenAnalytics.svelte')}
         <p class="dim" role="status">Opening token analytics…</p>
@@ -173,7 +187,7 @@
       <ServerUpdate/>
       <ServerTurns/>
       <ServerLimits/>
-      <DecisionSettings addKey={() => { vaultAdd = 'typesafe'; globalSection = 'vault' }}/>
+      <DecisionSettings addKey={() => { vaultAdd = 'typesafe'; show('vault') }}/>
     {:else if section === 'releases' && ws.project}
       {#await import('./ReleaseSettings.svelte')}
         <p class="dim" role="status">Opening releases…</p>
@@ -185,6 +199,26 @@
     {:else if section === 'tokens' && ws.project}
       {#key ws.project.id}<Vault project={ws.project.id} rotate={ws.route.rotate}/>{/key}
     {:else}
+      {#if global}
+        <div class="scope row wrap">
+          <div class="grow">
+            <h2>Personal preferences</h2>
+            <p>Appearance and chat history follow your account across projects.</p>
+          </div>
+          {#if manage}
+            <div class="shared">
+              <strong>Project administration · {managed.length} {managed.length === 1 ? 'project' : 'projects'}</strong>
+              <p>Dependabot defaults apply to projects you administer. {ws.data!.is_owner ? 'You also manage the shared VM pool as server owner.' : 'The server owner manages the shared VM pool.'}</p>
+            </div>
+          {/if}
+        </div>
+      {:else if ws.project?.role === 'admin'}
+        <div class="scope row wrap">
+          <p class="grow">This project keeps its own repository, dev target and verification commands.</p>
+          <button class="link" onclick={() => show('dependabot')}>Dependabot defaults</button>
+          <button class="link" onclick={() => show('machines')}>VM pool</button>
+        </div>
+      {/if}
       <div class={['panels', { personal: global }]}>
         {#if !global}
           <Card as="section" class="panel">
@@ -195,6 +229,7 @@
         <div class="preferences">
           <Card as="section" class="panel">
             <h2 class="row"><BookOpen size={18} class="accent"/> Appearance</h2>
+            {#if !global}<p class="page-note">Personal preferences for all your projects.</p>{/if}
             <form class="fields" onsubmit={save}>
               <Field label="App theme">
                 <select bind:value={theme}>
@@ -253,6 +288,13 @@
 {/if}
 
 <style>
+  .scope { gap: 12px 24px; margin-bottom: var(--section-gap); font-size: 13px; overflow-wrap: anywhere }
+  .scope .grow { flex-basis: 330px }
+  .scope h2 { margin-bottom: 5px }
+  .scope p { color: var(--dim) }
+  .scope strong + p { margin-top: 5px }
+  .scope .shared { flex: 1 1 340px }
+  .scope .link { min-height: 36px }
   .defaults { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section-gap) }
   .defaults :global(.panel) { padding: var(--panel-padding) }
   .panels { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); align-items: start; gap: var(--section-gap) }

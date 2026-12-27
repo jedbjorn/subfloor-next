@@ -1,3 +1,4 @@
+pub(crate) mod board;
 pub(crate) mod defaults;
 pub(crate) mod merge;
 pub(crate) mod repository;
@@ -372,7 +373,7 @@ async fn chat_index(
     let with = if page.is_some() {
         "WITH threads AS (
             SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS'
-              AND role=$3 AND coalesce(lane,0)=coalesce($4,0)
+              AND role=$3 AND coalesce(lane,0)=coalesce($4,0) AND agent_history_chat(conversations)
               AND ($5::uuid IS NULL OR (updated_at,id)<(
                 SELECT updated_at,id FROM conversations WHERE owner_login=$1 AND project_id=$2
                   AND role=$3 AND coalesce(lane,0)=coalesce($4,0) AND id=$5))
@@ -380,7 +381,7 @@ async fn chat_index(
     } else {
         "WITH threads AS (
         (SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS' AND id IS DISTINCT FROM $3
-         ORDER BY updated_at DESC LIMIT (CASE WHEN $3::uuid IS NULL THEN 500 ELSE 499 END))
+         AND agent_history_chat(conversations) ORDER BY updated_at DESC LIMIT (CASE WHEN $3::uuid IS NULL THEN 500 ELSE 499 END))
         UNION ALL
         SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS' AND id=$3)"
     };
@@ -389,12 +390,12 @@ async fn chat_index(
         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
         LEFT JOIN current_chats h ON h.conversation_id=c.id AND h.project_id=c.project_id
             AND h.login=c.owner_login AND h.role=c.role AND h.lane=c.lane
-        JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,CASE WHEN status='running' THEN id END AS running_id,paused,
+        JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,people.subagents,CASE WHEN status='running' THEN id END AS running_id,paused,
             CASE WHEN NOT question_set_aside THEN question END AS question,
             CASE WHEN input_open THEN (SELECT q.id FROM pending_questions q WHERE q.run_id=r.id) END AS live_question_id,
             (SELECT nullif(count(*),0) FROM questions q WHERE q.conversation_id=c.id AND q.status='open') AS open_questions,
             CASE WHEN input_open AND live_message<>'' THEN left(live_message,240)
-                 WHEN status IN ('queued','running','blocked','failed','cancelled') THEN left(progress,240)
+                 WHEN status IN ('queued','running','blocked','failed','cancelled') THEN left(work_progress(kind,status,progress,c.project_id),240)
                  WHEN length(answer)>480 THEN left(answer,240)||E'\n…\n'||right(answer,240)
                  ELSE answer END AS preview
             FROM (SELECT id,job_parent,status,kind,(setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0)) AS setup,
@@ -404,6 +405,15 @@ async fn chat_index(
             LEFT JOIN LATERAL (
                 SELECT * FROM work_references WHERE run_id=coalesce(r.job_parent,r.id) LIMIT 1
             ) w ON w.conversation_id=c.id AND w.project_id=c.project_id AND w.owner_login=c.owner_login
+            LEFT JOIN (
+                SELECT coalesce(source.conversation_id,e.conversation_id) AS chat,sum(a.running) AS subagents
+                FROM subagent_activity a JOIN runs e ON e.id=a.work_id
+                JOIN conversations own ON own.id=e.conversation_id
+                LEFT JOIN launch_proposals p ON p.launched_run=e.id AND e.temporary_mini
+                LEFT JOIN runs source ON source.id=p.run_id
+                WHERE a.running>0 AND own.owner_login=$1 AND own.project_id=$2
+                GROUP BY 1
+            ) people ON people.chat=c.id
         ) last_turn ON true
         CROSS JOIN LATERAL (SELECT nullif(count(*) FILTER (WHERE kind='picture'),0) AS pictures,
             nullif(count(*) FILTER (WHERE kind<>'picture'),0) AS files FROM chat_files
@@ -755,6 +765,9 @@ pub struct Turn {
     /// The turn whose launch proposal the person confirmed (src/launch.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     proposal: Option<Uuid>,
+    /// The PLN reply the person used to fill the plain sprint form.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan_reply: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     spec_review: Option<crate::planning::specs::Request>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1052,6 +1065,7 @@ impl Turn {
             starter: None,
             files: Vec::new(),
             proposal: None,
+            plan_reply: None,
             spec_review: None,
             stream_split: None,
             sprint_go: None,
@@ -1377,12 +1391,12 @@ pub(crate) async fn enqueue(
         .and_then(|plan| plan.decision_ids.as_deref())
         .unwrap_or_default();
     sqlx::query("INSERT INTO runs
-        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane)
+        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane,temporary_mini)
         SELECT $1,$2,$3,$4,$5,$6,$7,p.machine_id,p.environment_revision,e.packs,e.pack_versions,e.revit_year,$9,$10,$11,
-               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16,$17
+               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16,$17,$18
         FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
         WHERE p.id=$8 RETURNING id")
-        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken).bind(job_follow_up).bind(t.planner_lane)
+        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken).bind(job_follow_up).bind(t.planner_lane).bind(t.mini)
         .fetch_one(&mut **tx).await?;
     let to = crate::files::Message {
         project: id,
@@ -1400,6 +1414,17 @@ pub(crate) async fn enqueue(
     }
     if let Some(review) = &t.spec_review {
         review.bind(tx, id, rid).await?;
+    }
+    if let Some(reply) = t.plan_reply {
+        if t.kind != "sprint"
+            || t.request_id.is_none_or(|key| key.is_nil())
+            || t.proposal.is_some()
+            || t.conversation_id.is_some()
+            || !matches!(launch, Some(defaults::Launch::Preview(_)))
+        {
+            return Err(bad("Use the sprint form to start from a planner reply."));
+        }
+        crate::launch::from_plan(tx, id, login, reply, rid).await?;
     }
     if let Some(proposal) = t.proposal {
         if t.kind == "ask" || t.request_id.is_none_or(|key| key.is_nil()) {
@@ -1433,7 +1458,7 @@ pub(crate) async fn enqueue(
             || !matches!(t.kind.as_str(), "ask" | "build")
             || t.maintenance_base.is_some()
         {
-            return Err(bad("Choose helpers for a Build or an Ask."));
+            return Err(bad("Choose subagent presets for a Build or an Ask."));
         }
         crate::helpers::authorize(app, tx, id, login, rid, choices).await?;
     } else if role == "REV" && t.kind == "ask" {

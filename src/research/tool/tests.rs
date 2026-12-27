@@ -126,7 +126,7 @@ async fn limits_refusals_and_replays() {
     let empty = turn
         .call(START, "b", json!({"question": "  ", "size": "quick"}))
         .await;
-    assert_eq!(empty.text, super::super::QUESTION);
+    assert_eq!(empty, Reply::no(super::super::QUESTION));
     let long = turn
         .call(
             START,
@@ -134,7 +134,7 @@ async fn limits_refusals_and_replays() {
             json!({"question": "q", "size": "deep", "context": "x".repeat(super::super::MAX_TEXT + 1)}),
         )
         .await;
-    assert_eq!(long.text, super::super::CONTEXT);
+    assert_eq!(long, Reply::no(super::super::CONTEXT));
     let parent = turn
         .call(
             START,
@@ -142,7 +142,7 @@ async fn limits_refusals_and_replays() {
             json!({"question": "q", "size": "deep", "follow_up": "not a run"}),
         )
         .await;
-    assert_eq!(parent.text, NO_PARENT);
+    assert_eq!(parent, Reply::no(NO_PARENT));
     // An open call that is repeated is refused, not started twice.
     assert_eq!(turn.replay("never-answered"), Reply::no(DUPLICATE));
     // Ten starts per turn: the next is refused before the database.

@@ -69,6 +69,9 @@ type Run = {
   id:string, request_id:string|null, conversation_id:string, kind:Kind, feature_id:string|null,
   status:Status, created_at:string, finished_at:string|null, progress:string, live_message:string,
   prompt:string, answer:string, diff:string, diff_truncated:boolean, verification:string, question?:string, questions?:LiveQuestion[],
+  check_advice?:string, plan_sprint?:{id:string,conversation_id:string},
+  board?:{root:string,history:boolean,token?:string,request?:'question'|'answer'|'working'|'paused'|'merge',
+          question_chat?:string,replaced_by?:{id:string,conversation_id:string,number:number}},
   provider:'codex'|'claude'|'opencode', workload:string|null, model:string|null, effort:string|null,
   model_override:boolean, lead_policy:{primary:Lead,fallback:Fallback}|null, route_reason:string|null,
   skills:string[], cached_input_tokens:number|null, context_stats:object|null,
@@ -81,12 +84,17 @@ type Run = {
 }
 ```
 
-`sprints` and `mini_sprints` each return up to 50 parent assignments of their kind, prioritizing pending wakes, active and blocked work before finished work. Board records omit or truncate large fields, including prompt, reply, diff, findings, verification and drive logs. Use the private run for exact details. Ask has no timing projection. Automatic job follow-ups are represented with the source run.
+`sprints` and `mini_sprints` each return up to 50 parent assignments of their kind, prioritizing pending wakes, active work, outstanding blockers and pending merges before history. Board records omit or truncate large fields, including prompt, reply, diff, findings, verification and drive logs. Use the private run for exact details. Ask has no timing projection. Automatic job follow-ups are represented with the source run.
+
+Stopped work can include `board`. A linked successor and the operator's own filing count before the 50-row limit. Only a stopped failure or blocker eligible to move includes a `token`. New activity or an unanswered request takes precedence. A work link can still open the private run outside the board page. For a sprint that lacked a dev check at launch, display `check_advice` when present. Keep the original `progress` in the historical receipt.
+
+A plain sprint form can include `plan_reply`, the run UUID of the operator's completed PLN answer in this project, with its normal request ID and launch settings. A prepared form uses `proposal` instead. A successful start records the source in the launch transaction. To open the sprint, use the answer's `plan_sprint` or `launch.launched` with `kind:"sprint"`. A duplicate start under a new request ID returns 409.
 
 | Method and path | Request and result |
 | --- | --- |
 | GET `/status` | `{running:number,action_needed:number}` for the operator's active/attention counts, including jobs. |
 | GET `/check-in` | Returns `{questions,active,recent,totals}` for the operator’s latest turns across current memberships. The server owner also receives their private DevOps turns before or after creating a project. Each list has up to 100 entries with run, project and conversation IDs, project name, title, role, kind, status, progress, optional question, update time and cancellation request. For `role=OPS`, `project_id` and `project_name` are absent for the server's DevOps and set for a project admin's own. Use the `conversation_id` with `/ops`. The totals cover all matches. Recent issues cover the last 24 hours. Pull requests come from [`GET /pull-requests`](#github-handoff-and-ci). `merges` lists pull requests whose merge waits on the person: `wait` is `approval` or `blocked` (on GitHub) or `yours` (their word here), then with the sprint's `unit` and `starts`, the units that wait for it. |
+| POST `/runs/{id}/history` | On `board.root`, send `{history:true,token}` to file or `{history:false,token}` to restore. Only the operator who owns the work and still belongs to the project can write. Returns `{ok:true}`, 409 on a stale stop or changed placement, or 404 for inaccessible work. Leaves Check in, questions, approvals and run receipts intact. |
 | POST `/runs/{id}/set-aside` | `{}` hides this operator’s stopped question on the named run, or dismisses that run’s failed or blocked turn from Check in, including an owner’s OPS turn. Idempotent. It keeps the run and does not affect a newer question or failure, or dispatch work. |
 | GET `/questions` | This operator's [questions](#questions) from agents. |
 | POST `/questions/submit` | Answers, hands back or defers questions, once per submission ID. |
@@ -246,7 +254,7 @@ A run carries `asked:{count,open}` for what it asked and `answers:[{id,place,del
 
 `POST /runs/{id}/command` answers a command held for its owner: `{allow,always?}`. With `always`, that exact command is no longer held for them in the project. `GET /projects/{id}/allowed-commands` lists theirs as `[{id,command}]`; `POST /projects/{id}/allowed-commands/{command id}/remove {}` takes one back.
 
-`POST /runs/{id}/hold` takes `{paused,unit?}` from the owner of unfinished reviewed work and returns `{ok,paused}`. A running step finishes and the next one waits; `Run.on_hold` says so. `unit` pauses one unit of a sprint whose units run side by side (`unit_runs[].paused`). Merges already allowed still go through.
+`POST /runs/{id}/hold` takes `{paused,unit?}` from the owner of unfinished reviewed work and returns `{ok,paused}`. A running step finishes and the next one waits; `Run.on_hold` says so. `unit` pauses one unit of a sprint whose units run side by side (`unit_runs[].paused`). Merges already allowed can still go through. Use `POST /runs/{id}/merges` with `{allow:false}` for the separate sprint merge permission.
 
 `POST /runs/{id}/skip` takes `{unit}` from the owner of a sprint whose units run side by side: it goes on without that unit and what needs it, and returns `{ok,units}`, the units left out.
 
@@ -495,6 +503,8 @@ The check shows its own target, state, log, optional PR and CI snapshot, optiona
 
 For project admins, from any device. Each sees the projects they administer and has their own lead. The admin who last set a project's mode runs its maintenance with their own accounts: `run_by` names them to the others, who take over by setting the mode. `events` and `notify` are for the server owner only. See [the operator workflow](delivery.md#maintain-dependencies-across-projects).
 
+- `GET /maintenance/defaults` returns the caller's `{revision,mode,lead,projects}` for the projects they administer. The opaque revision covers this snapshot, including access, setup and event policy. A null default means suggested Off. Each row gives `id,name,repository,dev,checked,drive,paused,mode,pinned,managed,fresh,events,alerts`. Fresh connections remain Off. Pinned projects have overrides. Another admin controls a managed project.
+- `POST /maintenance/defaults` takes `{revision,scope,mode,project?}`. A global scope applies the default only to the reviewed connected projects without a pin or other manager. A project scope requires its ID and sets an override. Modes are `off`, `track`, `prepare`, `drive` or `inherit`. Inheritance restores the suggestion globally or follows the admin's default on a project. The change is atomic and returns the new snapshot. Stale reviews return 409. A changed mode clears event and notification opt-ins. The endpoint performs no GitHub reads and launches no work.
 - `GET /maintenance` returns the saved `{revision,lead,projects}` without contacting GitHub. `POST /maintenance` takes the displayed revision and an explicit `lead:{provider,model,effort}` for Codex or Claude. This sets your DEV for the projects you run. REV follows the project's preset.
 - Projects carry `id,name,repository,revision,github_revision,environment_revision,mode,run_by,dev,verify,live_drive,paused,pr_local,ci,checked_ms,alerts,prs,items`. Source coverage for `alerts` and `prs` is independently `never`, `complete` or `incomplete`. Old evidence can remain visible during a failed scan.
 - Items have `id,source,number,checked_ms,state,can_prepare,can_verify,hold` and optional alert or PR facts, `run_id` and `conversation_id`. States are `open,queued,running,blocked,integration,closed,tracked`. On an alert, `covered_by` lists the open Dependabot PRs that may already update its package; `pickup` and automatic fixes skip it until they close. Integration means a reviewed candidate. For a bot PR the current snapshot must also match. Closed means an item left a complete list of open records.

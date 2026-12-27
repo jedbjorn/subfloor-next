@@ -36,11 +36,11 @@ pub(super) async fn confirm(
                 .iter()
                 .enumerate()
                 .all(|(i, w)| !workloads[..i].contains(w)),
-        "Select each helper workload once."
+        "Select each subagent preset once."
     );
     ensure!(
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
-        "Mixed helpers need interactive confirmation in a terminal."
+        "Subagent presets need interactive confirmation in a terminal."
     );
     let state = request(client.get(format!("{base}/state?project={project}")))
         .await?
@@ -64,7 +64,7 @@ pub(super) async fn confirm(
         }
         lead
     };
-    eprintln!("Mixed helpers for this {turn}");
+    eprintln!("Subagent presets for this {turn}");
     let mut choices = Vec::new();
     for workload in workloads {
         let saved = presets

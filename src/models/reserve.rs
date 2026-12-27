@@ -609,12 +609,12 @@ pub(crate) async fn helper(
         Capacity::Unknown => {
             return Ok((
                 Some(primary),
-                "Primary usage unavailable. Kept the chosen helper.".into(),
+                "Primary usage unavailable. Kept the chosen subagent model.".into(),
             ));
         }
         Capacity::Reserved => {}
     }
-    let mut reason = format!("The selected helper reached {at}% usage.");
+    let mut reason = format!("The selected subagent reached {at}% usage.");
     let waived = fallback.as_ref().is_some_and(|f| f.allow_unknown);
     let leads: Vec<Lead> = fallback.iter().flat_map(|f| f.leads()).cloned().collect();
     for lead in leads {
@@ -656,7 +656,7 @@ pub(crate) async fn helper_hold(
     }
     let at = percent(app).await?;
     Ok(match stored(app, login, lead).await? {
-        Capacity::Reserved => Some(format!("The selected helper reached {at}% usage.")),
+        Capacity::Reserved => Some(format!("The selected subagent reached {at}% usage.")),
         Capacity::Unknown
             if fallback.is_some_and(|f| f.leads().any(|l| l == lead) && !unread(lead, f)) =>
         {

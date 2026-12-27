@@ -3,7 +3,8 @@
 import { worstGit, type GitState } from './lib/ui/gitStates.ts'
 import { clock, type PullWatch } from './prWatch.ts'
 
-export type Pull = Pick<PullWatch, 'state' | 'draft' | 'reviewed' | 'head_moved' | 'checks' | 'mergeable' | 'problem'> & {
+type PullFacts = Pick<PullWatch, 'state' | 'draft' | 'reviewed' | 'head_moved' | 'checks' | 'mergeable' | 'problem'>
+export type Pull = PullFacts & {
   number: number
   url: string
   title: string | null
@@ -52,7 +53,7 @@ export function problemWords(p: NonNullable<Pull['problem']>, time = clock) {
 }
 
 /** How one pull request stands and, in a few words, why. */
-export function pullState(p: Pull, time = clock): { state: GitState; words: string } {
+export function pullState<T extends PullFacts>(p: T, time = clock): { state: GitState; words: string } {
   if (p.state === 'merged') return { state: 'merged', words: 'Merged' }
   if (p.state === 'closed') return { state: 'closed', words: 'Closed without merging' }
   if (p.checks.state === 'red') {

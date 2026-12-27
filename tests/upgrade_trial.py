@@ -15,7 +15,6 @@ import integration as host
 import launcher
 import legacy_export
 import pilot
-import scratch
 from upgrade_review import previous_codex, unpack
 
 
@@ -134,5 +133,5 @@ if __name__ == "__main__":
     parser.add_argument("previous", type=Path)
     parser.add_argument("candidate", type=Path)
     args = parser.parse_args()
-    with scratch.folder("sf-trial-upgrade-") as directory:
+    with launcher.trial_folder("sf-trial-upgrade-") as directory:
         check(args.previous.resolve(), args.candidate.resolve(), Path(directory))

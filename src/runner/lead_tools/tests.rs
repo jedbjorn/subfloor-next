@@ -183,7 +183,13 @@ async fn research_calls_replay_and_run_beside_the_turn() {
             .call("research", "r1", args.clone(), false, &progress)
             .unwrap(),
     );
-    assert_eq!(replay.text, "Duplicate research request refused.");
+    assert_eq!(
+        replay.text,
+        format!(
+            "Duplicate research request refused.\n{}",
+            crate::helpers::DIRECTION
+        )
+    );
     // A fresh call is pending; bad fields fail before any run starts.
     let Answer::Pending(pending) = tools
         .call(
@@ -199,10 +205,13 @@ async fn research_calls_replay_and_run_beside_the_turn() {
     };
     let reply = pending.await;
     assert_eq!(
-        (reply.ok, reply.text.as_str()),
+        (reply.ok, reply.text.clone()),
         (
             false,
-            "Send id, and optionally wait_seconds from 0 to 240 and page from 1."
+            format!(
+                "Send id, and optionally wait_seconds from 0 to 240 and page from 1.\n{}",
+                crate::helpers::DIRECTION
+            )
         )
     );
     // Its replay is the first answer.

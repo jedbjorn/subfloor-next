@@ -197,7 +197,14 @@ impl LeadTools {
                 schema: s.schema,
             }));
         }
-        if let Some(helpers) = &self.helpers {
+        if self.helpers.is_some() {
+            specs.push(Spec {
+                name: helpers::DELEGATE,
+                description: format!("{} Queue a scoped assignment. Pass only the id to wait for the result. Check it yourself. Keep the lead model unless directed otherwise.", helpers::DIRECTION),
+                schema: helpers::Turn::assignment(),
+            });
+        }
+        if let Some(helpers) = self.helpers.as_ref().filter(|h| h.presets()) {
             specs.push(Spec {
                 name: helpers::TOOL,
                 description: helpers.description(),
@@ -231,7 +238,8 @@ impl LeadTools {
             || (self.research.is_some() && Turn::handles(&Value::from(tool)))
             || self.records.as_ref().is_some_and(|r| r.handles(tool))
             || self.machines.as_ref().is_some_and(|m| m.handles(tool))
-            || (self.helpers.is_some() && tool == helpers::TOOL)
+            || (self.helpers.is_some() && tool == helpers::DELEGATE)
+            || (self.helpers.as_ref().is_some_and(|h| h.presets()) && tool == helpers::TOOL)
             || (self.browser.is_some() && tool == operator_browser::NAME)
             || (self.questions.is_some() && tool == questions::TOOL)
     }
@@ -313,12 +321,16 @@ impl LeadTools {
             progress.note(&machines.line(name, &args));
             return Answer::Pending(machines.call(name, call, args));
         }
-        if let Some(helpers) = self.helpers.as_ref().filter(|_| name == helpers::TOOL) {
+        if let Some(helpers) = self
+            .helpers
+            .as_ref()
+            .filter(|h| name == helpers::DELEGATE || (name == helpers::TOOL && h.presets()))
+        {
             if !fresh {
                 return Answer::Ready(helpers.replay(call));
             }
-            progress.note("Asking another model");
-            return Answer::Pending(helpers.call(call, args, &progress.readings));
+            progress.note("Coordinating subagents");
+            return Answer::Pending(helpers.call(name, call, args, &progress.readings));
         }
         if let Some(browser) = (self.browser.as_ref()).filter(|_| name == operator_browser::NAME) {
             if !fresh {

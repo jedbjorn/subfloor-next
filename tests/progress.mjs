@@ -63,7 +63,7 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await filter('Builds').click()
   assert.equal(await page.locator('.board article').count(), 4)
   assert.match(await oldCard.innerText(), /1m execution/)
-  await oldCard.getByRole('button', { name: 'Review run' }).click()
+  await oldCard.getByRole('button').press('Enter')
   await review(old)
   await page.locator('.timeline summary').click()
   assert.match(await timeline.innerText(), /59m/)
@@ -241,8 +241,14 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await button('Sprints').click()
   await working.getByLabel('Sprint concluded').waitFor({ timeout: 15000 })
   assert.doesNotMatch(await working.innerText(), /run limit|Past .* estimate/)
-  assert.equal(await bar.getAttribute('aria-valuenow'), '9')
-  assert.equal(await working.getByRole('link', { name: 'Open report' }).getAttribute('href'), '/api/runs/' + active + '/report')
+  assert.equal(await bar.count(), 0)
+  assert.equal(await working.locator('footer').count(), 0)
+  await working.getByRole('button').click()
+  await review(active)
+  await page.locator('.timeline summary').click()
+  assert.equal(await page.locator('.timeline [role=progressbar]').getAttribute('aria-valuenow'), '9')
+  assert.equal(await page.getByRole('link', { name: 'Open report' }).getAttribute('href'), '/api/runs/' + active + '/report')
+  await button('Sprints').click()
 
   const current = state.projects.find(p => p.id === project)
   const target = url + '/api/projects/' + project
@@ -325,7 +331,11 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await mini.getByText(/Too little history/).waitFor()
   await mini.getByRole('button', { name: 'Cancel' }).click()
-  await mini.getByText('Stopped at DEV build').waitFor()
+  await mini.getByText('Cancelled', { exact: true }).waitFor()
+  assert.equal(await mini.locator('footer, [role=progressbar]').count(), 0)
+  await mini.getByRole('button').press('Enter')
+  await page.locator('.timeline summary').click()
+  await page.locator('.timeline').getByText('Stopped at DEV build').waitFor()
   console.log('✓ Mobile and desktop, both themes, reduced motion, Solo access, DEV steering and final sprint report')
 
   // A stale client bundle may point at a removed panel after an upgrade.

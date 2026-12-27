@@ -9,6 +9,7 @@
   import Terminal from '@lucide/svelte/icons/terminal'
   import CornerDownLeft from '@lucide/svelte/icons/corner-down-left'
   import Forward from '@lucide/svelte/icons/forward'
+  import { subagentCount } from './team'
   import { active, message, timestamp, type Run, type LiveInput, type LiveQuestion as Batch } from './api'
   import { describeLead, providers } from './models.svelte'
   import { activeUnit, changedDev, outcome, prerequisites, unitLabel, workLabel } from './delivery'
@@ -279,18 +280,20 @@
               <div class="row wrap receipt">
                 <strong>{item.stage === 'repair' ? 'Repair update' : 'Live update'}
                   {item.stage === 'repair' && item.round ? '· DEV repair ' + (item.round - 1) : item.unit ? '· ' + unitLabel(item.unit, run.delivery?.units) : ''}</strong>
-                <Status state={deliveryStates[item.status]} live={false}
+                <Status state={deliveryStates[item.status]} live={false} written={retry}
                   label={{ pending: 'Queued for ' + provider, sending: 'Sending to ' + provider + '…',
                     accepted: 'Accepted by ' + provider, missed: 'Not delivered', unconfirmed: 'Delivery unconfirmed' }[item.status]}/>
                 <time class="dim" datetime={at} title={(item.accepted_at ? 'Accepted ' : 'Submitted ') + timestamp(at, true)}>{timestamp(at)}</time>
               </div>
               {#if !item.unspoken}{item.body}{/if}
-              {#if retry && !item.unspoken}
+              {#if retry}
                 <div class="row wrap recovery">
                   {#if item.status === 'unconfirmed'}<small>Check the reply before resending.</small>{/if}
-                  <button class="link" disabled={!canRestore} title={canRestore ? 'Copy this update to the composer' : 'Finish your current draft first'} onclick={() => restore(item.body)}>
-                    <CornerDownLeft size={13}/> Use as draft
-                  </button>
+                  {#if !item.unspoken}
+                    <button class="link" disabled={!canRestore} title={canRestore ? 'Copy this update to the composer' : 'Finish your current draft first'} onclick={() => restore(item.body)}>
+                      <CornerDownLeft size={13}/> Use as draft
+                    </button>
+                  {/if}
                 </div>
               {/if}
             </div>
@@ -334,10 +337,13 @@
           {#if pending}
             <div class="row wrap current">
               <RunStatus {run} {...status} prominent/>
+              {#if run.on_hold && !run.cancel_requested}
+                <small class="dim">Work pauses after this step. Allowed merges can still go through.</small>
+              {/if}
               <Cancel {run}/>
             </div>
           {:else if run.progress && (!run.answer || warning || ['failed','blocked'].includes(run.status))}
-            <p class={['progress', run.status === 'failed' ? 'bad' : warning || run.status === 'blocked' && !run.resume_ms ? 'warn' : 'dim']}>{run.progress}</p>
+            <p class={['progress', run.status === 'failed' ? 'bad' : warning || run.status === 'blocked' && !run.resume_ms ? 'warn' : 'dim']}>{run.check_advice ?? run.progress}</p>
             {#if run.resume_ms && !run.delivery}
               <LimitPause run={run.id} turn pause={{ seat: ws.role, reset_at: run.limited?.reset_at }}/>
             {/if}
@@ -369,6 +375,7 @@
           {:else}
             <TurnContext {run}/>
           {/if}
+          {#if run.subagents}<span class="small dim">{subagentCount(run.subagents)}</span>{/if}
           {#if run.mixed_helpers}<HelperReceipt receipt={run.mixed_helpers}/>{/if}
           {#if run.research?.length}
             <div class="research">
@@ -398,7 +405,9 @@
                 <SplitReply {run} source={run.stream_split}/>
               {/if}
               {#if run.answer}
-                {#if !run.stream_split && ws.role === 'PLN' && ws.project!.mode !== 'solo' && run.status === 'complete' && run.answer.trim()}
+                {#if run.plan_sprint}
+                  <Button size="sm" onclick={() => ws.openThread(run.plan_sprint!.conversation_id, run.plan_sprint!.id)}>Go to sprint</Button>
+                {:else if run.launch?.launched?.kind !== 'sprint' && !run.stream_split && ws.role === 'PLN' && ws.project!.mode !== 'solo' && run.status === 'complete' && run.answer.trim()}
                   <Button size="sm" disabled={ws.stale} onclick={() => plan = run}>
                     <Play size={14}/> {launchKinds.sprint.start} from plan
                   </Button>
@@ -446,7 +455,7 @@
 {#if handoff}<RoleHandoff run={handoff} close={() => handoff = undefined}/>{/if}
 {#if review}<SpecReport {review} fromChat close={() => review = undefined}/>{/if}
 {#if plan}
-  <LaunchForm fromPlan initialScope={plan.answer} featureId={plan.feature_id} close={() => plan = undefined}/>
+  <LaunchForm fromPlan={plan.id} initialScope={plan.answer} featureId={plan.feature_id} close={() => plan = undefined}/>
 {/if}
 {#if launching?.launch}
   {#key launching.id}

@@ -61,6 +61,8 @@ Open the **Status** gauge for the current project's repository. **Repository** o
 
 Choose **Global settings** in the drawer to change your theme, Markdown defaults, [defaults for every project](#set-defaults-for-every-project) or connections across projects on this server. It also shows [chat history](models.md#history-and-provider-changes) for the selected chat. Use the project's **Settings** tab for model presets, members and skills.
 
+**Global settings → Dependabot** lets a project admin [review and manage dependency maintenance](delivery.md#maintain-dependencies-across-projects) across projects. **Global settings → VM pool** shows [shared test boxes](admin.md#share-a-machine-across-projects) and each project's dev target. Only the server owner can change a shared machine. These changes can affect other people. Appearance and chat history are personal.
+
 ## Set defaults for every project
 
 **Global settings → Defaults** sets how work runs once, for all projects, and needs no open project. Change only the projects that differ. Each value is looked up by itself:

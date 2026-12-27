@@ -74,7 +74,7 @@ pub(crate) async fn seat(
     if prior.is_some() && requested.is_some() && requested != prior {
         return Err(conflict("The selected agent does not own this chat."));
     }
-    let lane = prior.or(requested).or_else(|| {
+    let lane = prior.or(requested).or({
         if let [only] = open.as_slice() {
             Some(*only)
         } else {
@@ -106,14 +106,14 @@ pub(crate) async fn histories(
     Ok(sqlx::query_scalar(
         "WITH agents AS (
             SELECT role,coalesce(lane,0) AS n,count(*) AS total FROM conversations
-            WHERE project_id=$1 AND owner_login=$2 AND role<>'OPS'
+            WHERE project_id=$1 AND owner_login=$2 AND role<>'OPS' AND agent_history_chat(conversations)
             GROUP BY role,coalesce(lane,0))
          SELECT jsonb_strip_nulls(jsonb_build_object('role',a.role,'lane',nullif(a.n,0),
             'total',a.total,'latest',latest.id,'current',h.conversation_id))
          FROM agents a JOIN members m ON m.project_id=$1 AND m.login=$2
          JOIN LATERAL (
             SELECT id FROM conversations WHERE project_id=$1 AND owner_login=$2 AND role<>'OPS'
-               AND role=a.role AND coalesce(lane,0)=a.n ORDER BY updated_at DESC,id DESC LIMIT 1
+               AND role=a.role AND coalesce(lane,0)=a.n AND agent_history_chat(conversations) ORDER BY updated_at DESC,id DESC LIMIT 1
          ) latest ON true
          LEFT JOIN current_chats h ON h.project_id=$1 AND h.login=$2 AND h.role=a.role AND h.lane=a.n
          ORDER BY a.role,a.n",

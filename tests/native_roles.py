@@ -220,7 +220,7 @@ def inspect_calls(profile, request, delivery, report):
     for call in (planning,closing):
         assert call["model"]=="local-planner"
         tools = {t.get("name") for t in call["tools"]}
-        assert {"exec_command","collaboration","research"} <= tools, tools
+        assert {"exec_command","delegate_subagent","research"} <= tools, tools
     assert used["model"]=="local-dev" and "exec_command" in {t.get("name") for t in used["tools"]}
     assert "Continue this conversation: you built this candidate here." in prompt_of(repair)
     for call in (planned,concluded):
@@ -249,8 +249,8 @@ def inspect_calls(profile, request, delivery, report):
     images = []
     for i, (start, seen, receipt) in enumerate(zip((rev1,rev2),(seen1,seen2),delivery["rounds"]),1):
         tools = {t["name"] for t in start["tools"]}-{"DeferredToolPlaceholder"}
-        assert tools=={"Read","Glob","Grep","Bash","WebSearch","WebFetch","Agent",
-            *("mcp__subfloor__"+t for t in ("subfloor_docs","research","research_result","project_records","sf_question"))},tools
+        assert tools=={"Read","Glob","Grep","Bash","WebSearch","WebFetch",
+            *("mcp__subfloor__"+t for t in ("subfloor_docs","delegate_subagent","research","research_result","project_records","sf_question"))},tools
         scope = field(prompt_of(start),"Agreed requirements")
         assert scope["assignment"]==REQUEST and scope["spec"]==SPEC and DRAFT in scope["linked_scope"]
         assert scope["accepted_updates_in_order"]==[UPDATE,REPAIR][:i]

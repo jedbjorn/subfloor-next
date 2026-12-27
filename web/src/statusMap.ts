@@ -195,9 +195,9 @@ export const ciStates: Record<'success' | 'failure' | 'pending' | 'missing' | 'u
   success: 'done', failure: 'failed', pending: 'waiting', missing: 'warning', unknown: 'warning', ambiguous: 'warning',
 }
 
-/** A helper request inside a mixed turn. */
-export const helperStates: Record<'running' | 'complete' | 'failed' | 'held' | 'cancelled', StatusState> = {
-  running: 'working', complete: 'done', failed: 'failed', held: 'waiting', cancelled: 'stopped',
+/** A subagent request inside a turn. */
+export const helperStates: Record<'queued' | 'running' | 'complete' | 'failed' | 'held' | 'cancelled', StatusState> = {
+  queued: 'waiting', running: 'working', complete: 'done', failed: 'failed', held: 'waiting', cancelled: 'stopped',
 }
 
 /** An estimate against what the run took. */

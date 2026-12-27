@@ -152,8 +152,12 @@ CREATE VIEW work_activity AS
 -- need to read prompts, answers, progress logs or the transcript.
 CREATE VIEW chat_activity AS
     SELECT a.owner_login,a.project_id,a.conversation_id,a.run_id,
-           CASE WHEN l.id IS NOT NULL AND a.state='result' THEN 'PLN' ELSE a.role END AS role,
-           CASE WHEN l.id IS NOT NULL AND a.state='result' THEN l.lane ELSE a.lane END AS lane,
+           CASE WHEN l.id IS NOT NULL AND a.state='result' THEN l.role ELSE a.role END AS role,
+           CASE WHEN l.id IS NOT NULL AND a.state='result' THEN l.lane
+                -- A temporary worker does not take its launcher's numbered
+                -- seat while it waits. The planner's conclusion still does.
+                WHEN l.id IS NOT NULL AND a.role<>'PLN' AND a.state IN ('queued','paused') THEN NULL
+                ELSE a.lane END AS lane,
            a.state,a.detail,a.stage,a.created_at,a.source_id,l.id AS launch_chat
     FROM (
         SELECT q.owner_login,q.project_id,q.conversation_id,q.run_id,q.role,
@@ -174,16 +178,16 @@ CREATE VIEW chat_activity AS
         FROM work_activity
     ) a JOIN members m ON m.project_id=a.project_id AND m.login=a.owner_login
     -- A temporary mini-sprint can have a separate, unnumbered checkout.
-    -- The launch card on its original PLN chat links to that transcript.
+    -- The launch card on its original chat links to that transcript.
     -- Count its result once, keep its receipt and actual steps in place.
     LEFT JOIN LATERAL (
-        SELECT source.id,coalesce(origin.lane,source.lane) AS lane
+        SELECT source.id,source.role,coalesce(origin.lane,source.lane) AS lane
         FROM launch_proposals p JOIN runs origin ON origin.id=p.run_id
         JOIN conversations source ON source.id=origin.conversation_id
         JOIN runs e ON e.id=p.launched_run JOIN conversations c ON c.id=e.conversation_id
         WHERE p.launched_run=a.run_id AND e.kind='build' AND e.delivery->>'agreed'='true'
           AND c.id=a.conversation_id AND c.lane IS NULL AND c.role='DEV'
           AND source.owner_login=a.owner_login AND source.project_id=a.project_id
-          AND source.role='PLN' AND coalesce(origin.lane,source.lane) IS NOT NULL
+          AND source.role IN ('DEV','PLN') AND coalesce(origin.lane,source.lane) IS NOT NULL
         LIMIT 1
     ) l ON true;

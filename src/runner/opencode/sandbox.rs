@@ -338,8 +338,7 @@ impl Files {
 /// allows exactly this provider (hiding OpenCode's own hosted models). The
 /// chosen model is always declared by its bare name: OpenCode merges that
 /// over its bundled catalog entry and needs it for models missing there.
-/// `shell` turns the shell, the web and OpenCode's own sub-agents on; a
-/// sub-agent works under the same rules in the same process. OpenCode has no
+/// `shell` turns the shell and web on. Native subagents stay denied. OpenCode has no
 /// reviewer of its own: Approve for me keeps its ask about a repeated failing
 /// call, which the host puts to the person; the mounts are the file limits.
 pub(super) fn settings(
@@ -359,13 +358,7 @@ pub(super) fn settings(
         }
     }
     if let Some(mode) = shell {
-        for action in [
-            "shell",
-            "external_directory",
-            "webfetch",
-            "websearch",
-            "subagent",
-        ] {
+        for action in ["shell", "external_directory", "webfetch", "websearch"] {
             permissions.push(json!({"action":action,"resource":"*","effect":"allow"}));
         }
         let asks = if mode == Mode::Approve {
@@ -484,16 +477,13 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
     }
     let approve = rules(Files::Edit, Some(Mode::Approve));
     let full = rules(Files::Edit, Some(Mode::Full));
-    for action in [
-        "shell",
-        "external_directory",
-        "webfetch",
-        "websearch",
-        "subagent",
-    ] {
+    for action in ["shell", "external_directory", "webfetch", "websearch"] {
         for rules in [&approve, &full] {
             assert!(rules.contains(&format!("{action}:*:allow")), "{action}");
         }
+    }
+    for rules in [&approve, &full] {
+        assert!(!rules.iter().any(|r| r.starts_with("subagent:")));
     }
     assert!(approve.contains(&"doom_loop:*:ask".to_owned()));
     assert!(full.contains(&"doom_loop:*:allow".to_owned()));

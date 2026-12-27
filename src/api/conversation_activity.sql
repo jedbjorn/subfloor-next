@@ -14,7 +14,9 @@ WITH facts AS MATERIALIZED (
        AND (lane IS NOT NULL OR role='ADM' OR state IN ('needs','result'))
 ), firsts AS (
     SELECT a.*,CASE WHEN n=1 THEN jsonb_build_object('id',run_id,'conversation_id',conversation_id,
-        'title',c.title,'kind',detail,'stage',stage) END AS item
+        'title',c.title,'kind',detail,'stage',stage,
+        'subagents',CASE WHEN state='running' THEN (
+            SELECT nullif(running,0) FROM subagent_activity WHERE work_id=a.run_id) END) END AS item
     FROM agents a LEFT JOIN conversations c ON a.n=1 AND c.id=coalesce(a.launch_chat,a.conversation_id)
 ), roster AS (
     SELECT jsonb_strip_nulls(jsonb_build_object('role',role,'lane',lane,
