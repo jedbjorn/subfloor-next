@@ -24,7 +24,7 @@ const actions: Record<string, string> = {
   question: 'Waiting for your answer', command: 'Allow a command?', merge: mergeWords({wait:'yours'}),
   merge_approval: mergeWords({wait:'approval'}), merge_blocked: mergeWords({wait:'blocked'}),
   merge_overlaps: mergeWords({wait:'yours',why:'overlaps'}), merge_answered: mergeWords({wait:'yours',why:'answered'}),
-  launch: 'Review a launch', card: 'Ship the card?', reserve: 'Usage decision needed', decision: 'Review a decision',
+  launch: 'Review a launch', card: 'Ship the card?', reserve: 'Usage decision needed',
   file: 'New file', work: 'Finished work', spec: 'Saved spec', blocked: 'Work blocked', failed: 'Work failed',
 }
 const labels: Record<State, string> = { needs: 'Needs you', result: 'New result', paused: 'Paused',

@@ -32,8 +32,8 @@
 <Card as="section" pad aria-label="Decisions" class="decision-settings">
   <SectionLabel as="h2">Decisions</SectionLabel>
   {#if data}
-    <Checkbox bind:checked={data.jev} disabled={saving} onchange={e => save(e.currentTarget.checked)}>Let Jev learn when to ask you</Checkbox>
-    <p class="dim small">Decisions, the chat around them, and feature and stream names with their summaries go to TypeSafe.</p>
+    <Checkbox bind:checked={data.jev} disabled={saving} onchange={e => save(e.currentTarget.checked)}>Use Jev for decisions and preferences</Checkbox>
+    <p class="dim small">TypeSafe receives the proposed text, relevant chat context, current items in the same scope and feedback. The research model combines related items.</p>
     {#if data.jev && data.key !== 'present'}
       <div class="row wrap">
         <Status state="warning" label={data.key === 'missing' ? 'No key' : 'Key refused'} written/>

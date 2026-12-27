@@ -108,7 +108,9 @@ export async function layout(page, shot) {
           assert.equal(m.bar.height, baseline.bar.height, label + ' toolbar height')
         }
       }
-      if (tab !== 'Settings') {
+      if (tab === 'Decisions') {
+        assert.equal(m.primary, null, label + ' offers no manual decision entry')
+      } else if (tab !== 'Settings') {
         assert(m.primary, label + ' is missing its primary action')
         if (phone) assert.equal(m.primary.right, baseline.primary.right, label + ' primary action right')
         if (width >= 1366 || phone) assert.equal(m.primary.top, baseline.primary.top, label + ' primary action top')

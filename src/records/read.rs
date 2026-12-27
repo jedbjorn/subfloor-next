@@ -298,14 +298,15 @@ const LISTS: [(&str, &str, &str); 8] = [
         "Decisions",
         concat!(
             "SELECT 'Decision #'||n.number||' · '||decision_title(d.body)||' · '||CASE d.status
-                WHEN 'active' THEN CASE WHEN d.later THEN 'for later, not to build now' ELSE 'active rule' END WHEN 'proposed' THEN 'proposed, not a rule yet'
+                WHEN 'active' THEN CASE WHEN d.later THEN 'for later, not to build now' ELSE 'active rule' END
+                    ||coalesce((SELECT ' for Feature #'||number||' only' FROM feature_numbers WHERE feature_id=d.memory_feature),'') WHEN 'proposed' THEN 'proposed, not a rule yet'
                 WHEN 'superseded' THEN 'superseded, no longer a rule' ELSE coalesce((SELECT CASE s.ended
                     WHEN 'undone' THEN 'undone by the person, not a rule' WHEN 'refused' THEN 'turned down by the person, not a rule' END
                     FROM decision_submissions s WHERE s.decision_id=d.id),'obsolete proposal, never a rule') END
                 ||coalesce(' · '||decision_by(d,(SELECT sole_member($1)),$6),''),
                 count(*) OVER()
              FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
-             WHERE d.project_id=$1 AND ($3::text IS NULL OR d.status=$3 OR ($3='later' AND d.later AND d.status='active'))
+             WHERE d.project_id=$1 AND (NOT d.memory OR d.status='active') AND ($3::text IS NULL OR d.status=$3 OR ($3='later' AND d.later AND d.status='active'))
                 AND $5::text IS NOT NULL AND ($7::int[] IS NULL OR n.number=ANY($7)) AND ",
             matching!("d.body"),
             " ORDER BY array_position(ARRAY['active','proposed','superseded','obsolete'],d.status),
@@ -778,13 +779,15 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
         bool,
         Option<String>,
         Option<String>,
+        Option<i32>,
     );
-    let Some((id, status, ended, title, body, later, by, accepted)) = sqlx::query_as::<_, Row>(
+    let Some((id, status, ended, title, body, later, by, accepted, feature)) = sqlx::query_as::<_, Row>(
         "SELECT d.id,d.status,(SELECT s.ended FROM decision_submissions s WHERE s.decision_id=d.id),
             decision_title(d.body),d.body,d.later,decision_by(d,(SELECT sole_member($1)),$3),
-            credit(nullif(d.accepted_by,d.author),NULL,(SELECT sole_member($1)),$3)
+            credit(nullif(d.accepted_by,d.author),NULL,(SELECT sole_member($1)),$3),
+            (SELECT number FROM feature_numbers WHERE feature_id=d.memory_feature)
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
-         WHERE d.project_id=$1 AND n.number=$2",
+         WHERE d.project_id=$1 AND n.number=$2 AND (NOT d.memory OR d.status='active')",
     )
     .bind(g.project)
     .bind(n)
@@ -794,10 +797,14 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
     else {
         return Ok(None);
     };
-    let mut out = format!(
-        "Decision #{n} · {title} · {}\n",
-        ruling(&status, ended.as_deref(), later)
-    );
+    let state = match feature {
+        Some(number) => format!(
+            "Feature #{number} only · {}",
+            if later { "for later" } else { "active" }
+        ),
+        None => ruling(&status, ended.as_deref(), later).to_owned(),
+    };
+    let mut out = format!("Decision #{n} · {title} · {state}\n");
     if let Some(by) = by {
         out.push_str(&match accepted {
             Some(accepted) => format!("By {by}, accepted by {accepted}.\n"),
@@ -811,11 +818,11 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
                 SELECT 'Replaces Decision #'||n.number||' · '||decision_title(p.body)||' ('||p.status||')'
                     ||coalesce(' · '||decision_by(p,(SELECT sole_member($1)),$3),'')
                 FROM decision_replaces r JOIN decisions p ON p.id=r.replaces AND p.project_id=$1
-                JOIN decision_numbers n ON n.decision_id=p.id WHERE r.decision_id=$2
+                JOIN decision_numbers n ON n.decision_id=p.id WHERE r.decision_id=$2 AND NOT p.memory
                 UNION ALL SELECT 'Replaced by Decision #'||n.number||' · '||decision_title(q.body)||' ('||q.status||')'
                     ||coalesce(' · '||decision_by(q,(SELECT sole_member($1)),$3),'')
                 FROM decision_replaces r JOIN decisions q ON q.id=r.decision_id AND q.project_id=$1
-                JOIN decision_numbers n ON n.decision_id=q.id WHERE r.replaces=$2
+                JOIN decision_numbers n ON n.decision_id=q.id WHERE r.replaces=$2 AND NOT q.memory
                 UNION ALL SELECT 'Rewords proposal #'||n.number FROM decision_consolidations c
                 JOIN decision_numbers n ON n.decision_id=c.proposal_id AND n.project_id=$1 WHERE c.decision_id=$2
                 UNION ALL SELECT 'Reworded as Decision #'||n.number FROM decision_consolidations c

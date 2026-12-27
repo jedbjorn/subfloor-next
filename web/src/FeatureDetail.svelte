@@ -9,7 +9,7 @@
   import Lock from '@lucide/svelte/icons/lock'
   import { workspace as ws } from './workspace.svelte'
   import { destinations, featureFor, openDoc, openFeature, scopeIds, stages, statuses } from './planView'
-  import { activeDocument, rulingText, type Feature, type FeatureStatus } from './planning'
+  import { activeDocument, type Feature, type FeatureStatus } from './planning'
   import { message, timestamp } from './api'
   import Dialog from './Dialog.svelte'
   import DocumentEditor from './DocumentEditor.svelte'
@@ -34,11 +34,6 @@
   let picker = $state<HTMLSelectElement>()
   let blockers = $state<string[]>([])
   let decisions = $state<string[]>([])
-  let active = $derived(ws.data!.decisions.filter(d => d.status === 'active'))
-  // A linked decision may be outside the latest decisions page. Keep
-  // its checkbox present so changing another choice cannot unlink it.
-  let byId = $derived(new Map(active.map(d => [d.id, d])))
-  let choices = $derived([...active, ...(feature?.decision_refs ?? []).filter(ref => !byId.has(ref.id))])
   let assigned = $derived(ws.plan.streams.find(s => s.id === feature?.stream_id))
   let destination = $derived(ws.plan.streams.find(s => s.id === stream))
   let docs = $derived(ws.plan.docs.filter(d => d.feature_id === feature?.id && activeDocument(d)))
@@ -141,20 +136,6 @@
             {/each}
           </div>
         </details>
-        <details>
-          <summary>Decisions · {decisions.length}</summary>
-          <div class="choices">
-            {#each choices as d (d.id)}
-              {const decision = $derived(byId.get(d.id))}
-              {const text = $derived(decision && rulingText(decision))}
-              <Checkbox value={d.id} bind:group={decisions} aria-label={reference(d, 'Decision')}>
-                <span>{reference(d, 'Decision')}{#if text}<small class="dim">{text}</small>{/if}</span>
-              </Checkbox>
-            {:else}
-              <small class="dim">No active decisions yet.</small>
-            {/each}
-          </div>
-        </details>
         <div class="actions">
           <Button type="button" onclick={() => { error = ''; if (feature) editing = false; else close() }}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={busy || !title.trim()}>{feature ? 'Save changes' : 'Add feature'}</Button>
@@ -244,21 +225,9 @@
         </section>
         {#if feature.decisions.length}
           <section>
-            <h3>Decisions</h3>
-            {#each feature.decisions as id}
-              {const decision = $derived(byId.get(id))}
-              {const ref = $derived(feature?.decision_refs.find(d => d.id === id))}
-              {#if decision}
-                <button class="link item" onclick={() => ws.navigate({ tab: 'Decisions', decision: id })}>
-                  {reference(decision, 'Decision')}
-                </button>
-                {#if decision.later}<div class="small"><Status state="waiting" label="Later" size="dense" written/></div>{/if}
-                {const text = $derived(rulingText(decision))}
-                {#if text}<Markdown {text}/>{/if}
-              {:else if ref}
-                <p class="small">{reference(ref, 'Decision')}{ref.later ? ' · Later' : ''}</p>
-              {:else}<p class="dim small">This decision is no longer active.</p>{/if}
-            {/each}
+            <button class="link" onclick={() => ws.navigate({ tab: 'Decisions', feature: feature?.id })}>
+              View decisions · {feature.decisions.length}
+            </button>
           </section>
         {/if}
       </div>

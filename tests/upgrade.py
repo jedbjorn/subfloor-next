@@ -86,7 +86,12 @@ def check(previous, candidate, base):
         else:
             sql(f"UPDATE projects SET dev='Old VM',verify='echo old-check' WHERE id='{second}'")
         call("preferences",{"profile":"Compact","style":"Sepia"})
-        decision=call(f"projects/{p}/decisions",{"body":"Preserve this rule"})["id"]
+        reset_memory = not migration(166)
+        previous_decision = call(f"projects/{p}/decisions",{"body":"Previous decision"})["id"]
+        has_rules = bool(migration(116))
+        if has_rules:
+            sql(f"""INSERT INTO project_rules(project_id,body,changed_by)
+                    VALUES('{p}','Never deploy without approval.','local')""")
         has_records="plan_revision" in call("state")["projects"][0]
         if has_records:
             records=f"projects/{second}"
@@ -154,7 +159,14 @@ def check(previous, candidate, base):
                 launcher.launch(candidate, "install", env, "already uses port")
                 assert proc.poll() is None
             snapshot=call("state?project="+p)
-            assert snapshot["project_id"]==p and snapshot["decisions"][0]["id"]==decision
+            assert snapshot["project_id"]==p
+            # Clear old decisions once, never on a subsequent restart.
+            expected = set() if reset_memory else {previous_decision}
+            if i:
+                expected.add(new_decision)
+            assert {d["id"] for d in snapshot["decisions"]}==expected
+            if has_rules:
+                assert value(f"SELECT body FROM project_rules WHERE project_id='{p}'")=="Never deploy without approval."
             assert snapshot["runs"][0]["answer"]=="Earlier answer"
             original=snapshot["runs"][0]
             assert original.get("inputs")==[] and not original["input_open"]
@@ -190,12 +202,15 @@ def check(previous, candidate, base):
             if has_records:
                 cards=call(records+"/plan")["features"]
                 assert len(cards)==2 and any(c["id"]==feature for c in cards)
-                # The 0.2 to 0.3 migration moved every link to the current generation once.
-                assert all(c["decisions"]==[final] and c["revision"]==(revisions[c["id"]] if per_project else 2)
+                # Repair old 0.2 links once. Clearing a linked decision bumps
+                # each affected feature's revision and the project's once.
+                links = [] if reset_memory else [final]
+                assert all(c["decisions"]==links and
+                           c["revision"]==(revisions[c["id"]] if per_project else 2)+int(reset_memory)
                            for c in cards), cards
-                assert [d["id"] for d in other["decisions"]]==[final]
+                assert [d["id"] for d in other["decisions"]]==links
                 plan=next(p["plan_revision"] for p in other["projects"] if p["id"]==second)
-                assert plan==rev+(0 if per_project else 1), (plan, rev)
+                assert plan==rev+(0 if per_project else 1)+int(reset_memory), (plan, rev)
                 assert other["presets"][0]["model"]=="sample"
                 assert snapshot["presets"][0]["model"]==("sample" if i==0 else "edited")
                 assert call("models")["cache"]["data"]["windows"][0]["used"]==51
@@ -212,6 +227,7 @@ def check(previous, candidate, base):
                 asset=re.search('src="(/assets/[^"]+\\.js)"',html)[1]
                 assert b"Roadmap" in fetch(asset.lstrip("/")).read()
             if i==0:
+                new_decision=call(f"projects/{p}/decisions",{"body":"New decision"})["id"]
                 call("preferences",{**converter,"converter_direct":True})
                 call("preferences",{"profile":"Compact","style":"Sepia"})
                 call(f"projects/{p}/features",{"title":"New feature","status":"next"})
@@ -222,7 +238,7 @@ def check(previous, candidate, base):
             assert len(call(f"projects/{p}/plan")["features"])==1
         finally:
             stop(candidate,proc)
-    print("✓ Upgrade preserved earlier data, model defaults and dev targets (0.2 VM labels stay unpaired). Restart passed.")
+    print("✓ Upgrade respected the one-time decision reset and preserved rules, conversations, features, model defaults and dev targets.")
 
     # Rehearse a rollback without exposing a migrated database to the older host.
     assert not (state/"postgres/postmaster.pid").exists()

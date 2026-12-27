@@ -56,7 +56,7 @@ pub(crate) const GUIDANCE: &str = concat!(
     "Project records: look up what you need with project_records instead of asking the person to paste it. Keep the project's records current with update_project_record: finished work moves its card. ",
     flag_guidance!(),
     crate::decisions::decision_guidance!(),
-    " In an Ask, change existing records only as the person asked; raise flags and submit decisions as you find them. In reviewed work the host records review findings and moves the card at the end.\n",
+    " In an Ask, change existing records only as the person asked; raise flags as needed. In reviewed work the host records review findings and moves the card at the end.\n",
     crate::markdown_guidance!()
 );
 /// Guidance for the independent delivery roles, which only read.
@@ -274,18 +274,18 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
         specs.push(Spec {
             name: WRITE,
             description:
-                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note with the proof; duplicate_of for a duplicate; from a role other than PLN it reports the flag and PLN closes it), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision and body to revise; redlines attaches this chat's redline pictures to a spec), record_decision (body with the decision and its reason, words, supersedes), propose_rule (body: one absolute rule for an admin to save, only when the person asks for one or an instruction file states one). feature defaults to this chat's feature. The answer says whether a decision was noted, needs a tap, needs admin review or was kept as a hint. Every change shows on this turn."
+                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note with the proof; duplicate_of for a duplicate; from a role other than PLN it reports the flag and PLN closes it), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision and body to revise; redlines attaches this chat's redline pictures to a spec), record_decision (body, words, feature number only for a feature decision), record_preference (body, words), propose_rule (body: one absolute rule for an admin to save, only when the person asks for one or an instruction file states one). For decisions omit feature for the whole project. For flags and documents feature defaults to this chat's feature. Every change shows on this turn."
                     .into(),
             schema: json!({"type":"object","properties":{
-                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","reopen_flag","move_feature","add_feature","edit_feature","save_document","record_decision","propose_rule"]},
+                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","reopen_flag","move_feature","add_feature","edit_feature","save_document","record_decision","record_preference","propose_rule"]},
                 "number":{"type":"integer","description":"The flag, feature or document to change."},
                 "title":{"type":"string"},
-                "body":{"type":"string","description":"Flag details, the whole document in Markdown, or the decision with its reason."},
+                "body":{"type":"string","description":"Flag details, the whole document in Markdown, or one lasting decision or private preference up to 280 characters."},
                 "note":{"type":"string","description":"What to add to a flag, or the proof that it is settled."},
                 "priority":{"type":"string","enum":["high","medium","low"],"description":"How urgent a flag is; medium when left out."},
                 "next":{"type":"string","enum":["person","agent","outside"],"description":"Who has to act on a flag: the person, an agent (when left out), or something outside this project."},
                 "duplicate_of":{"type":"integer","description":"Number of the flag that already covers this one."},
-                "feature":{"type":"integer","description":"Number of the feature a flag or document concerns."},
+                "feature":{"type":"integer","description":"Number of the feature a flag, document or decision concerns."},
                 "status":{"type":"string","enum":STATUSES},
                 "stream":{"type":"integer","description":"Stream number of a feature or a flag; 0 for none. A flag on a feature is in that feature's stream."},
                 "blockers":{"type":"array","items":{"type":"integer"},"description":"Numbers of all features this one waits for. Replaces the list."},
@@ -294,8 +294,7 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
                 "document_kind":{"type":"string","enum":["spec","doc"]},
                 "redlines":{"type":"array","items":{"type":"string"},"description":"File names, as in your files folder, of redline pictures that belong with this spec."},
                 "revision":{"type":"integer","description":"The revision you read. Required to revise a document."},
-                "words":{"type":"string","description":"The person's own words in this chat that settled the decision, copied exactly."},
-                "supersedes":{"type":"integer","description":"Number of the active decision this replaces in full, or of the waiting one it rewords. Preserve every still-valid part in the new body."}
+                "words":{"type":"string","description":"The person's own words in this chat that settled the choice, copied exactly."}
             },"required":["action"],"additionalProperties":false}),
         });
     }

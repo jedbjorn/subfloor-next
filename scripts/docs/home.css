@@ -111,23 +111,8 @@ h1 { margin: 0; font-size: clamp(40px, 4.6vw, 64px); line-height: 1.02; letter-s
 .rec > .files { margin-top: 3px }
 .reason { color: var(--text) }
 .rec > .reason { margin-top: 6px }
-/* one that was replaced is kept, and quiet */
-.d5, .node.old { background: transparent; box-shadow: none }
-.d5 .rt, .node.old .rt { color: var(--soft) }
-.d5 .reason { color: var(--dim) }
-.d5::before { content: ""; position: absolute; left: 21px; top: -11px; height: 10px; border-left: 1px solid var(--line-2) }
-.scene[data-state="0"] .d5 { background: var(--panel); box-shadow: var(--lit), var(--lift-1) }
-.scene[data-state="0"] .d5 .rt { color: var(--ink) }
-.scene[data-state="0"] .d5 .reason { color: var(--text) }
-.scene[data-state="0"] .d5::before { display: none }
 /* cited: the card the agent followed, lit the way a record opened from a link is */
 .scene[data-state="3"] .d12, .scene[data-state="4"] .d12 { border-color: var(--blue); box-shadow: var(--lit), 0 0 0 3px var(--selection) }
-.fold { display: grid; grid-template-rows: 1fr; overflow: hidden }
-.fold > * { min-height: 0; overflow: hidden }
-.fold .files { padding-top: 3px }
-.fold .reason { padding-top: 6px }
-.fold.is-shut { grid-template-rows: 0fr }
-.fold.is-shut > * { visibility: hidden }
 .scene .is-gone { display: none }
 .scene .is-off { visibility: hidden; opacity: 0 }
 .ask { display: grid; gap: 3px; padding: 2px 0 3px }
@@ -160,23 +145,18 @@ h1 { margin: 0; font-size: clamp(40px, 4.6vw, 64px); line-height: 1.02; letter-s
 .dtree ul { list-style: none; margin: 0; padding: 0 0 0 30px }
 .dtree li { position: relative; padding-top: 8px }
 .dtree li::before { content: ""; position: absolute; left: -16px; top: 0; width: 16px; height: 32px; border: solid var(--line-2); border-width: 0 0 1px 1px; border-bottom-left-radius: 9px }
-.dtree li:has(> .edge)::before { height: 50px }
 .dtree li:not(:last-child)::after { content: ""; position: absolute; left: -16px; top: 0; bottom: 0; border-left: 1px solid var(--line-2) }
 .node { padding: 7px 13px 8px }
 .node .rt { margin-top: 1px }
 .node.feat { display: inline-flex; align-items: center; gap: 9px; padding: 8px 13px; font-size: 13.5px; font-weight: 620 }
 .node.feat .code { color: var(--blue-text) }
-.edge { display: block; margin: 0 0 3px 3px; font-size: 10.5px; line-height: 15px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim) }
 .jev { align-items: center; margin-top: 44px; padding-top: 40px; border-top: 1px solid var(--line) }
 .jev h2 + p { margin-top: 14px; font-size: 15px; color: var(--dim); max-width: 600px }
 .jev a { color: var(--blue-text); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px }
 .jev a:hover { text-decoration-color: currentColor }
 .learn { display: grid; gap: 12px }
 .learn .receipt { padding: 13px 16px 14px; font-size: 13.5px }
-.ticks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
-.tick { display: grid; place-items: center; width: 25px; height: 25px; border: 1px solid var(--line-2); border-radius: 50%; background: var(--panel) }
-.tick .st { width: 13px; height: 13px }
-.tally { margin-left: 6px; font-size: 12.5px; color: var(--dim) }
+.learn .prompt { font-size: 15px }
 
 /* status glyphs: grey is settled, blue is moving */
 .st { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--settled) }
@@ -270,10 +250,6 @@ h1 { margin: 0; font-size: clamp(40px, 4.6vw, 64px); line-height: 1.02; letter-s
 
 /* a part of the app, with sample data */
 .piece { background: var(--canvas); border: 1px solid var(--line); border-radius: 10px; padding: 10px 13px; font-size: 12.5px; line-height: 1.5; color: var(--dim) }
-.receipt .ph { display: flex; align-items: center; gap: 8px; margin-bottom: 2px }
-.receipt .ph b { color: var(--soft); font-weight: 600 }
-.receipt > :not(.ph) { margin-left: 24px }
-.receipt .undo { margin-left: 6px; text-decoration: underline; text-underline-offset: 3px }
 
 /* why it holds: what carries the work, said once each */
 .why { background: var(--bg); border-top: 1px solid var(--line); padding: 44px 0 64px; scroll-margin-top: 16px }
@@ -315,32 +291,18 @@ footer nav a:hover { color: var(--ink) }
   .scene .meta, .scene .prompt, .scene .reply, .cap .left { transition: opacity .4s var(--ease-out), transform .4s var(--ease-out) }
   .scene .is-off { transform: translateY(6px); transition: none }
   .rec { transition: border-color .3s var(--ease-out), box-shadow .3s var(--ease-out), background-color .3s var(--ease-out) }
-  .fold { transition: grid-template-rows .55s var(--ease-out) }
-  .fold.is-shut > * { transition: visibility 0s .55s }
   .btn.accept { transition: transform .18s var(--ease-settle), box-shadow .18s var(--ease-out), border-color .18s var(--ease-out) }
   .scene[data-state="1"] .d12 { animation: sf-correct .95s both; transform-origin: 50% 100% }
-  .scene[data-state="1"] .d5 { animation: sf-push .6s var(--ease-settle) both }
   /* the lines arrive in turn; the answer has its own beat */
   .lines.will-land .pre, .lines.will-land h2 span, .lines.will-land .post { opacity: 0 }
   .lines.landed .pre { animation: sf-rise .6s var(--ease-out) both }
   .lines.landed .q { animation: sf-rise .6s .45s var(--ease-out) both }
   .lines.landed .a { animation: sf-rise .7s 1.35s var(--ease-out) both }
   .lines.landed .post { animation: sf-rise .6s 2.1s var(--ease-out) both }
-  /* eight taps, then the next one arrives by itself, a little off, and squares up */
-  .learn.will-land .tick, .learn.will-land .tally, .learn.will-land .receipt { opacity: 0 }
-  .learn.landed .tick { animation: sf-pop .34s var(--ease-settle) both }
-  .learn.landed .tick:nth-child(2) { animation-delay: .11s }
-  .learn.landed .tick:nth-child(3) { animation-delay: .22s }
-  .learn.landed .tick:nth-child(4) { animation-delay: .33s }
-  .learn.landed .tick:nth-child(5) { animation-delay: .44s }
-  .learn.landed .tick:nth-child(6) { animation-delay: .55s }
-  .learn.landed .tick:nth-child(7) { animation-delay: .66s }
-  .learn.landed .tick:nth-child(8) { animation-delay: .77s }
-  .learn.landed .tally { animation: sf-rise .4s .95s var(--ease-out) both }
-  .learn.landed .receipt { animation: sf-correct .95s 1.25s both; transform-origin: 50% 100% }
+  .learn.will-land .prompt, .learn.will-land .receipt { opacity: 0 }
+  .learn.landed .prompt { animation: sf-rise .6s var(--ease-out) both }
+  .learn.landed .receipt { animation: sf-correct .95s .4s both; transform-origin: 50% 100% }
 }
-@keyframes sf-push { from { transform: translateY(-64px) } to { transform: none } }
-@keyframes sf-pop { from { opacity: 0; transform: scale(.6) } to { opacity: 1; transform: none } }
 @keyframes breathe { 0%, 100% { opacity: .34 } 40%, 60% { opacity: 1 } }
 @keyframes sf-work { 0% { opacity: .34 } 24% { opacity: 1 } 52% { opacity: 1 } 84%, 100% { opacity: .34 } }
 @keyframes sf-rise { from { opacity: 0; transform: translateY(14px) } to { opacity: 1; transform: none } }

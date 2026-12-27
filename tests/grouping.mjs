@@ -114,15 +114,11 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   const shared = group(list, 'Several streams').locator('article')
   assert.deepEqual(await labels(shared, 3), ['Decision #2 · Exports are CSV first'])
   await shared.getByText(billing + ', ' + search, { exact: true }).waitFor()
-  // Proposals have no features yet. Their boxes follow the order on screen: newest first.
+  // Review member submissions individually. Only v1 imports support bulk acceptance.
   assert.deepEqual(await labels(group(list, 'Unassigned'), 3), ['Decision #5 · Round to two places',
     'Decision #4 · Charge tax by delivery address', 'Decision #3 · Keep one currency per account'])
-  const boxes = list.locator('article input[type=checkbox]')
-  await boxes.nth(0).click()
-  await page.locator('.bulk').getByText('1 of 2 selected').waitFor()
-  await boxes.nth(1).click({ modifiers: ['Shift'] })
-  await page.locator('.bulk').getByText('2 of 2 selected').waitFor()
-  await page.locator('.bulk').getByRole('button', { name: 'Clear', exact: true }).click()
+  assert.equal(await list.locator('article input[type=checkbox]').count(), 0)
+  assert.equal(await list.getByRole('button', { name: 'Approve', exact: true }).count(), 2)
   await shot(page, 'grouped-decisions')
   await page.getByLabel('Decision status').selectOption('proposed')
   await page.waitForFunction(() => document.querySelectorAll('.page-body article').length === 2)

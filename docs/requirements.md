@@ -1,4 +1,4 @@
-# Subfloor Next 0.4.0-alpha.29 requirements checklist
+# Subfloor Next 0.4.0-alpha.30 requirements checklist
 
 The conversation defines the scope. A replacement should preserve earlier terms that still apply. Each row says where to look and what would demonstrate the result.
 
@@ -146,12 +146,12 @@ These are the delivery paths to compare with the original Subfloor. Preserve the
 
 | ID | Status | Requirement | Where to find it | How to check it and what remains |
 | --- | --- | --- | --- | --- |
-| P01 | Available | Keep project decisions as shared working memory. | Decisions → Review decisions | Up to 20 relevant decisions enter the prompt. Admins can compare the full project, check what a replacement left out and combine selected decisions. The new wording carries feature links forward. Originals stay in history. A changed source invalidates the draft. |
-| P02 | Available | Let users propose project decisions without gating ordinary work. | Decisions, chat, Check in | Members propose and admins accept. Jev can learn to note routine submissions with Undo. Refinements, exceptions and conflicts it flags wait for admin review even during bulk acceptance. They stay open when the original is replaced. A Later proposal cannot retire a decision in force now. |
-| P03 | Available | Keep personal preferences distinct from project rules. | Settings and private conversations | Preferences belong to one login. A one-off instruction stays in that chat. There is no competing personal decision log. |
+| P01 | Available | Keep current project and feature decisions as shared working memory. | Chats, Decisions | With Jev enabled, capture lasting choices in up to 280 characters. Keep the 20 highest-impact current items per scope. At 60% confidence that the meaning changes, the research model combines the affected items once. Approval replaces the originals together. |
+| P02 | Available | Let users propose shared decisions without blocking work. | Chats, Decisions → Proposed | Admins approve or reject shared chat proposals. In their own chat they can defer to Decisions. The review shows current items and pending proposals. Reject retires a current item immediately and provides feedback to Jev. |
+| P03 | Available | Keep personal preferences distinct from project rules. | Chats, Decisions → My preferences | With Jev enabled, lasting preferences follow one login across projects. Up to 20 take effect automatically. A one-off instruction stays in that chat. Feedback is optional. |
 | P04 | Retired | Maintain separate seed, lesson and stance records. | Memory decision | Keep lasting decisions, skill procedures and relevant project docs. Legacy experiments stay out of routine agent context. |
 | P05 | Available | Save and read durable project documents and specs. | Docs or chat → Save to Docs | Save Markdown from a reply or attachment. Project members can reopen it after the proof copy expires. A new project starts empty. |
-| P06 | Available | Default the roadmap to Kanban and make scope reusable. | Roadmap → feature | Add a feature, acceptance criteria, linked specs and related decisions. Launch a scoped chat or Team sprint from the feature. |
+| P06 | Available | Default the roadmap to Kanban and make scope reusable. | Roadmap → feature | Add a feature, acceptance criteria and linked specs. View related decisions. Launch a scoped chat or Team sprint from the feature. |
 | P07 | Available | Prevent one oversized Core Platform stream. | Roadmap → Add feature or Split stream | Compare suggestions by purpose and example features. In Team, ask PLN for an editable split of a stream of any size. Manual grouping works in either mode. No model or new stream is required. |
 | P08 | Available | Track blockers and project issues. | Flags and Roadmap | Link flags, file them in a stream, say who is next, change their status, add dependencies and check cycle prevention and conflicting edits. |
 | P09 | Partial | Preserve the planning depth of established Subfloor projects. | Docs and Roadmap | Shared planning records, bounded document history, private reviews of saved specs, frozen sprint specs and dependent work units are available. Larger task networks and integrated branch management remain open. |

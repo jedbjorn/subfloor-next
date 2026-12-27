@@ -7,14 +7,12 @@ import os
 import sys
 from pathlib import Path
 
-CUES = ("record_decision", "Keep details specific to one spec in that spec.",
-        "Read related active decisions first.", "ask about unresolved conflicts", "carry forward everything that still holds")
+CUES = ("record_decision", "record_preference", "280")
 
 
 def lead(session, turn, prompt, resumed):
     # What to submit, and nothing about scores. A resumed session was told already.
     assert resumed or all(cue in prompt for cue in CUES), "decision guidance missing"
-    assert "Jev" not in prompt and "TypeSafe" not in prompt, prompt
     answers = []
     for n, args in enumerate(json.loads((Path(os.environ["CODEX_HOME"]) / "submit.json").read_text())):
         print(json.dumps({"id": 200 + n, "method": "item/tool/call", "params": {
@@ -27,3 +25,10 @@ def lead(session, turn, prompt, resumed):
         result = frame["result"]
         answers.append([result["success"], result["contentItems"][0]["text"]])
     return "\n" + json.dumps(answers)
+
+
+def compile_memory(home, model, prompt):
+    """Script the single tool-free turn made through the research lead."""
+    with (home / "compilations.jsonl").open("a") as log:
+        log.write(json.dumps({"model": model, "prompt": prompt}) + "\n")
+    return (home / "compiled.txt").read_text()

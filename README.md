@@ -1,6 +1,6 @@
 <p align="center"><a href="https://jedbjorn.github.io/subfloor-next/"><img src="docs/brand/readme-banner.png" width="100%" alt="Subfloor Next. Your team has perfect memory now."></a></p>
 
-**Your team has perfect memory now.** You know what was done last year. Now you know why. The project keeps every decision you record, with its reason, and every teammate's agents work from it.
+**Your team has perfect memory now.** Agents start with the current decisions for the project and feature. Personal preferences follow your login across projects.
 
 Subfloor Next is a self-hosted app for building with Claude Code, Codex and OpenCode, on your own Linux server.
 
@@ -18,9 +18,9 @@ Flags, updates and removal are in [INSTALL.md](INSTALL.md). Agents installing Su
 
 ## What you get
 
-- **Decisions, not a memory file.** A person settles it, in one sentence with its reason. A new decision replaces the old one, and the old one stays readable, so you can follow how you got here. The ones that matter are there when an agent starts; it looks up the rest.
+- **Decisions from chat.** Tell an agent what future work should follow. A project admin approves shared decisions in their own chat or in Decisions. Private preferences take effect automatically.
 - **One memory for the team.** Every member's agents read the same roadmap, specs, docs, decisions and flags. Chats and accounts stay each person's own.
-- **It learns, with Jev.** Optional: [Jev](docs/workspace.md#decisions-and-documents), a small decision model from TypeSafe, learns when it can stop asking you, with Undo. It runs on your own TypeSafe key and sees the chat around each decision.
+- **Optional chat memory.** [Jev](docs/workspace.md#decisions-and-documents) scores lasting choices and flags changes for a single rewrite. TypeSafe receives relevant chat context using the server owner’s key. Review current items and leave feedback when you want to.
 - **Roles.** Each chat has one job and a code: `PLN` plans, `DEV` builds, `REV` reviews. `ADM` sets up the project, `OPS` the servers.
 - **Sprints with verification.** A planner cuts the work into units. Developers build in their own worktrees; your checkout is left alone. Your checks run, an independent reviewer judges the evidence, and you decide what merges.
 - **Your harnesses.** Claude Code, Codex and OpenCode, on your own accounts. Everyone uses OpenCode with their own provider keys.

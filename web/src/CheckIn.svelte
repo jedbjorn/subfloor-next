@@ -21,10 +21,7 @@
   import LimitPause from './LimitPause.svelte'
   import { now } from './clock.svelte'
   import { workLabel } from './delivery'
-  import { featureLabel, reference } from './references'
-  import DecisionActions from './DecisionActions.svelte'
-  import Deferred from './Deferred.svelte'
-  import DecisionText from './DecisionText.svelte'
+  import { featureLabel } from './references'
   import CardOutcome from './CardOutcome.svelte'
   import Telescope from '@lucide/svelte/icons/telescope'
   import { counts, researchTitle, researchLabel, type ResearchRun } from './research'
@@ -52,9 +49,6 @@
     { key: 'recent', title: 'Recent issues', empty: 'No blocked or failed runs.' },
   ]
   let items = $state.raw<CheckIn>()
-  // A proposal can belong to a different project than the current workspace.
-  let reviewing = $state<{ project: string; proposal: string }>()
-  let reviewProject = $derived(ws.data?.projects.find(p => p.id === reviewing?.project && p.role === 'admin'))
   let running = $state.raw<ResearchRun[]>([])
   let error = $state('')
   let saving = $state('')
@@ -107,11 +101,6 @@
     const conversation = wait.from_conversation ?? wait.conversation_id
     if (!conversation) return
     visit({ role, conversation_id: conversation, project_id: wait.project_id, id: '' } as CheckItem)
-  }
-
-  function openAsked(conversation: string, project: string) {
-    leave?.()
-    ws.openThread(conversation, undefined, project)
   }
 
   // The chat that asked, or a new one with that role when it is gone: its
@@ -233,7 +222,7 @@
     <section aria-label={group.title}>
       <h3 class="row">
         {#if group.key === 'questions'}<Status state="you" size="heading" decorative written label=""/>{/if}
-        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) + (items.decisions?.length ?? 0) + (items.cards?.length ?? 0) + (items.launches?.length ?? 0) + (items.asked?.reduce((n, a) => n + a.count, 0) ?? 0) : 0)}</span>
+        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) + (items.cards?.length ?? 0) + (items.launches?.length ?? 0) + (items.asked?.reduce((n, a) => n + a.count, 0) ?? 0) : 0)}</span>
         {#if group.key === 'recent'}<small class="dim">Last 24 hours</small>{/if}
       </h3>
       {#if rows.length < total}
@@ -326,26 +315,6 @@
         {/each}
       {/if}
       {#if group.key === 'questions'}
-        {#each items.decisions ?? [] as asked (asked.id)}
-          <Card as="article" class="item question decision">
-            <div class="row wrap meta small dim">
-              <span class="row source"><FolderGit2 size={14}/><strong>{asked.project_name}</strong></span>
-              <span class="row"><span>Decision</span>
-                <time datetime={asked.created_at} title={timestamp(asked.created_at, true)}>{timestamp(asked.created_at)}</time></span>
-            </div>
-            <h4 class="row"><Status state="you" label="Your call" size="dense" decorative/> {reference(asked, 'Decision')}</h4>
-            <DecisionText title={asked.title} decision={asked.decision}/>
-            <div class="row wrap actions">
-              <DecisionActions id={asked.id} name={'Decision #' + asked.number} decision={asked.decision}
-                review={() => reviewing = { project: asked.project_id, proposal: asked.id }}/>
-              {#if asked.conversation_id}
-                <button class="link" onclick={() => openAsked(asked.conversation_id!, asked.project_id)}>Open chat <ArrowRight size={14}/></button>
-              {/if}
-            </div>
-          </Card>
-        {/each}
-      {/if}
-      {#if group.key === 'questions'}
         {#each items.messages ?? [] as wait (wait.thread_id)}
           <Card as="article" class="item question thread">
             <div class="row wrap meta small dim">
@@ -426,7 +395,7 @@
           </div>
         </Card>
       {:else}
-        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length || items.decisions?.length || items.cards?.length || items.launches?.length || items.asked?.length)}<p class="dim small">{group.empty}</p>{/if}
+        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length || items.cards?.length || items.launches?.length || items.asked?.length)}<p class="dim small">{group.empty}</p>{/if}
       {/each}
     </section>
   {/each}
@@ -451,16 +420,6 @@
   <Button onclick={() => ws.refresh()}>Try again</Button>
 {:else}
   <p class="small dim" role="status">Loading your work…</p>
-{/if}
-
-{#if reviewing && reviewProject}
-  {const project = $derived(reviewProject)}
-  {const proposal = $derived(reviewing.proposal)}
-  <Deferred label="Review decisions" load={() => import('./DecisionReview.svelte')} close={() => reviewing = undefined}>
-    {#snippet children(DecisionReview)}
-      <DecisionReview {project} {proposal} close={() => reviewing = undefined}/>
-    {/snippet}
-  </Deferred>
 {/if}
 
 <style>

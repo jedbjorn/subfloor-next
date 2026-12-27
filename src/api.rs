@@ -259,22 +259,26 @@ pub async fn state(
     .await?;
     let (cid, threads, agent_work) = chat_index(&app, &login, pid, selected, None).await?;
     let agent_history = crate::team::histories(db, pid, &login).await?;
+    let personal = sqlx::query_scalar::<_, Value>(
+        "SELECT jsonb_build_object('id',id,'body',body,'positive',positive)
+         FROM preferences WHERE login=$1 AND active ORDER BY impact DESC,created_at DESC",
+    )
+    .bind(&login)
+    .fetch_all(db)
+    .await?;
     let decisions = sqlx::query_scalar::<_, Value>(
-        "SELECT to_jsonb(d)-'later_changed'||jsonb_build_object('number',n.number,'title',decision_title(d.body),
+        "SELECT to_jsonb(d)-ARRAY['later_changed','feedback_at','sources','impact','rejected','memory_feature']||jsonb_build_object('number',n.number,'title',decision_title(d.body),
              'author',credit(d.author,NULL,(SELECT sole_member($1)),$3),
              'accepted_by',credit(nullif(d.accepted_by,d.author),NULL,(SELECT sole_member($1)),$3),
              'imported',EXISTS(SELECT FROM legacy_items l JOIN legacy_imports i ON i.id=l.import_id
                  WHERE l.kind='decision' AND l.id=d.id AND i.undone_at IS NULL),
              'replaces',coalesce(CASE WHEN d.supersedes IS NOT NULL THEN decision_replaces_refs(d.id) END,'[]'),
-             -- Most have no links: up to 500 of these are read on every change.
              'features',coalesce(CASE WHEN d.supersedes IS NOT NULL OR EXISTS(SELECT FROM feature_decisions WHERE decision_id=d.id)
                  OR EXISTS(SELECT FROM decision_links WHERE decision_id=d.id) THEN decision_feature_refs(d.id) END,'[]'))
-             ||jsonb_strip_nulls(jsonb_build_object('submission',
-                 decision_submission_item(d.id,$2)-ARRAY['body','replaces','features','later']))
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          JOIN members m ON m.project_id=d.project_id AND m.login=$2
          WHERE d.project_id=$1 AND d.status IN ('active','proposed')
-         ORDER BY d.created_at DESC,n.number LIMIT 500",
+         ORDER BY d.created_at DESC,n.number",
     )
     .bind(pid)
     .bind(&login)
@@ -304,7 +308,6 @@ pub async fn state(
     let (now, questions, mark, retained) = sqlx::query_as::<_, (i64, i64, String, Vec<Uuid>)>(
         "SELECT run_ms(clock_timestamp()),count(*)+(SELECT count(*) FROM pending_questions WHERE owner_login=$1)
              +(SELECT count(*) FROM waiting_questions WHERE owner_login=$1)
-             +(SELECT count(*) FROM waiting_decisions WHERE login=$1)
              +(SELECT count(*) FROM waiting_cards WHERE login=$1)
              +(SELECT count(*) FROM waiting_launches WHERE login=$1),
              -- Changes with any of their questions, so a client reads those only then.
@@ -330,7 +333,7 @@ pub async fn state(
     };
     Ok(Json(
         json!({"build":crate::server_update::running(),"update_result":update_result,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,"agent_history":agent_history,"agent_work":agent_work,
-        "decisions":decisions,"team_work":team_work,"release":release,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
+        "personal_preferences":personal,"decisions":decisions,"team_work":team_work,"release":release,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
         "commands_default":crate::commands::server_default(db).await?,
         "server_defaults":crate::server_defaults::shown(db).await?,
@@ -1611,150 +1614,79 @@ pub struct Decision {
     pub(crate) supersedes: Option<Uuid>,
 }
 
-// The caller holds the same project lock as feature editors. Publish first
-// so only competing proposals become obsolete. All changes commit together.
-// `ended` is what a shell's submission of it is recorded as (`decisions`).
-pub(crate) async fn publish(
-    tx: &mut Transaction<'_, Postgres>,
-    pid: Uuid,
-    id: Uuid,
-    login: &str,
-    ended: crate::decisions::Published,
-) -> Api<()> {
-    // Also covers bulk acceptance and older clients. Consolidation publishes
-    // fresh, reviewed wording, never the incomplete proposal itself.
-    if sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT FROM decisions WHERE id=$1 AND project_id=$2
-         AND status='proposed' AND decision_review(id) IS NOT NULL)",
-    )
-    .bind(id)
-    .bind(pid)
-    .fetch_one(&mut **tx)
-    .await?
-    {
-        return Err(conflict(
-            "Review this change with the related decisions before publishing.",
-        ));
-    }
-    // A hand-written proposal has no submission or Jev review. Its
-    // timing can still have changed in Filing since it was proposed.
-    if sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT FROM decisions d JOIN decisions old ON old.id=d.supersedes
-         WHERE d.id=$1 AND d.project_id=$2 AND d.status='proposed' AND d.later AND NOT old.later)",
-    )
-    .bind(id)
-    .bind(pid)
-    .fetch_one(&mut **tx)
-    .await?
-    {
-        return Err(conflict(
-            "A Later proposal cannot replace a decision in force now. Check its filing.",
-        ));
-    }
-    // Its links change features in this person's name.
+/// Serialize approval with other approvals, feedback, and roadmap edits.
+/// A chat filing already has a Jev assessment and a fixed set of originals.
+/// Old CLI and v1 submissions have no private source messages or scores.
+async fn publish(tx: &mut Transaction<'_, Postgres>, pid: Uuid, id: Uuid, login: &str) -> Api<()> {
+    let (memory,parent) = sqlx::query_as::<_, (bool,Option<Uuid>)>(
+        "SELECT memory,supersedes FROM decisions WHERE id=$1 AND project_id=$2 AND status='proposed' FOR UPDATE",
+    ).bind(id).bind(pid).fetch_optional(&mut **tx).await?
+        .ok_or_else(|| conflict("This proposal is no longer pending."))?;
     crate::teammates::acting(tx, login, None).await?;
-    // Read while it is a proposal: the links it brings, and those of the
-    // decisions it replaces.
+    if memory {
+        return crate::decisions::approve(tx, pid, id, login).await;
+    }
     let links: Vec<Uuid> = sqlx::query_scalar("SELECT feature_id FROM decision_features($1)")
         .bind(id)
         .fetch_all(&mut **tx)
         .await?;
-    let parent = sqlx::query_scalar::<_, Option<Uuid>>(
-        "UPDATE decisions SET status='active',accepted_by=$3
-         WHERE id=$1 AND project_id=$2 AND status='proposed' RETURNING supersedes",
-    )
-    .bind(id)
-    .bind(pid)
-    .bind(login)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| conflict("This proposal is no longer pending."))?;
-    let mut change = crate::decisions::Replaced::default();
     if let Some(parent) = parent {
-        // Remember only the affected edges, before the view hides retired
-        // secondary targets. Other changes to these proposals stay intact.
-        change.guarded = sqlx::query_as(
-            "SELECT d.id,r.replaces,r.replaces IS NOT DISTINCT FROM d.supersedes FROM decisions d
-             JOIN decision_replaces r ON r.decision_id=d.id
-             WHERE d.project_id=$1 AND d.status='proposed' AND decision_review(d.id) IS NOT NULL
-               AND r.replaces IN (SELECT replaces FROM decision_replaces WHERE decision_id=$2)",
-        )
-        .bind(pid)
-        .bind(id)
-        .fetch_all(&mut **tx)
-        .await?;
         sqlx::query(
             "UPDATE decisions SET status='superseded'
-             WHERE id=$1 AND project_id=$2 AND status='active' RETURNING id",
+             WHERE id=$1 AND project_id=$2 AND status='active' AND NOT memory RETURNING id",
         )
         .bind(parent)
         .bind(pid)
         .fetch_optional(&mut **tx)
         .await?
-        .ok_or_else(|| conflict("The original decision is no longer active."))?;
-        // The others it replaces, unless one is gone already.
-        change.retired = sqlx::query_scalar(
-            "WITH retired AS (
-                UPDATE decisions SET status='superseded'
-                WHERE id IN (SELECT retires FROM decision_retires WHERE decision_id=$1)
-                  AND project_id=$2 AND status='active' RETURNING id
-             ), kept AS (
-                DELETE FROM decision_retires
-                WHERE decision_id=$1 AND retires NOT IN (SELECT id FROM retired)
-             )
-             SELECT id FROM retired",
-        )
+        .ok_or_else(|| {
+            conflict("The original decision is no longer active or requires a chat submission.")
+        })?;
+    }
+    sqlx::query("UPDATE decisions SET status='active',accepted_by=$2 WHERE id=$1")
         .bind(id)
-        .bind(pid)
-        .fetch_all(&mut **tx)
+        .bind(login)
+        .execute(&mut **tx)
         .await?;
-        change.retired.push(parent);
-        // Keep flagged proposals open against the new wording. Ordinary
-        // competing proposals still go into history as before.
-        if !change.guarded.is_empty() {
-            let pending: Vec<_> = change.guarded.iter().map(|g| g.0).collect();
-            sqlx::query(
-                "UPDATE decisions SET supersedes=$1 WHERE id=ANY($2) AND supersedes=ANY($3)",
-            )
-            .bind(id)
-            .bind(&pending)
-            .bind(&change.retired)
-            .execute(&mut **tx)
-            .await?;
-            sqlx::query(
-                "WITH moved AS (
-                    DELETE FROM decision_retires r USING decisions d
-                    WHERE d.id=r.decision_id AND r.retires=ANY($2) AND d.id=ANY($3)
-                    RETURNING d.id,d.supersedes
-                 ) INSERT INTO decision_retires(decision_id,retires)
-                   SELECT id,$1 FROM moved WHERE supersedes IS DISTINCT FROM $1 ON CONFLICT DO NOTHING",
-            )
-            .bind(id)
-            .bind(&change.retired)
-            .bind(&pending)
-            .execute(&mut **tx)
-            .await?;
-        }
-        change.proposals = sqlx::query_scalar(
-            "UPDATE decisions SET status='obsolete'
-             WHERE supersedes=ANY($1) AND project_id=$2 AND status='proposed' RETURNING id",
+    let mut off = Vec::new();
+    if let Some(parent) = parent {
+        sqlx::query(
+            "UPDATE decisions SET status='obsolete' WHERE supersedes=$1 AND status='proposed'",
         )
-        .bind(&change.retired)
-        .bind(pid)
-        .fetch_all(&mut **tx)
+        .bind(parent)
+        .execute(&mut **tx)
         .await?;
-        change.links = sqlx::query_as(
-            "SELECT feature_id,decision_id FROM feature_decisions WHERE decision_id=ANY($1)",
+        off = sqlx::query_as(
+            "SELECT feature_id,decision_id FROM feature_decisions WHERE decision_id=$1",
         )
-        .bind(&change.retired)
+        .bind(parent)
         .fetch_all(&mut **tx)
         .await?;
     } else {
         crate::legacy::link_accepted(tx, pid, id).await?;
     }
-    let links: Vec<_> = links.into_iter().map(|feature| (feature, id)).collect();
-    crate::decisions::relink(tx, pid, &change.links, &links).await?;
-    crate::decisions::published(tx, id, login, ended, &change).await
+    let on: Vec<_> = links.into_iter().map(|feature| (feature, id)).collect();
+    crate::decisions::relink(tx, pid, &off, &on).await?;
+    Ok(())
+}
+
+/// Defer only one's own inline approval. The proposal stays in Decisions.
+pub async fn defer_decision(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(id): Path<Uuid>,
+) -> Api {
+    sqlx::query(
+        "UPDATE decisions d SET deferred=true FROM members m
+         WHERE d.id=$1 AND d.author=$2 AND d.memory AND d.status='proposed'
+           AND m.project_id=d.project_id AND m.login=$2 AND m.role='admin' RETURNING d.id",
+    )
+    .bind(id)
+    .bind(&login)
+    .fetch_one(&app.db)
+    .await?;
+    app.changed();
+    ok()
 }
 
 pub async fn decide(
@@ -1780,7 +1712,7 @@ async fn decide_in(
     let admin = decision_admin(tx, pid, login).await?;
     let id = propose(tx, pid, login, &d.body, d.supersedes).await?;
     if admin {
-        publish(tx, pid, id, login, crate::decisions::Published::Accepted).await?;
+        publish(tx, pid, id, login).await?;
     }
     Ok((id, admin))
 }
@@ -1856,8 +1788,7 @@ pub async fn accept(
     .bind(&login)
     .fetch_one(&mut *tx)
     .await?;
-    let ended = crate::decisions::Published::Accepted;
-    publish(&mut tx, pid, id, &login, ended).await?;
+    publish(&mut tx, pid, id, &login).await?;
     decision_receipt(&app, tx, id).await
 }
 
@@ -1896,11 +1827,10 @@ pub async fn accept_many(
     .bind(&login)
     .fetch_one(&mut *tx)
     .await?;
-    let ended = crate::decisions::Published::Accepted;
     let (mut accepted, mut skipped) = (Vec::new(), Vec::new());
     for id in ids {
         let mut item = tx.begin().await?;
-        match publish(&mut item, pid, id, &login, ended).await {
+        match publish(&mut item, pid, id, &login).await {
             Ok(()) => {
                 item.commit().await?;
                 accepted.push(id);

@@ -43,8 +43,7 @@ export async function planning(page, shot) {
     if (link) {
       await dialog.locator('summary').filter({ hasText: 'Blockers' }).click()
       await dialog.getByRole('checkbox', { name: 'Check arithmetic' }).check()
-      await dialog.locator('summary').filter({ hasText: 'Decisions' }).click()
-      await dialog.getByRole('checkbox', { name: /free of third-party/ }).check()
+      assert.equal(await dialog.locator('summary').filter({ hasText: 'Decisions' }).count(), 0)
     }
     await submit('Add feature')
     await button('Feature #' + number + ' · ' + name).waitFor()
@@ -55,7 +54,7 @@ export async function planning(page, shot) {
   await button('Feature #2 · Add calculator UI').dragTo(column('in_progress'))
   await column('in_progress').getByText('Add calculator UI').waitFor()
   await button('Feature #2 · Add calculator UI').click()
-  await dialog.getByText(/free of third-party/).waitFor()
+  assert.equal(await dialog.getByText(/free of third-party/).count(), 0)
   const oldLink = page.url()
   await field('Link document').selectOption({ label: 'Doc #1 · Calculation notes · revision 1' })
   await submit('Link document')
@@ -101,7 +100,7 @@ export async function planning(page, shot) {
 
   await page.goto(oldLink)
   await dialog.getByText('Spec #3 · Calculator spec · revision 2', { exact: true }).waitFor()
-  await dialog.getByText(/free of third-party/).waitFor()
+  assert.equal(await dialog.getByText(/free of third-party/).count(), 0)
   await submit('Edit feature')
   assert.equal(await featureStatus.inputValue(), 'in_progress')
   assert.equal(await field('Stream').locator('option:checked').innerText(), 'Stream #3 · Interface')
@@ -131,5 +130,5 @@ export async function planning(page, shot) {
   await close()
   await board().selectOption('')
   await button('Chats').click()
-  console.log('✓ Saved answers and Markdown, linked specs, Kanban, bulk split, dependencies, decisions, flags and deep links')
+  console.log('✓ Saved answers and Markdown, linked specs, Kanban, bulk split, dependencies, project decision isolation, flags and deep links')
 }
