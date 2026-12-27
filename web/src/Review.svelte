@@ -10,6 +10,11 @@
   import HelperReceipt from './HelperReceipt.svelte'
   import Timeline from './Timeline.svelte'
   import Dialog from './Dialog.svelte'
+  import HistoryAction from './HistoryAction.svelte'
+  import SprintMerges from './SprintMerges.svelte'
+  import { mergeSettings } from './mergeSettings.svelte'
+  import { pullRequests } from './pullRequests.svelte'
+  import Hold from './Hold.svelte'
   import Leftovers from './Leftovers.svelte'
   import { changedDev, outcome, workLabel } from './delivery'
   import { featureLabel } from './references'
@@ -23,6 +28,7 @@
   import MergeAction from './MergeAction.svelte'
   import { Button, Card, Picker } from './lib/ui'
   let { run, runs }: { run: Run; runs: Run[] } = $props()
+  $effect(() => { if (ws.project && run.delivery) mergeSettings.load(ws.project.id) })
   let files = $derived(parseDiff(run.diff))
   let approved = $derived(run.git_handoff && run.delivery?.rounds.at(-1))
   let canCheck = $derived(run.kind === 'build' || run.delivery?.stage === 'concluded')
@@ -61,6 +67,27 @@
       <Button aria-haspopup="dialog" onclick={() => handoff = run.id}><GitBranch size={14}/> Git handoff</Button>
     {/if}
   </div>
+  {#if run.board}
+    <div class="row wrap small">
+      {#if run.board.history}<span class="dim">Finished history</span>{/if}
+      {#if run.board.replaced_by}
+        {const next = $derived(run.board.replaced_by)}
+        <button class="link" onclick={() => ws.openThread(next.conversation_id, next.id)}>Replaced by Sprint #{next.number}</button>
+      {/if}
+      <HistoryAction board={run.board}/>
+    </div>
+  {/if}
+  {#if run.delivery && !run.delivery.bot_pr}
+    <div class="row wrap small controls">
+      {#if mergeSettings.github && (run.kind === 'sprint' || run.delivery.agreed) && (active(run.status) || pullRequests.byRun[run.id]?.state === 'open')}
+        {#key run.id}<SprintMerges run={run.id} merging={run.delivery.stage === 'merging'}/>{/key}
+      {/if}
+      {#if active(run.status) && !run.cancel_requested && !run.work_ref?.unit}
+        {#if run.on_hold}<span class="dim">Work paused</span>{/if}
+        {#key run.id}<Hold {run}/>{/key}
+      {/if}
+    </div>
+  {/if}
   {#if run.leftovers}<Leftovers run={run.id} leftovers={run.leftovers}/>{/if}
   {#if run.feature_ref || run.feature_id}
     <div class="scope">
@@ -120,16 +147,22 @@
         <h3 class="grow">Verification · {run.dev}</h3>
         <RunStatus {run} {...outcome(run, changedDev(run, ws.project!))} written/>
       </div>
-      {#if run.progress}<p>{run.progress}</p>{/if}
+      {#if run.check_advice}
+        <p class="warn">Unverified. {run.check_advice}</p>
+        <details>
+          <summary>Original message at completion</summary>
+          <p>{run.progress}</p>
+        </details>
+      {:else if run.progress}<p>{run.progress}</p>{/if}
       {#if run.packs.length}<p>Add-ons · {run.packs.join(', ')}</p>{/if}
       {#if run.kind === 'sprint'}<p>Independent review off</p>{/if}
       {#if run.worktree_may_be_newer}
         <p class="warn">The worktree may have changed since this run.</p>
       {/if}
-      {#if changedDev(run, ws.project!)}
+      {#if changedDev(run, ws.project!) && !run.check_advice}
         <p class="warn">The dev target changed. Recheck on the current target.</p>
       {/if}
-      {#if run.verify}<code>$ {run.verify}</code>{:else}<span class="warn">No verification command configured.</span>{/if}
+      {#if run.verify}<code>$ {run.verify}</code>{:else}<span class="warn">No verification command was configured at launch.</span>{/if}
       <CheckReceipts checks={run.checks}/>
       {#if run.checks?.length}
         <p>Candidate tree · <code>{run.checks[0].tree}</code> · Environment {run.environment_revision}</p>
@@ -185,6 +218,7 @@
 
 <style>
   .handoff { display: contents }
+  .controls:empty { display: none }
   .handoff :global(dialog) { width: min(660px, 94vw) }
   .picker { flex-basis: 210px }
   .scope, .scope .link { white-space: normal; overflow-wrap: anywhere; text-align: left }

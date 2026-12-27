@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkLabel, concluded, liveRound, matchesWork, outcome, plannerOf, prerequisites, roundName, routeWhy, turnCount, turnText, workLabel } from '../src/delivery.ts'
+import { recordedExecution } from '../src/timing.ts'
+import { boardColumn, boardTitle, checkLabel, concluded, liveRound, matchesWork, outcome, plannerOf, prerequisites, roundName, routeWhy, turnCount, turnText, workLabel } from '../src/delivery.ts'
 import type { Delivery, Status, WorkUnit } from '../src/api.ts'
 
 test('work search uses the stored assignment number, even with ambiguous scope and prompt text', () => {
@@ -137,4 +138,40 @@ test('A step on a fallback says why', () => {
   assert.equal(routeWhy('Codex sol is at 90% usage or more. Using Claude Code opus, the next fallback.'), 'fallback at the reserve')
   assert.equal(routeWhy('Codex sol is not available. Using Claude Code opus, the next default.'), 'fallback')
   assert.equal(routeWhy('Primary usage unavailable. Kept the chosen lead.'), '')
+})
+
+test('board titles keep bracketed text and complete labels, including a cut-off destination', () => {
+  const title = 'Keep [old] before [Feature #4 · Median](?feature=test) and [docs](https://example.test/a_(b)) [draft]'
+  const run = { kind: 'sprint', work_ref: { id: 'one', number: 12, title } } as const
+  assert.equal(boardTitle(workLabel(run)), 'Sprint #12 · Keep [old] before Feature #4 · Median and docs [draft]')
+  assert.equal(boardTitle('Unit 3 · [Use [3] options](help/path) and [more](https://example.test/cut…'), 'Unit 3 · Use [3] options and more')
+  assert.equal(boardTitle('One [label]('), 'One label')
+  assert.equal(boardTitle('[not a link] (see below) and [unfinished'), '[not a link] (see below) and [unfinished')
+  assert.equal(boardTitle('A [doc](<file).pdf> "release copy)") after'), 'A doc after')
+  assert.equal(run.work_ref.title, title)
+  for (const q of ['#12', 'Median', 'example.test']) assert(matchesWork(q, run))
+})
+
+test('filing never outranks current work or actions and never implies success', () => {
+  const moved = { root: 'work', history: true, token: 'stop' }
+  assert.equal(boardColumn('cancelled', undefined, false), 'Finished')
+  for (const status of ['failed', 'blocked'] as const) {
+    assert.equal(boardColumn(status, undefined, false), 'Needs attention')
+    assert.equal(boardColumn(status, moved, false), 'Finished')
+    for (const request of ['question', 'answer', 'merge', 'paused'] as const)
+      assert.equal(boardColumn(status, { ...moved, request }, false), 'Needs attention')
+  }
+  assert.equal(boardColumn('running', moved, false), 'Running')
+  assert.equal(boardColumn('running', moved, true), 'Needs attention')
+  assert.equal(boardColumn('queued', moved, false), 'Queued')
+})
+
+test('compact duration agrees with Review and omits unavailable timing', () => {
+  const clock = { started_ms: 1000, ended_ms: 61000, interrupted: false }
+  assert.equal(recordedExecution(clock), '1m execution')
+  assert.equal(recordedExecution({ ...clock, wait_ms: 2000 }), '58s AI time')
+  assert.equal(recordedExecution({ ...clock, ended_ms: 1250 }), '<1s execution')
+  for (const missing of [undefined, null, { ...clock, started_ms: null }, { ...clock, ended_ms: null },
+    { ...clock, interrupted: true }, { ...clock, ended_ms: 900 }, { ...clock, wait_ms: 70000 }])
+    assert.equal(recordedExecution(missing), undefined)
 })

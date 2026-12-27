@@ -1650,10 +1650,7 @@ async fn execute(
     } else if result.verified {
         ("verified", format!("{} dev check passed", a.dev))
     } else if a.kind == "sprint" {
-        (
-            "blocked",
-            "Configure a dev check and retry to verify the sprint.".into(),
-        )
+        ("blocked", "No dev check ran for this sprint.".into())
     } else {
         ("complete", "Candidate ready for review · unverified".into())
     };

@@ -66,7 +66,7 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
             'id',r.id,'project_id',r.project_id,'project_name',p.name,
             'conversation_id',r.conversation_id,'title',left(r.title,640),'role',coalesce(st.seat,r.role),
             'work_ref',w.work_ref,'feature_ref',w.feature_ref,
-            'kind',r.kind,'status',r.status,'progress',left(r.progress,240),
+            'kind',r.kind,'status',r.status,'progress',left(work_progress(r.kind,r.status,r.progress,r.project_id),240),
             'lane',CASE WHEN r.status='running' AND team_size(p.mode,coalesce(st.seat,r.role))>1
                 THEN CASE WHEN st.seat IS NOT NULL THEN st.lane ELSE t.lane END END,
             'setup',CASE WHEN r.role='ADM' THEN (SELECT true FROM runs t

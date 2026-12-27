@@ -183,7 +183,7 @@ export async function live(page, browser, shot) {
   await card.getByText('Job follow-up',{exact:true}).waitFor()
   await card.getByLabel('Check passed',{exact:true}).waitFor()
   assert.equal(await card.count(),1)
-  await card.getByRole('button',{name:'Review run'}).click()
+  await card.getByRole('button').click()
   await page.getByLabel('Select run').waitFor()
   const selected = await page.getByLabel('Select run').locator('option:checked').innerText()
   assert.match(selected, /^Sprint #\d+ · /)

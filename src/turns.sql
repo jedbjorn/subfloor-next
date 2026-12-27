@@ -14,7 +14,12 @@ WITH selected AS MATERIALIZED (
        (($4 IS NOT NULL AND r.kind=$4 AND r.job_parent IS NULL) OR ($4 IS NULL AND r.conversation_id=$1))
  ORDER BY CASE WHEN $4 IS NULL THEN 0
                WHEN r.job_wake='pending' OR coalesce(f.status,r.status) IN ('running','queued') THEN 0
-               WHEN coalesce(f.status,r.status)='blocked' THEN 1 ELSE 2 END,
+               WHEN (coalesce(f.status,r.status) IN ('failed','blocked','cancelled') OR r.job_wake='skipped')
+                 AND board_stop(r.id,$2,$3)->>'history'='false' THEN 1
+               -- A finished candidate with a pending merge still needs its row.
+               WHEN EXISTS(SELECT FROM pull_requests p WHERE p.run_id=r.id AND p.state='open'
+                    AND (p.approved_tree IS NOT NULL OR NOT p.draft)) THEN 1
+               ELSE 2 END,
           r.created_at DESC,r.id DESC LIMIT 50
 ), page AS (
  SELECT r.id,r.lane,(r.reserve_held AND r.status='blocked') AS reserve_held,q.request_id,r.mixed_helpers,u.cached_input_tokens,r.skills,r.feature_id,w.work_ref,w.feature_ref,r.workload,r.provider,r.model_override,r.context_stats,r.model,r.effort,r.kind,r.conversation_id,r.created_at,r.finished_at,r.status,r.progress,r.on_hold,r.worktree,
@@ -125,6 +130,16 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
 ),'role_messages',CASE WHEN $4 IS NULL THEN role_message_items(page.id,$3) END
  -- What the role proposed to start in this turn (`launch`).
  ,'launch',CASE WHEN $4 IS NULL THEN launch_proposal_item(page.id) END
+ -- A plain plan can be edited before launch. The reply remains the source.
+ ,'plan_sprint',CASE WHEN $4 IS NULL AND page.kind='ask' THEN (
+    SELECT jsonb_build_object('id',s.id,'conversation_id',s.conversation_id)
+    FROM plan_sprints l JOIN runs s ON s.id=l.sprint JOIN conversations c ON c.id=s.conversation_id
+    WHERE l.reply=page.id AND c.project_id=$2 AND c.owner_login=$3 AND s.kind='sprint') END
+ ,'check_advice',CASE WHEN page.kind='sprint' AND page.status='blocked' AND page.verify=''
+     THEN nullif(work_progress(page.kind,page.status,page.progress,$2),page.progress) END
+ ,'board',CASE WHEN page.kind<>'ask' AND
+     (page.status IN ('failed','blocked','cancelled') OR page.job_followup IS NOT NULL OR page.job_wake='skipped')
+     THEN board_stop(coalesce(page.job_parent,page.id),$2,$3) END
  -- What the person added to it (`files`).
  ,'files',CASE WHEN $4 IS NULL THEN chat_file_items(page.id,NULL) END
  -- The role it offered to take the work to (`handoff`).
