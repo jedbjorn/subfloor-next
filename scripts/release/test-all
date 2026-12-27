@@ -48,6 +48,9 @@ def main():
     parser.add_argument("suites", nargs="*", metavar="SUITE")
     args = parser.parse_args()
     os.chdir(ROOT)
+    # npm opts into Node's compile cache separately from npm_config_cache.
+    # The host build and suites must leave the guest's shared /tmp alone.
+    os.environ["NODE_DISABLE_COMPILE_CACHE"] = "1"
     together, alone = listed()
     if args.suites:
         together, alone = [s for s in args.suites if s not in alone], [s for s in args.suites if s in alone]
