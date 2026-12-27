@@ -14,10 +14,29 @@ $$;
 
 -- The scheduler and agent_work use the same assignment rules. PLN returns
 -- for the conclusion, pinned to the originating chat as before.
-ALTER FUNCTION assignment_lane(runs,runs,conversations) RENAME TO named_assignment_lane;
-CREATE FUNCTION assignment_lane(r runs,e runs,c conversations) RETURNS integer LANGUAGE sql STABLE AS $$
-    SELECT CASE WHEN e.temporary_mini AND r.seat IS DISTINCT FROM 'PLN' THEN NULL
-                ELSE named_assignment_lane(r,e,c) END
+-- Replace in place so the existing work_activity view keeps the same
+-- function reference and sees this rule for a queued DEV launch too.
+CREATE OR REPLACE FUNCTION assignment_lane(r runs,e runs,c conversations) RETURNS integer LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN (e.temporary_mini AND r.seat IS DISTINCT FROM 'PLN')
+            OR (r.parent_run IS NOT NULL AND r.seat IS NULL)
+        THEN NULL ELSE coalesce(r.lane,
+          CASE WHEN r.parent_run IS NULL OR r.seat=c.role THEN c.lane END,
+          -- Siblings share an assignment, parallel units have their own
+          -- envelopes. Continuing a stopped unit keeps its previous seats.
+          (SELECT s.lane FROM runs s WHERE s.parent_run=r.parent_run AND s.seat=r.seat
+              AND s.lane IS NOT NULL ORDER BY s.created_at DESC,s.id DESC LIMIT 1),
+          CASE WHEN e.sprint_item IS NOT NULL THEN (
+            SELECT s.lane FROM runs earlier JOIN runs s ON s.parent_run=earlier.id
+            WHERE earlier.conversation_id=c.id AND earlier.sprint_item=e.sprint_item
+              AND s.seat=r.seat AND s.lane IS NOT NULL
+            ORDER BY s.created_at DESC,s.id DESC LIMIT 1) END,
+          CASE WHEN r.seat='PLN' THEN e.planner_lane END,
+          -- An agreed launch belongs to the actual agent that proposed it.
+          (SELECT coalesce(origin.lane,source.lane) FROM launch_proposals p
+            JOIN runs origin ON origin.id=p.run_id JOIN conversations source ON source.id=origin.conversation_id
+            WHERE p.launched_run=e.id AND source.role=r.seat AND source.project_id=c.project_id
+              AND source.owner_login=c.owner_login LIMIT 1)
+        ) END
 $$;
 
 -- A subagent belongs to its originating numbered shell, even across a

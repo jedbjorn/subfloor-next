@@ -415,9 +415,33 @@ def exercise(h, project, fresh):
     api("server/turns", {"turns": None})
     print("✓ Busy DEV and REV seats and histories stayed put through the mini's build, check, independent review and repair. PLN concluded.", flush=True)
 
-    # DEV's: DEV and REV, no planner, no spec, no docs.
+    # A read-only assignment can exhaust shared capacity. A mini started
+    # directly by a numbered DEV then queues without occupying that DEV.
+    from helpers import Workers
+    h.stop()
+    h.env["SF_MAX_SUBAGENTS"] = "1"
+    h.launch()
+    workers = Workers(h)
+    held = workers.batch(project, "alongside", 1, role="PLN")
+    workers.check(held, 1, 1, "alongside", 1)
     polish = turn("DEV", "Tidy the header. Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct the header.", "go": "Go."}))
     assert [s["role"] for s in polish["launch"]["launched"]["seats"]] == ["DEV", "REV"], polish["launch"]
+    waiting = polish["launch"]["launched"]["id"]
+    until = time.monotonic() + 15
+    while time.monotonic() < until:
+        rows = sql(f"""SELECT a.state,coalesce(a.lane,0),b.running,b.outstanding
+            FROM work_activity a JOIN subagent_activity b ON a.run_id=b.work_id
+            WHERE a.run_id='{waiting}' AND a.stage='develop'""")
+        if rows:
+            break
+        time.sleep(.1)
+    assert rows == "queued|0|0|1", rows
+    state = api("state?conversation=" + polish["conversation_id"])
+    assert not next(m for m in state["mini_sprints"] if m["id"] == waiting).get("subagents")
+    assert not any(a["queued"] or a.get("work") for a in state["agent_work"] if a["role"] == "DEV")
+    workers.release("alongside0")
+    h.wait_for(held, "complete")
+    # DEV's: DEV and REV, no planner, no spec, no docs.
     docs = sql("SELECT count(*) FROM documents")
     done = h.wait_for(polish["launch"]["launched"], "verified", timeout=90)
     assert done["delivery"]["stage"] == "approved" and not done["delivery"].get("planner"), done["delivery"]

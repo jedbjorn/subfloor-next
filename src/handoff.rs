@@ -48,7 +48,7 @@ pub(crate) fn guidance(role: &str) -> String {
         ),
         "REV" => (
             "PLN",
-            "Whose work it is. You diagnose and audit; others build, and you never do, but you may use helpers to read the code or run tests. When the person wants something done about it, say once, in one line, who should take it and end your reply with the block below: DEV for a bug whose fix is clear, PLN for anything new or with something still to be decided.",
+            "Whose work it is. You diagnose and audit. Leave implementation to DEV. At the person’s direction, subagents can read code or run tests. You remain responsible for the verdict. When the person wants something done about it, say once, in one line, who should take it and end your reply with the block below. Choose DEV for a bug whose fix is clear, PLN for anything new or with something still to be decided.",
         ),
         "PLN" => (
             "DEV",

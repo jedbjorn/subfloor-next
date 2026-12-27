@@ -2,13 +2,13 @@
 //! (`subfloor_docs`), research (`research`, `research_result`), the
 //! project's records (`project_records`, `update_project_record`) and its
 //! other machines (`run_on_machine`, `machine_output`, `test_box`) and
-//! advice from another model (`consult_helper`). Which
+//! scoped subagents (`delegate_subagent`) or preset advice (`consult_helper`). Which
 //! tools a job gets, their definitions, limits, refusals and replies live
 //! here and in `documentation`, `research::tool`, `records`,
 //! `environments::broker` and `helpers`; the owner's browser
 //! (`operator_browser`) and questions to the person (`sf_question`) come
-//! last. A turn and its harness's own helpers may
-//! have several calls open at once (`Open`). A harness only carries the calls (Codex dynamic tools, Claude Code SDK MCP,
+//! last. Each turn may have several calls open at once (`Open`).
+//! A harness only carries the calls (Codex dynamic tools, Claude Code SDK MCP,
 //! OpenCode's MCP server on the key proxy).
 use super::{Job, Progress, documentation};
 use crate::{
