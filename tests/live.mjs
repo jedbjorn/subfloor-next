@@ -85,6 +85,11 @@ export async function live(page, browser, shot) {
     await shot('steering')
     await prompt.fill('reject this steering')
     await prompt.press('Enter')
+    await transcript.getByText('Not delivered', {exact:true}).waitFor()
+    await prompt.fill('Keep this draft')
+    assert(await button('Use as draft').isDisabled())
+    assert.equal(await prompt.inputValue(),'Keep this draft')
+    await prompt.fill('')
     await button('Use as draft').click()
     assert.equal(await prompt.inputValue(),'reject this steering')
     sleeping = true

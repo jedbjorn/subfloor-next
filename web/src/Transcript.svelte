@@ -277,18 +277,20 @@
               <div class="row wrap receipt">
                 <strong>{item.stage === 'repair' ? 'Repair update' : 'Live update'}
                   {item.stage === 'repair' && item.round ? '· DEV repair ' + (item.round - 1) : item.unit ? '· ' + unitLabel(item.unit, run.delivery?.units) : ''}</strong>
-                <Status state={deliveryStates[item.status]} live={false}
+                <Status state={deliveryStates[item.status]} live={false} written={retry}
                   label={{ pending: 'Queued for ' + provider, sending: 'Sending to ' + provider + '…',
                     accepted: 'Accepted by ' + provider, missed: 'Not delivered', unconfirmed: 'Delivery unconfirmed' }[item.status]}/>
                 <time class="dim" datetime={at} title={(item.accepted_at ? 'Accepted ' : 'Submitted ') + timestamp(at, true)}>{timestamp(at)}</time>
               </div>
               {#if !item.unspoken}{item.body}{/if}
-              {#if retry && !item.unspoken}
+              {#if retry}
                 <div class="row wrap recovery">
                   {#if item.status === 'unconfirmed'}<small>Check the reply before resending.</small>{/if}
-                  <button class="link" disabled={!canRestore} title={canRestore ? 'Copy this update to the composer' : 'Finish your current draft first'} onclick={() => restore(item.body)}>
-                    <CornerDownLeft size={13}/> Use as draft
-                  </button>
+                  {#if !item.unspoken}
+                    <button class="link" disabled={!canRestore} title={canRestore ? 'Copy this update to the composer' : 'Finish your current draft first'} onclick={() => restore(item.body)}>
+                      <CornerDownLeft size={13}/> Use as draft
+                    </button>
+                  {/if}
                 </div>
               {/if}
             </div>

@@ -31,11 +31,11 @@ pub(crate) async fn recover(app: &App) -> Result<()> {
     )
     .execute(&mut *tx)
     .await?;
-    // A live question of the interrupted step is closed. An update that was
-    // not delivered yet reaches the step when it goes on.
-    let waiting: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT i.id FROM run_inputs i JOIN runs r ON r.id=i.run_id
-         WHERE r.conducted AND r.status='running' AND NOT r.cancel_requested AND i.status IN ('pending','sending')",
+    // Keep only messages that never reached dispatch. IDs are local to
+    // their run. A second turn can legitimately use the same retry key.
+    let waiting: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT i.run_id,i.id FROM run_inputs i JOIN runs r ON r.id=i.run_id
+         WHERE r.conducted AND r.status='running' AND NOT r.cancel_requested AND i.status='pending'",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -46,8 +46,13 @@ pub(crate) async fn recover(app: &App) -> Result<()> {
     .bind(RESTARTED)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE run_inputs SET status='pending' WHERE id=ANY($1)")
-        .bind(waiting)
+    let (runs, inputs): (Vec<_>, Vec<_>) = waiting.into_iter().unzip();
+    sqlx::query(
+        "UPDATE run_inputs i SET status='pending' FROM unnest($1::uuid[],$2::uuid[]) AS w(run_id,id)
+         WHERE i.run_id=w.run_id AND i.id=w.id AND i.status='missed'",
+    )
+        .bind(runs)
+        .bind(inputs)
         .execute(&mut *tx)
         .await?;
     // A step that keeps taking the server down ends the work.

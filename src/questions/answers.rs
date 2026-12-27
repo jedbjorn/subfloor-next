@@ -139,7 +139,7 @@ async fn live(app: &App, due: &Due, turn: Uuid) -> Result<()> {
     .execute(&app.db)
     .await?;
     if sent.rows_affected() > 0 {
-        app.input.notify_one();
+        app.input.wake(turn);
         app.private_changed(&due.owner_login);
     }
     Ok(())
