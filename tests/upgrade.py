@@ -138,6 +138,12 @@ def check(previous, candidate, base):
                     INSERT INTO background_jobs(project_id,owner_login,request_key,label,tree,
                                                 timeout_seconds,state,finished_at)
                     VALUES ('{p}','local',gen_random_uuid(),'Earlier job','',5,'succeeded',now())""")
+        # Since alpha.29 the retention worker closes idle chats on startup.
+        # Close this completed fixture before taking the snapshot so rollback
+        # can compare every column, including closed_at, without a race.
+        if migration(164):
+            chat = value("SELECT conversation_id FROM runs WHERE prompt='Original request'")
+            call(f"conversations/{chat}/close", {})
         previous_data = fingerprint()
         launcher.install_running(candidate, env, state)
     finally:

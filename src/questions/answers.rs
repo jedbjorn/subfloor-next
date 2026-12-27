@@ -365,7 +365,7 @@ pub(crate) async fn reviewed(app: &App, run: Uuid) -> sqlx::Result<()> {
 /// What a missed question tells reviewed work.
 fn receipt(questions: &str) -> String {
     format!(
-        "Host receipt, not the person's words: no answer came in time to:\n{questions}Decide this yourself the way the person usually decides: read their active decisions with project_records first, then the superseded and obsolete ones. End your final reply with a fenced block tagged liberties holding a JSON array of these choices, for example [{{\"what\":\"Rounded totals to cents\",\"why\":\"No answer came\",\"decision\":\"Decision #4\",\"variance\":\"small: the spec leaves rounding open\"}}]. variance says how far it moves from the spec: none, small or large, and how. The question stays open: a later answer is a correction."
+        "Host receipt, not the person's words: no answer came in time to:\n{questions}Decide this yourself the way the person usually decides: read active decisions with project_records and use only current guidance for this project and the feature in scope. End your final reply with a fenced block tagged liberties holding a JSON array of these choices, for example [{{\"what\":\"Rounded totals to cents\",\"why\":\"No answer came\",\"decision\":\"Decision #4\",\"variance\":\"small: the spec leaves rounding open\"}}]. variance says how far it moves from the spec: none, small or large, and how. The question stays open: a later answer is a correction."
     )
 }
 

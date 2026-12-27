@@ -105,6 +105,7 @@
     }
     h1 { min-width: 0; font-size: 18px }
     .page-heading { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between }
+    .searching .page-heading { min-height: var(--control-height) }
     .page-actions { margin-left: auto; justify-content: flex-end; max-width: 100% }
     .page-meta, .searching .page-meta { display: contents }
     .search { grid-column: 1 / -1; grid-row: 2 }
