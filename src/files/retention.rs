@@ -3,7 +3,8 @@
 use super::{
     Actor, Api, App, Extension, Operator, Path, Postgres, State, Transaction, Uuid, conflict,
 };
-use std::time::Duration;
+use crate::Change;
+use std::{collections::BTreeSet, time::Duration};
 use tokio::sync::watch;
 
 /// A new turn also locks the conversation. Recheck in a separate statement
@@ -60,7 +61,7 @@ pub(super) async fn close(
 
 /// Check all facts again under lock. A stale candidate never changes a
 /// manual close or an intervening submission.
-async fn settle(app: &App) -> sqlx::Result<()> {
+async fn settle(app: &App, changed: &mut BTreeSet<String>) -> sqlx::Result<()> {
     let candidates: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM conversations WHERE auto_close AND closed_at IS NULL
            AND chat_ready_to_close(id) ORDER BY id LIMIT 32",
@@ -86,41 +87,37 @@ async fn settle(app: &App) -> sqlx::Result<()> {
         }
         let gone = finish(&mut tx, chat, true).await?;
         tx.commit().await?;
-        app.private_changed(&login);
+        changed.insert(login);
         purge(app, gone).await?;
     }
     Ok(())
 }
 
-async fn purge(app: &App, ids: Vec<Uuid>) -> sqlx::Result<()> {
+async fn purge(app: &App, ids: Vec<Uuid>) -> sqlx::Result<Vec<String>> {
     if ids.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let removed = super::unlink(app, ids).await;
-    sqlx::query(
-        "UPDATE chat_files SET bytes=0,purged_at=now() WHERE id=ANY($1) AND purged_at IS NULL",
+    sqlx::query_scalar(
+        "UPDATE chat_files SET bytes=0,purged_at=now() WHERE id=ANY($1) AND purged_at IS NULL
+         RETURNING owner_login",
     )
     .bind(removed)
-    .execute(&app.db)
-    .await?;
-    Ok(())
+    .fetch_all(&app.db)
+    .await
 }
 
 /// Redlines can have ended with a spec. Retry these and any unlink that
 /// was interrupted after a close, including previews and PDF text.
-async fn retry(app: &App) -> sqlx::Result<()> {
-    let gone: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT id,owner_login FROM chat_files WHERE deleted_at IS NOT NULL AND purged_at IS NULL",
+async fn retry(app: &App, changed: &mut BTreeSet<String>) -> sqlx::Result<()> {
+    let gone = sqlx::query_scalar(
+        "SELECT id FROM chat_files WHERE deleted_at IS NOT NULL AND purged_at IS NULL",
     )
     .fetch_all(&app.db)
     .await?;
-    if !gone.is_empty() {
-        purge(app, gone.iter().map(|g| g.0).collect()).await?;
-        let owners: std::collections::BTreeSet<_> = gone.into_iter().map(|g| g.1).collect();
-        for login in owners {
-            app.private_changed(&login);
-        }
-    }
+    // A failed unlink will be retried on the timer. Announcing it as a
+    // change would wake this worker and all open workspaces again.
+    changed.extend(purge(app, gone).await?);
     Ok(())
 }
 
@@ -129,15 +126,25 @@ async fn retry(app: &App) -> sqlx::Result<()> {
 pub(crate) async fn worker(app: App, mut stop: watch::Receiver<bool>) {
     let mut changes = app.events.subscribe();
     while !*stop.borrow() {
-        if let Err(e) = retry(&app).await {
+        let mut changed = BTreeSet::new();
+        if let Err(e) = retry(&app, &mut changed).await {
             eprintln!("Could not remove deleted chat files: {e}");
         }
-        if let Err(e) = settle(&app).await {
+        if let Err(e) = settle(&app, &mut changed).await {
             eprintln!("Could not check finished chats: {e}");
         }
+        // One private refresh per owner for all committed changes in the
+        // batch, even when a later chat or file could not be processed.
+        for login in changed {
+            app.private_changed(&login);
+        }
+        let state_changed = async {
+            // Text fragments cannot change a chat's eligibility.
+            while matches!(changes.recv().await, Ok(Change::Activity(_))) {}
+        };
         tokio::select! {
             _ = stop.changed() => break,
-            _ = changes.recv() => {
+            _ = state_changed => {
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 changes = app.events.subscribe();
             },

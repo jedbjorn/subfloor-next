@@ -483,6 +483,9 @@ if "\nBENCH {" in "\n" + request and not reviewing:
 _asked = prompt.split("\nActive work. You manage")[0]
 if "HOLD:" in _asked:
     hold_turn(_asked, Path(os.environ["CODEX_HOME"]))
+if "Round half up." in request and (home_dir / "holds/checkin-answer.waiting").exists():
+    # Keep the second real process observable alongside the export check.
+    hold_turn("HOLD:checkin-answer", home_dir)
 def say_halfway():
     emit("item/started",item={"type":"agentMessage","id":"halfway"})
     emit("item/completed",item={"type":"agentMessage","id":"halfway","phase":"commentary","text":"I’m halfway there."})

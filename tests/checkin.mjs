@@ -8,7 +8,7 @@ import { pickModel, modelValue, keepUsual } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
-const { project, other, active, draft, question, stalled, socket, host, login, activity } = JSON.parse(json)
+const { project, other, active, draft, question, stalled, socket, host, login, activity, releaseAnswer } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
 const servers = []
 async function api(path, body, origin = local) {
@@ -290,7 +290,7 @@ async function checkIn() {
   await waiting.waitFor({state:'detached'})
   await trigger.click()
   await panel.getByText('No questions waiting.').waitFor()
-  await row('Plan tax rounding').getByLabel(/running|complete/i).waitFor()
+  await row('Plan tax rounding').getByLabel(/running/i).waitFor()
   assert.equal(await row('Plan tax rounding').getByLabel(/queued/i).count(), 0)
   await row('Check the export environment').getByRole('button', {name:'Open chat'}).click()
   await button('Steer agent').waitFor()
@@ -311,6 +311,7 @@ async function checkIn() {
   await sample(8)
   assert.deepEqual([reads, states], before)
   assert.doesNotMatch(await panel.innerText(), /Private sample/)
+  writeFileSync(releaseAnswer, 'finish')
   await steer('finish now')
   await panel.getByText('No runs in progress.').waitFor()
   console.log('✓ Open check-in updates on completion with zero panel or workspace reads for streamed text')
