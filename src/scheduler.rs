@@ -558,8 +558,9 @@ const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_a
         r.parent_run IS NOT NULL AS step,
         r.parent_run IS NOT NULL AND r.status='queued' AND work_on_hold(e) AS on_hold,
         ((r.parent_run IS NULL OR r.seat IS NOT NULL) AND team_size(p.mode,coalesce(r.seat,c.role))>0) AS seated,
-        e.temporary_mini AND r.seat IS DISTINCT FROM 'PLN' AS temporary,
-        CASE WHEN e.temporary_mini AND r.step IN ('develop','repair','review','verify','liberties')
+        (e.mini_return IS NOT NULL OR (e.temporary_mini AND r.seat IS DISTINCT FROM 'PLN')) AS temporary,
+        CASE WHEN e.mini_return IS NOT NULL THEN subagent_shell(e.mini_return)
+             WHEN e.temporary_mini AND r.step IN ('develop','repair','review','verify','liberties')
              THEN subagent_shell(e.id) END AS origin
     FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id) JOIN conversations c ON c.id=e.conversation_id
     LEFT JOIN projects p ON p.id=c.project_id
@@ -778,15 +779,17 @@ async fn pass(
         let app = app.clone();
         let stop = shutdown.clone();
         tasks.spawn(async move {
-            if let Some(parent) = claimed.parent {
-                let turn = crate::conductor::turn(&app, id, parent, stop);
-                if let Some(permit) = permit {
-                    subagents::step(&app, id, permit, turn).await;
+            let turn = async {
+                if let Some(parent) = claimed.parent {
+                    crate::conductor::turn(&app, id, parent, stop).await;
                 } else {
-                    turn.await;
+                    crate::jobs::turn(&app, id, claimed.reviewed, claimed.notify, stop).await;
                 }
+            };
+            if let Some(permit) = permit {
+                subagents::step(&app, id, permit, turn).await;
             } else {
-                crate::jobs::turn(&app, id, claimed.reviewed, claimed.notify, stop).await;
+                turn.await;
             }
             {
                 let mut running = RUNNING.lock().expect("running turns");

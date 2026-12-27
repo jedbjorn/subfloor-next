@@ -3,6 +3,15 @@ import assert from 'node:assert/strict'
 import { describe, groups, type ProjectActivity } from '../src/activitySignals.ts'
 import type { AttentionItem } from '../src/attention.ts'
 
+test('merge waits explain the specific action required', () => {
+  const reason = (detail: string) => describe('needs', { detail })
+  assert.equal(reason('merge'), 'Ready to merge')
+  assert.equal(reason('merge_approval'), 'Needs your approval on GitHub')
+  assert.equal(reason('merge_blocked'), 'Blocked on GitHub')
+  assert.equal(reason('merge_overlaps'), 'Look before you merge: the default branch changed the same files')
+  assert.equal(reason('merge_answered'), 'Look before you merge: your answer came after the review')
+})
+
 test('projects keep all groups and distinct deliveries, even from the same agent', () => {
   const project: ProjectActivity = {
     needs: { total: 2, items: [{ role:'PLN', lane:1, detail:'question' }, { role:'REV', lane:2, detail:'question' }] },

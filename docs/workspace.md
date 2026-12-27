@@ -43,7 +43,7 @@ Search by project name, checkout path, **Personal** or **Shared**. In the same w
 
 Projects are listed by when you last used them on this device. **Star** one to keep it on top. Stars stay in this browser or app.
 
-The signs beneath the project name summarize your own work. A number means two or more items of that kind. Point at a sign, focus it with Tab or tap it to see the details. This leaves the project, star and new results alone.
+The signs beneath the project name summarize your own work. A number means two or more items of that kind. Point at a sign, focus it with Tab or tap it to see the details. For more than 100 items, use **Next** and **Previous** to see them all. This leaves the project, star and new results alone.
 
 | Indicator | What it means |
 | --- | --- |

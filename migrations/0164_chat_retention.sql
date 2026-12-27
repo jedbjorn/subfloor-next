@@ -35,6 +35,7 @@ CREATE FUNCTION chat_in_use(chat uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
     ), turns AS MATERIALIZED (
         SELECT id FROM work
         UNION ALL SELECT id FROM runs WHERE parent_run IN (SELECT id FROM work)
+        UNION ALL SELECT id FROM runs WHERE mini_return IN (SELECT id FROM work)
     )
     SELECT EXISTS(SELECT FROM turns t JOIN runs r USING(id)
                   WHERE r.status IN ('queued','running') OR r.job_wake='pending'
@@ -64,6 +65,9 @@ CREATE FUNCTION chat_ready_to_close(chat uuid) RETURNS boolean LANGUAGE sql STAB
        AND NOT EXISTS(SELECT FROM role_messages WHERE held IN ('hourly','hops')
            AND delivered_run IS NULL AND NOT set_aside AND (to_conversation=chat OR from_conversation=chat))
        AND NOT EXISTS(SELECT FROM runs r JOIN launch_proposals p ON p.run_id=r.id
-           JOIN chat_activity a ON a.run_id=p.launched_run AND a.launch_chat=chat
+           -- A late answer may deliver its own result on the same launch.
+           CROSS JOIN LATERAL (SELECT p.launched_run AS id
+               UNION ALL SELECT id FROM runs WHERE mini_return=p.launched_run) linked
+           JOIN chat_activity a ON a.run_id=linked.id AND a.launch_chat=chat
            WHERE r.conversation_id=chat AND p.launched_run IS NOT NULL)
 $$;

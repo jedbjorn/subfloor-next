@@ -798,6 +798,10 @@ pub struct Turn {
     /// never carries it.
     #[serde(skip)]
     mini: bool,
+    /// A late answer wakes the same temporary worker in its checkout.
+    /// Only the host can supply the original mini-sprint.
+    #[serde(skip)]
+    pub(crate) mini_return: Option<Uuid>,
     /// The host brings something back to its chat, which opens a closed one
     /// again. A request never carries it.
     #[serde(skip)]
@@ -1077,6 +1081,7 @@ impl Turn {
             merge_approved: None,
             continues: None,
             mini: false,
+            mini_return: None,
             returns: false,
         }
     }
@@ -1263,7 +1268,7 @@ pub(crate) async fn enqueue(
     if (t.kind != "ask" && role != "DEV") || (t.kind == "sprint" && !team(&mode)) {
         return Err(bad("Build with DEV. Sprints require Team mode."));
     }
-    if !t.mini {
+    if !t.mini && t.mini_return.is_none() {
         crate::team::seat(tx, cid, t.lane, t.returns).await?;
     }
     if let Some(lane) = t.planner_lane
@@ -1395,12 +1400,12 @@ pub(crate) async fn enqueue(
         .and_then(|plan| plan.decision_ids.as_deref())
         .unwrap_or_default();
     sqlx::query("INSERT INTO runs
-        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane,temporary_mini)
+        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane,temporary_mini,mini_return)
         SELECT $1,$2,$3,$4,$5,$6,$7,p.machine_id,p.environment_revision,e.packs,e.pack_versions,e.revit_year,$9,$10,$11,
-               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16,$17,$18
+               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16,$17,$18,$19
         FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
         WHERE p.id=$8 RETURNING id")
-        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken).bind(job_follow_up).bind(t.planner_lane).bind(t.mini)
+        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken).bind(job_follow_up).bind(t.planner_lane).bind(t.mini).bind(t.mini_return)
         .fetch_one(&mut **tx).await?;
     let to = crate::files::Message {
         project: id,

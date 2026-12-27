@@ -1,6 +1,7 @@
 import type { AttentionItem } from './attention.ts'
 import type { Role } from './api.ts'
 import { stepNames } from './team.ts'
+import { mergeWords } from './merge.ts'
 
 export type State = 'needs' | 'result' | 'paused' | 'running' | 'queued' | 'failed'
 export interface Detail {
@@ -14,12 +15,15 @@ export interface ChatActivity extends Detail {
   count: number
   run?: string
 }
-export type ProjectActivity = Partial<Record<State, { total: number; items: Detail[] }>>
+export interface ActivityPage { total: number; items: Detail[]; revision?: string | null }
+export type ProjectActivity = Partial<Record<State, ActivityPage>>
 
 const types: Record<string, string> = { ask: 'Ask', build: 'Quick fix', sprint: 'Sprint', mini: 'Mini-sprint',
   job: 'Background job', check: 'Acceptance check' }
 const actions: Record<string, string> = {
-  question: 'Waiting for your answer', command: 'Allow a command?', merge: 'Ready to merge',
+  question: 'Waiting for your answer', command: 'Allow a command?', merge: mergeWords({wait:'yours'}),
+  merge_approval: mergeWords({wait:'approval'}), merge_blocked: mergeWords({wait:'blocked'}),
+  merge_overlaps: mergeWords({wait:'yours',why:'overlaps'}), merge_answered: mergeWords({wait:'yours',why:'answered'}),
   launch: 'Review a launch', card: 'Ship the card?', reserve: 'Usage decision needed', decision: 'Review a decision',
   file: 'New file', work: 'Finished work', spec: 'Saved spec', blocked: 'Work blocked', failed: 'Work failed',
 }
@@ -35,7 +39,10 @@ export function describe(state: State, item: Detail, agent = true) {
 }
 
 export type Group = State | 'files' | 'github' | 'tokens' | 'exposure'
-export type Signal = { state: Group; label: string; total: number; lines: string[]; urgent?: boolean }
+export type Signal = {
+  state: Group; label: string; total: number; lines: string[]; urgent?: boolean
+  pages?: { state: State; revision: string }
+}
 const order: State[] = ['needs', 'failed', 'result', 'paused', 'running', 'queued']
 
 /** Each row already represents a distinct item. A refresh replaces the
@@ -46,8 +53,9 @@ export function groups(activity: ProjectActivity | undefined, reminders: Attenti
     const group = activity?.[state]
     if (!group?.total) continue
     const lines = group.items.map(item => describe(state, item))
-    if (group.total > lines.length) lines.push('And ' + (group.total - lines.length) + ' more')
-    rows.push({ state, label: labels[state], total: group.total, lines })
+    const row: Signal = { state, label: labels[state], total: group.total, lines }
+    if (group.revision && group.total > lines.length) row.pages = { state, revision: group.revision }
+    rows.push(row)
   }
   const features = new Set<string>()
   for (const item of reminders) {

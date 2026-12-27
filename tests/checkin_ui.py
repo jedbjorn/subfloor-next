@@ -1,7 +1,10 @@
 """Only run via integration.py, with its disposable host, database and providers."""
+import base64
 import json
 from pathlib import Path
 import subprocess
+import time
+import uuid
 
 
 def check(h, project, fresh, root):
@@ -137,3 +140,59 @@ def activity(h, fresh, root):
                    activity=dict(question=question, pause=pause, file=file, work=work, holds=str(holds)))
     subprocess.run(["node", "tests/checkin.mjs", str(h.port), json.dumps(fixture)], check=True, timeout=160)
     assert sql(f"SELECT count(*) FROM unseen_results WHERE project_id='{pid}'") == "0"
+    late_mini(h, pid)
+
+
+def late_mini(h, pid):
+    """A real, separate mini checkout receives a Check in answer after the work is finished."""
+    api, sql = h.request, h.sql
+    proposal = {"kind": "mini-sprint", "request": "Correct the header.", "go": "Go."}
+    encoded = base64.b64encode(json.dumps(proposal).encode()).decode()
+    path = f"projects/{pid}/runs"
+    provider = {"provider": "codex", "workload": "medium"}
+    launch = api(path, {"kind": "ask", "role": "DEV", "lane": 1, "selection": provider, "request_id": str(uuid.uuid4()),
+                        "prompt": "Tidy the header. Go.\nLAUNCH_FORM open64 " + encoded})
+    started = h.wait_for(launch, "complete")
+    assert "launch" in started, started["answer"]
+    mini = started["launch"]["launched"]
+    h.wait_for(mini, "verified", timeout=60)
+    work, checkout, origin = mini["id"], mini["conversation_id"], launch["conversation_id"]
+    assert checkout != origin
+    hidden = f"SELECT lane IS NULL AND NOT agent_history_chat(c) FROM conversations c WHERE id='{checkout}'"
+    linked = f"""SELECT launch_chat FROM chat_activity
+        WHERE conversation_id='{checkout}' AND run_id='{work}' AND state='result' AND detail='work'"""
+    assert sql(hidden) == "t" and sql(linked) == origin
+    qid = sql(f"""INSERT INTO questions(project_id,owner_login,role,conversation_id,run_id,position,topic,body)
+        VALUES ('{pid}','local','DEV','{checkout}','{work}',1,'Header','Which heading?') RETURNING id""").splitlines()[0]
+    assert sql(f"""SELECT conversation_id FROM chat_activity WHERE source_id='{qid}'
+        AND state='needs' AND role='DEV' AND lane IS NULL""") == checkout
+    api("questions/submit", {"id": str(uuid.uuid4()), "conversation": checkout,
+        "answers": [{"id": qid, "version": 1, "comment": "Invoice number"}]})
+    until = time.monotonic() + 10
+    while time.monotonic() < until:
+        returned = sql(f"SELECT id FROM runs WHERE conversation_id='{checkout}' AND mini_return='{work}'")
+        if returned:
+            break
+        time.sleep(.1)
+    assert returned
+    h.wait_for({"id": returned, "conversation_id": checkout}, "complete")
+    assert sql(f"SELECT lane IS NULL FROM runs WHERE id='{returned}'") == "t"
+    assert sql(hidden) == "t" and sql(linked) == origin
+    # A direct named message can still start a numbered history. It cannot
+    # remove or reroute the prior delivery on its original launch.
+    named = api(path, {"kind": "ask", "conversation_id": checkout, "lane": 1, "selection": provider,
+                       "prompt": "Explain the new heading."})
+    h.wait_for(named, "complete")
+    assert sql(f"SELECT lane=1 AND agent_history_chat(c) FROM conversations c WHERE id='{checkout}'") == "t"
+    assert sql(linked) == origin
+    sql(f"""BEGIN;
+        DELETE FROM unseen_results WHERE conversation_id='{checkout}';
+        DO $$ BEGIN
+            ASSERT chat_ready_to_close('{origin}');
+            INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at)
+                VALUES ('{returned}','late.md','markdown','text/markdown','a',now()+interval '5 days');
+            ASSERT NOT chat_ready_to_close('{origin}');
+            ASSERT NOT chat_ready_to_close('{checkout}');
+        END $$;
+        ROLLBACK;""")
+    print("✓ Late mini answer stays in its unnumbered checkout, delivery stays with its launcher after named work", flush=True)
