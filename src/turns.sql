@@ -106,13 +106,17 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
           'wait_until',extract(epoch FROM x.wait_until)::bigint) ORDER BY x.seq)
  FROM (SELECT *,btrim(split_part(question,E'\n',1),E' \t\r') AS line FROM research_runs
        WHERE $4 IS NULL AND parent_run_id=page.id AND login=$3) x
+),'result_id',(
+ SELECT id FROM unseen_results WHERE $4 IS NULL AND run_id=page.id AND kind='work'
+   AND conversation_id=$1 AND project_id=$2 AND owner_login=$3
 ),'records',(
  -- What this turn's agent wrote to the project's records (`records`).
  SELECT jsonb_agg(jsonb_build_object('kind',w.kind,'id',w.item_id,'action',w.action,
           'number',w.number,'title',w.title,'detail',w.detail,'role',w.role)
-          ||jsonb_strip_nulls(jsonb_build_object('decision',
+          ||jsonb_strip_nulls(jsonb_build_object('result_id',u.id,'decision',
               CASE WHEN w.kind='decision' AND w.action<>'same' THEN decision_submission_item(w.item_id,$3) END)) ORDER BY w.id)
- FROM run_record_writes w WHERE $4 IS NULL AND w.run_id=page.id AND w.project_id=$2
+ FROM run_record_writes w LEFT JOIN unseen_results u ON u.receipt=w.id AND u.owner_login=$3
+     AND u.project_id=$2 AND u.conversation_id=$1 WHERE $4 IS NULL AND w.run_id=page.id AND w.project_id=$2
 ),'leftovers',(
  -- What was still in the worktree when its merged work was cleared away.
  SELECT jsonb_agg(jsonb_build_object('id',l.id,'saved',l.patch IS NOT NULL,'count',l.count,'size',l.size,
@@ -171,6 +175,9 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
     WHERE f.run_id=page.id ORDER BY n.number)
 ) ELSE '{}'::jsonb END||jsonb_build_object('outputs', coalesce((
  SELECT jsonb_agg(output_info(o.id,o.name,o.kind,o.expires_at,o.kept_at,o.drive_round,
-        octet_length(o.bytes),page.status NOT IN ('queued','running')) ORDER BY o.name)
- FROM outputs o WHERE o.run_id=page.id AND o.acceptance_id IS NULL AND $4 IS DISTINCT FROM 'build'),'[]'::jsonb))
+        octet_length(o.bytes),page.status NOT IN ('queued','running'))
+        || jsonb_strip_nulls(jsonb_build_object('result_id',u.id)) ORDER BY o.name)
+ FROM outputs o LEFT JOIN unseen_results u ON $4 IS NULL AND u.kind='file' AND u.run_id=o.run_id
+       AND u.source_id=o.id AND u.owner_login=$3 AND u.project_id=$2 AND u.conversation_id=$1
+ WHERE o.run_id=page.id AND o.acceptance_id IS NULL AND $4 IS DISTINCT FROM 'build'),'[]'::jsonb))
 FROM page ORDER BY CASE WHEN $4 IS NOT NULL THEN page.created_at END DESC, page.created_at ASC,page.id ASC

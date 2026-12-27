@@ -256,9 +256,8 @@ pub async fn state(
     .bind(&login)
     .fetch_all(db)
     .await?;
-    let (cid, threads) = chat_index(&app, &login, pid, selected, None).await?;
+    let (cid, threads, agent_work) = chat_index(&app, &login, pid, selected, None).await?;
     let agent_history = crate::team::histories(db, pid, &login).await?;
-    let agent_work = crate::team::work(db, pid, &login).await?;
     let decisions = sqlx::query_scalar::<_, Value>(
         "SELECT to_jsonb(d)-'later_changed'||jsonb_build_object('number',n.number,'title',decision_title(d.body),
              'author',credit(d.author,NULL,(SELECT sole_member($1)),$3),
@@ -367,7 +366,7 @@ async fn chat_index(
     pid: Option<Uuid>,
     selected: Option<Uuid>,
     page: Option<HistoryPage>,
-) -> Api<(Option<Uuid>, Vec<Value>)> {
+) -> Api<(Option<Uuid>, Vec<Value>, Value)> {
     // Reserve a slot for the selected chat without sorting every thread.
     // Rare off-page histories use the exact same scoped previews and links.
     let with = if page.is_some() {
@@ -431,16 +430,23 @@ async fn chat_index(
     let cid = selected.or_else(|| rows.first().map(|r| r.0));
     let chats: Vec<Uuid> = rows.iter().map(|r| r.0).collect();
     let mut git = crate::github::overview::chats(app, login, &chats).await?;
+    let (agents, mut activity) = crate::team::work(&app.db, pid, login, &chats).await?;
     let threads: Vec<_> = rows
         .into_iter()
         .map(|(id, mut chat)| {
+            if let Some(items) = activity
+                .as_object_mut()
+                .and_then(|a| a.remove(&id.to_string()))
+            {
+                chat["activity"] = items;
+            }
             if let Some(git) = git.remove(&id) {
                 chat["git"] = json!(git);
             }
             chat
         })
         .collect();
-    Ok((cid, threads))
+    Ok((cid, threads, agents))
 }
 
 async fn turns(

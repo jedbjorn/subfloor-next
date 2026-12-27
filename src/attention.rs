@@ -299,7 +299,16 @@ async fn list(
     Extension(Operator(login)): Extension<Operator>,
     Extension(LocalConnection(local)): Extension<LocalConnection>,
 ) -> Api {
-    Ok(Json(json!({ "items": items(&app, &login, local).await })))
+    // Already read in one batch for all projects. The switcher uses the
+    // same authorized facts as Chats, independently of the header roll-up.
+    let activity =
+        sqlx::query_scalar::<_, serde_json::Value>(include_str!("api/project_activity.sql"))
+            .bind(&login)
+            .fetch_one(&app.db)
+            .await?;
+    Ok(Json(
+        json!({ "items": items(&app, &login, local).await, "activity": activity }),
+    ))
 }
 
 /// What needs attention for this caller, as the bell shows it.
