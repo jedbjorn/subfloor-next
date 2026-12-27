@@ -238,7 +238,7 @@ An agent asks what is yours to decide and goes on without waiting. Its questions
 
 The control at the panel's left edge folds it away. Folded, the number of open questions rests above the message box. On a phone the panel never opens by itself. Unsent answers stay on your device. Keep passwords, codes and tokens out of answers. An answer gives an agent no permission it did not have.
 
-Nothing expires. Your open questions follow you into the next chat with the same role under **From earlier chats**, and **Check in** shows them for every role. An answer reaches the agent live while it works, or wakes the chat, also one you closed. If you started another chat with that role, it goes to the chat you are in.
+Nothing expires. Your open questions follow you into the next chat with the same role under **From earlier chats**, and **Check in** shows them for every role. Each answer goes back to the chat and agent that asked, even if you answer from another agent’s chat. An eligible turn receives it live. Otherwise it wakes the original chat, including a closed one. Answering leaves your open chat and **Current** in place. If the original chat was deleted, a fresh chat with that role receives the answer.
 
 In a sprint or mini-sprint, DEV finishes what does not depend on the answer, then waits up to ten minutes at the end of its step. If you miss it, the agent decides from your active decisions, then superseded and obsolete ones, and the work goes on. Reviewed work lists that under **Liberties taken**. The question stays open, and your later answer counts as a correction. In a sprint it also reaches the units. If the finished work still waits for its merge, REV looks at it again with your answer first.
 

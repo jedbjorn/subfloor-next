@@ -323,8 +323,10 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         if let Some(old) = &q.replaces {
             let n = number(old).ok_or("Name an open question, such as Q57.")?;
             let replaced = sqlx::query(
-                "UPDATE questions SET was=body,topic=$5,body=$6,options=$7,run_id=$8,changed_at=clock_timestamp(),
-                    due_at=clock_timestamp()+$9*interval '1 second',waited_at=NULL,missed_at=NULL
+                "UPDATE questions SET was=body,topic=$5,body=$6,options=$7,changed_at=clock_timestamp(),
+                    due_at=CASE WHEN run_id=$8 THEN clock_timestamp()+$9*interval '1 second' ELSE due_at END,
+                    waited_at=CASE WHEN run_id<>$8 THEN waited_at END,
+                    missed_at=CASE WHEN run_id<>$8 THEN missed_at END
                  WHERE number=$1 AND owner_login=$2 AND project_id IS NOT DISTINCT FROM $3 AND role=$4 AND status='open'",
             )
             .bind(n)

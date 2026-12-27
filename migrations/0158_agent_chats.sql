@@ -56,3 +56,20 @@ $$;
 
 CREATE INDEX active_agent_turns ON runs (conversation_id,parent_run)
     WHERE status IN ('queued','running') AND NOT conducted;
+
+-- Previously a replacement from a second chat could leave its run ID on
+-- an older question. Its original chat remains authoritative. Never infer
+-- a lost asking turn. Leave completed deliveries and their receipts intact.
+UPDATE questions q SET run_id=NULL
+FROM runs r WHERE q.status='open' AND r.id=q.run_id
+  AND r.conversation_id IS DISTINCT FROM q.conversation_id;
+
+-- Restore pending answers saved by older clients before a restart. Only
+-- unclaimed submissions are eligible. A sent message is never replayed.
+UPDATE question_answers a SET conversation_id=q.conversation_id,
+    asked_run=CASE WHEN EXISTS (SELECT FROM runs r WHERE r.id=a.asked_run
+        AND r.conversation_id=q.conversation_id) THEN a.asked_run END
+FROM questions q
+WHERE a.delivered_at IS NULL AND a.run_id IS NULL AND a.place IS NULL
+  AND q.id=a.questions[1] AND q.submission=a.submission AND q.owner_login=a.owner_login
+  AND q.project_id IS NOT DISTINCT FROM a.project_id AND q.role=a.role;

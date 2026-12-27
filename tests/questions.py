@@ -167,7 +167,7 @@ def check(h, project, fresh, root):
     print("✓ A question from before the update with more than four choices lists them in its text", flush=True)
 
     # Open questions belong to the work: a new chat of the role knows them,
-    # another role only sees that it waits, and the answer goes to the chat the person is in.
+    # another role only sees that it waits, and the answer goes to the original chat.
     first = turn
     turn = me.ask("repeat context", selection=claude)
     answer_text = wait(turn, "complete")["answer"]
@@ -177,12 +177,50 @@ def check(h, project, fresh, root):
     assert "Still open with the person" not in other and other.count("Round per line?") == 1, other
     assert "Other roles and stopped work wait for the person:" in other
     me.send({"id": rounding["id"], "version": rounding["version"], "agent": True}, conversation=turn["conversation_id"])
-    woken = me.after(turn)
-    assert woken["answers"][0]["items"][0]["way"] == "agent" and len(me.turns(first["conversation_id"])) == 1
-    note = told("claude")[-1]
-    assert 'You decide. Take the choice you recommended ("Summary first")' in note and "in the chat" in note
+    woken = me.after(first)
+    assert woken["answers"][0]["items"][0]["way"] == "agent" and len(me.turns(turn["conversation_id"])) == 1
+    assert any('You decide. Take the choice you recommended ("Summary first")' in note for note in told())
     assert not me.open()
-    print("✓ A new chat of the same role carries open questions over and gets the answer; another role does not", flush=True)
+    print("✓ An older question stays visible in a newer chat but wakes only its original conversation", flush=True)
+
+    # A different agent rewords an old question while it has a question of
+    # its own. Submit both from a third chat. Only its own answer goes live.
+    original_mode = api(me.url + "/team")["mode"]
+    api(me.url + "/team", {"mode": "large"})
+    source = me.ask("Settle the totals.", {"questions": [question("Gross or net?")]},
+                    role="PLN", lane=2, selection=codex)
+    wait(source, "complete")
+    prior, = me.open()
+    newer = me.ask("Separate planner chat", role="PLN", lane=2, selection=codex)
+    wait(newer, "complete")
+    viewed = newer["conversation_id"]
+    api(f"conversations/{viewed}/current", {})
+    replace = me.ask("hold for steering", {"questions": [
+        question("Gross or net totals?", replaces=f"Q{prior['number']}"), question("Which year?")]},
+        role="PLN", lane=1, selection=codex)
+    h.await_input(replace, lambda r: r["input_open"] and (r["asked"] or {}).get("count") == 1)
+    old, live = me.open()
+    assert old["number"] == prior["number"] and old["run_id"] == source["id"]
+    me.send(answer(prior, 0), conversation=viewed, status=409)
+    # Simulate the historic mismatched replacement ID independently of the
+    # new write invariant. It cannot hijack a live answer.
+    sql(f"UPDATE questions SET run_id='{replace['id']}' WHERE id='{old['id']}'")
+    sent = me.send(answer(old, 0, "Original only"), answer(live, 1, "Live only"), conversation=viewed)
+    api("questions/submit", sent)
+    received = wait(replace, "complete")
+    assert len(received["answers"]) == 1 and received["answers"][0]["place"] == "live"
+    woke = me.after(source)
+    assert len(woke["answers"]) == 1 and woke["answers"][0]["place"] == "woke"
+    assert len(me.turns(viewed)) == len(me.turns(replace["conversation_id"])) == 1
+    assert sql(f"""SELECT count(*),count(DISTINCT a.run_id),bool_and(
+                    a.conversation_id=q.conversation_id AND a.conversation_id=r.conversation_id
+                    AND r.lane=CASE WHEN q.id='{old['id']}' THEN 2 ELSE 1 END)
+                  FROM question_answers a JOIN questions q ON q.id=a.questions[1] JOIN runs r ON r.id=a.run_id
+                  WHERE a.submission='{sent['id']}' AND a.delivered_at IS NOT NULL""") == "2|2|t"
+    assert sql(f"SELECT conversation_id FROM current_chats WHERE role='PLN' AND lane=2 "
+               f"AND project_id='{project['id']}' AND login='local'") == viewed
+    api(me.url + "/team", {"mode": original_mode})
+    print("✓ Mixed answers survive a cross-chat replacement, a stale attempt and a retry without moving Current", flush=True)
 
     # The agent withdraws and replaces; it cannot ask junk or a secret.
     secret = "ghp_" + "a1B2" * 9
@@ -235,7 +273,7 @@ def check(h, project, fresh, root):
     archive, = me.open()
     sql(f"DELETE FROM runs WHERE id='{turn['id']}'; DELETE FROM conversations WHERE id='{turn['conversation_id']}'")
     assert "conversation_id" not in me.open()[0]
-    me.send(answer(archive, comment="Vault 7"))
+    me.send(answer(archive, comment="Vault 7"), conversation=viewed)
     until = time.monotonic() + 20
     while time.monotonic() < until and not any("Vault 7" in p for p in told()):
         time.sleep(.1)

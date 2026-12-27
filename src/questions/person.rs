@@ -70,8 +70,9 @@ async fn list(
 struct Submission {
     /// A retry of the same submission changes nothing.
     id: Uuid,
-    /// The chat the person is in: an answer whose asker has ended goes there.
-    conversation: Option<Uuid>,
+    /// Older clients include the viewed chat. It is never a delivery address.
+    #[serde(rename = "conversation")]
+    _conversation: Option<Uuid>,
     #[serde(default)]
     answers: Vec<Given>,
     /// Put off: a low-priority flag, and the agent goes on without it.
@@ -129,7 +130,8 @@ struct Asked {
 }
 
 const ASKED: &str = "SELECT q.id,q.version,q.number,q.project_id,q.role,q.conversation_id,
-        (SELECT title FROM conversations WHERE id=q.conversation_id) AS chat,q.run_id,
+        (SELECT title FROM conversations WHERE id=q.conversation_id) AS chat,
+        (SELECT r.id FROM runs r WHERE r.id=q.run_id AND r.conversation_id=q.conversation_id) AS run_id,
         (SELECT f.id FROM features f WHERE f.id=q.feature_id AND f.project_id=q.project_id) AS feature_id,
         q.topic,q.body,q.options,q.status,q.submission,q.flag_id,q.missed_at IS NOT NULL AS missed,
         to_char(q.created_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS asked_on
@@ -196,7 +198,7 @@ pub(crate) async fn pass_on(
         login,
         Submission {
             id: Uuid::new_v4(),
-            conversation: None,
+            _conversation: None,
             answers: vec![given],
             defer: Vec::new(),
         },
@@ -282,11 +284,14 @@ async fn submission(app: &App, login: &str, s: Submission, passed_on: bool) -> A
     tx.commit().await?;
     app.changed();
     app.private_changed(login);
-    for (_, _, text, _) in ways.iter().filter(|w| !w.2.is_empty()) {
+    for (id, _, text, _) in ways.iter().filter(|w| !w.2.is_empty()) {
         seen(
             At::new("chat message", Direction::Person).scope(Scope {
                 project,
-                chat: s.conversation,
+                chat: settled
+                    .iter()
+                    .find(|(q, _)| q.id == *id)
+                    .and_then(|(q, _)| q.conversation_id),
                 run: None,
             }),
             text,
@@ -471,27 +476,12 @@ async fn save(
             .iter()
             .filter(|(q, _)| (q.run_id, q.conversation_id, q.role.as_str()) == (run, chat, role))
             .collect();
-        // The chat the person is in, when it is this role's: they see the
-        // agent carry on. Otherwise the one that asked.
-        let here: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM conversations WHERE id=$1 AND owner_login=$2 AND project_id IS NOT DISTINCT FROM $3 AND role=$4",
-        )
-        .bind(s.conversation)
-        .bind(login)
-        .bind(project)
-        .bind(role)
-        .fetch_optional(&mut **tx)
-        .await?;
-        let target = here.or(chat);
+        // A mixed submission is split by its original destinations.
+        // Deleted sources take the existing fresh-chat recovery path.
         let title = own[0].0.chat.clone().unwrap_or_default();
-        let from = (target != chat || chat.is_none()).then(|| {
-            let on = &own[0].0.asked_on;
-            if title.is_empty() {
-                format!("asked on {on} in a chat that is gone")
-            } else {
-                format!("asked on {on} in the chat {}", json!(clip(&title, 80)))
-            }
-        });
+        let from = chat
+            .is_none()
+            .then(|| format!("asked on {} in a chat that is gone", own[0].0.asked_on));
         let body = note(&own, from.as_deref());
         let items: Vec<&Value> = own.iter().map(|(_, item)| item).collect();
         let ids: Vec<Uuid> = own.iter().map(|(q, _)| q.id).collect();
@@ -504,7 +494,7 @@ async fn save(
         .bind(project)
         .bind(role)
         .bind(run)
-        .bind(target)
+        .bind(chat)
         .bind(if title.is_empty() { clip(&own[0].0.body, 78) } else { title })
         .bind(body)
         .bind(json!(items))
