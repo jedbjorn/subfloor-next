@@ -230,7 +230,7 @@ From the Linux installation directory you can read the manual without signing in
 
 ```sh
 ./scripts/subfloor cli docs
-./scripts/subfloor cli docs "mixed helpers"
+./scripts/subfloor cli docs "subagents"
 ./scripts/subfloor cli docs admin#live-drive
 ./scripts/subfloor cli docs --list
 ```
@@ -356,7 +356,7 @@ Every role can research, in chats, Builds and each step of a sprint, and DevOps 
 
 The server owner sees what all projects used in **Global settings → Token analytics**: tokens by kind, agents per day, a chart, each role's favorite model, the peak day, shipped features and specs, outstanding docs and each day's sessions. Narrow it by **Project**, **Harness** and **Model**, and pick **1W**, **1M**, **3M** or **6M**; **More** adds 7 days. **Av. / Shell** divides by the shells at work each day, **Shell Hours** by the hours their turns ran.
 
-It counts what Subfloor records for turns, sprint steps, compactions, closing notes, research and helpers. A session is what one seat did in one chat with one harness on one day. You see your own chat titles; another member's sessions show without one.
+It counts what Subfloor records for turns, sprint steps, compactions, closing notes, research and subagents. A session is what one seat did in one chat with one harness on one day. You see your own chat titles; another member's sessions show without one.
 
 ## Appearance and motion
 

@@ -1,6 +1,6 @@
 //! One stdio app-server per active assignment. Resume the exact native thread,
-//! accept input only for its current turn, and of Codex's own helpers' threads
-//! take only their usage and approval requests.
+//! accept input and approval requests only for its current turn. The host
+//! admits each subagent separately, with its own tools and usage.
 //! Editing work follows the
 //! command mode (commands.rs): Approve for me runs in Codex's workspace-write
 //! sandbox, asks for approval on request and routes requests to Codex's
@@ -22,11 +22,7 @@ use super::{
 use crate::{commands::Mode, held, models::Telemetry, steering};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-    time::Duration,
-};
+use std::{collections::HashSet, path::Path, time::Duration};
 use tokio::{process::Command, time::timeout};
 use uuid::Uuid;
 
@@ -513,8 +509,6 @@ async fn listen(
     let inbox = job.inbox.as_ref();
     // The open tool calls by request ID, polled alongside provider events.
     let mut open: Open<Value> = Open::default();
-    // What Codex's own helpers used, by thread.
-    let mut helpers: HashMap<String, Telemetry> = HashMap::new();
     // Approve for me: one approval request at a time, put to the person.
     let mut approval: Option<(Value, held::Pending<'_>)> = None;
     let mut approvals = 0;
@@ -587,8 +581,8 @@ async fn listen(
                 params["itemId"].as_str().unwrap_or_default(),
                 params["approvalId"].as_str().unwrap_or_default()
             );
-            // A helper of Codex's own asks the same person.
-            if (params["threadId"] != thread || params["turnId"] == turn)
+            if params["threadId"] == thread
+                && params["turnId"] == turn
                 && valid_id(&key, 512)
                 && seen_ids.insert(id.clone())
                 && approval.is_none()
@@ -677,12 +671,6 @@ async fn listen(
         }
         super::taps::codex(&frame, progress);
         if params["threadId"] != thread {
-            if frame["method"] == "thread/tokenUsage/updated"
-                && let Some(helper) = params["threadId"].as_str()
-            {
-                let used = helpers.entry(helper.to_owned()).or_default();
-                used.codex_request(&params["tokenUsage"]);
-            }
             continue;
         }
         if (params.get("turnId").is_some() || params.get("item").is_some())
@@ -710,7 +698,7 @@ async fn listen(
                 }
                 Some("commandExecution") => progress.note("Running a project command"),
                 Some("fileChange") => progress.note("Updating project files"),
-                Some("collabAgentToolCall") => progress.note("Unexpected native delegation"),
+                Some("collabAgentToolCall") => bail!("Codex tried to start an unmanaged subagent"),
                 _ => {}
             },
             "item/completed" => match item["type"].as_str() {
@@ -796,9 +784,6 @@ async fn listen(
         "Codex completed without an answer"
     );
     server.finish().await?;
-    for used in helpers.into_values() {
-        telemetry.after(used);
-    }
     Ok(Reply {
         review_read,
         answer,

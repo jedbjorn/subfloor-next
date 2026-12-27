@@ -141,7 +141,7 @@ An explicit chat override bypasses reserve routing for that selection. A blocked
 
 ## History and provider changes
 
-For a cross-provider switch, open [Choose a lead](#choose-a-lead), pick the model for the next turn and apply it to the chat. The running agent keeps any new steering. If you want a second opinion while DEV keeps control, use [Mixed helpers](#consult-other-models-during-a-build).
+For a cross-provider switch, open [Choose a lead](#choose-a-lead), pick the model for the next turn and apply it to the chat. The running agent keeps any new steering. If you want a second opinion while DEV keeps control, use [Subagents](#consult-other-models-during-a-build).
 
 [DevOps](admin.md#give-devops-a-server-goal) is a separate server conversation. Choose any model you can use for the chat. The optional **Also use for new DevOps chats** setting applies on the next send. The host gives the agent a short replay of recent conversation and the available machine inventory. Project presets and project history stay separate.
 
@@ -181,19 +181,15 @@ The ledger stores selected structured telemetry and limit fields. It is separate
 
 ## Consult other models during a Build
 
-Any role can ask other models for advice, in a Build or an Ask, on Codex, Claude Code and OpenCode. In the composer open **Mixed helpers** and select one or more of your project's DEV presets: **Quick fix**, **Medium feature** and **Something big**. Each fixes a model, effort and any configured fallback for this turn. Choose **Allow for this Build** or **Allow for this Ask**. To undo the choice before sending, reopen **Mixed helpers → Turn off**. Each consultation can spend usage on a connected account.
+Tell the agent in chat which subagents to use and what they should do. For example, “Use two subagents on the current model. Have one check the date parser and the other check its tests.” You can name another model on your own connected account or ask the agent to choose. The agent should ask about your model preferences once when agreeing on the work. Naming a model by itself does not start a turn or change the lead.
 
-To use the same helpers on future Builds, set them once under [Delivery defaults](delivery.md#delivery-defaults).
+For **read-only advice** on a Build or Ask, open **Subagents** under the message box. Select the saved DEV presets you want from **Quick fix**, **Medium feature** and **Something big**. Review the provider, effort and fallback for each. Choose **Allow for this Build** or **Allow for this Ask**. To clear these choices before sending, reopen **Subagents → Clear presets**. For future Builds you can save the same advice presets in [Delivery defaults](delivery.md#delivery-defaults).
 
-A [Data Leak Audit](workspace.md#audits-and-the-flag-sweep) gets its helpers by itself: the open-weight models your Vault keys serve.
+A consultation reads the same checkout under its [command restrictions](#command-access). The agent can follow up on the answer and remains responsible for checking it. Consulting a model cannot edit the candidate or approve a review. Changing advice presets starts a fresh native session with the chat’s history.
 
-The agent asks one focused question. The helper reads the same checkout itself, read-only and under the same [credential mask](#command-access), runs the commands it needs and answers briefly. The agent can ask it on for details, and it still knows what it read. Several helpers can work at once, with no limit on how many or how long; they end with the turn. The agent owns the edits and the normal verification still applies. A request waits while the computer is short of memory or busy. At the usage reserve the host checks your [reserve policy](#usage-reserve).
+Each request can spend usage on your connected account. Expand **Subagents** in Chat, Review or **Status** to see a private receipt with each request’s model, status and reported input and output tokens. The receipt excludes the assignment and reply. A held request shows why it could not proceed. A directly requested model has no automatic substitute. Preset advice uses the [reserve policy](#usage-reserve) you selected.
 
-Open **Mixed helpers** in Chat, Review or **Status** for the [private receipt](preview/helpers-phone-receipt.png) with each call's status and tokens. It keeps neither the questions nor the answers.
-
-Turning helpers on, off or to other presets starts a fresh native session with the chat's history. The harness's own [sub-agents](#native-helpers-and-independent-review) stay available beside them.
-
-On an interactive terminal, the CLI shows the saved helper choices and asks you to type `yes` before submission. Replace the sample project ID.
+On an interactive terminal, the CLI shows the saved advice presets and asks you to type `yes` before submission. Replace the sample project ID.
 
 ```sh
 ./scripts/subfloor cli run PROJECT_ID build 'Check the date parser with a second model and fix it.' \
@@ -221,15 +217,19 @@ A change too long for the prompt counts as read only when the agent opened it or
 
 ## What an agent starts with
 
-Subfloor writes everything an agent is told: its role, the [project rules](workspace.md#project-rules), the project's decisions and records, and the skills under **Settings → Skills**. This is the same on Codex, Claude Code and OpenCode, in every kind of turn. The harness's own instruction files, memory, commands, agent roles and skills stay off, whether they are bundled, in your home folder or in the repository. Web search, sub-agents and compaction stay on. Nothing in your home folder is changed or deleted, so your own use of the CLIs is as before.
+Subfloor writes everything an agent is told: its role, the [project rules](workspace.md#project-rules), the project's decisions and records, and the skills under **Settings → Skills**. This is the same on Codex, Claude Code and OpenCode, in every kind of turn. The harness's own instruction files, memory, commands, agent roles and skills stay off, whether they are bundled, in your home folder or in the repository. Web search and compaction stay available. Subfloor coordinates subagents across harnesses. Nothing in your home folder is changed or deleted, so your own use of the CLIs is as before.
 
 A repository's `AGENTS.md`, `CLAUDE.md` and similar files are no longer read into a chat. They stay in the repository as they are. When a project has some, its admins see one line about it in **New chat** with ADM and on **Decisions**. **Bring over what matters** starts a chat that reads them once and puts what still holds where it belongs: the dev check, decisions, docs, and proposed rules for an admin to save. **Set up this project** does the same first. **Not needed** closes the line.
 
 What an agent writes for itself goes with the chat. New `AGENTS.md`, `CLAUDE.md`, memory and rules files, and new files in `.claude`, `.codex`, `.agents` or `.opencode`, stay out of a change, and the run's evidence names them. A file the repository already tracks is work like any other. When you ask for a new one, the agent lists it and it joins the change.
 
-## Native helpers and independent review
+## Subagents and independent review
 
-Every turn with a shell can use the harness's own sub-agents: Codex's helpers, Claude Code's Agent tool and OpenCode's subagent tool, in chats, Builds and the steps of a sprint. They run inside the turn's own process, so the same credential mask and file limits apply: a sub-agent of an Ask cannot write either. Their tokens count in the turn's usage. What they do is up to the lead. Codex has a number that may be open at once: it follows this computer's processors and memory. Everything a sub-agent starts ends with the turn. For another model, use [mixed helpers](#consult-other-models-during-a-build). Each independent REV or PLN step is a separate turn with its own model.
+A subagent takes an assignment. A [job](jobs.md#execution-boundaries) runs a command. Ask and review keep the project read-only. DEV can delegate edits in an authorized Build or sprint. Those edits go into the same candidate for DEV to check. The lead can also delegate research in project records or on the web. Keep private details out of public searches.
+
+Subfloor checks capacity before launching a subagent on Codex, Claude Code or OpenCode. The same limits cover direct assignments, advice, delegated research and temporary [mini-sprint](delivery.md#start-a-mini-sprint-from-chat) work. Up to four subagents run for one originating agent across its chats, and up to ten for the whole project across members. Server capacity, available memory, pressure and processor load may reduce new starts. Requests wait without model usage until there is room. Subagents cannot start further subagents.
+
+Chats shows how many subagents are actually running on the linked work. Named agents, waiting requests, host checks and command jobs do not add to that count. In-turn assignments end with the turn. Web research can continue separately and keeps its place in the count while it runs.
 
 Independent REV and PLN use fresh sessions with a read-only candidate, [a shell](#command-access), the agreed scope and evidence. Codex requires an inspection-compatible profile. If Codex still reports account instructions at inspection startup, such as a `model_instructions_file` in its `config.toml`, the host withholds the prompt and blocks that step. Use a dedicated Codex profile without it or explicitly select Claude Code for that inspection role. Connect the dedicated profile on the server through the official authentication flow described in [Tailscale](tailscale.md#connect-a-members-provider-account). Use the built-in role settings and project skills for ordinary chat. See [the calibrated role guidance](research/role-posture.md).
 

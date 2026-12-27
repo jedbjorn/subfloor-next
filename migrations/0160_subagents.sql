@@ -91,7 +91,8 @@ CREATE VIEW subagent_activity AS
     SELECT work_id, (count(*) FILTER (WHERE executing))::int AS running,
            count(*)::int AS outstanding
     FROM (
-        SELECT e.id AS work_id, s.subagent_live AS executing
+        SELECT e.id AS work_id, s.subagent_live AND NOT EXISTS (
+            SELECT FROM pending_questions q WHERE q.run_id=e.id) AS executing
         FROM runs s JOIN runs e ON e.id=s.parent_run
         WHERE s.parent_run IS NOT NULL AND s.status IN ('queued','running')
           AND s.step IN ('develop','repair','review','verify','liberties')

@@ -41,9 +41,9 @@ jobs#inspect-jobs-and-continue-automatically wake|job status|stop job|job logs|j
 jobs#start-a-job sc job|cli jobs|background job|background test|start jobs|background tests|cli job|job start|run a job
 models#choose-a-lead choose model|choose a model|pick model|change model|change the model|switch models|model picker|effort|cross provider|switch lead|change my lead|change the lead|pick a lead
 models#configure-opencode opencode|acp
-models#consult-other-models-during-a-build mixed helpers|consult helpers|cross provider helpers|consult other models|cross provider help|mixed models
+models#consult-other-models-during-a-build mixed helpers|advice presets|consult helpers|cross provider helpers|consult other models|cross provider help|mixed models
 models#history-and-provider-changes history|handoff history|change provider|switch provider|switching providers|compaction|autocompact|cross provider handoff|cross provider switch|cross provider switching|changing providers|cross provider changes|model handoff|codex to claude|claude to codex|switch providers
-models#native-helpers-and-independent-review native helpers|independent review|reviewer separate|separate reviewer|subagent|subagents
+models#subagents-and-independent-review native helpers|independent review|reviewer separate|separate reviewer|subagent|subagents
 models#usage-reserve fallback|reserve|90|reserve policy
 models#read-usage usage|quota|rate limits
 models#set-up-the-four-workloads presets|model presets|workloads|suggested presets

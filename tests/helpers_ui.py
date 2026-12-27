@@ -17,7 +17,8 @@ def exercise(h, project, fresh):
         ))
     adm = h.request(endpoint + "/runs", dict(kind="ask", role="ADM", prompt="Check the test setup"))
     h.wait_for(adm, "complete")
-    fixture = dict(project=project["id"], other=fresh["id"], source=adm["conversation_id"])
+    fixture = dict(project=project["id"], other=fresh["id"], source=adm["conversation_id"],
+                   holds=str(h.fixture_home / "holds"))
     subprocess.run(["node", "tests/helpers.mjs", str(h.port), json.dumps(fixture)], check=True)
     receipts = h.sql("SELECT mixed_helpers FROM runs WHERE mixed_helpers IS NOT NULL")
     assert not any(key in receipts for key in ("private-brief", "private-reply", "private-snippet"))
