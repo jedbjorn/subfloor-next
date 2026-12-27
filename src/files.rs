@@ -572,11 +572,20 @@ async fn view(
     if !plain_picture(kind("", &head).1) {
         return Err(bad("Send a PNG, JPEG or WebP picture."));
     }
+    // The upload can outlast the draft. Recheck under the same row
+    // lock as send, so a late preview cannot recreate a deleted copy.
+    let mut tx = app.db.begin().await?;
+    sqlx::query(&format!("{mine} FOR UPDATE"))
+        .bind(id)
+        .bind(&login)
+        .fetch_one(&mut *tx)
+        .await?;
     file.keep(&app, &format!("{id}.view"))?;
     sqlx::query("UPDATE chat_files SET view=true WHERE id=$1")
         .bind(id)
-        .execute(&app.db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     crate::api::ok()
 }
 
