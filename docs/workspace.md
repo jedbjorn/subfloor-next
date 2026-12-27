@@ -120,7 +120,11 @@ Drop files on the message box, choose them with the paperclip, paste a screensho
 - Agents read text, Markdown, code, data, logs and the text of a PDF. Anything else is passed on unread and says so.
 - A file can be up to 25 MB. A larger one stays in the box with the reason until you remove it. The rest is sent.
 
-Only you can open the files of your chats. They stay while the chat is open. **Close chat** deletes them and keeps their names in the history; **Open again** lets you write on without them.
+Only you can open the files you send. **Keep a copy of anything you need later.** A chat closes automatically once its work and outstanding actions are clear. A plain reply can close it right away. Questions, unseen results, paused work, queued subagents, jobs and pending follow-ups keep it open. You can also choose **Close chat** when no work needs the files.
+
+Both ways of closing delete your sent attachments, including previews. The original messages keep each filename marked **Deleted**. Old download links stop working. A closed chat can still be **Current**. Select it in history and write your next message to continue. Closing leaves your draft, compatible session and [worktree retention](delivery.md#worktrees-go-by-themselves) unchanged.
+
+Unsent uploads expire after seven days. Generated outputs keep their own expiry. A redline already attached to a spec follows that spec’s rules. Attach it while the chat is open. Existing inactive chats keep their files on upgrade until you use or close the chat.
 
 ## Find an item by number and name
 

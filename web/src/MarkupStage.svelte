@@ -1,6 +1,6 @@
 <script lang="ts">
   import { flushSync, onDestroy, tick } from 'svelte'
-  import { api, message } from './api'
+  import { message } from './api'
   import { attachments, LIMIT, queued } from './attach.svelte'
   import { draftKey } from './drafts'
   import { burn, COMMENT, frame, GENERAL, hit, labelled, MOST, moved, NAMES, paint, TEXT, written, type Mark, type Point, type Size } from './redline'
@@ -240,10 +240,6 @@
         return
       }
       if (words) queued[key] = [queued[key], words].filter(Boolean).join('\n')
-      if (thread.closed_at) {
-        await api('/conversations/' + thread.id + '/reopen', {})
-        await ws.refresh()
-      }
       if (!mounted) return
       markup.marks = []
       done()

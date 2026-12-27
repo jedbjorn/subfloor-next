@@ -301,7 +301,7 @@ pub async fn state(
     };
     let sprints = turns(db, cid, pid, &login, Some("sprint"), None, None).await?;
     let minis = turns(db, cid, pid, &login, Some("build"), None, None).await?;
-    let (now, questions, mark) = sqlx::query_as::<_, (i64, i64, String)>(
+    let (now, questions, mark, retained) = sqlx::query_as::<_, (i64, i64, String, Vec<Uuid>)>(
         "SELECT run_ms(clock_timestamp()),count(*)+(SELECT count(*) FROM pending_questions WHERE owner_login=$1)
              +(SELECT count(*) FROM waiting_questions WHERE owner_login=$1)
              +(SELECT count(*) FROM waiting_decisions WHERE login=$1)
@@ -309,10 +309,14 @@ pub async fn state(
              +(SELECT count(*) FROM waiting_launches WHERE login=$1),
              -- Changes with any of their questions, so a client reads those only then.
              concat((SELECT max(changed_at) FROM questions WHERE owner_login=$1),' ',
-                 (SELECT count(*) FROM question_answers WHERE owner_login=$1 AND delivered_at IS NULL))
+                 (SELECT count(*) FROM question_answers WHERE owner_login=$1 AND delivered_at IS NULL)),
+             -- Invalidate previews in older pages already loaded by this reader.
+             ARRAY(SELECT f.id FROM chat_files f JOIN members m ON m.project_id=f.project_id AND m.login=f.owner_login
+                   WHERE f.conversation_id=$2 AND f.owner_login=$1 AND f.deleted_at IS NULL)
          FROM check_in WHERE owner_login=$1 AND question IS NOT NULL",
     )
     .bind(&login)
+    .bind(cid)
     .fetch_one(db)
     .await?;
     // Finished work that waits for their merge is a question too, as in Check in.
@@ -333,7 +337,7 @@ pub async fn state(
         "preferences":prefs,"presets":presets,"delivery_defaults":delivery_defaults,"opencode":opencode,
         "global_presets":global_presets,"global_delivery":global_delivery,
         "role_defaults":crate::models::defaults::shown(&app, &login),
-        "runs":runs,"linked_run":linked_run,"sprints":sprints,
+        "runs":runs,"retained_files":retained,"linked_run":linked_run,"sprints":sprints,
         "mini_sprints":minis,"server_ms":now,"questions":questions,"questions_mark":mark}),
     ))
 }
@@ -386,7 +390,7 @@ async fn chat_index(
         SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS' AND id=$3)"
     };
     let sql = with.to_owned()+"
-        SELECT c.id,(to_jsonb(c)-'owner_login')||CASE WHEN h.conversation_id IS NOT NULL THEN jsonb_build_object('current',true) ELSE '{}'::jsonb END||jsonb_strip_nulls(to_jsonb(last_turn))||jsonb_strip_nulls(to_jsonb(added)) FROM threads c
+        SELECT c.id,(to_jsonb(c)-'owner_login'-'auto_close')||CASE WHEN h.conversation_id IS NOT NULL THEN jsonb_build_object('current',true) ELSE '{}'::jsonb END||jsonb_strip_nulls(to_jsonb(last_turn))||jsonb_strip_nulls(to_jsonb(added)) FROM threads c
         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
         LEFT JOIN current_chats h ON h.conversation_id=c.id AND h.project_id=c.project_id
             AND h.login=c.owner_login AND h.role=c.role AND h.lane=c.lane
@@ -417,7 +421,7 @@ async fn chat_index(
         ) last_turn ON true
         CROSS JOIN LATERAL (SELECT nullif(count(*) FILTER (WHERE kind='picture'),0) AS pictures,
             nullif(count(*) FILTER (WHERE kind<>'picture'),0) AS files FROM chat_files
-            WHERE conversation_id=c.id AND spec_id IS NULL) added
+            WHERE conversation_id=c.id AND spec_id IS NULL AND deleted_at IS NULL) added
         ORDER BY c.updated_at DESC,c.id DESC";
     let query = sqlx::query_as::<_, (Uuid, Value)>(&sql)
         .bind(login)

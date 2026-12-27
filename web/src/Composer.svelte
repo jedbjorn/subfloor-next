@@ -10,7 +10,6 @@
   import AttachLine from './AttachLine.svelte'
   import AttachTiles from './AttachTiles.svelte'
   import { attachments, intake, queued } from './attach.svelte'
-  import ClosedChat from './ClosedChat.svelte'
   import QuickStart from './QuickStart.svelte'
   import { giveBack, quickDraft, type Lent } from './quickStart.svelte'
   import { draftScope, workspace as ws } from './workspace.svelte'
@@ -531,9 +530,6 @@
 {#if !ws.question}<QuestionDock questions={projectQuestions} role={ws.role} conversation={ws.thread?.id}/>{/if}
 <div class="composer" hidden={!!ws.question}>
   <div class="inner">
-    {#if ws.thread?.closed_at && !running}
-      <ClosedChat chat={ws.thread}/>
-    {/if}
     {#if !ws.available && !running}
       <p class="notice small" role="status">This agent is unavailable. You can still read this chat and keep your draft.</p>
     {/if}
