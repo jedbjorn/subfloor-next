@@ -56,6 +56,7 @@ async fn written(app: &App, new: &Opening<'_>) -> sqlx::Result<(String, &'static
         new.login,
         new.role,
         Some(new.conversation),
+        None,
     )
     .await?
     {
@@ -134,6 +135,9 @@ async fn owed(app: &App, run: Uuid) -> sqlx::Result<Option<String>> {
         "WITH given AS (
             DELETE FROM chat_openings o USING runs r
             WHERE r.id=$1 AND o.conversation_id=r.conversation_id
+              AND EXISTS(SELECT FROM conversations n JOIN conversations p ON p.id=o.previous
+                  WHERE n.id=o.conversation_id AND n.project_id=p.project_id AND n.owner_login=p.owner_login
+                    AND n.role=p.role AND n.lane IS NOT DISTINCT FROM p.lane)
               AND EXISTS(SELECT FROM current_states s WHERE s.conversation_id=o.previous)
               AND NOT EXISTS(SELECT FROM chat_closings k WHERE k.conversation_id=o.previous
                   AND k.status IN ('queued','running'))

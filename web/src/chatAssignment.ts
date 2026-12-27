@@ -28,7 +28,7 @@ export function chatAssignment(draft: Draft) {
   const helpersChanged = !!mixed && (choices.length !== saved.length || !!draft.helpers && !stillSaved(draft.helpers))
   const custom = build && (draft.review !== undefined || draft.helpers !== undefined)
   const fields: Omit<Assignment, 'prompt'> = {
-    kind: draft.kind, role: ws.role, conversation_id: ws.thread?.id ?? null,
+    kind: draft.kind, role: ws.role, lane: ws.lane, conversation_id: ws.thread?.id ?? null,
     feature_id: !ws.thread ? linked : undefined,
     starter: !ws.thread && !!card?.build === build ? card?.key : undefined,
     selection,

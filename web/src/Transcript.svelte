@@ -8,6 +8,7 @@
   import Terminal from '@lucide/svelte/icons/terminal'
   import CornerDownLeft from '@lucide/svelte/icons/corner-down-left'
   import Forward from '@lucide/svelte/icons/forward'
+  import { subagentCount } from './team'
   import { active, message, timestamp, type Run, type LiveInput, type LiveQuestion as Batch } from './api'
   import { describeLead, providers } from './models.svelte'
   import { activeUnit, changedDev, outcome, prerequisites, unitLabel, workLabel } from './delivery'
@@ -19,6 +20,7 @@
   import MachineSetup from './MachineSetup.svelte'
   import Outputs from './Outputs.svelte'
   import RunStatus from './RunStatus.svelte'
+  import AgentAssignments from './AgentAssignments.svelte'
   import ExposureMark from './ExposureMark.svelte'
   import { Button, QuickIcon, Status } from './lib/ui'
   import { deliveryStates, jobStates } from './statusMap'
@@ -297,7 +299,7 @@
         {/each}
         {#if !pending}
           <div class="meta row wrap">
-            <span class="row role"><Layers size={15}/>{ws.role}</span>
+            <span class="row role"><Layers size={15}/>{ws.role}{run.lane ? ' ' + run.lane : ''}</span>
             {#if run.finished_at}<time title={timestamp(run.finished_at, true)}>{timestamp(run.finished_at)}</time>{/if}
             <RunStatus {run} {...status} past={run.id !== ws.runs.at(-1)?.id}/>
             <ExposureMark run={run.id}/>
@@ -305,6 +307,7 @@
           </div>
         {/if}
         <article class={['reply', { pending, waiting: batch?.run_id === run.id, linked: run.id === turn }]}>
+          {#if run.assignments?.length}<AgentAssignments steps={run.assignments}/>{/if}
           {#if resumeLine(run)}<p class="small dim">{resumeLine(run)}</p>{/if}
           {#if !unit && run.route_reason && run.route_reason !== run.progress}
             <p class="small dim">{run.route_reason}</p>
@@ -366,6 +369,7 @@
           {:else}
             <TurnContext {run}/>
           {/if}
+          {#if run.subagents}<span class="small dim">{subagentCount(run.subagents)}</span>{/if}
           {#if run.mixed_helpers}<HelperReceipt receipt={run.mixed_helpers}/>{/if}
           {#if run.research?.length}
             <div class="research">

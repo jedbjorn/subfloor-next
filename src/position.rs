@@ -1,4 +1,4 @@
-//! A new chat picks up where the person's last chat with that role stopped.
+//! A new chat picks up where the person's last chat with that agent stopped.
 //!
 //! - *On the way out* (`closing`): when the person presses New chat, or a
 //!   quiet chat's prompt cache is about to expire, the last chat gets one

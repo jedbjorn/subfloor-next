@@ -14,8 +14,9 @@
   import Shield from '@lucide/svelte/icons/shield'
   import Server from '@lucide/svelte/icons/server'
   import GitCompare from '@lucide/svelte/icons/git-compare'
-  import { active, allRoles, api, message, timestamp, type Role, type Seat } from './api'
-  import { modeNames, seatLabel, seatName } from './team'
+  import { active, api, message, timestamp } from './api'
+  import { agentState, modeNames, roster, sameAgent, seatLabel, subagentCount, type Agent } from './team'
+  import { agentHistory } from './agentHistory.svelte'
   import { workspace as ws } from './workspace.svelte'
   import Composer from './Composer.svelte'
   import QuestionPanel from './QuestionPanel.svelte'
@@ -39,23 +40,27 @@
   const icons = { DEV: SquareTerminal, PLN: ClipboardList, REV: ScanSearch, ADM: Shield }
   let inbox = $derived(compact.current && !!ws.route.inbox)
   let opsTitle = $derived('DevOps · ' + (ws.opsPlace === 'server' ? 'Manage server machines' : 'This project’s machines'))
-  let filter = $state<Role | ''>('')
-  let selectedRole = $derived(inbox ? filter : ws.role)
+  const groups = [
+    { role: 'PLN', title: 'Planners' }, { role: 'DEV', title: 'Developers' },
+    { role: 'REV', title: 'Reviewers' }, { role: 'ADM', title: '' },
+  ] as const
   let seats = $derived(ws.project!.seats ?? [])
-  // The roster under each role: its seats when it has more than one, or one is draining.
-  function roster(role: Role) {
-    const own = seats.filter(s => s.role === role)
-    return own.length > 1 || own.some(s => s.state === 'draining') ? own : []
-  }
-  function openSeat(seat: Seat) {
-    open(seat.role, ws.data!.conversations.find(t => t.role === seat.role && t.lane === seat.lane)?.id)
-  }
-  let threads = $derived(ws.data!.conversations.filter(t =>
-    (!selectedRole || t.role === selectedRole) && matchesWork(query, t, t.title, t.status, t.kind, t.role, t.preview, t.question)))
+  let directory = $derived(ws.data!.agent_history ?? [])
+  let agents = $derived(groups.flatMap(g => roster(g.role, seats, directory)))
+  // On a phone the inbox is a preview until the person enters a chat.
+  let filter = $state<Agent>()
+  let selected = $derived(agents.find(a => sameAgent(a, inbox && filter ? filter : ws))
+    ?? { role: ws.role, lane: ws.lane, state: ws.available ? 'open' : 'former' } as Agent)
+  let selectedHistory = $derived(directory.find(h => sameAgent(h, selected)))
+  let selectedCode = $derived(seatLabel(ws.project!, selected.role, selected.lane))
+  const history = agentHistory(() => ws.project!.id, () => selected,
+    () => ws.data!.conversations, () => selectedHistory)
+  let query = $state('')
+  let threads = $derived(history.threads.filter(t =>
+    matchesWork(query, t, t.title, t.status, t.kind, selectedCode, t.preview, t.question)))
   let activeCount = $derived(ws.data!.conversations.filter(t => active(t.status)).length)
   let reviewable = $derived(ws.linkedRuns.filter(r => r.kind !== 'ask'))
   let current = $derived(reviewable.find(r => r.id === ws.route.review))
-  let query = $state('')
   let composer = $state<ReturnType<typeof Composer>>()
   // The panel says itself when it goes: a moment after the last answer, or once Undo is over.
   let shown = $state(false)
@@ -68,6 +73,16 @@
   })
   const waiting = (t: { id: string; question?: string | null; live_question_id?: string | null; open_questions?: number | null }) =>
     questionLabel(t) ?? (merging.some(r => r.conversation_id === t.id && pullRequests.waits(r)) ? 'Ready to merge' : undefined)
+  function capacity(role: Agent['role']) {
+    const open = seats.filter(s => s.role === role && s.state === 'open')
+    return open.filter(s => agentState(ws.data!, role, s.lane).available).length + '/' + open.length + ' free'
+  }
+  function needsYou(agent: Agent) {
+    return ws.stale ? undefined : ws.data!.conversations.find(t => sameAgent(agent, t) && waiting(t))
+  }
+  let status = $derived(agentState(ws.data!, selected.role, selected.lane))
+  let task = $derived(status.work ?? status.next)
+  let attention = $derived(needsYou(selected))
   function openAsker(q: Question) {
     if (compact.current) projectQuestions.fold(ws.role)
     ws.openThread(q.conversation_id!)
@@ -89,27 +104,68 @@
     } catch (e) { closeError = { chat, text: message(e) } } finally { closing = false }
   }
 
-  function open(role: Role, thread?: string) {
+  function openSeat(agent: Agent) {
     query = ''
+    if (inbox) {
+      filter = agent
+      return
+    }
+    const group = directory.find(h => sameAgent(agent, h))
+    const thread = group?.current ?? group?.latest ?? ws.data!.conversations.find(t => sameAgent(agent, t))?.id
     if (thread) ws.openThread(thread)
-    else ws.newChat(role)
+    else ws.selectEmpty(agent.role, agent.lane)
+  }
+  function newChat() {
+    const { role, lane } = selected
+    query = ''
+    filter = undefined
+    ws.askNewChat(role, undefined, lane)
+  }
+  function open(thread: string) {
+    query = ''
+    filter = undefined
+    ws.openThread(thread)
   }
 </script>
 
-{#snippet seatRows(list: Seat[])}
-  {#if list.length}
-    <ul class="seats" aria-label="Seats">
-      {#each list as seat (seatName(seat))}
-        <li>
-          <button class={['seat', { draining: seat.state === 'draining' }]} onclick={() => openSeat(seat)}
-            aria-pressed={!!ws.thread && ws.thread.role === seat.role && ws.thread.lane === seat.lane}>
-            <span class="name">{seatName(seat)}</span>
-            {#if seat.state === 'draining'}<Status state="waiting" label="Draining" size="dense" embedded/>
-            {:else if seat.busy}<Status state="working" label="Active" size="dense" embedded/>{/if}
-          </button>
-        </li>
+{#snippet agentRows()}
+  {#each groups as group}
+    {const Icon = $derived(icons[group.role])}
+    {const rows = $derived(agents.filter(a => a.role === group.role))}
+    <div class={['agent-group', { admin: group.role === 'ADM' }]}>
+      {#if group.title}
+        <h3>{group.title}
+          <span class="capacity">{capacity(group.role)}</span>
+        </h3>
+      {/if}
+      {#each rows as agent (agent.lane)}
+        {const request = $derived(needsYou(agent))}
+        {const state = $derived(agentState(ws.data!, agent.role, agent.lane))}
+        {const live = $derived(!!state.work)}
+        <button class={['seat', { draining: agent.state === 'draining' }]}
+          onclick={() => openSeat(agent)} aria-pressed={sameAgent(agent, selected)}
+          title={[state.label, state.detail, request && waiting(request), request?.title].filter(Boolean).join(' · ')}>
+          <Icon size={15}/>
+          <span class="name">
+            {seatLabel(ws.project!, agent.role, agent.lane)}
+            {#if agent.role !== 'ADM'}
+              <small>{state.label}</small>
+              {#if state.detail}<small class="assignment-title">{state.detail}</small>{/if}
+            {/if}
+            {#if request}
+              <small class="assignment-title attention">{waiting(request)}{request.id !== state.work?.conversation_id ? ' · ' + request.title : ''}</small>
+            {/if}
+          </span>
+          {#if request}<Status state="you" label={waiting(request)} size="dense" embedded/>
+          {:else if live}<Status state="working" label="Active" size="dense" embedded/>{/if}
+        </button>
       {/each}
-    </ul>
+    </div>
+  {/each}
+  {#if ws.opsPlace}
+    <button class="seat ops" aria-label="DevOps" title={opsTitle} onclick={() => ws.devOps()}>
+      <Server size={15}/>OPS
+    </button>
   {/if}
 {/snippet}
 
@@ -122,7 +178,7 @@
       <ListChecks size={16}/> <span class="jobs-title">Jobs</span>
       {#if ws.project!.active_jobs}<span class="mono accent">{ws.project!.active_jobs}</span>{/if}
     </Button>
-    <Button variant="primary" onclick={() => ws.askNewChat(selectedRole || 'DEV')}><Plus size={16}/> New chat</Button>
+    <Button variant="primary" disabled={selected.state !== 'open'} onclick={newChat}><Plus size={16}/> New chat</Button>
   {/snippet}
   {#if ws.syncMessage}
     <div class="sync-notice row small warn" role="status">
@@ -133,50 +189,25 @@
   <div class={['split-view', { asks: panelOut }]}>
     {#if !compact.current || inbox}
       <aside class="sidebar" aria-label="Conversation history">
-        {#if !compact.current}
-        <div class="rail">
-          <SectionLabel as="h2">Roles</SectionLabel>
-          {#each allRoles as role}
-            {const Icon = $derived(icons[role])}
-            {const list = $derived(ws.data!.conversations.filter(t => t.role === role))}
-            {const live = $derived(list.some(t => active(t.status)))}
-            <button class={['role', { live }]} aria-pressed={ws.role === role} onclick={() => open(role, list[0]?.id)}>
-              <Icon size={15}/>{role}
-              {#if !ws.stale && list.some(waiting)}<Status state="you" label={list.some(questionLabel) ? 'Question for you' : 'Ready to merge'} size="dense" embedded/>
-              {:else if live}<Status state="working" label="Active" size="dense" embedded/>{/if}
-            </button>
-            {@render seatRows(roster(role))}
-          {/each}
-          {#if ws.opsPlace}
-            <button class="role ops" aria-label="DevOps" title={opsTitle} onclick={() => ws.devOps()}>
-              <Server size={15}/>OPS
-            </button>
-          {/if}
-          <button class="mode" title="Project settings" onclick={() => ws.navigate({ tab: 'Settings' })}>{modeNames[ws.project!.mode]}</button>
-        </div>
+        {#if inbox}
+          <div class="roles" role="group" aria-label="Filter by role">{@render agentRows()}</div>
+        {:else}
+          <div class="rail">
+            <SectionLabel as="h2">Agents</SectionLabel>
+            {@render agentRows()}
+            <button class="mode" title="Project settings" onclick={() => ws.navigate({ tab: 'Settings' })}>{modeNames[ws.project!.mode]}</button>
+          </div>
         {/if}
         <div class="history">
-          {#if inbox}
-            <div class="roles row" role="group" aria-label="Filter by role">
-              <button aria-pressed={!filter} onclick={() => filter = ''}>All</button>
-              {#each allRoles as role}
-                <button aria-pressed={filter === role} onclick={() => filter = role}>{role}</button>
-              {/each}
-              {#if ws.opsPlace}
-                <button aria-label="DevOps" title={opsTitle} onclick={() => ws.devOps()}>OPS</button>
-              {/if}
-            </div>
-          {:else}
-            <div class="pane-bar">
-              <SectionLabel as="h2" class="grow">Conversations</SectionLabel>
-              <small class="mono dim">{threads.length}</small>
-            </div>
-          {/if}
+          <div class="pane-bar">
+            <SectionLabel as="h2" class="grow">{selectedCode} history</SectionLabel>
+            <small class="mono dim">{query ? threads.length : history.total}</small>
+          </div>
           <div class="threads">
             {#if !ws.thread && !inbox && !query}
-              <button class="item" aria-current="true" onclick={() => open(ws.role)}>
+              <button class="item" aria-current="true" onclick={newChat}>
                 <span class="row"><MessagesSquare size={14} class="accent"/> New chat</span>
-                <small>Draft · {ws.role}</small>
+                <small>Draft · {selectedCode}</small>
               </button>
             {/if}
             {#each threads as t (t.id)}
@@ -186,7 +217,7 @@
               {const git = $derived(!!worstGit(gitEntries(t.git, ws.project!.github).map(e => e.state)))}
               <div class={['thread', git && (settled ? 'git' : 'git beside')]}>
               <button class="item" title={t.title} aria-current={!inbox && ws.thread?.id === t.id ? 'true' : undefined}
-                onclick={() => open(t.role, t.id)}>
+                onclick={() => open(t.id)}>
                 <span class="row head">
                   {#if began}<QuickIcon name={began.key} size={18}/>{/if}
                   <span class="grow">{t.work_ref ? workLabel(t) : t.title}</span>
@@ -198,9 +229,11 @@
                 </span>
                 {#if t.work_ref && !t.work_ref.title.startsWith(t.title)}<span class="dim">Chat · {t.title}</span>{/if}
                 {#if t.feature_ref && !t.title.endsWith(featureLabel(t.feature_ref))}<span class="dim">{featureLabel(t.feature_ref)}</span>{/if}
-                <small class="row">
+                <small class="row wrap">
                   {#if inbox || seatLabel(ws.project!, t.role, t.lane) !== t.role}<RoleCode live code={seatLabel(ws.project!, t.role, t.lane)}/>{/if}
                   {#if !t.work_ref}<span>{t.setup ? 'Setup' : t.kind}</span>{/if}
+                  {#if t.subagents}<span>{subagentCount(t.subagents)}</span>{/if}
+                  {#if selectedHistory?.current === t.id}<span class="current">Current</span>{/if}
                   {#if t.closed_at}<span>Closed</span>{/if}
                   <time title={timestamp(t.updated_at, true)}>{timestamp(t.updated_at)}</time>
                 </small>
@@ -213,8 +246,14 @@
               {#if git}<GitWork git={t.git} project={ws.project!} conversation={t.id} class="at-status"/>{/if}
               </div>
             {:else}
-              <p class="hint">{query ? 'No matching conversations.' : selectedRole ? 'No chats with ' + selectedRole + ' yet.' : 'Start a chat to see activity here.'}</p>
+              {#if !history.loading}
+                <p class="hint">{query ? 'No matching conversations.' : 'No chats with ' + selectedCode + ' yet.'}</p>
+              {/if}
             {/each}
+            {#if history.error}<p class="small alert" role="alert">{history.error}</p>{/if}
+            {#if history.hasMore}
+              <button class="link older" disabled={history.loading} onclick={history.more}>{history.loading ? 'Loading…' : 'Load older conversations'}</button>
+            {/if}
           </div>
         </div>
       </aside>
@@ -226,7 +265,7 @@
             {#if compact.current}
               <button class="icon" aria-label="Back to chats" onclick={() => ws.showInbox()}><ArrowLeft size={18}/></button>
             {/if}
-            <RoleCode live code={ws.thread ? seatLabel(ws.project!, ws.thread.role, ws.thread.lane) : ws.role}/>
+            <RoleCode live code={selectedCode}/>
             <span class="sep">/</span>
             {#if start}<QuickIcon name={start.key} size={20}/>{/if}
             <h3 class="grow">{title}</h3>
@@ -248,6 +287,17 @@
                 title={added ? 'Closing deletes ' + added : 'Close this chat'}>Close chat</Button>
             {/if}
           </div>
+          {#if compact.current && selected.role !== 'ADM'}
+            <div class="agent-summary">
+              <div class="row"><span class="grow">{status.label}</span><span>{capacity(selected.role)}</span></div>
+              {#if task && task.conversation_id !== ws.thread?.id}
+                <button class="link truncate" onclick={() => open(task!.conversation_id)}>{status.detail}</button>
+              {/if}
+              {#if attention}
+                <button class="link truncate attention" onclick={() => open(attention!.id)}>{waiting(attention)} · {attention.title}</button>
+              {/if}
+            </div>
+          {/if}
           {#if closeError?.chat === ws.thread?.id && closeError}<p class="alert small" role="alert">{closeError.text}</p>{/if}
           {#if feature && !current}
             <div class="feature row">
@@ -265,13 +315,13 @@
             {#snippet children(Review)}<Review run={current} runs={reviewable}/>{/snippet}
           </Deferred>
         {:else}
-          {#key ws.thread?.id ?? (ws.role + '/' + (ws.route.context ?? ''))}
+          {#key ws.thread?.id ?? (selectedCode + '/' + (ws.route.context ?? ''))}
             <Composer bind:this={composer}/>
           {/key}
         {/if}
       </section>
       {#if !current}
-        {#key ws.project!.id + '/' + (ws.thread?.id ?? ws.role)}
+        {#key ws.project!.id + '/' + (ws.thread?.id ?? selectedCode)}
           <QuestionPanel bind:shown questions={projectQuestions} role={ws.role} conversation={ws.thread?.id}
             code={ws.thread && seatLabel(ws.project!, ws.thread.role, ws.thread.lane)} working={active(ws.runs.at(-1)?.status)}
             discuss={q => composer?.discuss(q)} move={text => composer?.move(text)} openChat={openAsker}/>
@@ -296,42 +346,33 @@
   .feature small { flex: none }
   aside { display: flex }
   .rail, .history, section { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
-  /* The role rail: one step darker than the page, codes in mono, the chosen role raised. */
-  .rail { flex: 0 0 var(--role-width); padding: 0 8px; overflow-y: auto; background: var(--rail); border-right: 1px solid var(--line) }
-  .rail :global(h2.eyebrow) { min-height: var(--pane-bar-height); display: flex; align-items: center; padding-left: 10px }
-  .role {
-    position: relative;
-    flex: none;
-    height: 38px;
-    padding: 0 10px;
-    justify-content: flex-start;
-    gap: 9px;
-    border-radius: 9px;
-    font: 500 12px/1 var(--mono);
-    letter-spacing: .06em;
-    color: var(--dim);
-    margin-bottom: 4px;
-  }
-  .role :global(.lucide) { color: var(--faint) }
-  .role:hover { color: var(--ink) }
-  .ops { margin-top: 9px }
-  .ops::after { content: ""; position: absolute; left: 2px; right: 2px; top: -7px; height: 1px; background: var(--line) }
-  .role[aria-pressed=true] { color: var(--blue-text); background: var(--raised); box-shadow: var(--lit), var(--lift-1) }
-  .role[aria-pressed=true] :global(.lucide) { color: var(--blue-text) }
-  /* A role with work in hand: the lit edge. */
-  .role.live::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 0 2px 2px 0; background: var(--sunset) }
-  /* The rail is narrow: its one status is the small size and sits a little into the row. */
-  .role :global(.st), .role :global(.sig) { margin-left: auto; position: relative; left: -4px; --st: 14px; --sg: 14px; --pad: 3px }
-  /* A role's seats, under it: DEV 1, DEV 2. A draining seat is set back and finishes its work. */
-  .seats { list-style: none; margin: -2px 0 6px; padding: 0 0 0 14px; display: grid; gap: 2px }
+  .rail { flex: 0 0 var(--role-width); padding: 0 9px; overflow-y: auto; background: var(--rail); border-right: 1px solid var(--line) }
+  .rail :global(h2.eyebrow) { min-height: var(--pane-bar-height); display: flex; align-items: center; padding-left: 9px }
+  .agent-group { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; padding: 0 0 14px }
+  .agent-group h3 { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 3px; margin: 0; padding: 0 1px 3px; font-size: 11.5px; font-weight: 560; line-height: 1.4; color: var(--dim) }
   .seat {
-    position: relative; width: 100%; height: 26px; padding: 0 8px; justify-content: flex-start; gap: 6px;
-    border-radius: 7px; font: 500 11px/1 var(--mono); letter-spacing: .06em; color: var(--faint);
+    position: relative; width: 100%; min-height: 38px; padding: 7px 8px; justify-content: flex-start;
+    gap: 7px; border: 1px solid transparent; border-radius: 9px;
+    font: 500 12px/1.3 var(--mono); letter-spacing: .04em; color: var(--dim);
   }
+  .seat :global(.lucide) { color: var(--faint); flex: none }
+  .name { text-align: left; min-width: 0 }
+  .capacity { font-weight: 400; white-space: nowrap }
+  .agent-summary { padding: 4px var(--gutter); font-size: 12px; line-height: 1.4; color: var(--dim); border-bottom: 1px solid var(--line) }
+  .agent-summary button { display: block; max-width: 100%; text-align: left; font-size: inherit; padding: 3px 0 }
+  .agent-summary .attention, .name small.attention { color: var(--accent) }
+  .name small { display: block; font: 400 11px/1.3 var(--sans); color: var(--dim); letter-spacing: 0; overflow-wrap: anywhere }
+  .name .assignment-title.attention { line-clamp: 3; -webkit-line-clamp: 3 }
+  .name .assignment-title { display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
   .seat:hover { color: var(--ink) }
-  .seat[aria-pressed=true] { color: var(--blue-text) }
-  .seat.draining { font-style: italic }
-  .seat :global(.st), .seat :global(.sig) { margin-left: auto; --st: 12px; --sg: 12px; --pad: 2px }
+  .seat[aria-pressed=true] {
+    color: var(--ink); background: var(--raised); border-color: var(--line-2);
+    font-weight: 650; box-shadow: var(--lit), var(--lift-1); transform: translateY(-1px);
+  }
+  .seat[aria-pressed=true] :global(.lucide) { color: var(--blue-text) }
+  .seat :global(.st), .seat :global(.sig) { margin-left: auto; --st: 14px; --sg: 14px; --pad: 2px }
+  .rail .admin { border-top: 1px solid var(--line); padding-block: 8px 4px }
+  .rail .ops { margin-bottom: 12px }
   .mode { text-transform: uppercase; letter-spacing: .14em; color: var(--faint); font-size: 10px; font-weight: 600; padding: 14px; margin-top: auto; border-top: 1px solid var(--line) }
   .mode:hover { color: var(--blue-text) }
   .history { flex: 1; background: var(--bg) }
@@ -379,9 +420,14 @@
   .sep { color: var(--line-2) }
   .mono { font-size: 12.5px; font-weight: 500; letter-spacing: .06em }
   .target { color: var(--dim); font-size: 12px; max-width: 30% }
-  .roles { padding: 10px var(--gutter); border-bottom: 1px solid var(--line) }
-  .roles button { font: 500 12px var(--mono); letter-spacing: .06em; color: var(--dim); padding: 8px 0; flex: 1; border-radius: 9px }
-  .roles button[aria-pressed=true] { color: var(--blue-text); background: var(--raised); box-shadow: var(--lit), var(--lift-1) }
+  .item .current { font-size: 11px; font-weight: 600; color: var(--blue-text) }
+  .older { display: block; margin: 14px auto; font-size: 13px }
+  .roles { display: flex; flex-wrap: wrap; align-items: end; gap: 9px 14px; background: var(--rail);
+    padding: 10px var(--gutter); border-bottom: 1px solid var(--line); max-height: 38dvh; overflow-y: auto }
+  .roles .agent-group { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 }
+  .roles h3 { flex: 0 0 100%; padding: 0 2px }
+  .roles .seat { width: auto; max-width: 128px; min-height: 40px; padding-inline: 8px }
+  .roles .seat :global(.lucide) { display: none }
   .preview { font-size: 12.5px; color: var(--dim); font-weight: 400; display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
   .preview.question { color: var(--accent) }
   .question :global(svg) { margin-right: 5px; vertical-align: -2px }
@@ -390,8 +436,10 @@
        title and scope scrollable together, with room below to reply. */
     .chat-info { max-height: max(var(--pane-bar-height), calc(100% - 204px)); overflow-y: auto }
     .chatbar { padding: 6px var(--gutter) 6px 6px; gap: 7px }
+    aside { flex-direction: column }
     .threads { padding: 0 }
     .item, .item[aria-current] { padding: 14px var(--gutter); margin: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; gap: 6px; font-size: 14px; font-weight: 560; box-shadow: none }
+    .item[aria-current] { box-shadow: inset 3px 0 var(--blue-text) }
     .item small { order: -1 }
     .thread { --at: 35px; --end: calc(var(--gutter) - 2px) }
   }

@@ -969,7 +969,7 @@ async fn wake_one(app: &App, id: Uuid) -> Result<bool> {
                 .await
                 .map_err(|e| anyhow::anyhow!(e.1))?;
         }
-        crate::team::seat(&mut tx, cid)
+        crate::team::seat(&mut tx, cid, m.to_seat, true)
             .await
             .map_err(|e| anyhow::anyhow!(e.1))?;
         rid

@@ -49,7 +49,7 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   await theme('Light')
 
   // It opens while the agent goes on, and the chat stays usable beside it.
-  await panel.getByRole('heading', { name: 'DEV asks' }).waitFor()
+  await panel.getByRole('heading', { name: 'DEV 1 asks' }).waitFor()
   await panel.getByRole('img', { name: 'Keeps working' }).waitFor()
   assert.equal(await message.isEnabled(), true)
   await picture('questions-light')
@@ -217,4 +217,28 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   assert.deepEqual(issues, [])
   await phone.close()
   console.log('✓ On a phone the widget opens the panel, and nothing else does')
+
+  // Answer an earlier planner from the other numbered chat. The receipt
+  // belongs to the source alone, and the sender's open draft stays put.
+  const path = 'projects/' + project
+  await api(path + '/team', { mode: 'large' })
+  const planner = (lane, prompt) => api(path + '/runs', { kind: 'ask', role: 'PLN', lane, prompt,
+    selection: { provider: 'codex', workload: 'medium' } })
+  const source = await planner(2, 'Settle the totals.')
+  await until('older question open', async () => await open() === 1)
+  const viewed = await planner(1, 'Separate planner chat.')
+  const read = turn => api('state?conversation=' + turn.conversation_id)
+  await until('ready to type', async () => (await read(viewed)).runs[0].status === 'complete')
+  await page.goto(url + '/?conversation=' + viewed.conversation_id)
+  await message.fill('Draft in PLN 1')
+  const earlier = page.getByRole('complementary', { name: /Questions from PLN/ })
+  await earlier.getByText('PLN 2 · Settle the totals.').waitFor()
+  await earlier.getByRole('button', { name: /What precision applies/ }).click()
+  await earlier.getByRole('button', { name: /^1 of 2/ }).click()
+  await earlier.locator('.submit').click()
+  await until('answer in the original chat', async () => (await read(source)).runs.some(r => r.answers?.length))
+  assert.equal((await read(viewed)).runs.length, 1)
+  assert.equal(new URL(page.url()).searchParams.get('conversation'), viewed.conversation_id)
+  assert.equal(await message.inputValue(), 'Draft in PLN 1')
+  console.log('✓ Answering PLN 2 from PLN 1 leaves the foreground conversation and draft in place')
 }

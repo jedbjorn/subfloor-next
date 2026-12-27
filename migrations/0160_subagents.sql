@@ -1,10 +1,32 @@
+-- Only a newly agreed mini can start unnamed work. An older delivery,
+-- even when waiting, keeps every assignment it had before this upgrade.
+ALTER TABLE runs ADD COLUMN temporary_mini boolean NOT NULL DEFAULT false
+    CHECK (NOT temporary_mini OR (kind='build' AND parent_run IS NULL));
+
+CREATE INDEX mini_workspaces ON runs(conversation_id) WHERE temporary_mini;
+
+-- Keep the isolated candidate accessible by its result link. Unless it later
+-- becomes an interactive chat it is not an entry on the numbered roster.
+CREATE FUNCTION agent_history_chat(c conversations) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT c.lane IS NOT NULL OR NOT EXISTS(
+        SELECT FROM runs WHERE conversation_id=c.id AND temporary_mini)
+$$;
+
+-- The scheduler and agent_work use the same assignment rules. PLN returns
+-- for the conclusion, pinned to the originating chat as before.
+ALTER FUNCTION assignment_lane(runs,runs,conversations) RENAME TO named_assignment_lane;
+CREATE FUNCTION assignment_lane(r runs,e runs,c conversations) RETURNS integer LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN e.temporary_mini AND r.seat IS DISTINCT FROM 'PLN' THEN NULL
+                ELSE named_assignment_lane(r,e,c) END
+$$;
+
 -- A subagent belongs to its originating numbered shell, even across a
 -- handoff to a temporary worker or a research run outliving its chat turn.
 -- A role with a single unnumbered seat has the same scope as its first lane.
 CREATE FUNCTION subagent_shell(work uuid) RETURNS text
 LANGUAGE sql STABLE STRICT AS $$
-    SELECT CASE WHEN e.delivery->>'agreed'='true'
-        THEN coalesce(origin.role,c.role) || ':' || coalesce(source.lane,c.lane,1)
+    SELECT CASE WHEN e.temporary_mini
+        THEN coalesce(origin.role,c.role) || ':' || coalesce(source.lane,origin.lane,c.lane,1)
         ELSE coalesce(active.seat,c.role) || ':' || coalesce(active.lane,e.lane,c.lane,1) END
     FROM runs e JOIN conversations c ON e.conversation_id=c.id
     LEFT JOIN launch_proposals p ON p.launched_run=e.id
@@ -73,7 +95,7 @@ CREATE VIEW subagent_activity AS
         FROM runs s JOIN runs e ON e.id=s.parent_run
         WHERE s.parent_run IS NOT NULL AND s.status IN ('queued','running')
           AND s.step IN ('develop','repair','review','verify','liberties')
-          AND e.kind='build' AND e.delivery->>'agreed'='true'
+          AND e.temporary_mini
         UNION ALL
         SELECT r.id, receipt->>'status'='running'
         FROM runs r CROSS JOIN LATERAL jsonb_array_elements(r.mixed_helpers->'calls') c(receipt)

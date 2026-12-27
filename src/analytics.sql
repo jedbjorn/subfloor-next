@@ -8,7 +8,7 @@ WITH since AS (
 -- for a step of reviewed work, the step's own time, not the whole sprint's.
 counts AS (
     SELECT c.id AS chat, c.project_id, seat.role,
-        CASE WHEN r.delivery->>'agreed'='true' AND seat.role <> 'PLN' THEN 0
+        CASE WHEN r.temporary_mini AND seat.role <> 'PLN' THEN 0
           ELSE coalesce(s.lane, CASE WHEN r.delivery IS NULL THEN r.lane END,
             CASE WHEN seat.role = c.role THEN c.lane END) END AS lane,
         c.role AS chat_role, c.title, c.owner_login,
