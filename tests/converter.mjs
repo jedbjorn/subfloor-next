@@ -240,8 +240,11 @@ async function appearance(page, url, data, capture, view, inside, select, button
       await select('Converter style').selectOption(style)
       await shows(style, 'light')
       // Whichever element of this layout scrolls, move it down and keep hold of it.
-      const before = await html.evaluate(el => {
+      const before = await html.evaluate(async el => {
         const doc = el.ownerDocument
+        // Changing styles can animate the navigation above the text. Let
+        // scroll anchoring settle before measuring the palette change.
+        await Promise.all(doc.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished))
         // The blank frame is in quirks mode, where the page scrolls as its body.
         const box = [doc.scrollingElement, ...doc.querySelectorAll('body *')].find(node => node.scrollHeight > node.clientHeight + 200
           && (node === doc.scrollingElement || /auto|scroll/.test(getComputedStyle(node).overflowY)))
