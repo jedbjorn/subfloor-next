@@ -316,6 +316,7 @@ pub(super) async fn accept_review(app: &App, id: Uuid, revision: i64, owner: boo
         return Err(conflict(snapshot::CREDENTIALS));
     }
     prove_tools(&target, &tools).await?;
+    let mut receipt = json!({});
     if !look["ending"].is_null() {
         let refuse = || conflict("Remove private workspace changes before accepting the box.");
         let baseline = before.ok_or_else(refuse)?;
@@ -329,6 +330,9 @@ pub(super) async fn accept_review(app: &App, id: Uuid, revision: i64, owner: boo
             {
                 return Err(refuse());
             }
+            // The owner inventory alone exposes cleanup details. Use the
+            // validated server observations, never a list from the client.
+            receipt = json!({"temporary_removals":seen,"reviewed_revision":revision});
         } else if !transport::workspace_unchanged(&baseline, &fingerprint)
             && transport::Update::prove(&target, &baseline, &fingerprint)
                 .await
@@ -339,7 +343,7 @@ pub(super) async fn accept_review(app: &App, id: Uuid, revision: i64, owner: boo
     }
     let saved = sqlx::query(
         "UPDATE test_boxes SET state='idle',look=NULL,reference=$3,os=$4,checked_at=now(),revision=revision+1,
-            cleanup=jsonb_build_object('result','accepted','at',extract(epoch FROM now())::bigint)
+            cleanup=jsonb_build_object('result','accepted','at',extract(epoch FROM now())::bigint)||$6::jsonb
          WHERE machine_id=$1 AND revision=$2 AND state='needs_look' AND look=$5
             AND live AND operation IS NULL AND NOT EXISTS(SELECT FROM box_leases WHERE machine_id=$1)",
     )
@@ -348,12 +352,13 @@ pub(super) async fn accept_review(app: &App, id: Uuid, revision: i64, owner: boo
     .bind(json!(fingerprint))
     .bind(json!(fingerprint.get("os")))
     .bind(look)
+    .bind(&receipt)
     .execute(&app.db)
     .await?;
     if saved.rows_affected() != 1 {
         return Err(conflict(STALE));
     }
-    lease::event(app, id, "accepted", None, None, json!({})).await;
+    lease::event(app, id, "accepted", None, None, receipt).await;
     app.changed();
     lease::poke();
     Ok(())
