@@ -76,7 +76,7 @@ pub(crate) async fn recover(app: &App) -> Result<()> {
     .await?;
     sqlx::query(
         "UPDATE runs SET status='queued',crashes=next_crash(crashes,started_at),restarts=restarts+1,
-            lane=NULL,held=NULL,progress=$1
+            held=NULL,progress=$1
          WHERE parent_run IS NOT NULL AND status='running' AND NOT cancel_requested",
     )
     .bind(RESTARTED)

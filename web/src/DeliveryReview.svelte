@@ -19,6 +19,7 @@
   import Liberties from './Liberties.svelte'
   import CardOutcome from './CardOutcome.svelte'
   import UnitRuns from './UnitRuns.svelte'
+  import AgentAssignments from './AgentAssignments.svelte'
   import Verified from './Verified.svelte'
 
   let { run, delivery, inspect }: { run: Run; delivery: Delivery; inspect: (id: number) => void } = $props()
@@ -44,6 +45,7 @@
     {/if}
     {#if active(run.status)}<Cancel {run}/>{/if}
   </div>
+  {#if run.assignments?.length}<AgentAssignments steps={run.assignments}/>{/if}
   {#if outdated}
     <p class="warn">The dev target changed. Recheck on the current target.</p>
   {/if}

@@ -36,9 +36,9 @@ class Suite:
         started = self.api(self.url + "/runs", body)
         return self.h.wait_for(started, status, timeout=60) if wait else started
 
-    def press(self, role="PLN", **options):
+    def press(self, role="PLN", lane=None, **options):
         before = time.monotonic()
-        answer = self.api(self.url + "/new-chat", {"role": role}, **options)
+        answer = self.api(self.url + "/new-chat", {"role": role, "lane": lane}, **options)
         assert time.monotonic() - before < 1.5, "New chat waited"
         return answer
 
@@ -141,15 +141,21 @@ def check(h, project, fresh, root):
     assert text.count("- Q1") == 1 and "Still open with the person" in text, text
     print("✓ Live facts: work under way and finished, open questions, urgent flags and features", flush=True)
 
-    # 4. A chat still at work closes out when it is done. The new one starts
-    #    at once and is told later: with a tool answer, or the next message.
+    # 4. PLN 2 never closes out PLN 1. A selected busy agent queues
+    #    the new message and delivers its own late note exactly once.
+    second = s.ask("Other planner. " + noted("Spec #99. Other seat only."), lane=2)
+    s.press(lane=2)
+    s.closed(second["conversation_id"])
+    older = s.ask("repeat context", lane=1)
+    assert "Other seat only." not in older["answer"]
     for name, selection in HARNESSES.items():
-        busy = s.ask("hold for steering " + noted(note) if name != "opencode" else "PERM_SH sleep 5 PERM_SH_END " + noted(note),
-                     selection, wait=False)
+        busy = s.ask(("hold for steering " if name != "opencode" else "PERM_SH sleep 5 PERM_SH_END ")
+                     + noted(note, wait=11), selection, wait=False, lane=1)
         h.await_input(busy, lambda r: r["status"] == "running")
-        s.press()
+        s.press(lane=1)
         began = time.monotonic()
-        first = s.ask("LATE_TOOL", selection, wait=False)
+        first = s.ask("LATE_TOOL", selection, wait=False, lane=1)
+        h.await_input(first, lambda r: r["status"] == "queued" and r["progress"] == "Waiting for PLN 1")
         done = h.wait_for(first, "complete", timeout=60)
         assert done["context_stats"]["position"] == "waiting", done["context_stats"]
         assert "Late note by tool." in done["answer"], done["answer"]
@@ -158,12 +164,12 @@ def check(h, project, fresh, root):
         after = s.ask("require resume. repeat context", selection, first["conversation_id"])
         assert NOW not in after["answer"], "told twice"
         assert time.monotonic() - began < 60
-    busy = s.ask("hold for steering " + noted(note), wait=False)
+    busy = s.ask("hold for steering " + noted(note, wait=11), lane=1, wait=False)
     h.await_input(busy, lambda r: r["status"] == "running")
     s.press()
     began = time.monotonic()
-    first = s.ask("repeat context")
-    assert time.monotonic() - began < 4 and LATER in first["answer"] and STOPPED not in first["answer"], first["answer"]
+    first = s.ask("repeat context", lane=1)
+    assert time.monotonic() - began < 30 and LATER in first["answer"] and STOPPED not in first["answer"], first["answer"]
     h.wait_for(busy, "complete")
     s.closed(busy["conversation_id"])
     second = s.ask("require resume. repeat context", cid=first["conversation_id"])

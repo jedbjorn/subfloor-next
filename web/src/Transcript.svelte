@@ -19,6 +19,7 @@
   import MachineSetup from './MachineSetup.svelte'
   import Outputs from './Outputs.svelte'
   import RunStatus from './RunStatus.svelte'
+  import AgentAssignments from './AgentAssignments.svelte'
   import ExposureMark from './ExposureMark.svelte'
   import { Button, QuickIcon, Status } from './lib/ui'
   import { deliveryStates, jobStates } from './statusMap'
@@ -299,7 +300,7 @@
         {/each}
         {#if !pending}
           <div class="meta row wrap">
-            <span class="row role"><Layers size={15}/>{ws.role}</span>
+            <span class="row role"><Layers size={15}/>{ws.role}{run.lane ? ' ' + run.lane : ''}</span>
             {#if run.finished_at}<time title={timestamp(run.finished_at, true)}>{timestamp(run.finished_at)}</time>{/if}
             <RunStatus {run} {...status} past={run.id !== ws.runs.at(-1)?.id}/>
             <ExposureMark run={run.id}/>
@@ -307,6 +308,7 @@
           </div>
         {/if}
         <article class={['reply', { pending, waiting: batch?.run_id === run.id, linked: run.id === turn }]}>
+          {#if run.assignments?.length}<AgentAssignments steps={run.assignments}/>{/if}
           {#if resumeLine(run)}<p class="small dim">{resumeLine(run)}</p>{/if}
           {#if !unit && run.route_reason && run.route_reason !== run.progress}
             <p class="small dim">{run.route_reason}</p>

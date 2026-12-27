@@ -57,7 +57,32 @@ export interface WorkRefs {
   feature_ref?: ItemRef | null
 }
 
+export interface AgentTask {
+  id: string
+  conversation_id: string
+  title: string
+  kind: Kind
+  stage?: string
+}
+export interface AgentWork {
+  role: Role
+  lane?: number
+  queued: number
+  paused: number
+  work?: AgentTask
+  next?: AgentTask
+}
+
+export interface AgentHistory {
+  role: Role
+  lane?: number
+  total: number
+  latest: string
+  current?: string
+}
+
 export interface Thread extends WorkRefs {
+  current?: true
   setup?: boolean
   id: string
   running_id?: string
@@ -68,7 +93,7 @@ export interface Thread extends WorkRefs {
   title: string
   updated_at: string
   role: Role
-  /** The seat that last took a turn here, such as 2 for DEV 2. */
+  /** The agent assigned to this chat. Older transcripts may be unnumbered. */
   lane?: number | null
   /** Its last turn waits on a usage limit and goes on by itself. */
   paused?: true
@@ -530,6 +555,9 @@ export type Leftover = {
   at_ms: number
 }
 export interface Run extends WorkRefs {
+  /** Recorded on the turn itself. Never infer earlier turns from the current roster. */
+  lane?: number | null
+  assignments?: { role: SeatRole; lane: number; step: string; round?: number; unit?: number; status: Status }[]
   delivery_documents?: { spec: PublishedRecord & { revision: number }; doc: PublishedRecord } | null
   delivery_flags?: PublishedRecord[] | null
   setup?: boolean
@@ -715,6 +743,8 @@ export interface State {
   invitations: Invitation[]
   project_id: string | null
   conversations: Thread[]
+  agent_history?: AgentHistory[]
+  agent_work?: AgentWork[]
   presets: Preset[]
   delivery_defaults: DeliveryDefaults | null
   /** The person's presets and delivery defaults for every project without its own. */

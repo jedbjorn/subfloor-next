@@ -26,6 +26,7 @@
     openChat: (q: Question) => void
   } = $props()
   let view = $derived(split(questions.live, role, conversation))
+  let hereOpen = $derived(view.here.some(q => q.status === 'open'))
   let open = $derived([...view.here, ...view.earlier].filter(q => q.status === 'open'))
   let unsent = $derived(open.filter(q => touched(drafts.all[q.id])).length)
   let going = $derived(view.here.some(q => q.status === 'answered' && !q.delivered))
@@ -141,8 +142,8 @@
   <aside bind:this={panel} class="panel" aria-label={`Questions from ${roleName(role)}, ${open.length} open`} onkeydown={key}>
     <div class="pane-bar top">
       <QuestionWidget open={open.length} {unsent} out onclick={fold}/>
-      <h2>{#if open.length}<RoleCode live code={code ?? roleName(role)}/> {view.here.some(q => q.status === 'open') ? 'asks' : 'asked'}{:else}Nothing open{/if}</h2>
-      {#if working}
+      <h2>{#if open.length}<RoleCode live code={hereOpen && code || roleName(role)}/> {hereOpen ? 'asks' : 'asked'}{:else}Nothing open{/if}</h2>
+      {#if working && hereOpen}
         <span class="agent" role="img" aria-label="Keeps working" title={roleName(role) + ' works on what does not depend on your answers'}><Working size={16}/></span>
       {/if}
     </div>

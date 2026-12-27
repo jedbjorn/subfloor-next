@@ -21,6 +21,7 @@ export type LaunchValues = {
 }
 export type LaunchDraft = {
   values: LaunchValues
+  lane?: number; plannerLane?: number
   conversation?: string; featureId?: string | null; fromPlan: boolean; snapshot: string
   submitted?: () => void
   proposal?: { run: string; value: LaunchProposal }
@@ -45,7 +46,7 @@ class DevSetup {
   get paused() {
     const from = this.current?.route
     if (from && from.tab === ws.route.tab &&
-        (from.tab !== 'Chats' || (from.draft === ws.route.draft && from.conversation === ws.route.conversation &&
+        (from.tab !== 'Chats' || (from.draft === ws.route.draft && from.lane === ws.route.lane && from.conversation === ws.route.conversation &&
           from.context === ws.route.context)) &&
         from.admin === ws.route.admin && from.settings === ws.route.settings && !ws.route.inbox)
       return this.current?.paused

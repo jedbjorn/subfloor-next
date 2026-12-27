@@ -28,6 +28,17 @@ async function visit(name, theme, viewport, reducedMotion = 'no-preference') {
   await page.waitForFunction(t => document.documentElement.dataset.theme === t, theme)
   await page.getByText('Settle the rounding.').first().waitFor()
   const small = viewport.width < 600
+  if (!small) {
+    // Browsing is passive even when this role's other seat has no chat.
+    const rail = page.locator('.rail')
+    for (let n = 0; n < 2; n++) {
+      await rail.getByRole('button', { name: /^PLN 1/ }).click()
+      await page.getByText('No chats with PLN 1 yet.').waitFor()
+      await rail.getByRole('button', { name: /^DEV 1/ }).click()
+      await page.getByText('Settle the rounding.').first().waitFor()
+    }
+    assert.deepEqual(asked, [])
+  }
   let open = page.getByRole('button', { name: 'New chat', exact: true }).filter({ visible: true })
   if (!await open.count()) {
     // On a phone the list, with its New chat, is behind the chat.
@@ -57,7 +68,7 @@ async function visit(name, theme, viewport, reducedMotion = 'no-preference') {
     await page.waitForTimeout(300)
     assert.equal(await mark.locator('g').first().innerHTML(), rest, 'it comes to rest')
   }
-  assert.deepEqual(asked, [{ role: 'DEV' }])
+  assert.deepEqual(asked, [{ role: 'DEV', lane: 1 }])
   // Opened again without New chat, it is the still mark.
   await page.reload()
   await page.locator('.composer textarea').waitFor()

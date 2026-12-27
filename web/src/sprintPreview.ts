@@ -22,6 +22,8 @@ export function sprintPreview(command: SprintCommand, choice: Selection) {
   const issue = scope.issue ?? presetIssue
   const request: Assignment | undefined = feature && !issue ? {
     kind: 'sprint', role: 'DEV', conversation_id: null, prompt: '', feature_id: feature.id,
+    lane: ws.role === 'DEV' ? ws.lane : undefined,
+    planner_lane: ws.role === 'PLN' ? ws.lane : undefined,
     sprint_go: {
       number: feature.number, user: ws.data!.user,
       from_run: ws.thread ? ws.runs.at(-1)?.id : undefined,
