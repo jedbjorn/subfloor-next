@@ -176,7 +176,7 @@ walk() {
     if [ "$(uname -s)" = Darwin ]; then
         $S find -H "$1" -xdev -exec stat -f '%Sp %z %Fc %N' {} +
     else
-        $S find "$1" -xdev -printf '%M %s %C@ %p\n'
+        $S find "$1" -xdev -printf '%M:%U:%G:%n %s %C@ %p\n'
     fi
 }
 digest() {
@@ -201,6 +201,20 @@ digest() {
               if ($1 ~ /^d/) { size = 0; mt = 0 }
               rel = substr(p, length(root) + 2); slash = index(rel, "/")
               key = root "/" (slash ? substr(rel, 1, slash - 1) : rel)
+              # fwupd can refresh two empty records while the box is idle.
+              # Keep counting both, including their mode, owner, link count
+              # and parent metadata. Only a safe empty stamp can change time.
+              if ((root == r "/var/cache" && rel == "fwupd") ||
+                  (root == r "/var/lib" && (rel == "systemd" || rel == "systemd/timers"))) {
+                  parents[key] = parents[key] ":" $1
+                  safe[rel] = ($1 ~ /^drwx[r-]-[x-][r-]-[x-]:0:0:/)
+              }
+              if ((root == r "/var/cache" && rel == "fwupd/devices.json") ||
+                  (root == r "/var/lib" && rel == "systemd/timers/stamp-fwupd-refresh.timer")) {
+                  stamp[key] = parents[key] ":" $1
+                  if ($1 == "-rw-r--r--:0:0:1" && !size &&
+                      (safe["fwupd"] || (safe["systemd"] && safe["systemd/timers"]))) mt = 0
+              }
               # Split package records from application data. A package
               # change never excuses other files in the same directory.
               if (root == r "/var/lib") {
@@ -220,7 +234,7 @@ digest() {
               n[key]++; s[key] += size; m[key] += int(mt); frac[key] += substr(mt, index(mt,".")+1, 9)+0 }
             END { if (!complete || invalid) exit 1
                   for (k in n) { kk = k; if (r != "" && index(kk, r) == 1) kk = substr(kk, length(r) + 1)
-                  extra = (k == h "/.config" ? config : "")
+                  extra = (k == h "/.config" ? config : stamp[k])
                   printf "path\t%s %.0f %.0f %.0f.%.0f%s\n", kk, n[k], s[k], m[k], frac[k], extra } }'
 }
 for root in "$R/etc" "$R/opt" "$R/usr/local" "$R/srv" "$R/tmp" "$R/var/tmp" \

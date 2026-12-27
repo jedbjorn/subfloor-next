@@ -1,4 +1,8 @@
 """Guest-only upkeep. Run solely with the isolated fake tailnet and commands."""
+from pathlib import Path
+import subprocess
+import tempfile
+
 import testbox
 
 
@@ -15,7 +19,74 @@ def verified(box, action):
                    AND code=0 AND verified_at IS NOT NULL""") == "1"
 
 
+def fwupd_stamps():
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        testbox.make_box(root)
+        # Model root ownership without privileges. GNU find supplies the
+        # actual type, permissions, link count, size and ctime.
+        find = root / "fakebin/find"
+        find.write_text(r"""#!/bin/sh
+[ "$2" = -xdev ] || exec /usr/bin/find "$@"
+dirs=$(printf %s "$4" | sed 's/%U:%G/0:0/')
+files=$(printf %s "$4" | sed "s/%U:%G/$OWNER/")
+exec /usr/bin/find "$1" -xdev -type d -printf "$dirs" -o -printf "$files"
+""")
+        find.chmod(0o755)
+        home = root / "home/sf-test"
+
+        def inventory(owner="0:0"):
+            script = Path(__file__).resolve().parents[1] / "src/runner/boxes/fingerprint.sh"
+            lines = subprocess.check_output(["/bin/sh", script], text=True, env={
+                "HOME": str(home), "USER": "sf-test", "SF_BOX_ROOT": str(root),
+                "PATH": f"{root}/fakebin:/usr/bin:/bin", "OWNER": owner}).splitlines()
+            assert lines[-1] == "done\tok"
+            return {line for line in lines if line.startswith(("path\t", "cred\t"))}
+
+        stamps = [root / "var/lib/systemd/timers/stamp-fwupd-refresh.timer", root / "var/cache/fwupd/devices.json"]
+        for path in stamps:
+            path.parent.mkdir(parents=True)
+            path.parent.chmod(0o755)
+            path.touch()
+            path.chmod(0o644)
+        stamps[0].parent.parent.chmod(0o755)
+        before = inventory()
+        stamps[0].touch()
+        replacement = stamps[1].with_suffix(".new")
+        replacement.touch()
+        replacement.chmod(0o644)
+        replacement.replace(stamps[1])
+        assert inventory() == before
+        assert inventory("1000:0") != before and inventory("0:1000") != before
+        for path in stamps:
+            sibling = path.with_name("another")
+            sibling.touch()
+            assert inventory() != before
+            sibling.unlink()
+            path.parent.chmod(0o700)
+            assert inventory() != before
+            path.parent.chmod(0o755)
+            path.chmod(0o600)
+            assert inventory() != before
+            path.chmod(0o644)
+            path.write_bytes(b"x")
+            assert inventory() != before
+            path.write_bytes(b"")
+            link = root / "outside"
+            link.hardlink_to(path)
+            assert inventory() != before
+            path.unlink()
+            assert inventory() != before
+            path.symlink_to(link)
+            assert inventory() != before
+            link.replace(path)
+            assert inventory() == before
+        (home / ".netrc").write_text("private")
+        assert "cred\t/home/sf-test/.netrc" in inventory()
+
+
 def before_first_use(box):
+    fwupd_stamps()
     h = box.h
     status = box.folder / "status.json"
     initial = status.read_text()
