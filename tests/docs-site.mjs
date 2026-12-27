@@ -253,24 +253,24 @@ try {
     // The first screen leads with the team's memory and still says what this is.
     assert.equal(await page.locator('h1').textContent(), 'Your team has perfect memory now.')
     assert.match(await page.title(), /Your team has perfect memory now/)
-    assert.match(await page.locator('.hero .lede').textContent(), /every decision you record, and why.* A self-hosted app for building with Claude Code, Codex and OpenCode\.$/)
+    assert.match(await page.locator('.hero .lede').textContent(), /current project and feature decisions\. Personal preferences stay private\. A self-hosted app for building with Claude Code, Codex and OpenCode\.$/)
     const cta = page.locator('.cta')
     await cta.getByRole('link', { name: 'See it remember' }).click()
     assert.equal(page.url(), origin + '#memory')
 
-    // The memory scene is written at rest: a decision accepted in one chat, kept by the project
-    // beside the one it replaced, then followed and traced by number in a teammate's chat.
+    // The memory scene is written at rest: a decision approved in one chat, shared with the team
+    // and explained from the current statement in a teammate's chat.
     const scene = page.locator('#scene'), asked = page.locator('#scene-ask'), took = page.locator('#scene-took')
     const kept = page.locator('#scene-d12'), old = page.locator('#scene-d5'), teammate = scene.locator('.col').nth(2)
     const request = teammate.getByText('Add refunds to the PDF export.'), followed = teammate.getByText('so the export does too.')
-    const why = teammate.getByText('Why zero?'), trail = teammate.getByText('Decision #12 replaced Decision #5.')
-    const superseded = old.getByText('Superseded · no longer a rule'), replacedBy = old.getByText('Replaced by Decision #12 · Totals stop at zero')
+    const why = teammate.getByText('Why zero?'), reason = teammate.getByText('A credit note shows any remaining refund.')
     const oldReason = old.getByText('Accounting sees an overpayment at once.')
     const atRest = async () => {
       assert(!await asked.isVisible())
-      assert.match(await took.textContent(), /Accepted\s+Decision #12 · Totals stop at zero/)
-      assert.match(await kept.textContent(), /Active\s*Decision #12 · Totals stop at zero\s*Replaces Decision #5 · Negative totals show credit\s*Clients read a negative total as money we owe\./)
-      for (const part of [took, kept, superseded, replacedBy, oldReason, request, followed, why, trail]) assert(await part.isVisible())
+      assert.equal(await took.locator('.receipt').textContent(), 'Decision logged')
+      assert.match(await kept.textContent(), /Active\s*Decision #12 · Totals stop at zero\s*Clients read negative totals as money we owe\./)
+      assert(!await old.isVisible())
+      for (const part of [took, kept, request, followed, why, reason]) assert(await part.isVisible())
       assert(await followed.getByText('Decision #12').isVisible())
     }
     await atRest()
@@ -286,18 +286,18 @@ try {
         assert.equal(await scene.evaluate(e => e.getBoundingClientRect().height), tall)
       }
       assert.equal(await stepping.textContent(), 'Step through')
-      // Asked: nothing is a rule before the person accepts it.
+      // The previous decision applies until an admin approves the replacement.
       await stepTo(0)
-      for (const text of ['Your call', 'You said: “No more negative totals.”', 'Replaces Decision #5 · Negative totals show credit']) assert(await asked.getByText(text).isVisible())
-      assert(await asked.getByText('Accept', { exact: true }).isVisible())
+      for (const text of ['Feature #4 · Refunds · Proposed decision', 'Replaces Decision #5 · Negative totals show credit']) assert(await asked.getByText(text).isVisible())
+      for (const label of ['Approve', 'Reject', 'Defer']) assert(await asked.getByText(label, { exact: true }).isVisible())
       assert(await old.getByText('Active', { exact: true }).isVisible())
       assert(await oldReason.isVisible())
-      for (const part of [took, kept, superseded, request]) assert(!await part.isVisible())
+      for (const part of [took, kept, request]) assert(!await part.isVisible())
       assert.equal(await stepping.textContent(), 'Next step')
-      // Accepted: the project keeps it, and the one it replaced stays, marked.
+      // Only the current decision remains visible after approval.
       await stepTo(1)
-      for (const part of [took, kept, superseded]) assert(await part.isVisible())
-      for (const part of [asked, oldReason, replacedBy, request]) assert(!await part.isVisible())
+      for (const part of [took, kept]) assert(await part.isVisible())
+      for (const part of [asked, old, request]) assert(!await part.isVisible())
       // A teammate asks. No answer is shown before it is given.
       await stepTo(2)
       assert(await request.isVisible())
@@ -308,7 +308,7 @@ try {
       assert(!await why.isVisible())
       await stepTo(4)
       assert(await why.isVisible())
-      for (const part of [trail, replacedBy, oldReason]) assert(!await part.isVisible())
+      for (const part of [reason, old]) assert(!await part.isVisible())
       await stepTo(5)
       await atRest()
       assert.equal(await stepping.textContent(), 'Step through')
@@ -316,8 +316,8 @@ try {
       // Stacked, its three parts are read top to bottom, at rest.
       assert(!await stepping.isVisible())
     }
-    // The tree draws only links that exist: a feature, its decisions, and what each replaces.
-    assert.deepEqual(await page.locator('.dtree .edge').allTextContents(), ['replaces', 'replaces'])
+    // A feature shows current decisions, including the one planned for later.
+    assert.deepEqual(await page.locator('.dtree .rt').allTextContents(), ['Decision #12 · Totals stop at zero', 'Decision #14 · Credit notes go out by email'])
     assert.equal(await page.getByRole('link', { name: 'Jev, a small decision model from TypeSafe' }).getAttribute('href'), 'help/workspace.html#decisions-and-documents')
     assert.equal(await page.locator('#how-title').textContent(), 'A sprint is done when a separate reviewer passes it, not when the builder says so.')
 
@@ -427,7 +427,7 @@ try {
     if (width > 1040) {
       await page.waitForFunction(() => document.querySelector('#scene-play').textContent === 'Pause')
       assert.equal(await scene.getAttribute('data-state'), '0')
-      assert(await page.locator('#scene-ask').getByText('Your call').isVisible())
+      assert(await page.locator('#scene-ask').getByText('Feature #4 · Refunds · Proposed decision').isVisible())
       assert(!await page.locator('#scene-d12').isVisible())
       await page.waitForFunction(() => document.querySelector('#scene').getAttribute('data-state') === '1')
       await replay.click()
@@ -445,15 +445,15 @@ try {
       assert(await page.locator('#scene-took').isVisible())
     }
     await fits()
-    // The lead's lines arrive in turn, and the eight taps before a decision is noted by itself.
+    // The lead's lines arrive in turn, and the preference receipt follows the request.
     const lines = page.locator('#lines'), learn = page.locator('#learn')
     await lines.scrollIntoViewIfNeeded()
     await settled(lines)
     for (const line of await lines.locator('.pre, h2 span, .post').all()) assert.deepEqual(await line.evaluate(square), ['1', true])
     await learn.scrollIntoViewIfNeeded()
     await settled(learn)
-    assert.equal(await learn.locator('.tick').count(), 8)
-    for (const part of await learn.locator('.tick, .tally, .receipt').all()) assert.deepEqual(await part.evaluate(square), ['1', true])
+    assert.equal(await learn.locator('.receipt').textContent(), 'Preference logged')
+    for (const part of await learn.locator('.prompt, .receipt').all()) assert.deepEqual(await part.evaluate(square), ['1', true])
     assert.equal(await page.locator('.will-land:not(.landed)').count(), 0)
 
     const status = page.locator('#run-now .say'), player = page.locator('#play')

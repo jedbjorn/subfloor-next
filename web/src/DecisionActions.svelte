@@ -1,28 +1,24 @@
 <script lang="ts">
   import Check from '@lucide/svelte/icons/check'
-  import { api, message } from './api'
-  import type { DecisionSubmission } from './records'
+  import { api, message, type Decision, type Preference } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { Button } from './lib/ui'
 
-  // A submitted decision answered in place: one tap to accept, or undo one noted without asking.
-  // `revise` starts a reply about it, where there is a composer.
-  let { id, name, decision, revise, review }: {
-    id: string
-    /** The caller keeps the dialog open when a refresh moves or removes this row. */
-    review: () => void
-    /** The decision's reference, for the buttons' names. */
-    name: string
-    decision: DecisionSubmission
-    revise?: () => void
-  } = $props()
+  let { item, inline = false }: { item: Decision | Preference; inline?: boolean } = $props()
+  let personal = $derived(!('status' in item))
+  let proposed = $derived('status' in item && item.status === 'proposed')
   let busy = $state(false)
+  let disabled = $derived(busy || ws.stale)
   let error = $state('')
-  async function act(what: 'accept' | 'dismiss' | 'undo') {
+
+  async function act(action: 'accept' | 'defer' | 'useful' | 'reject') {
+    if (disabled) return
     busy = true
     error = ''
+    const path = (personal ? '/preferences/' : '/decisions/') + item.id
     try {
-      await api('/decisions/' + id + '/' + what, {})
+      if (action === 'accept' || action === 'defer') await api(path + '/' + action, {})
+      else await api(path + '/feedback', { positive: action === 'useful' })
     } catch (e) { error = message(e) } finally {
       await ws.refresh()
       busy = false
@@ -30,22 +26,24 @@
   }
 </script>
 
-{#if decision.waiting}
-  <div class="row wrap decision-actions">
-    {#if decision.review?.length}
-      <Button size="sm" disabled={busy || ws.stale} aria-label={'Review ' + name} onclick={review}>Review</Button>
-    {:else}
-      <Button size="sm" disabled={busy || ws.stale} aria-label={'Accept ' + name} onclick={() => act('accept')}><Check size={14}/> Accept</Button>
-    {/if}
-    {#if revise}<Button size="sm" variant="quiet" disabled={busy} aria-label={'Revise ' + name} onclick={revise}>Revise</Button>{/if}
-    <Button size="sm" variant="quiet" disabled={busy || ws.stale} aria-label={'Dismiss ' + name} onclick={() => act('dismiss')}>Dismiss</Button>
-  </div>
-{:else if decision.can_undo}
-  <button class="link undo" disabled={busy || ws.stale} aria-label={'Undo ' + name} onclick={() => act('undo')}>Undo</button>
-{/if}
+<div class="row wrap decision-actions">
+  {#if proposed}
+    <Button size="sm" {disabled} onclick={() => act('accept')}><Check size={14}/> Approve</Button>
+  {:else}
+    <Button size="sm" variant="quiet" disabled={disabled || item.positive} aria-pressed={item.positive}
+      title="Tell Jev this is useful" onclick={() => act('useful')}>
+      {#if item.positive}<Check size={14}/>{/if}Useful
+    </Button>
+  {/if}
+  <Button size="sm" variant="quiet" {disabled} onclick={() => act('reject')}
+    title={proposed ? 'Reject proposal' : 'Retire immediately and send feedback to Jev'}>Reject</Button>
+  {#if inline && proposed}
+    <Button size="sm" variant="quiet" {disabled} onclick={() => act('defer')} title="Review later in Decisions">Defer</Button>
+  {/if}
+</div>
 {#if error}<p class="alert small" role="alert">{error}</p>{/if}
 
 <style>
-  .decision-actions { gap: 6px; position: relative; z-index: 1 }
+  .decision-actions { gap: 4px }
   @media (max-width: 600px) { .decision-actions :global(.btn) { min-height: 40px } }
 </style>

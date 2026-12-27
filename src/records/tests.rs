@@ -151,7 +151,7 @@ fn database_scoping() {
         removed_access_ends_the_tools(case().await).await;
         private_chats_stay_private(case().await).await;
         frozen_documents_cannot_change(case().await).await;
-        decisions_wait_for_a_person(case().await).await;
+        memory_requires_evidence(case().await).await;
         rules_wait_for_an_admin_and_reach_every_session(case().await).await;
         flags_features_and_documents_round_trip(case().await).await;
         flags_live_in_streams_and_pln_closes(case().await).await;
@@ -445,114 +445,33 @@ async fn rules_wait_for_an_admin_and_reach_every_session(c: Case) {
     assert_eq!(turn(Some(session)).await.opening("Hi"), "Hi");
 }
 
-/// The app's rule applied to the run's owner: a member's decision waits for
-/// an admin, an admin's for their own tap, and the read labels each.
-async fn decisions_wait_for_a_person(c: Case) {
-    let member = c.grant(MEMBER, c.project, "PLN").await;
-    let r = write(
-        &member,
-        json!({"action": "record_decision", "body": "Use one queue\n\nBecause retries double."}),
-    )
-    .await;
-    assert!(
-        r.ok && r.text.contains("Proposed Decision #1 · Use one queue"),
-        "{r:?}"
-    );
-    assert!(r.text.contains("not a project rule"), "{r:?}");
-    let status: String = c.scalar("SELECT status FROM decisions").await;
-    assert_eq!(status, "proposed");
-    let r = read(&member, json!({"kind": "decision", "number": 1})).await;
-    assert!(
-        r.ok && r
-            .text
-            .contains("proposed: not a rule until an admin accepts it"),
-        "{r:?}"
-    );
-    let admin = c.grant(ADMIN, c.project, "PLN").await;
-    let r = write(
-        &admin,
-        json!({"action": "record_decision", "body": "Use two queues", "supersedes": 1}),
-    )
-    .await;
-    // Another person's proposal is not this shell's to change.
-    assert!(!r.ok && r.text.contains("someone else's proposal"), "{r:?}");
-    // Words nobody wrote in this chat record nothing.
-    let r = write(
-        &admin,
-        json!({"action": "record_decision", "body": "Use two queues", "words": "two queues it is"}),
-    )
-    .await;
-    assert!(
-        !r.ok && r.text.contains("not in the person's messages"),
-        "{r:?}"
-    );
-    let r = write(
-        &admin,
-        json!({"action": "record_decision", "body": "Use two queues"}),
-    )
-    .await;
-    assert!(
-        r.ok && r.text.contains("Asked about Decision #2 · Use two queues")
-            && r.text.contains("waits for the person's tap"),
-        "{r:?}"
-    );
-    // The same text again adds nothing.
-    let r = write(
-        &admin,
-        json!({"action": "record_decision", "body": "use two queues "}),
-    )
-    .await;
-    assert!(
-        r.ok && r.text.contains("Already on record as Decision #2"),
-        "{r:?}"
-    );
-    // A shell has no action that accepts, undoes or scores one.
-    for action in ["accept_decision", "undo_decision", "dismiss_decision"] {
-        let r = write(&admin, json!({"action": action, "number": 2})).await;
-        assert!(!r.ok, "{r:?}");
+/// A shell cannot record ungrounded text or assign its own score or approval.
+async fn memory_requires_evidence(c: Case) {
+    for login in [ADMIN, MEMBER] {
+        let g = c.grant(login, c.project, "PLN").await;
+        for action in ["record_decision", "record_preference"] {
+            for args in [
+                json!({"action":action,"body":"Use one queue"}),
+                json!({"action":action,"body":"Use one queue","words":"Invented quote"}),
+                json!({"action":action,"body":"Use one queue","words":"request","score":1}),
+                json!({"action":action,"body":"Use one queue","words":"request","supersedes":1}),
+                json!({"action":action,"body":"長".repeat(281),"words":"request"}),
+            ] {
+                let r = write(&g, args).await;
+                assert!(!r.ok, "{r:?}");
+            }
+        }
+        for action in ["accept_decision", "undo_decision", "dismiss_decision"] {
+            assert!(!write(&g, json!({"action": action, "number": 2})).await.ok);
+        }
     }
-    let r = write(
-        &admin,
-        json!({"action": "record_decision", "body": "Score me", "score": 1}),
-    )
-    .await;
-    assert!(!r.ok, "{r:?}");
-    let outcomes: Vec<(String, String)> = sqlx::query_as(
-        "SELECT outcome,coalesce(unjudged,'') FROM decision_submissions ORDER BY created_at",
-    )
-    .fetch_all(&c.app.db)
-    .await
-    .unwrap();
-    let asked = ("asked".to_owned(), "unquoted".to_owned());
-    assert_eq!(
-        outcomes,
-        [asked.clone(), asked, ("same".to_owned(), String::new())]
-    );
-    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
-        "SELECT d.author,d.status,w.action,w.role FROM decisions d
-         JOIN run_record_writes w ON w.item_id=d.id ORDER BY w.id",
-    )
-    .fetch_all(&c.app.db)
-    .await
-    .unwrap();
-    assert_eq!(
-        rows,
-        vec![
-            (
-                MEMBER.into(),
-                "proposed".into(),
-                "proposed".into(),
-                "PLN".into()
-            ),
-            (
-                ADMIN.into(),
-                "proposed".into(),
-                "asked".into(),
-                "PLN".into()
-            ),
-            (ADMIN.into(), "proposed".into(), "same".into(), "PLN".into()),
-        ]
-    );
+    for table in ["decisions", "preferences", "run_record_writes"] {
+        assert_eq!(
+            c.scalar::<i64>(&format!("SELECT count(*) FROM {table}"))
+                .await,
+            0
+        );
+    }
 }
 
 /// The Roadmap an agent reads says what approved work left open.

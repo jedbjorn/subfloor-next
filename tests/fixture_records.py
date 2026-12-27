@@ -82,8 +82,7 @@ def lead(session, turn, request, prompt):
     text = change(False, action="save_document", number=int(spec), revision=1, body="changed")
     assert "frozen" in text, text
     if "RECORDS_MEMBER" in request:
-        text = change(action="record_decision", body="Member records rule\n\nBecause it is simpler.")
-        assert re.match(r"Proposed Decision #\d+ · Member records rule\.", text) and "not a project rule" in text
+        change(False, action="record_decision", body="Member records rule")
         return " Member records done."
     assert "RECORDS_LEAD" in request
     text = lookup(kind="skill", name="plan-feature")
@@ -105,10 +104,9 @@ def lead(session, turn, request, prompt):
     assert "must open in MD Converter" in prompt, "Markdown guidance missing"
     text = change(False, action="save_document", number=int(doc), revision=1, body="RUNBOOK_BODY\u0000 second")
     assert text == "MD Converter needs UTF-8 text without NUL bytes.", text
-    text = change(action="save_document", number=int(doc), revision=1, body="RUNBOOK_BODY second")
+    text = change(action="save_document", number=int(doc), revision=1, body="RUNBOOK_BODY second", call_id="once")
     assert text.startswith(f"Revised Doc #{doc} · Runbook"), text
-    first = change(action="record_decision", body="Admin records rule\n\nBecause it is safer.", call_id="once")
-    assert re.match(r"Asked about Decision #\d+ · Admin records rule\. It waits for the person's tap", first), first
     # A replayed call id gets its first answer and writes nothing.
-    assert change(action="record_decision", body="Another rule", call_id="once") == first
+    assert change(action="save_document", number=int(doc), revision=2, body="Wrong", call_id="once") == text
+    change(False, action="record_decision", body="Admin records rule")
     return " Records done."

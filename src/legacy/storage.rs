@@ -184,8 +184,8 @@ async fn fingerprint(
         // without the empty columns, rows match, and imports from before
         // them can still be undone.
         let row = if t.name == "decisions" {
-            "CASE WHEN stream_id IS NULL AND NOT later AND later_changed IS NULL
-                THEN to_jsonb(t)-ARRAY['stream_id','later','later_changed'] ELSE to_jsonb(t) END"
+            "CASE WHEN stream_id IS NULL AND NOT later AND later_changed IS NULL AND NOT memory AND NOT positive AND NOT rejected
+                THEN to_jsonb(t)-ARRAY['stream_id','later','later_changed','memory','memory_feature','impact','deferred','feedback_at','sources','positive','rejected'] ELSE to_jsonb(t) END"
         } else if t.name == "flags" {
             // The same for a flag of ordinary priority, and for one nobody filed.
             "to_jsonb(t)-CASE WHEN priority='medium' THEN ARRAY['priority'] ELSE '{}' END

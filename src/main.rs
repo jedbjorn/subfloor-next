@@ -393,6 +393,7 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/runs/{id}/report", get(report::open))
         .route("/api/projects/{id}/decisions", post(api::decide))
         .route("/api/decisions/{id}/accept", post(api::accept))
+        .route("/api/decisions/{id}/defer", post(api::defer_decision))
         .route(
             "/api/projects/{id}/decisions/accept",
             post(api::accept_many),

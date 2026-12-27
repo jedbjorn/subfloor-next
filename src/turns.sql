@@ -122,8 +122,7 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
  -- What this turn's agent wrote to the project's records (`records`).
  SELECT jsonb_agg(jsonb_build_object('kind',w.kind,'id',w.item_id,'action',w.action,
           'number',w.number,'title',w.title,'detail',w.detail,'role',w.role)
-          ||jsonb_strip_nulls(jsonb_build_object('result_id',u.id,'decision',
-              CASE WHEN w.kind='decision' AND w.action<>'same' THEN decision_submission_item(w.item_id,$3) END)) ORDER BY w.id)
+          ||jsonb_strip_nulls(jsonb_build_object('result_id',u.id)) ORDER BY w.id)
  FROM run_record_writes w LEFT JOIN unseen_results u ON u.receipt=w.id AND u.owner_login=$3
      AND u.project_id=$2 AND u.conversation_id=$1 WHERE $4 IS NULL AND w.run_id=page.id AND w.project_id=$2
 ),'leftovers',(

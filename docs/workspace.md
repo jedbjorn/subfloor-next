@@ -156,7 +156,7 @@ Choose **Local** to check work on the server, or use an assigned dev machine. A 
 
 A project is personal until you add another member. A project admin can invite a specific account in **Settings → Members**. The invited person joins through **Project invitations**. Follow the [connection steps](tailscale.md#2-connect-people-to-the-server) if they cannot reach the server.
 
-Members share project knowledge and can run work with their own account. Chat history, model choices and personal output links stay private. A project admin manages membership, decisions, skills and assigned dev targets. The server owner manages the machines used across projects. Repository permissions still determine who can merge releases.
+Members share project knowledge and can run work with their own account. Chat history, personal preferences, model choices and personal output links stay private. A project admin manages membership, decisions, skills and assigned dev targets. The server owner manages the machines used across projects. Repository permissions still determine who can merge releases.
 
 ### What teammates see
 
@@ -178,28 +178,28 @@ An agent can propose a rule. It counts once an admin saves it. A new rule says n
 
 ## Decisions and documents
 
-Use **Decisions** for a choice that future work needs to follow. Keep a layout detail, an implementation step or an acceptance check specific to one feature in its spec. Before finishing a spec, the planner compares it with related decisions and asks about conflicts. Members can propose one and an admin can publish it for the project. Describe the decision in one clear statement. Link it to the relevant feature under **Roadmap → Edit feature**. A preference for one chat can stay in your request.
+Tell the agent what you’ve settled in chat. With Jev enabled, the agent looks for choices that would change how someone works a month from now. A new approach, requirement, prohibition, constraint or strong preference can qualify. Tasks, tentative ideas, bugs and one-off instructions stay out. Keep implementation details and acceptance checks in the spec.
 
-Agents submit the decisions you make in chat, with the words you used. Words you did not write in that chat are refused. An ordinary proposal offers **Accept**, **Dismiss** and, in chat, **Revise** to ask for other words. A proposal that needs a comparison shows **Review**. A member's submission waits for an admin.
+| What you say | Where it applies |
+|---|---|
+| “All exports must work offline.” | The project |
+| “For the invoice export, always round only the final total.” | That feature |
+| “I prefer short answers unless I ask for details.” | Your login across projects on this server |
+| “Give me a short answer this time.” | This reply only |
 
-You can let Jev, a small decision model from TypeSafe, learn when to ask. The server owner turns it on in **Global settings → Server → Decisions** and adds a TypeSafe key in the Vault. For each submission, the chat around it goes to TypeSafe, with the project’s decisions and earlier submissions and the names and short summaries of its features and streams; a text that holds a key or a vault value is never sent. At first it still asks every time. After you accept eight in a row that it was about as sure of, or less, the next one is noted at once, with **Undo** under the turn and on **Decisions**. Replacing a decision takes twelve accepted replacements. One you dismiss, undo or reword, that it was as sure of, starts the count again. What it finds unlikely to be a decision also asks, until you turn down five of those in a row; after that they are only kept, and count if you say them again. Without a key, or when Jev is slow, the submission waits for your tap.
-
-Jev also files each one. It picks the stream and the features the decision governs, checks up to twelve related decisions for repeats and replacements, and marks what you put off or intend for a later version as **Later**. The card shows all of this before you accept, and **Undo** puts every replaced decision and link back. Agents see a Later decision when they plan its feature or stream, and do not build it yet. Change any of it with **Filing** on **Decisions**. That corrects the filing and does not count against the decision.
-
-**Decisions** shows how many were noted without asking and how many of those you undid. An undone decision stays under the **Undone** filter and no agent follows it. **Details** on a decision has your words and Jev's numbers.
+The server owner can enable **Global settings → Server → Decisions → Use Jev for decisions and preferences** and add a global TypeSafe key in the [Vault](#token-vault). TypeSafe receives the proposed statement, your words and nearby chat context, its scope including the feature name when relevant, current items and recent feedback in that scope. Subfloor checks the source against your messages and screens for secrets before sending. Model calls can incur charges. If scoring is off or unavailable, chat continues without saving the new item.
 
 ### Review and combine decisions
 
-A project admin can open **Decisions → Review decisions**. The page reminds you after twenty new active decisions since you last opened the project review on this device. You can also start from a proposal in chat or **Check in**.
+- **Shared decisions** need a project admin’s approval. A member sees **Decision submitted**. An admin can **Approve**, **Reject** or **Defer** a proposal in their own chat. **Defer** leaves it under **Decisions → Proposed** with other members’ proposals. You can keep working either way. Approval puts the decision into effect and the chat shows **Decision logged**.
+- **Private preferences** take effect automatically. Chat shows **Preference logged**. Open **Decisions → My preferences** to see yours. Your preferences leave project rules and settings unchanged.
+- **Feedback is optional.** On **Decisions**, admins can mark an active shared decision **Useful** or **Reject** it. You can do the same for your own preferences. Rejecting a current item retires it immediately. Jev uses recent feedback to judge future submissions. To change the wording, tell the agent what changed in chat.
 
-1. **Suggestions** compares the whole active list locally, including decisions outside the main list. It looks for duplicate or similar wording. **Check what changed** shows earlier text that a replacement may have left behind. You can always **Choose decisions** yourself.
-2. With Jev enabled, **Check with Jev** asks TypeSafe about related decisions. You can check one, the suggested candidates or the active list. Each check compares a decision with up to twelve earlier ones and may cost money. Only shared decision text and its status go into these comparisons. Opening the review makes no model calls. You can stop and keep reviewing the results so far.
-3. **Compare** the originals. Write one complete decision and its reason. For example, “Archive finished chats” and “Keep unread results visible” might become “Archive finished chats once all results have been seen, so an unread result stays easy to find.” A refinement or exception should keep everything that still holds. Resolve a conflict in your own words. To keep a proposal separate, clear the active selection.
-4. Check which decisions will be replaced, then choose **Publish decision**. The project keeps the originals in history and moves their feature links to the new decision. If the sources name different streams, use **Filing** to choose a new one. Review **Later** decisions separately. If a source changes while you edit, reopen the review before publishing.
+Jev checks each submission against the current items in its scope. It skips choices that add nothing or have low scores for lasting impact or accuracy. At 60% confidence or higher that a new choice changes an earlier one, the research model writes a single updated statement in one pass. It receives the affected statements and, where available, your own source messages with one message on either side. Other members’ private chats stay private.
 
-A proposal flagged as a refinement, exception or conflict always needs review, even if you have earned automatic acceptance for other changes. Bulk acceptance skips it. If the underlying decision changes, the proposal stays open against its replacement. Dismiss it if the new wording already covers it.
+For example, “Archive finished chats” followed by “Keep unread results visible” could become “Archive finished chats only after all results have been read.” The originals stay current until the replacement takes effect. If the rewrite fails, they stay in place. A **Later** decision guides planning for future work.
 
-A **Later** proposal cannot retire a decision in force today. Keep the two separate or correct the timing under **Filing**. Published consolidations can themselves be superseded.
+Each statement is at most 280 characters. Chat memory keeps up to 20 current decisions per project, 20 per feature and 20 private preferences per login. At capacity, a new independent item must outrank the lowest-impact item to displace it.
 
 ### Share a document
 
@@ -209,7 +209,7 @@ Use **Save to Docs** to share a selected answer or Markdown output. Read the tex
 
 Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions with their status, flags and concluded sprint reports. A proposed decision reads as a proposal, never as a rule. They read who decided or changed a record, and never another member's chat. Other projects stay out of reach.
 
-In an Ask, Build or Sprint the agent also keeps the records current, as you: it opens, adds to and reports [flags](#flags), moves the card it is working on, adds a card or saves a doc you asked for, and submits the [decisions](#decisions-and-documents) you make. No agent can accept one. Frozen specs never change. Each change is listed under the turn with a link, so you can check it and undo it there. In an Ask the agent changes only what you asked for, plus flags and decisions. A reviewed Build or Team sprint only reads: the host records its findings.
+In an Ask, Build or Sprint the agent can update project records with your permissions. It can open and update [flags](#flags), move the card it is working on, add a card, save a document you requested and capture [decisions and preferences](#decisions-and-documents). Changes appear under the turn. No agent can approve a shared decision. In an Ask, changes beyond flags and memory require your request. Frozen specs stay read-only. In a reviewed Build or Team sprint, agents only read records and the host records findings.
 
 ### Flags
 

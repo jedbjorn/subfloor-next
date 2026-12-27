@@ -39,7 +39,6 @@
   import HelperReceipt from './HelperReceipt.svelte'
   import ResearchReceipt from './ResearchReceipt.svelte'
   import RecordReceipts from './RecordReceipts.svelte'
-  import Deferred from './Deferred.svelte'
   import CardOutcome from './CardOutcome.svelte'
   import JobPanel from './JobPanel.svelte'
   import { jobLabel, wakeLabel } from './jobs'
@@ -61,7 +60,6 @@
 
   let { restore, canRestore }: { restore: (body: string) => void; canRestore: boolean } = $props()
   let job = $state<number>()
-  let reviewing = $state<string>()
   // Compactions sit under the turn they followed (`src/compaction.rs`).
   let compactions = $derived.by(() => {
     const byRun = new Map<string, import('./chatStatus').Compaction[]>()
@@ -383,7 +381,7 @@
             </div>
           {/if}
           {#if run.records?.length}
-            <RecordReceipts writes={run.records} revise={canRestore ? restore : undefined} review={id => reviewing = id}/>
+            <RecordReceipts writes={run.records}/>
           {/if}
           {#if run.card && !pending}<CardOutcome run={run.id} card={run.card} name={featureLabel(run.feature_ref ?? run.card.feature)}/>{/if}
           {#if run.launch && !pending}<LaunchCard turn={run.id} proposal={run.launch} disabled={ws.stale} open={() => { arrived = false; launching = run }}/>{/if}
@@ -444,13 +442,6 @@
     <button class="icon latest" onclick={latest} aria-label="Jump to latest" title="Jump to latest"><ArrowDown size={16}/></button>
   {/if}
 </div>
-{#if reviewing && ws.project?.role === 'admin'}
-  <Deferred label="Review decisions" load={() => import('./DecisionReview.svelte')} close={() => reviewing = undefined}>
-    {#snippet children(DecisionReview)}
-      <DecisionReview project={ws.project!} proposal={reviewing} close={() => reviewing = undefined}/>
-    {/snippet}
-  </Deferred>
-{/if}
 {#if job}<JobPanel initial={job} close={() => job = undefined}/>{/if}
 {#if handoff}<RoleHandoff run={handoff} close={() => handoff = undefined}/>{/if}
 {#if review}<SpecReport {review} fromChat close={() => review = undefined}/>{/if}

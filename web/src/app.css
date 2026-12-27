@@ -331,7 +331,7 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
 .field { display: flex; flex-direction: column; gap: 7px }
 .field.dense { gap: 4px }
 .field small { color: var(--dim); font-weight: 420; line-height: 1.5 }
-/* A list of checkboxes inside a form, such as the features a decision governs. */
+/* A list of checkboxes inside a form, such as the blockers for a feature. */
 .choices { max-height: 150px; overflow: auto; margin: 8px 0 }
 .choices .checkbox { padding: 5px 0; font-weight: 400; color: var(--soft) }
 .choices .checkbox small { display: block; white-space: pre-wrap }

@@ -5,7 +5,7 @@ description: Bring what a project's own instruction files say to where every she
 No shell is given the project's own instruction files any more. Read the ones listed here once, with the files they point to, and put what still holds where it belongs:
 
 - A command that proves the project works: the saved dev check.
-- A choice and its reason: a decision, in the file's words.
+- Document lasting choices and their reasons. Only submit a decision if the person settles it in chat, using their exact words as the source.
 - A boundary that must hold every time: a proposed rule. An admin saves it.
 - Know-how that work keeps needing: a doc.
 

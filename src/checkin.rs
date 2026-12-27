@@ -121,11 +121,6 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     if !refusals.is_empty() {
         result["refusals"] = json!(refusals);
     }
-    // Decisions a shell submitted that wait for this person's tap.
-    let decisions = crate::decisions::waiting_on(&app.db, &login).await?;
-    if !decisions.is_empty() {
-        result["decisions"] = json!(decisions);
-    }
     // Approved work without a Live drive: ship its card, or keep it open.
     let cards = crate::delivery::card::waiting_on(&app.db, &login).await?;
     if !cards.is_empty() {

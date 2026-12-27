@@ -56,7 +56,7 @@ Checks S01 U15 U16 U17 U19 M10 M11 S11 U18 M21
 
 1. Open **Settings → General → Appearance**. Choose **Light**, **Dark** or **System** under **App theme**. Select **Save preferences**. Switch projects and check that your theme follows you.
 2. In **Chats**, choose a role and use **Jobs** or **New chat** beside the page title. Search below the tabs to find a conversation. **Sprints**, **Roadmap** and **Docs** follow the same layout.
-3. On a phone, use **Check in** for pending decisions, **Chats** for a quick reply or **Docs** to read a spec. A project rule belongs in [Decisions](#keep-project-knowledge). A theme or reader preset belongs to your login.
+3. On a phone, use **Check in** for open questions, **Chats** for a quick reply or **Docs** to read a spec. Review shared choices in [Decisions](#keep-project-knowledge). A theme or reader preset belongs to your login.
 
 Checks U01 U02 U03 U07 P03
 
@@ -310,7 +310,7 @@ Checks W21 W22 W06 W07 Q05 V24
 ## Plan a Team sprint
 
 1. An admin can choose **Settings → General → Project mode → Small team** or **Large team**, then **Save changes**. A team adds more seats and full sprints. It keeps existing conversations and memberships. Switching to a smaller team lets running work finish on the seats it drops.
-2. Choose **Roadmap → Add feature**. Record acceptance criteria, or leave them to PLN, and link decisions and blockers. On the card, use **New document → Spec** or **Link document**, then **Plan with PLN**. Use **Start sprint from plan** under one reply to adopt its editable text. The rest of the planning chat stays private.
+2. Choose **Roadmap → Add feature**. Record acceptance criteria, or leave them to PLN, and link blockers. Approved feature decisions follow the card. On the card, use **New document → Spec** or **Link document**, then **Plan with PLN**. Use **Start sprint from plan** under one reply to adopt its editable text. The rest of the planning chat stays private.
 3. You can also use **Sprints → Start sprint**, or [ask a role](#let-a-role-open-the-launch-form) and get the same form filled in. Confirm scope, acceptance criteria, **Linked scope** when present and the model for each role. Any number of linked specs and decisions can go to review; what does not fit the prompt reaches the agents as files.
 4. With a saved check, a sprint plans with PLN and reviews with REV. For one DEV assignment keep **Single unit**. For several, choose a ceiling under **DEV work units**. **More options** holds **Plan and conclude with PLN**, **Independent review with REV**, automatic repair and the dev check. The bottom line shows the typical turn count. Nothing limits the whole sprint; a step that makes no progress for 2 hours stops. The examples use shorter limits for testing.
 5. Choose **Start sprint** to authorize the work. PLN writes the spec and assesses feasibility. An infeasible plan stops before DEV.
@@ -720,10 +720,10 @@ Checks U14 P05 P06 P08 V11 W21
 
 1. Use **Docs → New document** to write a project note or spec. In **Frozen docs and specs**, open a finished sprint’s immutable spec and choose **New draft** for future edits. Working drafts survive closeout.
 2. On **Roadmap**, select a stream and use **Split stream** to distribute cards while preserving links. Choose **Raise flag** on a feature to track an issue. Say who is next: you, an agent or something outside. **Flags** opens on **For you**. Resolve or reopen one there. High priority comes first.
-3. Under **Decisions**, choose **Propose decision** or, as admin, **New decision → Publish decision**. An accepted decision informs future work. Use **Supersede** to replace it explicitly.
+3. With [Jev enabled](workspace.md#decisions-and-documents), tell the agent a lasting project or feature choice in chat. Admins can approve their own proposals there or defer them to **Decisions → Proposed**. Review teammates’ proposals there too. Personal preferences apply automatically and stay private under **Decisions → My preferences**.
 4. For repeatable instructions, admins can use **Settings → Skills → New skill**. Set a trigger, the audience and the roles it is for, then **Create skill**. Members can invoke an assigned skill by its dollar-prefixed name.
 
-Checks P01 P02 P06 P07 P08 M17 M18
+Checks P01 P02 P03 P06 P07 P08 M17 M18
 
 ![Frozen spec](preview/frozen-spec.png)
 ![Skills](preview/skills.png)

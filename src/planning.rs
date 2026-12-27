@@ -395,7 +395,7 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
         .bind(id)
         .execute(&mut **tx)
         .await?;
-    sqlx::query("DELETE FROM feature_decisions WHERE feature_id=$1")
+    sqlx::query("DELETE FROM feature_decisions fd USING decisions d WHERE fd.feature_id=$1 AND d.id=fd.decision_id AND NOT d.memory")
         .bind(id)
         .execute(&mut **tx)
         .await?;
@@ -421,9 +421,21 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
         }
     }
     if !f.decisions.is_empty() {
-        let result=sqlx::query("INSERT INTO feature_decisions SELECT $1,id FROM decisions WHERE project_id=$2 AND id=ANY($3) AND status='active'")
-            .bind(id).bind(pid).bind(&f.decisions).execute(&mut **tx).await?;
-        if result.rows_affected() != f.decisions.len() as u64 {
+        // Feature editors cannot move or erase an approved chat decision.
+        let valid: i64 = sqlx::query_scalar(
+            "WITH selected AS (
+                SELECT id,memory FROM decisions WHERE project_id=$2 AND id=ANY($3)
+                    AND status='active' AND (NOT memory OR memory_feature=$1)
+             ), linked AS (
+                INSERT INTO feature_decisions SELECT $1,id FROM selected WHERE NOT memory
+             ) SELECT count(*) FROM selected",
+        )
+        .bind(id)
+        .bind(pid)
+        .bind(&f.decisions)
+        .fetch_one(&mut **tx)
+        .await?;
+        if valid != f.decisions.len() as i64 {
             return Err(bad("Choose active decisions from this project."));
         }
     }

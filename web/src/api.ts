@@ -7,7 +7,7 @@ import type { DeliveryDefaults, DeliveryPolicies } from './deliveryDefaults'
 import type { Timing } from './timing'
 import type { HelperReceipt } from './mixed'
 import type { ResearchReceipt } from './research'
-import type { DecisionFiling, DecisionSubmission, RecordWrite } from './records'
+import type { RecordWrite } from './records'
 import type { Options } from './converter/options'
 import type { LaunchProposal } from './launchOptions'
 import type { AnswerCard } from './questions'
@@ -171,7 +171,7 @@ export type CheckItem = CheckTurn & (
 export type CheckGroup = 'questions' | 'active' | 'recent'
 export type CheckIn = Record<CheckGroup, CheckItem[]> & {
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
-  exposures?: Exposure[]; refusals?: Refusal[]; decisions?: WaitingDecision[]; cards?: WaitingCard[]
+  exposures?: Exposure[]; refusals?: Refusal[]; cards?: WaitingCard[]
   /** Open questions, by the chat that asked. */
   asked?: AskedGroup[]
   /** Launch forms an agent filled in that the person has not seen. */
@@ -677,7 +677,17 @@ export interface Run extends WorkRefs {
   outputs: Output[]
 }
 
-export interface Decision extends ItemRef, DecisionFiling {
+export interface Preference {
+  id: string
+  body: string
+  positive: boolean
+}
+
+export interface Decision extends ItemRef {
+  /** Agent submissions are concise plain text. Imports can contain long Markdown. */
+  memory: boolean
+  deferred: boolean
+  positive: boolean
   replaces: ItemRef[]
   features: ItemRef[]
   later: boolean
@@ -693,8 +703,6 @@ export interface Decision extends ItemRef, DecisionFiling {
   imported?: boolean
   /** The stream it was filed under. Without one its features say. */
   stream_id?: string | null
-  /** Set when a shell submitted it. */
-  submission?: DecisionSubmission
 }
 
 /** What approved work meant for its Roadmap card. */
@@ -725,16 +733,6 @@ export interface WaitingCard {
   conversation_id: string
   created_at: string
   card: DeliveryCard
-}
-
-/** A decision in Check in that waits for a tap. */
-export interface WaitingDecision extends ItemRef {
-  project_id: string
-  project_name: string
-  created_at: string
-  run_id: string | null
-  conversation_id: string | null
-  decision: DecisionSubmission
 }
 
 /** OpenCode as served from your own vault keys: provider ids (names only), `<id>/<model>`
@@ -788,6 +786,7 @@ export interface State {
   linked_run: Run | null
   sprints: Run[]
   decisions: Decision[]
+  personal_preferences: Preference[]
   /** Teammates' open Builds and Sprints. */
   team_work: TeamWork[]
   /** The project's release that is under way or did not finish. */

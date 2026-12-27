@@ -66,8 +66,8 @@ def check(host, root):
     bring(other, first)
     ruling = lambda n: at["decision", n]
     call(f"decisions/{ruling(2)}/accept", {})
-    call(f"decisions/{ruling(5)}/filing", {"later": True})
-    call(f"decisions/{ruling(6)}/filing", {"features": [at["feature", 2]]})
+    sql(f"UPDATE decisions SET later=true WHERE id='{ruling(5)}'")
+    sql(f"""INSERT INTO decision_links(decision_id,feature_id) VALUES('{ruling(6)}','{at["feature", 2]}')""")
     sql(f"UPDATE decisions SET status='obsolete' WHERE id='{ruling(7)}'")
     own = call(url + "/decisions", {"body": "Our own rule."})["id"]
     replacement = call(url + "/decisions", {"body": "Our own replacement.", "supersedes": ruling(2)})["id"]
@@ -107,7 +107,7 @@ def check(host, root):
     assert ruling(10) in {d["id"] for d in call("state?project=" + pid)["decisions"]}
 
     # ---- Confirmed: exactly the untouched ones go
-    before, record = everything(pid), call(url + "/decisions/record")
+    before = everything(pid)
     plan = call(url + "/plan")
     token = call(path, {})["token"]
     done = cli("clear-v1-decisions", pid, "--confirm", token)
@@ -116,7 +116,7 @@ def check(host, root):
     assert {own, replacement, refused} <= set(sql(f"SELECT id FROM decisions WHERE project_id='{pid}'").split())
     after = everything(pid)
     assert after[1:len(TABLES) + 1] == before[1:len(TABLES) + 1], "everything else from the import stays"
-    assert rows("decision_submissions", pid) == before[-2] and call(url + "/decisions/record") == record
+    assert rows("decision_submissions", pid) == before[-2]
     assert call(url + "/plan") == plan
     assert everything(other) == beside
     assert sql(f"SELECT count(*) FROM decision_numbers WHERE project_id='{pid}'") == "9"

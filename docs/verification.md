@@ -4,7 +4,7 @@ The [operator checklist](requirements.md) tracks the requests and the [feature g
 
 ## Decision review
 
-Run `scripts/release/test-all decision-review decision-learning` for the decision workflow. These exercises use a disposable project, PostgreSQL, Chromium and scripted responses from the agents and Jev. They cover proposals from another member, review beyond 500 records, changes in another tab, bulk acceptance, feature links, Later, Undo and the history visible to agents. A check with a stored value must stop before it reaches the fake provider.
+Run `scripts/release/test-all decision-review decision-learning` for the decision workflow. These exercises use disposable projects, PostgreSQL, Chromium and scripted responses from the agents and Jev. They cover inline admin approval and deferral, review of member proposals, privacy across users and projects, one-pass consolidation at 60% confidence, failures, competing replacements and the 20-item limit in each scope. The fake provider should never receive a stored secret.
 
 The scripted scores exercise what happens when Jev reports a match or misses a check. They do not measure its accuracy on a real project's decisions.
 

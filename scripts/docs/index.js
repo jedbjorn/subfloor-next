@@ -117,9 +117,9 @@
   }
 
   /* The memory: a decision is settled in one chat, lands in the project, and is followed and then
-   * traced in a teammate's chat. Each part names the states it shows in (data-at); a part that
-   * swaps with another leaves the page (data-swap), one that opens and shuts folds (data-fold),
-   * the rest only go out of sight, so nothing around them moves. */
+   * explained in a teammate's chat. Each part names the states it shows in (data-at); a part that
+   * swaps with another leaves the page (data-swap).
+   * The rest only go out of sight, so nothing around them moves. */
   var scene = id('scene')
   var sceneParts = list(scene.querySelectorAll('[data-at]'))
   var sceneLive = list(scene.querySelectorAll('[data-live]'))
@@ -130,13 +130,13 @@
       scene.setAttribute('data-state', i)
       sceneParts.forEach(function (part) {
         var off = (' ' + part.getAttribute('data-at') + ' ').indexOf(' ' + i + ' ') < 0
-        part.classList.toggle(part.hasAttribute('data-swap') ? 'is-gone' : part.hasAttribute('data-fold') ? 'is-shut' : 'is-off', off)
+        part.classList.toggle(part.hasAttribute('data-swap') ? 'is-gone' : 'is-off', off)
       })
       sceneLive.forEach(function (line) { line.classList.toggle('live', +line.getAttribute('data-live') === i) })
     },
-    // asked, kept, a teammate asks, the agent follows the decision, "why?", the trail
+    // asked, kept, a teammate asks, the agent follows the decision, "why?", the reason
     hold: function (i) { return [2700, 2500, 1500, 3600, 1400][i] },
-    // The tap that accepts the decision.
+    // The tap that approves the decision.
     before: function (i) { if (i !== 1) return 0; scene.classList.add('is-tap'); return 420 },
     settle: function () { scene.classList.remove('is-tap') },
     // Stacked on a small screen its three parts are never on screen together: there it stays at rest.
@@ -198,7 +198,7 @@
   })
 
   // What waits below the screen arrives when it is scrolled to: the lead's lines in turn, and
-  // the eight taps before a decision is noted by itself.
+  // the receipt after a personal preference is saved.
   if (!reduced && 'IntersectionObserver' in window) {
     var landing = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {

@@ -556,7 +556,7 @@ if "TEAM_TOOLS" in request:
     sys.dont_write_bytecode = True
     import fixture_teammates
     lead_research += fixture_teammates.lead(session, turn, prompt)
-if "DECIDE_SUBMIT" in request:
+if "DECIDE_SUBMIT" in request and not snapshot:
     sys.dont_write_bytecode = True
     import fixture_decisions
     lead_research += fixture_decisions.lead(session, turn, prompt, resumed)
@@ -588,7 +588,11 @@ elif mixed or "MIXED-FORGE" in request or resumed and "MIXED-SERIES" in request:
     import fixture_helpers
     fixture_helpers.lead(params, session, turn, prompt, request, mixed, resumed and "MIXED-SERIES" in request)
 aside = None
-if prompt.startswith("Subfloor. You are a read-only subagent."):
+if prompt.startswith("Subfloor. Decision agent."):
+    import fixture_decisions
+    assert snapshot and not resumed and not names and not list(Path.cwd().iterdir())
+    aside = fixture_decisions.compile_memory(home_dir, params["model"], prompt)
+elif prompt.startswith("Subfloor. You are a read-only subagent."):
     import fixture_helpers
     aside = fixture_helpers.worker(readonly, names)
 elif prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:")):

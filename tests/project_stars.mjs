@@ -116,6 +116,13 @@ export async function projectStars(page, browser, url, { project, fresh, north }
     const key = Object.keys(localStorage).find(k => k.startsWith('sf-stars/'))
     localStorage.setItem(key, JSON.stringify([...JSON.parse(localStorage.getItem(key)), 'gone']))
   })
+  // A server event can schedule a delayed state read. Start with a fresh
+  // snapshot and pause pushes until we measure just the hover requests.
+  let muted = true
+  await page.routeWebSocket('**/api/events', socket => {
+    const host = socket.connectToServer()
+    host.onMessage(data => { if (!muted) socket.send(data) })
+  })
   await page.reload()
   await current(two)
   await open()
@@ -170,10 +177,11 @@ export async function projectStars(page, browser, url, { project, fresh, north }
   const draft = 'A draft across projects'
   await box.fill(draft)
   const geometry = await box.boundingBox()
-  let reads = 0
-  page.on('request', req => {
-    if (/\/api\/(?:attention|project-badges|state\?)/.test(req.url())) reads++
-  })
+  const reads = []
+  const track = req => {
+    if (/\/api\/(?:attention|project-badges|state\?)/.test(req.url())) reads.push(req.url())
+  }
+  page.on('request', track)
   for (let i = 0; i < 2; i++) {
     await rail.hover()
     await sidebar(page).waitFor()
@@ -184,7 +192,9 @@ export async function projectStars(page, browser, url, { project, fresh, north }
     else await page.keyboard.press('Escape')
     await sidebar(page).waitFor({state:'hidden'})
   }
-  assert.equal(reads, 0)
+  page.off('request', track)
+  muted = false
+  assert.deepEqual(reads, [])
   for (let i = 0; i < 2; i++) {
     for (const name of [two, quill]) {
       await rail.hover()

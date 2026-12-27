@@ -1719,7 +1719,7 @@ def exercise(root):
     # guard and the input to its saved check in its own committed tree.
     second_borrower = "--testbox" in sys.argv or "--test-files" in sys.argv
     fresh=request("projects",{"path":str(new_path),"create":True,"verify":CHECK if second_borrower else ""})
-    if second_borrower or "--helpers" in sys.argv:
+    if second_borrower or "--helpers" in sys.argv or "--decision-learning" in sys.argv:
         for name in (".test-repository", "calculator.py"):
             (new_path / name).write_bytes((root / name).read_bytes())
         commit_fixture(new_path)

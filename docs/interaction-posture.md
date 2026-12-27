@@ -48,7 +48,7 @@ Each role has one target. Before anything goes into a prompt, a skill list or a 
 Every role works from one short shared text (`src/posture.md`), in ordinary chats, in DevOps and in each delivery step:
 
 - Be proactive. Investigate first, do everything the role allows, and never hand the person a step the agent could take. Stop for a real decision, a sign-in or something it may not do.
-- Read the project's decisions first. Honor one or openly propose replacing it. When the person is not there to answer, decide from the active decisions, then the superseded and retired ones, and report what was decided. The project's records are the memory.
+- Read the current project decisions and those for this feature first. Use private preferences for the person’s own defaults. When information is missing, work from current choices and report any assumptions. Ignore retired and superseded items. Propose only settled changes with lasting impact, in the scope they govern.
 - What an agent starts ends with its turn. What it hands to Docker, systemd or tmux does not, so it stops what is no longer needed, and only what it started.
 - Check the real thing, not a report about it.
 - Run a release when the work calls for it or the person asks. Never deploy to a server or touch production.

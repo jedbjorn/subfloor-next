@@ -5,7 +5,7 @@ mod flags;
 
 use super::{Grant, number, read::member, refusal};
 use crate::{
-    api, decisions,
+    decisions,
     planning::{self, Document, Feature, Saved},
     vault::scrub,
 };
@@ -16,9 +16,8 @@ use uuid::Uuid;
 
 type Tx = Transaction<'static, Postgres>;
 
-const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note, duplicate_of), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes), propose_rule (body).";
+const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note, duplicate_of), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, optional feature), record_preference (body, words), propose_rule (body).";
 const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
-const REVIEW: &str = "needs review in Decisions";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,7 +37,6 @@ struct Args {
     document_kind: Option<String>,
     revision: Option<Value>,
     words: Option<String>,
-    supersedes: Option<Value>,
     /// Who a flag waits for, as the tool names them.
     next: Option<String>,
     duplicate_of: Option<Value>,
@@ -104,7 +102,10 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         return Err(SECRET.to_owned());
     }
     member(g).await?;
-    if args.action == "record_decision" {
+    if matches!(
+        args.action.as_str(),
+        "record_decision" | "record_preference"
+    ) {
         return decide(g, &args).await;
     }
     if args.action == "propose_rule" {
@@ -183,9 +184,6 @@ fn said(r: &Receipt, label: &str, number: Option<i32>, title: &str) -> String {
         "created" => "Added",
         "saved" => "Saved",
         "revised" => "Revised",
-        "noted" => "Noted",
-        "same" => "Already on record as",
-        "asked" => "Asked about",
         "reported" => "Reported",
         "reopened" => "Reopened",
         _ => "Proposed",
@@ -200,12 +198,10 @@ fn said(r: &Receipt, label: &str, number: Option<i32>, title: &str) -> String {
         out.push_str(&format!(" ({})", r.detail));
     }
     out.push_str(match r.action {
-        _ if r.kind == "decision" && r.detail == REVIEW => ". An admin must review this proposal in Decisions before it can take effect.",
-        "noted" => ". The person can undo it on this turn.",
-        "asked" => ". It waits for the person's tap on this turn and is no project rule until then. If they want other words, submit those with supersedes and this number.",
-        "same" => ". Nothing was added. If the person changed it, submit the change with supersedes and this number.",
         "reported" => ". PLN closes it. It shows on this turn.",
-        "proposed" => ". It shows on this turn. It is not a project rule until an admin accepts it.",
+        "proposed" => {
+            ". It shows on this turn. It is not a project rule until an admin accepts it."
+        }
         _ => ". It shows on this turn.",
     });
     out
@@ -573,56 +569,44 @@ async fn redlines(g: &Grant, tx: &mut Tx, a: &Args, spec: Uuid) -> Result<String
     })
 }
 
-const HINT: &str = "Not noted: it does not look like something lasting the person settled. It is kept, so it counts if they say it again.";
-
-/// Submit a decision. `decisions` checks the person's words, has it scored
-/// and says what became of it.
+/// Keep the receipt on the originating private turn. Statements and chat
+/// excerpts never become receipt text. Review uses the current record by id.
 async fn decide(g: &Grant, a: &Args) -> Result<String, String> {
     let submission = decisions::Submission {
         project: g.project,
         login: &g.login,
         run: g.run,
-        // Checked before anything is sent out to be scored.
-        body: api::text(need(&a.body, "the decision and its reason as body")?, 4096)
-            .map_err(|e| refusal(&e))?,
-        words: a
-            .words
-            .as_deref()
-            .map(str::trim)
-            .filter(|words| !words.is_empty()),
-        supersedes: number(a.supersedes.as_ref())?,
+        body: need(&a.body, "a concise statement")?,
+        words: need(&a.words, "the person's exact words from this chat")?,
+        feature: number(a.feature.as_ref())?,
+        preference: a.action == "record_preference",
     };
     let prepared = decisions::prepare(&g.app, &submission).await?;
     let failed = |e: crate::ApiError| refusal(&e);
     let mut tx = g.app.db.begin().await.map_err(|e| failed(e.into()))?;
-    let settled = decisions::settle(&mut tx, &submission, prepared)
+    let Some(settled) = decisions::settle(&mut tx, &submission, prepared)
         .await
-        .map_err(failed)?;
-    let Some(settled) = settled else {
-        tx.commit().await.map_err(|e| failed(e.into()))?;
-        return Ok(HINT.to_owned());
+        .map_err(failed)?
+    else {
+        return Ok("Nothing added to memory. Continue without asking or retrying.".into());
     };
-    let replaced: Vec<String> = settled.replaced.iter().map(|n| format!("#{n}")).collect();
-    let item = settled.decision;
-    let receipt = Receipt {
-        kind: "decision",
-        item,
-        action: settled.action,
-        detail: match settled.action {
-            _ if settled.needs_review => REVIEW.to_owned(),
-            "noted" if !replaced.is_empty() => format!("replaces {}", replaced.join(", ")),
-            _ => String::new(),
-        },
+    let (kind, title) = if submission.preference {
+        ("preference", "Preference logged")
+    } else {
+        ("decision", "Decision submitted")
     };
-    let (number, title, label) = record(g, &mut tx, &receipt).await.map_err(failed)?;
-    let _ = api::decision_receipt(&g.app, tx, item)
-        .await
-        .map_err(failed)?;
-    let mut text = said(&receipt, &label, number, &title);
-    if settled.later {
-        text.push_str(" It is for later: do not build it now.");
-    }
-    Ok(text)
+    sqlx::query("INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,title,number)
+                 VALUES($1,$2,$3,$4,$5,$6,$7,(SELECT number FROM decision_numbers WHERE decision_id=$5))")
+        .bind(g.run).bind(g.project).bind(&g.role).bind(kind).bind(settled.decision)
+        .bind(settled.action).bind(title)
+        .execute(&mut *tx).await.map_err(|e| failed(e.into()))?;
+    tx.commit().await.map_err(|e| failed(e.into()))?;
+    g.app.changed();
+    Ok(if submission.preference {
+        "Private preference logged. Do not repeat the receipt."
+    } else {
+        "Decision submitted for admin approval. It is not in force yet. The app handles approval without further questions."
+    }.into())
 }
 
 /// A project rule in the person's words. Only an admin saves one, by hand.

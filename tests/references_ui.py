@@ -42,15 +42,16 @@ def exercise(h, project, fresh):
                   kind="spec", feature_id=second["id"], body="# Team filters\n\nOnly share a view on request.")
     flag = add("flags", title="Filter missing on reload", body="Open the board twice.", feature_id=second["id"])
     add("flags", title=long_name, body="Literal flag.", feature_id=long_card["id"])
-    # The decisions page is bounded. An older linked decision must survive
-    # editing other links even when its full ruling is outside that window.
+    # An older linked decision must stay visible and survive edits after
+    # more than 500 rulings. The editor cannot change those links.
     h.sql(f"""INSERT INTO decisions(project_id,author,body,status)
               SELECT '{pid}','local','Archived comparison '||i,'active' FROM generate_series(1,500) i""")
     active = add("decisions", body="# Offline use\n\nKeep the last filter locally.")
+    h.sql(f"INSERT INTO feature_decisions(feature_id,decision_id) VALUES('{second['id']}','{active['id']}')")
     proposal = api(path + "/decisions", dict(body="# Offline use\n\nAsk before sharing.",
                                                supersedes=active["id"]), remote=h.USER)
     decisions = api("state?project=" + pid)["decisions"]
-    assert len(decisions) == 500 and not any(d["id"] == ruling["id"] for d in decisions)
+    assert len(decisions) == 503 and any(d["id"] == ruling["id"] for d in decisions)
     data = dict(pid=pid, other=fresh["id"], duplicate=duplicate, first=first, second=second,
                 longCard=long_card, longName=long_name, stream=stream, studio=studio,
                 initial=initial, current=current, draft=draft, hostile=hostile, guide=guide, renamed=renamed, work=work,
