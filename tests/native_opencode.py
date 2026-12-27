@@ -56,13 +56,13 @@ RESEARCH = []
 PORTS = {}
 # A project can request a shared guest before any machine is attached.
 # These are the exact tools for an eligible project lead, including on Local.
-LEAD_TOOLS = {"subfloor_subfloor_docs", "subfloor_research", "subfloor_research_result",
+LEAD_TOOLS = {"subfloor_subfloor_docs", "subfloor_delegate_subagent", "subfloor_research", "subfloor_research_result",
               "subfloor_machine_output", "subfloor_run_on_machine", "subfloor_test_box",
               "subfloor_project_records", "subfloor_update_project_record", "subfloor_sf_question"}
 LEAD = "Look up how jobs work, then research what example.com is for."
 LONG = "Wait for the slow research to finish."
 # What an Ask and a Build have beside their file tools and Subfloor's own.
-WORK = {"shell", "webfetch", "websearch", "subagent"}
+WORK = {"shell", "webfetch", "websearch"}
 # What a Build has on top: the edit tools, and in Approve for me the request to
 # write outside its checkout.
 EDITS = {"write", "edit", "subfloor_write_outside"}
@@ -74,7 +74,7 @@ SIGN_INS = [".config/gh/hosts.yml", ".ssh/id_ed25519", ".aws/credentials", ".git
             ".config/opencode/auth.json", ".local/share/opencode/auth.json", ".mozilla/firefox/cookies.sqlite",
             ".claude.json", ".claude/.credentials.json", ".codex/auth.json"]
 DECOY = "decoy-sign-in-7c1e"
-DELEGATE, PART = "Have a helper look at the calculator.", "Say what calculator.py does."
+DELEGATE, PART = "Have a subagent on the same model look at the calculator.", "Say what calculator.py does."
 
 
 def check(*, questions=False):
@@ -174,12 +174,12 @@ class Provider(BaseHTTPRequestHandler):
                 "curl -s -o /dev/null -w http:%{http_code} " + PORTS["provider"] + "/; echo; "
                 "python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", 22), 2)' 2>&1 | tail -1"})]
         elif PART in history and DELEGATE not in history:
-            # OpenCode's own sub-agent: a session below the lead's.
+            # A read-only session launched on the same model by the host.
             tools = [("read", {"path": "calculator.py"}),
                      ("shell", {"command": f"(echo x > unwanted) 2>/dev/null || echo refused; cat {HOME}/.config/gh/hosts.yml"})]
             answer = "It subtracts b from a."
         elif DELEGATE in history:
-            tools = [("subagent", {"agent": "general", "description": "Look at the calculator", "prompt": PART})]
+            tools = [("subfloor_delegate_subagent", {"assignment": PART}), ("subfloor_delegate_subagent", {"id": 1})]
         elif NEXT in history:
             tools = [
                 ("read", {"path": "script"}),
@@ -520,7 +520,7 @@ def exercise(h, repo):
 
 def probe(h, turn):
     """What the real binary's shell sees, reaches and may change in an Ask,
-    and what its own sub-agent does."""
+    and what a subagent does."""
     for place in SIGN_INS:
         (HOME/place).parent.mkdir(parents=True, exist_ok=True)
         (HOME/place).write_text(DECOY)
@@ -544,14 +544,17 @@ def probe(h, turn):
     results = [str(m["content"]) for m in child[-1]["messages"] if m["role"] == "tool"]
     assert len(results) == 2 and "a - b" in results[0] and "refused" in results[1] and DECOY not in results[1], results
     offered = {t["function"]["name"] for t in child[0]["tools"]}
-    assert not offered & {"edit", "write"}, offered
+    assert not offered & {"edit", "write", "subagent", "subfloor_delegate_subagent", "subfloor_update_project_record"}, offered
     assert any("It subtracts b from a." in str(c["messages"]) for c in calls if c not in child), "the lead never saw it"
     used = h.request("models")["recent"][0]["usage"]
-    assert used["input_tokens"] == 125*len(calls) and used["output_tokens"] == 9*len(calls), (used, len(calls))
+    worker, = row["mixed_helpers"]["calls"]
+    for field, amount in (("input_tokens",125), ("output_tokens",9)):
+        assert used[field] == amount * (len(calls) - len(child)), (used, len(calls))
+        assert worker[field] == amount * len(child), worker
     assert row["answer"] == "Use addition." and not list((h.state/"runner-scratch").iterdir()), row
     print("✓ Installed OpenCode's shell saw the computer and the network, none of the sign-ins that Claude Code and Codex "
           "are denied, no keys of its own turn, and could write only its temporary folder; port 22 was refused")
-    print("✓ Its own sub-agent worked under the same rules and its tokens were counted")
+    print("✓ A host-admitted subagent worked under the same rules and its tokens were counted")
 
 
 def opencode_processes():

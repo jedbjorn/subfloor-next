@@ -22,7 +22,7 @@
 //! first, then the oldest run. A run takes its seat at admission and gives it
 //! back when it ends (migration 0067); a draining seat takes nothing new.
 //!
-//! Background jobs and helpers start by the same live readings ([`room`]).
+//! Background jobs and subagents start by the same live readings ([`room`]).
 //! Jobs have their own number at once, sized from the host too.
 //!
 //! Host checks and Live drives have their own cap and run one at a time per
@@ -32,6 +32,7 @@
 //! Only a scratch server takes the test overrides `SF_MAX_TURNS`,
 //! `SF_MAX_CHECKS`, `SF_MAX_JOBS` and those in [`memory`].
 pub(crate) mod memory;
+pub(crate) mod subagents;
 
 use crate::{
     Api, App, Change,
@@ -101,15 +102,16 @@ pub(crate) fn auto_turns(total_mb: Option<u64>, cores: usize) -> usize {
     total_mb.map_or(2, |mb| fit(mb, 2048.0).min(cores * 2).clamp(1, MOST))
 }
 
-/// Sub-agents one Codex turn may have open: they mostly wait for the model,
-/// so two per processor, as far as this computer's memory goes. Never fewer
-/// than Codex's own three.
+/// The server-wide ceiling for subagents. Allow two per processor, as
+/// far as the machine's memory goes. Live readings govern each start.
 fn auto_sub_agents(total_mb: Option<u64>, cores: usize) -> usize {
-    total_mb.map_or(3, |mb| fit(mb, 512.0).min(cores * 2).max(3))
+    total_mb.map_or(1, |mb| fit(mb, 512.0).min(cores * 2).max(1))
 }
 
 pub(crate) fn sub_agents() -> usize {
-    auto_sub_agents(settings().total_mb, memory::cores())
+    memory::test_reading("SF_MAX_SUBAGENTS")
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or_else(|| auto_sub_agents(settings().total_mb, memory::cores()))
 }
 
 /// Checks at once: 1 on 16 GB, 2 on 32 GB, more with memory and processors.
@@ -193,7 +195,7 @@ fn ready(
     Ok(())
 }
 
-/// Whether this host has room for a helper or a job now.
+/// Whether this host has room for background work now.
 fn room(busy: bool) -> bool {
     ready(available(), memory::pressure(), memory::load(), busy).is_ok()
 }
@@ -230,14 +232,6 @@ pub(crate) fn research_room(running: bool) -> bool {
 
 /// A research run starts now: set its memory aside until it shows.
 pub(crate) fn research_starting() {
-    starting(RESERVE_MB);
-}
-
-/// Wait until this host has room for one more helper beside its lead's turn.
-pub(crate) async fn helper_room() {
-    while !room(true) {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
     starting(RESERVE_MB);
 }
 
@@ -310,6 +304,7 @@ pub(crate) enum Wait {
     Memory,
     Processor,
     Turn,
+    Subagents,
     /// A server update waiting for idle goes before the next step.
     Server,
     /// The person paused this work.
@@ -336,6 +331,7 @@ impl Wait {
             Self::Memory => "Waiting for memory".into(),
             Self::Processor => "Waiting for the processor".into(),
             Self::Turn => "Waiting for a free turn".into(),
+            Self::Subagents => "Waiting for subagent capacity".into(),
             Self::Server => "Waiting for the server update".into(),
             Self::Paused => "Paused".into(),
         }
@@ -412,8 +408,19 @@ fn check(
     Ok(lane)
 }
 
-/// Which queued runs start now and why the others wait.
+#[cfg(test)]
 pub(crate) fn admit(limits: &Limits, running: &[Running], queued: &[Queued]) -> Admission {
+    admit_with(limits, running, queued, |_| Ok(()))
+}
+
+/// Which queued runs start now and why the others wait. If a temporary
+/// worker has no permit, another eligible turn can use the slot instead.
+fn admit_with(
+    limits: &Limits,
+    running: &[Running],
+    queued: &[Queued],
+    mut reserve: impl FnMut(Uuid) -> Result<(), Wait>,
+) -> Admission {
     let mut active = running.to_vec();
     let mut available = limits.available_mb;
     let mut waiting: Vec<&Queued> = queued.iter().collect();
@@ -434,6 +441,10 @@ pub(crate) fn admit(limits: &Limits, running: &[Running], queued: &[Queued]) -> 
             });
         let Some((i, lane)) = best else { break };
         let q = waiting.remove(i);
+        if let Err(wait) = reserve(q.id) {
+            out.held.push((q.id, wait));
+            continue;
+        }
         active.push(Running {
             project: q.project,
             conversation: q.conversation,
@@ -508,6 +519,8 @@ struct Row {
     step: bool,
     on_hold: bool,
     seated: bool,
+    temporary: bool,
+    origin: Option<String>,
 }
 
 // A conducted envelope is never a turn: its steps are (src/conductor). A
@@ -533,7 +546,11 @@ const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_a
              ELSE 0 END AS class,
         r.parent_run IS NOT NULL AS step,
         r.parent_run IS NOT NULL AND r.status='queued' AND work_on_hold(e) AS on_hold,
-        coalesce(team_size(p.mode,coalesce(r.seat,c.role))>0,false) AS seated
+        coalesce(team_size(p.mode,coalesce(r.seat,c.role))>0,false) AS seated,
+        coalesce(e.kind='build' AND e.delivery->>'agreed'='true' AND r.seat IS DISTINCT FROM 'PLN',false) AS temporary,
+        CASE WHEN e.kind='build' AND e.delivery->>'agreed'='true'
+              AND r.step IN ('develop','repair','review','verify','liberties')
+             THEN subagent_shell(e.id) END AS origin
     FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id) JOIN conversations c ON c.id=e.conversation_id
     LEFT JOIN projects p ON p.id=c.project_id
     WHERE (r.status='running' OR (r.status='queued' AND NOT r.cancel_requested)) AND NOT r.conducted
@@ -609,7 +626,24 @@ async fn pass(
     let server_update = crate::server_update::waiting(app);
     let mut paused = Vec::new();
     let (mut running, mut queued) = (Vec::new(), Vec::new());
-    for row in rows {
+    let mut temporary = HashMap::new();
+    for mut row in rows {
+        if row.temporary {
+            // Host checks run on the same candidate but are not model turns
+            // of a numbered agent or an executing subagent.
+            row.role = "temporary".into();
+            row.seated = false;
+            row.previous = None;
+            if let Some(shell) = row.origin {
+                temporary.insert(
+                    row.id,
+                    subagents::Origin {
+                        project: row.project_id,
+                        shell,
+                    },
+                );
+            }
+        }
         if row.step && row.status == "queued" && !winding.contains(&row.id) {
             if row.on_hold {
                 paused.push((row.id, Wait::Paused));
@@ -643,7 +677,7 @@ async fn pass(
                 id: row.id,
                 created: row.created,
                 project: row.project_id,
-                solo: row.mode == "solo",
+                solo: !row.temporary && row.mode == "solo",
                 conversation: row.conversation_id,
                 role: row.role,
                 seats,
@@ -686,7 +720,13 @@ async fn pass(
             });
         }
     }
-    let mut decision = admit(&limits, &running, &queued);
+    let mut permits = HashMap::new();
+    let mut decision = admit_with(&limits, &running, &queued, |id| {
+        if let Some(origin) = temporary.get(&id) {
+            permits.insert(id, origin.claim()?);
+        }
+        Ok(())
+    });
     decision.held.extend(paused);
     let mut changed = false;
     for (id, lane) in decision.admit {
@@ -711,7 +751,10 @@ async fn pass(
             continue;
         };
         changed = true;
-        starting(RESERVE_MB);
+        let permit = permits.remove(&id);
+        if permit.is_none() {
+            starting(RESERVE_MB);
+        }
         let (cancel, _) = watch::channel(false);
         {
             let mut running = RUNNING.lock().expect("running turns");
@@ -726,7 +769,12 @@ async fn pass(
         let stop = shutdown.clone();
         tasks.spawn(async move {
             if let Some(parent) = claimed.parent {
-                crate::conductor::turn(&app, id, parent, stop).await;
+                let turn = crate::conductor::turn(&app, id, parent, stop);
+                if let Some(permit) = permit {
+                    subagents::step(&app, id, permit, turn).await;
+                } else {
+                    turn.await;
+                }
             } else {
                 crate::jobs::turn(&app, id, claimed.reviewed, claimed.notify, stop).await;
             }
@@ -1028,8 +1076,7 @@ mod tests {
             assert_eq!(auto_turns(Some(mb), 4), 4);
             assert_eq!((auto_checks(Some(mb), 4), auto_jobs(Some(mb), 4)), (1, 1));
         }
-        // Codex's sub-agents follow the computer, never below its own three.
-        assert_eq!(auto_sub_agents(Some(8 * 1024), 4), 3);
+        assert_eq!(auto_sub_agents(Some(8 * 1024), 4), 1);
         assert_eq!(auto_sub_agents(Some(16 * 1024), 4), 8);
         assert_eq!(auto_sub_agents(Some(128 * 1024), 32), 64);
         assert_eq!(auto_turns(Some(8 * 1024), 4), 1);

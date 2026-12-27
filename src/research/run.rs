@@ -40,6 +40,8 @@ struct Assignment {
     parent_id: Option<Uuid>,
     size: Option<DbJson<super::Size>>,
     project_id: Option<Uuid>,
+    delegated: bool,
+    subagent_choice: Option<DbJson<lead::Choice>>,
 }
 
 impl Assignment {
@@ -86,11 +88,14 @@ async fn again(app: &App, id: Uuid, until: Option<i64>, limited: bool) -> sqlx::
 /// At a usage limit another available lead takes over once; otherwise the
 /// run waits for the reset, or tries again less and less often.
 async fn limited(app: &App, id: Uuid, login: &str, limit: &Limited) -> Result<()> {
-    let tries: i32 = sqlx::query_scalar("SELECT limit_tries FROM research_runs WHERE id=$1")
-        .bind(id)
-        .fetch_one(&app.db)
-        .await?;
-    if tries == 0
+    let (tries, pinned): (i32, bool) = sqlx::query_as(
+        "SELECT limit_tries,subagent_choice IS NOT NULL FROM research_runs WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await?;
+    if !pinned
+        && tries == 0
         && let Ok(lead) = lead::dispatch(app, login).await?
         && lead.provider != limit.provider
     {
@@ -265,7 +270,8 @@ async fn client(login: &str, backend: Backend, limits: web::Limits) -> Result<we
 
 pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()> {
     let a = sqlx::query_as::<_, Assignment>(
-        "SELECT login, question, context, parent_id, size, project_id FROM research_runs
+        "SELECT login, question, context, parent_id, size, project_id,
+             subagent_origin IS NOT NULL AS delegated, subagent_choice FROM research_runs
          WHERE id=$1 AND status='running'",
     )
     .bind(id)
@@ -284,7 +290,13 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     if let Some(message) = status.not_ready() {
         return Ok(fail(app, id, Failure::not_ready(message)).await?);
     }
-    let lead = match lead::dispatch(app, &a.login).await? {
+    let route = if let Some(choice) = a.subagent_choice.as_deref() {
+        let statuses = lead::current(app, &a.login, Some(choice)).await?;
+        lead::select(&statuses, Some(choice))
+    } else {
+        lead::dispatch(app, &a.login).await?
+    };
+    let lead = match route {
         Ok(lead) => lead,
         Err(reason) => {
             let failure = if reason == lead::NO_LEAD {
@@ -313,6 +325,8 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
             found: Default::default(),
         };
         match client(&a.login, status.backend, a.limits()).await {
+            // A delegated brief never starts another model for pictures.
+            Ok(run) if a.delegated => Child::client(run, a.limits()),
             Ok(run) => Child::client(run.with_eyes(eyes), a.limits()),
             Err(failure) => return Ok(fail(app, id, failure).await?),
         }
@@ -392,6 +406,24 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     .fetch_optional(&app.db)
     .await?
     .unwrap_or_default();
+    if a.delegated {
+        // Recheck the assignment and membership after waiting. Only now is
+        // the research subagent actually executing.
+        sqlx::query_scalar::<_, Uuid>(
+            "UPDATE research_runs x SET subagent_live=true
+             WHERE id=$1 AND status='running' AND NOT cancel_requested
+               AND EXISTS (SELECT FROM runs r JOIN conversations c ON c.id=r.conversation_id
+                 WHERE r.id=x.parent_run_id AND c.id=x.conversation_id AND c.owner_login=x.login
+                 AND c.project_id IS NOT DISTINCT FROM x.project_id
+                 AND (c.project_id IS NULL OR EXISTS (SELECT FROM members m
+                    WHERE m.project_id=c.project_id AND m.login=c.owner_login)))
+             RETURNING id",
+        )
+        .bind(id)
+        .fetch_one(&app.db)
+        .await?;
+        app.private_changed(&a.login);
+    }
     let execution = crate::vault::detect::within(
         crate::vault::detect::Scope { project, chat, run },
         runner::run(
@@ -426,6 +458,13 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         }
     };
     child.close_egress();
+    if a.delegated {
+        sqlx::query("UPDATE research_runs SET subagent_live=false WHERE id=$1")
+            .bind(id)
+            .execute(&app.db)
+            .await?;
+        app.private_changed(&a.login);
+    }
     let _ = readings.flush(app, &a.login, &lead.provider).await;
     if let Err(error) = &result {
         // The row stays: the next start queues it again.

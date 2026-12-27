@@ -177,7 +177,7 @@ def exercise(h, root):
     assert all(r["context_stats"]["resumed"] for r in (second, last))
     assert h.sql(f"SELECT count(distinct session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
     start, searched, resumed, exact, idle = calls("local-ask")
-    assert {TOOL, "collaboration"} <= tools(start) and "consult_helper" not in tools(start)
+    assert {TOOL, "delegate_subagent"} <= tools(start) and "consult_helper" not in tools(start)
     assert LIVE not in str(start["input"]) and "SF_PROOF_DIR" not in str(start["input"])
     check(searched, "search", "live drive")
     check(exact, "exact", "models#consult-other-models-during-a-build")
@@ -203,7 +203,7 @@ def exercise(h, root):
     }), "blocked", timeout=50)
     build, manual, advised = calls("local-build")
     # Asking another model stands beside Codex's own sub-agents.
-    assert {TOOL, "consult_helper", "collaboration"} <= tools(build)
+    assert {TOOL, "consult_helper", "delegate_subagent"} <= tools(build)
     check(manual, "build", "models#consult-other-models-during-a-build")
     child, = calls("local-helper")
     assert "exec_command" in tools(child) and not tools(child) & {"consult_helper", "research", "project_records"}, tools(child)

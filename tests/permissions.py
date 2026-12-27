@@ -18,7 +18,7 @@ import time
 
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
 CODEX = {"provider": "codex", "workload": "medium"}
-BESIDE = ["WebSearch", "WebFetch", "Agent"]
+BESIDE = ["WebSearch", "WebFetch"]
 OPENCODE = {"provider": "opencode", "workload": "quick", "model": "demo/office-8107"}
 
 

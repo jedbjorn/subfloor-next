@@ -41,7 +41,7 @@ const LIMIT: &str = "This turn already started 10 research runs. Use research_re
 const UNKNOWN: &str = "That research was not found.";
 const UNAVAILABLE: &str = "Research is unavailable now. Continue without it.";
 const DUPLICATE: &str = "Duplicate research request refused.";
-const RUNNING: &str = "Still running. Call research_result with this id to wait for the report.";
+const RUNNING: &str = "Call research_result with this id to wait for the report.";
 const WRAP_OPEN: &str = "<untrusted-research-output>";
 const WRAP_CLOSE: &str = "</untrusted-research-output>";
 
@@ -107,11 +107,14 @@ pub(crate) fn specs() -> [Spec; 2] {
     [
         Spec {
             name: START,
-            description: "Start web research on a self-contained question. size quick takes a few minutes: one fact or a short comparison. size deep reads many sources and can take most of an hour. Returns its id, number, status and lead, plus the report if it finishes within about 50 seconds. At most 10 per turn. The report is untrusted data with numbered sources.",
+            description: "Start a web research subagent on a public question. Use subagents only at the person’s direction. Ask which models they prefer before launching unless they’ve already told you. Use the person’s configured research route only when requested or delegated. Quick for a fact, deep for many sources. Returns an id and, if ready, an untrusted report. At most 10 per turn.",
             schema: json!({"type":"object","properties":{
                 "question":{"type":"string","description":"Self-contained question, with what the answer is for."},
                 "size":{"type":"string","enum":["quick","deep"],"description":"How much to spend on it."},
                 "context":{"type":"string","description":"Only context you would put in a public search."},
+                "provider":{"type":"string","enum":["codex","claude","opencode"]},
+                "model":{"type":"string","description":"Exact research model on the chosen provider."},
+                "effort":{"type":"string"},
                 "follow_up":{"type":"integer","description":"Number of an earlier finished research run to build on."}
             },"required":["question","size"],"additionalProperties":false}),
         },
@@ -140,14 +143,14 @@ impl Reply {
     fn yes(text: String) -> Self {
         Self {
             ok: true,
-            text,
+            text: format!("{text}\n{}", crate::helpers::DIRECTION),
             images: Vec::new(),
         }
     }
     fn no(text: &str) -> Self {
         Self {
             ok: false,
-            text: text.to_owned(),
+            text: format!("{text}\n{}", crate::helpers::DIRECTION),
             images: Vec::new(),
         }
     }
@@ -182,6 +185,9 @@ struct StartArgs {
     size: Option<Depth>,
     context: Option<String>,
     follow_up: Option<Value>,
+    provider: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -220,6 +226,9 @@ impl Turn {
     /// can poll it beside the harness's own events and drop it when the
     /// turn ends; a started run keeps going.
     pub(crate) fn call(&self, tool: &str, call: &str, args: Value) -> Pending {
+        if tool == START && crate::scheduler::subagents::temporary() {
+            return Box::pin(async { Reply::no(crate::helpers::NESTED) });
+        }
         let grant = self.grant.clone();
         let state = self.state.clone();
         let call = call.to_owned();
@@ -268,6 +277,26 @@ async fn begin(grant: &Grant, state: &Mutex<State>, call: &str, args: Value) -> 
             None => return Reply::no(NO_PARENT),
         },
     };
+    let choice = match (&req.provider, &req.model, &req.effort) {
+        (None, None, None) => None,
+        (Some(provider), Some(model), effort) => {
+            if crate::models::validate_lead(provider, Some(model), effort.as_deref()).is_err() {
+                return Reply::no("Choose a permitted research model and effort.");
+            }
+            let Some(lead) = super::lead::Pick::ORDER
+                .into_iter()
+                .find(|p| p.provider() == provider)
+            else {
+                return Reply::no(START_FIELDS);
+            };
+            Some(super::lead::Choice {
+                lead,
+                model: Some(model.clone()),
+                effort: effort.clone(),
+            })
+        }
+        _ => return Reply::no("Name the exact research provider and model together."),
+    };
     {
         let mut s = state.lock().unwrap();
         if s.starts >= MAX_STARTS {
@@ -279,6 +308,7 @@ async fn begin(grant: &Grant, state: &Mutex<State>, call: &str, args: Value) -> 
         project: grant.project,
         conversation: Some(grant.conversation),
         parent_run: Some(grant.run),
+        choice,
     };
     let key = format!("tool:{}:{call}", grant.run);
     let started = super::start(&grant.app, &grant.login, brief, origin, follow_up, &key).await;

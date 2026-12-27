@@ -55,11 +55,6 @@ async fn the_server_carries_exactly_the_jobs_tools() {
         json!({"disableAllHooks":true,"autoMemoryEnabled":false,
             "attribution":{"commit":"","pr":"","sessionUrl":false},"permissions":{"allow":full.names()}})
     );
-    let web: Value = serde_json::from_str(&full.settings(&["WebSearch", "Agent"])).unwrap();
-    assert_eq!(
-        web["permissions"]["deny"],
-        json!(["Agent(isolation:remote)", "Agent(isolation:worktree)"])
-    );
     let review = Daemon::new(&job("review", "claude", false));
     assert_eq!(review.names(), ["mcp__subfloor__subfloor_docs"]);
     // No tools: no server, no allow rules, the old posture.
@@ -271,7 +266,10 @@ async fn a_research_call_stays_open_beside_the_stream() {
         result(&frame),
         (
             true,
-            "Send id, and optionally wait_seconds from 0 to 240 and page from 1.".to_owned()
+            format!(
+                "Send id, and optionally wait_seconds from 0 to 240 and page from 1.\n{}",
+                crate::helpers::DIRECTION
+            )
         )
     );
     // The CLI may cancel an open call; the call is dropped.

@@ -8,8 +8,9 @@ WITH since AS (
 -- for a step of reviewed work, the step's own time, not the whole sprint's.
 counts AS (
     SELECT c.id AS chat, c.project_id, seat.role,
-        coalesce(s.lane, CASE WHEN r.delivery IS NULL THEN r.lane END,
-            CASE WHEN seat.role = c.role THEN c.lane END) AS lane,
+        CASE WHEN r.delivery->>'agreed'='true' AND seat.role <> 'PLN' THEN 0
+          ELSE coalesce(s.lane, CASE WHEN r.delivery IS NULL THEN r.lane END,
+            CASE WHEN seat.role = c.role THEN c.lane END) END AS lane,
         c.role AS chat_role, c.title, c.owner_login,
         coalesce(u.route->>'provider', r.provider) AS harness, u.model,
         CASE WHEN r.delivery IS NULL THEN r.started_at ELSE s.started_at END AS started,
@@ -65,9 +66,9 @@ counts AS (
     LEFT JOIN runs r ON r.id = x.parent_run_id
     WHERE num_nonnulls(x.input_tokens, x.output_tokens) > 0
   UNION ALL
-    -- A helper's consultation, inside the turn that asked.
+    -- A subagent's assignment, inside the turn that asked.
     SELECT c.id, c.project_id, c.role, coalesce(r.lane, c.lane), c.role, c.title, c.owner_login,
-        call->>'provider', call->>'model',
+        call->>'provider', coalesce(call->>'resolved', call->>'model'),
         CASE WHEN r.delivery IS NULL THEN r.started_at END,
         CASE WHEN r.delivery IS NULL THEN r.finished_at END,
         coalesce(r.finished_at, r.created_at),
@@ -84,7 +85,8 @@ usage AS MATERIALIZED (
         coalesce(p.name, CASE WHEN u.chat_role = 'OPS' THEN 'DevOps' ELSE 'No project' END) AS project_name,
         u.role,
         -- A seat, named as the app names it: DEV, or DEV 2 where there are more.
-        CASE WHEN u.role = 'OPS' THEN 'DevOps'
+        CASE WHEN u.lane = 0 THEN u.role || ' subagent'
+             WHEN u.role = 'OPS' THEN 'DevOps'
              WHEN u.role IN ('PLN','DEV','REV')
                   AND (coalesce(u.lane, 1) > 1 OR team_size(p.mode, u.role) > 1)
              THEN u.role || ' ' || coalesce(u.lane, 1)

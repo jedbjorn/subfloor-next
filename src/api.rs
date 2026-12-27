@@ -1354,7 +1354,7 @@ pub(crate) async fn enqueue(
             || !matches!(t.kind.as_str(), "ask" | "build")
             || t.maintenance_base.is_some()
         {
-            return Err(bad("Choose helpers for a Build or an Ask."));
+            return Err(bad("Choose subagent presets for a Build or an Ask."));
         }
         crate::helpers::authorize(app, tx, id, login, rid, choices).await?;
     } else if role == "REV" && t.kind == "ask" {
