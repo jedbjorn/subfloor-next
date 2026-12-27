@@ -1817,11 +1817,12 @@ async fn dispatch_inner(
     let cancelled = crate::scheduler::cancelled(id);
     let interrupted = std::sync::atomic::AtomicBool::new(false);
     let execute = async {
+        // Keep the large runner future out of the scope and monitor futures.
+        // In debug builds their size compounds through the nested sprint
+        // steps and can exhaust the worker stack during a DEV repair.
+        let run = Box::pin(runner::run(job, phase, progress, readings.clone(), rx));
         // Every scan point inside the turn knows its run.
-        let execution = crate::vault::detect::within(
-            crate::vault::detect::Scope::run(id),
-            runner::run(job, phase, progress, readings.clone(), rx),
-        );
+        let execution = crate::vault::detect::within(crate::vault::detect::Scope::run(id), run);
         tokio::pin!(execution);
         let requested = async {
             if let Some(mut signal) = cancelled
