@@ -61,6 +61,38 @@ def check(h, project, fresh):
                 "until": scoped[-1]["until"]} in scoped, scoped
         assert items(remote=h.USER) == []
         browser("vault", fresh=fresh["id"])
+
+        # A crowded project. Two questions have different authors. Two
+        # deliveries belong to the same person, agent and turn. Another
+        # member's question and output must not affect any of those counts.
+        pid = project["id"]
+        feature = api(f"projects/{pid}/features", {"title": "Invoices", "status": "next"})["id"]
+
+        def turn(role, state, login="local", asks=False):
+            question = "'Which option?'" if asks else "NULL"
+            return sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role,lane)
+                VALUES ('{pid}','{login}','Private {role} work','{role}',1) RETURNING id)
+                INSERT INTO runs(conversation_id,kind,prompt,status,question,finished_at,dev,verify,lane,feature_id)
+                SELECT id,'ask','Private prompt','{state}',{question},now(),'Local','',1,'{feature}'
+                FROM c RETURNING id""").splitlines()[0]
+
+        asks = [turn(role, "blocked", asks=True) for role in ["PLN", "REV"]]
+        turn("REV", "blocked", h.USER, True)
+        turn("DEV", "failed")
+        delivery = turn("PLN", "complete")
+        guest = turn("REV", "complete", h.USER)
+        sql(f"""INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at,evidence)
+            VALUES ('{delivery}','a.md','markdown','text/markdown','a',now()+interval '2 days',true),
+                   ('{delivery}','b.md','markdown','text/markdown','b',now()+interval '5 days',false),
+                   ('{guest}','private.md','markdown','text/markdown','c',now()+interval '4 days',false)""")
+        for _ in range(2):
+            sql(f"UPDATE runs SET status='complete' WHERE id='{delivery}'")
+            snapshot = api("attention")["activity"][pid]
+            assert snapshot["needs"]["total"] == 2 and snapshot["result"]["total"] == 2, snapshot
+            private = api("attention", remote=h.USER)["activity"][pid]
+            assert private["needs"]["total"] == private["result"]["total"] == 1, private
+        browser("grouped", asks=asks, fresh=fresh["id"])
+        assert sql(f"SELECT count(*) FROM unseen_results WHERE run_id='{delivery}'") == "2"
     finally:
         expires.unlink(missing_ok=True)
     print("✓ Drawer dot, Global settings and segment badges follow sign-in, vault and project levels", flush=True)

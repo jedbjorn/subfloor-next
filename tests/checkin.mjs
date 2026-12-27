@@ -1,14 +1,14 @@
 // Run only through integration.py --check-in-ui on the disposable local host.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
-import { currentMarker } from './chat_marker.mjs'
+import { chatMetadata } from './chat_marker.mjs'
 import { pickModel, modelValue, keepUsual } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
-const { project, other, active, draft, question, stalled, socket, host, login } = JSON.parse(json)
+const { project, other, active, draft, question, stalled, socket, host, login, activity } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
 const servers = []
 async function api(path, body, origin = local) {
@@ -37,7 +37,7 @@ const launcher = page.locator('#workspace-home')
 const navigation = page.getByRole('dialog', { name: 'Navigation' })
 const projectSearch = navigation.getByRole('searchbox', { name: 'Search projects' })
 const projectRow = name => navigation.getByRole('button').filter({ has: page.getByText(name, { exact: true }) })
-const badge = (name, state) => projectRow(name).getByRole('img', { name: state, exact: true })
+const badge = (name, state) => projectRow(name).locator('..').getByRole('img', { name: state, exact: true })
 async function openNavigation() {
   await launcher.click()
   await navigation.waitFor()
@@ -87,12 +87,12 @@ page.on('request', req => {
   if (req.url().endsWith('/api/project-badges')) badgeReads++
   if (req.url().endsWith('/repository')) repositories.push(new URL(req.url()).pathname)
   if (req.url().includes('/api/state?')) states++
-  if (req.method() === 'POST' && !req.url().endsWith('/new-chat') && !currentMarker(req)) {
+  if (req.method() === 'POST' && !req.url().endsWith('/new-chat') && !chatMetadata(req)) {
     posts.push({ path: new URL(req.url()).pathname, body: req.postDataJSON() })
   }
 })
 
-try {
+async function checkIn() {
   await page.goto(local + '/?conversation=' + draft)
   await message.waitFor()
   await page.evaluate(() => document.fonts.ready)
@@ -156,7 +156,7 @@ try {
   // The closed drawer's dot reads badges at most once per 15 seconds.
   assert(badgeReads >= 1 && badgeReads <= 1 + Math.ceil((Date.now() - started) / 15_000), 'badge reads ' + badgeReads)
   await openNavigation()
-  await badge('Calculator', 'Needs attention').waitFor()
+  await badge('Calculator', 'Needs you').waitFor()
   await badge('Invoice export', 'Running').waitFor()
   assert.equal(await projectRow('Invoice export').getAttribute('aria-current'), 'true')
   for (const name of ['Global settings', 'Add project', 'Server machines', 'DevOps']) {
@@ -316,13 +316,14 @@ try {
   console.log('✓ Open check-in updates on completion with zero panel or workspace reads for streamed text')
   await page.keyboard.press('Escape')
   await panel.waitFor({ state: 'hidden' })
-  await openNavigation()
-  await badge('Invoice export', 'Finished').waitFor()
-  await badge('Calculator', 'Finished').waitFor()
+  await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/attention') && r.ok()), openNavigation()])
+  await navigation.locator('[aria-busy="false"]').waitFor()
+  await navigation.locator('.signal.result').waitFor({ state: 'detached' })
+  assert.equal(await navigation.locator('.signal.result').count(), 0, 'ordinary replies are not new work results')
   const ask = await api('projects/' + other + '/runs', {
     prompt:'Check export permissions\nCHECK_IN_QUESTION Which account owns these exports?', kind:'ask', role:'ADM',
   })
-  await badge('Invoice export', 'Needs attention').waitFor()
+  await badge('Invoice export', 'Needs you').waitFor()
   await closeNavigation()
   await trigger.click()
   await row('Which account owns').waitFor()
@@ -449,7 +450,8 @@ try {
     for (const { id, name } of matching) {
       await visibleName(navigation, name)
       const { shared, path } = projects.find(p => p.id === id)
-      await projectRow(name).getByText((shared ? 'Shared' : 'Personal') + ' · ' + path, { exact: true }).waitFor()
+      await projectRow(name).locator('..').getByText(shared ? 'Shared' : 'Personal', { exact: true }).waitFor()
+      assert(!(await projectRow(name).locator('..').innerText()).includes(path))
     }
     await shot('switcher-similar-' + width)
   }
@@ -474,6 +476,141 @@ try {
   await fits(320)
   assert.deepEqual(issues, [])
   console.log('✓ Matching questions show both full project names, exact chat targets and unbroken names at 320px')
+}
+
+async function checkActivity({ question, pause, file, work, holds }) {
+  const projectURL = local + '/?project=' + project
+  const chat = id => projectURL + '&conversation=' + id
+  const planner = page.locator('.rail .seat').filter({ hasText: 'PLN 1' })
+  const agent = async (state, selected = false) => {
+    const target = state ? '[data-activity=' + state + ']' : ':not([data-activity])'
+    await page.locator('.rail .seat' + target).filter({ hasText: 'PLN 1' }).waitFor()
+    assert.equal(await planner.getAttribute('aria-pressed'), String(selected))
+    const marks = planner.getByRole('img')
+    assert.equal(await marks.count(), state ? 1 : 0)
+    if (state) assert(await marks.getAttribute('aria-label'))
+    assert(!await planner.evaluate(el => el.classList.contains('striped')))
+  }
+  const count = async n => {
+    const snapshot = (await api('attention')).activity[project]
+    assert.equal(snapshot?.result?.total ?? 0, n)
+  }
+  const observed = id => page.waitForResponse(r => r.url().endsWith('/conversations/' + id + '/seen') && r.ok())
+  const selection = {provider: 'codex', workload: 'medium'}
+  const start = prompt => api('projects/' + project + '/runs', {kind:'ask', role:'PLN', lane:1, prompt, selection})
+  const spec = title => start(title + '\nBENCH ' + JSON.stringify({call:[['update_project_record',
+    { action:'save_document', title, document_kind:'spec', body:'Check each invoice amount.' }]]}))
+  const row = projectRow('Receipts').locator('..')
+  const results = n => row.getByRole('button', { name:'New result' + (n > 1 ? ' · ' + n : ''), exact:true })
+
+  // Only the message in the actual work transcript clears this result.
+  await Promise.all([observed(work.chat), page.goto(chat(work.chat))])
+  await count(1)
+  await agent('needs')
+  await page.goto(local + '/?project=' + other + '&tab=settings')
+  await openNavigation()
+  await results(1).waitFor()
+  await row.locator('.signal.paused').waitFor()
+  const saved = await spec('Export spec')
+  await results(2).waitFor({ timeout: 59_000 })
+  await results(2).focus()
+  const details = navigation.getByRole('tooltip')
+  assert.deepEqual((await details.locator('div').allTextContents()).sort(), ['PLN 1 · New file', 'PLN 1 · Saved spec'])
+  assert.equal(route('project'), other)
+  await closeNavigation()
+
+  // Keep the new spec on screen in a hidden document. Loading the file
+  // above the viewport in a foreground document must not clear it either.
+  await page.addInitScript(id => {
+    if (new URL(location.href).searchParams.get('conversation') === id) {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden' })
+      Object.defineProperty(document, 'hidden', { value: true })
+    }
+  }, saved.conversation_id)
+  await page.goto(chat(saved.conversation_id))
+  const receipt = page.locator('[role=log] li[data-result]')
+  await receipt.waitFor()
+  await receipt.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(500)
+  await count(2)
+  await page.goto(chat(file.chat))
+  const link = page.locator('[role=log] [data-output][data-result]')
+  await link.waitFor()
+  await page.waitForFunction(() => document.querySelector('[data-output][data-result]').getBoundingClientRect().bottom < 0)
+  await page.waitForTimeout(500)
+  await count(2)
+  await agent('needs', true)
+  const chats = page.locator('.history .thread .chat-activity [data-activity=result]')
+  assert.equal(await chats.count(), 2)
+  await Promise.all([observed(file.chat), link.scrollIntoViewIfNeeded()])
+  await count(1)
+  await chats.filter({ hasText: 'New file' }).waitFor({ state:'detached' })
+  await chats.filter({ hasText: 'Saved spec' }).waitFor()
+  assert.equal(await chats.count(), 1)
+  await openNavigation()
+  await results(1).waitFor()
+  assert.equal(await results(1).innerText(), '')
+  await closeNavigation()
+  await Promise.all([observed(saved.conversation_id), chats.filter({ hasText: 'Saved spec' }).click()])
+  await count(0)
+  await agent('needs', true)
+
+  // A second save, a pause and ordinary running work share one agent.
+  // Even an unselected card shows exactly one state, in priority order.
+  await page.goto(projectURL + '&draft=ADM')
+  await agent('needs')
+  const another = await spec('Billing spec')
+  await openNavigation()
+  await results(1).waitFor()
+  const live = await start('Long running statement check')
+  await row.locator('.signal.running').waitFor()
+  await closeNavigation()
+  await agent('needs')
+  await shot('activity-priority')
+  await api('runs/' + question.id + '/set-aside', {})
+  await agent('result')
+  await Promise.all([observed(another.conversation_id), page.goto(chat(another.conversation_id))])
+  await page.goto(projectURL + '&draft=ADM')
+  await agent('paused')
+  await api('runs/' + pause.id + '/cancel', {})
+  await agent('running')
+  await api('runs/' + live.id + '/steer', {id:crypto.randomUUID(), body:'finish now'})
+  await agent(undefined)
+  await count(0)
+  assert.deepEqual(posts, [])
+  console.log('✓ Private foreground-only receipts, old results, project refresh and unselected agent priority')
+
+  // Named stages hand the stripe off with the seat. Observe the actual
+  // conductor, including a mini-sprint in a numbered DEV conversation.
+  await api('projects/' + project + '/team', {mode: 'small'})
+  const stripe = page.locator('.rail .seat.striped[data-activity=running]')
+  const stage = async (role, text) => {
+    const marked = stripe.filter({hasText: role})
+    await marked.waitFor({ timeout: 25_000 })
+    assert.equal(await stripe.count(), 1)
+    assert.equal(await marked.getByRole('img').getAttribute('aria-label'), text)
+  }
+  const reviewer = {provider:'claude', workload:'medium', model:'sonnet'}
+  for (const [kind, name] of [['sprint', 'Sprint'], ['build', 'Mini-sprint']]) {
+    const turn = await api('projects/' + project + '/runs', {
+      kind, prompt:'Add the two invoice amounts REV_SLOW HOLD:activity-' + kind, lane:1, selection, planner:reviewer, reviewer,
+    })
+    await stage('DEV 1', name + ' · Development')
+    await shot('activity-' + kind)
+    writeFileSync(holds + '/activity-' + kind, 'finish')
+    await stage('REV 1', name + ' · Review')
+    await page.locator('.rail .seat[data-activity=result]').filter({hasText:'DEV 1'}).waitFor({timeout:25_000})
+    await Promise.all([observed(turn.conversation_id), page.goto(chat(turn.conversation_id))])
+    await count(0)
+    await page.goto(projectURL + '&draft=ADM')
+  }
+  assert.deepEqual(issues, [])
+  console.log('✓ Only the active DEV and REV seats receive the sprint and mini-sprint stripes')
+}
+
+try {
+  if (activity) await checkActivity(activity)
+  else await checkIn()
 } finally {
   await Promise.all([browser.close(), ...servers.map(server => server.close())])
 }

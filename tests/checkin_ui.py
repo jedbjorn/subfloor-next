@@ -76,3 +76,59 @@ def check(h, project, fresh, root):
             INSERT INTO runs(conversation_id,kind,prompt,answer,status,progress,finished_at,dev,verify)
               SELECT id,'ask',title,'','failed','The check failed.',now(),'Local','' FROM c""")
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--dismiss-issues", json.dumps({"project": pid})], check=True)
+    activity(h, fresh, root)
+
+
+def activity(h, fresh, root):
+    """Deliveries and assignment priority in a project with an independent private history."""
+    api, sql = h.request, h.sql
+    workspace = api("projects", {"name": "Receipts", "path": str(Path(fresh["path"]).parent / "receipts"),
+                                  "create": True, "verify": h.CHECK})
+    path = Path(workspace["path"])
+    for name in (".test-repository", "calculator.py"):
+        (path / name).write_bytes((root / name).read_bytes())
+    h.commit_fixture(path)
+    pid = workspace["id"]
+    api(f"projects/{pid}/members", {"login": h.USER, "role": "user"})
+    invitation, = api("state", remote=h.USER)["invitations"]
+    api("invitations/" + invitation["id"], {"action": "join"}, remote=h.USER)
+
+    def turn(title, status="complete", kind="ask", role="PLN", asks=False, paused=False):
+        question = "'Which month?'" if asks else "NULL"
+        resume = "now()+interval '1 day'" if paused else "NULL"
+        rid = sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role,lane)
+            VALUES ('{pid}','local','{title}','{role}',1) RETURNING id)
+            INSERT INTO runs(conversation_id,kind,prompt,answer,status,question,resume_at,finished_at,dev,verify,lane)
+            SELECT id,'{kind}','{title}','Invoice report','{status}',{question},{resume},now(),'Local','',1
+            FROM c RETURNING id""").splitlines()[0]
+        return dict(id=rid, chat=sql(f"SELECT conversation_id FROM runs WHERE id='{rid}'"))
+
+    question = turn("Check the date", "blocked", asks=True)
+    pause = turn("Wait for quota", "blocked", paused=True)
+    file = turn("Read the file")
+    work = turn("Update the invoice", "verified", "build", "DEV")
+    sql(f"""UPDATE runs SET status='verified' WHERE id='{work["id"]}';
+        INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at)
+            VALUES ('{file["id"]}','receipts.md','markdown','text/markdown','a',now()+interval '5 days');
+        UPDATE unseen_results SET created_at=now()-interval '31 hours' WHERE project_id='{pid}';
+        INSERT INTO runs(conversation_id,kind,prompt,answer,status,finished_at,dev,verify,lane)
+            VALUES ('{file["chat"]}','ask','Summarize',repeat(E'More rows.\\n\\n',180),'complete',now(),'Local','',1)""")
+    owner = api("attention")["activity"][pid]
+    assert owner["result"]["total"] == 2 and owner["needs"]["total"] == owner["paused"]["total"] == 1, owner
+    assert pid not in api("attention", remote=h.USER)["activity"]
+    assert not api("state?project=" + pid, remote=h.USER)["agent_work"]
+    receipt = sql(f"SELECT id FROM unseen_results WHERE run_id='{file['id']}'")
+    api(f"conversations/{file['chat']}/seen", {"results": [receipt]}, remote=h.USER, status=404)
+    api(f"conversations/{work['chat']}/seen", {"results": [receipt]})
+    assert api("attention")["activity"][pid]["result"]["total"] == 2
+    holds = Path(h.env["CODEX_HOME"]) / "holds"
+    holds.mkdir(exist_ok=True)
+    # Only the developer fixture waits for the browser to observe its seat.
+    planner = Path(h.env["CLAUDE_CONFIG_DIR"]) / "holds"
+    planner.mkdir(exist_ok=True)
+    for kind in ("sprint", "build"):
+        (planner / ("activity-" + kind)).touch()
+    fixture = dict(project=pid, other=fresh["id"],
+                   activity=dict(question=question, pause=pause, file=file, work=work, holds=str(holds)))
+    subprocess.run(["node", "tests/checkin.mjs", str(h.port), json.dumps(fixture)], check=True, timeout=160)
+    assert sql(f"SELECT count(*) FROM unseen_results WHERE project_id='{pid}'") == "0"

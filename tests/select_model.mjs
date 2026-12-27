@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
-import { currentMarker } from './chat_marker.mjs'
+import { chatMetadata } from './chat_marker.mjs'
 import { pickModel, modelValue, runsOn, pickPreset, keepUsual, presetNames } from './model_field.mjs'
 
 export async function selectModel(page, browser, url, { project, other, repo, guest }, shot) {
@@ -39,7 +39,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   const forbidden = []
   const lines = {}
   page.on('request', request => {
-    if (request.method() !== 'POST' || request.url().endsWith('/new-chat') || currentMarker(request)) return
+    if (request.method() !== 'POST' || request.url().endsWith('/new-chat') || chatMetadata(request)) return
     const path = new URL(request.url()).pathname
     if (path.endsWith('/runs')) runs.push(request.postDataJSON())
     else if (!path.endsWith('/steer')) forbidden.push(path)
