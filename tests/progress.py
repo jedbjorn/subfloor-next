@@ -97,12 +97,15 @@ def check(request, sql, wait, during, root, user, cli):
     assert len(report()) == 1
     assert cli("timing", pid) == {"runs": report()}
     assert cli("timing", second)["runs"][0]["id"] == outsider
+    attention = set()
     for changes in ("status='failed'", "status='cancelled'", "interrupted=true", "kind='sprint'",
                     "workload='quick'", "provider='claude'", "model='other'", "verify='different'",
                     "finished_at=now()+interval '1 hour'", "finished_at=created_at", "started_at=NULL",
                     "job_wake='skipped'", f"job_parent='{first['id']}'"):
         sample = clone()
         sql(f"UPDATE runs SET {changes} WHERE id='{sample}'")
+        if changes in ("status='failed'", "job_wake='skipped'"):
+            attention.add(sample)
     assert not detail(first)["job_followup"]  # corrupt cross-conversation link
     sparse = wait(launch("Sparse history"), "verified")
     stats = sparse["timing"]
@@ -404,7 +407,9 @@ def check(request, sql, wait, during, root, user, cli):
     assert len(cards) == 50 and len(mixed["conversations"]) == 500
     assert any(r["id"] == blocked["id"] for r in mixed["sprints"])
     assert len(json.dumps(cards)) < 350000
-    assert all(r["timing"]["started_ms"] is None for r in cards)
+    # Older unresolved work keeps its place beside the new untimed rows.
+    assert {r["id"] for r in cards if r["timing"]["started_ms"] is not None} == attention
+    assert {r["id"] for r in cards if r.get("board", {}).get("history") is False} == attention
     assert all(not r["verification"] and not r["diff"] for r in cards)
     assert len(report()) <= 100
     assert detail(full)["timing"] == timing
