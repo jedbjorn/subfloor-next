@@ -1,6 +1,7 @@
 """A run that is stopped or killed leaves no process and no folder behind."""
 import os
 from pathlib import Path
+import runpy
 import signal
 import subprocess
 import sys
@@ -9,6 +10,19 @@ import time
 import scratch
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def runner_paths(tmp):
+    # Start with exactly the directories a release inherits on a test box.
+    script = ". src/runner/boxes/staging.sh\n. src/runner/boxes/scratch.sh\nenv -0"
+    raw = subprocess.check_output(["sh", "-ec", script], cwd=ROOT, text=True,
+                                  env={"HOME": str(tmp), "PATH": os.environ["PATH"]})
+    guest = dict(pair.split("=", 1) for pair in raw.split("\0") if pair)
+    prepare = runpy.run_path(str(ROOT / "scripts/release/run_side_by_side.py"))["suite_environment"]
+    env = prepare(guest)
+    assert env["TMPDIR"] == "/tmp" and env["XDG_CACHE_HOME"] == guest["XDG_CACHE_HOME"]
+    assert env["SF_UPDATE_SCRATCH"] == "/var/tmp"
+    assert prepare(dict(guest, SF_UPDATE_SCRATCH=str(tmp)))["SF_UPDATE_SCRATCH"] == str(tmp)
 
 
 def run(tmp):
@@ -62,6 +76,7 @@ def stranger(tmp):
 def check():
     with scratch.folder("sfc-") as directory:
         tmp = Path(directory)
+        runner_paths(tmp)
         for sign in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             suite, folder = run(tmp)
             suite.send_signal(sign)
