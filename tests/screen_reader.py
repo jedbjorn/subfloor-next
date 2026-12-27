@@ -70,6 +70,9 @@ def look(window, name, role):
 
     def walk(node):
         kind, label = node.get_role_name(), " ".join((node.get_name() or "").split())
+        # AT-SPI 2.52 calls role 43 "push button". Newer versions call it "button".
+        if kind == "push button":
+            kind = "button"
         shown.append([kind, label])
         if (name or role) and re.fullmatch(name, label, re.I) and role in ("", kind):
             box = node.get_extents(Atspi.CoordType.WINDOW)
