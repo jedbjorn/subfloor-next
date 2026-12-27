@@ -365,8 +365,9 @@ def exercise(h, project, fresh):
     # ---- Started while merging was safe, and it deploys by the time it is ready: what holds then
     #      is the project's answer. Only the click on the pull request merges it.
     before = len(merged())
-    late = sprint(unit("Late note", write={"late.txt": "l\n"}), unit("Late other", write={"late2.txt": "l\n"}), says="VERIFY_STAY:late")
-    back = sprint(unit("Back note", write={"back.txt": "b\n"}), unit("Back other", write={"back2.txt": "b\n"}), says="VERIFY_STAY:back")
+    # Both verifications must overlap. Each returns to its own selected DEV.
+    late = sprint(unit("Late note", write={"late.txt": "l\n"}), unit("Late other", write={"late2.txt": "l\n"}), says="VERIFY_STAY:late", lane=1)
+    back = sprint(unit("Back note", write={"back.txt": "b\n"}), unit("Back other", write={"back2.txt": "b\n"}), says="VERIFY_STAY:back", lane=2)
     until(lambda: started("late") and started("back"), 90, "both verifications")
     assert all(request(f"runs/{r['id']}/merges")["allowed"] for r in (late, back))
     request(path + "/merge-settings", {"merge_deploys": True})
@@ -617,6 +618,26 @@ def history(h, project, old, new, passed):
         sql(f"UPDATE runs SET {busy} WHERE id='{held}'")
         assert "token" not in review(held)["board"]
         sql(f"UPDATE runs SET on_hold=false,resume_at=NULL,question=NULL WHERE id='{held}'")
+    # A later turn settles the legacy prompt or reserve override, even
+    # though the receipt still records it. Independent work stays visible.
+    for flag, action in [("question='Confirm totals?'", "question"), ("reserve_held=true", "paused")]:
+        result = sql(f"""BEGIN;
+            UPDATE runs SET {flag} WHERE id='{held}';
+            SELECT 'pending:'||(board_stop('{held}','{pid}','local')->>'request');
+            INSERT INTO runs(conversation_id,kind,prompt,answer,status,dev,verify)
+              SELECT conversation_id,'ask','Continue','Done','complete',dev,verify FROM runs WHERE id='{held}';
+            SELECT 'movable:'||(board_stop('{held}','{pid}','local') ? 'token')::text;
+            INSERT INTO questions(project_id,owner_login,role,conversation_id,run_id,position,body)
+              SELECT '{pid}','local','DEV',conversation_id,id,2,'Which account?' FROM runs WHERE id='{held}';
+            SELECT 'open:'||(board_stop('{held}','{pid}','local')->>'request');
+            INSERT INTO question_answers(submission,owner_login,project_id,role,asked_run,conversation_id,title,body,items,questions)
+              SELECT gen_random_uuid(),'local','{pid}','DEV',run_id,conversation_id,'Account','First','[]',ARRAY[id]
+              FROM questions WHERE run_id='{held}' AND status='open';
+            UPDATE questions SET status='withdrawn',closed_at=now() WHERE run_id='{held}' AND status='open';
+            SELECT 'undelivered:'||(board_stop('{held}','{pid}','local')->>'request');
+            ROLLBACK;""").splitlines()
+        assert [line for line in result if ':' in line] == [
+            "pending:" + action, "movable:true", "open:question", "undelivered:answer"], result
     # Use an uncommitted follow-up so that no scheduler can dispatch it.
     assert "t" in sql(f"""BEGIN;
         INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,job_parent)
