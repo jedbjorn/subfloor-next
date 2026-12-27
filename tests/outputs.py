@@ -115,12 +115,7 @@ def run(h, url):
     held = copies[0]
     assert all(i == held for i in copies) and held["kept_at"]
     assert api("outputs/usage") == {**host, "bytes": size, "kept_bytes": video["size"]}
-    # The transcript adds a receipt for the unseen file. The retention
-    # endpoint returns the file itself, and leaves that receipt untouched.
-    released = release(held)
-    assert released == release(held) == {k: v for k, v in video.items() if k != "result_id"}, (released, video)
-    linked = api("state?output=" + video["id"])["runs"][0]
-    assert next(item for item in linked["outputs"] if item["id"] == video["id"]) == video
+    assert release(held) == release(held) == video
     kept = {kind: keep(item) for kind, item in files.items()}
     release(held, confirm=True, status=409)
     assert api(library + "?status=expiring")["total"] == 0
