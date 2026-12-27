@@ -49,6 +49,7 @@ def main():
                        default=package["repository"].replace("https://github.com/", "https://api.github.com/repos/") + "/releases?per_page=100")
     args = parser.parse_args()
     os.chdir(ROOT)
+    os.environ["NODE_DISABLE_COMPILE_CACHE"] = "1"
     version, arch = package["version"], platform.machine()
     pattern = re.compile(rf"subfloor-next-({VERSION})-linux-{re.escape(arch)}\.tar\.gz")
     candidate = Path(os.environ.get("RELEASE_FILES") or ROOT / "dist").resolve() / f"subfloor-next-{version}-linux-{arch}.tar.gz"

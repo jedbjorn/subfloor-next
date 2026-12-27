@@ -20,4 +20,6 @@ Both test steps share one Linux guest with the build server’s architecture. Th
 
 The guest needs the [source install dependencies](../../INSTALL.md), [desktop build packages](../../desktop/README.md), Chromium, FFmpeg and Xvfb. Keep its `/tmp` in memory if possible. Each test starts a database there.
 
+On Ubuntu 24.04, install both `at-spi2-core` (the AT-SPI registry) and `gir1.2-atspi-2.0` (introspection data for PyGObject). The desktop checks also use `python3-gi`, `python3-dbus`, `python3-xlib`, `dbus-daemon`, `xauth`, `xdotool`, `libgtk-3-bin` and `imagemagick`. Tray screenshots additionally need `gir1.2-gtk-3.0` and `gir1.2-dbusmenu-gtk3-0.4`.
+
 Each script also runs by hand from a checkout. `scripts/release/test-all vault "report --report-ui"` runs only those suites. A new suite gets a line in `tests/suites.txt`.

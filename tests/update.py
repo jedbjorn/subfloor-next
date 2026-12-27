@@ -98,6 +98,9 @@ class Install:
         home.mkdir(parents=True, exist_ok=True)
         self.env = {
             "HOME": str(home), "LANG": "C.UTF-8", "PATH": os.environ["PATH"],
+            # The updater rebuilds with a clean environment. It passes
+            # TMPDIR through, so npm's Node compile cache stays private.
+            "TMPDIR": str(home),
             "SF_STATE": str(self.state), "SF_PORT": str(port),
             "SF_TAILNET_HOST": HOST, "SF_OWNER": OWNER, "SF_TIMEOUT": "40",
             "SF_CODEX": "/bin/false", "SF_CLAUDE": "/bin/false", "SF_OPENCODE": "off",

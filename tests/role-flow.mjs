@@ -237,16 +237,25 @@ export async function roleFlow(page, browser, shot) {
     const phone = await browser.newPage({ viewport: { width: 390, height: 844 } })
     try {
       await phone.goto(page.url())
-      await phone.getByLabel('Message', { exact: true }).fill('Cover a negative input and finish now')
+      const correction = 'Cover a negative input and finish now'
+      await phone.getByLabel('Message', { exact: true }).fill(correction)
       await prompt.fill('Keep the original test and finish now')
       await button('Steer agent').click()
       await phone.getByText(/Live · Codex · DEV repair 2/).waitFor({ timeout: 20000 })
       const send = phone.getByRole('button', { name: 'Steer agent' })
       assert(await send.isDisabled())
       await phone.getByRole('button', { name: 'Use for repair' }).click()
-      const steer = phone.waitForRequest(r => r.url().endsWith('/steer') && r.method() === 'POST')
+      // Closing the phone after request dispatch can cancel the correction.
+      // Wait for this update's receipt and the provider's acceptance.
+      const steer = phone.waitForResponse(r => r.url().endsWith('/steer') && r.request().method() === 'POST')
       await send.click()
-      assert.equal((await steer).postDataJSON().round, 3)
+      const response = await steer
+      const update = response.request().postDataJSON()
+      assert.equal(update.round, 3)
+      assert.equal(response.status(), 200)
+      assert.equal((await response.json()).id, update.id)
+      const repair = phone.locator('.update').filter({ hasText: 'DEV repair 2' }).filter({ hasText: correction })
+      await repair.getByLabel('Accepted by Codex', { exact: true }).waitFor()
     } finally { await phone.close() }
     await button('Review changes').click({ timeout: 20000 })
     await review.getByText('Review approved', { exact: true }).waitFor()
