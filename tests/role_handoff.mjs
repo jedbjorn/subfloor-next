@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
+import { currentMarker } from './chat_marker.mjs'
 import { pickModel, modelValue, keepUsual } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
@@ -26,7 +27,9 @@ async function setup(width, height) {
   })
   page.on('request', req => {
     // Opening a draft also lets the last chat close out; that launches nothing.
-    if (req.method() === 'POST' && !req.url().endsWith('/new-chat')) posts.push({ path: new URL(req.url()).pathname, body: req.postDataJSON() })
+    if (req.method() === 'POST' && !req.url().endsWith('/new-chat') && !currentMarker(req)) {
+      posts.push({ path: new URL(req.url()).pathname, body: req.postDataJSON() })
+    }
     if (req.url().includes('/turns?before=')) history.push(req.url())
   })
   return page
@@ -134,6 +137,7 @@ try {
   assert.equal(request.prompt, edited)
   assert.equal(request.conversation_id, null)
   assert.equal(request.role, 'DEV')
+  assert.equal(request.lane, 1)
   assert.equal(request.kind, 'ask')
   assert.equal(request.selection.provider, 'claude')
   assert(!Object.hasOwn(request, 'wake_on_jobs') && !request.feature_id && !request.reviewer && !request.selection.continue_from)
@@ -291,8 +295,9 @@ try {
   await input.fill('Ask DEV about validation')
   await pick('Draft for DEV')
   // Only the PLN request is still pending. Test through a different source.
-  await button('DEV').first().click()
+  await page.locator('.rail').getByRole('button', {name: /^DEV 1\b/}).click()
   await page.locator('.threads .item').filter({hasText:'Which boundaries'}).click()
+  await page.waitForURL(url => url.searchParams.get('conversation') === sent)
   await ask.click()
   await pick('PLN')
   await pick('Open PLN draft')

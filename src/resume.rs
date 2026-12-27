@@ -120,7 +120,7 @@ impl Awake {
 /// cancelled one ends; one that keeps taking the server down stops.
 pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE runs r SET restarts=restarts+1,crashes=n.crashes,lane=NULL,held=NULL,
+        "UPDATE runs r SET restarts=restarts+1,crashes=n.crashes,held=NULL,
             status=CASE WHEN r.cancel_requested THEN 'cancelled' WHEN n.crashes>=$1 THEN 'blocked' ELSE 'queued' END,
             resume=CASE WHEN r.cancel_requested OR n.crashes>=$1 THEN r.resume ELSE 'restart' END,
             interrupted=r.cancel_requested OR n.crashes>=$1,
@@ -142,7 +142,7 @@ pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
 pub(crate) async fn after_sleep(app: &App, id: Uuid) -> sqlx::Result<bool> {
     network().await;
     let done = sqlx::query(
-        "UPDATE runs SET status='queued',lane=NULL,held=NULL,
+        "UPDATE runs SET status='queued',held=NULL,
             resume=CASE WHEN parent_run IS NULL THEN 'sleep' END,
             restarts=restarts+(parent_run IS NOT NULL)::int,
             progress='Resuming after the computer slept'
@@ -420,7 +420,7 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
     let done = sqlx::query(
         "UPDATE runs SET status=CASE WHEN $2 THEN 'queued' ELSE 'blocked' END,
             finished_at=CASE WHEN NOT $2 THEN now() END,resume_at=CASE WHEN NOT $2 THEN to_timestamp($3) END,
-            resume='limit',lane=NULL,held=NULL,progress=$4,provider=$5,model=$6,effort=$7,
+            resume='limit',held=NULL,progress=$4,provider=$5,model=$6,effort=$7,
             route_reason=coalesce($8,route_reason),live_session=CASE WHEN $9 THEN NULL ELSE live_session END,
             limit_tries=$10,limited=$11
          WHERE id=$1 AND status='running' AND NOT cancel_requested",
@@ -476,7 +476,7 @@ pub(crate) async fn next_default(app: &App, id: Uuid) -> Result<bool> {
             }
         );
         let done = sqlx::query(
-            "UPDATE runs SET status='queued',resume='switch',lane=NULL,held=NULL,live_session=NULL,
+            "UPDATE runs SET status='queued',resume='switch',held=NULL,live_session=NULL,
                 provider=$2,model=$3,effort=$4,route_reason=$5,progress=$5
              WHERE id=$1 AND status='running' AND NOT cancel_requested",
         )

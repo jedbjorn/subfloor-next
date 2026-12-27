@@ -13,7 +13,7 @@
   import ClosedChat from './ClosedChat.svelte'
   import QuickStart from './QuickStart.svelte'
   import { giveBack, quickDraft, type Lent } from './quickStart.svelte'
-  import { workspace as ws } from './workspace.svelte'
+  import { draftScope, workspace as ws } from './workspace.svelte'
   import { used } from './projectOrder'
   import { draftKey, hasDraft, setupDraft } from './drafts'
   import { activeUnit, canSteer, liveRound, outcome, turnCount, unitLabel } from './delivery'
@@ -49,6 +49,7 @@
   let sprint = $state<{ feature?: Feature; drive?: boolean; pin?: Partial<Record<'DEV'|'REV'|'PLN', Selection>> }>()
   let reviewOptions = $state(!!devSetup.paused?.review)
   let helperOptions = $state(false)
+  const scope = draftScope(ws.data!)
   const key = draftKey(ws.role, ws.thread?.id, ws.route.context)
   ws.drafts[key] ??= {
     kind: ws.thread?.kind === 'build' ? 'build' : 'ask', prompt: '',
@@ -121,7 +122,7 @@
   let canChoose = $derived(!running && !preview && !pending)
   let mixed = $derived(canChoose ? assignment.mixed : undefined)
   let helpersChanged = $derived(mixed && assignment.helpersChanged)
-  let disabled = $derived(busy || ws.stale || paused || retarget || !filled || !!blocked || changedDraft ||
+  let disabled = $derived((!running && !ws.available) || busy || ws.stale || paused || retarget || !filled || !!blocked || changedDraft ||
     !!helpersChanged || (pending ? running || draft.prompt.trim() !== original :
       preview ? !preview.request || changed : !running && !!lead.issue))
   let team = $derived(ws.project!.mode !== 'solo')
@@ -229,7 +230,6 @@
   // Comments of a redline, once the viewer it was drawn in is closed. A draft there is kept.
   $effect(() => {
     const text = queued[key]
-    // A closed chat has no message box until it is open again.
     if (!text || !input || ws.route.output || busy || pending) return
     untrack(() => {
       delete queued[key]
@@ -367,7 +367,7 @@
       if (preview) draft.retryText = prompt
       const submitted = draft.selection
       const prior = latest?.id
-      await ws.send(key, pending ?? { ...preview?.request ?? { ...assignment.fields, prompt }, files: ids.length ? ids : undefined })
+      const created = await ws.send(key, pending ?? { ...preview?.request ?? { ...assignment.fields, prompt }, files: ids.length ? ids : undefined })
       files.sent(ids)
       if (submitted === draft.selection && !preview) {
         draft.choseLead = false
@@ -378,7 +378,7 @@
       if (creating) {
         delete ws.drafts[key]
         // What was refused stays in sight, in the chat that just began.
-        if (ws.route.conversation) attachments(draftKey(ws.role, ws.route.conversation), ws.project!.id).from(files)
+        if (created) attachments(scope + created, files.project).from(files)
       }
       edit('')
     } catch (e) {
@@ -531,8 +531,11 @@
   <div class="inner">
     {#if ws.thread?.closed_at && !running}
       <ClosedChat chat={ws.thread}/>
-    {:else}
-    {#if ws.thread}<ChatStatus cid={ws.thread.id} version={ws.data} newChat={() => ws.askNewChat(ws.role)}/>{/if}
+    {/if}
+    {#if !ws.available && !running}
+      <p class="notice small" role="status">This agent is unavailable. You can still read this chat and keep your draft.</p>
+    {/if}
+    {#if ws.thread && ws.available}<ChatStatus cid={ws.thread.id} version={ws.data} newChat={() => ws.askNewChat(ws.role)}/>{/if}
     {#if pending && !busy}
       <RetrySubmission request={pending} {disabled} {original} changed={draft.prompt.trim() !== original}
         retry={send} discard={() => { delete ws.pending[key]; draft.error = '' }}/>
@@ -685,7 +688,6 @@
         <span class="shortcut">{running || !canChoose ? '' : (canManage ? 'Can change dev settings' : 'No file edits') + ' · '}{running ? 'Model changes apply to the next turn' : 'Enter to send' + (canManage && !running ? '' : ' · Shift + Enter for a new line')}</span>
       {/if}
     </div>
-    {/if}
     {/if}
   </div>
 </div>

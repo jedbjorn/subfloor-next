@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import uuid
 
 SOLO = [("PLN", 1, "open"), ("DEV", 1, "open"), ("REV", 1, "open")]
 SMALL = [("PLN", 1, "open"), ("DEV", 1, "open"), ("DEV", 2, "open"), ("REV", 1, "open")]
@@ -128,12 +129,127 @@ def exercise(h, project):
     assert wait(big, "verified", timeout=60)["kind"] == "sprint"
     print("✓ Sprints run in Small and Large; a sprint under way concluded in Solo", flush=True)
 
+    # A sprint releases the named developer while REV works. The repair
+    # then waits for that exact developer even with three others free.
+    task = request(runs, {"kind": "sprint", "prompt": "Add the two invoice amounts REV_SLOW REV_REPAIR",
+                          "lane": 2, "planner_lane": 2, "selection": codex,
+                          "planner": claude, "reviewer": claude, "repairs": 1})
+    reviewing = h.await_input(task, lambda r: any(s["role"] == "REV" and s["status"] == "running"
+                                                  for s in r.get("assignments", [])), timeout=35)
+    before_tree = reviewing["worktree"]
+    assert lane(task) == "2" and before_tree
+    other = request(runs, {"kind": "ask", "lane": 2, "prompt": "Long running separate development", "selection": codex})
+    other_row = running(other)
+    assert other_row["worktree"] != before_tree and other["conversation_id"] != task["conversation_id"]
+    h.await_input(task, lambda r: r["progress"] == "Waiting for DEV 2", timeout=12)
+    assert ("DEV", 1) not in busy()
+    assigned, = [r for r in request("state?project=" + pid)["agent_work"] if r["role"] == "DEV"]
+    assert assigned["lane"] == 2 and assigned["work"]["id"] == other["id"]
+    assert assigned["queued"] == 1 and assigned["next"]["stage"] == "repair"
+    request("runs/" + task["id"] + "/hold", {"paused": True})
+    request("runs/" + task["id"] + "/hold", {"paused": False})
+    h.await_input(task, lambda r: r["progress"] == "Waiting for DEV 2")
+    finish(other)
+    wait(other, "complete")
+    repaired = wait(task, "verified", timeout=60)
+    steps = repaired["assignments"]
+    assert repaired["worktree"] == before_tree and any(s["step"] == "repair" for s in steps), steps
+    assert {s["lane"] for s in steps if s["role"] == "DEV"} == {2}
+    assert {s["lane"] for s in steps if s["role"] == "PLN"} == {2}
+    assert len({s["lane"] for s in steps if s["role"] == "REV"}) == 1
+    print("✓ Named sprint hands off by stage, keeps its seats through a hold and waits for DEV 2 on repair", flush=True)
+
+    # An agreed direct Build in a numbered DEV chat keeps that developer.
+    # Its check must still run once a lower-numbered seat is free.
+    agreed = request(runs, {"kind": "build", "prompt": "Add the two invoice amounts",
+                            "lane": 2, "selection": codex, "planner": claude, "reviewer": claude})
+    wait(agreed, "verified", timeout=45)
+    assert sql(f"SELECT string_agg(DISTINCT lane::text, ',') FROM runs WHERE parent_run='{agreed['id']}' "
+               "AND seat='DEV'") == "2"
+
+    # A busy selected planner keeps the next turn. Automatic work and
+    # another window must never replace a deliberate return address.
+    def planner(prompt, lane, **extra):
+        return request(runs, {"kind": "ask", "role": "PLN", "lane": lane,
+                              "selection": codex, "prompt": prompt, **extra})
+
+    def browser(phase, **data):
+        fixture = {"project": pid, "phase": phase, **data}
+        subprocess.run(["node", "tests/browser.mjs", str(h.port), "--team", json.dumps(fixture)], check=True)
+
+    def marker(lane):
+        return sql(f"SELECT conversation_id FROM current_chats WHERE project_id='{pid}' "
+                   f"AND login='local' AND role='PLN' AND lane={lane}")
+
+    first_plan = planner("Common phrase one", 1)
+    wait(first_plan, "complete")
+    a = first_plan["conversation_id"]
+    request(f"conversations/{a}/close", {})
+
+    def activity():
+        return sql(f"""SELECT count(*),sum((session_id IS NOT NULL)::int),
+                        (SELECT count(*) FROM chat_closings),(SELECT count(*) FROM chat_compactions),
+                        (SELECT count(*) FROM model_usage)
+                       FROM runs""")
+
+    quiet = activity()
+    browser("empty", a=a)
+    assert marker(1) == a and marker(2) == "" and activity() == quiet
+    first_two = planner("Common phrase older", 2)
+    wait(first_two, "complete")
+    b = first_two["conversation_id"]
+    assert lane(first_two) == "2"
+    request(f"conversations/{b}/current", {})
+    request(f"conversations/{b}/current", {}, remote=h.USER, status=404)
+    assert not request("state?project=" + pid, remote=h.USER)["agent_history"]
+    request(runs, {"conversation_id": b, "kind": "ask", "lane": 1, "prompt": "Wrong planner"}, status=409)
+    request(runs, {"kind": "ask", "role": "PLN", "lane": 3, "prompt": "No such seat"}, status=409)
+    busy_plan = planner("Long running Common phrase newer", 2)
+    running(busy_plan)
+    c = busy_plan["conversation_id"]
+    assert lane(busy_plan) == "2"
+    token = str(uuid.uuid4())
+    queued_plan = planner("Return to my session", 2, conversation_id=b, request_id=token)
+    assert queued_plan == planner("Return to my session", 2, conversation_id=b, request_id=token)
+    assert marker(2) == b and lane(queued_plan) == "2"
+    h.await_input(queued_plan, lambda row: row["status"] == "queued" and "Waiting for PLN 2" in row["progress"])
+    assert ("PLN", 1) not in busy()
+    activity_rows = request("state?project=" + pid)["agent_work"]
+    queued_work, = [r for r in activity_rows if r["role"] == "PLN"]
+    assert queued_work["lane"] == 2 and queued_work["queued"] == 1
+    assert (queued_work["work"]["id"], queued_work["next"]["id"]) == (busy_plan["id"], queued_plan["id"])
+    assert not request("state?project=" + pid, remote=h.USER)["agent_work"]
+    browser("busy", b=b, c=c)
+    finish(busy_plan)
+    wait(busy_plan, "complete")
+    follow = wait(queued_plan, "complete")
+    assert follow["context_stats"]["resumed"], follow["context_stats"]
+    assert sql(f"SELECT count(*), count(DISTINCT session_id),count(DISTINCT worktree),min(lane),max(lane) "
+               f"FROM runs WHERE conversation_id='{b}'") == "2|1|1|2|2"
+    assert marker(2) == b
+    # A separate agent has more recent conversations than the global page.
+    sql(f"""WITH many AS (
+                INSERT INTO conversations(project_id,owner_login,title,role,lane)
+                SELECT '{pid}','local','Other chat '||n,'DEV',4 FROM generate_series(1,501) n
+                UNION ALL SELECT '{pid}'::uuid,'local','Unnumbered planner','PLN',NULL RETURNING id)
+             INSERT INTO runs(conversation_id,kind,prompt,answer,status,dev,verify)
+             SELECT id,'ask','Standalone','Unrelated','complete','Local','' FROM many""")
+    assert b not in {row["id"] for row in request("state?project=" + pid)["conversations"]}
+    history = request(path + "/history?role=PLN&lane=2")
+    assert [row["id"] for row in history] == [b, c] and history[0]["current"]
+    assert not request(path + "/history?role=PLN&lane=2", remote=h.USER)
+    quiet = activity()
+    browser("history", a=a, b=b, c=c)
+    assert activity() == quiet
+    print("✓ Private numbered histories, Current, empty navigation, closed chats and one same-agent resume", flush=True)
+
     # The browser: the three choices with their counts, a switch down with work running,
     # the roster with a draining seat and chats labelled DEV 1 and DEV 2.
     request(team, {"mode": "small"})
     busy_turn = request(runs, {"kind": "ask", "prompt": "Long running export check", "selection": codex})
     running(busy_turn)
     queued = request(runs, {"kind": "ask", "prompt": "Long running import check", "selection": codex})
+    running(queued)
     assert (lane(busy_turn), lane(queued)) == ("1", "2")
     fixture = {"project": pid, "first": busy_turn["conversation_id"], "second": queued["conversation_id"]}
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--team", json.dumps(fixture)], check=True)
@@ -144,6 +260,7 @@ def exercise(h, project):
     finish(queued)
     wait(queued, "complete")
     assert roster() == SOLO
+    request(runs, {"kind": "ask", "conversation_id": b, "prompt": "Stay on PLN 2"}, status=409)
     print("✓ Browser switch to Solo drained DEV 2 without cancelling its turn", flush=True)
 
     # An earlier Team project upgrades to a Small team with PLN 1, DEV 2 and REV 1.

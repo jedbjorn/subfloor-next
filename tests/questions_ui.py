@@ -11,6 +11,7 @@ def check(h, project, fresh, root):
     period = [{"label": "Last week", "description": "Seven days up to yesterday."}, {"label": "Last month", "recommended": True}]
     ready = Path(h.env["CODEX_HOME"]) / "answered"
     asks = {
+        "Settle the totals.": {"steps": [{"questions": [question("What precision applies?", "Precision")]}]},
         "Draft the finance report.": {"steps": [{"questions": [
             question("How should the finance report open?", "Layout"), question("Which period should it cover?", "Period", period),
             question("Which currency do the totals use?", "Currency", [{"label": "Euro"}, {"label": "Dollar"}, {"label": "Both"}])]}, {"await": str(ready)}]},

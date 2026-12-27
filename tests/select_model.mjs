@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
+import { currentMarker } from './chat_marker.mjs'
 import { pickModel, modelValue, runsOn, pickPreset, keepUsual, presetNames } from './model_field.mjs'
 
 export async function selectModel(page, browser, url, { project, other, repo, guest }, shot) {
@@ -20,10 +21,11 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
     await page.waitForTimeout(150)
     assert.equal(await dialog.count(), 0, 'no dialog was asked for')
   }
-  /** A phone's New chat starts one for the role the list is filtered by. */
+  const planner = page.locator('.roles').getByRole('button', { name: /^PLN 1\b/ })
+  /** A phone's New chat starts one for the selected agent. */
   async function again() {
     await button('Back to chats').click()
-    await button('PLN').click()
+    await planner.click()
     await button('New chat').click()
   }
   /** Two by two, in reading order. */
@@ -37,7 +39,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   const forbidden = []
   const lines = {}
   page.on('request', request => {
-    if (request.method() !== 'POST' || request.url().endsWith('/new-chat')) return
+    if (request.method() !== 'POST' || request.url().endsWith('/new-chat') || currentMarker(request)) return
     const path = new URL(request.url()).pathname
     if (path.endsWith('/runs')) runs.push(request.postDataJSON())
     else if (!path.endsWith('/steer')) forbidden.push(path)
@@ -175,7 +177,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   assert.equal(runs[4].selection.expected_fallback.model, 'backup')
   assert.equal(new Set(runs.slice(1).map(run => run.conversation_id)).size, 1)
   await button('Back to chats').click()
-  await button('PLN').click()
+  await planner.click()
   console.log('✓ Native continuations, steering stayed with the active model, clean handoff, chat pin and a card back to the preset')
 
   // New chat offers the same dialog over the draft. Enter takes the usual preset and the cursor is in the message.

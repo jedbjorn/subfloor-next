@@ -41,6 +41,8 @@
   const from = untrack(() => resume?.proposal ?? proposal)
   const offer = from?.value
   const role = untrack(() => ws.role)
+  const lane = untrack(() => resume ? resume.lane : ws.route.tab === 'Chats' && role === 'DEV' ? ws.lane : undefined)
+  const plannerLane = untrack(() => resume ? resume.plannerLane : ws.route.tab === 'Chats' && role === 'PLN' ? ws.lane : undefined)
   // A proposal runs as the next turn of the open DEV chat. Another role's,
   // or one for a feature this chat is not about, gets a DEV chat of its own.
   const target = untrack(() => {
@@ -51,7 +53,7 @@
     return chat && (!named || named === linked) ? { conversation: chat.id, feature: linked } : { conversation: undefined, feature: named ?? null }
   })
   const linked = target.feature
-  const key = untrack(() => [ws.data!.user, project.id, ws.data!.delivery_defaults!.grant, 'launch', target.conversation, linked, from?.run ?? fromPlan].join('/'))
+  const key = untrack(() => [ws.data!.user, project.id, ws.data!.delivery_defaults!.grant, 'launch', target.conversation, linked, lane, plannerLane, from?.run ?? fromPlan].join('/'))
   const feature = ws.plan.features.find(f => f.id === linked)
   const specs = ws.plan.docs.filter(d => linked && d.feature_id === linked && d.kind === 'spec' && activeDocument(d))
   const hasCheck = !!project.verify.trim()
@@ -152,7 +154,7 @@
   let changed = $derived(!pending && snapshot !== settings())
   function pause() {
     return { launch: { values: $state.snapshot(v) as LaunchValues, conversation: target.conversation, featureId: linked,
-      fromPlan, snapshot, submitted, proposal: from } }
+      fromPlan, snapshot, submitted, proposal: from, lane, plannerLane } }
   }
   let prompt = $derived(v.criteria.trim() ? v.scope.trim() + '\n\nAcceptance criteria\n' + v.criteria.trim() : v.scope.trim())
   let busy = $state(false)
@@ -207,6 +209,7 @@
     return {
       launch: ws.launch(expected, true, previous),
       prompt, kind: run, role: 'DEV', conversation_id: target.conversation ?? null,
+      lane, planner_lane: planning ? plannerLane : undefined,
       selection: models.request('DEV', v.selection), feature_id: linked,
       reviewer: review ? models.request('REV', v.reviewer) : undefined,
       planner: planning ? models.request('PLN', v.planner) : undefined,
