@@ -4,6 +4,7 @@
 
   // Pause a sprint, or let it go on. A step that runs finishes first.
   let { run }: { run: Pick<Run, 'id' | 'on_hold'> } = $props()
+  const notice = $props.id()
   let busy = $state(false)
   let error = $state('')
   async function set(paused: boolean) {
@@ -21,6 +22,7 @@
   }
 </script>
 
-<button class="link" disabled={busy || ws.stale} title={run.on_hold ? undefined : 'A running step finishes first'}
-  onclick={() => set(!run.on_hold)}>{run.on_hold ? 'Resume' : 'Pause'}</button>
+<button class="link" disabled={busy || ws.stale} aria-describedby={notice}
+  onclick={() => set(!run.on_hold)}>{run.on_hold ? 'Resume work' : 'Pause work'}</button>
+<small class="dim" id={notice}>A running step finishes first. Allowed merges can still go through.</small>
 {#if error}<small class="bad" role="alert">{error}</small>{/if}

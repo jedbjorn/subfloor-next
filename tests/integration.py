@@ -1578,6 +1578,9 @@ def commit_fixture(repo):
 
 def exercise(root):
     assert request("state")["projects"] == []
+    if "--maintenance-ui" in sys.argv:
+        subprocess.run(["node", "tests/fresh_settings.mjs", str(port)], check=True)
+        assert not request("state")["projects"] and not request("maintenance/defaults")["projects"]
     request("state", status=403, headers={"Origin":"https://other.invalid"})
     request("state", status=403, headers={"host":"untrusted.invalid"})
     request("state", status=403, headers={"tailscale-user-login":OWNER})

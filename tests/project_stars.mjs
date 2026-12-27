@@ -72,11 +72,18 @@ export async function projectStars(page, browser, url, { project, fresh, north }
     data: { kind: 'ask', prompt: 'Look around', selection: { provider: 'codex', workload: 'medium' } },
   })).json()
   assert(turn.conversation_id, JSON.stringify(turn))
-  await sidebar(page).locator('.item').filter({ hasText: quill }).getByLabel('Finished').waitFor({ timeout: 30_000 })
+  await page.waitForFunction(async id => {
+    const data = await (await fetch('/api/state?conversation=' + id)).json()
+    return data.runs.at(-1)?.status === 'complete'
+  }, turn.conversation_id, { polling: 300, timeout: 30_000 })
+  const projectRow = name => sidebar(page).locator('.item').filter({ hasText: name })
+  await projectRow(quill).locator('.signal').waitFor({ state: 'hidden' })
   await order([two, calc, last, quill], 'agent activity while open')
   await close()
   await open()
   await order([two, calc, last, quill], 'agent activity')
+  await projectRow(quill).locator('.signal.running, .signal.queued').waitFor({state:'hidden'})
+  assert.equal(await projectRow(quill).locator('.signal.result').count(), 0, 'an ordinary Ask is not a new result')
   console.log('✓ Projects are listed by their last use here; agent work moves nothing')
 
   // Quiet until the row is hovered; one click, and nothing opens or closes.
@@ -124,6 +131,19 @@ export async function projectStars(page, browser, url, { project, fresh, north }
   await order([quill, last], 'search keeps the order')
   await search.fill('')
   await order([quill, calc, two, last], 'the whole list again')
+  const projects = (await (await page.request.get(url + '/api/state')).json()).projects
+  for (const project of projects) {
+    const row = projectRow(project.name)
+    assert(!(await row.innerText()).includes(project.path), 'the path is hidden')
+    assert.equal(await row.locator('.sharing').innerText(), project.shared ? 'Shared' : 'Personal')
+  }
+  await search.fill(projects.find(p => p.id === north).path)
+  await order([quill], 'the full hidden checkout path is searchable')
+  for (const [label, shared] of [['Personal', false], ['Shared', true]]) {
+    await search.fill(label)
+    await order([quill, calc, two, last].filter(name => projects.some(p => p.name === name && p.shared === shared)), label)
+  }
+  await search.fill('')
   console.log('✓ Stars: one click, both groups by last use, search, reload, nothing opens')
 
   // The keyboard reaches each star after its row, and stays on it as the row moves.
@@ -143,6 +163,49 @@ export async function projectStars(page, browser, url, { project, fresh, north }
   assert.equal(page.url(), before)
   assert(await sidebar(page).isVisible())
   await close()
+
+  // Merely hovering uses the snapshot that backs the header. The caret,
+  // transcript and underlying page keep their positions.
+  const rail = page.getByRole('button', { name: 'Switch projects', exact: true })
+  const draft = 'A draft across projects'
+  await box.fill(draft)
+  const geometry = await box.boundingBox()
+  let reads = 0
+  page.on('request', req => {
+    if (/\/api\/(?:attention|project-badges|state\?)/.test(req.url())) reads++
+  })
+  for (let i = 0; i < 2; i++) {
+    await rail.hover()
+    await sidebar(page).waitFor()
+    await projectRow(two).hover()
+    assert.deepEqual(await box.boundingBox(), geometry)
+    assert(await box.evaluate(el => document.activeElement === el))
+    if (i) await page.mouse.click(830, 230)
+    else await page.keyboard.press('Escape')
+    await sidebar(page).waitFor({state:'hidden'})
+  }
+  assert.equal(reads, 0)
+  for (let i = 0; i < 2; i++) {
+    for (const name of [two, quill]) {
+      await rail.hover()
+      await sidebar(page).waitFor()
+      await choose(name)
+      await sidebar(page).waitFor({state:'hidden'})
+    }
+    assert.equal(await box.inputValue(), draft)
+  }
+  await rail.focus()
+  await page.keyboard.press('Enter')
+  await search.waitFor()
+  assert(await search.evaluate(el => document.activeElement === el))
+  await close()
+  await page.getByRole('button', {name:'Check in',exact:true}).click()
+  await page.mouse.move(4, 420)
+  await page.waitForTimeout(300)
+  assert(!await sidebar(page).isVisible(), 'other dialogs protect the edge')
+  await page.keyboard.press('Escape')
+  await box.fill('')
+  console.log('✓ Hover keeps focus, position and cached badges. Repeated project switches restore the draft')
 
   // Sending counts too, also while another window of this device has moved on.
   await send('First question')
@@ -180,7 +243,8 @@ export async function projectStars(page, browser, url, { project, fresh, north }
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   const phone = await context.newPage()
   await phone.goto(url + '/?project=' + fresh)
-  await open(phone)
+  await phone.getByRole('button', { name: 'Switch projects', exact: true }).tap()
+  await sidebar(phone).waitFor()
   assert.equal(await opacity(star(calc, phone)), '1')
   await star(calc, phone).tap()
   await order([calc, two, last, quill], 'a tap stars; each device has its own', phone)

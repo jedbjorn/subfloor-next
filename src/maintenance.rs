@@ -1,5 +1,6 @@
 //! Private maintenance. Manual and explicitly authorized event requests
 //! share one admission path. A dashboard read never starts a provider.
+mod defaults;
 mod event_input;
 pub(crate) mod events;
 mod intake;
@@ -33,6 +34,10 @@ type Connection = Extension<LocalConnection>;
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/maintenance", get(read).post(lead))
+        .route(
+            "/api/maintenance/defaults",
+            get(defaults::read).post(defaults::change),
+        )
         .route("/api/projects/{id}/maintenance", post(change))
         .route(
             "/api/projects/{id}/maintenance/events",
@@ -267,7 +272,7 @@ impl Project {
         }
         sqlx::query(
             "INSERT INTO maintenance_projects(project_id,mode,login) VALUES ($1,$2,$3)
-             ON CONFLICT(project_id) DO UPDATE SET mode=$2,login=$3,revision=maintenance_projects.revision+1,
+             ON CONFLICT(project_id) DO UPDATE SET mode=$2,login=$3,follow_default=false,revision=maintenance_projects.revision+1,
                 policy=gen_random_uuid(),
                 checked_at=CASE WHEN $2<>'off' THEN maintenance_projects.checked_at END,
                 alerts=CASE WHEN $2<>'off' THEN maintenance_projects.alerts END,

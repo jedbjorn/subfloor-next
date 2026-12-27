@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { result } from './visibleResults'
   import Database from '@lucide/svelte/icons/database'
   import { recordLabel, recordNote, recordVerb, type RecordWrite } from './records'
   import { openDoc } from './planView'
@@ -43,7 +44,7 @@
       {const label = $derived(recordLabel(write, specs, write.id))}
       {const note = $derived(recordNote(write))}
       {const decision = $derived(admin && (write.action === 'asked' || write.action === 'noted') ? write.decision : undefined)}
-      <li class={{ waiting: decision?.waiting }}>
+      <li {@attach result(write.result_id)} class={{ waiting: decision?.waiting }}>
         {#if decision?.waiting}<Status state="you" label="Your call" size="dense" written/>{:else}<span class="dim">{recordVerb(write)}</span>{/if}
         {#if present(write)}<button class="link" onclick={() => open(write)}>{label}</button>{:else}<span>{label}</span>{/if}
         {#if note}<span class="dim">· {note}</span>{/if}

@@ -143,7 +143,10 @@ def exercise(h, project):
     assert other_row["worktree"] != before_tree and other["conversation_id"] != task["conversation_id"]
     h.await_input(task, lambda r: r["progress"] == "Waiting for DEV 2", timeout=12)
     assert ("DEV", 1) not in busy()
-    assigned, = [r for r in request("state?project=" + pid)["agent_work"] if r["role"] == "DEV"]
+    # DEV 1 still has its earlier sprint results while DEV 2 is working.
+    activity_rows = request("state?project=" + pid)["agent_work"]
+    assigned, = [r for r in activity_rows if r["role"] == "DEV" and r.get("work")]
+    assert any(r["role"] == "DEV" and r["lane"] == 1 and r["results"] >= 1 for r in activity_rows)
     assert assigned["lane"] == 2 and assigned["work"]["id"] == other["id"]
     assert assigned["queued"] == 1 and assigned["next"]["stage"] == "repair"
     request("runs/" + task["id"] + "/hold", {"paused": True})

@@ -61,7 +61,7 @@ type AgentState = {
 export function agentState(data: AgentState, role: Role, lane?: number) {
   const agent = { role, lane }
   const seat = data.projects.find(p => p.id === data.project_id)?.seats?.find(s => sameAgent(s, agent))
-  const { work, next, queued = 0, paused = 0 } = data.agent_work?.find(a => sameAgent(a, agent)) ?? {}
+  const { work, next, request, result, pause, results = 0, queued = 0, paused = 0 } = data.agent_work?.find(a => sameAgent(a, agent)) ?? {}
   const busy = !!work || !!seat?.busy
   const open = role === 'ADM' || seat?.state === 'open'
   const available = !!open && !busy
@@ -71,9 +71,14 @@ export function agentState(data: AgentState, role: Role, lane?: number) {
     queued ? queued + ' queued' : '',
     paused ? paused === 1 ? 'Paused' : paused + ' paused' : '',
   ].filter(Boolean).join(' · ')
-  const task = work ?? next
+  const task = work ?? next ?? pause
   const detail = [work?.subagents && subagentCount(work.subagents), task?.stage && (stepNames[task.stage] ?? task.stage), task?.title].filter(Boolean).join(' · ')
-  return { available, busy, queued, paused, work, next, label, detail }
+  // Capacity can be occupied by someone else. It never gives this
+  // person a busy mark, nor does the agent's place in a future stage.
+  const signal = request ? 'needs' as const : results ? 'result' as const :
+    paused ? 'paused' as const : work ? 'running' as const : undefined
+  const stripe = signal === 'running' && (work?.kind === 'sprint' || work?.kind === 'mini')
+  return { available, busy, queued, paused, work, next, request, result, results, pause, label, detail, signal, stripe }
 }
 
 function list(names: string[]) {

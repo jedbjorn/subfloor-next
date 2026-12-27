@@ -1399,6 +1399,7 @@ async fn execute(
     job.inbox = (split.is_none() && !bot_pr).then(|| crate::steering::Inbox {
         app: app.clone(),
         run: id,
+        signal: app.input.listen(id),
         login: a.owner_login.clone(),
         // A command that waits for the person (`runner::approval`).
         questions: (a.interactive() && !force_full)
@@ -1649,10 +1650,7 @@ async fn execute(
     } else if result.verified {
         ("verified", format!("{} dev check passed", a.dev))
     } else if a.kind == "sprint" {
-        (
-            "blocked",
-            "Configure a dev check and retry to verify the sprint.".into(),
-        )
+        ("blocked", "No dev check ran for this sprint.".into())
     } else {
         ("complete", "Candidate ready for review · unverified".into())
     };

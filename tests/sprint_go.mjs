@@ -45,10 +45,15 @@ export async function sprintGo(page, url, { project, other, ready, held, first, 
   }
   async function finished(title) {
     const item = card(title)
-    await item.getByRole('link', { name: 'Open report' }).waitFor({ timeout: 20000 })
-    await item.getByLabel(/sprint concluded/i).waitFor()
-    assert.equal(await item.getByRole('progressbar').getAttribute('aria-valuenow'),
-      await item.getByRole('progressbar').getAttribute('aria-valuemax'))
+    await item.getByLabel(/sprint concluded/i).waitFor({ timeout: 20000 })
+    assert.equal(await item.locator('footer, [role=progressbar]').count(), 0)
+    await item.getByRole('button').click()
+    await page.getByRole('link', { name: 'Open report' }).waitFor()
+    await page.locator('.timeline summary').click()
+    const bar = page.locator('.timeline [role=progressbar]')
+    assert.equal(await bar.getAttribute('aria-valuenow'), await bar.getAttribute('aria-valuemax'))
+    await button('Sprints').click()
+    await item.waitFor()
   }
 
   await page.goto(url + '/?project=' + project + '&tab=roadmap')

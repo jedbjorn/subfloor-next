@@ -3,7 +3,8 @@
   import X from '@lucide/svelte/icons/x'
 
   // `middle`: tools that stand in the middle of the title bar, between the title and the actions.
-  let { title, close, children, large = false, drawer = false, actions, footer, middle }: {
+  let { title, close, children, large = false, drawer = false, actions, footer, middle, preview = false }: {
+    preview?: boolean
     title: string; close: () => void; children: Snippet; large?: boolean; drawer?: boolean | 'left'; actions?: Snippet; footer?: Snippet; middle?: Snippet
   } = $props()
   let dialog: HTMLDialogElement
@@ -16,6 +17,37 @@
   }
   onMount(() => {
     const previous = document.activeElement
+    // Hover should leave the caret in the composer. Opening a native
+    // modal (or calling show()) would move focus into this drawer.
+    if (preview) {
+      dialog.open = true
+      let timeout: ReturnType<typeof setTimeout>
+      const outside = (e: Event) => !dialog.contains(e.target as Node)
+      const dismiss = (e: Event) => { if (outside(e)) close() }
+      const leave = (e: PointerEvent) => {
+        clearTimeout(timeout)
+        if (outside(e) && !dialog.contains(document.activeElement)) timeout = setTimeout(close, 180)
+      }
+      const key = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape' || e.isComposing || document.querySelector('dialog:modal')) return
+        e.preventDefault()
+        e.stopPropagation()
+        close()
+      }
+      document.addEventListener('keydown', key, true)
+      document.addEventListener('pointerdown', dismiss, true)
+      document.addEventListener('pointerover', leave)
+      document.addEventListener('focusin', dismiss)
+      return () => {
+        clearTimeout(timeout)
+        document.removeEventListener('keydown', key, true)
+        document.removeEventListener('pointerdown', dismiss, true)
+        document.removeEventListener('pointerover', leave)
+        document.removeEventListener('focusin', dismiss)
+        dialog.close()
+        if (document.activeElement === document.body && previous instanceof HTMLElement) previous.focus({preventScroll: true})
+      }
+    }
     dialog.showModal()
     dialog.querySelector<HTMLElement>('[data-focus]')?.focus()
     return () => {
@@ -26,7 +58,7 @@
   })
 </script>
 
-<dialog bind:this={dialog} aria-label={title} class={{large, drawer: !!drawer, left: drawer === 'left'}}
+<dialog bind:this={dialog} aria-label={title} class={{large, drawer: !!drawer, left: drawer === 'left', preview}}
   onkeydown={escape}
   oncancel={(event) => { event.preventDefault(); close() }}
   onpointerdown={(event) => {
@@ -83,6 +115,10 @@
     height: 100dvh; max-height: 100dvh;
   }
   dialog.drawer.left { margin: 0 auto 0 0; border-left: none; border-right: 1px solid var(--edge) }
+  dialog.drawer.preview {
+    position: fixed; inset: var(--header-height) auto 0 0; z-index: 6;
+    height: calc(100dvh - var(--header-height));
+  }
   /* A drawer leaves the page readable beside it: a lighter scrim. */
   .drawer::backdrop { background: color-mix(in srgb, var(--scrim) 46%, transparent) }
   .drawer > .content { max-height: 100dvh }

@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import Play from '@lucide/svelte/icons/play'
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right'
   import ChartNoAxesColumn from '@lucide/svelte/icons/chart-no-axes-column'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import MessagesSquare from '@lucide/svelte/icons/messages-square'
-  import { active, timestamp, type Run, type Status as RunState } from './api'
-  import { activeUnit, canSteer, outcome, changedDev, checkLabel, concluded, prerequisites, matchesWork, workLabel, unitLabel } from './delivery'
+  import { active, timestamp, type Run } from './api'
+  import { activeUnit, boardColumn, boardTitle, canSteer, outcome, changedDev, checkLabel, concluded, prerequisites, matchesWork, workLabel, unitLabel } from './delivery'
   import { featureLabel } from './references'
   import { describeLead } from './models.svelte'
   import { projectQuestions } from './questions.svelte'
@@ -19,6 +20,8 @@
   import { Button, Card, Segmented, Status, correction } from './lib/ui'
   import { columnStates, unitRunState } from './statusMap'
   import Cancel from './Cancel.svelte'
+  import FinishedRun from './FinishedRun.svelte'
+  import HistoryAction from './HistoryAction.svelte'
   import Hold from './Hold.svelte'
   import LimitPause from './LimitPause.svelte'
   import RouteSwitch from './RouteSwitch.svelte'
@@ -35,6 +38,21 @@
 
   let start = $state(false)
   $effect(() => { if (ws.project) mergeSettings.load(ws.project.id) })
+  // Finished rows have no PR chip. Keep using the one shared read.
+  $effect(() => {
+    ws.receivedAt
+    if (ws.project && mergeSettings.github) pullRequests.refresh()
+  })
+  let moved = $state.raw<Run>()
+  let receipt = $state<HTMLButtonElement>()
+  async function filed(item: Run) {
+    // For an older stop the new placement can be beyond the board limit.
+    moved = assignments.some(s => s.id === item.id) ? undefined : item
+    await tick()
+    const row = document.querySelector<HTMLButtonElement>('.finished[data-work="' + item.id + '"] button')
+    const target = row ?? receipt
+    target?.focus()
+  }
   let report = $state(false)
   let timing = $state<{ refresh: () => void }>()
   let query = $state('')
@@ -58,8 +76,9 @@
   let sprints = $derived(assignments.filter(s => (!filter || filter === s.kind) &&
     matchesWork(query, s, s.prompt, s.progress, s.workload ?? '', sprintStatus(s), s.dev, result(s).label,
       s.delivery?.rounds.at(-1)?.gaps, s.delivery?.rounds.at(-1)?.evidence,
-      s.job_followup?.progress, s.live_message, s.job_followup?.live_message, s.question,
-      s.delivery?.units?.map(unit => unitLabel(unit.id, s.delivery?.units)).join(' '))))
+      s.job_followup?.progress, s.check_advice, boardTitle(workLabel(s)), s.live_message, s.job_followup?.live_message, s.question,
+      s.delivery?.units?.map(unit => unitLabel(unit.id, s.delivery?.units)).join(' '),
+      s.unit_runs?.map(u => u.title).join(' '), s.unit_runs?.map(u => boardTitle(u.title)).join(' '))))
   /** Nothing moves until the person merges, answers or goes on with a unit. */
   function waitsForYou(item: Run) {
     if (pullRequests.waits(item)) return true
@@ -70,18 +89,10 @@
   /** What a sprint reports beside what its units say themselves, right below. */
   const beyondUnits = (line: string) =>
     line.split(' · ').filter(part => !/^(\d+ of \d+ units landed|Unit \d+ waits for your answer)$/.test(part)).join(' · ')
-  const columns: { title: keyof typeof columnStates; statuses: RunState[] }[] = [
-    { title: 'Queued', statuses: ['queued'] },
-    { title: 'Running', statuses: ['running'] },
-    { title: 'Needs attention', statuses: ['failed', 'blocked', 'cancelled'] },
-    { title: 'Finished', statuses: ['complete', 'verified'] },
-  ]
-
-  function column(statuses: RunState[]) {
-    // Running work that only the person can move on stands where they look for it.
-    const place = (s: Run) => { const { status } = result(s); return status === 'running' && !ws.stale && waitsForYou(s) ? 'blocked' : status }
-    const list = sprints.filter(s => statuses.includes(place(s)))
-    return statuses.includes('queued') ? list.sort((a,b) =>
+  const columns = ['Queued', 'Running', 'Needs attention', 'Finished'] as const
+  function column(title: typeof columns[number]) {
+    const list = sprints.filter(s => boardColumn(result(s).status, s.board, !ws.stale && waitsForYou(s)) === title)
+    return title === 'Queued' ? list.sort((a,b) =>
       ((a.job_followup ?? a).timing?.ahead ?? 0) - ((b.job_followup ?? b).timing?.ahead ?? 0)) : list
   }
 </script>
@@ -106,6 +117,13 @@
       {/each}
     </Segmented>
   </div>
+  {#if moved && !assignments.some(s => s.id === moved?.id)}
+    <p class="filing small dim" role="status">Moved to Finished.
+      <button bind:this={receipt} class="link" onclick={() => ws.openThread(moved!.conversation_id, moved!.job_followup?.id ?? moved!.id)}>
+        Review {boardTitle(workLabel(moved))}
+      </button>
+    </p>
+  {/if}
   {#if !sprints.length}
     <div class="empty" role="status">
       {#if query.trim()}
@@ -122,15 +140,18 @@
   {:else}
     <div class="board">
       {#each columns as col}
-        {const items = $derived(column(col.statuses))}
-        <section class={{vacantColumn: !items.length, running: col.title === 'Running'}}>
-          <h3 class="row"><Status state={columnStates[col.title]} size="dense" live={false} decorative/>{col.title} <span class="dim mono">{items.length}</span></h3>
+        {const items = $derived(column(col))}
+        <section class={{vacantColumn: !items.length, running: col === 'Running'}}>
+          <h3 class="row"><Status state={columnStates[col]} size="dense" live={false} decorative/>{col} <span class="dim mono">{items.length}</span></h3>
           {#each items as item (item.id)}
+            {#if col === 'Finished'}
+              <FinishedRun {item} state={result(item)}/>
+            {:else}
             {const latest = $derived(item.job_followup ?? item)}
             {const delivery = $derived(item.delivery)}
             {const unit = $derived(activeUnit(delivery))}
             {const round = $derived(delivery?.rounds.at(-1))}
-            {const summary = $derived(item.question || latest.input_open && latest.live_message ||
+            {const summary = $derived(item.question || !item.job_followup && item.check_advice || latest.input_open && latest.live_message ||
               (latest.status === 'verified' && round?.evidence) ||
               (delivery && ['changes_requested', 'stalled', 'failed'].includes(delivery.stage) && round?.gaps) ||
               (item.unit_runs?.length ? beyondUnits(latest.progress) : latest.progress))}
@@ -138,23 +159,23 @@
             {const state = $derived(result(item))}
             {const waiting = $derived(ws.questionRun === latest.id)}
             {const asks = $derived(!waiting && active(latest.status) && !!latest.timing?.waiting_at_ms)}
-            <Card as="article" class={['assignment', {live: state.status === 'running'}]}
+            <Card as="article" data-work={item.id} class={['assignment', {live: state.status === 'running'}]}
               {@attach correction(delivery?.stage === 'repair' ? delivery.rounds.length : 0)}>
               <button class="card" onclick={() => ws.openThread(item.conversation_id, latest.id)}>
                 <div class="row wrap">
-                  <strong class="grow">{workLabel(item)}</strong>
-                  {#if (item.question || asks) && !waiting && !ws.stale}
+                  <strong class="grow">{boardTitle(workLabel(item))}</strong>
+                  {#if (item.question || asks || item.board?.request === 'question') && !waiting && !ws.stale}
                     <Status state="you" label="Question for you" embedded class={'status ' + state.status}/>
                   {:else if waitsForYou(item) && !ws.stale}
                     <Status state="you" label={pullRequests.waits(item) ? 'Ready to merge' : 'Waits for you'} embedded class={'status ' + state.status}/>
                   {:else if item.on_hold && active(item.status) && !latest.cancel_requested && !ws.stale}
-                    <Status state="waiting" label="Paused" embedded class={'status ' + state.status}/>
+                    <Status state="waiting" label="Work paused" embedded class={'status ' + state.status}/>
                   {:else}
                     <RunStatus run={latest} {...state} label={unit && !latest.cancel_requested ? 'DEV working' : state.label} embedded/>
                   {/if}
                   <ArrowUpRight size={15} class="dim"/>
                 </div>
-                {#if item.feature_ref || item.feature_id}<span class="scope">{featureLabel(item.feature_ref)}</span>{/if}
+                {#if item.feature_ref || item.feature_id}<span class="scope">{boardTitle(featureLabel(item.feature_ref))}</span>{/if}
                 {#if item.workload || delivery?.units?.length || item.job_followup || delivery?.yolo}
                   <div class="row wrap">
                     {#if delivery?.yolo}<small class="yolo mono" title="Delivers without stopping to ask">YOLO</small>{/if}
@@ -164,17 +185,17 @@
                   </div>
                 {/if}
                 {#if latest.timing && !item.unit_runs}
-                  <Progress timing={latest.timing} units={delivery?.units} status={latest.status} followup={!!item.job_followup} {waiting}
+                  <Progress timing={latest.timing} units={delivery?.units?.map(u => ({ ...u, title: boardTitle(u.title) }))} status={latest.status} followup={!!item.job_followup} {waiting}
                     stopping={latest.cancel_requested}/>
                 {/if}
                 {#if unit}
                   <div class="unit">
-                    <p>{unitLabel(unit.id, delivery?.units)}{unit.kind === 'report' ? ' · Read-only report' : ''}</p>
-                    <small>Order {unit.order} of {delivery?.units?.length} · {prerequisites(unit, delivery?.units)}</small>
+                    <p>{boardTitle(unitLabel(unit.id, delivery?.units))}{unit.kind === 'report' ? ' · Read-only report' : ''}</p>
+                    <small>Order {unit.order} of {delivery?.units?.length} · {boardTitle(prerequisites(unit, delivery?.units))}</small>
                   </div>
                 {/if}
                 {#if summary && summary.toLowerCase() !== latest.status && summary !== state.label}
-                  <p class="summary">{summary}</p>
+                  <p class={{ summary: summary !== item.check_advice }}>{boardTitle(summary)}</p>
                 {/if}
                 {#if delivery}
                   {const pln = $derived(delivery.conclusion?.planner ?? delivery.plan?.planner ?? delivery.planner)}
@@ -197,6 +218,7 @@
                 {#if item.git_handoff}<MergeChip runId={item.id}/>{/if}
                 {#if pending}<small class="fact"><Status state="working" size="dense" live={false} decorative/>{pending} background {pending === 1 ? 'job' : 'jobs'} active</small>{/if}
                 {#if item.job_wake === 'pending' || item.job_wake === 'skipped'}<small>{wakeLabel[item.job_wake]}</small>{/if}
+                {#if item.board && state.status !== 'cancelled'}<small class="warn">Unverified</small>{/if}
                 {#if changedDev(item, ws.project!)}<small><Status state="warning" label="Dev changed since this run" size="dense" written/></small>{/if}
                 {#if item.spec_changed}<small><Status state="warning" label="Spec changed since launch" size="dense" written/></small>{/if}
                 {#if item.worktree_may_be_newer}<small><Status state="warning" label="Later edits may have changed the worktree" size="dense" written/></small>{/if}
@@ -213,15 +235,17 @@
               <footer class="row wrap">
                 <button class="link" onclick={() => ws.openThread(item.conversation_id, latest.id)}>Review run</button>
                 {#if item.git_handoff || delivery?.stage === 'merging'}<MergeAction runId={item.id} compact/>{/if}
-                {#if mergeSettings.github && delivery && item.kind === 'sprint' && (active(item.status) || pullRequests.byRun[item.id]?.state === 'open')}
+                {#if mergeSettings.github && delivery && (item.kind === 'sprint' || delivery.agreed) && (active(item.status) || pullRequests.byRun[item.id]?.state === 'open')}
                   <SprintMerges run={item.id} merging={delivery.stage === 'merging'}/>
                 {/if}
                 {#if delivery && !delivery.bot_pr && !item.job_followup && (active(item.status) || delivery.stage === 'limited')}
                   <RouteSwitch run={item.id} {delivery}/>
                 {/if}
-                {#if delivery && !delivery.bot_pr && active(item.status)}<Hold run={item}/>{/if}
-                {#if asks}
-                  <button class="link" onclick={() => { projectQuestions.showChat(item.conversation_id); ws.openThread(item.conversation_id) }}>Answer in chat</button>
+                {#if delivery && !delivery.bot_pr && active(item.status) && !item.cancel_requested}<Hold run={item}/>{/if}
+                {#if item.board?.token}<HistoryAction board={item.board} moved={() => filed(item)}/>{/if}
+                {#if asks || item.board?.request === 'question' && !item.question}
+                  {const chat = $derived(item.board?.question_chat ?? item.conversation_id)}
+                  <button class="link" onclick={() => { projectQuestions.showChat(chat); ws.openThread(chat) }}>Answer in chat</button>
                 {:else if waiting}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Answer in chat</button>
                 {:else if canSteer(latest)}
@@ -238,6 +262,7 @@
                 {#if active(latest.status)}<span class="grow"></span><Cancel run={latest}/>{/if}
               </footer>
             </Card>
+            {/if}
           {:else}
             <div class="vacant">No sprints</div>
           {/each}
@@ -245,7 +270,7 @@
       {/each}
     </div>
     {#if ws.data!.sprints.length >= 50 || ws.data!.mini_sprints.length >= 50}
-      <small class="dim">Up to 50 per kind · Active and blocked work first</small>
+      <small class="dim">Up to 50 per kind · Active work and Needs attention first</small>
     {/if}
   {/if}
 </WorkspacePage>
@@ -271,6 +296,8 @@
 {/if}
 
 <style>
+  .filing { margin-bottom: 8px }
+  .filing button { white-space: normal; text-align: left; overflow-wrap: anywhere }
   .page-tools { margin-bottom: 10px }
   .board { display: grid; gap: var(--section-gap); grid-template-columns: repeat(4,minmax(0,1fr)) }
   section h3 { font-size: 13px; padding: 10px 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px }
@@ -281,6 +308,7 @@
   .card { padding: 14px; text-align: left; width: 100%; display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; overflow-wrap: anywhere }
   .scope { font-size: 12.5px; color: var(--soft) }
   .workload { text-transform: capitalize }
+  small.warn { color: var(--amber) }
   small.yolo { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 10.5px; letter-spacing: .06em; color: var(--accent) }
   .summary { display: -webkit-box; line-clamp: 3; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
   .card strong { font-size: 14px; line-height: 1.4 }

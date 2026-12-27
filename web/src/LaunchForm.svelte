@@ -25,10 +25,10 @@
   import { Button, Checkbox, Field, RoleCode, Segmented } from './lib/ui'
   import { carried, formKinds, launchKinds, otherSwitches, proposed, summary, switchFields, type LaunchKind, type LaunchProposal, type LaunchSwitch } from './launchOptions'
 
-  let { close, kind: asked = 'sprint', conversation, initialScope = '', initialCriteria, featureId, initialLead, submitted, fromPlan = false,
+  let { close, kind: asked = 'sprint', conversation, initialScope = '', initialCriteria, featureId, initialLead, submitted, fromPlan,
     initialDrive, initialReviewer, initialPlanner, resume, proposal, arrived = false }: {
     close: () => void; kind?: LaunchKind; conversation?: string; submitted?: () => void
-    initialScope?: string; initialCriteria?: string; featureId?: string | null; fromPlan?: boolean
+    initialScope?: string; initialCriteria?: string; featureId?: string | null; fromPlan?: string
     initialLead?: Selection; initialReviewer?: Selection; initialPlanner?: Selection; initialDrive?: boolean
     resume?: LaunchDraft
     /** The turn that proposed and what the host kept of it. */
@@ -53,7 +53,7 @@
     return chat && (!named || named === linked) ? { conversation: chat.id, feature: linked } : { conversation: undefined, feature: named ?? null }
   })
   const linked = target.feature
-  const key = untrack(() => [ws.data!.user, project.id, ws.data!.delivery_defaults!.grant, 'launch', target.conversation, linked, lane, plannerLane].join('/'))
+  const key = untrack(() => [ws.data!.user, project.id, ws.data!.delivery_defaults!.grant, 'launch', target.conversation, linked, lane, plannerLane, from?.run ?? fromPlan].join('/'))
   const feature = ws.plan.features.find(f => f.id === linked)
   const specs = ws.plan.docs.filter(d => linked && d.feature_id === linked && d.kind === 'spec' && activeDocument(d))
   const hasCheck = !!project.verify.trim()
@@ -221,6 +221,7 @@
       expected_environment_revision: project.environment_revision,
       expected_plan_revision: linked ? project.plan_revision : undefined,
       proposal: from?.run,
+      plan_reply: sprint ? fromPlan : undefined,
       continues: goesOn?.id,
       ...switchFields(v.kind, v.more, offer, review),
     }

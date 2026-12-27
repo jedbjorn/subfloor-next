@@ -43,7 +43,7 @@ async function shots(label) {
 const evidence = scope => scope.locator('details.evidence')
 const card = feature => url + '/?project=' + project + '&tab=roadmap&feature=' + feature
 const nav = page.getByRole('dialog', { name: 'Navigation' })
-const row = nav.getByRole('button').filter({ has: page.getByText(name, { exact: true }) })
+const row = nav.locator('.item').filter({ has: page.getByText(name, { exact: true }) })
 const checkIn = page.getByRole('dialog', { name: 'Check in' })
 const reminders = checkIn.getByRole('region', { name: 'Files to be deleted' })
 const reminder = title => reminders.getByRole('article').filter({ hasText: title })
@@ -65,9 +65,9 @@ try {
   } else if (phase === 'asked') {
     await page.goto(url + '/?project=' + project)
     await page.locator('#workspace-home').click()
-    await row.getByRole('img', { name: 'Needs attention', exact: true }).waitFor()
-    assert.equal(await row.getByRole('img', { name: 'Files will be deleted' }).count(), 0)
-    console.log('✓ A waiting question shows in the project list, ahead of files about to go')
+    await row.getByRole('img', { name: 'Needs you', exact: true }).waitFor()
+    await row.getByRole('img', { name: 'Files will be deleted · 2' }).waitFor()
+    console.log('✓ A waiting question shows in the project list, alongside files about to go')
   } else if (phase === 'refresh') {
     await page.goto(url + '/?project=' + project)
     await page.getByRole('button', { name: 'Check in', exact: true }).click()
@@ -84,8 +84,8 @@ try {
     const red = page.locator('[data-count=blocked]')
     await red.waitFor()
     await page.locator('#workspace-home').click()
-    await row.locator('.badge.settings.red').waitFor()
-    await row.getByRole('img', { name: 'Files will be deleted', exact: true }).waitFor()
+    await row.locator('.signal.files.urgent').waitFor()
+    await row.getByRole('img', { name: 'Files will be deleted · 2', exact: true }).waitFor()
     await shots('drawer')
     await nav.getByRole('button', { name: 'Close' }).click()
 
