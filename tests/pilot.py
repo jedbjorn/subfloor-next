@@ -10,7 +10,6 @@ import defaults
 import integration as host
 import launcher
 import legacy_export
-import scratch
 
 
 def repository(path):
@@ -142,5 +141,5 @@ def pilot(home):
 if __name__ == "__main__":
     if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):
         raise SystemExit("Cannot reap detached trial processes.")
-    with scratch.folder("sf-pilot-") as directory:
+    with launcher.trial_folder("sf-pilot-") as directory:
         pilot(Path(directory))
