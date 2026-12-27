@@ -36,7 +36,10 @@ def exercise(port, project, request, wait_for, await_input):
     prices = b"item,euros\nroof,12\n"
     (Path(project["path"]) / "price list.csv").write_bytes(prices)
     sent = request(path + "/files/path", {"path": "price list.csv"})
-    wait_for(request(path + "/runs", {"kind": "ask", "prompt": "Check these prices.", "files": [sent["id"]]}), "complete")
+    # Keep a question open so automatic close cannot retire the file before the download.
+    checked = wait_for(request(path + "/runs", {"kind": "ask", "prompt": "CHECK_IN_QUESTION Check these prices.",
+                                               "files": [sent["id"]]}), "complete")
+    assert checked["files"][0]["id"] == sent["id"] and not checked["files"][0].get("deleted")
     display(port, "--sent-file", sent["name"], hashlib.sha256(prices).hexdigest())
     print("✓ Desktop saved a file sent with a message from its chat", flush=True)
     display(port, "--tray")
@@ -192,7 +195,8 @@ def interact(executable):
         x11("type", "Inv")
         reader.find("Clear search")
         x11("key", "Escape")
-        reader.find("Calculator Personal .*")
+        # The project name is the button label. Sharing is its accessible description.
+        reader.find("Calculator", "button", description="Personal")
         x11("key", "Escape")
         press("Switch project, current project Calculator")
         # A busy machine opens the drawer later than the next key.
@@ -200,15 +204,15 @@ def interact(executable):
         x11("type", "Inventory")
         time.sleep(.3)
         shot("project-search", workspace)
-        reader.find("Inventory Personal .*")
-        assert not [name for _, name in reader.look()[0] if name.startswith("Calculator Personal")]
-        press("Inventory Personal .*")
+        inventory = reader.find("Inventory", "button", description="Personal")
+        assert ["button", "Calculator"] not in reader.look()[0]
+        click(workspace, *inventory)
         press("What are we working on.", "heading")
         switched = selected_text(workspace)
         assert "Inventory" in switched and "What are we working on?" in switched, switched
         press("Switch project, current project Inventory")
         x11("type", "Calculator")
-        press("Calculator Personal .*")
+        click(workspace, *reader.find("Calculator", "button", description="Personal"))
         reader.find("Switch project, current project Calculator")
         press("Status")
         x11("mousemove", "--window", workspace, 820, 420)

@@ -140,7 +140,8 @@ async function workspace() {
   await button('Chats').click()
   await page.getByLabel('Filter by role').waitFor()
   await shot('phone-chats')
-  await page.getByRole('button').filter({ hasText: 'Deliver the calculator correction' }).first().click()
+  // The agent filter also shows the work title. Open the history row itself.
+  await page.locator('.threads .item').filter({ hasText: 'Deliver the calculator correction' }).click()
   await button('Review changes').first().waitFor()
   assert(await page.evaluate(()=>document.body.scrollWidth <= innerWidth))
   await shot('phone')

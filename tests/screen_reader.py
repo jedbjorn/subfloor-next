@@ -31,20 +31,20 @@ class ScreenReader:
         stays = subprocess.Popen([sys.executable, "-B", __file__, "--stay"])
         atexit.register(stays.terminate)
 
-    def look(self, name="", role="", window="Subfloor"):
+    def look(self, name="", role="", window="Subfloor", description=""):
         """The [role, name] of all this window shows, in reading order, and a box for each match."""
         # The library remembers earlier pages, so each look is a new process.
-        look = subprocess.run([sys.executable, "-B", __file__, window, name, role],
+        look = subprocess.run([sys.executable, "-B", __file__, window, name, role, description],
                               capture_output=True, text=True, timeout=10)
         # Nothing to read yet, or the page changed meanwhile.
         return json.loads(look.stdout) if look.returncode == 0 else ([], [])
 
-    def box(self, name, role="", window="Subfloor", timeout=30):
+    def box(self, name, role="", window="Subfloor", timeout=30, description=""):
         """The x, y, width and height of the one control with this name (a pattern), once it is still."""
         until = time.monotonic() + timeout
         last = None
         while True:
-            shown, boxes = self.look(name, role, window)
+            shown, boxes = self.look(name, role, window, description)
             if len(boxes) == 1 and boxes == last:
                 return boxes[0]
             if time.monotonic() > until:
@@ -52,13 +52,13 @@ class ScreenReader:
                                      + ", ".join(f"{kind} {label!r}" for kind, label in shown if label))
             last = boxes
 
-    def find(self, name, role="", window="Subfloor"):
+    def find(self, name, role="", window="Subfloor", description=""):
         """The middle of that control, for a click."""
-        x, y, width, height = self.box(name, role, window)
+        x, y, width, height = self.box(name, role, window, description=description)
         return x + width // 2, y + height // 2
 
 
-def look(window, name, role):
+def look(window, name, role, description=""):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi
@@ -74,7 +74,8 @@ def look(window, name, role):
         if kind == "push button":
             kind = "button"
         shown.append([kind, label])
-        if (name or role) and re.fullmatch(name, label, re.I) and role in ("", kind):
+        if ((name or role) and re.fullmatch(name, label, re.I) and role in ("", kind)
+                and (not description or node.get_description() == description)):
             box = node.get_extents(Atspi.CoordType.WINDOW)
             if box.width > 0 and box.height > 0:
                 boxes.append([box.x, box.y, box.width, box.height])

@@ -779,6 +779,8 @@
   .meta { font-size: 11px; color: var(--faint); padding: 5px 2px 0; gap: 5px }
   .meta.build { justify-content: space-between; flex-wrap: wrap }
   .extras { column-gap: 14px; row-gap: 1px }
+  /* In Ask, let the model note wrap beside the single Subagents action. */
+  .meta:not(.build) .extras { flex: none }
   .extras .link { max-width: 100%; text-align: left; min-height: 28px; font-size: 12px; white-space: normal }
   .helpers[aria-pressed=true] { border-radius: 6px; background: var(--selection); padding-inline: 8px }
   .shortcut { flex: none; margin-left: auto }
