@@ -728,7 +728,8 @@ def connections(url):
     terminal.write_text("""#!/bin/sh
 set -eu
 test -z "${SF_DATABASE_URL+x}${SF_STATE+x}${OPENAI_API_KEY+x}${GH_TOKEN+x}${SSH_AUTH_SOCK+x}"
-printf '%s\\n' "$@" > "$0.args"
+printf '%s\\n' "$@" > "$0.args.$$"
+mv "$0.args.$$" "$0.args"
 """)
     terminal.chmod(0o700)
     for login in (USER,OWNER):

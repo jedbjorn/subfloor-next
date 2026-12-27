@@ -367,8 +367,13 @@ def exercise(h, project, fresh):
     before = len(merged())
     # Both verifications must overlap. Each returns to its own selected DEV.
     late = sprint(unit("Late note", write={"late.txt": "l\n"}), unit("Late other", write={"late2.txt": "l\n"}), says="VERIFY_STAY:late", lane=1)
+    deadline = time.monotonic() + 90
+    until(lambda: started("late"), deadline - time.monotonic(), "the first verification")
     back = sprint(unit("Back note", write={"back.txt": "b\n"}), unit("Back other", write={"back2.txt": "b\n"}), says="VERIFY_STAY:back", lane=2)
-    until(lambda: started("late") and started("back"), 90, "both verifications")
+    until(lambda: started("late") and started("back"), deadline - time.monotonic(), "both verifications")
+    assert sql(f"""SELECT count(DISTINCT parent_run),count(DISTINCT lane) FROM runs
+                   WHERE parent_run IN ('{late['id']}','{back['id']}') AND step='verify'
+                     AND seat='DEV' AND status='running'""") == "2|2"
     assert all(request(f"runs/{r['id']}/merges")["allowed"] for r in (late, back))
     request(path + "/merge-settings", {"merge_deploys": True})
     assert request(f"runs/{late['id']}/merges") == {"allowed": False, "can_change": False, "grant": None}
