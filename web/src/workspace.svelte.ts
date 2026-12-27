@@ -11,6 +11,7 @@ import type { Launch, Policy } from './deliveryDefaults'
 import type { SprintCommand } from './sprintGo'
 import { moveAttachments } from './attach.svelte'
 import { used } from './projectOrder'
+import { sameAgent } from './team'
 
 export const tabs = ['Chats', 'Sprints', 'Roadmap', 'Docs', 'Flags', 'Decisions', 'Admin', 'Settings'] as const
 export type Tab = typeof tabs[number]
@@ -413,10 +414,10 @@ class Workspace {
     })
   }
 
-  private routeTo(next: Location) {
+  private routeTo(next: Location, enter = true) {
     const changed = this.route.conversation !== next.conversation || this.route.project !== next.project ||
       this.route.tab !== next.tab || this.route.draft || this.route.inbox || this.route.review
-    this.entering = changed ? transcript(next) : undefined
+    this.entering = enter && changed ? transcript(next) : undefined
     // Going to another project is the person using it.
     if (this.data && next.project && next.project !== this.route.project) used(this.data.user, next.project)
     // Remember the underlying page in this window. A project switch should
@@ -451,14 +452,37 @@ class Workspace {
       ...(next.research ? { global: undefined, ops: undefined } : {}),
       ...(next.tab ? { ops: undefined, decision: undefined, filter: undefined, feature: undefined, flag: undefined, doc: undefined, inbox: undefined,
         settings: undefined, preset: undefined, admin: undefined, target: undefined, outputs: undefined } : {}), ...next }
+    // A review's Chat button deliberately clears review. Leaving via a tab
+    // instead restores the selection behind the preview, never its owner.
+    if (!route.review && !route.output && !('conversation' in next) && !('review' in next) &&
+        (this.route.review || this.route.output || history.state?.closedOutput)) {
+      Object.assign(route, this.beforePreview())
+    }
     if (!route.draft || route.draft === 'ADM') route.lane = undefined
-    this.openLocation(route)
+    this.openLocation(route, !next.tab || !!next.conversation)
   }
 
-  private openLocation(route: Location) {
+  private beforePreview() {
+    const saved = history.state?.beforePreview
+    if (saved && saved.project === this.route.project && saved.user === this.data?.user) {
+      const { conversation, draft, lane, context } = saved
+      return { conversation, draft, lane, context }
+    }
+    // Standalone links have no local origin. Use this agent's Current chat.
+    const thread = this.thread
+    const current = thread && this.data?.agent_history?.find(h => sameAgent(h, thread))?.current
+    return { conversation: current }
+  }
+
+  private openLocation(route: Location, enter = true) {
     if (href(route) === location.search) return
-    history.pushState(route.output ? { viewer: true } : null, '', href(route))
-    this.routeTo(route)
+    const { project, conversation, draft, lane, context } = this.route
+    const preview = (route.review || route.output) && project && route.project === project
+    const beforePreview = preview ? { project, user: this.data?.user,
+      ...(this.route.review || this.route.output || history.state?.closedOutput
+        ? this.beforePreview() : { conversation, draft, lane, context }) } : undefined
+    history.pushState(route.output || preview ? { viewer: !!route.output, beforePreview } : null, '', href(route))
+    this.routeTo(route, enter)
   }
 
   /** Whose DevOps this person may chat with: the server's, or as an admin the open project's. */
@@ -540,7 +564,7 @@ class Workspace {
       history.back()
     } else {
       this.route = { ...this.route, output: undefined }
-      history.replaceState(null, '', href(this.route))
+      history.replaceState({ closedOutput: true }, '', href(this.route))
     }
   }
 

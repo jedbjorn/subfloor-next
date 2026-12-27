@@ -76,6 +76,23 @@ export async function contextIntegrity(browser, page, url, fixture) {
   console.log('✓ Fresh phone image, Markdown sibling, expiry, link denial, candidate review, paging and draft preservation')
 
   await page.setViewportSize({ width: 1366, height: 850 })
+  // Preview another chat's run from Sprints, then leave via the tabs.
+  // The run owner must not leak into the board URL or replace the draft.
+  await page.goto(chat.replace(conversation, wrong))
+  await message.fill('Return to this draft after review')
+  await button('Sprints').click()
+  await page.locator('[data-work="' + review + '"] .card').click()
+  await page.getByLabel('Select run').waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('conversation'), conversation)
+  entries.length = 0
+  await button('Sprints').click()
+  assert.equal(new URL(page.url()).searchParams.get('conversation'), wrong)
+  await button('Chats').click()
+  assert.equal(await message.inputValue(), 'Return to this draft after review')
+  await page.reload()
+  await message.waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('conversation'), wrong)
+  assert.deepEqual(entries, [])
   const board = url + '/?tab=roadmap&project=' + project + '&feature=' + feature
   const decisions = url + '/?tab=decisions&project=' + project
   const dialog = page.locator('dialog[open]').last()
