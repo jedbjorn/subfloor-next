@@ -1,10 +1,44 @@
 """Only run via integration.py, with its disposable host, database and providers."""
 import base64
 import json
+import socket
 from pathlib import Path
 import subprocess
 import time
 import uuid
+
+
+def archived(h, pid):
+    """Recreate a long history and watch one batch of real closures."""
+    with h.watching(login=h.OWNER) as owner:
+        h.sql(f"""WITH archive AS (
+                  INSERT INTO conversations(project_id,owner_login,title,role,updated_at)
+                    SELECT '{pid}','local','Archived calculation '||n,'DEV',now()-interval '7 minutes'
+                    FROM generate_series(1,501) n RETURNING id)
+                INSERT INTO runs(conversation_id,kind,prompt,answer,status,dev,verify)
+                  SELECT id,'ask','Check totals','Done','complete','Local','' FROM archive;
+                -- The historical chats are already closed. Leave the last
+                -- 32 for the worker to settle in a single batch.
+                UPDATE conversations SET closed_at=updated_at WHERE id IN (
+                    SELECT id FROM conversations WHERE project_id='{pid}'
+                    AND title LIKE 'Archived calculation %' ORDER BY id LIMIT 469)""")
+        frames = b""
+        owner.settimeout(10)
+        while b"refresh" not in frames:
+            data = owner.recv(4096)
+            assert data
+            frames += data
+        # A refresh is sent after all 32 commits, never once per chat.
+        assert h.sql(f"""SELECT count(*) FROM conversations WHERE project_id='{pid}'
+            AND title LIKE 'Archived calculation %' AND closed_at IS NOT NULL""") == "501"
+        owner.settimeout(.3)
+        try:
+            while data := owner.recv(4096):
+                frames += data
+        except socket.timeout:
+            pass
+        assert frames.count(b"refresh") == 1, frames
+    print("✓ 32 closures in the 501-chat history produced one private refresh", flush=True)
 
 
 def check(h, project, fresh, root):
@@ -22,6 +56,7 @@ def check(h, project, fresh, root):
     def start(prompt, project_id=pid, **options):
         return api(f"projects/{project_id}/runs", {"kind": "ask", "prompt": prompt, **options})
 
+    archived(h, pid)
     lead = {"provider": "codex", "workload": "medium"}
     stalled = wait(start("Handle discounts on imported invoices\nPLN_ESTIMATE REV_STALL",
                          kind="sprint", selection=lead, planner=lead, reviewer=lead), "blocked")
@@ -42,13 +77,7 @@ def check(h, project, fresh, root):
               created_at=now()-interval '9 minutes', started_at=now()-interval '9 minutes',
               finished_at=now()-interval '8 minutes' WHERE id='{question["id"]}';
             UPDATE conversations SET updated_at=now()-interval '8 minutes'
-              WHERE id='{question["conversation_id"]}';
-            WITH archive AS (
-              INSERT INTO conversations(project_id,owner_login,title,role,updated_at)
-                SELECT '{pid}','local','Archived calculation '||n,'DEV',now()-interval '7 minutes'
-                FROM generate_series(1,501) n RETURNING id)
-            INSERT INTO runs(conversation_id,kind,prompt,answer,status,dev,verify)
-              SELECT id,'ask','Check totals','Done','complete','Local','' FROM archive""")
+              WHERE id='{question["conversation_id"]}'""")
     assert question["conversation_id"] not in [c["id"] for c in api("state")["conversations"]]
     # Provide context in the other project and a plain conversational question.
     sql(f"""WITH topics AS (
@@ -69,7 +98,11 @@ def check(h, project, fresh, root):
     # One hosted origin and one local checkout. Status reads the metadata without a fetch.
     subprocess.run(["git", "-C", str(root), "config", "--local", "remote.origin.url",
                     "git@github.com:example/calculator.git"], check=True)
+    holds = Path(h.env["CODEX_HOME"]) / "holds"
+    holds.mkdir(exist_ok=True)
+    (holds / "checkin-answer.waiting").touch()
     fixture = dict(project=pid, other=other, active=active, draft=draft, question=question["conversation_id"],
+                   releaseAnswer=str(holds / "checkin-answer"),
                    stalled=stalled["id"], socket=str(h.state / "proxy-port"), host=h.HOST, login=h.USER)
     subprocess.run(["node", "tests/checkin.mjs", str(h.port), json.dumps(fixture)], check=True)
 

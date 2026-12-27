@@ -272,6 +272,12 @@ def exercise(h, project):
     chats = sql(f"SELECT count(*) FROM conversations WHERE project_id='{pid}'")
     h.stop()
     migrations = Path(os.environ.get("SF_TEST_MIGRATIONS", "migrations"))
+    # These later views and the history index depend on conversations.lane.
+    # Save the exact installed definitions, then put them back after the
+    # real pre-seat upgrade, while the disposable host is still stopped.
+    activity = "".join(f"CREATE VIEW {view} AS " + sql(f"SELECT pg_get_viewdef('{view}'::regclass)") + "\n"
+                       for view in ("work_activity", "chat_activity"))
+    history = sql("SELECT pg_get_indexdef('agent_chats'::regclass)") + ";"
     sql("""
         BEGIN;
         SET CONSTRAINTS ALL IMMEDIATE;
@@ -282,6 +288,8 @@ def exercise(h, project):
         DROP VIEW seat_work;
         DROP FUNCTION team_size(text,text);
         DROP TABLE project_seats;
+        DROP VIEW chat_activity;
+        DROP VIEW work_activity;
         ALTER TABLE conversations DROP COLUMN lane;
         DROP TRIGGER disarm_event_environment ON projects;
         CREATE TRIGGER disarm_event_environment AFTER UPDATE OF environment_revision,mode ON projects
@@ -294,7 +302,7 @@ def exercise(h, project):
         ALTER TABLE runs RENAME COLUMN job_follow_up TO wake_on_jobs;
     """ + (migrations / "0065_team.sql").read_text() + seat_work(migrations) + seats(migrations) + """
         ALTER TABLE runs RENAME COLUMN wake_on_jobs TO job_follow_up;
-        COMMIT;""")
+    """ + history + activity + "COMMIT;")
     h.launch()
     assert roster("small") == SMALL
     assert sql(f"SELECT count(*) FROM conversations WHERE project_id='{pid}'") == chats
