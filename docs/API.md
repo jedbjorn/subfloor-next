@@ -424,6 +424,8 @@ An unfinished cleanup from an older server reports `cleanup_status` as `queued`,
 
 The server owner can read findings in `GET /api/machines`. For a rolling box that needs attention, send the box's current `{revision}` to `POST /api/machines/{id}/test-box/recheck`. The host checks access, required capabilities and remaining changes. A clean result returns `{ok:true}` and makes the box available. If changes remain, it returns `{ok:false}` and updates the findings. Refresh the inventory on conflict. This action never accepts new changes as normal or starts a conversation.
 
+For a returned rolling box, a recheck that finds only removed temporary directories marks `box.look.temporary_removals` and advances `box.revision`. Review the complete `residue` list, then send the new `{revision}` to `POST /api/machines/{id}/test-box/accept` only if all were deliberately discarded. This exception is limited to the direct server owner action and top-level generated temporary directories under `/tmp` or `/var/tmp` whose pre-loan inventory included children. The host requires the exact same removals in a fresh inventory. DevOps and automatic return continue to withhold the box.
+
 The server owner can queue one action with `POST /api/machines/{id}/test-box/upkeep`. Send the current box `revision` and a `task` of `prepare`, `update` (Linux packages), `reboot` (rolling Linux guest), or `cancel` (before the action starts). The response confirms scheduling. Check the owner inventory for pending `box.upkeep`, the current `box.look` or the verified `box.cleanup.upkeep`. The host waits until idle and checks access and readiness after the action. It never requests a model turn.
 
 ### Requests for a dev machine

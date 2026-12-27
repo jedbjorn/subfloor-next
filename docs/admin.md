@@ -201,6 +201,8 @@ All projects, including those using only **Local**, can borrow from **Admin → 
 - For a rolling guest, use **Check again** after fixing a prerequisite. For a managed guest, **Reset now** restores Fresh and discards current guest changes.
 - For leftover changes, **Review** shows what the host found. Remove saved sign-ins and private files before reuse. **Clean up with DevOps** opens a draft. Sending the draft starts a model turn.
 
+If cleanup deliberately removed old disposable directories on a rolling Linux guest, choose **Check again**, then open **Review**. Only the server owner can use **Accept as normal** for these removals. Check that every entry is a temporary directory you intended to remove. The inventory records paths and aggregate metadata. It cannot tell who owned the files or what they were for. The host checks again before accepting. A recreated directory, another change or an incomplete list blocks this action.
+
 **Guest maintenance** on the Server card runs once when the guest is idle. Choose **Prepare guest** to check and repair a new guest before its first loan. The host can also run Linux package updates or restart a rolling Linux guest. It leaves the current test alone and verifies the result. Cancel queued upkeep from the card before it starts. These controls spend no model turns.
 
 ### Use Admin from the server terminal
