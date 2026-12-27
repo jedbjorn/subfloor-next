@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import shutil
 import socket
 import subprocess
@@ -179,7 +180,16 @@ def builds(commands):
     tail = ["Provider CLIs missing: Codex, Claude Code, OpenCode"]
     # The closing lines come just before the address.
     end = [LATER, INSTALL_CLI, OPEN]
-    built = ["Building (log: .local/setup.log)", "  Web app… 0m 00s", "  Host… 0m 00s", "Built in 0m 00s."]
+
+    def expect_build(result, prefix):
+        # Even a stub build can cross a second boundary under load.
+        elapsed = r"(?:0|[1-9][0-9]*)m [0-5][0-9]s"
+        stages = result[1][len(prefix) + 1:len(prefix) + 4]
+        assert len(stages) == 3, result
+        for line, pattern in zip(stages, [f"  Web app… {elapsed}", f"  Host… {elapsed}", rf"Built in {elapsed}\."]):
+            assert re.fullmatch(pattern, line), result
+        expect(result, 0, [*prefix, "Building (log: .local/setup.log)", *stages, *tail, *end])
+
     calls = [".local/calls", ".local/tailnet-calls"]
 
     def seen(result):
@@ -201,13 +211,13 @@ def builds(commands):
     adopted = go(flags=("up",))
     expect(adopted, 0, [HEADLESS, "Already set up. Nothing changed.", *tail, *end])
     assert seen(adopted) == [], adopted
-    expect(go(age=-100), 0, [HEADLESS, *built, *tail, *end])
+    expect_build(go(age=-100), [HEADLESS])
 
     # Item 2: a running older build is stopped, rebuilt and started again after asking.
     swap = go(age=-100, flags=("up",))
-    expect(swap, 0, [
+    expect_build(swap, [
         HEADLESS, "Subfloor is running at http://127.0.0.1:39170: 1 running, 0 need action.",
-        "That is an older build. Replacing it interrupts running work.", "Stopped it.", *built, *tail, *end])
+        "That is an older build. Replacing it interrupts running work.", "Stopped it."])
     assert seen(swap) == ["stop", "start"], swap
     # Without --yes and without a terminal it asks nothing, stops nothing and changes nothing.
     ask = run(commands=commands, prepare=checkout(-100, flags=("up",)), files=calls)
