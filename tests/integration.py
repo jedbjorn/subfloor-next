@@ -541,7 +541,7 @@ def environments(url, pid, other_pid):
     win=register(machine)["id"]
     register({**machine,"name":"Other"},status=409)
     observation=probe(win)["observation"]
-    assert observation["available"] and not observation["runner"]
+    assert observation["available"] is False and "identity" in observation["detail"], observation
     probe(win,other,status=404)
     request(other,{"action":"attach","id":win})
     def target(which):
@@ -560,7 +560,7 @@ def environments(url, pid, other_pid):
     assert not probe(win)["observation"]["available"]
     assert not target(other)["observation"]["available"]
     request("machines/"+win,{"registration":machine,"revision":2})
-    assert probe(win,other)["observation"]["available"]
+    assert "identity" in probe(win,other)["observation"]["detail"]
     assert target(endpoint)["verify"]=="dotnet test"
     request(endpoint,{"action":"detach","id":win,"revision":target(endpoint)["settings_revision"]})
     request("machines/"+win,{"revision":3,"remove":True},status=409)
@@ -574,6 +574,13 @@ def environments(url, pid, other_pid):
     config.write_text("fixture only")
     config.chmod(0o600)
     subprocess.run(["scripts/subfloor-dev-runner","--pair",remote],env={"PATH":os.environ["PATH"],"HOME":str(state/"dev-home")},check=True)
+    # A pairing is not a reservation. Discover the legacy active target,
+    # then prove the real paired runner works under shared exclusion.
+    assert "identity" in probe(remote)["observation"]["detail"]
+    dev=next(e for e in request(endpoint)["environments"] if e["id"]==remote)
+    configure(endpoint,dev,CHECK+"\ntest -d .git\necho dev-guest",["linux"])
+    import testbox
+    assert testbox.designate(sys.modules[__name__], "devbox")==remote
     observed=probe(remote)["observation"]
     assert observed["available"] and observed["runner"] and "other-private-device" not in str(observed)
     import fcntl
@@ -582,8 +589,6 @@ def environments(url, pid, other_pid):
         busy=probe(remote)["observation"]
         assert busy["available"] and not busy["runner"] and "busy" in busy["detail"]
     assert probe(remote)["observation"]["runner"]
-    dev=next(e for e in request(endpoint)["environments"] if e["id"]==remote)
-    configure(endpoint,dev,CHECK+"\ntest -d .git\necho dev-guest",["linux"])
     assert active()["name"]=="Dev host"
     run=build("verified")
     assert run["machine_id"]==remote and "dev-guest" in run["verification"]
@@ -592,7 +597,14 @@ def environments(url, pid, other_pid):
     configure(endpoint,active(),"exit 3",[])
     assert "Check exit 3" in build("failed")["verification"]
     config.unlink()
-    assert "No local check substituted" in build("blocked")["verification"]
+    # A missing SSH alias leaves the live tagged route available.
+    assert "Check exit 3" in build("failed")["verification"]
+    unavailable=state/"fixture-boxes/no-ssh"
+    unavailable.touch()
+    try:
+        assert "No local check substituted" in build("blocked")["verification"]
+    finally:
+        unavailable.unlink()
     local=next(e for e in request(endpoint)["environments"] if e["kind"]=="local")
     configure(endpoint,local,CHECK,[])
     assert active()["kind"]=="local"
@@ -1537,8 +1549,10 @@ def background(project):
     wait_for(request(url+"/runs",{"kind":"build","prompt":"Follow my newer instruction","conversation_id":started["conversation_id"]}),"verified")
     check(run["jobs"][0]["id"],"succeeded")
     for _ in range(60):
-        if request(f"jobs/{task}")["wake"]=="skipped" and request("jobs/"+str(run["jobs"][0]["id"]))["wake"]=="skipped": break
+        stopped=[request(f"jobs/{job}") for job in (task,run["jobs"][0]["id"])]
+        if all(j["wake"]=="skipped" for j in stopped): break
         time.sleep(.1)
+    assert all(j["wake"]=="skipped" and not j["follow_up"] for j in stopped),stopped
     assert not sql("SELECT id FROM runs WHERE job_wake='pending'")
     lost=start("sleep","60")
     check(lost,"running")
@@ -1554,6 +1568,12 @@ def background(project):
     assert expired["expired"] and expired["log"] is None and expired["exit_code"]==0
     assert "work_ref" not in expired and request("jobs/"+str(receipt["id"]))["work_ref"]==receipt["work_ref"]
     print("✓ Five staggered results, one automatic follow-up after the final result, no wake for handled or absent jobs, no recursion or replay, cancellation and supersession",flush=True)
+
+
+def commit_fixture(repo):
+    subprocess.run(["git","add","."],cwd=repo,check=True)
+    subprocess.run(["git","-c","user.name=Test","-c","user.email=test@example.test",
+                    "-c","core.hooksPath=/dev/null","commit","-qm","fixture"],cwd=repo,check=True)
 
 
 def exercise(root):
@@ -1593,7 +1613,14 @@ def exercise(root):
     new_path = root.parent/"fresh"
     request("projects",{"path":str(new_path),"create":True},remote=USER,status=403)
     assert not new_path.exists()
-    fresh=request("projects",{"path":str(new_path),"create":True})
+    # Both borrowers run builds in worktrees, so each needs the fixture
+    # guard and the input to its saved check in its own committed tree.
+    second_borrower = "--testbox" in sys.argv or "--test-files" in sys.argv
+    fresh=request("projects",{"path":str(new_path),"create":True,"verify":CHECK if second_borrower else ""})
+    if second_borrower:
+        for name in (".test-repository", "calculator.py"):
+            (new_path / name).write_bytes((root / name).read_bytes())
+        commit_fixture(new_path)
     assert fresh["mode"]=="solo" and fresh["name"]=="fresh"
     assert subprocess.check_output(["git","-C",str(new_path),"branch","--show-current"],text=True).strip()=="main"
     request("projects",{"path":str(root),"create":True},status=409)
@@ -2505,9 +2532,7 @@ if __name__=="__main__":
             (repo/".gitignore").write_text("dist/\n")
         if not disk_test:
             subprocess.run(["git","init","-q",str(repo)],check=True)
-            subprocess.run(["git","add","."],cwd=repo,check=True)
-            subprocess.run(["git","-c","user.name=Test","-c","user.email=test@example.test",
-                            "-c","core.hooksPath=/dev/null","commit","-qm","fixture"],cwd=repo,check=True)
+            commit_fixture(repo)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0))
             port=sock.getsockname()[1]
@@ -2636,6 +2661,9 @@ if __name__=="__main__":
             fixture_home=Path(tmp)/"fixture-codex-home"
             fixture_home.mkdir(mode=0o700)
             env.update(CODEX_HOME=str(fixture_home))
+        if "--testbox" in sys.argv and not testbox.LIVE:
+            import ops_admin
+            ops_admin.provider(sys.modules[__name__])
         if "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv:
             import default_leads
             default_leads.install(sys.modules[__name__])

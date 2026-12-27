@@ -6,7 +6,9 @@
 
   // Every machine is a tailnet device: tag:sf-test means the server may work
   // there. Production devices are listed but never selectable.
-  let { machine = $bindable(), existing = false }: { machine: Registration; existing?: boolean } = $props()
+  let { machine = $bindable(), existing = false, shared = false }: {
+    machine: Registration; existing?: boolean; shared?: boolean
+  } = $props()
   type Device = Pick<Registration,'name'|'address'|'platform'> & {online: boolean | null; role: 'test' | 'prod'}
   let devices = $state.raw<Device[]>()
   let busy = $state(false)
@@ -64,7 +66,11 @@
 </Field>
 <Field label="Dev runner SSH alias (optional)">
   <input class="mono" maxlength="200" placeholder="dev-builder" bind:value={machine.runner} spellcheck="false" autocapitalize="off"/>
-  <small>Dev machines only. Or leave it empty and ask DevOps to set the machine up.</small>
+  {#if shared && !machine.runner.trim()}
+    <small>Leave this blank to use the shared box account for dev checks.</small>
+  {:else}
+    <small>For a private dev connection, use the SSH alias configured on the server.</small>
+  {/if}
 </Field>
 
 <style>

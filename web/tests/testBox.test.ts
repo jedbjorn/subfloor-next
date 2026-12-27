@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { boxImages, boxState, forDev, lookWords, powerWords, type Machine, type TestBox } from '../src/environments.ts'
+import { boxStatus } from '../src/statusMap.ts'
 
 const now = 1_800_000_000_000
 const box: TestBox = {
@@ -29,12 +30,37 @@ test('dev hints show on a test box only when it is also used for dev', () => {
   assert.equal(forDev(machine({ box: undefined })), true)
   assert.equal(forDev(machine({ runner: 'paired' })), true)
   assert.equal(forDev(machine({ active: true })), true)
+  assert.equal(forDev(machine({ active: false })), true)
   assert.equal(forDev(machine({ selected: 1 })), true)
   assert.equal(forDev(machine({ observation: { available: true, runner: true, tools: [], detail: '' } })), true)
 })
 
-test('a box DevOps cleans says so and waits for no one', () => {
+test('only a running legacy cleanup shows active cleanup', () => {
   const look = { reason: 'changes' as const }
-  assert.equal(boxState({ ...box, state: 'needs_look', look, devops: true }), 'DevOps is cleaning it')
+  const pending = { ...box, state: 'needs_look' as const, look, devops: true }
+  assert.equal(boxState(pending), 'Cleanup pending')
+  for (const [cleanup_status, label, icon] of [
+    ['queued', 'Cleanup queued', 'waiting'], ['blocked', 'Cleanup waiting to retry', 'waiting'],
+    ['running', 'Cleanup running', 'working'],
+  ] as const) {
+    const guest = { ...pending, cleanup_status }
+    assert.equal(boxState(guest), label)
+    assert.equal(boxStatus(guest), icon)
+  }
   assert.equal(boxState({ ...box, state: 'needs_look', look }), 'Needs a look')
+})
+
+test('a live tag is distinct from reachability and stale box state', () => {
+  assert.equal(boxState({ ...box, live: false }), 'Test tag not verified')
+  assert.equal(boxState({ ...box, live: true, state: 'offline' }), 'Offline')
+})
+
+test('preparation and a concrete setup failure are distinct from leftover files', () => {
+  for (const reason of ['setup', 'capability', 'access'] as const) {
+    const guest = { ...box, state: 'needs_look' as const, look: { reason } }
+    assert.equal(boxState({ ...guest, devops: true }), 'Preparing test box')
+    assert.equal(boxState(guest), 'Setup needs attention')
+    assert.ok(lookWords[reason])
+    assert.equal(boxState({ ...guest, live: false }), 'Test tag not verified')
+  }
 })

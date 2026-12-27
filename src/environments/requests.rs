@@ -29,7 +29,7 @@ pub(super) async fn summary(tx: &mut Tx<'_>, pid: Uuid, login: &str) -> sqlx::Re
             jsonb_build_object('status',q.status,'kind',q.kind,'platform',q.platform,'packs',q.packs,
                 'offer_attached',e.machine_id IS NOT NULL) AS data
          FROM machine_requests q JOIN members m ON m.project_id=q.project_id
-         LEFT JOIN project_environments e ON e.project_id=q.project_id AND e.machine_id=q.machine_id
+         LEFT JOIN dev_environments e ON e.project_id=q.project_id AND e.machine_id=q.machine_id
          WHERE q.project_id=$1 AND m.login=$2 AND m.role='admin'",
     )
     .bind(pid)
@@ -177,8 +177,9 @@ async fn offer(tx: &mut Tx<'_>, pid: Uuid, id: Uuid, revision: i64, pause: i64) 
          JOIN dev_machines m ON m.kind<>'local' AND m.platform=r.platform
          JOIN machine_maintenance s ON s.machine_id=m.id
          WHERE r.project_id=$1 AND m.id=$2 AND m.revision=$3 AND s.pause_revision=$4
-         AND NOT EXISTS (SELECT FROM project_environments e WHERE e.project_id=$1 AND e.machine_id=$2)
-         FOR SHARE OF m,s"
+         AND NOT EXISTS (SELECT FROM pooled_machines WHERE id=$2)
+         AND NOT EXISTS (SELECT FROM dev_environments e WHERE e.project_id=$1 AND e.machine_id=$2)
+         FOR SHARE OF m,s",
     )
     .bind(pid)
     .bind(id)

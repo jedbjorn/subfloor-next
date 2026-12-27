@@ -1,6 +1,7 @@
 """Disposable paired Linux and simulated Windows targets for --packs-ui."""
 import json
 import subprocess
+import testbox
 
 from packs import pair, windows
 
@@ -13,6 +14,12 @@ def exercise(h, project, fresh):
     for project_id, pack, check in [(pid, "linux", "make test"), (other, "postgres", "make invoices")]:
         h.cli("env", "configure", project_id, vm, "--revision", "1",
               "--pack", pack, "--verify", check, "--live-drive", check + "-drive")
+    # Give both SSH fixtures live identities. Keep the existing private
+    # routes and explicitly retain each project's inactive check settings.
+    assert testbox.designate(h, "linux-dev") == vm
+    assert testbox.designate(h, "win-dev") == win
+    for project_id, machine in ((pid, vm), (other, vm), (pid, win)):
+        assert h.cli("env", "prepare-dev", project_id, machine)["id"] == machine
     for machine in (local, vm, win):
         assert h.cli("machine", "check", machine)["observation"]["runner"]
 

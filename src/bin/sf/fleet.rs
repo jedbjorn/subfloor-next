@@ -254,6 +254,8 @@ pub enum Env {
     },
     /// Attach an existing machine as server owner
     Attach { project: Uuid, machine: Uuid },
+    /// Keep project dev settings on a shared test machine. This leaves the active target unchanged
+    PrepareDev { project: Uuid, machine: Uuid },
     /// Detach an inactive remote environment and discard its project settings
     Detach(EnvironmentRef),
     /// Change project settings. Omitted values stay as saved
@@ -324,7 +326,7 @@ impl Env {
                 machine_revision,
             } => {
                 return Ok(client.post(format!("{}/{machine}/test", url(project)))
-                    .timeout(std::time::Duration::from_secs(50))
+                    .timeout(std::time::Duration::from_secs(600))
                     .json(&json!({"pack":pack,"revision":revision,"machine_revision":machine_revision})));
             }
             Self::Register {
@@ -338,6 +340,11 @@ impl Env {
                     "name":name,"kind":"tailscale","platform":platform,"address":address,"runner":runner
                 }
             }))),
+            Self::PrepareDev { project, machine } => {
+                return Ok(client
+                    .post(url(project))
+                    .json(&json!({"action":"prepare_dev","id":machine})));
+            }
             Self::Attach { project, machine } => {
                 return Ok(client
                     .post(url(project))

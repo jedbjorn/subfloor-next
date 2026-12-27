@@ -29,7 +29,7 @@ use crate::{
 };
 use context::{Choice, Project, Registered, Request};
 pub(crate) use context::{Context, proposal, reference, snapshot};
-use reply::{Action, BoxVerb, Proposal, Who};
+use reply::{Action, Proposal, Who};
 use serde_json::{Value, json};
 use server::{Handles, Known};
 use tokio::sync::watch;
@@ -291,7 +291,7 @@ impl Session<'_> {
                     .or_else(|| self.request.as_ref().map(|q| q.project))
                 {
                     let assignment = sqlx::query_as::<_, (Uuid, i64)>(
-                        "SELECT assignment_id, revision FROM project_environments
+                        "SELECT assignment_id, revision FROM dev_environments
                          WHERE project_id=$1 AND machine_id=$2 FOR UPDATE",
                     )
                     .bind(pid)
@@ -417,6 +417,23 @@ impl Session<'_> {
         if matches!(action, Action::Wait { .. }) {
             return self.wait(&choice).await;
         }
+        // Discovery may predate the first use of a separately approved SSH
+        // connection. An alias cannot turn the guest into a private offer.
+        if choice.registered.is_none()
+            && let Some(t) = &choice.trust
+        {
+            super::boxes::inventory::refresh(self.app).await?;
+            choice.pooled = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM dev_machines d JOIN pooled_machines p ON p.id=d.id
+                 WHERE d.kind='tailscale' AND lower(d.address)=lower($1))",
+            )
+            .bind(&t.address)
+            .fetch_one(&self.app.db)
+            .await?;
+        }
+        if matches!(action, Action::Offer { .. } | Action::Attach { .. }) && choice.pooled {
+            return Err(conflict(super::SHARED_BOX));
+        }
         if matches!(action, Action::Offer { .. })
             && !self.asked
             && let Some(reason) = self.not_mine(&choice).await?
@@ -427,6 +444,7 @@ impl Session<'_> {
         // request in the same assignment, with all requested requirements.
         if self.project.is_some()
             && self.login == LOCAL
+            && !choice.pooled
             && choice.settings.is_none()
             && matches!(action, Action::Setup(_) | Action::Attach { .. })
         {
@@ -451,7 +469,27 @@ impl Session<'_> {
                 if let Some(q) = &self.request {
                     p.packs.extend(q.packs.iter().cloned());
                 }
-                proposed = Some(p.propose(choice.platform(), choice.settings.as_ref(), &active)?);
+                // Inactive legacy settings are hidden from ordinary loans.
+                // Reuse them if the owner explicitly resumes dev here.
+                let dormant = if choice.pooled
+                    && choice.settings.is_none()
+                    && let Some(registered) = &choice.registered
+                {
+                    sqlx::query_as::<_, Settings>(
+                        "SELECT * FROM project_environments WHERE project_id=$1 AND machine_id=$2 FOR UPDATE",
+                    )
+                    .bind(project.id)
+                    .bind(registered.machine.id)
+                    .fetch_optional(&mut *tx)
+                    .await?
+                } else {
+                    None
+                };
+                proposed = Some(p.propose(
+                    choice.platform(),
+                    choice.settings.as_ref().or(dormant.as_ref()),
+                    &active,
+                )?);
                 tx.commit().await?;
             }
             Action::Enroll { .. } if choice.handle == "local" => {
@@ -469,18 +507,10 @@ impl Session<'_> {
             }
             _ => {}
         }
-        // A test box is checked at every take and needs no dev connection.
-        if choice.trust.is_none() && self.test_box_of(&choice, &handles).is_ok() {
-            match &action {
-                Action::Resume { .. } => {
-                    return self.maintenance(&choice, false, String::new()).await;
-                }
-                Action::Offer { note, .. } => return self.offer(&choice, note).await,
-                Action::Check { .. } => {
-                    return self.test_box(&choice, BoxVerb::Check, &handles).await;
-                }
-                _ => {}
-            }
+        // A test box needs no runner to resume lending. A runner check,
+        // however, must never report box access as proof of pairing.
+        if matches!(action, Action::Resume { .. }) && choice.pooled {
+            return self.maintenance(&choice, false, String::new()).await;
         }
         let inspect_only = matches!(action, Action::Check { .. } | Action::Resume { .. });
         let probe = self.inspect(&mut choice, inspect_only).await?;

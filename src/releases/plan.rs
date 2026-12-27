@@ -1,6 +1,7 @@
 //! `.subfloor/release.json`: how a project is built, tested and packaged. It
 //! is read from the commit a release is made of, so it changes through review
 //! like the code does.
+use crate::environments::boxes::release::Requirements;
 use crate::github::broker::{valid_asset, valid_tag};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,8 @@ pub(super) struct Plan {
     pub files: Vec<String>,
     #[serde(default)]
     pub test: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_box: Option<Requirements>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -49,7 +52,7 @@ fn tag() -> String {
 impl Plan {
     /// The file's text, or one sentence about what to change in it.
     pub(super) fn read(text: &str) -> Result<Self, String> {
-        let plan: Plan =
+        let mut plan: Plan =
             serde_json::from_str(text).map_err(|e| format!("{FILE} can't be read: {e}."))?;
         let say = |what: &str| Err(format!("{FILE}: {what}"));
         if !plan.tag.contains("{version}") {
@@ -69,6 +72,12 @@ impl Plan {
         }
         if plan.build.iter().any(|s| s.on != On::Server) {
             return say("build steps run on the server. Only tests can run on a test box.");
+        }
+        if let Some(needs) = &mut plan.test_box {
+            if !plan.test.iter().any(|s| s.on == On::TestBox) {
+                return say("test_box needs at least one test on a test box.");
+            }
+            needs.resolve().map_err(|why| format!("{FILE}: {why}"))?;
         }
         for file in &plan.files {
             let parts = || file.split('/');
@@ -171,6 +180,10 @@ mod tests {
         let plan = Plan::read(include_str!("../../.subfloor/release.json")).unwrap();
         let version = env!("CARGO_PKG_VERSION");
         assert_eq!(plan.tag_for(version).unwrap(), format!("v{version}"));
+        // The build that first ships test_box support must still be readable
+        // by the previous host, which rejects unknown fields.
+        assert!(plan.test_box.is_none());
+        assert_eq!(plan.test.iter().filter(|s| s.on == On::TestBox).count(), 2);
         for step in plan.build.iter().chain(&plan.test) {
             assert!(root.join(&step.run).is_file(), "{}", step.run);
         }
@@ -179,6 +192,37 @@ mod tests {
     const GOOD: &str = r#"{"build":[{"name":"Build","run":"make"}],
         "files":["dist/app-{version}-*.tar.gz"],
         "test":[{"name":"Suites","run":"make test","on":"test box"}]}"#;
+
+    #[test]
+    fn release_requirements_are_optional_and_saved_with_the_build() {
+        let old: Plan = serde_json::from_str(GOOD).unwrap();
+        assert!(old.test_box.is_none());
+        let with = |fields: &str| {
+            GOOD.replace(
+                "\"files\":",
+                &format!("\"test_box\":{{{fields}}},\"files\":"),
+            )
+        };
+        let plan = Plan::read(&with(r#""platform":"linux","arch":"build""#)).unwrap();
+        let saved = serde_json::to_value(plan).unwrap();
+        assert_eq!(saved["test_box"]["arch"], std::env::consts::ARCH);
+        assert!(Plan::read(&with(r#""platform":"macos","arch":"arm64""#)).is_ok());
+        for invalid in [
+            r#""platform":"unix""#,
+            r#""platform":"linux","arch":"x86_64 / arm64""#,
+            r#""platform":"macos","user_namespaces":true"#,
+            r#""platform":"linux","tools":["git --help"]"#,
+            r#""platform":"linux","check":"make test""#,
+        ] {
+            assert!(Plan::read(&with(invalid)).is_err(), "{invalid}");
+        }
+        assert!(
+            Plan::read(
+                &with(r#""platform":"linux""#).replace("\"on\":\"test box\"", "\"on\":\"server\"")
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn a_plan_says_what_is_wrong_with_it() {

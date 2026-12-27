@@ -3,12 +3,12 @@
 // devices, Check in and the project list. Nothing here asks a model anything.
 import type { CheckIn, CheckItem, MessageWait, Project, ProjectBadge } from './api'
 import type { Pack, PendingRequest, Platform, ServerMachine } from './environments.ts'
-import { expired, forDev, platforms, requirements } from './environments.ts'
+import { boxState, expired, forDev, platforms, requirements, setupIssue } from './environments.ts'
 import type { StatusState } from './lib/ui/status/states.ts'
 import { mergeWords } from './merge.ts'
 import { refusalLine } from './refusal.ts'
 import { roleName, stalledLine } from './roleMessages.ts'
-import { boxStates, combine, projectStates, runState } from './statusMap.ts'
+import { boxStatus, combine, projectStates, runState } from './statusMap.ts'
 
 /** A tagged tailnet device, as GET /api/connections/devices lists it. */
 export type Device = { name: string; address: string; platform: Platform; online: boolean | null; role: 'test' | 'prod' }
@@ -65,8 +65,12 @@ export function machineRows(machines: ServerMachine[], devices: Device[] | undef
       : available ? ['connected', 'Reachable', checked]
       : device?.online ? ['connected', 'Online']
       : ['waiting', 'Not checked']
-    const box = m.box && m.box.state !== 'idle' &&
-      [m.box.devops ? 'working' : boxStates[m.box.state], { in_use: 'Box in use', needs_look: m.box.devops ? 'DevOps is cleaning it' : 'Box needs a look', paused: 'Box paused' }[m.box.state]] as [StatusState, string]
+    const box = m.box?.live === false ? ['warning', 'Test tag not verified'] as [StatusState, string]
+      : m.box && m.box.state !== 'idle' &&
+      [boxStatus(m.box), {
+        in_use: 'Box in use', paused: 'Box paused', offline: 'Offline',
+        needs_look: m.box.devops || setupIssue(m.box) ? boxState(m.box) : 'Box needs a look',
+      }[m.box.state]] as [StatusState, string]
     const work = m.in_flight > 0 && ['working', m.in_flight + ' running'] as [StatusState, string]
     const status = combine(reach, box, work, m.paused && ['waiting', 'Paused', m.pause_note || undefined],
       m.queued > 0 && ['waiting', m.queued + ' queued'])
@@ -197,7 +201,8 @@ export function examples(machines: ServerMachine[], rows: MachineRow[]): Example
   const list: Example[] = []
   const offline = rows.find(r => r.added && r.status?.state === 'offline')
   if (offline) list.push({ label: 'Why is ' + short(offline.name) + ' offline?', text: offline.name + ' is offline. Check it and tell me what to do.' })
-  const look = machines.find(m => m.box?.state === 'needs_look')
+  const look = machines.find(m => m.box?.state === 'needs_look' && !m.box.devops &&
+    !setupIssue(m.box) && m.box.look?.reason !== 'credentials')
   if (look) {
     list.push({ label: 'Clean up ' + short(look.name), text: look.box?.mode === 'snapshots'
       ? 'Test box ' + look.name + ' could not be reset. Help me check its VM.'

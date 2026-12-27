@@ -1,13 +1,12 @@
 //! The images of a snapshot box, kept current by the agents that use them.
 //! Fresh is the updated system without anything of a project. Ready is Fresh
 //! plus one project's dependencies. An agent that updated or installed
-//! something saves the box and goes on working. Whether an image is worth
-//! replacing is its judgment; the host only makes sure that no credential
-//! goes in, that the new image starts before it replaces the old one, and
-//! that the one before it is kept.
+//! something saves the box and goes on working. The host checks for
+//! private state before capture and proves the new image survives a reset
+//! and boot before it replaces the old one.
 use super::{
     Caller, lease,
-    lease::{Claim, Work},
+    lease::Claim,
     snapshot::{self, Stop, Vm, guarded},
 };
 use crate::{
@@ -31,9 +30,6 @@ const FROM_READY: &str =
     "This box started from a Ready image. Release it, then take fresh to update the system.";
 pub(super) const NO_READY: &str = "This project has no Ready image yet. Take fresh, install the dependencies, then save it as ready.";
 const CREDENTIALS: &str = "Not saved. Remove these saved credentials first.";
-const RUNNING: &str = "Not saved: the box did not shut down in time.";
-const REFUSED: &str = "Not saved: the VM refused the new image. It may be out of disk space.";
-const NO_START: &str = "Not saved: the new image did not start. The box went back to its old Fresh image and was released. Take it again.";
 const NOT_HELD: &str = "This run does not hold a test box.";
 
 /// The image a lease starts from.
@@ -51,9 +47,11 @@ pub(super) async fn start(
     ready: bool,
 ) -> sqlx::Result<Option<Start>> {
     let row = sqlx::query_as::<_, (String, bool, Option<i32>)>(
-        "SELECT snapshot,kind='ready',CASE kind WHEN 'ready' THEN base_gen ELSE gen END FROM box_images
-         WHERE machine_id=$1 AND state='current' AND (kind='fresh' OR kind='ready' AND $3 AND project_id=$2)
-         ORDER BY kind='ready' DESC LIMIT 1",
+        "SELECT snapshot,true AS ready,base_gen FROM box_current_ready
+         WHERE machine_id=$1 AND project_id=$2 AND $3
+         UNION ALL SELECT snapshot,false,gen FROM box_images
+         WHERE machine_id=$1 AND kind='fresh' AND state='current'
+         ORDER BY ready DESC LIMIT 1",
     )
     .bind(machine)
     .bind(project)
@@ -77,26 +75,62 @@ pub(super) async fn save(caller: &Caller, image: &str) -> Api<Value> {
     }
     let app = &caller.app;
     let (machine, target, _) = caller.holding().await?;
-    let (name, snapshots, from) = sqlx::query_as::<_, (String, bool, Option<String>)>(
-        "SELECT m.name,b.reset='snapshots',l.image FROM box_leases l JOIN test_boxes b USING (machine_id)
-         JOIN dev_machines m ON m.id=l.machine_id WHERE l.machine_id=$1",
-    )
-    .bind(machine)
-    .fetch_one(&app.db)
-    .await?;
+    let claim =
+        Claim::take(machine).ok_or_else(|| conflict("The host is already checking this box."))?;
+    let _exclusive = lease::activity(machine)
+        .try_write_owned()
+        .map_err(|_| conflict("Finish the running commands before saving an image."))?;
+    type Row = (
+        String,
+        bool,
+        Option<String>,
+        bool,
+        bool,
+        Option<sqlx::types::Json<transport::Fingerprint>>,
+    );
+    let (name, snapshots, from, uncertain, inputs, before) =
+        sqlx::query_as::<_, Row>(&format!(
+            "SELECT m.name,b.reset='snapshots',x.image,{},x.checkout OR EXISTS(SELECT FROM test_file_copies c
+                WHERE c.machine_id=x.machine_id), x.before
+             FROM box_leases x JOIN test_boxes b USING (machine_id) JOIN dev_machines m ON m.id=x.machine_id
+             WHERE x.machine_id=$1 AND x.run_id=$2 AND x.phase='held' AND x.until>now() AND x.heartbeat_until>now() AND {}",
+            lease::UNCERTAIN, lease::LIVE
+        ))
+        .bind(machine)
+        .bind(caller.run)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or_else(|| conflict(NOT_HELD))?;
     if !snapshots {
         return Err(conflict(ROLLING));
     }
     if image == "fresh" && from.as_deref() == Some("ready") {
         return Err(conflict(FROM_READY));
     }
-    let claim =
-        Claim::take(machine).ok_or_else(|| conflict("The host is already checking this box."))?;
-    // A checkout is the run's, not the image's.
-    let _ = transport::tidy(&target, caller.project).await;
+    if uncertain {
+        return Err(conflict(
+            "Not saved: a command did not report back. Release the box.",
+        ));
+    }
+    if image == "fresh" && inputs {
+        return Err(conflict(
+            "Not saved: a shared Fresh image cannot include this project's Test files or checkout. Start from Fresh without staging them.",
+        ));
+    }
+    if lease::tidy(app, machine, &target, Some(caller.project))
+        .await?
+        .is_some()
+    {
+        return Err(conflict(
+            "Not saved: the host could not remove private guest copies.",
+        ));
+    }
     let fingerprint = transport::fingerprint(&target)
         .await
         .map_err(|fault| conflict(lease::unreached(fault, lease::NO_ANSWER)))?;
+    if let Some(gap) = super::manage::setup_gap(&fingerprint) {
+        return Err(conflict(gap));
+    }
     let found = transport::credentials(&fingerprint);
     if !found.is_empty() {
         let found: Vec<_> = found
@@ -106,10 +140,28 @@ pub(super) async fn save(caller: &Caller, image: &str) -> Api<Value> {
             .collect();
         return Ok(json!({"state":"held","box":name,"message":CREDENTIALS,"credentials":found}));
     }
-    let marked = sqlx::query(
-        "UPDATE box_leases SET phase='preparing',saving=$3,saved=NULL
-         WHERE machine_id=$1 AND run_id=$2 AND phase IN ('held','cleanup')",
-    )
+    let update = if image == "fresh" {
+        let refuse = || {
+            conflict(
+                "Not saved: Fresh requires a verified system update with no private workspace or unexplained guest changes.",
+            )
+        };
+        let baseline = before
+            .filter(|_| from.as_deref() == Some("fresh"))
+            .ok_or_else(refuse)?;
+        Some(
+            transport::Update::prove(&target, &baseline, &fingerprint)
+                .await
+                .ok_or_else(refuse)?,
+        )
+    } else {
+        None
+    };
+    let marked = sqlx::query(&format!(
+        "UPDATE box_leases x SET phase='preparing',saving=$3,saved=NULL
+         WHERE x.machine_id=$1 AND x.run_id=$2 AND x.phase='held' AND x.until>now() AND x.heartbeat_until>now() AND EXISTS(SELECT FROM box_pool b WHERE b.machine_id=x.machine_id AND b.live AND NOT b.paused) AND {}",
+        lease::LIVE
+    ))
     .bind(machine)
     .bind(caller.run)
     .bind(image)
@@ -119,9 +171,9 @@ pub(super) async fn save(caller: &Caller, image: &str) -> Api<Value> {
         return Err(conflict(NOT_HELD));
     }
     app.changed();
-    let (app, ready) = (app.clone(), image == "ready");
+    let app = app.clone();
     tokio::spawn(async move {
-        if let Err(e) = write(&app, &claim, ready).await {
+        if let Err(e) = write(&app, &claim, update.as_ref(), &fingerprint).await {
             eprintln!("Saving a test box image failed: {e}");
         }
     });
@@ -142,13 +194,12 @@ pub(super) async fn saved(caller: &Caller) -> Api<Value> {
         Some((machine, _, None)) => caller.held(machine).await,
         None => {
             let failed = sqlx::query_scalar::<_, String>(
-                "SELECT kind FROM box_events WHERE run_id=$1 ORDER BY id DESC LIMIT 1",
+                "SELECT kind FROM box_events WHERE run_id=$1 AND kind<>'released' ORDER BY id DESC LIMIT 1",
             )
             .bind(caller.run)
             .fetch_optional(&caller.app.db)
             .await?;
             Err(conflict(match failed.as_deref() {
-                Some("image_failed") => NO_START,
                 Some("reset_stopped") => lease::NEEDS_LOOK,
                 _ => NOT_HELD,
             }))
@@ -156,54 +207,49 @@ pub(super) async fn saved(caller: &Caller) -> Api<Value> {
     }
 }
 
-enum Written {
-    Saved(i32),
-    /// The box runs on; the old image stays.
-    Kept(&'static str),
-    /// The new image did not start; the box is back on Fresh and off.
-    Reset,
-    Stopped(Stop),
-}
-
-async fn write(app: &App, claim: &Claim, ready: bool) -> sqlx::Result<()> {
+async fn write(
+    app: &App,
+    claim: &Claim,
+    update: Option<&transport::Update>,
+    before: &transport::Fingerprint,
+) -> sqlx::Result<()> {
     let machine = claim.0;
     let Some(w) = lease::work(app, machine, "preparing").await? else {
         return Ok(());
     };
-    let kind = if ready { "ready" } else { "fresh" };
+    let kind = if update.is_some() { "fresh" } else { "ready" };
     let written = match Vm::load(app, machine).await? {
-        Some(vm) => image(app, &vm, &w, ready).await?,
-        None => Written::Kept(REFUSED),
-    };
-    let detail = match &written {
-        Written::Saved(generation) => json!({"image":kind,"gen":generation}),
-        Written::Kept(message) => json!({"image":kind,"message":message}),
-        Written::Reset => {
-            lease::finish(app, machine, &w, "reset").await?;
-            lease::event(
+        Some(vm) => {
+            image(
                 app,
-                machine,
-                "image_failed",
-                Some(w.lease),
-                w.run,
-                json!({"image":kind}),
+                &vm,
+                Capture {
+                    lease: Some(w.lease),
+                    project: w.project,
+                    target: &w.target,
+                    update,
+                    before,
+                    tools: &[],
+                },
             )
-            .await;
-            return Ok(());
+            .await?
         }
-        Written::Stopped(stop) => {
-            snapshot::blocked(app, machine, stop).await?;
-            lease::finish(app, machine, &w, stop.reason()).await?;
+        None => Err(Stop::Refused("create")),
+    };
+    let detail = match written {
+        Ok(generation) => json!({"image":kind,"gen":generation}),
+        Err(stop) => {
+            snapshot::blocked(app, machine, &stop).await?;
             let why = json!({"reason":stop.reason()});
             lease::event(app, machine, "reset_stopped", Some(w.lease), w.run, why).await;
-            return Ok(());
+            return lease::finish(app, machine, &w, stop.reason()).await;
         }
     };
     // From now on the box is what was saved.
     sqlx::query(
         "UPDATE box_leases SET phase='held',saving=NULL,saved=$2,
-            image=CASE WHEN $2 ? 'gen' THEN $2->>'image' ELSE image END,
-            base_gen=CASE WHEN $2 ? 'gen' AND $2->>'image'='fresh' THEN ($2->>'gen')::integer ELSE base_gen END,
+            image=$2->>'image',
+            base_gen=CASE WHEN $2->>'image'='fresh' THEN ($2->>'gen')::integer ELSE base_gen END,
             heartbeat_until=now()+make_interval(secs=>$3) WHERE id=$1 AND phase='preparing'",
     )
     .bind(w.lease)
@@ -216,25 +262,70 @@ async fn write(app: &App, claim: &Claim, ready: bool) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// A maintenance claim has no project or lease. It can only save an
+/// independently verified package update of the clean Fresh image.
+pub(super) async fn maintenance(
+    app: &App,
+    vm: &Vm,
+    target: &transport::Target,
+    proof: &transport::Update,
+    before: &transport::Fingerprint,
+    tools: &[String],
+) -> sqlx::Result<Result<i32, Stop>> {
+    image(
+        app,
+        vm,
+        Capture {
+            lease: None,
+            project: None,
+            target,
+            update: Some(proof),
+            before,
+            tools,
+        },
+    )
+    .await
+}
+
+struct Capture<'a> {
+    lease: Option<Uuid>,
+    project: Option<Uuid>,
+    target: &'a transport::Target,
+    update: Option<&'a transport::Update>,
+    before: &'a transport::Fingerprint,
+    tools: &'a [String],
+}
+
 /// Shut down, take the snapshot, start again, and only then let the new
 /// image replace the current one.
-async fn image(app: &App, vm: &Vm, w: &Work, ready: bool) -> sqlx::Result<Written> {
-    let (p, lease) = (&vm.provider, Some(w.lease));
-    let project = w.project.filter(|_| ready);
+async fn image(app: &App, vm: &Vm, source: Capture<'_>) -> sqlx::Result<Result<i32, Stop>> {
+    let Capture {
+        lease,
+        project,
+        target,
+        update,
+        before,
+        tools,
+    } = source;
+    let p = &vm.provider;
+    let ready = update.is_none();
+    let project = project.filter(|_| ready);
     if ready && project.is_none() {
-        return Ok(Written::Kept(REFUSED));
+        return Ok(Err(Stop::Refused("create")));
     }
-    forget(app, vm, "candidate", None, lease).await?;
+    if let Err(stop) = forget(app, vm, "candidate", None, lease).await? {
+        return Ok(Err(stop));
+    }
     let wait = p.shutdown(&vm.domain, SHUTDOWN_WAIT);
     match guarded(app, vm, "shutdown", None, lease, wait).await? {
         Outcome::Done(true) => {}
-        Outcome::Unknown => return Ok(Written::Stopped(Stop::Unknown("shutdown"))),
-        Outcome::Done(false) | Outcome::Refused => return resume(app, vm, w, RUNNING).await,
+        Outcome::Unknown => return Ok(Err(Stop::Unknown("shutdown"))),
+        Outcome::Done(false) | Outcome::Refused => return Ok(Err(Stop::Refused("shutdown"))),
     }
     snapshot::power(app, vm.machine, Power::Off).await?;
     let kind = if ready { "ready" } else { "fresh" };
     let Outcome::Done(names) = p.snapshots(&vm.domain).await else {
-        return resume(app, vm, w, REFUSED).await;
+        return Ok(Err(Stop::Refused("create")));
     };
     // Never a name the VM or the records already know.
     let known = sqlx::query_scalar::<_, i32>(
@@ -264,48 +355,68 @@ async fn image(app: &App, vm: &Vm, w: &Work, ready: bool) -> sqlx::Result<Writte
          SELECT $1,$2,$3,$4,$5,'candidate',CASE WHEN $2='ready' THEN l.base_gen END,
             CASE WHEN $2='fresh' THEN now() ELSE (SELECT i.os_checked_at FROM box_images i WHERE i.machine_id=$1
                 AND i.kind='fresh' AND i.gen=l.base_gen) END,l.pack_layer->>'hash'
-         FROM box_leases l WHERE l.id=$6 RETURNING id",
+         FROM (SELECT 1) hold LEFT JOIN box_leases l ON l.id=$6
+         WHERE $6 IS NULL OR l.id IS NOT NULL RETURNING id",
     )
     .bind(vm.machine)
     .bind(kind)
     .bind(project)
     .bind(generation)
     .bind(name.as_str())
-    .bind(w.lease)
+    .bind(lease)
     .fetch_one(&app.db)
     .await?;
     let create = p.create(&vm.domain, &name);
     match guarded(app, vm, "create", Some(name.as_str()), lease, create).await? {
         Outcome::Done(()) => {}
-        Outcome::Unknown => return Ok(Written::Stopped(Stop::Unknown("create"))),
+        Outcome::Unknown => return Ok(Err(Stop::Unknown("create"))),
         Outcome::Refused => {
             sqlx::query("DELETE FROM box_images WHERE id=$1")
                 .bind(id)
                 .execute(&app.db)
                 .await?;
-            return resume(app, vm, w, REFUSED).await;
+            return Ok(Err(Stop::Refused("create")));
         }
     }
     if !matches!(p.info(&vm.domain, name.snapshot()).await, Outcome::Done(i) if i.offline && i.internal)
     {
-        forget(app, vm, "candidate", None, lease).await?;
-        return resume(app, vm, w, REFUSED).await;
+        return Ok(Err(Stop::Refused("create")));
     }
-    match snapshot::boot(app, vm, &w.target, lease).await? {
-        Ok(()) => {}
-        Err(stop @ Stop::Unreached(_)) => {
-            let Some(fresh) = snapshot::image(app, vm.machine, "fresh").await? else {
-                return Ok(Written::Stopped(stop));
-            };
-            if let Err(stop) = snapshot::reset(app, vm, &fresh, lease).await? {
-                return Ok(Written::Stopped(stop));
-            }
-            forget(app, vm, "candidate", None, lease).await?;
-            return Ok(Written::Reset);
+    // Prove the snapshot, not the disk we captured it from. Never promote
+    // a candidate that cannot be restored or loses tools across a boot.
+    if let Err(stop) = snapshot::reset(app, vm, name.snapshot(), lease).await? {
+        return Ok(Err(stop));
+    }
+    if let Err(stop) = snapshot::boot(app, vm, target, lease).await? {
+        return Ok(Err(stop));
+    }
+    let after = match transport::fingerprint(target).await {
+        Ok(fp) => fp,
+        Err(fault) => return Ok(Err(Stop::Unreached(fault))),
+    };
+    if let Some(update) = update
+        && (before.get("pkg") != after.get("pkg") || !update.verified(target).await)
+    {
+        return Ok(Err(Stop::Refused("verify")));
+    }
+    if super::manage::setup_gap(&after).is_some()
+        || !transport::credentials(&after).is_empty()
+        || before.get("os") != after.get("os")
+        || !matches!(
+            transport::no_staging(target).await,
+            Ok(transport::Outcome::Exited(0))
+        )
+    {
+        return Ok(Err(Stop::Refused("verify")));
+    }
+    for tool in tools {
+        if !super::repair::verified(target, tool).await {
+            return Ok(Err(Stop::Refused("verify")));
         }
-        Err(stop) => return Ok(Written::Stopped(stop)),
     }
-    forget(app, vm, "previous", Some((kind, project)), lease).await?;
+    if let Err(stop) = forget(app, vm, "previous", Some((kind, project)), lease).await? {
+        return Ok(Err(stop));
+    }
     let mut tx = app.db.begin().await?;
     sqlx::query(
         "UPDATE box_images SET state='previous' WHERE machine_id=$1 AND kind=$2
@@ -321,21 +432,7 @@ async fn image(app: &App, vm: &Vm, w: &Work, ready: bool) -> sqlx::Result<Writte
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(Written::Saved(generation))
-}
-
-/// Nothing was saved: get the box running again for its holder.
-async fn resume(app: &App, vm: &Vm, w: &Work, why: &'static str) -> sqlx::Result<Written> {
-    let stop = match vm.provider.state(&vm.domain).await {
-        Outcome::Done(Power::Off) => snapshot::boot(app, vm, &w.target, Some(w.lease))
-            .await?
-            .err(),
-        _ => snapshot::answer(&w.target, snapshot::boot_wait())
-            .await
-            .err()
-            .map(Stop::Unreached),
-    };
-    Ok(stop.map_or(Written::Kept(why), Written::Stopped))
+    Ok(Ok(generation))
 }
 
 /// Remove images this server made and no longer needs. One the VM will not
@@ -347,7 +444,7 @@ async fn forget(
     state: &str,
     of: Option<(&str, Option<Uuid>)>,
     lease: Option<Uuid>,
-) -> sqlx::Result<()> {
+) -> sqlx::Result<Result<(), Stop>> {
     let old = sqlx::query_as::<_, (Uuid, String)>(
         "SELECT id,snapshot FROM box_images WHERE machine_id=$1 AND state=$2
             AND ($3::text IS NULL OR kind=$3 AND project_id IS NOT DISTINCT FROM $4)",
@@ -363,15 +460,17 @@ async fn forget(
             continue;
         };
         let delete = vm.provider.delete(&vm.domain, &owned);
-        if guarded(app, vm, "delete", Some(&name), lease, delete).await? != Outcome::Done(()) {
-            eprintln!("A test box kept its unused image {name}.");
+        match guarded(app, vm, "delete", Some(&name), lease, delete).await? {
+            Outcome::Done(()) => {}
+            Outcome::Refused => eprintln!("A test box kept its unused image {name}."),
+            Outcome::Unknown => return Ok(Err(Stop::Unknown("delete"))),
         }
         sqlx::query("DELETE FROM box_images WHERE id=$1")
             .bind(id)
             .execute(&app.db)
             .await?;
     }
-    Ok(())
+    Ok(Ok(()))
 }
 
 /// The owner's way back when a Fresh image turned out bad: the one before it
@@ -380,7 +479,8 @@ pub(super) async fn previous(app: &App, machine: Uuid) -> Api<()> {
     let mut tx = app.db.begin().await?;
     let swap = |from: &'static str, to: &'static str| {
         sqlx::query(
-            "UPDATE box_images SET state=$3 WHERE machine_id=$1 AND kind='fresh' AND state=$2",
+            "UPDATE box_images SET state=$3 WHERE machine_id=$1 AND kind='fresh' AND state=$2
+                AND proven_at IS NOT NULL",
         )
         .bind(machine)
         .bind(from)

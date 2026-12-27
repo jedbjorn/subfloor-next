@@ -4,7 +4,8 @@
   import MachineFields from './MachineFields.svelte'
   import MachineWork from './MachineWork.svelte'
   import NamedChecks, { checkIssue } from './NamedChecks.svelte'
-  import { registration, kinds, platforms, supportsTest, toolStatus, type ServerMachine, type Environment, type Pack, type Registration } from './environments'
+  import { registration, kinds, platforms, supportsTest, toolStatus, sharedRunner, needsSharedRunner, runnerSetup,
+    type ServerMachine, type Environment, type Pack, type Registration } from './environments'
   import { api, ApiError, message } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { Button, Field } from './lib/ui'
@@ -41,6 +42,7 @@
     : change === 'update' ? 'Update ' + pack!.name
     : pack ? (removing ? 'Remove ' : 'Add ') + pack.name : 'Configure environment'
   let selected = $state(compatible[0]?.id ?? '')
+  let shared = $derived(compatible.find(m => m.id === selected)?.pooled)
   let machine = $state<Registration>(source ? {
     kind: 'tailscale', address: source.address, name: source.name,
     platform: source.platform === 'unknown' ? 'linux' : source.platform, runner: source.runner,
@@ -111,7 +113,9 @@ grep -Fo 'Expected text' "$TMPDIR/page"
         })
         saved(target.id, false)
       } else {
-        const result = await api<{ id: string }>(endpoint, selected ? { action: 'attach', id: selected } : { action: 'register', machine })
+        const result = await api<{ id: string }>(endpoint, selected
+          ? { action: shared ? 'prepare_dev' : 'attach', id: selected }
+          : { action: 'register', machine })
         saved(result.id, true)
       }
     } catch (e) {
@@ -132,13 +136,15 @@ grep -Fo 'Expected text' "$TMPDIR/page"
         <Field label="Machine">
           <select bind:value={selected}>
             {#each compatible as m}
-              <option value={m.id}>{m.name} · {kinds[m.kind]} · {platforms[m.platform]}{m.paused ? ' · paused' : ''}</option>
+                <option value={m.id}>{m.name} · {m.pooled ? 'Shared test machine' : kinds[m.kind]} · {platforms[m.platform]}{m.paused ? ' · paused' : ''}</option>
             {/each}
             <option value="">Register a new machine</option>
           </select>
         </Field>
       {/if}
-      {#if selected}
+      {#if shared}
+        <p class="dim small">Set up this project’s dev checks. The machine stays shared and your current dev target stays active.</p>
+      {:else if selected}
         <p class="dim small">Reuse the connection with separate project checks. Active target unchanged.</p>
       {:else}
         <MachineFields bind:machine/>
@@ -166,7 +172,7 @@ grep -Fo 'Expected text' "$TMPDIR/page"
         {#if source.in_flight || source.queued || source.follow_ups}
           <p class="warn small">Changes can invalidate checks for assigned work.</p>
         {/if}
-        <MachineFields bind:machine existing={source.platform !== 'unknown'}/>
+        <MachineFields bind:machine existing={source.platform !== 'unknown'} shared={sharedRunner(source)}/>
       {/if}
     {:else if target}
       <h3>{target.name}{target.name === kinds[target.kind] ? '' : ' · ' + kinds[target.kind]} · {platforms[target.platform]}</h3>
@@ -180,7 +186,7 @@ grep -Fo 'Expected text' "$TMPDIR/page"
           <div class="preview small">
             <h3>{pack.name} {change === 'update' ? 'v' + target.pack_versions[pack.id] + ' → ' : ''}v{change === 'year' ? target.pack_versions[pack.id] : pack.version}
               · {toolStatus(target, pack.id, now)}</h3>
-            <p>{pack.summary} For {ws.project!.name} only. Install tools separately.</p>
+            <p>{pack.summary} For {ws.project!.name} only.{sharedRunner(target) ? '' : ' Install tools separately.'}</p>
             {#if dependency}
               <p>{target.packs.includes(dependency.id) ? 'Uses' : 'Also enables'} {dependency.name} v{target.pack_versions[dependency.id] ?? dependency.version}
                 · {toolStatus(target, dependency.id, now)}</p>
@@ -197,7 +203,11 @@ grep -Fo 'Expected text' "$TMPDIR/page"
               <small class="warn">Verification needs Revit {year} on this runner.</small>
             {/if}
           {/if}
-          {#if !target.has_runner}
+          {#if needsSharedRunner(target)}
+            <p class="small">{runnerSetup(target)}</p>
+          {:else if sharedRunner(target) && target.observation && !target.observation.runner}
+            <p class="small warn">{target.observation.detail}</p>
+          {:else if !target.has_runner && !target.box?.live}
             <p class="small warn">Ask the server owner to pair the runner before testing.</p>
           {:else if target.observation && !supportsTest(target, pack)}
             <p class="small warn">The runner did not report support for this setup test.</p>
@@ -240,7 +250,7 @@ grep -Fo 'Expected text' "$TMPDIR/page"
     {#if invalid}<p class="warn small" role="status">Complete all checks before saving.</p>{/if}
     {#if error}<p class="alert" role="alert">{error}{stale ? ' Close this dialog and review the refreshed machine.' : ''}</p>{/if}
     <div class="actions">
-      {#if source && !maintenance && !source.projects.length && !forget}
+      {#if source && !source.pooled && !maintenance && !source.projects.length && !forget}
         <button type="button" class="link remove" onclick={() => forget = true}>Forget machine</button>
       {/if}
       <Button type="button" disabled={busy} onclick={() => close(stale)}>Cancel</Button>

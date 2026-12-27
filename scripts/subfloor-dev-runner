@@ -35,7 +35,7 @@ MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
 MAX_BROWSERS = 1024 * 1024 * 1024
 MAX_UNPACKED = 3 * 1024 * 1024 * 1024
-RUNNER_VERSION = "1.7.0"
+RUNNER_VERSION = "1.7.2"
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1, "browser": 1},
@@ -65,6 +65,21 @@ DOTTED = re.compile(r"[0-9]{1,10}(?:\.[0-9]{1,10}){0,5}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
+PG_TOOLS = ("initdb", "pg_ctl", "createdb", "psql")
+
+
+def postgres_path(path, root=Path("/usr/lib/postgresql")):
+    """Keep a working PATH. Debian and Ubuntu install server tools by major version."""
+    if SYSTEM != "linux" or all(shutil.which(tool, path=path) for tool in PG_TOOLS):
+        return path
+    versions = (v for v in root.glob("[0-9]*") if v.name.isdecimal())
+    for version in sorted(versions, key=lambda v: int(v.name), reverse=True):
+        folder = str(version / "bin")
+        if all(shutil.which(tool, path=folder) for tool in PG_TOOLS):
+            return folder + os.pathsep + path
+    return path
+
+
 def capabilities():
     tools = []
     revit = {}
@@ -83,7 +98,7 @@ def capabilities():
     if SYSTEM == "linux" and GIT:
         tools.append("linux")
     if SYSTEM in ("linux", "macos"):
-        if all(map(shutil.which, ("initdb", "pg_ctl", "createdb", "psql"))):
+        if all(map(shutil.which, PG_TOOLS)):
             tools.append("postgres")
         if all(map(shutil.which, ("pm2", "node"))):
             tools.append("pm2")
@@ -413,7 +428,7 @@ def linux_sandbox(root, repo=None, browser=None, tests=None):
     else:
         command += ["--bind", str(repo), "/workspace", "--tmpfs", "/workspace/.git",
                     "--remount-ro", "/workspace/.git"]
-    env = dict(PATH="/usr/local/bin:/usr/bin:/bin", LANG="C.UTF-8", HOME="/home/subfloor", NO_COLOR="1")
+    env = dict(PATH=postgres_path("/usr/local/bin:/usr/bin:/bin"), LANG="C.UTF-8", HOME="/home/subfloor", NO_COLOR="1")
     if browser:
         mount = f"{BROWSER_MOUNT}/{browser['version']}"
         command += ["--ro-bind", browser["folder"], mount]
@@ -664,7 +679,15 @@ def first_error(log):
 
 def test_files_folder(project):
     require(str(uuid.UUID(project)) == project)
-    return TEST_FILES / project[:8]
+    folder = TEST_FILES / project[:8]
+    for path in (TEST_FILES, folder, folder / "s", folder / "files"):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        require(stat.S_ISDIR(info.st_mode) and not
+                getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    return folder
 
 
 def listed_path(path):
@@ -733,10 +756,18 @@ def sync_files(request):
     be used, receive only what is missing."""
     require(set(request) == {"protocol", "operation", "machine", "project", "bytes"}
             and type(request["bytes"]) is int and 0 < request["bytes"] <= MAX_LIST)
-    folder = test_files_folder(request["project"])
     data = sys.stdin.buffer.read(request["bytes"])
     require(len(data) == request["bytes"])
     body = json.loads(data)
+    # A runner can outlive a disconnected host. A test box's cleanup
+    # takes this same lock before removing any interrupted transfer.
+    # Ordinary agent commands can still sync beside a check.
+    with runner_slot() if body.get("checking") else contextlib.nullcontext(True) as free:
+        require(free)
+        return stage_files(test_files_folder(request["project"]), body)
+
+
+def stage_files(folder, body):
     sizes, wanted = {}, {}
     for path, size, sha256, take in body["files"]:
         require(listed_path(path) and type(size) is int and size >= 0
@@ -1126,8 +1157,9 @@ def verify(request, revit, root):
         if "postgres" in request["packs"]:
             pg = root/"pg"
             env.update(PGHOST=str(sockets), PGUSER="subfloor", PGDATABASE="subfloor_test",
-                       DATABASE_URL=f"postgresql:///subfloor_test?host={quote(str(sockets))}&user=subfloor")
-            tool("initdb", "-D", str(pg), "--auth-local=trust","--auth-host=reject","-U","subfloor","--locale=C","--no-sync")
+                       DATABASE_URL=f"postgresql://subfloor@localhost/subfloor_test?host={quote(str(sockets))}")
+            tool("initdb", "-D", str(pg), "--auth-local=trust","--auth-host=reject","-U","subfloor",
+                 "--encoding=UTF8","--locale=C","--no-sync")
             tool("pg_ctl","-D", str(pg),"-l",str(root/"pg.log"),"-o",f"-k {shlex.quote(str(sockets))} -h ''","-w","start")
             cleanup.callback(tool, "pg_ctl", "-D", str(pg), "-m", "fast", "-w", "stop")
             tool("createdb","subfloor_test")
@@ -1197,6 +1229,8 @@ def main():
         print(json.dumps(dict(protocol=1, machine=request["machine"], platform=SYSTEM,
                               files=sync_files(request))))
         return
+    if SYSTEM == "linux":
+        os.environ["PATH"] = postgres_path(os.environ.get("PATH", os.defpath))
     tools,installs=capabilities()
     versions = PACK_VERSIONS.get(SYSTEM, {})
     # macOS verification still supports both services. Setup tests need a

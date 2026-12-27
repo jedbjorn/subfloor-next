@@ -7,6 +7,8 @@ mod github;
 mod plan;
 mod scan;
 mod worker;
+#[cfg(test)]
+pub(crate) use worker::test_recovery;
 pub use worker::{expire, recover, worker};
 
 use crate::{
@@ -70,6 +72,7 @@ struct Row {
     deploys: bool,
     admin: bool,
     cancel_requested: bool,
+    test_interrupted: bool,
     /// GitHub was away: the step goes again by itself.
     retrying: bool,
     at: i64,
@@ -137,7 +140,7 @@ impl Row {
             "can": {
                 "stop": own && !self.cancel_requested && open && !public
                     && !(self.status == "running" && self.step == "publish"),
-                "continue": own && failed && findings.is_empty(),
+                "continue": own && failed && !self.test_interrupted && findings.is_empty(),
                 "clean_up": own && failed && !public,
                 "publish": self.admin && self.status == "held" && !self.cancel_requested,
                 "allow": self.admin && failed && findings.iter().any(|f| !f["key"].is_null()),
@@ -149,7 +152,10 @@ impl Row {
 const ROW: &str = "SELECT v.id,v.login,v.version,v.tag,v.commit_id,v.prerelease,v.status,v.step,v.detail,v.problem,
         v.findings,v.url,coalesce(v.files,'[]') AS files,v.after_sprint IS NOT NULL AS after_sprint,
         v.deploys OR (SELECT coalesce(p.release_deploys,p.merge_deploys,false) FROM projects p WHERE p.id=v.project_id) AS deploys,
-        m.role='admin' AS admin,v.cancel_requested,v.retry_at IS NOT NULL AS retrying,run_ms(coalesce(v.finished_at,v.created_at)) AS at
+        m.role='admin' AS admin,v.cancel_requested,v.retry_at IS NOT NULL AS retrying,run_ms(coalesce(v.finished_at,v.created_at)) AS at,
+        v.step='test' AND EXISTS(SELECT FROM box_release_actions a WHERE a.release_id=v.id AND a.action='test'
+            AND (a.test_batch=v.test_batch OR a.test_batch IS NULL)
+            AND a.state IN ('started','timed_out','uncertain')) AS test_interrupted
     FROM releases v JOIN members m ON m.project_id=v.project_id AND m.login=$1";
 
 /// The project's latest releases, newest first.
@@ -325,6 +331,11 @@ async fn again(app: &App, row: &Row, login: &str) -> Api<Value> {
     if !row.may(login) {
         return Err(denied());
     }
+    if row.test_interrupted {
+        return Err(conflict(
+            "A test may still have effects. Check what ran before starting a new release.",
+        ));
+    }
     let going = sqlx::query(
         "UPDATE releases v SET status='waiting',problem=NULL,findings=NULL,finished_at=NULL,crashes=0
          WHERE id=$1 AND status='failed' AND NOT cancel_requested AND NOT EXISTS(SELECT FROM releases o
@@ -341,6 +352,13 @@ async fn again(app: &App, row: &Row, login: &str) -> Api<Value> {
     app.changed();
     worker::poke();
     Ok(one(app, row.id, login).await?.view(login))
+}
+
+#[cfg(test)]
+pub(crate) async fn assert_interrupted(app: &App, release: Uuid) {
+    let row = one(app, release, LOCAL).await.unwrap();
+    assert_eq!(row.view(LOCAL)["can"]["continue"], false);
+    assert!(again(app, &row, LOCAL).await.is_err());
 }
 
 async fn publish(
@@ -629,8 +647,9 @@ impl Caller {
         .await?;
         let id = sqlx::query_scalar::<_, Uuid>(
             "INSERT INTO releases(project_id,login,run_id,conversation_id,version,notes,prerelease,deploys,
-                asked_commit,after_sprint,repository)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                asked_commit,after_sprint,repository,grant_id)
+             SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,grant_id FROM members
+             WHERE project_id=$1 AND login=$2
              RETURNING id",
         )
         .bind(self.project)
@@ -644,8 +663,9 @@ impl Caller {
         .bind(commit)
         .bind(after)
         .bind(&repository)
-        .fetch_one(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(denied)?;
         tx.commit().await?;
         self.app.changed();
         worker::poke();

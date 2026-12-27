@@ -77,6 +77,25 @@ def nothing_outlives_a_check(invoke, status, home, scratch):
     objects = subprocess.run(git + ["ls-files", "-s"], check=True, capture_output=True, text=True).stdout.split()[1]
     pack = subprocess.run(git + ["pack-objects", "--stdout", "-q"], input=f"{tree}\n{objects}\n".encode(),
                           check=True, capture_output=True).stdout
+    # Test suites often derive their own database from the supplied URL.
+    # An empty authority loses two slashes in urlunsplit. The template's
+    # encoding must also support Unicode in databases created from it.
+    database = """set -eu
+createdb project_test
+if command -v node >/dev/null; then
+    node -e 'const u = new URL(process.env.DATABASE_URL);
+        if (u.hostname !== "localhost" || u.searchParams.get("host") !== process.env.PGHOST) process.exit(1)'
+fi
+url=$(python3 -c 'import os, urllib.parse as u; print(u.urlunsplit(
+    u.urlsplit(os.environ["DATABASE_URL"])._replace(path="/project_test")))')
+test "$(psql -XAt "$url" -c 'show server_encoding')" = UTF8
+test "$(psql -XAt "$url" -c 'select inet_server_addr() is null')" = t
+test "$(psql -XAt "$url" -c 'select current_database()')" = project_test
+"""
+    verified = invoke(dict(status, operation="verify", run=str(uuid.uuid4()), project=str(uuid.uuid4()),
+                           tree=tree, bytes=len(pack), script=database, packs=["postgres"]), extra=pack)
+    assert verified["passed"], verified
+    print("✓ Private UTF-8 Postgres supports a project-created database and URL round trip", flush=True)
     mark, bystander = (f"300.{uuid.uuid4().int}" for _ in range(2))
     script = (f"sleep {mark} & setsid sleep {mark} & (trap '' TERM; setsid sleep {mark} &)\n"
               f"until [ $(grep -lsz '^{mark}$' /proc/[0-9]*/cmdline | wc -l) = 3 ]; do sleep 0.05; done")
@@ -183,6 +202,22 @@ def synthetic_targets(runner, home, status):
 
 
 def exercise():
+    runner = runpy.run_path(RUNNER)
+    with tempfile.TemporaryDirectory(prefix="pg-tools-") as directory:
+        root = Path(directory)
+        path = str(root / "custom")
+        find = runner["postgres_path"]
+        assert find(path, root) == path
+        for version in ("9", "16", "17"):
+            folder = root / version / "bin"
+            folder.mkdir(parents=True)
+            for name in runner["PG_TOOLS"]:
+                if version == "17" and name == "initdb":
+                    continue
+                (folder / name).touch(mode=0o755)
+        assert find(path, root) == str(root / "16/bin") + os.pathsep + path
+        assert find(str(root / "9/bin"), root) == str(root / "9/bin")
+
     with tempfile.TemporaryDirectory(prefix="packs-runner-") as directory:
         home = Path(directory)
         env = dict(HOME=directory, PATH="/usr/local/bin:/usr/bin:/bin", PM2_HOME=str(home / "unrelated"),
@@ -203,7 +238,7 @@ def exercise():
             return json.loads(answer.stdout)
 
         info = invoke(status)
-        assert info["ready"] and info["runner_version"] == "1.7.0" and info["setup_test"]
+        assert info["ready"] and info["runner_version"] == "1.7.2" and info["setup_test"]
         assert info["pack_versions"] == {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1}
         assert set(info["test_packs"]) == set(info["pack_versions"])
         request = setup(status, "linux")
@@ -211,10 +246,23 @@ def exercise():
                         dict(version=2), dict(version=True), dict(script="false"), dict(revit_year="2025")]:
             invoke(dict(request, **invalid), refuse=True)
         invoke(request, refuse=True, extra=b"unexpected")
+        # A check may not stage private files while handoff owns the slot.
+        empty = json.dumps(dict(files=[], send=[], checking=True)).encode()
+        files = dict(status, operation="files", project=str(uuid.uuid4()), bytes=len(empty))
         with scratch.with_name("runner.lock").open("a+b") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             busy = invoke(request)
             assert busy["busy"] and not busy["ready"] and "passed" not in busy
+            invoke(files, refuse=True, extra=empty)
+        # Even a request to discard everything stays inside runner staging.
+        elsewhere = home / "other" / files["project"][:8]
+        elsewhere.mkdir(parents=True)
+        (elsewhere / "keep").touch()
+        (home / ".sf-tests").symlink_to(elsewhere.parent)
+        invoke(files, refuse=True, extra=empty)
+        assert (elsewhere / "keep").is_file()
+        (home / ".sf-tests").unlink()
+        assert invoke(files, extra=empty)["files"]["ready"]
         runner = runpy.run_path(RUNNER)
         for pack, label in (("linux", "git version "), ("postgres", "PostgreSQL "), ("pm2", "PM2 ")):
             if pack == "pm2" and pack not in info["tools"]:

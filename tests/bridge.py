@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 
+import testbox
 from fleet import until
 
 
@@ -131,26 +132,28 @@ def exercise(h, project, fresh):
     offer["machine_revision"] = 2
     assert candidate(None)["revision"] == 2
 
-    # Only an explicit check uses the fake Tailscale and SSH commands in fixture-dev.
+    # Pairing alone does not establish a live identity.
     config = h.state / "dev_ssh_config"
     config.write_text("fixture only")
     config.chmod(0o600)
     subprocess.run(["scripts/subfloor-dev-runner", "--pair", vm], check=True,
                    env={"PATH": os.environ["PATH"], "HOME": str(h.state / "dev-home")})
-    observed = cli("machine", "check", vm)
-    assert observed["observation"]["runner"] and "linux" in observed["observation"]["tools"]
-    sql(f"""UPDATE dev_machines SET observation=jsonb_set(observation,'{{tools}}','["linux"]')
-            WHERE id='{vm}'""")
-    assert candidate(["postgres"])["checked_at"] == observed["checked_at"]
+    missing = cli("machine", "check", vm)["observation"]
+    assert not missing["runner"] and "identity" in missing["detail"], missing
+
+    # Exercise recommendations from a saved pre-pool observation. A live
+    # shared guest is never a candidate for a private environment offer.
+    historical = json.dumps({"available": True, "runner": True, "tools": ["linux"]})
+    sql(f"UPDATE dev_machines SET observation='{historical}',checked_at=now() WHERE id='{vm}'")
+    checked = candidate(["postgres"])["checked_at"]
     sql(f"UPDATE dev_machines SET observation=observation-'tools' WHERE id='{vm}'")
-    assert candidate(None)["checked_at"] == observed["checked_at"]
-    observed = cli("machine", "check", vm)
-    sql(f"UPDATE dev_machines SET checked_at=now()-interval '6 minutes' WHERE id='{vm}'")
-    assert candidate(None)["checked_at"] != observed["checked_at"]
+    assert candidate(None)["checked_at"] == checked
+    sql(f"UPDATE dev_machines SET observation='{historical}',checked_at=now()-interval '6 minutes' WHERE id='{vm}'")
+    assert candidate(None)["checked_at"] != checked
     call(edit, {**request, "revision": 10}, remote=h.USER)
     call(edit, offer, status=409)
     offer["revision"] = 11
-    cli("machine", "check", vm)
+    sql(f"UPDATE dev_machines SET checked_at=now() WHERE id='{vm}'")
     assert candidate([], True)["selected"] == 0
     cli("machine", "pause", vm, "--revision", "2", "--pause-revision", "1")
     assert candidate([])["paused"]
@@ -239,9 +242,12 @@ def exercise(h, project, fresh):
     config = {"action": "configure", "id": vm, "revision": 1, "packs": ["linux"],
               "verify": check, "activate": False}
     call(env, config, remote=h.USER)
-    assert call(env + "/" + vm + "/check", {}, remote=h.USER)["observation"]["runner"]
+    assert call(env + "/" + vm + "/check", {}, remote=h.USER)["observation"] == missing
     assert call(env)["environments"][0]["id"] == project["machine_id"]
     call(env, {**config, "activate": True, "revision": 2}, remote=h.USER)
+    assert testbox.designate(h, "linux-dev") == vm
+    observed = call(env + "/" + vm + "/check", {}, remote=h.USER)["observation"]
+    assert observed["runner"] and "linux" in observed["tools"], observed
     later = h.wait_for(cli("run", pid, "build", "Verify offered target"), "verified")
     assert later["machine_id"] == vm and "offered-runner" in later["verification"]
     assert later["environment_revision"] > previous["environment_revision"]

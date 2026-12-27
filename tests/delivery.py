@@ -300,11 +300,14 @@ def exercise(h, project):
     env = next(e for e in request(endpoint)["environments"] if e["id"]==remote)
     request(endpoint,{"action":"configure","id":remote,"revision":env["settings_revision"],
                       "verify":h.CHECK+"\ntest -d .git\necho fixture-remote","packs":["linux"],"activate":True})
+    import testbox
+    assert testbox.designate(h, "devbox") == remote
     reviewed = verify("REV_REPAIR",selection=claude,reviewer=codex)
     assert all("fixture-remote" in r["verification"] for r in reviewed["delivery"]["rounds"])
     active = launch("REV_WAIT",selection=claude)
     assert during(active,"review")["machine_id"]==remote
-    request("machines/"+remote,{"revision":1,"registration":{**registration,"address":"offline"}})
+    request("machines/"+remote,{"revision":1,"registration":{**registration,"address":"offline"}},status=409)
+    request("machines/"+remote,{"revision":1,"registration":{**registration,"name":"Renamed guest"}})
     blocked = wait(active,"blocked")
     assert "fixture-remote" in blocked["verification"] and blocked["delivery"]["stage"]!="approved"
     request(url,team)

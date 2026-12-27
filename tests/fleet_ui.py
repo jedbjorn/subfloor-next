@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 
+import testbox
+
 
 def exercise(h, project, fresh):
     pid, other = project["id"], fresh["id"]
@@ -21,11 +23,13 @@ def exercise(h, project, fresh):
     config.chmod(0o600)
     subprocess.run(["scripts/subfloor-dev-runner", "--pair", vm], check=True,
                    env={"PATH": os.environ["PATH"], "HOME": str(h.state / "dev-home")})
-    for target in (local, vm):
-        assert h.cli("machine", "check", target)["observation"]["runner"]
     for project_id in (pid, other):
         h.cli("env", "configure", project_id, vm, "--revision", "1", "--activate",
               "--pack", "linux", "--verify", h.CHECK if project_id == pid else "echo private-command")
+    # Discovery keeps both projects' existing dev selections.
+    assert testbox.designate(h, "linux-dev") == vm
+    for target in (local, vm):
+        assert h.cli("machine", "check", target)["observation"]["runner"]
 
     path = f"projects/{pid}/runs"
     jobs = h.wait_for(h.request(path, {"kind": "build", "prompt": "queue background long command"}), "verified")

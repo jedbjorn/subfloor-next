@@ -416,6 +416,16 @@ Each enabled pack has a readiness state, detail and an optional setup result. St
 
 `POST /api/harness-updates` accepts `{provider,action,revision}` for Codex or Claude. Use `check`, `update` or `cancel`. The host supplies the exact executable, flags and installation policy. A change returns the updated inventory. Reload on conflict. No account or model catalog is returned by this API. See [server setup](models.md#update-a-shared-cli).
 
+### Shared test boxes
+
+The project environment inventory includes `boxes`. Every project can borrow from this list, including a project using Local. A loan leaves its selected dev machine and saved checks alone. Eligibility requires the current Tailscale test tag. Each project sees a generic reason for any fault and only its own work details.
+
+An unfinished cleanup from an older server reports `cleanup_status` as `queued`, `blocked` (waiting for a timed retry) or `running`. The `devops` flag alone means the host is handling the finding. New guest repairs run on the host without opening a chat.
+
+The server owner can read findings in `GET /api/machines`. For a rolling box that needs attention, send the box's current `{revision}` to `POST /api/machines/{id}/test-box/recheck`. The host checks access, required capabilities and remaining changes. A clean result returns `{ok:true}` and makes the box available. If changes remain, it returns `{ok:false}` and updates the findings. Refresh the inventory on conflict. This action never accepts new changes as normal or starts a conversation.
+
+The server owner can queue one action with `POST /api/machines/{id}/test-box/upkeep`. Send the current box `revision` and a `task` of `prepare`, `update` (Linux packages), `reboot` (rolling Linux guest), or `cancel` (before the action starts). The response confirms scheduling. Check the owner inventory for pending `box.upkeep`, the current `box.look` or the verified `box.cleanup.upkeep`. The host waits until idle and checks access and readiness after the action. It never requests a model turn.
+
 ### Requests for a dev machine
 
 Project admins read `request_revision` and `request` in the project environment inventory. A project can have one current request. The server owner sees pending requests in `GET /api/machines`. Neither read probes a machine.

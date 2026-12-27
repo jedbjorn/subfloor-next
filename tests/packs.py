@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+import testbox
 from fleet import until
 
 
@@ -18,6 +19,11 @@ def install(h):
 import json, os, sys, time
 from pathlib import Path
 fixture = %r
+if sys.argv[1] == "-G":
+    if sys.argv[-1] == "windows-fixture":
+        print("hostname win-dev.example.ts.net")
+        sys.exit(0)
+    os.execv(fixture, [fixture] + sys.argv[1:])
 state = Path(sys.argv[2]).parent
 defect = state / "setup-fault"
 fault = defect.read_text() if defect.exists() else ""
@@ -145,6 +151,8 @@ def exercise(h, project, fresh):
     cli("env", "configure", other, vm, "--revision", "2", "--verify", "echo private-custom",
         "--live-drive", "echo private-drive")
 
+    assert testbox.designate(h, "linux-dev") == vm
+
     def readiness(machine, pack, expected):
         item = next(m for m in call("machines")["machines"] if m["id"] == machine)
         rows = [p for p in item["projects"] if pack in p["packs"]]
@@ -232,11 +240,24 @@ def exercise(h, project, fresh):
     assert env(vm, other)["readiness"]["postgres"]["test"] == prior
     print("✓ Busy targets, revocation, project-specific settings, removal and unchanged checkouts", flush=True)
 
+    # Exercise the Linux runner before switching to Windows. A former
+    # pooled target is historical, not an assignment to reactivate.
+    import acceptance
+    acceptance.settings(h, project, target=vm, packs=["linux"])
+    run = acceptance.approve(h, project)
+    acceptance.integrate(h, project, run)
+    fault.write_text("legacy")
+    acceptance.start(h, run)
+    assert acceptance.wait(h, run)["current"]
+    assert test(vm, "linux")["status"] == "unknown"
+    fault.unlink()
+
     win = windows(h, project)
     cli("env", "attach", other, win)
     for project_id, year in ((pid,"2024"), (other,"2025")):
         cli("env", "configure", project_id, win, "--revision", "1", "--pack", "windows", "--pack", "revit",
             "--revit-year", year, "--activate", "--verify", "echo check")
+    assert testbox.designate(h, "win-dev") == win
     assert test(win, "revit")["status"] == "passed"
     assert json.loads(last.read_text())["revit_year"] == "2024"
     assert env(win, other)["readiness"]["revit"]["test"] is None
@@ -263,15 +284,9 @@ def exercise(h, project, fresh):
     assert env(win)["pack_versions"]["revit"] == 1 and env(win)["revit_year"] == "2024"
     print("✓ Explicit version updates and separate Revit years on a simulated Windows runner", flush=True)
 
-    # Only now create a reviewed assignment, with disconnected provider
-    # fixtures. The test itself neither checks out a project nor bills a turn.
-    import acceptance
-    acceptance.settings(h, project, packs=["linux"])
-    run = acceptance.approve(h, project)
-    acceptance.integrate(h, project, run)
-    cli("env", "use", pid, win, "--revision", "6")
     integrated = acceptance.endpoint(run)
     verify = h.state / "last-verify"
+    verify.unlink(missing_ok=True)
     fault.write_text("wait")
     last.unlink()
     with ThreadPoolExecutor(1) as pool:
@@ -296,15 +311,8 @@ def exercise(h, project, fresh):
     fault.unlink()
     call(endpoint + "/" + win + "/check", {})
     assert call(integrated)["checks"][0]["stale"]
-    fault.write_text("legacy")
-    acceptance.settings(h, project, target=vm, packs=["linux"])
-    acceptance.start(h, run)
-    assert acceptance.wait(h, run)["current"]
-    assert test(vm, "linux")["status"] == "unknown"
-    fault.unlink()
     print("✓ Setup and integrated checks exclude each other. A runner change invalidates prior evidence. Legacy verification still works.", flush=True)
 
-    cli("env", "use", pid, win, "--revision", "6")
     for year, samples in (("2024",0), ("2025",0), ("2024",1)):
         cli("env", "configure", pid, win, "--revision", str(env(win)["settings_revision"]), "--revit-year", year)
         verify.unlink(missing_ok=True)

@@ -197,7 +197,7 @@
     <Field label="Where do we test this project?">
       <select aria-label="Where do we test this project?" bind:value={target}>
         <option value="">Local · this server{fleet.some(m => m.kind === 'local' && m.paused) ? ' · paused' : ''}</option>
-        {#each fleet.filter(m => m.kind !== 'local') as m}
+        {#each fleet.filter(m => m.kind !== 'local' && !m.pooled) as m}
           <option value={m.id}>{m.name} · {kinds[m.kind]} · {platforms[m.platform]}{m.paused ? ' · paused' : ''}</option>
         {/each}
         <option value="tailscale">New Tailscale device</option>

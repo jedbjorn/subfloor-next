@@ -8,11 +8,12 @@ admin#give-devops-a-server-goal devops|ops|offer machine|fleet|enroll a machine|
 admin#inspect-the-project worktrees|services|dependencies
 admin#live-drive live drive|live drive setup|set up live drive
 admin#prepare-a-machine-for-maintenance pause machine|machine maintenance|resume machine
-admin#request-a-dev-machine request machine|request a dev machine|request a vm
+admin#request-a-dev-machine request machine|request a dev machine|request a private machine
 admin#run-several-checks-on-one-candidate additional checks|named checks|several checks|multiple checks
 admin#test-a-shared-setup test setup|test pack|pack version
 admin#transfer-v1-project-knowledge v1|legacy|import|legacy project|subfloor 1|old subfloor|migrate|migration
 admin#use-admin-from-the-server-terminal admin cli|machine cli|cli admin
+admin#use-test-boxes shared pool|borrow|borrow a vm|request a vm|request a test vm|use a test box|use a test vm|guest maintenance|prepare guest|rolling vm|test box cleanup|change box account
 delivery#answer-questions multiple choice|open questions|sf question|defer question|you decide|live questions|answer in chat|askuserquestion|requestuserinput|answer a question|interactive questions
 delivery#check-a-github-pull-request github|pull request|ci policy|check pr|ci|set up ci|review pr|github login for project
 delivery#check-in-across-projects check in|questions for you
@@ -51,7 +52,8 @@ tailscale#1-set-up-access-in-tailscale tailscale|tailnet|device tags
 tailscale#4-pair-the-dev-runner runner|pair a dev machine|pair machine|runner pairing|pair a machine|pair a runner|pair the runner
 tailscale#connect-a-members-provider-account member account|member login|member profile
 tailscale#invite-collaborators invite|invitation|invitations|invite member|join project
-tailscale#let-devops-enroll-a-trusted-dev-machine machine|dev machine|dev vm|linux vm|local vm|connect vm|enroll|enrollment|trusted machine|set up dev machine|set up dev vm|set up a dev machine|set up a dev vm|connect a machine
+tailscale#let-devops-enroll-a-trusted-dev-machine enroll|enrollment|trusted machine|trusted dev machine|pinned ssh|private linux dev machine|private dev machine|private dev vm|private ssh connection
+tailscale#test-boxes dev machine|dev vm|test vm|shared vm|shared test vm|test box|linux vm|local vm|connect vm|set up dev machine|set up dev vm|set up a dev machine|set up a dev vm|connect a machine|onboard a vm|add a vm|new vm|onboard a test vm
 tailscale#pair-the-host-and-use-official-sign-in sign in|login|log in|check connections|pair tailscale|connections|provider setup|setup provider|set up provider|provider account|github login|remote access|connect my phone|connect a phone|connect your phone|use my phone|from my phone|tailscale serve|private serve
 tailscale#switch-between-shared-servers switch server|shared servers
 tailscale#what-a-person-does-once host key|ssh|ssh config|known hosts|dev ssh config

@@ -1014,13 +1014,12 @@ async fn execute(
             "Dev settings changed. Review settings and retry."
         );
         machine.map(|machine| runner::dev::Remote {
-            db: app.db.clone(),
+            app: app.clone(),
             machine,
             project: a.project_id,
             run: id,
             acceptance: false,
             revit_year: a.revit_year.clone(),
-            state: app.cfg.state.clone(),
         })
     } else {
         None

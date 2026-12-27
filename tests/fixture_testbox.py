@@ -57,8 +57,43 @@ def agent(request):
             time.sleep(0.1)
         raise AssertionError("no " + name)
 
+    if scenario == "first_login":
+        record["take"] = sc("take", "--box", "bench", "--why", "first login", "--wait", "90")
+        record["run"] = sc("run", "--", "sh", "-c", 'test "$USER" = tester')
+        record["release"] = sc("release")
+        save(scenario)
+        return
     if scenario == "testfiles":
         test_files_scenario(take, save, wait)
+        return
+    if scenario == "testcancel":
+        take()
+        sc("put")
+        sc("run", "--", "sh", "-c", 'cp "$SF_TEST_FILES/samples/big model.rvt" "$TMPDIR/private"')
+        save("testcancel")
+        wait("go")
+        return
+    if scenario == "nextproject":
+        take()
+        sc("run", "--", "sh", "-c", 'test -s "$SF_TEST_FILES/other.bin" && test ! -e "$TMPDIR/private" '
+           '&& test ! -e ~/work && test "$(cat ~/.cache/shared-tool)" = current')
+        save("nextproject")
+        wait("go")
+        sc("release")
+        return
+    if scenario in ("first_use", "repair", "second_failure"):
+        with (out / "dispatches").open("a") as calls:
+            calls.write("DEV\n")
+        args = ["--capability", "shellcheck"] if scenario == "first_use" else []
+        record["take"] = sc("take", "--box", "box1", "--why", "check guest readiness", *args)
+        if scenario == "first_use":
+            record["run"] = sc("run", "--", "shellcheck", "calculator.py")
+        else:
+            record["run"] = sc("check", "--requires", "shellcheck", "--", "sh", "-c",
+                               'git rev-parse HEAD >> "$SF_BOX_ROOT/fake-state/candidates"; shellcheck calculator.py',
+                               status=127 if scenario == "second_failure" else 0)
+        record["release"] = sc("release")
+        save(scenario)
         return
     if scenario == "hold":
         record["take"] = take()
@@ -67,36 +102,48 @@ def agent(request):
                            status=3)
         record["put"] = sc("put")
         record["made"] = sc("run", "--", "sh", "-c",
-                            "test -f ~/work/*/calculator.py && touch ~/made-by-agent && echo ok")
+                            'test -f ~/work/*/calculator.py && touch ~/made-by-agent "$SF_BOX_ROOT/etc/run-setting" '
+                            '&& echo "temporary.service enabled" >> "$SF_BOX_ROOT/fake-state/units-enabled" && echo ok')
         save("hold-1")
-        for _ in range(300):
-            if (out / "go").exists():
-                break
-            time.sleep(0.1)
+        wait("go")
+        record["extend"] = sc("extend", "15m", status=1)
+        record["next"] = sc("run", "--", "echo", "second test")
         record["first"] = sc("release", status=3)
-        record["cleanup"] = sc("run", "--", "rm", "-f", "made-by-agent")
+        record["cleanup"] = sc("run", "--", "sh", "-c",
+                               'rm -f ~/made-by-agent "$SF_BOX_ROOT/etc/run-setting" && '
+                               'sed -i "/^temporary.service enabled$/d" "$SF_BOX_ROOT/fake-state/units-enabled"')
         record["second"] = sc("release")
         save("hold-2")
+    elif scenario == "pooled":
+        record["take"] = sc("take", "--platform", "linux", "--capability", "git", "--why", "first free")
+        record["release"] = sc("release")
+        save("pooled")
+    elif scenario == "withdraw":
+        sc("take", "--box", "box1", "--why", "live tag test")
+        save("started")
+        wait("go")
+        save("withdraw", sc("run", "--", "touch", "forbidden", status=1))
     elif scenario == "dirty":
         take()
-        sc("run", "--", "sh", "-c", 'echo "nginx 1.24" >> "$SF_BOX_ROOT/var/lib/fake/packages"; '
+        sc("run", "--", "sh", "-c", 'echo "nginx 1.24" >> "$SF_BOX_ROOT/fake-state/packages"; '
            "echo 'LISTEN 0 511 0.0.0.0:8080 0.0.0.0:* users:((\"nginx\",pid=7,fd=6))' "
-           '>> "$SF_BOX_ROOT/var/lib/fake/ports"')
+           '>> "$SF_BOX_ROOT/fake-state/ports"')
         record["first"] = sc("release", status=3)
         record["second"] = sc("release", "--note", "nginx was installed before this run", status=4)
         save("dirty")
     elif scenario == "blocked":
-        record["take"] = sc("take", "--why", "should not get it", "--wait", "20", status=None)
+        record["take"] = sc("take", "--box", "box1", "--why", "should not get it", "--wait", "90", status=None)
         save("blocked")
-    elif scenario == "uncertain":
+    elif scenario in ("uncertain", "uncertain_check"):
         take()
         root = Path((out / "root").read_text())
-        (root / ".drop").touch()
-        record["run"] = sc("run", "--", "sh", "-c", "echo once >> ~/count; echo done", status=125)
+        (root / ".drop-check").touch()
+        args = ["check", "--requires", "shellcheck"] if scenario == "uncertain_check" else ["run"]
+        record["run"] = sc(*args, "--", "sh", "-c", "echo once >> ~/count; echo done", status=125)
         record["first"] = sc("release", status=3)
-        sc("run", "--", "rm", "-f", "count")
-        record["second"] = sc("release")
-        save("uncertain")
+        sc("run", "--", "sh", "-c", "rm -f ~/count")
+        record["second"] = sc("release", status=4)
+        save(scenario)
     elif scenario == "die":
         record["take"] = take()
         record["put"] = sc("put")
@@ -116,8 +163,20 @@ def agent(request):
         if record["take"].get("state") == "held":
             record["made"] = sc("run", "--", "touch", "dead-holder-file")
         save("snapdie")
+    elif scenario == "snapcancel":
+        sc("take", "--box", "box2", "--why", "cancel before handoff")
+        sc("run", "--", "touch", "cancelled")
+        save("snapcancel")
+        wait("go")
+    elif scenario == "snapother":
+        record["ready"] = sc("take", "ready", "--box", "box2", "--why", "private image", status=1)
+        record["take"] = sc("take", "--box", "box2", "--why", "new project")
+        record["list"] = sc("list")
+        sc("run", "--", "sh", "-c", 'test ! -e cancelled && test "$(cat "$SF_BOX_ROOT/opt/system")" = "updated 1"')
+        record["release"] = sc("release")
+        save("snapother")
     elif scenario == "snaphold":
-        record["take"] = sc("take", "--box", "Snap box", "--why", "release with an injected fault", "--wait", "60")
+        record["take"] = sc("take", "--box", "box2", "--why", "release with an injected fault", "--wait", "60")
         save("snaphold-1")
         for _ in range(300):
             if (out / "go").exists():
@@ -126,52 +185,60 @@ def agent(request):
         record["release"] = sc("release", status=4)
         save("snaphold-2")
     elif scenario == "snapready":
-        record["take"] = sc("take", "ready", "--why", "wants deps", "--wait", "5", status=None)
+        record["take"] = sc("take", "ready", "--box", "box2", "--why", "wants deps", "--wait", "5", status=None)
         save("snapready")
     elif scenario == "snapsave":
         # Update the system, keep it as Fresh, install, keep that as Ready.
-        note = lambda text: sc("run", "--", "sh", "-c", f"echo {text} >> ~/system")
         record["take"] = sc("take", "fresh", "--why", "build the images", "--wait", "60")
         sc("run", "--", "sh", "-c", "mkdir -p ~/.config/gh; echo x > ~/.config/gh/hosts.yml")
         record["credentials"] = sc("save", "fresh", status=1)
         sc("run", "--", "rm", "-r", ".config/gh")
-        note("updated")
-        sc("put")
+        sc("run", "--", "rmdir", ".config")
+        sc("run", "--", "touch", "project-data")
+        record["workspace"] = sc("save", "fresh", status=1)
+        sc("run", "--", "rm", "project-data")
+        sc("run", "--", "sh", "-c", '"$SF_BOX_ROOT/fakebin/pacman" -S system')
+        sc("run", "--", "sh", "-c", 'echo private > "$SF_BOX_ROOT/srv/test-db"')
+        record["data"] = sc("save", "fresh", status=1)
+        sc("run", "--", "sh", "-c", 'rm "$SF_BOX_ROOT/srv/test-db"')
         record["fresh"] = sc("save", "fresh")
-        note("dependencies")
+        sc("put")
+        record["checkout"] = sc("save", "fresh", status=1)
+        sc("run", "--", "sh", "-c", 'echo dependencies >> "$SF_BOX_ROOT/opt/system"')
         record["ready"] = sc("save", "ready")
-        record["after"] = sc("run", "--", "sh", "-c", "cat ~/system; ls ~/work 2>/dev/null; true")
+        record["after"] = sc("run", "--", "sh", "-c", 'cat "$SF_BOX_ROOT/opt/system"; test ! -e ~/work')
         record["not fresh"] = sc("save", "fresh", status=1)
         record["release"] = sc("release")
         save("snapsave")
     elif scenario == "snapuse":
-        # Without a name: Ready. Then from zero.
-        record["take"] = sc("take", "--why", "use the images", "--wait", "60")
-        record["on ready"] = sc("run", "--", "cat", "system")
+        # Without an image: Ready. Then from zero.
+        record["take"] = sc("take", "--box", "box2", "--why", "use the images", "--wait", "60")
+        record["on ready"] = sc("run", "--", "sh", "-c", 'cat "$SF_BOX_ROOT/opt/system"')
         sc("release")
         record["fresh"] = sc("take", "fresh", "--why", "from zero", "--wait", "60")
-        record["on fresh"] = sc("run", "--", "cat", "system")
-        record["refused"] = sc("save", "fresh", status=1)
-        record["still"] = sc("run", "--", "cat", "system")
+        record["on fresh"] = sc("run", "--", "sh", "-c", 'cat "$SF_BOX_ROOT/opt/system"')
+        sc("run", "--", "sh", "-c", '"$SF_BOX_ROOT/fakebin/pacman" -S system')
         record["newer"] = sc("save", "fresh")
         sc("release")
-        record["behind"] = sc("take", "--why", "an older Ready", "--wait", "60")
+        record["stale"] = sc("take", "ready", "--box", "box2", "--why", "outdated dependencies", status=1)
+        record["behind"] = sc("take", "--box", "box2", "--why", "an older Ready", "--wait", "60")
         record["release"] = sc("release")
         save("snapuse")
-    elif scenario == "snapbad":
-        record["take"] = sc("take", "fresh", "--why", "an image that does not start", "--wait", "60")
-        sc("run", "--", "sh", "-c", "echo broken > ~/bad; touch $SF_BOX_ROOT/.no-boot")
+    elif scenario in ("snaprefuse", "snapbad"):
+        sc("take", "fresh", "--why", "failed image", "--wait", "60")
+        sc("run", "--", "sh", "-c", '"$SF_BOX_ROOT/fakebin/pacman" -S system')
+        if scenario == "snapbad":
+            sc("run", "--", "sh", "-c", 'touch "$SF_BOX_ROOT/.no-boot"')
         record["save"] = sc("save", "fresh", status=1)
-        record["again"] = sc("take", "fresh", "--why", "after the bad image", "--wait", "60")
-        record["clean"] = sc("run", "--", "sh", "-c", "test ! -e ~/bad && echo old image")
-        record["release"] = sc("release")
-        save("snapbad")
+        record["again"] = sc("take", "fresh", "--box", "box2", "--why", "after the bad image", "--wait", "60", status=1)
+        save(scenario)
     elif scenario == "snapblocked":
-        record["take"] = sc("take", "fresh", "--why", "should not get it", "--wait", "110", status=None)
+        name = (out / "machine").read_text() if (out / "machine").exists() else "box2"
+        record["take"] = sc("take", "fresh", "--box", name, "--why", "should not get it", "--wait", "360", status=None)
         save("snapblocked")
     elif scenario in ("browser", "snapbrowser"):
         # The Browser add-on's files and variables, then a clean release.
-        image = ["fresh"] if scenario == "snapbrowser" else []
+        image = ["fresh", "--box", "box2"] if scenario == "snapbrowser" else ["--box", "box1"]
         record["take"] = sc("take", *image, "--why", "browser tests", "--for", "30m", "--wait", "90")
         record["env"] = sc("run", "--", "sh", "-c",
                            'echo "$PLAYWRIGHT_BROWSERS_PATH|$PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD|'
@@ -179,7 +246,8 @@ def agent(request):
         record["release"] = sc("release")
         save(scenario)
     elif scenario == "live":
-        record["take"] = sc("take", "fresh", "--why", "live snapshot check", "--for", "30m", "--wait", "840")
+        name = (out / "machine").read_text()
+        record["take"] = sc("take", "fresh", "--box", name, "--why", "live snapshot check", "--for", "30m", "--wait", "840")
         record["run"] = sc("run", "--timeout", "60", "--", "uname", "-s")
         record["code"] = sc("run", "--", "sh", "-c", "echo out; echo err >&2; exit 3", status=3)
         record["put"] = sc("put")
@@ -189,10 +257,10 @@ def agent(request):
         record["ready"] = sc("save", "ready")
         record["after"] = sc("run", "--", "sh", "-c", "cat ~/live-deps; ls ~/work 2>/dev/null; true")
         record["release"] = sc("release")
-        record["again"] = sc("take", "--why", "start from Ready", "--for", "30m", "--wait", "840")
+        record["again"] = sc("take", "--box", name, "--why", "start from Ready", "--for", "30m", "--wait", "840")
         record["on ready"] = sc("run", "--", "cat", "live-deps")
         record["second"] = sc("release")
-        record["fresh"] = sc("take", "fresh", "--why", "start from Fresh", "--for", "30m", "--wait", "840")
+        record["fresh"] = sc("take", "fresh", "--box", name, "--why", "start from Fresh", "--for", "30m", "--wait", "840")
         record["on fresh"] = sc("run", "--", "sh", "-c", "test ! -e ~/live-deps && test ! -e ~/work && echo clean")
         record["third"] = sc("release")
         save("live")

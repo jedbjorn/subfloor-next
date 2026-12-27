@@ -105,6 +105,7 @@ try {
   assert(await button('Test setup', pg).isDisabled())
   await button('Add PM2').click()
   await dialog.getByText(/did not report support/).waitFor()
+  assert.doesNotMatch(await dialog.innerText(), /Test setup prepares and checks the runner/)
   await confirm('Cancel')
   writeFileSync(fault, 'version')
   await button('Check Shared Linux').click()

@@ -1,9 +1,9 @@
 //! Server DevOps on machines, test boxes and add-ons. The model names a
 //! target, device, add-on, VM or snapshot from what the host listed; the host
 //! applies the same checks as the owner's own controls and writes the receipt.
-//! Production devices, VM creation and system packages stay out.
+//! Production devices, VM creation and server packages stay out.
 use super::*;
-use crate::environments::boxes::manage;
+use crate::environments::boxes::{manage, upkeep};
 use reply::{BoxVerb, CliVerb, UpdateVerb};
 
 const NOT_LISTED: &str = "Choose a target from the current server picture.";
@@ -178,13 +178,13 @@ impl Session<'_> {
         let (attached, working, testing) = sqlx::query_as::<_, (bool, bool, bool)>(
             "SELECT EXISTS(SELECT FROM project_environments WHERE machine_id=$1),
                     EXISTS(SELECT FROM machine_work WHERE machine_id=$1),
-                    EXISTS(SELECT FROM test_boxes WHERE machine_id=$1)",
+                    EXISTS(SELECT FROM pooled_machines WHERE id=$1)",
         )
         .bind(m.machine.id)
         .fetch_one(&mut *tx)
         .await?;
         if testing {
-            return Err(conflict("Retire it as a test box first."));
+            return Err(conflict("A shared test box cannot be forgotten."));
         }
         if attached {
             return Err(conflict(
@@ -232,13 +232,18 @@ impl Session<'_> {
         };
         drop(self.begin(Some(choice)).await?);
         self.progress(&format!("Checking {}", json!(m.name))).await;
+        let account = sqlx::query_scalar("SELECT account FROM test_boxes WHERE machine_id=$1")
+            .bind(m.machine.id)
+            .fetch_optional(&self.app.db)
+            .await?
+            .unwrap_or_else(|| "sf-test".into());
         manage::register(
             self.app,
             m.machine.id,
             m.machine.revision,
             manage::Registration {
                 reset: reset.into(),
-                account: "sf-test".into(),
+                account,
                 vm: vm.clone(),
                 snapshot: snapshot.clone(),
             },
@@ -246,12 +251,12 @@ impl Session<'_> {
         .await?;
         let receipt = match (vm, snapshot) {
             (Some(vm), Some(snapshot)) => format!(
-                "{} is now a snapshot test box on VM {vm}. It booted from {}, answered as sf-test with no saved credentials and room to work, and the server saved its own Fresh image. The VM is off and the box is idle.",
+                "{} is now a snapshot test box on VM {vm}. It booted from {}, answered as its account with no saved credentials and room to work, and the server saved its own Fresh image. The VM is off and the box is idle.",
                 json!(m.name),
                 json!(snapshot)
             ),
             _ => format!(
-                "{} is now a rolling test box. It answered as sf-test with no saved credentials.",
+                "{} is now a rolling test box. It answered as its account with no saved credentials.",
                 json!(m.name)
             ),
         };
@@ -300,12 +305,7 @@ impl Session<'_> {
             .iter()
             .find(|(machine, _)| *machine == id)
             .map(|(_, r)| *r)
-            .ok_or_else(|| {
-                bad(&format!(
-                    "{} is not a test box. Use register_box or adopt_box first.",
-                    json!(m.name)
-                ))
-            })?;
+            .ok_or_else(|| bad(&format!("{} is not a shared test box.", json!(m.name))))?;
         Ok((id, revision))
     }
 
@@ -318,8 +318,8 @@ impl Session<'_> {
         let (id, revision) = self.test_box_of(choice, handles)?;
         let m = self.tailnet(choice)?;
         drop(self.begin(Some(choice)).await?);
-        // Retiring only removes records. Everything else reaches the box or
-        // its VM, so the tailnet must still tag it tag:sf-test, never production.
+        // Old clients cannot retire a tagged guest. The check operation
+        // handles its own live tag and reachability report.
         if verb != BoxVerb::Retire && verb != BoxVerb::Check {
             manage::qualifies(self.app, id).await?;
         }
@@ -327,6 +327,22 @@ impl Session<'_> {
         self.progress(&format!("Working on {name}")).await;
         let receipt = match verb {
             BoxVerb::Check => format!("{name}: {}", manage::census(self.app, id).await?),
+            BoxVerb::Prepare | BoxVerb::Update | BoxVerb::Reboot | BoxVerb::CancelUpkeep => {
+                let task = match verb {
+                    BoxVerb::Prepare => upkeep::Task::Prepare,
+                    BoxVerb::Update => upkeep::Task::Update,
+                    BoxVerb::Reboot => upkeep::Task::Reboot,
+                    _ => upkeep::Task::Cancel,
+                };
+                upkeep::schedule(self.app, id, revision, task).await?;
+                if task == upkeep::Task::Cancel {
+                    format!("Cancelled pending upkeep for {name}.")
+                } else {
+                    format!(
+                        "Queued {verb:?} for {name} when idle. The host checks the result automatically. Do not poll."
+                    )
+                }
+            }
             BoxVerb::Start | BoxVerb::Stop | BoxVerb::Restart => {
                 let power = match verb {
                     BoxVerb::Start => manage::Power::Start,
@@ -337,13 +353,7 @@ impl Session<'_> {
                 format!("{name}'s VM {done}.")
             }
             BoxVerb::Reset => {
-                // What was left on a box is the server's to look at.
-                let states: &[&str] = if self.who == Who::Project {
-                    &["idle"]
-                } else {
-                    &["idle", "needs_look"]
-                };
-                manage::reset(self.app, id, revision, states).await?;
+                manage::reset(self.app, id, revision, &["idle", "needs_look"]).await?;
                 format!("Reset {name} to its Fresh image. The VM is off and the box is idle.")
             }
             BoxVerb::Recheck => match manage::recheck(self.app, id, revision).await? {

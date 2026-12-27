@@ -152,7 +152,7 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   await panel.getByRole('button', { name: /Which rule applies to column 11/ }).click()
   await picture('questions-earlier')
   await page.setViewportSize({ width: 1280, height: 800 })
-  const row = await page.locator('.split-view').getByRole('checkbox').first().boundingBox()
+  const row = await button('Mixed helpers', page.locator('.split-view')).boundingBox()
   const model = await button('Choose lead model').boundingBox()
   assert(Math.abs(row.y + row.height / 2 - model.y - model.height / 2) < 6, 'one row under the message beside the panel')
   await picture('questions-earlier-1280')

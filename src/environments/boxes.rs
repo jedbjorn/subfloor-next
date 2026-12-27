@@ -1,14 +1,25 @@
-//! Test boxes: tailnet machines agents install onto and test on. The owner
-//! marks a machine as a test box once. The host holds every lease, runs every
+//! Test boxes: tailnet machines agents install onto and test on. The live
+//! Tailscale test tag designates the shared pool. The host holds every lease, runs every
 //! command and checks the cleanup. Agents use `sc box` and never see an
 //! address, account, key or the transport.
+mod check;
 pub(crate) mod exclusion;
+#[cfg(test)]
+mod handoff_tests;
 mod images;
+pub(crate) mod inventory;
 pub(crate) mod lease;
 pub(crate) mod manage;
+#[cfg(test)]
+mod managed_tests;
+#[cfg(test)]
+mod paired_tests;
+mod queue;
 pub(crate) mod release;
+pub(crate) mod repair;
 pub(super) mod rules;
 mod snapshot;
+pub(crate) mod upkeep;
 
 pub(crate) use lease::{driver, heartbeat};
 use rules::{Viewer, may_take};
@@ -37,6 +48,8 @@ pub fn routes() -> Router<App> {
             post(force_release),
         )
         .route("/api/machines/{machine}/test-box/accept", post(accept))
+        .route("/api/machines/{machine}/test-box/recheck", post(recheck))
+        .route("/api/machines/{machine}/test-box/upkeep", post(maintain))
         .route("/api/machines/{machine}/test-box/reset", post(reset))
         .route("/api/machines/{machine}/test-box/previous", post(previous))
         .route("/api/machines/{machine}/test-box/vms", get(vms))
@@ -44,18 +57,26 @@ pub fn routes() -> Router<App> {
 }
 
 /// What a releasing agent reads when the host finds changes.
-const CLEANUP: &str = "These changes appeared on the box during your run. Remove the ones you made with sc box run, then run sc box release again. For any you believe predate you or are OS churn, say why in one line with sc box release --note. DevOps cleans up whatever is still there after that.";
+const CLEANUP: &str = "These changes appeared on the box during your run. Remove the ones you made with sc box run, then run sc box release again. For any you believe predate you or are OS churn, say why in one line with sc box release --note. The host checks again and flags unresolved changes for the owner.";
 
 #[derive(sqlx::FromRow)]
 struct Row {
     machine_id: Uuid,
     name: String,
+    platform: String,
+    capabilities: Vec<String>,
+    missing: Vec<String>,
+    live: bool,
+    online: bool,
     reset: String,
     account: String,
     state: String,
     look: Option<Value>,
-    /// DevOps cleans it, or is about to.
+    upkeep: Option<String>,
+    /// A host repair or an existing cleanup turn owns the finding.
     in_hand: bool,
+    cleanup_status: Option<String>,
+    first_login: bool,
     cleanup: Option<Value>,
     paused: bool,
     revision: i64,
@@ -79,34 +100,36 @@ struct Row {
     ready: Value,
 }
 
-async fn rows(app: &App, project: Option<Uuid>) -> sqlx::Result<Vec<Row>> {
+async fn rows<'a>(db: impl sqlx::PgExecutor<'a>, owner: bool) -> sqlx::Result<Vec<Row>> {
     sqlx::query_as::<_, Row>(
-        "SELECT b.machine_id,m.name,b.reset,b.account,b.state,b.look,b.cleanup,s.paused,b.revision,
-            coalesce(box_in_hand(b.look,s.paused),false) AS in_hand,
+        "SELECT b.machine_id,m.name,m.platform,m.capabilities,m.live,m.online,b.reset,b.account,b.state,b.look,b.cleanup,m.paused,b.revision,
+            coalesce(box_in_hand(b.look,m.paused),false) AS in_hand,b.upkeep,old.status AS cleanup_status,
+            $1 AND NOT m.paused AND EXISTS(SELECT FROM box_first_login i WHERE i.machine_id=b.machine_id) AS first_login,
+            ARRAY(SELECT tool FROM box_capability_blocks g WHERE $1 AND g.machine_id=b.machine_id ORDER BY tool) AS missing,
             l.phase,l.project_id AS holder_project,coalesce(p.name,'') AS project_name,
             coalesce(l.role,'') AS role,coalesce(c.title,'') AS title,coalesce(l.login,'') AS login,
             coalesce(l.why,'') AS why,
             coalesce(greatest(0,ceil(extract(epoch FROM l.until-now())/60)),0)::bigint AS minutes_left,
-            l.run_id,(SELECT count(*) FROM box_queue q WHERE q.machine_id=b.machine_id) AS waiting,
+            l.run_id,(SELECT count(*) FROM box_matches q WHERE q.machine_id=b.machine_id) AS waiting,
             b.domain,b.power,f.gen AS fresh_gen,extract(epoch FROM f.os_checked_at)::bigint AS fresh_since,
             (SELECT i.snapshot FROM box_images i WHERE i.machine_id=b.machine_id AND i.kind='recovery') AS recovery,
             EXISTS(SELECT FROM box_images i WHERE i.machine_id=b.machine_id AND i.kind='fresh' AND i.state='previous') AS previous,
             (SELECT coalesce(jsonb_agg(jsonb_build_object('project',i.project_id,'name',o.name,'gen',i.gen,
                 'since',extract(epoch FROM i.created_at)::bigint) ORDER BY lower(o.name),i.id),'[]')
-             FROM box_images i JOIN projects o ON o.id=i.project_id
-             WHERE i.machine_id=b.machine_id AND i.kind='ready' AND i.state='current') AS ready
+             FROM box_current_ready i JOIN projects o ON o.id=i.project_id
+             WHERE i.machine_id=b.machine_id) AS ready
          FROM test_boxes b
          LEFT JOIN box_images f ON f.machine_id=b.machine_id AND f.kind='fresh' AND f.state='current'
-            AND f.project_id IS NULL JOIN dev_machines m ON m.id=b.machine_id
+            AND f.project_id IS NULL JOIN box_pool m ON m.machine_id=b.machine_id
          JOIN machine_maintenance s ON s.machine_id=b.machine_id
+         LEFT JOIN runs old ON old.id=(b.look->>'devops')::uuid
          LEFT JOIN box_leases l ON l.machine_id=b.machine_id LEFT JOIN projects p ON p.id=l.project_id
          LEFT JOIN runs r ON r.id=l.run_id LEFT JOIN conversations c ON c.id=r.conversation_id
-         WHERE $1::uuid IS NULL OR EXISTS(SELECT FROM project_environments e
-            WHERE e.project_id=$1 AND e.machine_id=b.machine_id)
+         WHERE $1 OR m.live
          ORDER BY lower(m.name),b.machine_id",
     )
-    .bind(project)
-    .fetch_all(&app.db)
+    .bind(owner)
+    .fetch_all(db)
     .await
 }
 
@@ -131,6 +154,8 @@ fn view(row: &Row, viewer: Viewer) -> Value {
         "needs_look"
     } else if row.paused {
         "paused"
+    } else if !row.live || (!row.online && row.reset == "rolling") {
+        "offline"
     } else {
         "idle"
     };
@@ -144,9 +169,14 @@ fn view(row: &Row, viewer: Viewer) -> Value {
         }
     });
     let mut out = json!({"mode":row.reset,"state":state,"holder":holder,"waiting":row.waiting,
-        "cleanup":row.cleanup,"look":look,"revision":row.revision});
+        "platform":row.platform,"capabilities":row.capabilities,"live":row.live,"look":look,"revision":row.revision});
     if state == "needs_look" && row.in_hand {
         out["devops"] = json!(true);
+        // A pre-upgrade cleanup may still be queued or waiting for a
+        // timed retry. Share only its state, never its job or contents.
+        if let Some(status) = &row.cleanup_status {
+            out["cleanup_status"] = json!(status);
+        }
     }
     if row.reset == "snapshots" {
         out["power"] = json!(row.power.as_deref().unwrap_or("unknown"));
@@ -164,6 +194,16 @@ fn view(row: &Row, viewer: Viewer) -> Value {
         out["images"] = json!(images);
     }
     if owner {
+        if row.first_login {
+            out["first_login"] = json!(true);
+        }
+        if let Some(task) = &row.upkeep {
+            out["upkeep"] = json!(task);
+        }
+        if !row.missing.is_empty() {
+            out["missing"] = json!(row.missing);
+        }
+        out["cleanup"] = json!(row.cleanup);
         out["account"] = json!(row.account);
         if let Some(domain) = &row.domain {
             out["vm"] = json!(domain);
@@ -174,52 +214,53 @@ fn view(row: &Row, viewer: Viewer) -> Value {
     out
 }
 
-/// Add each test box's block to machines the caller already may see.
-pub async fn annotate(app: &App, machines: &mut Value, viewer: Viewer) -> sqlx::Result<()> {
-    let project = match viewer {
-        Viewer::Owner => None,
-        Viewer::Project(p) => Some(p),
-    };
-    let rows = rows(app, project).await?;
+/// Project the same redacted inventory onto both the dev targets and pool.
+/// A loan can change hands between two calls to rows().
+pub(super) fn annotate(machines: &mut Value, inventory: &[Value]) {
+    let by_id: std::collections::HashMap<_, _> = inventory
+        .iter()
+        .filter_map(|m| Some((m["id"].as_str()?, &m["box"])))
+        .collect();
     for machine in machines.as_array_mut().into_iter().flatten() {
-        let id = machine["id"].as_str().and_then(|s| Uuid::parse_str(s).ok());
-        if let Some(row) = rows.iter().find(|r| Some(r.machine_id) == id) {
-            machine["box"] = view(row, viewer);
+        if let Some(id) = machine["id"].as_str()
+            && let Some(&block) = by_id.get(id)
+        {
+            machine["box"] = block.clone();
         }
     }
-    Ok(())
 }
 
-/// The test boxes a project uses, as its members see them.
-pub(super) async fn seen(app: &App, project: Uuid) -> sqlx::Result<Vec<(Uuid, i64, Value)>> {
-    Ok(rows(app, Some(project))
+async fn visible(app: &App, viewer: Viewer) -> sqlx::Result<Vec<Value>> {
+    Ok(rows(&app.db, matches!(viewer, Viewer::Owner))
         .await?
         .iter()
         .map(|row| {
-            let mut state = view(row, Viewer::Project(project));
-            // Its history and saved images say nothing DevOps can act on.
-            for field in ["cleanup", "revision", "images"] {
-                state.as_object_mut().map(|o| o.remove(field));
-            }
-            (row.machine_id, row.revision, state)
+            json!({
+                "id":row.machine_id, "name":row.name, "platform":row.platform,
+                "box":view(row, viewer)
+            })
         })
         .collect())
 }
 
-pub fn owner() -> Viewer {
-    Viewer::Owner
+pub(super) async fn annotate_owner(app: &App, machines: &mut Value) -> sqlx::Result<()> {
+    annotate(machines, &visible(app, Viewer::Owner).await?);
+    Ok(())
 }
-pub fn project(id: Uuid) -> Viewer {
-    Viewer::Project(id)
+
+pub(super) async fn pool(app: &App, project: Uuid) -> sqlx::Result<Vec<Value>> {
+    visible(app, Viewer::Project(project)).await
 }
 
 /// One owner attention item per box that needs a look: why, nothing else.
-/// While DevOps cleans it, or is about to, nothing waits for the owner.
+/// A pending host repair or an active legacy cleanup turn owns its finding.
 pub async fn looks(app: &App) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar(
-        "SELECT coalesce(b.look->>'reason','changes') FROM test_boxes b
+        "SELECT CASE WHEN b.state='idle' THEN 'capability' ELSE coalesce(b.look->>'reason','changes') END
+         FROM test_boxes b
          JOIN machine_maintenance s ON s.machine_id=b.machine_id
-         WHERE b.state='needs_look' AND NOT box_in_hand(b.look,s.paused)
+         WHERE b.live AND ((b.state='needs_look' AND NOT box_in_hand(b.look,s.paused))
+            OR EXISTS(SELECT FROM box_capability_blocks g WHERE g.machine_id=b.machine_id))
          ORDER BY b.machine_id",
     )
     .fetch_all(&app.db)
@@ -295,6 +336,41 @@ async fn force_release(
 #[serde(deny_unknown_fields)]
 struct Accept {
     revision: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Upkeep {
+    revision: i64,
+    task: upkeep::Task,
+}
+
+async fn maintain(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Json(edit): Json<Upkeep>,
+) -> Api {
+    if login != LOCAL {
+        return Err(denied());
+    }
+    upkeep::schedule(&app, id, edit.revision, edit.task).await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+/// Check the actual guest again after a repair, without starting a chat
+/// or accepting a different baseline. Detailed findings stay on its card.
+async fn recheck(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Json(edit): Json<Accept>,
+) -> Api {
+    if login != LOCAL {
+        return Err(denied());
+    }
+    let remaining = manage::recheck(&app, id, edit.revision).await?;
+    Ok(Json(json!({"ok":remaining.is_empty()})))
 }
 
 async fn accept(
@@ -405,14 +481,27 @@ pub enum Request {
         /// image when there is one.
         #[serde(default)]
         image: Option<String>,
+        #[serde(default)]
+        platform: Option<String>,
+        #[serde(default)]
+        capabilities: Vec<String>,
         minutes: i64,
         why: String,
         request_key: Uuid,
     },
+    #[serde(rename = "box_cancel")]
+    Cancel { request_key: Uuid },
     #[serde(rename = "box_run")]
     Run {
         argv: Vec<String>,
         /// The agent's own limit. Without one the lease's end is the limit.
+        #[serde(default)]
+        timeout: Option<i64>,
+    },
+    #[serde(rename = "box_check")]
+    Check {
+        requires: String,
+        argv: Vec<String>,
         #[serde(default)]
         timeout: Option<i64>,
     },
@@ -486,11 +575,29 @@ impl Caller {
             Request::Take {
                 name,
                 image,
+                platform,
+                capabilities,
                 minutes,
                 why,
                 request_key,
-            } => self.take(name, image, minutes, why, request_key).await,
+            } => {
+                self.take(
+                    name,
+                    image,
+                    (platform, capabilities),
+                    minutes,
+                    why,
+                    request_key,
+                )
+                .await
+            }
+            Request::Cancel { request_key } => self.cancel(request_key).await,
             Request::Run { argv, timeout } => self.run(argv, timeout).await,
+            Request::Check {
+                requires,
+                argv,
+                timeout,
+            } => self.check(&worktree, requires, argv, timeout).await,
             Request::Put => self.put(&worktree).await,
             Request::Release { note } => self.release(note).await,
             Request::Extend { minutes } => self.extend(minutes).await,
@@ -500,7 +607,7 @@ impl Caller {
     }
 
     async fn list(&self) -> Api<Value> {
-        let rows = rows(&self.app, Some(self.project)).await?;
+        let rows = rows(&self.app.db, false).await?;
         let boxes: Vec<_> = rows
             .iter()
             .map(|row| {
@@ -512,192 +619,6 @@ impl Caller {
             })
             .collect();
         Ok(json!({"boxes":boxes}))
-    }
-
-    async fn take(
-        &self,
-        name: Option<String>,
-        image: Option<String>,
-        minutes: i64,
-        why: String,
-        key: Uuid,
-    ) -> Api<Value> {
-        match image.as_deref() {
-            None | Some("fresh" | "ready") => {}
-            Some(_) => return Err(bad("Ask for fresh or ready.")),
-        }
-        let why = line(&why, 80, "Use a single-line reason of up to 80 characters.")?;
-        if !(5..=rules::MAX_MINUTES).contains(&minutes) {
-            return Err(bad("Lease length must be 5–1440 minutes."));
-        }
-        let app = &self.app;
-        // A lease this run already has, in any phase.
-        if let Some((machine, phase, box_name)) = sqlx::query_as::<_, (Uuid, String, String)>(
-            "SELECT l.machine_id,l.phase,m.name FROM box_leases l JOIN dev_machines m ON m.id=l.machine_id
-             WHERE l.run_id=$1",
-        )
-        .bind(self.run)
-        .fetch_optional(&app.db)
-        .await?
-        {
-            if name
-                .as_deref()
-                .is_some_and(|n| !n.eq_ignore_ascii_case(&box_name))
-            {
-                return Err(conflict("This run already holds a test box."));
-            }
-            return Ok(match phase.as_str() {
-                "held" | "cleanup" => self.held(machine).await?,
-                "releasing" => json!({"state":"waiting","box":box_name,"position":0,
-                    "message":"The host is checking the box after your last release."}),
-                _ => json!({"state":"preparing","box":box_name}),
-            });
-        }
-        // A take the host already refused, read back by its request key.
-        if let Some(message) = sqlx::query_scalar::<_, String>(
-            "SELECT detail->>'message' FROM box_events WHERE request_key=$1 AND run_id=$2 AND kind='refused'
-             ORDER BY id DESC LIMIT 1",
-        )
-        .bind(key)
-        .bind(self.run)
-        .fetch_optional(&app.db)
-        .await?
-        {
-            return Err(conflict(fixed(&message)));
-        }
-        // An existing place in a queue: refresh it and report the position.
-        if let Some((machine, state, box_name)) = sqlx::query_as::<_, (Uuid, String, String)>(
-            "UPDATE box_queue q SET seen_until=now()+make_interval(secs=>$2) FROM test_boxes b, dev_machines m
-             WHERE q.run_id=$1 AND b.machine_id=q.machine_id AND m.id=q.machine_id
-             RETURNING q.machine_id,b.state,m.name",
-        )
-        .bind(self.run)
-        .bind(rules::HEARTBEAT_SECONDS as f64)
-        .fetch_optional(&app.db)
-        .await?
-        {
-            if state == "needs_look" {
-                sqlx::query("DELETE FROM box_queue WHERE run_id=$1")
-                    .bind(self.run)
-                    .execute(&app.db)
-                    .await?;
-                app.changed();
-                return Err(conflict(lease::NEEDS_LOOK));
-            }
-            return self.waiting(machine, &box_name).await;
-        }
-        let machine = self.choose(name.as_deref(), image.as_deref()).await?;
-        sqlx::query(
-            "INSERT INTO box_queue(machine_id,lane,holder_kind,run_id,project_id,login,role,why,minutes,request_key,seen_until,image)
-             SELECT $1,$2,'run',r.id,c.project_id,c.owner_login,c.role,$4,$5,$6,now()+make_interval(secs=>$7),
-                CASE WHEN b.reset<>'snapshots' THEN NULL
-                    WHEN $8::text IS DISTINCT FROM 'fresh' AND EXISTS(SELECT FROM box_images i WHERE i.machine_id=$1
-                        AND i.kind='ready' AND i.state='current' AND i.project_id=c.project_id) THEN 'ready'
-                    ELSE 'fresh' END
-             FROM runs r JOIN conversations c ON c.id=r.conversation_id JOIN test_boxes b ON b.machine_id=$1
-             WHERE r.id=$3",
-        )
-        .bind(machine.0)
-        .bind(rules::lane(&self.login))
-        .bind(self.run)
-        .bind(&why)
-        .bind(minutes as i32)
-        .bind(key)
-        .bind(rules::HEARTBEAT_SECONDS as f64)
-        .bind(image.as_deref())
-        .execute(&app.db)
-        .await?;
-        lease::event(
-            app,
-            machine.0,
-            "queued",
-            None,
-            Some(self.run),
-            json!({"request_key":key}),
-        )
-        .await;
-        app.changed();
-        lease::poke();
-        self.waiting(machine.0, &machine.1).await
-    }
-
-    /// Pick a box attached to this project: the named one, else an idle one,
-    /// else the one with the shortest queue. An image asks for a snapshot box.
-    async fn choose(&self, name: Option<&str>, image: Option<&str>) -> Api<(Uuid, String)> {
-        type Candidate = (Uuid, String, String, String, bool, bool, i64, bool);
-        let candidates = sqlx::query_as::<_, Candidate>(
-            "SELECT b.machine_id,m.name,b.state,b.reset,s.paused,
-                EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id),
-                (SELECT count(*) FROM box_queue q WHERE q.machine_id=b.machine_id),
-                EXISTS(SELECT FROM box_images i WHERE i.machine_id=b.machine_id AND i.kind='ready'
-                    AND i.state='current' AND i.project_id=$1)
-             FROM test_boxes b JOIN dev_machines m ON m.id=b.machine_id
-             JOIN machine_maintenance s ON s.machine_id=b.machine_id
-             JOIN project_environments e ON e.machine_id=b.machine_id AND e.project_id=$1
-             ORDER BY lower(m.name),b.machine_id",
-        )
-        .bind(self.project)
-        .fetch_all(&self.app.db)
-        .await?;
-        if candidates.is_empty() {
-            return Err(conflict("No test box is attached to this project."));
-        }
-        let candidates: Vec<_> = candidates
-            .into_iter()
-            .filter(|c| image.is_none() || c.3 == "snapshots")
-            .collect();
-        if candidates.is_empty() {
-            return Err(conflict(
-                "No snapshot test box is attached to this project.",
-            ));
-        }
-        let pick = match name {
-            Some(name) => candidates
-                .iter()
-                .find(|c| c.1.eq_ignore_ascii_case(name.trim()))
-                .ok_or_else(|| conflict("That test box is not attached to this project."))?,
-            None => {
-                let fits = |c: &&Candidate| image != Some("ready") || c.7;
-                candidates
-                    .iter()
-                    .filter(|c| c.2 == "idle" && !c.4)
-                    .filter(fits)
-                    .min_by_key(|c| (c.5 as i64) + c.6)
-                    .or_else(|| candidates.iter().find(fits))
-                    .unwrap_or(&candidates[0])
-            }
-        };
-        if image == Some("ready") && !pick.7 {
-            return Err(conflict(images::NO_READY));
-        }
-        if pick.2 == "needs_look" {
-            return Err(conflict(lease::NEEDS_LOOK));
-        }
-        if pick.4 {
-            return Err(conflict("This test box is paused."));
-        }
-        Ok((pick.0, pick.1.clone()))
-    }
-
-    async fn waiting(&self, machine: Uuid, name: &str) -> Api<Value> {
-        let waiters = sqlx::query_as::<_, (Uuid, Uuid, i16, f64, Option<Uuid>)>(
-            "SELECT id,machine_id,lane,extract(epoch FROM created_at)::float8,run_id FROM box_queue WHERE machine_id=$1",
-        )
-        .bind(machine)
-        .fetch_all(&self.app.db)
-        .await?;
-        let mine = waiters.iter().find(|w| w.4 == Some(self.run)).map(|w| w.0);
-        let list: Vec<_> = waiters
-            .iter()
-            .map(|w| rules::Waiter {
-                id: w.0,
-                machine: w.1,
-                lane: w.2,
-                created: w.3,
-            })
-            .collect();
-        let position = mine.and_then(|id| rules::position(&list, id)).unwrap_or(0);
-        Ok(json!({"state":"waiting","box":name,"position":position}))
     }
 
     async fn held(&self, machine: Uuid) -> Api<Value> {
@@ -733,7 +654,7 @@ impl Caller {
                 "notes":images::notes(ready, hours, ready && behind),"saved":saved})
         } else {
             json!({"state":"held","box":name,"minutes_left":minutes_left,"mode":"rolling",
-                "notes":["Rolling box: undo everything you create before you release it."]})
+                "notes":["Keep shared tools and OS updates. Use the loan's scratch directory or $TMPDIR for screenshots, recordings and notes. Save results to the project. Remove only this run's files, processes and temporary changes. No snapshot or confirmation is needed."]})
         };
         if let Some(layer) = layer {
             use crate::components::browser;
@@ -768,29 +689,53 @@ impl Caller {
         Ok(reply)
     }
 
+    /// Don't let a release clean and reuse the account while a command or
+    /// transfer can still write to it. Recheck the lease under this guard.
+    async fn using(&self) -> Api<(tokio::sync::OwnedRwLockReadGuard<()>, Uuid, Target, i64)> {
+        let (machine, id): (Uuid, Uuid) =
+            sqlx::query_as("SELECT machine_id,id FROM box_leases WHERE run_id=$1")
+                .bind(self.run)
+                .fetch_optional(&self.app.db)
+                .await?
+                .ok_or_else(|| conflict("This run does not hold a test box."))?;
+        let guard = lease::using(machine).await;
+        let (held, target, left) = self.lease(Some(id)).await?;
+        if held != machine {
+            return Err(conflict("This run holds another test box."));
+        }
+        Ok((guard, machine, target, left))
+    }
+
     /// The lease this run holds and can work in, with its target.
     async fn holding(&self) -> Api<(Uuid, Target, i64)> {
-        let row = sqlx::query_as::<_, (Uuid, String, String, i64)>(
-            "SELECT l.machine_id,b.account,m.address,extract(epoch FROM l.until-now())::bigint
-             FROM box_leases l JOIN test_boxes b USING (machine_id) JOIN dev_machines m ON m.id=l.machine_id
-             WHERE l.run_id=$1 AND l.phase IN ('held','cleanup')",
-        )
+        self.lease(None).await
+    }
+
+    async fn lease(&self, id: Option<Uuid>) -> Api<(Uuid, Target, i64)> {
+        let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>)>(&format!(
+            "SELECT x.machine_id,b.account,m.address,extract(epoch FROM x.until-now())::bigint,b.peer_id
+             FROM box_leases x JOIN test_boxes b USING (machine_id) JOIN dev_machines m ON m.id=x.machine_id
+             JOIN box_pool s ON s.machine_id=b.machine_id
+             WHERE x.run_id=$1 AND ($2::uuid IS NULL OR x.id=$2) AND x.phase IN ('held','cleanup') AND x.until>now() AND x.heartbeat_until>now() AND NOT s.paused AND b.live AND b.state='idle'
+               AND {}",lease::LIVE
+        ))
         .bind(self.run)
+        .bind(id)
         .fetch_optional(&self.app.db)
         .await?
         .ok_or_else(|| conflict("This run does not hold a test box."))?;
         let status = transport::status()
             .await
             .map_err(|_| conflict("Check Tailscale on the server."))?;
-        transport::device(&status, &row.2).map_err(conflict)?;
-        Ok((
-            row.0,
-            Target {
-                account: row.1,
-                address: row.2,
-            },
-            row.3,
-        ))
+        let target = Target {
+            account: row.1,
+            address: row.2,
+            peer_id: row.4,
+        };
+        if !transport::authorize(&status, &target).map_err(conflict)? {
+            return Err(conflict("The test box is offline."));
+        }
+        Ok((row.0, target, row.3))
     }
 
     /// The held box as the machine tools reach it, with what `layer` adds.
@@ -801,6 +746,8 @@ impl Caller {
             return Err(conflict("This run holds another test box."));
         }
         let prefix = self.layer(machine, &target).await?;
+        self.facts().await?;
+        self.holding().await?;
         Ok((target, prefix))
     }
 
@@ -815,14 +762,15 @@ impl Caller {
     /// layer's, and where the project's test files are.
     async fn layer(&self, machine: Uuid, target: &Target) -> Api<String> {
         let tests = self.test_files(machine, target).await?;
-        let layer = sqlx::query_scalar::<_, Option<Value>>(
-            "SELECT pack_layer FROM box_leases WHERE machine_id=$1 AND run_id=$2",
+        let (layer, rolling) = sqlx::query_as::<_, (Option<Value>, bool)>(
+            "SELECT pack_layer,b.reset='rolling' FROM box_leases JOIN test_boxes b USING(machine_id)
+             WHERE machine_id=$1 AND run_id=$2",
         )
         .bind(machine)
         .bind(self.run)
         .fetch_optional(&self.app.db)
         .await?
-        .flatten();
+        .ok_or_else(|| conflict("This run no longer holds the test box."))?;
         let browser = layer
             .as_ref()
             .and_then(|l| {
@@ -833,7 +781,8 @@ impl Caller {
                 Some(crate::components::browser::box_env(version, chrome))
             })
             .unwrap_or_default();
-        Ok(browser + &tests)
+        let cwd = if rolling { transport::ROLLING_CWD } else { "" };
+        Ok(format!("{}{cwd}{browser}{tests}", transport::SCRATCH))
     }
 
     /// The box gets the test files before the command runs, or the command
@@ -869,6 +818,15 @@ impl Caller {
     }
 
     async fn run(&self, argv: Vec<String>, timeout: Option<i64>) -> Api<Value> {
+        self.run_once(&argv, timeout, None).await
+    }
+
+    async fn run_once(
+        &self,
+        argv: &[String],
+        timeout: Option<i64>,
+        candidate: Option<&check::Candidate<'_>>,
+    ) -> Api<Value> {
         if argv.first().is_none_or(|p| p.trim().is_empty())
             || argv.len() > 256
             || argv.iter().any(|a| a.contains('\0'))
@@ -880,11 +838,18 @@ impl Caller {
             return Err(bad("Timeout must be at least 1 second."));
         }
         let outlives = || conflict("The lease ends before this timeout. Extend it first.");
-        let (machine, target, seconds_left) = self.holding().await?;
+        let (_using, machine, target, seconds_left) = self.using().await?;
         if timeout.is_some_and(|t| seconds_left < t) {
             return Err(outlives());
         }
-        let prefix = self.layer(machine, &target).await?;
+        if let Some(candidate) = candidate {
+            candidate.send(self, machine, &target).await?;
+        }
+        let mut prefix = self.layer(machine, &target).await?;
+        if let Some(candidate) = candidate {
+            candidate.verify(self).await?;
+            prefix += &format!("cd {} || exit 1; ", transport::work_dir(self.project));
+        }
         // A first send of the test files can take long: the lease is read again.
         let (held, _, seconds_left) = self.holding().await?;
         if held != machine {
@@ -894,19 +859,10 @@ impl Caller {
         if seconds_left < timeout {
             return Err(outlives());
         }
-        let command = transport::agent_command(&argv);
-        let name = sqlx::query_scalar::<_, String>("SELECT name FROM dev_machines WHERE id=$1")
-            .bind(machine)
-            .fetch_one(&self.app.db)
+        let command = transport::agent_command(argv);
+        let record = self
+            .record(machine, &crate::vault::scrub::scrub(&argv.join(" ")))
             .await?;
-        let record = super::broker::record(
-            &self.app,
-            self.run,
-            machine,
-            &name,
-            &crate::vault::scrub::scrub(&argv.join(" ")),
-        )
-        .await?;
         let ran = transport::run(
             &target,
             &format!("{prefix}{command}"),
@@ -914,14 +870,8 @@ impl Caller {
             Duration::from_secs(timeout as u64),
         )
         .await;
-        let (state, code) = match ran.as_ref().map(|r| &r.outcome) {
-            Ok(Outcome::Exited(code)) => ("exited", Some(*code)),
-            Ok(Outcome::NotStarted(_)) => ("refused", None),
-            Ok(Outcome::Uncertain) => ("lost", None),
-            Ok(Outcome::TimedOut) => ("stopped", None),
-            Err(_) => ("unanswered", None),
-        };
-        super::broker::finish(&self.app, record, state, code).await;
+        self.receipt(record, ran.as_ref().ok().map(|r| &r.outcome))
+            .await;
         let ran = ran.map_err(|_| conflict(lease::NO_ANSWER))?;
         // Output goes to the agent that asked only, scrubbed of vault values.
         let scrub = |text: String| crate::vault::scrub::scrub_owned(text);
@@ -962,17 +912,43 @@ impl Caller {
         Ok(reply)
     }
 
+    async fn record(&self, machine: Uuid, command: &str) -> sqlx::Result<i64> {
+        let name = sqlx::query_scalar::<_, String>("SELECT name FROM dev_machines WHERE id=$1")
+            .bind(machine)
+            .fetch_one(&self.app.db)
+            .await?;
+        super::broker::record(&self.app, self.run, machine, &name, command).await
+    }
+
+    async fn receipt(&self, record: i64, outcome: Option<&Outcome>) {
+        let (state, code) = match outcome {
+            Some(Outcome::Exited(code)) => ("exited", Some(*code)),
+            Some(Outcome::NotStarted(_)) => ("refused", None),
+            Some(Outcome::TimedOut) => ("stopped", None),
+            Some(Outcome::Uncertain) | None => ("lost", None),
+        };
+        super::broker::finish(&self.app, record, state, code).await;
+    }
+
     async fn put(&self, worktree: &str) -> Api<Value> {
-        let (machine, target, _) = self.holding().await?;
+        let (_using, machine, target, _) = self.using().await?;
+        sqlx::query("UPDATE box_leases SET checkout=true WHERE machine_id=$1 AND run_id=$2")
+            .bind(machine)
+            .bind(self.run)
+            .execute(&self.app.db)
+            .await?;
         let scratch = self.app.cfg.state.join("runner-scratch");
+        let record = self.record(machine, "Send checkout").await?;
         let put = transport::put(
             &target,
             std::path::Path::new(worktree),
             &scratch,
             self.project,
         )
-        .await
-        .map_err(|_| conflict("The worktree could not be sent to the box."))?;
+        .await;
+        self.receipt(record, put.as_ref().ok().map(|r| &r.outcome))
+            .await;
+        let put = put.map_err(|_| conflict("The worktree could not be sent to the box."))?;
         match put.outcome {
             Outcome::Exited(0) => Ok(json!({"state":"put",
                 "path":transport::work_dir(self.project).replace("\"$HOME", "~").replace('"', ""),
@@ -1031,7 +1007,7 @@ impl Caller {
                 "message":"Changes remain on the box. The owner will review them."}),
             lease::Released::Reset => json!({"state":"released","result":"reset"}),
             lease::Released::Blocked => json!({"state":"released","result":"needs_look",
-                "message":"The box could not be reset. DevOps will look at it."}),
+                "message":"The host could not verify the reset. The box is withheld for the owner to check."}),
         })
     }
 
@@ -1039,17 +1015,18 @@ impl Caller {
         if !(5..=rules::MAX_MINUTES).contains(&minutes) {
             return Err(bad("Lease length must be 5–1440 minutes."));
         }
-        let left = sqlx::query_scalar::<_, i64>(
-            "UPDATE box_leases SET until=least(greatest(until,now())+make_interval(mins=>$2),
-                now()+make_interval(mins=>$3)) WHERE run_id=$1 AND phase IN ('held','cleanup')
-             RETURNING ceil(extract(epoch FROM until-now())/60)::bigint",
-        )
+        self.holding().await?;
+        let left = sqlx::query_scalar::<_, i64>(&format!(
+            "UPDATE box_leases l SET until=least(greatest(until,now())+make_interval(mins=>$2),
+                now()+make_interval(mins=>$3)) WHERE run_id=$1 AND phase IN ('held','cleanup') AND NOT {}
+             RETURNING ceil(extract(epoch FROM until-now())/60)::bigint", Self::WAITING
+        ))
         .bind(self.run)
         .bind(minutes as i32)
         .bind(rules::MAX_MINUTES as i32)
         .fetch_optional(&self.app.db)
         .await?
-        .ok_or_else(|| conflict("This run does not hold a test box."))?;
+        .ok_or_else(|| conflict(Self::YIELD))?;
         self.app.changed();
         Ok(json!({"state":"held","minutes_left":left}))
     }
@@ -1057,28 +1034,4 @@ impl Caller {
 
 fn denied_box() -> crate::ApiError {
     conflict("This step does not take test boxes.")
-}
-
-/// Refusal messages are stored as the fixed sentences the host wrote; map
-/// them back so nothing but a known sentence can reach the agent.
-fn fixed(message: &str) -> &'static str {
-    const KNOWN: &[&str] = &[
-        lease::NO_ANSWER,
-        lease::NEEDS_LOOK,
-        lease::NO_CLIENT,
-        lease::NOT_LET_IN,
-        "Check Tailscale on the server.",
-        "Connect the server to Tailscale first.",
-        "The test box is not on the tailnet.",
-        "Several devices match this test box.",
-        "Production devices cannot be test boxes.",
-        "The device must carry tag:sf-test.",
-        "The test box is offline.",
-        snapshot::NO_IMAGE,
-    ];
-    KNOWN
-        .iter()
-        .find(|known| **known == message)
-        .copied()
-        .unwrap_or(lease::NO_ANSWER)
 }

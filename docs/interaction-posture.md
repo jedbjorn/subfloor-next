@@ -33,13 +33,13 @@ Some steps really do need a person. Explain the next one and how to tell it work
 
 ## Let each role finish its work
 
-- **ADM** reads the project and its environment, uses an assigned target, sets up suitable checks and demonstrates the result. It asks DevOps for a missing shared resource through the existing request, and DevOps does what can be undone without asking the owner.
-- **DevOps** knows which projects use each machine. It guides the operator through the remaining human tasks, such as sign-in, identifying a dedicated dev account and the one tap that approves a machine's host key. It uses that trust for registration, pairing, capacity checks and allocation. Keep trust tied to the machine when another project needs it.
+- **ADM** sets up and proves project checks. A request for a separate dev target goes into the server inventory only when the operator asks for one.
+- **DevOps** administers tagged guests through the host. A live test tag authorizes access inside the guest. The host handles borrowing, waiting, preparation, repair and return without a role message or backup prompt. Host key approval applies only to a separate private connection.
 - **PLN** turns an objective into a feasible plan, checks that the proposed test is possible and owns the final documentation and report after approval.
 - **DEV** implements the request, delegates within its allowance and returns a candidate for the configured checks. A small change stays small.
 - **REV** judges against the request, spec and evidence. It can pass, fail or call a stall. It looks for services with overlapping responsibilities and explains where reuse or consolidation would help. Optional improvements stay low. A reproducible material defect warrants a bounded repair. A speculative concern can be recorded without starting a loop.
 
-Roles resolve questions between themselves along a fixed chain: PLN, DEV and REV escalate to ADM, ADM to DevOps, and DevOps back to the ADM of any project. ADM writes to DEV only on the operator's word in the ADM chat. A role messages another only when it must act or needs to know, replies done when a task it was sent is done, and sends no thanks or confirmations. The host enforces who may write to whom and stops a thread that loops.
+For problems outside routine guest work, PLN, DEV and REV can escalate to ADM, ADM to DevOps, and DevOps back to the ADM of any project. ADM writes to DEV only on the operator's word in the ADM chat. A role messages another only when it must act or needs to know, replies done when a task it was sent is done, and sends no thanks or confirmations. The host enforces who may write to whom and stops a thread that loops.
 
 Each role has one target. Before anything goes into a prompt, a skill list or a tool, ask whether that role needs it to hit its own. If not, it goes to the role that does, or stays out. The system does the lifting, so an agent can keep its eye on the work.
 

@@ -12,6 +12,7 @@ import time
 
 state = Path(__file__).parent
 args = sys.argv[1:]
+trace = state / "baseline-trace"
 LIBVIRT = state / "libvirt"
 
 
@@ -147,6 +148,10 @@ def libvirt(args):
             key, snap = snapshot("--snapshotname")
             if dom.get("root"):
                 root = Path(dom["root"])
+                # Replacing a VM disk doesn't depend on whether the guest
+                # made an input directory read-only.
+                for directory, _, _ in os.walk(root):
+                    os.chmod(directory, 0o700, follow_symlinks=False)
                 shutil.rmtree(root)
                 shutil.copytree(store / key, root, symlinks=True)
             power("running" if snap["state"] == "running" else "shut off")
@@ -171,7 +176,27 @@ elif args[0] == "status":
     # Removal between the availability probe and SSH.
     if (state / "remove").exists():
         (state / "dev_ssh_config").unlink(missing_ok=True)
-    print((state / "tailnet").read_text())
+    status = (state / "tailnet").read_text()
+    # Only the two actual runner inspections count. Pool discovery also polls
+    # status and the host now fingerprints the guest before lending it.
+    arm = state / "baseline-arm"
+    if arm.exists() and trace.read_text().split() == ["status", "status"]:
+        (state / "baseline-gate").touch()
+        until = time.monotonic() + 5
+        while arm.exists() and time.monotonic() < until:
+            time.sleep(.01)
+        assert not arm.exists()
+        if (state / "baseline-offline").exists():
+            offline = json.loads(status)
+            offline["Peer"]["builder"]["Online"] = False
+            status = json.dumps(offline)
+    print(status)
+elif args[0] == "ssh":
+    script = str(state / "box-ssh")
+    os.execv(script, [script, *args])
+elif args[0] == "-G":
+    assert args[-2:] == ["--", "dev-builder"]
+    print("hostname guest.example.ts.net")
 else:
     (state / "contact").touch()
     gate = state / "hold-transport"
@@ -191,7 +216,7 @@ else:
     else:
         assert Path(args[1]) == state / "dev_ssh_config"
         assert args[-1] == "subfloor-dev-runner"
-    home = state / "guest"
+    home = (state / "guest").resolve()
     os.environ["HOME"] = str(home)
     os.environ["PATH"] = str(state / "bin") + ":/usr/bin:/bin"
     if args[-1] == "subfloor-dev-runner":
@@ -204,4 +229,12 @@ else:
         assert len(action) == 7 and all(len(pin) == 64 for pin in action[6].split(","))
     else:
         assert len(action) == 6 and action[4] in ("install", "run")
+    if trace.exists() and action[4] == "run":
+        import subprocess
+        request = sys.stdin.buffer.read()
+        operation = json.loads(request.split(b"\n", 1)[0])["operation"]
+        result = subprocess.run(action, input=request)
+        with trace.open("a") as out:
+            print(operation, file=out)
+        sys.exit(result.returncode)
     os.execv(action[0], action)

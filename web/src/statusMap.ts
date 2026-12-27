@@ -4,6 +4,7 @@
 import { mostSerious, type StatusState } from './lib/ui/status/states.ts'
 import type { JobSummary, ProjectBadge, Status as RunStatus, UnitRun, Verified } from './api'
 import type { Level } from './attention'
+import type { TestBox } from './environments'
 
 /** What a run row knows beyond its status. */
 export type RunView = {
@@ -179,8 +180,14 @@ export function packState(status: { state: string; attention: boolean }): Status
 }
 
 /** A test box. One that needs a look waits on the owner. */
-export const boxStates: Record<'idle' | 'in_use' | 'needs_look' | 'paused', StatusState> = {
-  idle: 'connected', in_use: 'working', needs_look: 'you', paused: 'waiting',
+export const boxStates: Record<'idle' | 'in_use' | 'needs_look' | 'offline' | 'paused', StatusState> = {
+  idle: 'connected', in_use: 'working', offline: 'offline', needs_look: 'you', paused: 'waiting',
+}
+
+export function boxStatus(box: TestBox): StatusState {
+  if (box.live === false) return 'warning'
+  if (box.cleanup_status === 'queued' || box.cleanup_status === 'blocked') return 'waiting'
+  return box.devops ? 'working' : boxStates[box.state]
 }
 
 /** A required or advisory check reported by GitHub. */

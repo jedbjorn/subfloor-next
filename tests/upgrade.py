@@ -160,6 +160,14 @@ def check(previous, candidate, base):
             assert original.get("inputs")==[] and not original["input_open"]
             assert original.get("jobs")==[] and original["job_wake"]=="off"
             assert not original["lead_policy"] and not original["route_reason"]
+            # Check the combined job, decision and VM schema on both cold
+            # starts. A saved version number alone cannot prove which of
+            # two migrations originally written with that number ran.
+            assert value("""SELECT result_read FROM background_jobs LIMIT 0;
+                            SELECT proposal_id FROM decision_consolidations LIMIT 0;
+                            SELECT checkout FROM box_leases LIMIT 0;
+                            SELECT peer_id FROM test_boxes LIMIT 0;
+                            SELECT revision FROM box_first_login LIMIT 0;""") == ""
             if backfill:
                 assert migration(146) == review
                 assert value("SELECT job_follow_up FROM runs WHERE prompt='Original request'") == "t"

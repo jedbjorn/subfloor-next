@@ -87,13 +87,18 @@ async fn watch_check(db: &PgPool, check: &Check) -> Result<()> {
     }
 }
 
-// Run in the scheduler's check loop, one at a time, beside the turns. The
-// host check lease orders it with the turns' checks on the same machine. No
-// turn, model or chat state is involved.
+// The single integration worker can run other checks while the host
+// repairs a guest. When the repair finishes, execute the usual authorization
+// and HEAD checks, even if the repair failed or the tag was withdrawn.
 pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx::Result<bool> {
     let check = sqlx::query_as::<_, Check>(
         "UPDATE acceptance_checks SET status='running',detail='Confirming the integrated commit…'
         WHERE id=(SELECT a.id FROM acceptance_checks a WHERE a.status='queued'
+            AND NOT EXISTS(
+                SELECT FROM box_aliases x JOIN test_boxes b ON b.machine_id=x.box_id
+                JOIN box_pool p ON p.machine_id=b.machine_id
+                WHERE x.machine_id=a.machine_id AND b.live AND b.state='needs_look'
+                  AND NOT p.paused AND box_in_hand(b.look,p.paused))
             ORDER BY a.created_at,a.id LIMIT 1 FOR UPDATE SKIP LOCKED)
         AND status='queued' RETURNING *",
     )
@@ -263,13 +268,12 @@ impl Check {
             .fetch_one(&app.db)
             .await?;
             Some(Remote {
-                db: app.db.clone(),
+                app: app.clone(),
                 machine,
                 project: self.project_id,
                 run: self.id,
                 acceptance: true,
                 revit_year: target["revit_year"].as_str().unwrap_or_default().into(),
-                state: app.cfg.state.clone(),
             })
         };
         let mut snapshot=Snapshot::stage(self.path()?,self.base()?,self.tree()?,packs,remote,bot_pr).await

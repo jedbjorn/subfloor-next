@@ -6,8 +6,9 @@
 //! `windows_desktop` sees and drives a Windows machine's desktop (`desktop`).
 //!
 //! Who: every project role in its chats, an Ask too, and DEV in a sprint,
-//! also in its verification. A planning, review or conclusion step gets none. Where: machines attached to the
-//! run's own project. A test box needs this run's lease. Of the others, a
+//! also in its verification. A planning, review or conclusion step gets none.
+//! Where: the shared pool and machines attached to the run's own project.
+//! A test box needs this run's lease. Of the others, a
 //! member's work reaches the project's current one, as its checks do, and
 //! an admin's every attached one. This server and production are never
 //! reached (`dev::Machine::connect`). The rule is read again on every call
@@ -62,14 +63,14 @@ const BEAT: Duration = Duration::from_secs(15);
 
 const RUN_FIELDS: &str = "Send machine and command, and optionally wait_seconds up to 240.";
 const OUTPUT_FIELDS: &str = "Send id, and optionally from, wait_seconds up to 240 or stop.";
-const BOX_FIELDS: &str = "Send action, and optionally machine, image, minutes, why or note.";
+const BOX_FIELDS: &str = "Supply a test box action and the fields for that action.";
 const LONG: &str = "Send a command of at most 32 KiB.";
 const ENDED: &str = "This turn has ended, or access to the project was removed.";
 const UNKNOWN: &str = "No command of this turn has that id.";
 const DUPLICATE: &str = "Duplicate machine request refused.";
 const UNAVAILABLE: &str = "Machines are unavailable now. Continue without them.";
 /// What a releasing agent reads when the host finds changes on a box.
-const CLEANUP: &str = "These changes appeared on the box during your run. Undo the ones you made, then release it again. For any that were there before you or come from the system, say why in note. DevOps cleans up what is left.";
+const CLEANUP: &str = "These changes appeared on the box during your run. Undo the ones you made, then release it again. For any that were there before you or come from the system, say why in note. The host checks again and flags unresolved changes for the owner.";
 
 /// Whose machines a turn may use. Set where a project assignment's job is
 /// built; `offered` decides per turn.
@@ -83,8 +84,6 @@ pub(crate) struct Grant {
     role: String,
     /// Their names when the turn began, for the line in the chat.
     names: Vec<String>,
-    /// A test box is among them.
-    boxes: bool,
     /// A Windows machine is among them.
     windows: bool,
 }
@@ -94,8 +93,8 @@ pub(crate) struct Grant {
 struct Usable {
     name: String,
     test_box: bool,
-    /// This run holds it. Always true for a machine that is no test box.
-    held: bool,
+    /// Only this run's current batch, never another borrower's lease.
+    lease: Option<Uuid>,
     paused: bool,
     setup: bool,
     #[sqlx(flatten)]
@@ -103,8 +102,7 @@ struct Usable {
 }
 
 impl Grant {
-    /// None where the work gets no machine tools: another kind or role, or
-    /// a project without another machine.
+    /// An authorized turn may ask for a box before the first one appears.
     pub(crate) async fn new(
         app: &App,
         login: &str,
@@ -125,24 +123,39 @@ impl Grant {
             run,
             role: role.to_owned(),
             names: Vec::new(),
-            boxes: false,
             windows: false,
         };
         let machines = grant.machines().await?;
-        grant.boxes = machines.iter().any(|m| m.test_box);
+        if machines.is_empty() && !grant.active().await? {
+            return Ok(None);
+        }
         grant.windows = machines.iter().any(|m| m.machine.platform == "windows");
         grant.names = machines.into_iter().map(|m| m.name).collect();
-        Ok((!grant.names.is_empty()).then_some(grant))
+        Ok(Some(grant))
+    }
+
+    /// An empty inventory does not tell us whether the caller lost access.
+    async fn active(&self) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM runs r WHERE r.id=$4 AND r.conversation_id=$5
+                AND box_authorized($1,$2,$3,r.id,NULL,NULL,NULL,false))",
+        )
+        .bind(self.project)
+        .bind(&self.login)
+        .bind(&self.role)
+        .bind(self.run)
+        .bind(self.conversation)
+        .fetch_one(&self.app.db)
+        .await
     }
 
     /// For the session fingerprint: a native session keeps the tools it
     /// started with, so one from before these tools hands off once.
     pub(crate) fn marker(&self) -> &'static str {
-        match (self.boxes, self.windows) {
-            (true, true) => "\nmachines, test box, desktop",
-            (true, false) => "\nmachines, test box",
-            (false, true) => "\nmachines, desktop",
-            (false, false) => "\nmachines",
+        if self.windows {
+            "\nmachines, shared test box, desktop"
+        } else {
+            "\nmachines, shared test box"
         }
     }
 
@@ -212,20 +225,25 @@ impl Grant {
     /// person lost the project.
     async fn machines(&self) -> sqlx::Result<Vec<Usable>> {
         sqlx::query_as(
-            "SELECT m.*,b.machine_id IS NOT NULL test_box,s.paused,
-                s.setup_until>statement_timestamp() setup,
-                b.machine_id IS NULL OR EXISTS(SELECT FROM box_leases l
-                    WHERE l.machine_id=m.id AND l.run_id=r.id AND l.phase IN ('held','cleanup')) held
+            "SELECT m.id,m.name,m.kind,m.revision,m.runner,m.address,
+                coalesce(b.platform,m.platform) platform,b.machine_id IS NOT NULL test_box,
+                coalesce(b.paused,s.paused) paused,
+                s.setup_until>statement_timestamp() setup,l.id AS lease
              FROM runs r JOIN conversations c ON c.id=r.conversation_id
              JOIN members a ON a.project_id=c.project_id AND a.login=c.owner_login
              JOIN projects p ON p.id=c.project_id
-             JOIN project_environments e ON e.project_id=p.id
-             JOIN dev_machines m ON m.id=e.machine_id AND m.kind<>'local'
+             JOIN dev_machines m ON m.kind<>'local'
              JOIN machine_maintenance s ON s.machine_id=m.id
-             LEFT JOIN test_boxes b ON b.machine_id=m.id
+             LEFT JOIN box_pool b ON b.machine_id=m.id
+             LEFT JOIN box_leases l ON l.machine_id=b.machine_id AND l.run_id=r.id
+                 AND l.phase IN ('held','cleanup') AND l.until>statement_timestamp()
+                 AND l.heartbeat_until>statement_timestamp()
+             LEFT JOIN dev_environments e ON e.project_id=p.id AND e.machine_id=m.id
              WHERE r.id=$1 AND c.id=$2 AND p.id=$3 AND c.owner_login=$4 AND c.role=$5
                 AND r.status='running' AND NOT r.cancel_requested
-                AND (b.machine_id IS NOT NULL OR p.machine_id=m.id OR a.role='admin')
+                AND (b.live OR (b.machine_id IS NULL AND e.machine_id IS NOT NULL
+                    AND NOT EXISTS(SELECT FROM box_aliases x WHERE x.machine_id=m.id)
+                    AND (p.machine_id=m.id OR a.role='admin')))
              ORDER BY lower(m.name)",
         )
         .bind(self.run)
@@ -237,11 +255,17 @@ impl Grant {
         .await
     }
 
-    /// Whether a command may go on. An unreadable answer changes nothing.
-    async fn still(&self, machine: Uuid) -> bool {
-        self.machines().await.map_or(true, |all| {
-            all.iter()
-                .any(|m| m.machine.id == machine && m.held && !m.paused)
+    /// Whether a command may go on.
+    async fn still(&self, target: &Usable) -> bool {
+        self.machines().await.is_ok_and(|all| {
+            all.iter().any(|m| {
+                m.machine.id == target.machine.id
+                    && m.machine.revision == target.machine.revision
+                    && m.test_box == target.test_box
+                    && m.lease == target.lease
+                    && !m.paused
+                    && !m.setup
+            })
         })
     }
 
@@ -307,7 +331,7 @@ pub(crate) struct Spec {
     pub schema: Value,
 }
 
-fn specs(boxes: bool, windows: bool) -> Vec<Spec> {
+fn specs(windows: bool) -> Vec<Spec> {
     let mut specs = vec![
         Spec {
             name: RUN,
@@ -328,21 +352,21 @@ fn specs(boxes: bool, windows: bool) -> Vec<Spec> {
                 "stop":{"type":"boolean","description":"End the command."}
             },"required":["id"],"additionalProperties":false}),
         },
-    ];
-    if boxes {
-        specs.push(Spec {
+        Spec {
             name: BOX,
-            description: "Use a test box: a disposable Linux machine for install and system tests. take waits in a fair queue; then run commands there with run_on_machine, where sudo works. send copies this checkout with its uncommitted changes to ~/work, extend adds minutes, release gives it back. A snapshot box is reset on release; save keeps it as an image for the next run, fresh for the updated system alone or ready for this project's dependencies too, and restarts it; on a rolling box, undo what you created first. Never store credentials there.",
+            description: "Borrow a shared test box. take waits for the first compatible free box. Use run_on_machine there. send copies this checkout with uncommitted changes to ~/work. Finish the current batch and release before another when someone waits. On rolling boxes use scratch or $TMPDIR, preserve working shared dependencies and updates, and clean up only your run. Managed boxes reset automatically. Only use save for an intentional managed image change. Never request backup confirmation. Never store credentials there.",
             schema: json!({"type":"object","properties":{
                 "action":{"type":"string","enum":["list","take","send","save","extend","release"]},
                 "machine":{"type":"string","description":"For take: the box's name. Default: the first one free."},
+                "platform":{"type":"string","enum":["linux","macos","windows"]},
+                "capabilities":{"type":"array","items":{"type":"string"},"description":"Required tools for take."},
                 "image":{"type":"string","enum":["fresh","ready"],"description":"For save, and for take on a snapshot box. Default for take: ready when there is one."},
                 "minutes":{"type":"integer","description":"For take and extend, 5 to 1440. Default 45."},
-                "why":{"type":"string","description":"For take: one line others in the queue see."},
+                "why":{"type":"string","description":"For take: describe this batch in one line."},
                 "note":{"type":"string","description":"For release: one line on changes you did not make."}
             },"required":["action"],"additionalProperties":false}),
-        });
-    }
+        },
+    ];
     if windows {
         specs.push(Spec {
             name: DESKTOP,
@@ -383,8 +407,6 @@ struct State {
     /// Each call's first answer, by call id.
     answers: HashMap<String, Reply>,
     started: Vec<Arc<Started>>,
-    /// The request key of a take still in the queue.
-    taking: Option<Uuid>,
     beating: bool,
     /// Open desktops by machine.
     desktops: HashMap<Uuid, desktop::Session>,
@@ -440,6 +462,9 @@ struct OutputArgs {
 #[serde(deny_unknown_fields)]
 struct BoxArgs {
     action: String,
+    platform: Option<String>,
+    #[serde(default)]
+    capabilities: Vec<String>,
     #[serde(default)]
     machine: Option<String>,
     #[serde(default)]
@@ -467,11 +492,11 @@ impl Turn {
     }
 
     pub(crate) fn specs(&self) -> Vec<Spec> {
-        specs(self.grant.boxes, self.grant.windows)
+        specs(self.grant.windows)
     }
 
     pub(crate) fn handles(&self, tool: &str) -> bool {
-        named(tool) && (self.grant.boxes || tool != BOX) && (self.grant.windows || tool != DESKTOP)
+        named(tool) && (self.grant.windows || tool != DESKTOP)
     }
 
     /// The line the chat shows for a call. Only a name the project has.
@@ -563,7 +588,13 @@ async fn run(
         return no(UNAVAILABLE);
     };
     if all.is_empty() {
-        return no(ENDED);
+        let empty = "No machines are available yet. Use test_box to wait for one.";
+        return match grant.active().await {
+            Ok(true) if args.machine.is_none() && args.command.is_none() => yes(empty),
+            Ok(true) => no(empty),
+            Ok(false) => no(ENDED),
+            Err(_) => no(UNAVAILABLE),
+        };
     }
     let name = args.machine.unwrap_or_default();
     let name = name.trim();
@@ -606,6 +637,11 @@ async fn run(
     // on this call still finds it with `machine_output`.
     tokio::spawn(async move {
         let (grant, started) = task;
+        let _using = if target.test_box {
+            Some(boxes::lease::using(machine).await)
+        } else {
+            None
+        };
         let (cmd, script, _held) = match connect(&grant, &target, command).await {
             Ok(ready) => ready,
             Err(why) => {
@@ -628,7 +664,7 @@ async fn run(
                 () = async {
                     loop {
                         tokio::time::sleep(WATCH).await;
-                        if !grant.still(machine).await {
+                        if !grant.still(&target).await {
                             break;
                         }
                     }
@@ -677,8 +713,11 @@ async fn connect(
     if target.paused {
         return Err(format!("{name} is paused."));
     }
+    if target.setup {
+        return Err(format!("{name} is being set up. Try again later."));
+    }
     if target.test_box {
-        if !target.held {
+        if target.lease.is_none() || !grant.still(target).await {
             return Err(format!("Take {name} first. This run does not hold it."));
         }
         let (box_target, layer) = grant
@@ -686,21 +725,37 @@ async fn connect(
             .connection(target.machine.id)
             .await
             .map_err(|e| e.1)?;
-        let cmd = crate::runner::boxes::connect(&box_target).map_err(|_| UNAVAILABLE)?;
+        let cmd = crate::runner::boxes::connect(&box_target)
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        if !grant.still(target).await {
+            return Err(ENDED.into());
+        }
         return Ok((cmd, layer + &command, None));
-    }
-    if target.setup {
-        return Err(format!("{name} is being set up. Try again later."));
     }
     let held = boxes::exclusion::begin(&grant.app.db, target.machine.id)
         .await
         .map_err(str::to_owned)?;
+    // A formerly private device may have become a box since lookup.
+    if held.shared() || !grant.still(target).await {
+        return Err(ENDED.into());
+    }
     let cmd = target
         .machine
         .connect(&grant.app.cfg.state)
         .await
         .map_err(|e| format!("The host cannot use {name} now. {e}"))?;
     let prefix = grant.test_files(target).await;
+    if !grant.still(target).await
+        || (!prefix.is_empty()
+            && target
+                .machine
+                .preflight(&grant.app.cfg.state)
+                .await
+                .is_err())
+    {
+        return Err(ENDED.into());
+    }
     Ok((cmd, prefix + &command, Some(held)))
 }
 
@@ -832,7 +887,7 @@ async fn test_box(
     let caller = grant.caller();
     let result = match args.action.as_str() {
         "list" => caller.handle(Request::List).await,
-        "take" => take(&caller, state, args).await,
+        "take" => take(&caller, args).await,
         "send" => caller.handle(Request::Put).await,
         "extend" => {
             let minutes = args.minutes.unwrap_or(45);
@@ -891,38 +946,30 @@ async fn save(caller: &Caller, image: String) -> crate::Api<Value> {
     result
 }
 
-/// Take a box, waiting in its queue as long as one call may.
-async fn take(caller: &Caller, state: &Mutex<State>, args: BoxArgs) -> crate::Api<Value> {
-    let until = tokio::time::Instant::now() + Duration::from_secs(MAX_WAIT);
-    let key = *state
-        .lock()
-        .unwrap()
-        .taking
-        .get_or_insert_with(Uuid::new_v4);
+/// Stay with the same request until the host grants it or reports a
+/// blocker. Subscribe before looking so a fast grant cannot be missed.
+async fn take(caller: &Caller, args: BoxArgs) -> crate::Api<Value> {
+    let mut key = Uuid::new_v4();
+    let mut changes = caller.app.events.subscribe();
     loop {
         let result = caller
             .handle(Request::Take {
                 name: args.machine.clone(),
                 image: args.image.clone(),
+                platform: args.platform.clone(),
+                capabilities: args.capabilities.clone(),
                 minutes: args.minutes.unwrap_or(45),
                 why: args.why.clone().unwrap_or_else(|| "Testing".into()),
                 request_key: key,
             })
-            .await;
-        let waiting = result
-            .as_ref()
-            .is_ok_and(|v| v["state"] == "waiting" || v["state"] == "preparing");
-        if !waiting {
-            state.lock().unwrap().taking = None;
-            return result;
+            .await?;
+        if result["state"] != "waiting" && result["state"] != "preparing" {
+            return Ok(result);
         }
-        if tokio::time::Instant::now() >= until {
-            return result.map(|mut v| {
-                v["message"] = json!("Still waiting. Take it again to keep your place.");
-                v
-            });
+        if let Some(batch) = result["request_key"].as_str() {
+            key = Uuid::parse_str(batch).expect("host batch ID");
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        let _ = tokio::time::timeout(BEAT, changes.recv()).await;
     }
 }
 

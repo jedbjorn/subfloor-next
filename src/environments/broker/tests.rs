@@ -81,7 +81,8 @@ fn a_turn_reaches_only_its_projects_machines() {
                     ('Box','tailscale','box.example.com','linux'),
                     ('Elsewhere','tailscale','elsewhere.example.com','linux');
                  INSERT INTO machine_maintenance(machine_id) SELECT id FROM dev_machines ON CONFLICT DO NOTHING;
-                 INSERT INTO test_boxes(machine_id,reset) SELECT id,'rolling' FROM dev_machines WHERE name='Box';
+                 INSERT INTO test_boxes(machine_id,reset,platform,peer_id,live,online)
+                    SELECT id,'rolling',platform,'fixture-box',true,true FROM dev_machines WHERE name='Box';
                  INSERT INTO projects(path,name,mode,dev,verify,machine_id)
                     SELECT '/nowhere/'||p,p,'small','true','true',m.id
                     FROM (VALUES ('one','Builder'),('two','Elsewhere')) v(p,n) JOIN dev_machines m ON m.name=n;
@@ -96,13 +97,19 @@ fn a_turn_reaches_only_its_projects_machines() {
         )
         .await;
 
+        // The second project has no assignment for Box. It can borrow it,
+        // but gets no access to the first project's private devices.
+        let other = grant(&app, ADMIN, "two", "DEV", "build").await.unwrap();
+        assert_eq!(other.names, ["Box", "Elsewhere"]);
+        let boxes = go(&Turn::new(&other), BOX, json!({"action":"list"})).await;
+        assert!(boxes.ok && boxes.text.contains("Box"));
         // Every project role gets them in chats, in an Ask too.
         for role in ["ADM", "PLN", "REV", "DEV"] {
             assert!(grant(&app, ADMIN, "one", role, "ask").await.is_some(), "{role}");
         }
         let admin = grant(&app, ADMIN, "one", "DEV", "build").await.unwrap();
         let member = grant(&app, MEMBER, "one", "DEV", "sprint").await.unwrap();
-        assert!(admin.boxes && admin.marker() == "\nmachines, test box, desktop");
+        assert_eq!(admin.marker(), "\nmachines, shared test box, desktop");
         let turn = Turn::new(&admin);
         let list = go(&turn, RUN, json!({})).await;
         assert_eq!(
@@ -163,6 +170,41 @@ fn a_turn_reaches_only_its_projects_machines() {
         assert_eq!(turn.replay("again"), first);
         assert_eq!(theirs.replay("again").text, DUPLICATE);
 
+        // The same guest under an older dev-target ID cannot be used as
+        // a private command route or checked alongside a pool operation.
+        use boxes::exclusion;
+        let (machine, alias): (Uuid, Uuid) = sqlx::query_as(
+            "INSERT INTO box_aliases SELECT m.id,b.machine_id FROM dev_machines m CROSS JOIN test_boxes b
+             WHERE m.name='Spare' RETURNING box_id,machine_id"
+        ).fetch_one(&app.db).await.unwrap();
+        assert_eq!(go(&turn, RUN, json!({})).await.text, members);
+        exec(&app, &format!(
+            "INSERT INTO box_leases(machine_id,holder_kind,run_id,phase,until,heartbeat_until)
+             VALUES ('{machine}','run','{}','held',now()+interval '1 minute',now()+interval '1 minute')",
+             admin.run)).await;
+        let held = admin.machines().await.unwrap().into_iter().find(|m| m.test_box).unwrap();
+        assert!(held.lease.is_some() && admin.still(&held).await);
+        assert!(exclusion::begin(&app.db, alias).await.is_err());
+        // A new lease for the same run is not permission to dispatch a
+        // command admitted under the previous lease.
+        exec(&app, "UPDATE box_leases SET id=gen_random_uuid()").await;
+        assert!(!admin.still(&held).await);
+        exec(&app, "DELETE FROM box_leases").await;
+        let check = exclusion::begin(&app.db, alias).await.unwrap();
+        assert!(exclusion::checking(machine) && exclusion::checking(alias));
+        assert_eq!(exclusion::peer(alias).as_deref(), Some("fixture-box"));
+        assert!(exclusion::begin(&app.db, machine).await.is_err());
+        drop(check);
+        let claim = boxes::lease::Claim::take(machine).unwrap();
+        assert!(exclusion::begin(&app.db, alias).await.is_err());
+        drop(claim);
+        exec(&app, &format!("UPDATE machine_maintenance SET paused=true WHERE machine_id='{alias}'")).await;
+        assert!(exclusion::begin(&app.db, machine).await.is_err());
+        exec(&app, "UPDATE machine_maintenance SET paused=false").await;
+        exec(&app, "UPDATE test_boxes SET live=false").await;
+        assert!(exclusion::begin(&app.db, alias).await.is_err());
+        assert_eq!(go(&turn, RUN, json!({})).await.text, "This project's machines: Builder (linux).");
+
         exec(&app, "UPDATE machine_maintenance SET paused=true WHERE machine_id=(SELECT id FROM dev_machines WHERE name='Builder')").await;
         let reply = go(&turn, RUN, json!({"machine":"Builder","command":"true"})).await;
         assert_eq!(reply.text, "Builder is paused.");
@@ -173,6 +215,7 @@ fn a_turn_reaches_only_its_projects_machines() {
         // The person loses the project, or the run ends: nothing is left.
         exec(&app, &format!("DELETE FROM members WHERE login='{MEMBER}'")).await;
         assert_eq!(go(&theirs, RUN, json!({})).await.text, ENDED);
+        assert!(!go(&theirs, BOX, json!({"action":"take"})).await.ok);
         exec(&app, &format!("UPDATE runs SET cancel_requested=true WHERE id='{}'", admin.run)).await;
         assert_eq!(go(&turn, RUN, json!({"machine":"Builder","command":"true"})).await.text, ENDED);
 

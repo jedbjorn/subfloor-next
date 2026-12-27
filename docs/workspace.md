@@ -8,7 +8,7 @@
 
 1. Extract the Linux package to a permanent directory and run `./scripts/subfloor setup` there. Open the address it prints, or **Subfloor Next** from your applications. Local access acts as server owner.
 2. On Welcome, **Ask DevOps** opens a chat that can walk you through setup. Choose **Check connections**. [Sign in to Codex or Claude Code](tailscale.md#pair-the-host-and-use-official-sign-in) on the host. Refresh until your chosen provider shows a connection. Claude Code warns when its sign-in ends within seven days. Choose **Sign in** on the host to renew it. Keep passwords, tokens and login codes out of chat.
-3. For a first local project, [add the repository](#add-a-project) and ask ADM to prepare its checks. For a shared dev machine, you can start in **DevOps** even before adding a project. Try “Help me connect a Linux dev VM and tell me what you need from me.”
+3. For a first local project, [add the repository](#add-a-project) and ask ADM to prepare its checks. For a shared guest, [enable tagged access](tailscale.md#test-boxes). Subfloor discovers it and handles preparation, waiting and cleanup.
 
 Leave the server running during unattended work. Closing the desktop window hides it in the tray. The tray icon is the Subfloor mark, two blue tiles over an orange one. An amber dot means **Action needed**. Open the menu for counts or a connection warning. Choose **Check in** for waiting questions across your projects. Choose **Answer in chat** to reply. A waiting lead counts in both **Running** and **Action needed**. Check **Jobs** for failed background commands. Check the host with `./scripts/subfloor status` in the installation directory.
 

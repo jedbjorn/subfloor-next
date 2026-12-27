@@ -16,6 +16,7 @@ from pathlib import Path
 import runpy
 import stat
 import sys
+import time
 
 RUNNER, HOME, LOG = sys.argv[1:4]
 home = Path(HOME)
@@ -55,7 +56,17 @@ def private_directory(info):
     return stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700
 
 
-def execute(command, cwd, env, *, stdin=None, limit=32768, timeout=900):
+def execute(command, cwd, env, *, stdin=None, limit=32768, timeout=900, end=False):
+    if command[:4] == ["pwsh", "-NoProfile", "-NonInteractive", "-File"]:
+        assert end and "echo check" in Path(command[4]).read_text(encoding="utf-8-sig")
+        assert (Path(cwd) / "calculator.py").is_file()
+        assert (Path(env["SF_TEST_FILES"]) / "private.rfa").read_bytes() == b"private sample"
+        (home / "checking").touch()
+        for _ in range(300):
+            if not (home / "hold-check").exists():
+                return 0, "verified with Windows runner"
+            time.sleep(.1)
+        raise AssertionError("Windows check did not resume")
     if command[:4] == ["pwsh", "-NoProfile", "-NonInteractive", "-Command"] and "$PSVersionTable" in command[4]:
         # The Windows add-on's own setup test, unchanged from v1.
         return 0, "7.4.0\r\ngit version 2.50.0.windows.1\r\n"

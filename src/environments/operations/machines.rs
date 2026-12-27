@@ -80,7 +80,10 @@ impl Session<'_> {
         let mut tx = self.begin(Some(choice)).await?;
         let mut admins = Vec::new();
         let mut receipt = format!("Attached {} as an inactive environment.", choice.label());
-        if let Some(q) = &self.request {
+        if choice.pooled {
+            super::super::prepare_dev(&mut tx, pid, id, &self.app.cfg.state).await?;
+            receipt = format!("Prepared {} for project dev checks.", choice.label());
+        } else if let Some(q) = &self.request {
             let m = choice.registration()?;
             let action = requests::Action::Offer {
                 id,
@@ -107,6 +110,25 @@ impl Session<'_> {
         if self.login != LOCAL && choice.settings.is_none() {
             return Err(denied());
         }
+        // A pool record can outlive its tag. Confirm the current peer
+        // before taking the guest route. Preserve explicit SSH bindings.
+        if choice.pooled && choice.trust.is_none() {
+            let registered = choice.registration()?;
+            if registered.paused && !inspect_only {
+                return Err(conflict("This test machine is paused for maintenance."));
+            }
+            if !registered
+                .machine
+                .tagged(&self.app.db, &self.app.cfg.state)
+                .await
+            {
+                return Err(conflict(
+                    "The live Tailscale test device could not be verified. Check its connection and test tag.",
+                ));
+            }
+            let tx = self.begin(Some(choice)).await?;
+            return self.commit(tx, "").await;
+        }
         if choice.trust.is_none()
             && choice
                 .registered
@@ -124,15 +146,49 @@ impl Session<'_> {
                 return Err(bad("Enroll this approved dev device first."));
             }
             let t = choice.trust.as_ref().ok_or_else(denied)?;
-            let id = Registration {
+            let registration = Registration {
                 name: choice.label().into(),
                 kind: t.kind.clone(),
                 platform: t.platform.clone(),
                 address: t.address.clone(),
                 runner: t.runner.clone(),
-            }
-            .register(&mut tx)
-            .await?;
+            };
+            let id = if choice.pooled {
+                // Reuse a blank discovery record. Never exchange an existing
+                // project's runner or change a guest in use.
+                registration.validate()?;
+                let id = sqlx::query_scalar::<_, Uuid>(
+                    "UPDATE dev_machines d SET runner=$3,name=$4,revision=d.revision+1,
+                       checked_at=NULL,observation=NULL
+                     FROM test_boxes b JOIN machine_maintenance s ON s.machine_id=b.machine_id
+                     WHERE d.id=b.machine_id AND b.live AND b.platform=d.platform
+                       AND d.address=$1 AND d.platform=$2 AND d.runner=''
+                       AND NOT s.paused AND s.setup_until<=statement_timestamp()
+                       AND b.state='idle' AND b.operation IS NULL
+                       AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=d.id)
+                       AND NOT EXISTS(SELECT FROM project_environments e WHERE e.machine_id=d.id)
+                     RETURNING d.id",
+                )
+                .bind(&t.address)
+                .bind(&t.platform)
+                .bind(&t.runner)
+                .bind(&registration.name)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| {
+                    conflict(
+                        "The guest is busy or has a dev connection. Choose its existing target.",
+                    )
+                })?;
+                if super::super::boxes::exclusion::checking(id)
+                    || super::super::boxes::lease::busy(id)
+                {
+                    return Err(conflict("Wait for the guest to finish its current work."));
+                }
+                id
+            } else {
+                registration.register(&mut tx).await?
+            };
             choice.registered=Some(sqlx::query_as::<_,Registered>(
                 "SELECT d.*,s.paused,s.pause_revision FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id WHERE d.id=$1")
                 .bind(id).fetch_one(&mut *tx).await?);
@@ -251,6 +307,25 @@ impl Session<'_> {
             .map_err(|_| conflict("Wait for host maintenance to finish."))?;
         self.register(choice, inspect_only).await?;
         let machine = &choice.registration()?.machine;
+        let _check = machine.checking(&self.app.db).await.map_err(conflict)?;
+        // A listing or read-only check never installs a runner. An explicit
+        // setup can prepare the assigned guest, then must probe the runner
+        // independently before testing add-ons or recording any success.
+        let guest = if !inspect_only && choice.pooled {
+            self.guarded(choice, async {
+                machine
+                    .prepare_tagged_probe(
+                        self.app,
+                        _check.as_ref(),
+                        self.project.as_ref().map(|p| p.id),
+                    )
+                    .await
+                    .map_err(problem)
+            })
+            .await?
+        } else {
+            None
+        };
         let inspect = || async { Ok(machine.inspect(&self.app.cfg.state).await) };
         let mut probe = self.guarded(choice, inspect()).await?;
         if !inspect_only
@@ -263,6 +338,9 @@ impl Session<'_> {
             self.install(choice, t).await?;
             probe = self.guarded(choice, inspect()).await?;
         }
+        super::super::boxes::lease::finish_probe(self.app, guest)
+            .await
+            .map_err(problem)?;
         if probe["busy"] == true {
             return Err(conflict(
                 "The dev machine is busy. Check it again after current work finishes.",

@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import testbox
 
 
 def exercise(h, project, fresh):
@@ -21,8 +22,13 @@ def exercise(h, project, fresh):
     config.chmod(0o600)
     subprocess.run(["scripts/subfloor-dev-runner", "--pair", vm], check=True,
                    env={"PATH": os.environ["PATH"], "HOME": str(h.state / "dev-home")})
-    for target in (project["machine_id"], vm):
-        assert h.cli("machine", "check", target)["observation"]["runner"]
+    assert h.cli("machine", "check", project["machine_id"])["observation"]["runner"]
+    missing = h.cli("machine", "check", vm)["observation"]
+    assert not missing["runner"] and "identity" in missing["detail"], missing
+    # As in bridge.py, compare historical observations while this target
+    # is private. A live shared guest cannot be offered as a private machine.
+    historical = json.dumps({"available": True, "runner": True, "tools": ["linux"]})
+    h.sql(f"UPDATE dev_machines SET observation='{historical}',checked_at=now() WHERE id='{vm}'")
     h.cli("env", "configure", other, vm, "--revision", "1", "--pack", "linux", "--activate",
           "--verify", "echo private-other", "--live-drive", "echo private-scenario")
     h.cli("machine", "pause", paused, "--revision", "1", "--pause-revision", "1",
@@ -40,13 +46,15 @@ def exercise(h, project, fresh):
               SELECT chat.id,'build','private-prompt',p.dev,p.verify,p.machine_id,p.environment_revision,'running'
               FROM chat,projects p WHERE p.id='{other}'""")
     held = h.sql(f"SELECT to_jsonb(r) FROM runs r WHERE machine_id='{vm}'")
-    # DevOps answers the machine request by itself. Nothing else uses a model.
-    used = """SELECT count(*) FROM model_usage u
-              WHERE NOT EXISTS (SELECT FROM ops_requests q WHERE q.run_id=u.run_id AND q.started_by IS NOT NULL)"""
+    # Comparing machines and answering a request never start a model turn.
+    used = "SELECT count(*) FROM model_usage"
     usage = h.sql(used)
     fixture = dict(project=pid, other=other, guest=h.USER, repo=str(h.repo),
                    vm=vm, spare=spare, local=project["machine_id"], check=h.CHECK)
     subprocess.run(["node", "tests/bridge.mjs", str(h.port), json.dumps(fixture)], check=True)
+    assert testbox.designate(h, "linux-dev") == vm
+    observed = h.cli("machine", "check", vm)["observation"]
+    assert observed["runner"] and "linux" in observed["tools"], observed
     assert h.sql(used) == usage
     assert h.sql(f"SELECT to_jsonb(r) FROM runs r WHERE machine_id='{vm}'") == held
     assert h.wait_for(previous, "verified") == previous

@@ -19,7 +19,7 @@ export type Snapshot = {
   observation: {
     available: boolean | null; runner: boolean; live_drive?: boolean; named_checks?: boolean; tools: string[]; detail: string
     runner_version?: string; pack_versions?: Record<string, number>; revit_years?: string[]
-    setup_test?: boolean; test_packs?: string[]
+    setup_test?: boolean; test_packs?: string[]; can_prepare?: boolean
     components?: Record<string, { version: string | null; desktop: string; elevated: boolean }>
   } | null
 }
@@ -38,19 +38,28 @@ export type Machine = Snapshot & {
   id: string; name: string; kind: Kind; platform: Platform; address: string; revision: number
   paused: boolean; pause_note: string; box?: TestBox; components?: ComponentLine[]
 }
+export const guestTasks = { prepare: 'Guest setup', update: 'Package update', reboot: 'Guest restart' } as const
+type GuestTask = keyof typeof guestTasks
 /** A machine agents install onto and test on. Holder detail follows the privacy rule. */
 export type TestBox = {
   mode: 'rolling' | 'snapshots'
-  state: 'idle' | 'in_use' | 'needs_look' | 'paused'
+  state: 'idle' | 'in_use' | 'needs_look' | 'paused' | 'offline'
+  live?: boolean; capabilities?: string[]; platform?: string; upkeep?: GuestTask
+  /** Owner only. Waiting requests with no other compatible guest. */
+  missing?: string[]
   holder: null | { other: true; minutes_left: number } |
     { other?: undefined; role: string; title: string; why: string; minutes_left: number; project?: string; login?: string }
   waiting: number
-  cleanup: { result: keyof typeof cleanupWords; at: number } | null
+  cleanup: { result: keyof typeof cleanupWords; at: number; upkeep?: GuestTask } | null
   look: null | { reason: keyof typeof lookWords; residue?: string[]; more?: number
-    credentials?: string[]; note?: string | null; operation?: string; at?: number }
+    credentials?: string[]; note?: string | null; operation?: string; at?: number
+    repair?: 'working' | 'blocked'; upkeep?: GuestTask }
   revision: number
-  /** It needs a look, and DevOps is on it. */
+  /** A host repair or an unfinished cleanup from a previous version owns the finding. */
   devops?: boolean
+  cleanup_status?: 'queued' | 'blocked' | 'running'
+  /** The owner can correct the guessed account before the first loan. */
+  first_login?: boolean
   account?: string
   /** Snapshot boxes only: last seen power and the image a take starts from. */
   power?: keyof typeof powerWords
@@ -64,29 +73,42 @@ export type TestBox = {
 
 export const boxModes = { rolling: 'Rolling', snapshots: 'Snapshots' } as const
 
+/** Distinguish an unavailable prerequisite from cleanup after a loan. */
+export function setupIssue(box: TestBox) {
+  return box.state === 'needs_look' && !!box.look && ['access', 'setup', 'capability'].includes(box.look.reason)
+}
+
 /** The one state line on a test box card. */
 export function boxState(box: TestBox) {
+  if (box.live === false) return 'Test tag not verified'
   const h = box.holder
   if (box.state === 'in_use' && h) {
     return h.other ? 'Another project · ' + h.minutes_left + ' min left'
       : ['In use', h.role, h.title, h.minutes_left + ' min left'].filter(Boolean).join(' · ')
   }
-  if (box.state === 'needs_look' && box.devops) return 'DevOps is cleaning it'
-  return { idle: 'Idle', needs_look: 'Needs a look', paused: 'Paused', in_use: 'In use' }[box.state]
+  if (box.state === 'needs_look' && box.devops && box.cleanup_status) {
+    return { queued: 'Cleanup queued', blocked: 'Cleanup waiting to retry', running: 'Cleanup running' }[box.cleanup_status]
+  }
+  if (box.look?.upkeep && box.devops) return guestTasks[box.look.upkeep] + ' in progress'
+  if (setupIssue(box)) return box.devops ? 'Preparing test box' : 'Setup needs attention'
+  if (box.state === 'needs_look' && box.devops) return 'Cleanup pending'
+  return { idle: 'Idle', offline: 'Offline', needs_look: 'Needs a look', paused: 'Paused', in_use: 'In use' }[box.state]
 }
 
 const cleanupWords = { clean: 'Last cleanup passed', left: 'Last run left changes', credentials: 'Saved credentials found',
   unreachable: 'Could not check after the last run', accepted: 'Accepted as normal', reset: 'Reset to its image',
   unknown: 'Reset outcome unknown', reset_failed: 'Reset refused', no_answer: 'No answer after a reset',
   no_client: 'Could not connect after a reset', not_let_in: 'Connection refused after a reset' } as const
-export const lookWords = { changes: 'Box left changes after a run.', credentials: 'Box has saved credentials.',
+export const lookWords = { access: 'Check the test box connection.', capability: 'A required capability is missing.',
+  setup: 'Guest setup needs attention.',
+  changes: 'Box left changes after a run.', credentials: 'Box has saved credentials.',
   unreachable: 'The host could not check the box after a run.', unknown: 'The host could not confirm the last reset.',
   reset_failed: 'The last reset was refused.', no_answer: 'The box did not answer after a reset.',
   no_client: 'The server could not start its connection to the box. The server log has the reason.',
   not_let_in: 'The box refused the connection after a reset. Check its Tailscale SSH rule and account.' } as const
 export const powerWords = { off: 'Off', running: 'On', paused: 'Paused', unknown: 'Power unknown' } as const
 /** Reasons a snapshot box waits for the owner's Reset now. */
-export const resetReasons = ['unknown', 'reset_failed', 'no_answer', 'no_client', 'not_let_in'] as const
+export const resetReasons = ['unknown', 'reset_failed', 'no_answer', 'no_client', 'not_let_in', 'access', 'setup', 'capability'] as const
 
 export function ago(seconds: number, now: number) {
   const minutes = Math.max(0, Math.round((now / 1000 - seconds) / 60))
@@ -94,7 +116,9 @@ export function ago(seconds: number, now: number) {
 }
 
 export function boxCleanup(box: TestBox, now: number) {
-  return box.cleanup ? cleanupWords[box.cleanup.result] + ' · ' + ago(box.cleanup.at, now) + ' ago' : ''
+  if (!box.cleanup) return ''
+  const action = box.cleanup.upkeep
+  return (action ? guestTasks[action] + ' verified' : cleanupWords[box.cleanup.result]) + ' · ' + ago(box.cleanup.at, now) + ' ago'
 }
 
 /** The images line of a snapshot box, e.g. "Fresh 3 h · Ready 2 d". The owner sees whose Ready it is. */
@@ -106,7 +130,31 @@ export function boxImages(box: TestBox, now: number) {
 /** Dev runner hints and actions apply to a test box only when it is also used for dev. */
 export function forDev(m: Machine & { runner?: string; selected?: number; active?: boolean; has_runner?: boolean }) {
   if (!m.box) return true
-  return Boolean(m.observation?.runner || m.runner || m.selected || m.active || (m.has_runner && m.kind !== 'local'))
+  return Boolean(m.observation?.runner || m.runner || m.selected || m.active !== undefined || (m.has_runner && m.kind !== 'local'))
+}
+
+export function sharedRunner(m: Machine) {
+  return m.kind === 'tailscale' && !!m.box?.live && (m.platform === 'linux' || m.platform === 'macos')
+}
+
+/** A saved runner observation can outlive the boot that produced it. */
+export function offBetweenRuns(m: Machine) {
+  const b = m.box
+  return !!b?.live && b.mode === 'snapshots' && b.state === 'idle' && b.power === 'off'
+}
+
+/** Before the first probe, an explicit SSH alias already sets has_runner.
+ * A managed guest may be off until Test setup boots it. */
+export function needsSharedRunner(target: Environment) {
+  const probe = target.observation
+  if (!sharedRunner(target)) return false
+  if (probe?.runner) return target.platform === 'linux' && probe.can_prepare === true
+  return probe?.can_prepare ?? (!target.has_runner && (!probe || (probe.available === false && offBetweenRuns(target))))
+}
+
+export function runnerSetup(target: Environment) {
+  return target.observation?.runner ? target.observation.detail
+    : 'Test setup prepares and checks the runner on this shared machine.'
 }
 type SetupTest = {
   status: 'passed' | 'failed' | 'unknown'; checked_at: string; machine_revision: number
@@ -126,7 +174,7 @@ export type Environment = Machine & PackSettings & {
 }
 export type Assignments = { in_flight: number; queued: number; follow_ups: number }
 export type ServerMachine = Machine & Assignments & {
-  runner: string; pause_revision: number; selected: number
+  pooled?: boolean; runner: string; pause_revision: number; selected: number
   projects: (Assignments & PackSettings & { id: string; name: string; active: boolean; attached: boolean })[]
 }
 export interface Pack {
@@ -141,6 +189,7 @@ export interface MachineRequest extends Pick<Registration, 'platform'> {
 export type Match = { id: string; missing: string[] | null; recommended: boolean }
 export type PendingRequest = MachineRequest & { matches: Match[] }
 export interface Inventory {
+  boxes: (Pick<Machine, 'id' | 'name' | 'platform'> & { box: TestBox })[]
   environments: Environment[]; packs: Pack[]; request: MachineRequest | null; request_revision: number
 }
 export interface Fleet { as_of: string; machines: ServerMachine[]; requests: PendingRequest[]; packs: Pack[] }

@@ -239,8 +239,10 @@ impl Session<'_> {
         let rows = sqlx::query_as::<_, Row>(
             "SELECT d.id,left(d.name,64),d.kind,d.platform,d.kind='local' OR d.runner<>'',
                 (extract(epoch FROM now()-d.checked_at)/86400)::bigint,(d.observation->>'runner')::boolean,
-                s.paused,(SELECT count(*) FROM project_environments e WHERE e.machine_id=d.id),
-                b.reset,b.state,(extract(epoch FROM now()-b.checked_at)/86400)::bigint,
+                s.paused,(SELECT count(*) FROM dev_environments e WHERE e.machine_id=d.id),
+                b.reset,CASE WHEN NOT b.live THEN 'test tag unverified'
+                  WHEN NOT b.online AND b.reset='rolling' AND b.state='idle' THEN 'offline'
+                  WHEN b.state='needs_look' THEN 'needs a look' ELSE b.state END,(extract(epoch FROM now()-b.checked_at)/86400)::bigint,
                 EXISTS(SELECT FROM box_leases l WHERE l.machine_id=d.id)
              FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
              LEFT JOIN test_boxes b ON b.machine_id=d.id ORDER BY d.kind<>'local',lower(d.name) LIMIT 64",
@@ -260,10 +262,8 @@ impl Session<'_> {
                     ": {mode} test box, {}, census {}",
                     if r.12 {
                         "in use"
-                    } else if r.10.as_deref() == Some("needs_look") {
-                        "needs a look"
                     } else {
-                        "idle"
+                        r.10.as_deref().unwrap_or("unknown")
                     },
                     ago(r.11)
                 );
@@ -282,6 +282,7 @@ impl Session<'_> {
                 );
             }
             let _ = match r.8 {
+                _ if r.9.is_some() => write!(line, ", shared test pool, {} selected for dev", r.8),
                 0 => write!(line, ", no project attached"),
                 1 => write!(line, ", 1 project attached"),
                 n => write!(line, ", {n} projects attached"),

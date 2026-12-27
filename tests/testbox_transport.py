@@ -58,7 +58,20 @@ with (HERE / "ssh.log").open("a") as log:
     log.write(json.dumps([user, host, command]) + "\n")
 env = {"HOME": str(home), "USER": user, "SF_BOX_ROOT": str(root), "LANG": "C.UTF-8",
        "PATH": f"{root}/fakebin:/usr/bin:/bin"}
-drop = root / ".drop"
+if (root / "test-path").is_dir():
+    env["PATH"] = f"{root}/fakebin:{root}/test-path"
+missing = root / ".missing-sandbox"
+if missing.exists() and command.endswith(" tagged"):
+    # One real status response with the capabilities the Linux runner loses
+    # when /usr/bin/bwrap is absent. Leave the host's own tools untouched.
+    result = subprocess.run(["/bin/sh", "-c", command], cwd=home, env=env, stdin=sys.stdin,
+                            check=True, stdout=subprocess.PIPE)
+    probe = json.loads(result.stdout)
+    assert probe["ready"] and probe["setup_test"] and probe["platform"] == "linux"
+    missing.unlink()
+    print(json.dumps(dict(probe, live_drive=0, setup_test=False, test_packs=[])))
+    sys.exit(0)
+drop = root / (".drop-check" if "echo once" in command else ".drop")
 if drop.exists():
     # The connection dies while the command runs: it ran once, the host
     # never sees it finish.

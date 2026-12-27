@@ -43,14 +43,16 @@ static GIVEN: LazyLock<Mutex<HashMap<(Uuid, Uuid), Given>>> = LazyLock::new(Defa
 
 /// The list a machine gets: every file of the project, so that it keeps no
 /// other, each marked with whether this work needs it.
-fn list(set: &Set, send: &[String]) -> Result<Vec<u8>> {
+fn list(set: &Set, send: &[String], checking: bool) -> Result<Vec<u8>> {
     let wanted: HashSet<&str> = set.wanted.iter().map(|f| f.path.as_str()).collect();
     let files: Vec<Value> = set
         .files
         .iter()
         .map(|f| json!([f.path, f.size, f.sha256, wanted.contains(f.path.as_str())]))
         .collect();
-    Ok(serde_json::to_vec(&json!({"files":files,"send":send}))?)
+    Ok(serde_json::to_vec(
+        &json!({"files":files,"send":send,"checking":checking}),
+    )?)
 }
 
 /// Give a paired dev machine the files a checkout of `tree` in `repo` needs
@@ -77,10 +79,11 @@ pub(crate) async fn to_runner(
     };
     let _one = alone(machine.id).await;
     let key = (machine.id, project.id);
+    let checking = run.is_none();
     let Some(set) = project.checks(repo, tree).await? else {
         GIVEN.lock().unwrap().remove(&key);
         if holds_copy(project, machine.id).await? {
-            let none = serde_json::to_vec(&json!({"files":[],"send":[]}))?;
+            let none = serde_json::to_vec(&json!({"files":[],"send":[],"checking":checking}))?;
             machine
                 .sync_files(state, project.id, none, &[])
                 .await
@@ -93,7 +96,7 @@ pub(crate) async fn to_runner(
         supported,
         "{name} cannot get this project's test files: its dev runner is too old. Replace subfloor-dev-runner on the dev account with this server's scripts/subfloor-dev-runner, then check the machine."
     );
-    let asked = list(&set, &[])?;
+    let asked = list(&set, &[], checking)?;
     let digest = super::hex(&Sha256::digest(&asked));
     if run.is_some()
         && let Some(given) = GIVEN.lock().unwrap().get(&key)
@@ -145,12 +148,43 @@ pub(crate) async fn to_runner(
         objects.push((project.object(sha256), u64::try_from(file.size)?));
     }
     let reply = machine
-        .sync_files(state, project.id, list(&set, &send)?, &objects)
+        .sync_files(state, project.id, list(&set, &send, checking)?, &objects)
         .await
         .with_context(failed)?;
     let path = ready(&reply).with_context(failed)?;
     given(&path);
     Ok(Some(path))
+}
+
+/// The native runner's empty list discards the project view and every
+/// staged object under the runner slot. Keep records until it confirms.
+pub(crate) async fn clear_windows(app: &crate::App, machine: &Machine) -> Result<()> {
+    let _one = alone(machine.id).await;
+    let copies = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT f.machine_id,f.project_id FROM test_file_copies f
+         JOIN box_aliases a ON a.machine_id=f.machine_id
+         WHERE a.box_id=(SELECT box_id FROM box_aliases WHERE machine_id=$1)",
+    )
+    .bind(machine.id)
+    .fetch_all(&app.db)
+    .await?;
+    for (id, project) in copies {
+        ensure!(
+            id == machine.id,
+            "Another Windows runner on this guest still holds Test files."
+        );
+        GIVEN.lock().unwrap().remove(&(id, project));
+        let none = serde_json::to_vec(&json!({"files":[],"send":[],"checking":true}))?;
+        let reply = machine
+            .sync_files(&app.cfg.state, project, none, &[])
+            .await?;
+        ensure!(
+            reply["ready"] == true && reply["path"] == "" && reply["missing"] == json!([]),
+            "The Windows runner could not confirm removal of its Test files."
+        );
+        forget_copy(&Project::of(app, project), id).await?;
+    }
+    Ok(())
 }
 
 async fn holds_copy(project: &Project, machine: Uuid) -> sqlx::Result<bool> {
@@ -198,8 +232,8 @@ fn size(bytes: u64) -> String {
     }
 }
 
-/// Where a test box keeps a project's test files: in the account's cache,
-/// which the box's cleanup check leaves alone.
+/// A test box keeps its copy only for the lease. The host clears this
+/// cache at handoff, including copies left by older versions.
 fn box_folder(project: Uuid) -> String {
     format!(
         "$HOME/.cache/subfloor/test-files/{}",
@@ -207,12 +241,39 @@ fn box_folder(project: Uuid) -> String {
     )
 }
 
+/// Each send can follow a guest command. Check the staging directories
+/// again before reading, writing or removing files. Run in a subshell so
+/// a failed check cannot hide the host's exit marker.
+fn staging(folder: &str, body: &str) -> String {
+    let staging = transport::STAGING;
+    format!(
+        r#"(
+set -eu
+{staging}
+d="{folder}"
+sf_dir "$d"
+sf_dir "$d/s"
+sf_dir "$d/files"
+if ! command -v sha256sum >/dev/null; then sha256sum() {{ shasum -a 256; }}; fi
+{body}
+)"#
+    )
+}
+
+const REMOVE: &str = r#"
+if [ -d "$d" ]; then
+    find "$d" -type d -exec chmod u+w {} +
+    rm -rf -- "$d"
+fi
+"#;
+
 /// Reads `sha256<tab>wanted<tab>path` lines: drops what the project no longer
 /// has, hashes what this work needs and names what is missing. With nothing
 /// missing, the folder `files` then holds exactly what is wanted, read-only.
-const CHECK: &str = r#"set -eu
+const CHECK: &str = r#"
 mkdir -p "$d/s"
 cd "$d"
+rm -f -- list
 cat > list
 tab=$(printf '\t')
 for f in s/*; do
@@ -222,6 +283,7 @@ done
 missing=0
 while IFS=$tab read -r sha take path; do
     [ "$take" = 1 ] || continue
+    [ ! -L "s/$sha" ]
     if [ -f "s/$sha" ] && [ "$(sha256sum < "s/$sha" | cut -c1-64)" = "$sha" ]; then continue; fi
     rm -f -- "s/$sha"
     echo "missing $sha"
@@ -231,7 +293,7 @@ if [ "$missing" = 1 ]; then
     df -Pk . | awk 'NR==2 {print "free " $4}'
     exit 0
 fi
-if [ -d files ]; then chmod -R u+w files; rm -rf files; fi
+if [ -d files ]; then find files -type d -exec chmod u+w {} +; rm -rf files; fi
 mkdir files
 while IFS=$tab read -r sha take path; do
     [ "$take" = 1 ] || continue
@@ -243,12 +305,14 @@ echo ready
 "#;
 
 /// Reads `sha256 size` lines, each followed by the file's bytes.
-const RECEIVE: &str = r#"set -eu
+const RECEIVE: &str = r#"
 cd "$d/s"
+rm -f -- part
 while read -r sha size; do
     head -c "$size" > part
     [ "$(sha256sum < part | cut -c1-64)" = "$sha" ]
     chmod 444 part
+    [ ! -L "$sha" ] && [ ! -d "$sha" ] || exit 1
     mv -f part "$sha"
 done
 "#;
@@ -306,15 +370,14 @@ async fn sync_box(
     let folder = box_folder(project.id);
     let Some(set) = project.checks(repo, tree).await? else {
         if holds_copy(project, machine).await? {
-            let script = format!(
-                "d=\"{folder}\"; [ ! -d \"$d\" ] || {{ chmod -R u+w \"$d\" && rm -rf -- \"$d\"; }}"
-            );
+            let script = staging(&folder, REMOVE);
             let ran = transport::exec(target, &script, vec![], 4096, SHORT).await?;
             ensure!(
                 ran.outcome == Outcome::Exited(0),
                 "{name} did not remove the project's test files."
             );
-            forget_copy(project, machine).await?;
+            // Keep the staging record until handoff. A run that had private
+            // inputs must not publish Fresh, even after removing them.
         }
         return Ok(None);
     };
@@ -337,8 +400,7 @@ async fn sync_box(
         })
         .collect();
     let failed = || format!("{name} did not get this project's test files.");
-    // In a subshell, so that its `exit` cannot hide the host's marker.
-    let check = format!("(\nd=\"{folder}\"\n{CHECK})");
+    let check = staging(&folder, CHECK);
     let wait = Duration::from_secs(900);
     // Recorded first: a copy cut off half way is still one to remove later.
     record_copy(project, machine).await?;
@@ -379,7 +441,7 @@ async fn sync_box(
         size(needed),
         size(free)
     );
-    let receive = format!("(\nd=\"{folder}\"\n{RECEIVE})");
+    let receive = staging(&folder, RECEIVE);
     let wait = Duration::from_secs(900 + (needed >> 20));
     let ran = transport::exec_files(target, &receive, &files, 4096, wait).await?;
     ensure!(ran.outcome == Outcome::Exited(0), failed());
@@ -389,4 +451,37 @@ async fn sync_box(
         failed()
     );
     Ok(Some(OnBox { path, holds }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink, process::Command};
+
+    #[test]
+    fn guest_cannot_redirect_a_later_send_or_removal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let folder = box_folder(Uuid::nil());
+        let run = |body| {
+            Command::new("/bin/sh")
+                .args(["-c", &staging(&folder, body)])
+                .env_clear()
+                .env("HOME", &home)
+                .env("PATH", "/usr/bin:/bin")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        assert!(run(CHECK));
+        let dir = home.join(".cache/subfloor/test-files/000000000000");
+        fs::remove_dir(dir.join("s")).unwrap();
+        fs::write(home.join("part"), "keep").unwrap();
+        symlink(&home, dir.join("s")).unwrap();
+        for operation in [CHECK, RECEIVE, REMOVE] {
+            assert!(!run(operation));
+        }
+        assert_eq!(fs::read(home.join("part")).unwrap(), b"keep");
+    }
 }

@@ -1,11 +1,11 @@
 // Run only through integration.py --testbox-ui on the disposable local host.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, json] = process.argv.slice(2)
-const { project } = JSON.parse(json)
+const { project, missingSandbox } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
 const server = local + '/?project=' + project + '&tab=admin&admin=Server'
 const environments = local + '/?project=' + project + '&tab=admin&admin=Environments'
@@ -36,7 +36,7 @@ async function theme(value) {
   await page.reload()
   await page.waitForFunction(t => document.documentElement.dataset.theme === t, value)
 }
-let boxName = 'Test box'
+let boxName = 'box1'
 const block = () => page.getByRole('region', { name: 'Test box ' + boxName, exact: true })
 async function noOverflow() {
   const wide = await page.locator('main, article, section').evaluateAll(rows =>
@@ -74,18 +74,61 @@ try {
     const message = page.getByLabel('Message DevOps')
     await message.waitFor()
     await page.waitForFunction(() => document.querySelector('textarea[aria-label="Message DevOps"]')?.value)
-    assert.equal(await message.inputValue(), 'Test box Test box has changes left after a run. Help me clean it up.')
+    assert.equal(await message.inputValue(), 'Test box box1 has changes left after a run. Help me clean it up.')
     await page.goto(server)
     await block().getByRole('button', { name: 'Accept as normal' }).click()
     await block().getByText('Idle', { exact: true }).waitFor()
     await block().getByText(/^Accepted as normal · \d+ min ago$/).waitFor()
     console.log('✓ Needs a look shows the review and both choices; Accept returns the box to Idle')
-  } else if (phase === 'register') {
-    boxName = 'Snap box'
+  } else if (phase === 'setup') {
     await page.goto(server)
-    const machine = page.getByRole('article', { name: 'Snap box', exact: true })
-    await machine.getByRole('button', { name: 'Use as test box' }).click()
-    const form = page.getByRole('region', { name: 'Use Snap box as a test box' })
+    const card = block()
+    await card.getByText('Setup needs attention', { exact: true }).waitFor()
+    await card.getByText('Start the guest network service.', { exact: true }).waitFor()
+    assert.equal(await card.getByRole('button', { name: /Accept as normal|Clean up with DevOps/ }).count(), 0)
+    await views('setup')
+    await card.getByRole('button', { name: 'Check again' }).click()
+    await card.getByText('Idle', { exact: true }).waitFor()
+    await card.getByText('Guest maintenance', { exact: true }).click()
+    assert.equal(await card.getByLabel('Guest maintenance action').inputValue(), 'prepare')
+    await page.setViewportSize(phone)
+    await noOverflow()
+    await card.getByRole('button', { name: 'Run when idle' }).click()
+    await card.getByText(/^Guest setup verified/).waitFor()
+    console.log('✓ Setup shows one direct check, with no chat or change acceptance')
+  } else if (phase === 'account') {
+    boxName = 'bench'
+    await page.goto(server)
+    await block().getByRole('button', { name: 'Change box account' }).click()
+    const form = page.getByRole('region', { name: 'Use bench as a test box' })
+    assert.equal(await form.getByLabel('Reset').count(), 0)
+    const input = form.getByLabel('Box account')
+    assert.equal(await input.inputValue(), 'sf-test')
+    await input.fill('tester')
+    await form.getByRole('button', { name: 'Save' }).click()
+    await form.waitFor({ state: 'detached' })
+    console.log('✓ A blocked first request can continue with the correct account')
+  } else if (phase === 'managed-repair') {
+    boxName = 'box2'
+    await page.goto(server)
+    const card = block()
+    await card.getByText('Check the package source.', { exact: true }).waitFor()
+    assert.equal(await card.getByRole('button', { name: /Accept as normal|Clean up with DevOps|Check again/ }).count(), 0)
+    await card.getByRole('button', { name: 'Reset now' }).click()
+    await card.getByText('Idle', { exact: true }).waitFor({ timeout: 60000 })
+    console.log('✓ A managed repair failure offers direct recovery with no chat')
+  } else if (phase === 'register') {
+    boxName = 'box2'
+    await page.goto(server)
+    const machine = page.getByRole('article', { name: 'box2', exact: true })
+    await machine.getByRole('button', { name: 'Edit machine' }).click()
+    const edit = page.getByRole('dialog')
+    await edit.getByText(/Leave this blank to use the shared box account/).waitFor()
+    await edit.getByLabel('Dev runner SSH alias (optional)').fill('private-dev')
+    await edit.getByText(/For a private dev connection/).waitFor()
+    await edit.getByRole('button', { name: 'Cancel' }).click()
+    await machine.getByRole('button', { name: 'Configure test box' }).click()
+    const form = page.getByRole('region', { name: 'Use box2 as a test box' })
     await form.getByLabel('Reset').selectOption('snapshots')
     await form.getByLabel('VM', { exact: true }).locator('option', { hasText: 'testbox1 · Off' }).waitFor({ state: 'attached' })
     await form.getByLabel('VM', { exact: true }).selectOption('testbox1')
@@ -107,17 +150,55 @@ try {
     await card.getByText('VM testbox1 · recovery clean', { exact: true }).waitFor()
     await views('snapshots-idle')
     // A box that is not used for dev shows no dev runner hints or actions.
-    const article = page.getByRole('article', { name: 'Snap box', exact: true })
+    const article = page.getByRole('article', { name: 'box2', exact: true })
+    await article.getByText('Off between runs', { exact: true }).waitFor()
+    await article.getByText(/The host starts this guest automatically/).waitFor()
     assert.doesNotMatch(await article.innerText(), /Pair a dev runner|Runner setup|Runner version/)
     await page.goto(environments)
     await block().getByText('Fresh 3 h · Off', { exact: true }).waitFor()
-    const env = page.getByRole('article', { name: 'Snap box', exact: true })
+    const env = page.getByRole('article', { name: 'box2', exact: true })
     assert.equal(await env.getByRole('button', { name: 'Use for dev' }).count(), 0)
     assert.doesNotMatch(await env.innerText(), /Pair a dev runner|Runner setup|VM testbox1/)
     await views('snapshots-member')
+    await page.getByRole('button', { name: 'Add environment' }).click()
+    const formDev = page.getByRole('dialog')
+    const shared = formDev.locator('option', { hasText: 'box1 · Shared test machine' })
+    await formDev.getByLabel('Machine').selectOption(await shared.getAttribute('value'))
+    await formDev.getByText(/The machine stays shared/).waitFor()
+    await formDev.getByRole('button', { name: 'Add environment' }).click()
+    const dev = page.getByRole('article', { name: 'box1', exact: true })
+      .filter({ has: page.getByRole('button', { name: 'Use for dev' }) })
+    await dev.getByRole('button', { name: 'Use for dev' }).waitFor()
+    await dev.getByText(/Test setup prepares and checks it on this guest/).waitFor()
+    await dev.getByText('Online on Tailscale', { exact: true }).waitFor()
+    assert.doesNotMatch(await dev.innerText(), /Pair a dev runner|Runner setup|SSH host key/)
+    await dev.getByRole('button', { name: 'Manage add-ons' }).click()
+    const linux = page.getByRole('article', { name: 'Linux', exact: true })
+    await linux.getByRole('button', { name: 'Add Linux' }).click()
+    await formDev.getByText(/Test setup prepares and checks the runner/).waitFor()
+    assert.doesNotMatch(await formDev.innerText(), /Install tools separately|did not report support|pair the runner/)
+    await formDev.getByRole('button', { name: 'Add Linux' }).click()
+    await linux.getByText(/Test setup prepares and checks the runner/).waitFor()
+    await linux.getByRole('button', { name: 'Test setup' }).click()
+    await linux.getByText('Test passed', { exact: true }).waitFor({ timeout: 60000 })
+    await page.goto(environments)
+    await dev.getByRole('button', { name: 'Check box1' }).waitFor()
+    writeFileSync(missingSandbox, '')
+    await dev.getByRole('button', { name: 'Check box1' }).click()
+    await dev.getByText(/Test setup can restore Bubblewrap/).waitFor()
+    await dev.getByRole('button', { name: 'Linux', exact: true }).click()
+    await linux.getByText(/Test setup can restore Bubblewrap/).waitFor()
+    await linux.getByRole('button', { name: 'Test setup' }).click()
+    await linux.getByText('Test passed', { exact: true }).waitFor({ timeout: 60000 })
+    await page.goto(environments)
+    await dev.getByRole('button', { name: 'Detach' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Detach environment' }).click()
+    await dev.waitFor({ state: 'detached' })
+    await page.getByRole('region', { name: 'Test box box1', exact: true }).waitFor()
+    console.log('✓ A shared guest can keep optional project dev checks and stays in the pool after detaching')
     console.log('✓ The owner adopts a snapshot from the live lists; the card shows image age and power, no dev hints')
   } else if (phase === 'unknown') {
-    boxName = 'Snap box'
+    boxName = 'box2'
     await page.goto(server)
     const card = block()
     await card.getByText('Needs a look', { exact: true }).waitFor()

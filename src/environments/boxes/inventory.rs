@@ -1,0 +1,286 @@
+//! Live designation is the authority. These records keep a stable machine
+//! for leases, existing settings and images, even while the tag is absent.
+use super::{exclusion, lease};
+use crate::{App, environments::Tx, runner::boxes as transport};
+use serde_json::Value;
+use tokio::sync::Mutex;
+use uuid::Uuid;
+
+static SCAN: Mutex<()> = Mutex::const_new(());
+
+/// Serialize observations so an older result cannot reinstate a withdrawn
+/// tag. No guest operation or first-contact probe is needed to join.
+pub(crate) async fn refresh(app: &App) -> sqlx::Result<()> {
+    let _scan = SCAN.lock().await;
+    let status = transport::status().await.unwrap_or_default();
+    if reconcile(&app.db, &status).await? {
+        app.changed();
+        lease::poke();
+    }
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct Machine {
+    id: Uuid,
+    address: String,
+    peer_id: Option<String>,
+    box_id: Option<Uuid>,
+    configured: bool,
+}
+
+struct Guest<'a> {
+    id: &'a str,
+    name: &'a str,
+    address: &'a str,
+    platform: &'static str,
+    online: bool,
+}
+
+pub(super) fn platform(node: &Value) -> &'static str {
+    match node["OS"]
+        .as_str()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "darwin" | "macos" => "macos",
+        "linux" => "linux",
+        "windows" => "windows",
+        _ => "unknown",
+    }
+}
+
+fn guest<'a>(status: &'a Value, node: &'a Value) -> Option<Guest<'a>> {
+    let address = transport::route(node)?;
+    let id = transport::identity(status, address).ok()?;
+    let platform = platform(node);
+    let name = node["HostName"]
+        .as_str()
+        .filter(|s| crate::environments::identifier(s) && s.len() <= 120)
+        .unwrap_or_else(|| address.split('.').next().unwrap_or(address));
+    Some(Guest {
+        id,
+        name,
+        address,
+        platform,
+        online: node["Online"] == true,
+    })
+}
+
+async fn reconcile(db: &sqlx::PgPool, status: &Value) -> sqlx::Result<bool> {
+    let _gate = exclusion::gate().await;
+    let mut tx = db.begin().await?;
+    let machines = sqlx::query_as::<_, Machine>(
+        "SELECT m.id,m.address,b.peer_id,a.box_id,b.machine_id IS NOT NULL AS configured
+         FROM dev_machines m LEFT JOIN test_boxes b ON b.machine_id=m.id
+         LEFT JOIN box_aliases a ON a.machine_id=m.id WHERE m.kind='tailscale'
+         ORDER BY configured DESC, EXISTS(SELECT FROM projects WHERE machine_id=m.id) DESC,
+                  m.runner<>'' DESC,m.id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut by_peer = std::collections::HashMap::<_, Vec<_>>::new();
+    for machine in &machines {
+        // A reused address still counts as a conflict for the new node.
+        // Only a genuinely absent name may follow its prior binding.
+        let current = transport::identity(status, &machine.address)
+            .ok()
+            .or_else(|| {
+                let found =
+                    transport::binding(status, &machine.address, machine.peer_id.as_deref())
+                        .ok()?;
+                found["ID"].as_str()
+            });
+        if let Some(peer) = current {
+            by_peer.entry(peer).or_default().push(machine);
+        }
+    }
+    let peers = status["Peer"]
+        .as_object()
+        .into_iter()
+        .flat_map(|p| p.values());
+    let mut active = Vec::new();
+    let mut changed = false;
+    for node in peers.filter_map(|node| guest(status, node)) {
+        let aliases = by_peer.remove(node.id).unwrap_or_default();
+        let machine = match canonical(&machines, &aliases, node.id) {
+            Choice::Existing(id) => id,
+            Choice::New => create(&mut tx, &node).await?,
+            Choice::Conflict => continue,
+        };
+        active.push(machine);
+        changed |= observe(&mut tx, &node, machine, &aliases).await?;
+    }
+    changed |= sqlx::query(
+        "UPDATE test_boxes SET live=false,online=false
+         WHERE live AND NOT (machine_id=ANY($1))",
+    )
+    .bind(&active)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        != 0;
+    tx.commit().await?;
+    Ok(changed)
+}
+
+#[derive(Debug, PartialEq)]
+enum Choice {
+    Existing(Uuid),
+    New,
+    Conflict,
+}
+
+// The existing binding wins over aliases, then an existing box over a dev
+// target. An address reused by another peer must not inherit the binding.
+// Withhold conflicting records rather than losing a managed configuration.
+fn canonical(all: &[Machine], aliases: &[&Machine], peer: &str) -> Choice {
+    let bound = all.iter().find(|m| m.peer_id.as_deref() == Some(peer));
+    let chosen = bound.or_else(|| aliases.first().copied());
+    let Some(machine) = chosen else {
+        return Choice::New;
+    };
+    if !aliases.iter().any(|a| a.id == machine.id)
+        || aliases.iter().any(|m| {
+            m.box_id.is_some_and(|id| id != machine.id)
+                || m.peer_id.as_deref().is_some_and(|id| id != peer)
+                || m.configured && m.id != machine.id
+                || m.box_id.is_none() && exclusion::checking(m.id)
+        })
+    {
+        return Choice::Conflict;
+    }
+    Choice::Existing(machine.id)
+}
+
+async fn create(tx: &mut Tx<'_>, guest: &Guest<'_>) -> sqlx::Result<Uuid> {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "WITH added AS (
+            INSERT INTO dev_machines(id,name,kind,address,platform)
+            SELECT $1,CASE WHEN EXISTS(SELECT FROM dev_machines WHERE lower(name)=lower($2))
+                THEN left($2,110)||' '||left($1::uuid::text,8) ELSE $2 END,
+                'tailscale',$3,$4 RETURNING id
+         ) INSERT INTO machine_maintenance(machine_id) SELECT id FROM added",
+    )
+    .bind(id)
+    .bind(guest.name)
+    .bind(guest.address)
+    .bind(guest.platform)
+    .execute(&mut **tx)
+    .await?;
+    Ok(id)
+}
+
+async fn observe(
+    tx: &mut Tx<'_>,
+    guest: &Guest<'_>,
+    id: Uuid,
+    aliases: &[&Machine],
+) -> sqlx::Result<bool> {
+    let updated = sqlx::query(
+        "INSERT INTO test_boxes(machine_id,reset,peer_id,live,online,platform)
+         VALUES($1,'rolling',$2,true,$3,$4)
+         ON CONFLICT(machine_id) DO UPDATE SET peer_id=$2,live=true,online=$3,platform=$4
+         WHERE (test_boxes.peer_id,test_boxes.live,test_boxes.online,test_boxes.platform)
+            IS DISTINCT FROM ($2,true,$3,$4)",
+    )
+    .bind(id)
+    .bind(guest.id)
+    .bind(guest.online)
+    .bind(guest.platform)
+    .execute(&mut **tx)
+    .await?;
+    let mut ids: Vec<_> = aliases
+        .iter()
+        .filter(|m| m.box_id.is_none())
+        .map(|m| m.id)
+        .collect();
+    if aliases.is_empty() {
+        ids.push(id);
+    }
+    if !ids.is_empty() {
+        sqlx::query("INSERT INTO box_aliases(machine_id,box_id) SELECT unnest($1::uuid[]),$2")
+            .bind(&ids)
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(updated.rows_affected() != 0 || !ids.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_db::Cluster;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn upgrade_preserves_targets_and_binds_the_actual_guest_once() {
+        let Some(cluster) = Cluster::start() else {
+            eprintln!("inventory upgrade skipped: PostgreSQL server tools are not installed");
+            return;
+        };
+        let db = cluster.pool("postgres").await;
+        let mut old = sqlx::migrate!();
+        old.migrations.to_mut().retain(|m| m.version < 148);
+        old.run(&db).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO dev_machines(name,kind,address,platform) VALUES
+                ('Test','tailscale','guest.example.ts.net','linux'),
+                ('Builder','tailscale','100.64.1.1','linux'),
+                ('Private','tailscale','home','macos');
+             INSERT INTO machine_maintenance(machine_id) SELECT id FROM dev_machines WHERE kind='tailscale';
+             INSERT INTO test_boxes(machine_id,reset,account,domain,hypervisor_id)
+                SELECT m.id,'snapshots','custom','vm',l.id FROM dev_machines m CROSS JOIN dev_machines l
+                WHERE m.name='Test' AND l.kind='local';
+             INSERT INTO projects(path,name,mode,dev,verify,machine_id)
+                SELECT '/no-repo','First','small','Builder','check',id FROM dev_machines WHERE name='Builder';
+             INSERT INTO project_environments(project_id,machine_id,verify)
+                SELECT p.id,m.id,'check' FROM projects p CROSS JOIN dev_machines m"
+        ).execute(&db).await.unwrap();
+        sqlx::migrate!().run(&db).await.unwrap();
+
+        let mut status = json!({"BackendState":"Running","Self":{"ID":"here"},"Peer":{
+            "one":{"ID":"guest","HostName":"guest","DNSName":"guest.example.ts.net.","TailscaleIPs":["100.64.1.1"],
+                   "OS":"Linux","Tags":["tag:sf-test"],"Online":false},
+            "two":{"ID":"new","HostName":"new","DNSName":"new.example.ts.net.","OS":"Darwin",
+                   "Tags":["tag:sf-test"],"Online":true},
+            "three":{"ID":"other","HostName":"home","Tags":[]},
+            "four":{"ID":"prod","HostName":"prod","Tags":["tag:sf-test","tag:prod"]},
+            "five":{"ID":"here","HostName":"server","Tags":["tag:sf-test"]}
+        }});
+        assert!(reconcile(&db, &status).await.unwrap());
+        assert!(!reconcile(&db, &status).await.unwrap());
+        let intact:bool = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM test_boxes)=2
+                AND (SELECT count(*) FROM project_environments)=4
+                AND (SELECT count(*) FROM dev_environments)=3
+                AND EXISTS(SELECT FROM test_boxes WHERE peer_id='new' AND reset='rolling'
+                     AND platform='macos' AND live AND online AND checked_at IS NULL)
+                AND EXISTS(SELECT FROM projects p JOIN dev_machines m ON m.id=p.machine_id
+                     JOIN box_aliases a ON a.machine_id=m.id JOIN test_boxes b ON b.machine_id=a.box_id
+                     WHERE m.name='Builder' AND p.verify='check' AND b.peer_id='guest' AND b.live
+                     AND NOT b.online AND b.reset='snapshots' AND b.account='custom' AND b.domain='vm')"
+        ).fetch_one(&db).await.unwrap();
+        assert!(intact);
+        let live = async || {
+            sqlx::query_scalar::<_, bool>("SELECT live FROM test_boxes WHERE peer_id='guest'")
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        };
+        status["Peer"]["one"]["Tags"] = json!([]);
+        assert!(reconcile(&db, &status).await.unwrap());
+        assert!(!live().await);
+        status["Peer"]["one"]["Tags"] = json!(["tag:sf-test"]);
+        status["Peer"]["one"]["ID"] = json!("impostor");
+        assert!(!reconcile(&db, &status).await.unwrap());
+        assert!(!live().await);
+        status["Peer"]["one"]["ID"] = json!("guest");
+        status["Peer"]["one"]["DNSName"] = json!("renamed.example.ts.net.");
+        assert!(reconcile(&db, &status).await.unwrap());
+        assert!(live().await);
+    }
+}

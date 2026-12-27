@@ -81,14 +81,6 @@ def closed(folder):
         folder.chmod(0o700)
 
 
-def drop(folder):
-    """A machine's copy, read-only as its folders are."""
-    for path in [folder, *folder.rglob("*")]:
-        if path.is_dir():
-            path.chmod(0o700)
-    shutil.rmtree(folder)
-
-
 def server_pid(h):
     """The server itself, which the start script may have started as a child."""
     found = [h.daemon.pid]
@@ -104,10 +96,6 @@ def peak(pid):
     """The most memory the process has held, in bytes."""
     line = next(l for l in Path(f"/proc/{pid}/status").read_text().splitlines() if l.startswith("VmHWM:"))
     return int(line.split()[1]) * 1024
-
-
-def objects(folder):
-    return {p.name: p.stat().st_mtime_ns for p in folder.iterdir()} if folder.is_dir() else {}
 
 
 def exercise(h, project, fresh):
@@ -336,16 +324,18 @@ def exercise(h, project, fresh):
     state = h.state
     old = state.parent / "old-runner"
     ssh = state.parent / "paired-ssh"
-    ops, slow = state.parent / "files-ops", state.parent / "slow-send"
+    pool = state / "fixture-boxes"
+    guest = pool / "boxes/devbox.example.ts.net/home/sfdev"
+    ops = state.parent / "files-ops"
     files_ops = lambda: ops.read_text().splitlines() if ops.exists() else []
     ssh.write_text(f"""#!/usr/bin/python3
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys
 from pathlib import Path
 if "-G" in sys.argv:
     print("hostname devbox")
     sys.exit(0)
 command, runner = sys.argv[-1], {str(h.ROOT / "scripts/subfloor-dev-runner")!r}
-os.environ["HOME"] = {str(state / "dev-home")!r}
+os.environ["HOME"] = {str(guest)!r}
 if command != "subfloor-dev-runner":
     os.execv("/bin/sh", ["sh", "-c", command])
 data = sys.stdin.buffer.read()
@@ -355,18 +345,6 @@ if header["operation"] == "files":
     sent = len(json.loads(rest[:header["bytes"]])["send"])
     with open({str(ops)!r}, "a") as log:
         log.write(f"files {{sent}}\\n")
-    slow = Path({str(slow)!r})
-    if sent and slow.exists():
-        # A large first send: its bytes arrive with time between them.
-        slow.unlink()
-        proc = subprocess.Popen([runner], stdin=subprocess.PIPE)
-        at = len(line) + 1 + header["bytes"] + 1
-        proc.stdin.write(data[:at])
-        proc.stdin.flush()
-        time.sleep(3)
-        proc.stdin.write(data[at:])
-        proc.stdin.close()
-        sys.exit(proc.wait())
 found = subprocess.run([runner], input=data, stdout=subprocess.PIPE)
 if Path({str(old)!r}).exists():
     found.stdout = found.stdout.replace(b'"test_files": 1, ', b'')
@@ -380,65 +358,41 @@ sys.exit(found.returncode)
     h.launch()
     limits = Path(f"/proc/{server_pid(h)}/limits").read_text()
     assert re.search(r"Max open files\s+1024\s", limits), limits
-    guest = state / "dev-home"
     config = state / "dev_ssh_config"
     config.write_text("fixture only")
     config.chmod(0o600)
     peer = api(env_path(), {"action": "register", "machine": {
         "kind": "tailscale", "name": "Dev guest", "platform": "linux",
         "address": "devbox", "runner": "runner-fixture"}})["id"]
-    subprocess.run(["scripts/subfloor-dev-runner", "--pair", peer],
-                   env={"PATH": "/usr/bin:/bin", "HOME": str(guest)}, check=True)
     copy = guest / ".sf-tests" / pid[:8]
     paired = f'{h.CHECK}\n{READS}\necho at=$SF_TEST_FILES\nls "$SF_TEST_FILES"\n{measure("paired-check")}'
     configure(peer, paired, f"{drive} && {measure('paired-drive')}", packs=["linux"])
+    assert testbox.designate(h, "devbox") == peer
+    subprocess.run(["scripts/subfloor-dev-runner", "--pair", peer],
+                   env={"PATH": "/usr/bin:/bin", "HOME": str(guest)}, check=True)
     done = run(**sprint)
     measured("paired-check", "paired-drive")
     assert "read-the-test-files" in done["verification"] and f"at={copy / 'files'}" in done["verification"]
     assert "Remote dev check" in done["verification"]
     driven(done)
-    first = objects(copy / "s")
-    assert set(first) == {sha(DOOR), sha(WINDOW), sha((work / "samples/big model.rvt").read_bytes())}
-    assert (copy / "files/fams/Door.rfa").stat().st_mode & 0o222 == 0
-    print("✓ A paired runner's verification and Live drive read them, read only", flush=True)
+    assert "files 3" in files_ops() and not copy.exists(), files_ops()
+    print("✓ A paired runner reads private inputs read-only in a check and Live drive, then clears both copies",
+          flush=True)
 
-    # Only what changed is sent; what was removed leaves the machine; a
-    # changed copy is replaced.
+    # A previous interrupted transfer cannot supply a spoiled or obsolete
+    # input. A later check gets fresh content even on the same machine.
     put(h, pid, "fams/Window.rfa", b"window v2", replace=True)
     api(base + "?path=samples", {}, method="DELETE")
     door = copy / "s" / sha(DOOR)
-    os.chmod(door, 0o600)
+    door.parent.mkdir(parents=True)
     door.write_text("spoiled on the machine")
-    configure(peer, paired, packs=["linux"])
-    run()
-    second = objects(copy / "s")
-    assert set(second) == {sha(DOOR), sha("window v2")}, second
-    assert door.read_text() == DOOR and second[sha(DOOR)] != first[sha(DOOR)], "replaced"
-    assert not (copy / "files/samples").exists() and (copy / "files/fams/Window.rfa").read_text() == "window v2"
-    run()
-    assert objects(copy / "s") == second, "nothing sent again"
-    print("✓ Only changed files are sent, removed ones leave the machine, a changed copy is replaced", flush=True)
-
-    # An agent's own command on the paired machine: hashed once a run, and
-    # again only when the files changed.
-    before = len(files_ops())
-    seen = turn("MACHINE_RUN")
-    for ok, said in seen["machine"]:
-        assert ok and DOOR in said and "exit code 0" in said, seen["machine"]
-    assert "later" in seen["machine"][2][1] and "later" not in seen["machine"][1][1], seen["machine"]
-    assert files_ops()[before:] == ["files 0", "files 0", "files 1"], files_ops()[before:]
-    print("✓ An agent's command on a paired machine reads them; unchanged, the next one sends and hashes nothing",
-          flush=True)
-
-    # Two commands while the machine gets them for the first time.
-    drop(copy)
-    slow.touch()
-    before = len(files_ops())
-    seen = turn("TWO")
-    for ok, said in seen["two"]:
-        assert ok and DOOR in said and "exit code 0" in said and "not set" not in said, seen["two"]
-    assert not slow.exists() and files_ops()[before:] == ["files 0", "files 2"], files_ops()[before:]
-    print("✓ A second command waits for the first send and finds everything there", flush=True)
+    configure(peer, paired + '\ntest ! -e "$SF_TEST_FILES/samples"\n'
+              'test "$(cat "$SF_TEST_FILES/fams/Window.rfa")" = "window v2"', packs=["linux"])
+    for _ in range(2):
+        before = len(files_ops())
+        run()
+        assert files_ops()[before:] == ["files 0", "files 2"] and not copy.exists(), files_ops()[before:]
+    print("✓ A changed file replaces the old copy and removed inputs stay gone on repeated checks", flush=True)
 
     # Many small files, with the server at the usual limit of 1024 open files.
     many = work / "many"
@@ -471,6 +425,31 @@ sys.exit(found.returncode)
     seen = turn("")
     assert seen["folder"] is None and seen["told"] == [], seen
     print("✓ A project without test files has no variable, no line, and no copy left on the machine", flush=True)
+
+    # A Local project borrows this same guest. Commands share the copy
+    # inside one loan, including an addition between two commands.
+    assert "Added 2" in sf("add", pid, str(fams))
+    log = pool / "ssh.log"
+    sent = lambda: sum("head -c" in line for line in log.read_text().splitlines())
+    private = guest.with_name("sf-test") / ".cache/subfloor/test-files"
+    before = sent()
+    seen = turn("MACHINE_RUN")
+    for ok, said in seen["machine"]:
+        assert ok and DOOR in said and "exit code 0" in said, seen["machine"]
+    assert "later" in seen["machine"][2][1] and "later" not in seen["machine"][1][1], seen["machine"]
+    assert sent() == before + 2 and not private.exists()
+    print("✓ During one loan, agent commands reuse unchanged files and send the new one", flush=True)
+
+    # Two commands while the machine gets them for the first time.
+    slow = pool / "slow-send"
+    slow.touch()
+    before = sent()
+    seen = turn("TWO")
+    for ok, said in seen["two"]:
+        assert ok and DOOR in said and "exit code 0" in said and "not set" not in said, seen["two"]
+    assert not slow.exists() and sent() == before + 1 and not private.exists()
+    api(base + "?path=fams", {}, method="DELETE")
+    print("✓ A second command waits for the first send and finds everything there", flush=True)
 
     windows(h, state.parent / "windows-home")
     box(h, project, fresh, sf, work, local, configure)
@@ -535,13 +514,24 @@ def box(h, project, fresh, sf, work, local, configure):
     h.stop()
     testbox.install(h)
     h.launch()
-    machine = api(f"projects/{pid}/environments", {"action": "register", "machine": {
-        "name": "Test box", "kind": "tailscale", "address": testbox.BOX, "platform": "linux"}})["id"]
-    api(f"machines/{machine}/test-box", {"revision": 1})
+    machine = testbox.discovered(h, testbox.BOX)
     held = testbox.Box(h, machine, pid, fresh["id"])
     assert "Added 2" in sf("add", pid, str(work / "fams"))
     assert "Added 1500" in sf("add", pid, str(work / "many"))
+    assert "Added 1" in sf("add", pid, str(work / "samples"))
+    other = os.urandom(2 * MIB)
+    put(h, held.other, "other.bin", other)
     configure(local, h.CHECK)
+    cache = held.home / ".cache"
+    cache.mkdir()
+    (cache / "shared-tool").write_text("current")
+    disk = lambda: {p.relative_to(held.root): p.stat().st_size for p in held.root.rglob("*") if p.is_file()}
+    baseline = disk()
+    # A guest copy from before the upgrade, with no server-side record.
+    legacy = cache / "subfloor/test-files/0123456789ab/s/old"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(os.urandom(2 * MIB))
+    legacy.parent.chmod(0o500)
     (held.folder / "slow-send").touch()
     run = held.start("testfiles")
     try:
@@ -551,6 +541,9 @@ def box(h, project, fresh, sf, work, local, configure):
         raise
     out = first["first"]["output"]["stdout"].split("\n")
     folder = held.home / ".cache/subfloor/test-files" / pid.replace("-", "")[:12]
+    assert not legacy.exists()
+    model = (work / "samples/big model.rvt").read_bytes()
+    assert (folder / "files/samples/big model.rvt").read_bytes() == model
     assert out[0] == DOOR and out[1] == str(folder / "files") and "fams" in out, out
     for both in first["both"]:
         assert both["exit"] == 0 and DOOR in both["output"]["stdout"], first["both"]
@@ -568,5 +561,30 @@ def box(h, project, fresh, sf, work, local, configure):
     assert sent() == 1, "nothing is sent again"
     assert second["release"]["result"] == "clean", second["release"]
     held.finished(run)
-    print("✓ A test box gets 1502 files within 1024 open files, once for two commands at once, read only, "
-          "and drops a removed one; its cleanup check stays clean", flush=True)
+    print("✓ A test box gets 1503 files within 1024 open files, once for two commands at once, read only, "
+          "and drops a removed one", flush=True)
+
+    def next_project():
+        assert not folder.parent.exists() and disk() == baseline
+        assert (h.state / "test-files/objects" / sha(model)).read_bytes() == model
+        run = held.start("nextproject", held.other)
+        held.record("nextproject")
+        copies = list(folder.parent.glob("*/s/*"))
+        assert len(copies) == 1 and copies[0].read_bytes() == other
+        assert "Door.rfa" not in json.dumps(held.view(held.other))
+        (held.signals / "go").touch()
+        held.finished(run)
+        assert not folder.parent.exists() and disk() == baseline
+
+    next_project()
+    run = held.start("testcancel")
+    held.record("testcancel")
+    assert (cache / "subfloor/scratch/tmp/private").read_bytes() == model
+    api(f"runs/{run['id']}/cancel", {})
+    h.wait_for(run, "cancelled")
+    held.until(lambda: not held.lease(), "cleanup on cancellation")
+    assert held.owner()["box"]["state"] == "idle"
+    next_project()
+    assert not (held.folder / "libvirt/calls.log").exists()
+    print("✓ Rolling release and cancellation clear all private files before the next project; no disk growth, "
+          "restore or loss of original data and shared tools.", flush=True)

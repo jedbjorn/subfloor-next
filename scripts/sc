@@ -67,6 +67,10 @@ def box(args):
         result = ask("box_list", {})
     elif action == "take":
         body = {"minutes":args.minutes, "why":args.why, "request_key":str(uuid.uuid4())}
+        if args.platform:
+            body["platform"] = args.platform
+        if args.capability:
+            body["capabilities"] = args.capability
         if args.box:
             body["name"] = args.box
         if args.image:
@@ -77,7 +81,13 @@ def box(args):
             result = ask("box_take", body)
             if result["state"] == "held":
                 break
+            # A resumed wait belongs to the original batch. Waiting for an
+            # earlier lease to finish releasing has no new request yet.
+            request = result.pop("request_key", None)
+            if request:
+                body["request_key"] = request
             if time.monotonic() >= until:
+                result = ask("box_cancel", {"request_key":request}) if request else {"state":"timed_out"}
                 code = 124
                 break
             place = (result["state"], result.get("position"))
@@ -88,14 +98,17 @@ def box(args):
                 else:
                     print(f'Checking {result["box"]} before handing it over', file=sys.stderr, flush=True)
             time.sleep(2)
-    elif action == "run":
+    elif action in ("run", "check"):
         argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
         if not argv:
             raise SystemExit("supply -- COMMAND [ARG ...]")
         # The host ends the command at its own limit or the lease's. Before it, a
         # first send of the project's test files can take longer than --timeout,
         # and a command this gave up on would still run.
-        result = ask("box_run", {"argv":argv, "timeout":args.timeout}, BOX_WAIT)
+        body = {"argv":argv, "timeout":args.timeout}
+        if action == "check":
+            body["requires"] = args.requires
+        result = ask("box_" + action, body, BOX_WAIT)
         code = {"exited":result.get("exit_code", 1), "timed_out":124}.get(result["state"], 125)
     elif action == "put":
         result = ask("box_put", {}, 900)
@@ -120,7 +133,8 @@ def box(args):
                 x for x in (holder.get("role"), holder.get("title")) if x))
             left = f' · {holder["minutes_left"]} min left' if holder else ""
             waiting = f' · {b["waiting"]} waiting' if b["waiting"] else ""
-            print(f'{b["name"]}  {b["mode"]}  {b["state"]}{" · " + who if who else ""}{left}{waiting}')
+            tools = ", ".join(b.get("capabilities", []))
+            print(f'{b["name"]}  {b["platform"]}  {tools}  {b["mode"]}  {b["state"]}{" · " + who if who else ""}{left}{waiting}')
     elif action == "take":
         if result["state"] == "held":
             print(f'{result["box"]} is yours for {result["minutes_left"]} min.')
@@ -130,8 +144,10 @@ def box(args):
                 print(result["guidance"])
                 print("\n".join(clean(c) for c in result["changes"]))
         else:
-            print("Still waiting. Run sc box take again to keep your place.", file=sys.stderr)
-    elif action == "run":
+            print("The wait for a test box timed out.", file=sys.stderr)
+    elif action in ("run", "check"):
+        if result.get("retried"):
+            print("The host verified the repair and repeated this check once.", file=sys.stderr)
         out = result.get("output", {})
         sys.stdout.write(clean(out.get("stdout", "")))
         sys.stderr.write(clean(out.get("stderr", "")))
@@ -184,12 +200,17 @@ commit, so commit and merge it first:
 - files: what gets published. * stands for part of a name.
 - test: the same sandbox with the built files in $RELEASE_FILES, or "on": "test box" for tests that
   need a whole machine. There the commit is a Git checkout.
+- Optional test_box requirements apply to all guest tests together. For example,
+  "test_box": {"platform": "linux", "arch": "build", "tools": ["git"], "user_namespaces": true}
+  waits for Linux with the build server's CPU architecture, Git and working Bubblewrap namespaces.
+  Use linux, macos or windows. Omit arch or give a machine name from uname -m for a specific target.
 - Every step has RELEASE_VERSION, RELEASE_TAG, RELEASE_COMMIT and SOURCE_DATE_EPOCH.
 
 The server does the rest: it looks for secrets, adds SHA256SUMS with a signature, tags the commit,
 publishes on GitHub and compares what GitHub serves. Raise the version in the project first and merge
-that. A failed release goes on with sc release continue; when the code has to change, merge the fix and
-start the same version again. Nothing is public before every step before it passed."""
+that. Use sc release continue after a confirmed failure. If a test ended without a result, check
+what ran before starting a new release. For code changes, merge the fix and start the same version
+again. Nothing is public before every step before it passed."""
 
 
 def test_files(args):
@@ -398,11 +419,12 @@ def main():
             p.add_argument("--for", type=int, default=30, dest="seconds", help="maximum wait in seconds")
         if action=="tail":
             p.add_argument("--lines", "-n", type=int, default=60)
-    boxes = tools.add_parser("box", help="use a test box attached to this project (agent turns only)")
+    boxes = tools.add_parser("box", help="use a shared test box (agent turns only)")
     verbs = boxes.add_subparsers(required=True, dest="action")
-    for action, help_text in (("list", "show this project's test boxes"),
+    for action, help_text in (("list", "show the shared test boxes and their tools"),
                               ("take", "wait for a test box and hold it"),
                               ("run", "run one command on the held box"),
+                              ("check", "test this checkout on the held box, repeating once after verified repair"),
                               ("put", "send this checkout to ~/work on the box as a git repository"),
                               ("save", "keep the box as an image: fresh for the updated system alone, "
                                        "ready for this project's dependencies too"),
@@ -414,10 +436,14 @@ def main():
             p.add_argument("image", nargs="?", choices=("fresh", "ready"),
                            help="the image a snapshot box starts from (default ready when there is one)")
             p.add_argument("--why", required=True, help="one line: what you are testing")
-            p.add_argument("--box", help="a box name from sc box list")
+            p.add_argument("--box", help="an exact box name from sc box list")
+            p.add_argument("--platform", choices=("linux", "macos", "windows"))
+            p.add_argument("--capability", action="append", help="required executable; repeatable")
             p.add_argument("--for", dest="minutes", type=lease_minutes, default=60, help="lease length, e.g. 45m")
-            p.add_argument("--wait", type=int, default=1800, help="seconds to wait in the queue")
-        if action == "run":
+            p.add_argument("--wait", type=int, default=BOX_WAIT, help="seconds to wait in the queue")
+        if action == "check":
+            p.add_argument("--requires", required=True, help="one executable needed by this repeatable check")
+        if action in ("run", "check"):
             p.add_argument("--timeout", type=int, help="seconds; without it the command may run until the lease ends")
             p.add_argument("argv", nargs=argparse.REMAINDER)
         if action == "save":

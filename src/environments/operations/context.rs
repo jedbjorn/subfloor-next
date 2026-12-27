@@ -8,6 +8,7 @@ struct Inventory {
     #[sqlx(flatten)]
     registration: Registered,
     observation: Option<Value>,
+    pooled: bool,
     fresh: bool,
     work: Value,
     settings: Option<sqlx::types::Json<Settings>>,
@@ -23,6 +24,7 @@ pub(super) struct Registered {
 }
 
 pub(super) struct Choice {
+    pub pooled: bool,
     pub handle: String,
     pub trust: Option<Target>,
     pub registered: Option<Registered>,
@@ -50,6 +52,11 @@ impl Choice {
     pub fn label(&self) -> &str {
         if self.handle == "local" {
             "Local"
+        } else if self.pooled
+            && self.trust.is_none()
+            && let Some(m) = &self.registered
+        {
+            &m.name
         } else {
             self.trust
                 .as_ref()
@@ -69,8 +76,17 @@ impl Choice {
     fn describe(&self, active: Option<Uuid>, who: Who) -> Value {
         let mut data = json!({"target":self.handle,"label":self.label(),"kind":self.kind(),"platform":self.platform(),
             "registered":self.registered.is_some(),"trusted":self.trust.is_some()||self.handle=="local"});
+        if self.pooled {
+            // Inventory is a routing hint. A fresh identity check gates
+            // every use, including preparation before the first loan.
+            data["shared_test_box"] = json!(true);
+        }
         if matches!(who, Who::Server | Who::Adm { owner: true }) {
-            data["automatic_pairing"] = json!(self.trust.as_ref().is_some_and(|t| t.install));
+            data["automatic_pairing"] = json!(
+                self.trust
+                    .as_ref()
+                    .map_or_else(|| self.pooled && self.platform() == "linux", |t| t.install)
+            );
         }
         if let Some(m) = &self.registered {
             // DevOps matches the person's words to a tailnet machine by the
@@ -238,9 +254,10 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     let active = project.as_ref().map(|p| p.active);
     let machines=sqlx::query_as::<_,Inventory>(
         "SELECT d.*,s.paused,s.pause_revision,coalesce(i.fresh,false) AS fresh,to_jsonb(e) AS settings,
+         EXISTS(SELECT FROM pooled_machines WHERE id=d.id) AS pooled,
          CASE WHEN $2 THEN dev_work_counts(d.id) ELSE '{}'::jsonb END AS work
          FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
-         JOIN setup_inventory i ON i.id=d.id LEFT JOIN project_environments e ON e.machine_id=d.id AND e.project_id=$1
+         JOIN setup_inventory i ON i.id=d.id LEFT JOIN dev_environments e ON e.machine_id=d.id AND e.project_id=$1
          WHERE $2 OR e.machine_id IS NOT NULL
          ORDER BY (d.id=$3) DESC,(d.id=$4) DESC,e.machine_id IS NULL,d.kind<>'local',d.id LIMIT 48"
     ).bind(pid).bind(owner).bind(active).bind(request.offered).fetch_all(&mut *tx).await?;
@@ -259,7 +276,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
              )
              SELECT a.machine_id,jsonb_build_object('name',left(p.name,64),'active',p.machine_id=a.machine_id,
                     'work',coalesce(u.states,'{}'))
-             FROM (SELECT machine_id,project_id FROM project_environments
+             FROM (SELECT machine_id,project_id FROM dev_environments
                    UNION SELECT machine_id,project_id FROM usage) a
              LEFT JOIN usage u USING(machine_id,project_id)
              JOIN projects p ON p.id=a.project_id
@@ -283,6 +300,15 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             .iter()
             .position(|t| t.matches(machine))
             .map(|k| trusted.remove(k));
+        // The owner can choose to save dev checks on a shared guest.
+        // Everyone else sees only the project's configured dev targets.
+        if pid.is_some()
+            && row.pooled
+            && row.settings.is_none()
+            && !matches!(who, Who::Adm { owner: true })
+        {
+            continue;
+        }
         let handle = if machine.id == HERE {
             "local".into()
         } else if let Some(t) = &trust {
@@ -292,6 +318,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         };
         let settings = row.settings.map(|e| e.0);
         let choice = Choice {
+            pooled: row.pooled,
             handle,
             trust,
             registered: Some(row.registration),
@@ -373,6 +400,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     if owner {
         for target in trusted.into_iter().take(24) {
             let choice = Choice {
+                pooled: false,
                 handle: target.choice.clone(),
                 trust: Some(target),
                 registered: None,
@@ -380,21 +408,6 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             };
             targets.push(choice.describe(active, who));
             inventory.push(choice);
-        }
-    }
-    let mut boxes = Vec::new();
-    if let (Who::Project, Some(id)) = (who, pid) {
-        for (machine, revision, state) in super::super::boxes::seen(app, id).await? {
-            if let Some(choice) = inventory.iter().find(|c| {
-                c.registered
-                    .as_ref()
-                    .is_some_and(|m| m.machine.id == machine)
-            }) {
-                let mut data = json!({"target":choice.handle});
-                merge(&mut data, state);
-                boxes.push(data);
-                handles.boxes.push((machine, revision));
-            }
         }
     }
     if let Some(p) = &mut project {
@@ -409,8 +422,19 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         data["request_status"] = request.data["status"].clone();
         data["machine_request"] = request.data;
     }
-    if who == Who::Project {
-        data["test_boxes"] = json!(boxes);
+    if let (Who::Project, Some(id)) = (who, pid) {
+        // Report faults by name, without handing out machine controls.
+        let pool = super::super::boxes::pool(app, id).await?;
+        data["test_boxes"] = Value::Array(
+            pool.iter()
+                .map(|m| {
+                    let b = &m["box"];
+                    json!({"machine":m["name"],"platform":m["platform"],"state":b["state"],
+                        "mode":b["mode"],"capabilities":b["capabilities"],"waiting":b["waiting"],"look":b["look"],
+                        "cleanup_status":b["cleanup_status"]})
+                })
+                .collect(),
+        );
     }
     if !picture.is_null() {
         data["server"] = picture;
@@ -448,10 +472,4 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         asked,
         prompt,
     })
-}
-
-fn merge(into: &mut Value, from: Value) {
-    if let (Some(into), Value::Object(from)) = (into.as_object_mut(), from) {
-        into.extend(from);
-    }
 }

@@ -35,6 +35,15 @@ def seen(h):
     return [prompt for _, prompt in sorted(items)]
 
 
+def without_follow_up(prompt):
+    """An ordinary Ask also gets one reminder of this turn's job behavior."""
+    note = ("If you leave any background job results unread, Subfloor can continue this chat once after "
+            "this turn and all its jobs finish. Read each finished result with sc job status, wait or tail "
+            "if you handle it in this turn.\n")
+    assert prompt.count(note) == 1, prompt
+    return prompt.replace(note, "")
+
+
 def exercise(h, project, fresh):
     api, wait = h.request, h.wait_for
     path = "projects/" + project["id"]
@@ -59,6 +68,7 @@ def exercise(h, project, fresh):
         # When to write to a teammate is said once, and only where a turn can.
         sends = "```subfloor-message" in text or "- message(to, kind, body)" in text
         assert text.count("Send a message only when it moves the work forward") == sends
+        assert text.count("Never relay a shared test VM request") == sends
         assert text.count("Never confirm, thank or say you received something") == sends
         assert ("descriptive Markdown links" in text) == chat
         if chat:
@@ -108,7 +118,7 @@ def exercise(h, project, fresh):
         assert not first["worktree"] and not first.get("question") and not first["delivery"]
         follow = turn("What should pass?", conversation_id=first["conversation_id"])
         assert follow["context_stats"]["resumed"]
-        delta = prompts()[-1].strip()
+        delta = without_follow_up(prompts()[-1]).strip()
         if role == "ADM":
             assert delta.startswith("Current project dev facts\n")
             assert "Subfloor. Role" not in delta and h.CHECK not in delta

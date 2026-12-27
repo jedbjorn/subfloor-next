@@ -156,7 +156,7 @@ impl Lease<'_> {
             "SELECT d.* FROM runs r JOIN conversations c ON c.id=r.conversation_id
              JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
              JOIN projects p ON p.id=m.project_id
-             JOIN project_environments e ON e.project_id=p.id
+             JOIN dev_environments e ON e.project_id=p.id
              JOIN dev_machines d ON d.id=e.machine_id
              JOIN machine_maintenance s ON s.machine_id=d.id
              WHERE r.id=$1 AND c.role='ADM' AND c.owner_login=$2 AND r.kind='ask'
@@ -178,12 +178,18 @@ impl Lease<'_> {
             target.bind(&mut machine)?;
             target.current(&self.app.cfg.state)?;
         }
-        ensure!(
-            machine.bound()
-                && (machine.kind == "local") == (p.machine == HERE)
-                && p.target.is_none() == (p.machine == HERE),
-            CHANGED
-        );
+        // An existing private connection still has to match its pinned
+        // target. A shared guest can instead prove its live Tailscale
+        // identity under the same setup grant and runner reservation.
+        let authorized = match (p.machine == HERE, &p.target) {
+            (true, None) => machine.kind == "local" && machine.bound(),
+            (false, Some(_)) => machine.kind != "local" && machine.bound(),
+            (false, None) if machine.kind == "tailscale" => {
+                machine.reserved_tagged() || machine.tagged(&mut **tx, &self.app.cfg.state).await
+            }
+            _ => false,
+        };
+        ensure!(authorized, CHANGED);
         ensure!(still_head(&p.path, &p.head).await, MOVED);
         ensure!(!*self.shutdown.borrow(), STOPPED);
         Ok(machine)
@@ -371,13 +377,12 @@ impl Lease<'_> {
     ) -> Result<bool> {
         let p = self.proposal;
         let remote = (p.machine != HERE).then(|| Remote {
-            db: self.app.db.clone(),
+            app: self.app.clone(),
             machine,
             project: p.project,
             run: p.run,
             acceptance: false,
             revit_year: p.revit_year.clone(),
-            state: self.app.cfg.state.clone(),
         });
         steps.phase = Some("Snapshot");
         let Ok(mut snapshot) = Snapshot::stage(
@@ -437,8 +442,23 @@ impl Lease<'_> {
     ) -> Result<bool> {
         let p = self.proposal;
         self.authorized().await?;
-        let passed = self.packs(&machine, steps).await?
-            && self.guarded(self.verify(machine, plan, steps)).await?;
+        let packs = if p.packs.is_empty() {
+            true
+        } else {
+            let check = self
+                .guarded(machine.wait_for_check(self.app, None, || self.authorized()))
+                .await?;
+            let guest = self
+                .guarded(machine.prepare_tagged_probe(self.app, check.as_ref(), Some(p.project)))
+                .await?;
+            let tested = self.packs(&machine, steps).await?;
+            self.guarded(crate::environments::boxes::lease::finish_probe(
+                self.app, guest,
+            ))
+            .await?;
+            tested
+        };
+        let passed = packs && self.guarded(self.verify(machine, plan, steps)).await?;
         steps.phase = Some("Final setup check");
         self.authorized().await?;
         ensure!(head(&p.path).await? == p.head, MOVED);

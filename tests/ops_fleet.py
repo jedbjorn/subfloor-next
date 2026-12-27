@@ -121,9 +121,10 @@ def exercise(h, root):
 
     # --- Test boxes: one request takes a tailnet device to a checked, reset
     # snapshot test box. Every name comes from the host's lists.
+    machine = testbox.discovered(h, testbox.VMBOX)
+    rolling = testbox.discovered(h, testbox.BOX)
     goal = "Make box2 a test box from testbox1's clean snapshot, check it and reset it"
     plan(goal, [
-        {"action": "add_device", "device": "#box2"},
         {"action": "list_vms"},
         {"action": "adopt_box", "target": "@box2", "vm": testbox.DOMAIN, "snapshot": "clean"},
         {"action": "test_box", "target": "@box2", "do": "start"},
@@ -135,8 +136,7 @@ def exercise(h, root):
     first = ask(goal)
     answer = first["answer"]
     print("--- Test box transcript ---\nOwner: " + goal + "\nDevOps:\n" + answer + "\n---", flush=True)
-    assert operations(goal) == ["add_device", "list_vms", "adopt_box", "test_box", "test_box", "test_box"]
-    assert 'Registered "box2" as a linux machine.' in answer, answer
+    assert operations(goal) == ["list_vms", "adopt_box", "test_box", "test_box", "test_box"]
     assert "This server has 2 VMs." in answer and "- other-vm (running): no snapshot a box can adopt" in answer
     assert f"- {testbox.DOMAIN} (off): snapshots a box can adopt: clean, with-creds" in answer, answer
     assert '"box2" is now a snapshot test box on VM testbox1.' in answer
@@ -144,18 +144,18 @@ def exercise(h, root):
     assert '"box2": Tagged tag:sf-test, online, answers as its account.' in answer and "no saved credentials" in answer
     assert 'Reset "box2" to its Fresh image. The VM is off and the box is idle.' in answer
     assert answer.endswith("back on its Fresh image with the VM off.")
-    machine = sql("SELECT id FROM dev_machines WHERE name='box2'")
     assert sql(f"SELECT reset||':'||state||':'||coalesce(power,'') FROM test_boxes WHERE machine_id='{machine}'") \
         == "snapshots:idle:off"
     log = (h.state.parent / "testbox" / "libvirt" / "calls.log").read_text()
     assert "snapshot-revert" in log and "sf-fresh-1" in log
     last = picture(calls(goal)[-1])["server"]
-    shown, = [b for b in last["test_boxes"]]
+    assert len(last["test_boxes"]) == 2
+    shown, = [b for b in last["test_boxes"] if b["mode"] == "snapshots"]
     assert shown["mode"] == "snapshots" and shown["state"] == "idle" and shown["power"] == "off", shown
     devices = {d["name"]: d for d in last["devices"]}
     assert devices["box2"]["registered"] and devices["prodbox"]["role"] == "production", devices
     assert "address" not in json.dumps(last["devices"]) and testbox.VMBOX not in calls(goal)[-1]["prompt"]
-    print("✓ One request adds box2, lists VMs, adopts testbox1's clean snapshot, starts, checks and resets it",
+    print("✓ No registration needed: DevOps lists VMs, adopts testbox1's clean snapshot, starts, checks and resets it",
           flush=True)
 
     # --- Refusals: production, names the host did not list, a box that isn't one.
@@ -171,11 +171,9 @@ def exercise(h, root):
         plan(request, steps + ["unreachable"])
         refused = ask(request, "blocked")
         assert refused["answer"].endswith(error), (request, refused["answer"])
-    plan("Add box1", [{"action": "add_device", "device": "#box1"}, "Added box1."])
-    ask("Add box1")
     for request, step, error in [
         ("Reset box1", {"action": "test_box", "target": "@box1", "do": "reset"},
-         '"box1" is not a test box. Use register_box or adopt_box first.'),
+         'A rolling box has no VM the server runs. Check it, accept it or release it instead.'),
         ("Adopt a VM that isn't listed", {"action": "adopt_box", "target": "@box1", "vm": "made-up",
                                           "snapshot": "clean"}, None),
     ]:
@@ -185,7 +183,7 @@ def exercise(h, root):
         if error is None:
             assert refused["answer"].endswith(("Pick a VM from the list.", "Pick a snapshot from the list.")), \
                 refused["answer"]
-    assert sql("SELECT count(*) FROM test_boxes") == "1"
+    assert sql("SELECT count(*) FROM test_boxes") == "2"
     # A production device registered by hand is never made a test box.
     pid = api("projects", {"name": "alpha", "path": str(ops_onboard.repository(repos / "alpha")),
                            "verify": h.CHECK})["id"]
@@ -196,22 +194,33 @@ def exercise(h, root):
     assert refused["answer"].endswith("Production devices cannot be test boxes."), refused["answer"]
     plan("Restart the release box", [{"action": "test_box", "target": "@Release box", "do": "restart"}, "x"])
     refused = ask("Restart the release box", "blocked")
-    assert refused["answer"].endswith('"Release box" is not a test box. Use register_box or adopt_box first.')
-    assert sql("SELECT count(*) FROM test_boxes") == "1"
+    assert refused["answer"].endswith('"Release box" is not a shared test box.')
+    assert sql("SELECT count(*) FROM test_boxes") == "2"
     for request, step, error in [
-        ("Forget box2", {"action": "forget_machine", "target": "@box2"}, "Retire it as a test box first."),
+        ("Forget box2", {"action": "forget_machine", "target": "@box2"}, "A shared test box cannot be forgotten."),
         ("Forget the release box", {"action": "forget_machine", "target": "@Release box"},
          "Detach every project before forgetting this machine."),
     ]:
         plan(request, [step, "unreachable"])
         assert ask(request, "blocked")["answer"].endswith(error)
-    tidy = "Rename box1 to Spare box, then forget it"
-    plan(tidy, [{"action": "rename_machine", "target": "@box1", "name": "Spare box"},
-                {"action": "forget_machine", "target": "@Spare box"}, "Renamed and forgot box1."])
+    env = f"projects/{pid}/environments"
+    assert {m["id"] for m in api(env)["boxes"]} == {rolling, machine}
+    for id in (rolling, machine):
+        assert "Test boxes are shared" in api(env, {"action": "attach", "id": id}, status=409)["error"]
+    api(env, {"action": "register", "machine": {
+        "name": "Alias", "kind": "tailscale", "address": "box1", "platform": "linux"}}, status=409)
+    assert not sql("SELECT 1 FROM project_environments e JOIN pooled_machines b ON b.id=e.machine_id")
+    # An unrelated private device can still be detached and forgotten.
+    spare = api(env, {"action": "register", "machine": {
+        "name": "Private", "kind": "tailscale", "address": "private", "platform": "linux"}})["id"]
+    api(env, {"action": "detach", "id": spare, "revision": 1})
+    tidy = "Rename Private to Spare box, then forget it"
+    plan(tidy, [{"action": "rename_machine", "target": "@Private", "name": "Spare box"},
+                {"action": "forget_machine", "target": "@Spare box"}, "Renamed and forgot Private."])
     answer = ask(tidy)["answer"]
-    assert 'Renamed "box1" to "Spare box". Check it before its next use.' in answer, answer
+    assert 'Renamed "Private" to "Spare box". Check it before its next use.' in answer, answer
     assert 'Forgot the machine "Spare box". The device itself is unchanged.' in answer, answer
-    assert sql("SELECT count(*) FROM dev_machines WHERE name IN ('box1','Spare box')") == "0"
+    assert sql("SELECT count(*) FROM dev_machines WHERE name IN ('Private','Spare box')") == "0"
     assert "made-up" not in (h.state.parent / "testbox" / "libvirt" / "calls.log").read_text()
     print("✓ Production devices, unlisted targets, devices and VMs, and non-boxes are refused before any effect; "
           "rename and forget follow the owner's checks",
@@ -287,7 +296,7 @@ def exercise(h, root):
                           "Work that is stuck or waiting on a person"], titles
     assert '"DEPLOY_TOKEN" (custom, global): 120 days since set or rotated, over 90 days, never used' in receipt, receipt
     assert 'p1 "alpha": you (' in receipt and "Worktree sizes" not in receipt
-    assert re.search(r'- m\d "box2" \(tailscale, linux\): snapshots test box, idle, census today, no project attached',
+    assert re.search(r'- m\d "box2" \(tailscale, linux\): snapshots test box, idle, census today, shared test pool, 0 selected for dev',
                      receipt), receipt
     assert '- 3 h ago "local" (DEV, "alpha") ran "make all" on "box2": exit 2' in receipt, receipt
     assert '"The verify check failed: make test exited 2"' in receipt

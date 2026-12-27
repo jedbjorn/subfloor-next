@@ -5,7 +5,7 @@
   import { timestamp } from './api'
   import ComponentLines from './ComponentLines.svelte'
   import { workspace as ws } from './workspace.svelte'
-  import { packStatus, platforms, supportsTest, toolStatus, type Pack, type Environment } from './environments'
+  import { packStatus, platforms, supportsTest, toolStatus, sharedRunner, needsSharedRunner, runnerSetup, type Pack, type Environment } from './environments'
 
   let { target, pack, packs, now, busy, attempt, configure, test, check, children }: {
     target: Environment; pack: Pack; packs: Pack[]; now: number; busy: boolean
@@ -21,8 +21,9 @@
   let result = $derived(packStatus(target, target, pack.id, now))
   let receipt = $derived(result.test)
   let testing = $derived(attempt && !attempt.error)
-  let canTest = $derived(target.has_runner && !target.paused && version === pack.version && result.state !== 'unsupported'
-    && (!target.observation || supportsTest(target, pack)))
+  let canPrepare = $derived(needsSharedRunner(target) || (sharedRunner(target) && !target.observation?.runner))
+  let canTest = $derived(!target.paused && version === pack.version && (canPrepare ||
+    (target.has_runner && result.state !== 'unsupported' && (!target.observation || supportsTest(target, pack)))))
 </script>
 
 <Card as="article" class="pack" aria-label={pack.name}>
@@ -49,7 +50,11 @@
       {:else}
         <strong><Status state={packState(result)} written
           label={result.state === 'available' && !canTest ? 'Setup test unavailable' : result.label}/></strong>
-        {#if !target.has_runner}
+        {#if needsSharedRunner(target)}
+          <span>{runnerSetup(target)}</span>
+        {:else if canPrepare && target.observation}
+          <span>{target.observation.detail}</span>
+        {:else if !target.has_runner}
           <span>Ask the server owner to pair the runner.</span>
         {:else if result.state !== 'available' || !canTest}
           <span>{result.detail}</span>

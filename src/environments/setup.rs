@@ -118,8 +118,20 @@ pub(super) fn readiness(target: &Value, machine: &Value, inventory: &Value) -> V
                 "unsupported",
                 "Review and update the required add-on version first.",
             )
-        } else if machine["has_runner"] == false
-            || (machine["kind"] != "local" && machine["runner"] == "")
+        } else if probe["can_prepare"] == true && inventory["fresh"] == true {
+            (
+                if probe["runner"] == true {
+                    "missing"
+                } else {
+                    "unknown"
+                },
+                probe["detail"]
+                    .as_str()
+                    .unwrap_or("Test setup to prepare this machine."),
+            )
+        } else if probe["runner"] != true
+            && (machine["has_runner"] == false
+                || (machine["kind"] != "local" && machine["runner"] == ""))
         {
             (
                 "unknown",
@@ -255,7 +267,7 @@ pub(crate) async fn save(
             .bind(&changed)
             .execute(&mut **tx)
             .await?;
-        refresh = sqlx::query("UPDATE projects p SET environment_revision=environment_revision+1 FROM project_environments e
+        refresh = sqlx::query("UPDATE projects p SET environment_revision=environment_revision+1 FROM dev_environments e
             WHERE p.id=e.project_id AND p.machine_id=e.machine_id AND p.machine_id=$1 AND e.packs && $2")
             .bind(machine.id).bind(&changed).execute(&mut **tx).await?.rows_affected()>0;
     }
@@ -293,7 +305,7 @@ impl Test {
             .ok_or_else(|| bad("Unknown add-on."))?;
         let (packs, versions, year, grant) =
             sqlx::query_as::<_, (Vec<String>, Value, String, Uuid)>(
-                "SELECT e.packs,e.pack_versions,e.revit_year,m.grant_id FROM project_environments e
+                "SELECT e.packs,e.pack_versions,e.revit_year,m.grant_id FROM dev_environments e
              JOIN members m ON m.project_id=e.project_id
              WHERE e.project_id=$1 AND e.machine_id=$2 AND e.revision=$3 AND m.login=$4",
             )
@@ -354,7 +366,7 @@ impl Test {
     }
 
     async fn recheck(&self, tx: &mut Tx<'_>) -> Api<()> {
-        sqlx::query("SELECT 1 FROM project_environments e JOIN members m ON m.project_id=e.project_id
+        sqlx::query("SELECT 1 FROM dev_environments e JOIN members m ON m.project_id=e.project_id
             JOIN dev_machines d ON d.id=e.machine_id JOIN machine_maintenance s ON s.machine_id=d.id
             WHERE e.project_id=$1 AND e.machine_id=$2 AND e.revision=$3 AND m.grant_id=$4 AND m.role='admin'
             AND d.revision=$5 AND s.setup_id=$6 AND s.setup_until>statement_timestamp() AND NOT s.paused
@@ -366,7 +378,30 @@ impl Test {
         Ok(())
     }
 
+    // Managed guests can spend longer than a minute booting or returning.
+    // Renew only this live reservation. Lost access stops the operation and
+    // a disconnected client still leaves at most a minute on the token.
+    async fn monitor(&self, app: &App) -> Api {
+        loop {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            let mut tx = app.db.begin().await?;
+            self.recheck(&mut tx).await?;
+            sqlx::query("UPDATE machine_maintenance SET setup_until=clock_timestamp()+interval '60 seconds'
+                         WHERE machine_id=$1 AND setup_id=$2 AND setup_until>clock_timestamp() AND NOT paused
+                         RETURNING machine_id")
+                .bind(self.machine.id).bind(self.token).fetch_optional(&mut *tx).await?
+                .ok_or_else(|| conflict(CHANGED))?;
+            tx.commit().await?;
+        }
+    }
+
     async fn run(&self, app: &App) -> Api {
+        let _check = self.machine.checking(&app.db).await.map_err(conflict)?;
+        let guest = self
+            .machine
+            .prepare_tagged_probe(app, _check.as_ref(), Some(self.project))
+            .await
+            .map_err(|e| conflict(&e.to_string()))?;
         let probe = self.machine.inspect(&app.cfg.state).await;
         let pack = self.pack;
         let receipt = exercise(app, &self.machine, pack, &self.year, &probe, async {
@@ -376,6 +411,9 @@ impl Test {
             Ok::<(), crate::ApiError>(())
         })
         .await?;
+        super::boxes::lease::finish_probe(app, guest)
+            .await
+            .map_err(|e| conflict(&e.to_string()))?;
         let mut tx = app.db.begin().await?;
         self.recheck(&mut tx).await?;
         save(&mut tx, &self.machine, &probe, Some(self.token)).await?;
@@ -453,7 +491,7 @@ pub(crate) async fn save_test(
         .is_some_and(|v| v["status"] != receipt["status"] || v["observed"] != receipt["observed"])
         || (prior.is_none() && receipt["status"] == "failed")
     {
-        sqlx::query("UPDATE projects p SET environment_revision=environment_revision+1 FROM project_environments e
+        sqlx::query("UPDATE projects p SET environment_revision=environment_revision+1 FROM dev_environments e
                 WHERE p.id=e.project_id AND p.machine_id=e.machine_id AND p.machine_id=$1
                 AND $2=ANY(e.packs) AND ($2<>'revit' OR e.revit_year=$3)")
                 .bind(machine.id).bind(pack.id).bind(year).execute(&mut **tx).await?;
@@ -484,7 +522,10 @@ pub(super) async fn test(
         .map_err(|_| conflict("Two machine checks are running. Try again shortly."))?;
     let _harness = app.harness.try_read().map_err(|_| conflict(BUSY))?;
     let test = Test::reserve(&app, &login, pid, id, request).await?;
-    let result = test.run(&app).await;
+    let result = tokio::select! {
+        result = test.run(&app) => result,
+        stopped = test.monitor(&app) => stopped,
+    };
     sqlx::query(
         "UPDATE machine_maintenance SET setup_until='-infinity',setup_id=NULL,setup_project=NULL
         WHERE machine_id=$1 AND setup_id=$2",

@@ -273,9 +273,12 @@ pub(super) async fn boxes(
         Option<i64>,
     );
     let rows = sqlx::query_as::<_, BoxRow>(
-        "SELECT b.machine_id,b.reset,b.state,b.power,b.revision,s.paused,l.phase,l.project_id,l.role,
+        "SELECT b.machine_id,b.reset,
+            CASE WHEN NOT b.live THEN 'unverified'
+                 WHEN NOT b.online AND b.reset='rolling' AND b.state='idle' THEN 'offline'
+                 ELSE b.state END,b.power,b.revision,s.paused,l.phase,l.project_id,l.role,
             coalesce(greatest(0,ceil(extract(epoch FROM l.until-now())/60)),0)::bigint,
-            (SELECT count(*) FROM box_queue q WHERE q.machine_id=b.machine_id),b.look->>'reason',
+            (SELECT count(*) FROM box_matches q WHERE q.machine_id=b.machine_id),b.look->>'reason',
             (SELECT (extract(epoch FROM now()-f.os_checked_at)/3600)::bigint FROM box_images f
              WHERE f.machine_id=b.machine_id AND f.kind='fresh' AND f.state='current' AND f.project_id IS NULL)
          FROM test_boxes b JOIN machine_maintenance s ON s.machine_id=b.machine_id
@@ -291,8 +294,8 @@ pub(super) async fn boxes(
         };
         let state = if r.6.is_some() {
             "in_use"
-        } else if r.2 == "needs_look" {
-            "needs_look"
+        } else if r.2 != "idle" {
+            &r.2
         } else if r.5 {
             "paused"
         } else {

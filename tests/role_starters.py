@@ -73,7 +73,10 @@ def exercise(h, project, fresh):
             d AS (INSERT INTO documents(project_id,feature_id,title,body,kind)
               VALUES('{pid}','{totals}','Line totals guide','How totals work.','doc') RETURNING id)
             INSERT INTO delivery_documents(run_id,spec_id,doc_id) SELECT '{origin["id"]}',s.id,d.id FROM s,d""")
-    sql(f"""UPDATE runs SET kind='sprint',status='verified',delivery=jsonb_build_object('conclusion',jsonb_build_object('summary',$${summary}$$))
+    # Converting the seeded ask into reviewed work also ends its eligibility
+    # for the automatic follow-up that ordinary questions receive.
+    sql(f"""UPDATE runs SET kind='sprint',status='verified',job_follow_up=false,
+            delivery=jsonb_build_object('conclusion',jsonb_build_object('summary',$${summary}$$))
             WHERE id='{origin["id"]}'""")
     quiet()
 

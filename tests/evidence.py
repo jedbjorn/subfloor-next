@@ -273,11 +273,11 @@ def exercise(h, project, fresh):
     # A sprint that waits, at a usage limit or for its person, has not ended: it still reads its own.
     run = f"WHERE feature_id='{w.cards['Export']}' AND kind='build'"
     for stage in ("limited", "escalated"):
-        sql(f"""UPDATE runs SET status='blocked',delivery='{{"stage":"{stage}","rounds":[]}}' {run}""")
+        sql(f"""UPDATE runs SET status='blocked',job_follow_up=false,delivery='{{"stage":"{stage}","rounds":[]}}' {run}""")
         waits = w.move("Export")
         assert not waits["moved"] and len(waits["failed"]) == 4, (stage, waits)
         w.counting("Export", days=5)
-    sql(f"UPDATE runs SET status='verified',delivery=NULL {run}")
+    sql(f"UPDATE runs SET status='verified',job_follow_up=true,delivery=NULL {run}")
     assert not folder.exists()
     folder.mkdir(parents=True)
     (folder / "notes.md").write_text("mine, from before")

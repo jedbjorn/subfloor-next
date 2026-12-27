@@ -310,6 +310,9 @@ python3 -c 'import socket; socket.create_connection(("127.0.0.1", 22), 2)' && ex
     config.chmod(0o600)
     subprocess.run(["scripts/subfloor-dev-runner", "--pair", peer],
                    env={"PATH": "/usr/bin:/bin", "HOME": str(guest)}, check=True)
+    import testbox
+    configure([], peer, verify=h.CHECK)
+    assert testbox.designate(h, "devbox") == peer
     fresh_candidate(peer)
     isolated = """test -d .git
 test ! -e "$TMPDIR/marker"
@@ -327,8 +330,11 @@ echo checked-on-guest"""
     changed = run("blocked")
     receipts(changed, ["Guest lint"], "passed blocked")
     config.unlink()
+    # Both the explicit alias and the independent box route are down.
+    (h.state/"fixture-boxes/no-ssh").touch()
     offline = run("blocked", reviewer=reviewer)
     receipts(offline["delivery"]["rounds"][0], ["Guest lint"], "blocked skipped")
+    (h.state/"fixture-boxes/no-ssh").unlink()
     assert "Local dev check" not in offline["verification"]
     print("✓ Paired guest, same candidate in separate workspaces, mutation and no local fallback", flush=True)
 
@@ -339,6 +345,9 @@ echo checked-on-guest"""
     fake.write_text('''#!/usr/bin/python3
 import sys, json
 from pathlib import Path
+if sys.argv[1] == "-G":
+    print("hostname devbox.example.ts.net")
+    sys.exit(0)
 request=json.loads(sys.stdin.buffer.readline())
 sys.stdin.buffer.read()
 state=Path(sys.argv[2]).parent

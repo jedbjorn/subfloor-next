@@ -184,6 +184,7 @@ impl App {
     }
 }
 
+#[cfg_attr(test, derive(Debug))]
 struct ApiError(StatusCode, String);
 type Api<T = Json<Value>> = std::result::Result<T, ApiError>;
 impl IntoResponse for ApiError {

@@ -8,14 +8,15 @@ tag:sf-test with a Tailscale SSH rule for the box account:
     python3 tests/live_testbox.py --domain testbox1 --snapshot clean \\
         --box box1.example.ts.net --yes-this-reverts testbox1
 
-It starts the disposable server from tests/integration.py with the real
-virsh and tailscale, registers the device as a snapshot test box adopting
-the snapshot, lets the fixture agent take it fresh, run commands, send its
+Use an isolated inventory with only this tagged guest. The disposable server
+from tests/integration.py uses the real virsh and tailscale, discovers the
+device, adopts its snapshot, lets the fixture agent take it fresh, run commands, send its
 checkout, save a Ready image, release it and take it again from Ready and from
 Fresh. Then it checks that the VM is off, reverted to the server's Fresh
 image and that the adopted snapshot is unchanged. The server's own snapshots
 (sf-fresh-N, sf-ready-ID-N) stay on the VM; the script prints how to remove them.
-No model is called and no credential is read."""
+When a local server is running, its CLI checks for active assignments before
+the test. No model is called."""
 import argparse
 import json
 import os
@@ -41,6 +42,33 @@ def created(domain, snapshot):
     return found and found.group(1)
 
 
+def in_service(machines, peer, domain):
+    """A name alone cannot tell us whether this is somebody's dev target."""
+    dns = peer["DNSName"].lower().rstrip(".")
+    addresses = {dns, dns.split(".")[0], peer["HostName"].lower(), *(peer.get("TailscaleIPs") or [])}
+    for machine in machines:
+        box = machine.get("box") or {}
+        if box.get("vm") == domain:
+            return True
+        if (machine.get("address") or "").lower().rstrip(".") in addresses:
+            if any(machine.get(k) for k in ("selected", "paused", "in_flight", "queued", "follow_ups")):
+                return True
+            if box.get("holder") or box.get("waiting") or box.get("upkeep") or box.get("state") == "needs_look":
+                return True
+    return False
+
+
+def check_local_assignments(peer, domain):
+    state = Path(os.environ.get("SF_STATE") or
+                 Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "subfloor-next")
+    if not (state / "subfloord.pid").exists():
+        return
+    cli = Path(__file__).resolve().parents[1] / "scripts/subfloor"
+    inventory = json.loads(subprocess.check_output([cli, "cli", "machine", "list"], timeout=15))
+    if in_service(inventory["machines"], peer, domain):
+        sys.exit("Use a disposable guest. This VM is already managed, selected for dev or in use.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--domain", required=True, help="the libvirt domain on this server")
@@ -52,6 +80,14 @@ def main():
     args = parser.parse_args()
     if args.consent != args.domain:
         sys.exit(f"This reverts {args.domain}. Run again with --yes-this-reverts {args.domain}.")
+    args.box = args.box.rstrip(".")
+    status = json.loads(subprocess.check_output(["/usr/bin/tailscale", "status", "--json"], timeout=30))
+    tagged = [p for p in status["Peer"].values() if "tag:sf-test" in (p.get("Tags") or [])]
+    if len(tagged) != 1 or tagged[0].get("DNSName", "").rstrip(".") != args.box:
+        sys.exit("Use an isolated inventory with only the designated test VM tagged, and its exact Tailscale DNS name.")
+    if tagged[0].get("Online") is not False:
+        sys.exit("The named Tailscale guest must be offline before this reset test.")
+    check_local_assignments(tagged[0], args.domain)
     for value in (args.domain, args.snapshot):
         if not NAME.match(value):
             sys.exit("Use the exact domain and snapshot names from virsh.")
@@ -68,16 +104,17 @@ def main():
 
 def drive(h, project, config):
     """Called by testbox.exercise inside the disposable server."""
+    import testbox
     api = h.request
     domain, snapshot = config["domain"], config["snapshot"]
-    machine = api(f"projects/{project['id']}/environments", {"action": "register", "machine": {
-        "name": "Live box", "kind": "tailscale", "address": config["box"], "platform": "linux"}})["id"]
+    machine = testbox.discovered(h, config["box"])
+    listed = api(f"projects/{project['id']}/environments")["boxes"]
+    assert [b["id"] for b in listed] == [machine], "the live test requires an isolated guest"
     url = f"machines/{machine}/test-box"
     assert domain in [v["name"] for v in api(url + "/vms")["vms"]], "the domain is not listed"
     assert snapshot in [s["name"] for s in api(url + "/snapshots?vm=" + domain)["snapshots"]], \
         "the snapshot is not offline and internal"
-    import testbox
-    adoption = {"revision": 1, "reset": "snapshots", "vm": domain, "snapshot": snapshot}
+    adoption = {"revision": listed[0]["box"]["revision"], "reset": "snapshots", "vm": domain, "snapshot": snapshot}
     with testbox.broken_client(h):
         assert api(url, adoption, status=400, timeout=600)["error"] == testbox.NO_CLIENT
     print("✓ A client without a home folder is named as such", flush=True)
@@ -116,9 +153,7 @@ def drive(h, project, config):
 
     # A take the server cannot connect for, then the owner's Reset now.
     with testbox.broken_client(h):
-        run = box.start("snapblocked")
-        assert "needs a look" in box.record("snapblocked", timeout=120)["take"]["error"]
-        box.finished(run)
+        box.cancel_blocked(box.start("snapblocked"), timeout=300)
     view = box.owner()["box"]
     assert view["state"] == "needs_look" and view["look"]["reason"] == "no_client", view
     api(url + "/reset", {"revision": view["revision"]}, timeout=600)
@@ -144,8 +179,9 @@ def through_tools(h, project, box):
     out = h.state.parent / "steps"
     out.mkdir()
     tool = lambda name, **args: {"tool": name, "args": args}
-    run = lambda command, **args: tool("run_on_machine", machine="Live box", command=command, **args)
-    steps = [tool("test_box", action="take", why="machine tools"), run("id -un; echo err >&2; exit 4"),
+    name = box.owner()["name"]
+    run = lambda command, **args: tool("run_on_machine", machine=name, command=command, **args)
+    steps = [tool("test_box", action="take", machine=name, why="machine tools"), run("id -un; echo err >&2; exit 4"),
              run("sleep 300", wait_seconds=1), tool("machine_output", id="$last", stop=True),
              run("sleep 3; pgrep -xf 'sleep 300' || echo none left"), run("sudo systemctl poweroff; sleep 60", wait_seconds=60),
              tool("test_box", action="release")]

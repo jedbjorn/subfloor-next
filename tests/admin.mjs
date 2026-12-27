@@ -86,7 +86,10 @@ export async function admin(page, shot) {
   await confirm('Add environment')
   const local=panel.getByRole('article',{name:'Local'})
   const dev=panel.getByRole('article',{name:'Browser dev'})
-  await dev.getByText('Available',{exact:true}).waitFor()
+  // This device is advertised without a stable peer ID. It must not be
+  // usable until Tailscale supplies one. testbox-ui covers a verified peer.
+  await dev.getByText('Offline',{exact:true}).waitFor()
+  await dev.getByText('The test box identity could not be verified.',{exact:true}).waitFor()
   await dev.getByText('Not ready',{exact:true}).waitFor()
   await local.getByText('Active dev',{exact:true}).waitFor()
   await shot('environments')

@@ -10,6 +10,8 @@ import stat
 import subprocess
 import tempfile
 
+import testbox
+
 
 REF = "refs/heads/subfloor-reviewed"
 
@@ -209,6 +211,7 @@ def exercise(h, project):
     request(envs, {"action": "configure", "id": remote, "revision": target["settings_revision"],
                    "verify": h.CHECK, "activate": True, "packs": ["linux"],
                    "live_drive": h.CHECK + f'\necho {png} | base64 -d > "$SF_PROOF_DIR/answer.png"\necho pass'})
+    assert testbox.designate(h, "devbox") == remote
     complete = turn("REV_REPAIR", kind="sprint", planner=reviewer, live_drive=True)
     assert complete["machine_id"] == remote and complete["git_handoff"]
     first, last = complete["delivery"]["rounds"]

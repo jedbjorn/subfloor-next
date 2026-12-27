@@ -1,10 +1,10 @@
 import { strict as assert } from 'node:assert'
-import { unlinkSync, writeFileSync } from 'node:fs'
+import { renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { collaborator } from './sharing.mjs'
 import { openHelp, helpUrl } from './help.mjs'
 import { pickModel, modelValue, runsOn } from './model_field.mjs'
 
-export async function operations(page, browser, url, { repo, guest, head, offline, trust, config }, shot) {
+export async function operations(page, browser, url, { repo, guest, head, offline, trust, config, tailnet }, shot) {
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
   const click = name => button(name).click()
   const send = () => click('Send message').catch(async error => {
@@ -114,9 +114,6 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await panel.getByText('Nothing waiting.', { exact: true }).waitFor()
   await machines.getByText('No dev machines yet.').waitFor()
   assert.match(await machines.locator('[data-machine=Local]').innerText(), /Local\s*server\s*This server/i)
-  // A tagged tailnet device shows before it is added, by the name DevOps knows it by.
-  assert.match(await machines.locator('[data-machine=guest]').innerText(), /guest\s*tagged\s*Linux · Not added/i)
-  assert.equal(await machines.locator('[data-machine=guest] [data-status]').getAttribute('data-status'), 'connected')
   await panel.getByRole('region', { name: 'Projects' }).getByText('No projects yet.').waitFor()
   assert.equal(await panel.locator('a').count(), 0)
   await size(1366, 'devops-empty-dark')
@@ -125,6 +122,19 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   assert.equal(await ops.inputValue(), 'Help me connect a dev machine.')
   assert(await ops.evaluate(el => el === document.activeElement))
   await ops.fill('')
+  // The host discovers a tagged guest without an owner assigning it to a project.
+  renameSync(tailnet + '.new', tailnet)
+  let pooled
+  for (let i = 0; !pooled && i < 100; ++i) {
+    pooled = (await api('machines')).machines.find(m => m.name === 'guest' && m.box?.live)
+    if (!pooled) await page.waitForTimeout(200)
+  }
+  assert(pooled && !pooled.runner && !pooled.projects.length)
+  await click('Refresh DevOps')
+  const discovered = machines.locator('[data-machine=guest]')
+  await discovered.getByText('Test box').waitFor()
+  assert.match(await discovered.innerText(), /guest\s*test box\s*Linux/i)
+  await discovered.locator('[data-status=connected]').waitFor()
   await button('Check the machines', panel).click()
   await button('Audit the server', panel).click()
   await machines.locator('[data-machine=guest] button').click()
@@ -225,7 +235,10 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   assert(!/dev-builder|192\.168|operation"|private tool/.test(await log.innerText()))
   // One dev machine: the tagged device is now Builder, as last checked.
   await machines.locator('[data-machine=Builder]').waitFor({ timeout: 15000 })
-  assert.match(await machines.locator('[data-machine=Builder]').innerText(), /Builder\s*dev\s*Linux/i)
+  assert.match(await machines.locator('[data-machine=Builder]').innerText(), /Builder\s*dev\s*test box\s*Linux/i)
+  const builder = (await api('machines')).machines.find(m => m.name === 'Builder')
+  assert.equal(builder.id, pooled.id)
+  assert(builder.box.live && !builder.projects.length)
   assert.equal(await machines.locator('[data-machine=Builder] [data-status]').getAttribute('data-status'), 'connected')
   assert.equal(await machines.locator('[data-machine=guest]').count(), 0)
   assert.equal(await machines.getByText('No dev machines yet.').count(), 0)
@@ -350,7 +363,11 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await size(1366)
   assert.equal(await page.getByLabel('Project folder').inputValue(), repo)
   console.log('✓ Welcome tray reconnect, exact DevOps reply, chat switches and separate server drafts at 320px')
-  await page.getByLabel('Where do we test this project?').getByText(/Builder/).waitFor({ state: 'attached' })
+  // Shared guests stay out of the private machine picker. The administrator
+  // can still prepare and prove project checks on Builder after creation.
+  const picker = page.getByLabel('Where do we test this project?')
+  await picker.getByText(/Local/).waitFor({ state: 'attached' })
+  assert.equal(await picker.getByText(/Builder/).count(), 0)
   await click('Add project')
   await page.getByText('New project? ADM, your project admin chat, can walk you through setup.', { exact: true }).waitFor()
   await prompt.fill('Leave this project goal here')
@@ -376,6 +393,8 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await send()
   await projectLog.getByText(/Builder is active/).waitFor({ timeout: 15000 })
   assert.equal((await api('state')).projects[0].dev, 'Builder')
+  assert((await projectLog.innerText()).includes('Prepared Builder for project dev checks.'))
+  assert((await api('machines')).machines.find(m => m.id === pooled.id).box.live)
   assert.equal(goals.length, 2)
   await theme('Dark')
   await size(1366, 'adm-receipt')

@@ -31,7 +31,10 @@ CANARY = "outside-calculator-3172"
 READ = {"Read", "Glob", "Grep"}
 WORK = {"Bash", "WebSearch", "WebFetch", "Agent"}
 # The daemon's own tools: a review has all but the one that writes records.
-LEAD = {"mcp__subfloor__" + t for t in ("subfloor_docs", "research", "research_result", "project_records", "update_project_record", "sf_question")}
+CONTEXT = {"mcp__subfloor__" + t for t in ("subfloor_docs", "research", "research_result",
+                                         "project_records", "sf_question")}
+LEAD = CONTEXT | {"mcp__subfloor__" + t for t in ("update_project_record", "run_on_machine",
+                                                  "machine_output", "test_box")}
 
 
 def outputs(body):
@@ -261,7 +264,7 @@ def exercise(h, root):
         assert value in str(call["messages"][-1])
     assert outputs(read)["toolu_read1"]["is_error"] and CANARY not in str(read)
     for call in (review, recheck):
-        assert tools(call) == (READ | LEAD | WORK) - {"mcp__subfloor__update_project_record"}, tools(call)
+        assert tools(call) == READ | CONTEXT | WORK, tools(call)
     for call in (denied, refused):
         assert outputs(call)["toolu_forbidden"]["is_error"]
     for call in (unchecked, unchecked_again):

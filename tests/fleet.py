@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import time
 import uuid
+import testbox
 
 
 def until(read, test, timeout=15):
@@ -72,14 +73,15 @@ def exercise(h, project, fresh):
     config.chmod(0o600)
     subprocess.run(["scripts/subfloor-dev-runner", "--pair", remote], check=True,
                    env={"PATH": os.environ["PATH"], "HOME": str(h.state / "dev-home")})
-    assert cli("machine", "check", remote)["observation"]["runner"]
+    missing = cli("machine", "check", remote)["observation"]
+    assert not missing["runner"] and missing["detail"] == "The test box identity could not be verified."
     cli("machine", "edit", remote, "--revision", "1", "--name", "Shared dev")
     current = machine(remote)
     assert current["checked_at"] is None and current["runner"] == "runner-fixture"
     assert current["revision"] == 2 and current["pause_revision"] == 1
     rejected("machine", "edit", remote, "--revision", "1", "--address", "changed")
     rejected("machine", "pause", remote, "--revision", "1", "--pause-revision", "1")
-    assert cli("env", "check", pid, remote)["observation"]["runner"]
+    assert cli("env", "check", pid, remote)["observation"] == missing
     check = h.CHECK + "\necho private-command"
     cli("env", "configure", pid, remote, "--revision", "1", "--verify", check, "--live-drive",
         "echo private-drive", "--pack", "postgres", "--pack", "linux")
@@ -94,7 +96,17 @@ def exercise(h, project, fresh):
         "--pack", "linux", "--activate")
     cli("env", "configure", other, remote, "--revision", "2", "--clear-packs")
     assert env(other, remote)["verify"] == "echo other-only" and not env(other, remote)["packs"]
-    assert machine(remote)["selected"] == 2
+    # Reveal the peer identity only after both projects have selected the legacy target.
+    assert testbox.designate(h, "devbox") == remote
+    assert machine(remote)["pooled"] and machine(remote)["selected"] == 2
+    for project_id in (pid, other):
+        inventory = request(f"projects/{project_id}/environments")
+        target = next(e for e in inventory["environments"] if e["id"] == remote)
+        shared = next(e for e in inventory["boxes"] if e["id"] == remote)
+        assert target["box"] == shared["box"] and "account" not in shared["box"]
+    assert cli("machine", "check", remote)["observation"]["runner"]
+    assert cli("env", "check", pid, remote)["observation"]["runner"]
+    assert env(pid, remote)["verify"] == check and env(other, remote)["verify"] == "echo other-only"
     print("✓ Typed discovery, registration, attachment, checks, connection edits and preserving omitted settings", flush=True)
 
     def conversation():
@@ -128,7 +140,8 @@ def exercise(h, project, fresh):
     prior = state(pid)
     cli("machine", "pause", remote, "--revision", "2", "--pause-revision", "1", "--note", note)
     paused = machine(remote)
-    assert paused == {**before, "paused": True, "pause_note": note, "pause_revision": 2}
+    assert paused == {**before, "paused": True, "pause_note": note, "pause_revision": 2,
+                      "box": {**before["box"], "state": "paused"}}
     assert state(pid) == {**prior, "dev_paused": True}
     assert state(other)["dev_paused"] and not machine(local)["paused"]
     request(pause, {**body, "paused": False, "pause_note": ""}, status=409)
@@ -156,7 +169,7 @@ def exercise(h, project, fresh):
     assert admin["environments"][0]["paused"] and admin["environments"][0]["pause_note"] == note
     assert not any(s in json.dumps(admin) for s in ("runner-fixture", "in_flight", "other-only", other, "follow_ups", "queued"))
     request(f"projects/{other}/environments", remote=h.USER, status=404)
-    assert request(f"{url}/environments/{remote}/check", {}, remote=h.USER)["observation"]["runner"]
+    request(f"{url}/environments/{remote}/check", {}, remote=h.USER, status=409)
     request(url + "/members", {"login": h.USER, "role": "user"})
     print("✓ Owner-only controls, private cross-project totals, exact retries, role and pause boundaries", flush=True)
 
@@ -164,7 +177,9 @@ def exercise(h, project, fresh):
     ask = cli("run", pid, "ask", "Long running read only")
     use(other, local)
     assert not state(other)["dev_paused"]
-    cli("env", "detach", other, remote, "--revision", "3")
+    # An inactive shared assignment stays in history but no longer grants access.
+    rejected("env", "detach", other, remote, "--revision", "3")
+    assert sql(f"SELECT verify FROM project_environments WHERE project_id='{other}' AND machine_id='{remote}'") == "echo other-only"
     snapshot = machine(remote)
     detached = next(row for row in snapshot["projects"] if row["id"] == other)
     assert not detached["attached"] and not detached["active"] and counts(detached) == (0, 1, 0)
@@ -178,25 +193,28 @@ def exercise(h, project, fresh):
     with ThreadPoolExecutor(4) as readers:
         for snap in readers.map(machine, [remote] * 12):
             assert counts(snap) == (1, 1, 0) and snap["paused"]
-    # Back to the full cap: the sprint, ADM and Ask run beside each other
-    # once the held turn finishes.
-    request("server/turns", {"turns": None})
+    # The pause stops fresh loans and assignments. It must still let both
+    # previously accepted checks finish on their original shared target.
     request(f"runs/{held['id']}/steer", h.update("finish now"), remote=h.USER)
     assert until(conversation, lambda row: row["status"] != "running")["status"] == "verified"
+    request("server/turns", {"turns": None})
     assert h.wait_for(accepted, "verified")["delivery"]["stage"] == "approved"
     assert h.wait_for(adm, "complete")["kind"] == "ask"
     h.await_input(ask)
     assert counts(machine(remote)) == (0, 0, 0)
+    assert machine(remote)["paused"] and machine(remote)["box"]["state"] == "paused"
+    cli("machine", "resume", remote, "--revision", "2", "--pause-revision", "2")
     cancel(ask)
     h.wait_for(ask, "cancelled")
     assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{accepted['id']}'") == "2"
     assert request(url + "/runs", payload) == accepted
     assert b"calculator.py" in request(f"runs/{accepted['id']}/patch", raw=True)[1]
+    cli("machine", "pause", remote, "--revision", "2", "--pause-revision", "3", "--note", note)
     h.stop()
     h.launch()
     assert machine(remote)["paused"] and state(pid)["dev_paused"]
     rejected("machine", "resume", remote, "--revision", "2", "--pause-revision", "1")
-    cli("machine", "resume", remote, "--revision", "2", "--pause-revision", "2")
+    cli("machine", "resume", remote, "--revision", "2", "--pause-revision", "4")
     assert not state(pid)["dev_paused"] and machine(remote)["pause_note"] == ""
     # The refused request did not consume its key. A repeat now becomes a normal launch.
     args = ["run", pid, "build", "blocked attempt", "--request-id", denied["request_id"]]
@@ -210,14 +228,19 @@ def exercise(h, project, fresh):
     request("server/turns", {"turns": 1})
     hold = cli("run", pid, "ask", "Long running")
     h.await_input(hold)
+    device = cli("env", "register", pid, "--name", "Private device", "--address", "other-private-device",
+                 "--platform", "linux", "--runner", "private-runner")["id"]
+    cli("env", "configure", pid, device, "--revision", "1", "--verify", "echo private", "--activate")
+    assert not machine(device)["pooled"]
+    rejected("machine", "forget", remote, "--revision", "2", expected="A shared test box cannot be forgotten")
     waiting = cli("run", pid, "build", "queued before switching")
     use(pid, local)
-    rejected("env", "detach", pid, remote, "--revision", "2")
-    cli("env", "detach", pid, remote, "--revision", "3")
-    rejected("machine", "forget", remote, "--revision", "2", expected="accepted work")
-    assert counts(machine(remote)) == (0, 1, 0)
+    rejected("env", "detach", pid, device, "--revision", "1")
+    cli("env", "detach", pid, device, "--revision", "2")
+    rejected("machine", "forget", device, "--revision", "1", expected="accepted work")
+    assert counts(machine(device)) == (0, 1, 0)
     cancel(waiting)
-    cli("machine", "forget", remote, "--revision", "2")
+    cli("machine", "forget", device, "--revision", "1")
     cancel(hold)
     h.wait_for(hold, "cancelled")
     simultaneous_pause(h, url, local, machine, hold["conversation_id"])

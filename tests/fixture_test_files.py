@@ -68,6 +68,10 @@ def agent(request, rules, call):
         return call("run_on_machine", {"machine": "Dev guest", "wait_seconds": wait,
                                        "command": 'cat "$SF_TEST_FILES/fams/Door.rfa"; echo; ls "$SF_TEST_FILES"'})
 
+    borrow = "MACHINE_RUN" in request or "TWO" in request
+    if borrow:
+        ok, loan = call("test_box", {"action": "take", "machine": "Dev guest", "why": "read test files"})
+        assert ok and json.loads(loan)["state"] == "held", loan
     if "MACHINE_RUN" in request:
         record["machine"] = [on_machine(), on_machine()]
         later = Path("later")
@@ -81,4 +85,7 @@ def agent(request, rules, call):
         started = [on_machine(0), on_machine(0)]
         record["two"] = [call("machine_output", {"id": int(re.search(r"Command (\d+)", said)[1]),
                                                  "wait_seconds": 60}) for _, said in started]
+    if borrow:
+        ok, result = call("test_box", {"action": "release"})
+        assert ok and json.loads(result)["result"] == "clean", result
     (out / "agent.json").write_text(json.dumps(record))

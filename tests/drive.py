@@ -8,6 +8,8 @@ import subprocess
 import sys
 import time
 
+import testbox
+
 
 # Exercise the candidate by making an actual HTTP request. The screenshot and
 # transcript differ in the repair round even though the arithmetic stays green.
@@ -58,9 +60,12 @@ HAS_FIREFOX = bool(shutil.which("firefox", path="/usr/local/bin:/usr/bin:/bin"))
 
 # Exercise compatibility and response validation without any SSH connection.
 SSH = r'''#!/usr/bin/python3
-import json, subprocess, sys
+import json, os, subprocess, sys
 from pathlib import Path
 state = Path(__file__).parent
+if sys.argv[1:2] == ["-G"]:
+    fixture = sys.argv[0] + ".fixture"
+    os.execv(fixture, [fixture, *sys.argv[1:]])
 request = sys.stdin.buffer.read()
 header = json.loads(request.split(b"\n", 1)[0])
 payload = subprocess.check_output([sys.argv[0] + ".fixture", *sys.argv[1:]], input=request)
@@ -426,6 +431,8 @@ def exercise(h, project):
     subprocess.run(["scripts/subfloor-dev-runner", "--pair", remote],
                    env={"PATH": os.environ["PATH"], "HOME": str(home)}, check=True)
     paired_recovery(home, remote, pid, quick, h.CHECK)
+    assert testbox.designate(h, "devbox") == remote
+    assert h.cli("env", "prepare-dev", pid, remote)["id"] == remote
     assert env(remote)["live_drive"] == ""
     assert request(endpoint + "/" + remote + "/check", {})["observation"]["live_drive"]
     request(url, {**project, "mode": "small"})
@@ -446,7 +453,7 @@ def exercise(h, project):
     mode.write_text("old")
     h.launch()
     old = wait(launch(), "blocked")
-    assert not old["diff"] and "Live drive" in old["progress"]
+    assert not old["diff"] and "Live drive" in old["progress"], old["progress"]
     wait(launch(live_drive=False, reviewer=None), "verified")
     for case in ("missing", "mismatch"):
         mode.write_text(case)
