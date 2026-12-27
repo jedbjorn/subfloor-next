@@ -674,9 +674,17 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     let peak = crate::scheduler::memory::Peak::watch(cwd);
     let aside = process::aside(job);
     let place = aside.as_deref().unwrap_or(cwd);
-    if let Some(full) = &job.full {
-        full.show(place).await;
-    }
+    let shown = if let Some(full) = &job.full {
+        // An Ask without a checkout uses a private aside. Never stage
+        // files in the original repository if that directory is unavailable.
+        ensure!(
+            job.kind != "ask" || aside.is_some() || cwd == job.worktree || job.snapshot(),
+            "Cannot prepare the private folder for this chat."
+        );
+        Some(full.show(place).await)
+    } else {
+        None
+    };
     // Where this turn's results are left: the folder it works in, and a
     // review's own copy. Never the project's own folder. Read when this ends.
     let _bench = match &job.records {
@@ -713,8 +721,8 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         // about the rules, and nothing of it is remembered for the chat.
         rules.brief(job.session.filter(|_| !job.closing)).await?;
     }
-    if let Some(inbox) = &job.inbox {
-        *inbox.place.lock().expect("a turn's folder") = Some((place.to_owned(), aside.is_some()));
+    if let (Some(inbox), Some(staged)) = (&job.inbox, &shown) {
+        *inbox.place.lock().expect("a turn's folder") = Some((staged.0.clone(), aside.is_some()));
     }
     crate::scheduler::subagents::executing(true).await?;
     let reply = crate::helpers::within(job, cwd, async {
@@ -727,8 +735,8 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     })
     .await;
     crate::scheduler::subagents::executing(false).await?;
-    if let Some(full) = &job.full {
-        full.hide(place).await;
+    if let Some(staged) = shown {
+        staged.hide().await;
     }
     let mut reply = reply?;
     if let Some(rules) = &job.rules

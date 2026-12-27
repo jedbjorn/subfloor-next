@@ -1147,7 +1147,7 @@ impl Attached {
 pub(crate) async fn put_in(
     app: &App,
     run: Uuid,
-    cwd: &FsPath,
+    stage: &full::Stage,
     input: Option<Uuid>,
 ) -> anyhow::Result<()> {
     let more = input.is_some();
@@ -1165,27 +1165,29 @@ pub(crate) async fn put_in(
     .await?;
     let attached = on_spec(app, run).await?;
     files.extend(attached.into_iter().filter(|a| !a.2).map(|a| (a.0, a.1)));
-    let (from, cwd) = (app.cfg.state.join(FOLDER), cwd.to_owned());
+    let (from, stage) = (app.cfg.state.join(FOLDER), stage.clone());
     tokio::task::spawn_blocking(move || {
-        if !more {
-            full::clear(&cwd, FOLDER)?;
-        }
-        if files.is_empty() {
-            return Ok(());
-        }
-        let shelf = full::shelf(&cwd, FOLDER)?;
-        for (id, place) in files {
-            for (end, name) in [("", place.clone()), (".text", beside(&place))] {
-                if more && full::holds(&shelf, &name) {
-                    continue;
-                }
-                match full::copy_as(&from.join(format!("{id}{end}")), &shelf, &name) {
-                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                    _ => {}
+        stage.write(|cwd| {
+            if !more {
+                full::clear(cwd, FOLDER)?;
+            }
+            if files.is_empty() {
+                return Ok(());
+            }
+            let shelf = full::shelf(cwd, FOLDER)?;
+            for (id, place) in files {
+                for (end, name) in [("", place.clone()), (".text", beside(&place))] {
+                    if more && full::holds(&shelf, &name) {
+                        continue;
+                    }
+                    match full::copy_as(&from.join(format!("{id}{end}")), &shelf, &name) {
+                        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                        _ => {}
+                    }
                 }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     })
     .await??;
     Ok(())

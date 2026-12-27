@@ -88,8 +88,11 @@ def exercise(h, project, fresh):
     def watch(run):
         return request(path + "/pull-requests")["pull_requests"].get(run["id"])
 
+    def reviewed(run):
+        return until(lambda: (w := watch(run)) and w["reviewed"] and w["number"], what="its pull request")
+
     def allow(run):
-        number = until(lambda: (w := watch(run)) and w["reviewed"] and w["number"], what="its pull request")
+        number = reviewed(run)
         request(f"{path}/pull-requests/{number}/merge", {"via": "button", "request_id": str(uuid.uuid4())})
 
     def land(run):
@@ -116,10 +119,6 @@ def exercise(h, project, fresh):
 
     def close(run):
         request(f"conversations/{run['conversation_id']}/close", {})
-
-    def expire(run):
-        close(run)
-        older(run, "interval '8 days'")
 
     def older(run, age):
         """As if nothing happened in the chat for that long."""
@@ -377,7 +376,7 @@ def exercise(h, project, fresh):
     print("✓ A merged sprint leaves no worktree of its own or its units, and no private branch.", flush=True)
 
     unmerged(**{k: v for k, v in locals().items() if k in (
-        "h built work ask current folder gone tidy looks hold held go close older state chat_refs until git sql repo home root land request path icon connect remote").split()})
+        "h built work ask current folder gone tidy looks hold held go close older state chat_refs until git sql repo home root land reviewed request path icon connect remote").split()})
 
     # ---- Nothing that is not the server's was touched
     assert (mine / "draft.txt").read_text() == "mine\n" and inside.is_dir() and {mine, inside} <= set(listed())
@@ -400,7 +399,22 @@ def exercise(h, project, fresh):
 
 
 def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held, go, close, older, state, chat_refs,
-             until, git, sql, repo, home, root, land, request, path, icon, connect, remote):
+             until, git, sql, repo, home, root, land, reviewed, request, path, icon, connect, remote):
+    def expire(run):
+        close(run)
+        older(run, "interval '8 days'")
+
+    def save_approved(run):
+        # The real approval covers finished_at. Wind only the fixture times
+        # back after collection, before asking GitHub to act on this work.
+        check = f"SELECT review_fingerprint FROM runs r WHERE id='{run['id']}' AND review_fingerprint=reviewed_version(r)"
+        approval = sql(check)
+        assert approval
+        older(run, "interval '8 days'")
+        tidy(run)
+        older(run, "interval '-8 days'")
+        assert sql(check) == approval
+
     def dirty(run):
         """Every kind of change Git can have, beside the candidate."""
         place = folder(run)
@@ -471,8 +485,9 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
 
     # ---- Merged once its worktree was saved: the chat goes on from the merge
     run = built({"afterwards.txt": "afterwards\n"})
-    expire(run)
-    tidy(run)
+    reviewed(run)
+    close(run)
+    save_approved(run)
     assert state(run)["tree"] == run["delivery"]["rounds"][-1]["tree"] and len(chat_refs(run)) == 2
     sha = land(run)
     until(lambda: state(run)["landed"] == sha and state(run)["patch"] is None, what="the merge on record")
@@ -486,8 +501,8 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     run, elsewhere, saved = (built({f"{name}.txt": name + "\n"}) for name in ("unsent", "elsewhere", "saved"))
     was = dirty(run)
     for one in (run, saved):
-        expire(one)
-        tidy(one)
+        close(one)
+        save_approved(one)
         assert icon(one) == ([], "approved"), icon(one)
     # Someone brought two of them to GitHub's default branch, and this clone does not know.
     commit = git("rev-parse", "refs/heads/main")
@@ -510,8 +525,7 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     pull = request(f"runs/{run['id']}/github/open", {}, timeout=60)["pull_request"]
     assert pull["number"] and icon(run) == (["open"], None), icon(run)
     same(run, was)
-    older(run, "interval '2 hours'")
-    tidy(run)
+    save_approved(run)
     assert icon(run) == (["open"], None), icon(run)
     # A review of it, too, has the files as they were.
     ask(run, "Review it")

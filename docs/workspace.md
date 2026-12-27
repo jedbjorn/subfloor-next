@@ -124,6 +124,8 @@ A [live update](start.md#steer-while-work-is-running) can contain files alone. C
 
 Only you can open the files you send. **Keep a copy of anything you need later.** A chat closes automatically once its work and outstanding actions are clear. A plain reply can close it right away. Questions, unseen results, paused work, queued subagents, jobs and pending follow-ups keep it open. You can also choose **Close chat** when no work needs the files.
 
+The server removes temporary working copies, including extracted PDF text, when a turn ends, fails or stops. If the server exits unexpectedly, it clears those copies at startup before work resumes.
+
 Both ways of closing delete your sent attachments, including previews. The original messages keep each filename marked **Deleted**. Old download links stop working. A closed chat can still be **Current**. Select it in history and write your next message to continue. Closing leaves your draft, compatible session and [worktree retention](delivery.md#worktrees-go-by-themselves) unchanged.
 
 Unsent uploads expire after seven days. Generated outputs keep their own expiry. A redline already attached to a spec follows that spec’s rules. Attach it while the chat is open. Existing inactive chats keep their files on upgrade until you use or close the chat.
