@@ -23,6 +23,13 @@ import scratch
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def trial_folder(prefix):
+    # The runner's TMPDIR plus .local/state/subfloor-next-trial/pg exceeds
+    # the launcher's socket path limit. Keep a short private home outside
+    # /tmp, which the trial provider's sandbox replaces.
+    return scratch.folder(prefix, dir="/var/tmp")
+
+
 def unpack(archive, dest):
     with tarfile.open(archive, "r:gz") as bundle:
         bundle.extractall(dest, filter="data")
@@ -61,6 +68,8 @@ def launch(tree, action, env, error=None, *, timeout=45):
     proc = subprocess.run(["scripts/subfloor", *action.split()], cwd=tree, env=env,
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
     if error is None:
+        if proc.returncode:
+            print(proc.stderr, file=sys.stderr, flush=True)
         proc.check_returncode()
     else:
         assert proc.returncode != 0 and error in proc.stderr, proc
@@ -602,6 +611,6 @@ if __name__ == "__main__":
     # PR_SET_CHILD_SUBREAPER also handles minimal containers with no reaping init.
     if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):
         sys.exit("Could not register the test as a child subreaper")
-    with scratch.folder("sf-launch-") as directory:
+    with trial_folder("sf-launch-") as directory:
         home = Path(directory)
         check(unpack(sys.argv[1], home / "previous"), candidate_tree(home / "candidate build"), home)

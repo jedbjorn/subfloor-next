@@ -24,7 +24,13 @@ export async function dismissIssues(page, browser, url, { project }, shot) {
   }
   const titles = ['Export totals', 'Print layout', 'Tax rounding', 'Add a test machine']
 
-  await page.goto(url + '/?project=' + project)
+  // The fixture creates the failures together. Whichever chat would be
+  // selected on a tie, start elsewhere and verify the exact destination.
+  const index = await (await page.request.get(url + '/api/state?project=' + project)).json()
+  const initial = index.conversations.find(chat => chat.title === 'Export totals')
+  const target = index.conversations.find(chat => chat.title === 'Tax rounding')
+  assert(initial && target && initial.id !== target.id)
+  await page.goto(url + '/?project=' + project + '&conversation=' + initial.id)
   await open()
   for (const title of titles) await card(title).waitFor()
   assert.equal(await total(), '4')
@@ -101,8 +107,8 @@ export async function dismissIssues(page, browser, url, { project }, shot) {
   saved = saving()
   await card('Tax rounding').getByRole('button', { name: 'Open chat' }).click()
   await panel(page).waitFor({ state: 'hidden' })
-  await page.waitForURL(u => u.searchParams.get('conversation') !== new URL(address).searchParams.get('conversation'))
-  await page.getByText('Tax rounding').first().waitFor()
+  await page.waitForURL(u => u.searchParams.get('conversation') === target.id)
+  await page.getByRole('log', {name:'Conversation'}).getByText('Tax rounding', {exact:true}).waitFor()
   await open()
   await gone('Tax rounding', 1)
   await saved
