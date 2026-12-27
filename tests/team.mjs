@@ -54,6 +54,51 @@ export async function team(page, url, { project, first, second, phase, a, b, c }
     assert.equal(await box.inputValue(), 'Second agent draft')
     await page.reload()
     await page.getByText('No chats with PLN 2 yet.').waitFor()
+
+    // A disappeared seat stays its own draft key, even via browser
+    // history while the other seat is the only one available.
+    await page.goto(url + '/?tab=chats&project=' + project + '&draft=PLN&lane=1')
+    await box.fill('Unsent first planner draft')
+    await page.locator('.composer input[type=file]').setInputFiles({
+      name: 'only-one.txt', mimeType: 'text/plain', buffer: Buffer.from('local draft'),
+    })
+    await seat('PLN 2').click()
+    await box.fill('Unsent second planner draft')
+    await page.goBack()
+    await page.getByText('only-one.txt').first().waitFor()
+    const mode = async mode => assert((await page.request.post(url + '/api/projects/' + project + '/team', { data: { mode } })).ok())
+    await mode('small')
+    await seat('PLN 2').waitFor({ state: 'hidden' })
+    await page.goForward()
+    await page.getByText(/This agent is unavailable/).waitFor()
+    assert.equal(await box.inputValue(), 'Unsent second planner draft')
+    assert.equal(await page.getByText('only-one.txt').count(), 0)
+    await mode('large')
+    await seat('PLN 2').waitFor()
+    assert.equal(await box.inputValue(), 'Unsent second planner draft')
+    await page.goBack()
+    await page.getByText('only-one.txt').first().waitFor()
+    assert.equal(await box.inputValue(), 'Unsent first planner draft')
+    assert.deepEqual(opened, [])
+    return
+  }
+  if (phase === 'busy') {
+    await page.goto(chat(b))
+    const header = page.locator('.chatbar .code')
+    await seat('PLN 2').getByText('Working · 1 queued').waitFor()
+    await seat('PLN 2').getByText('Long running Common phrase newer').waitFor()
+    await rail.getByText('1/2 free').waitFor()
+    assert.equal(await header.innerText(), 'PLN 2')
+    await page.setViewportSize({ width: 320, height: 640 })
+    const summary = page.locator('.agent-summary')
+    await summary.getByText('Working · 1 queued').waitFor()
+    await summary.getByText('1/2 free').waitFor()
+    assert.equal(await header.innerText(), 'PLN 2')
+    assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+    await summary.getByText('Long running Common phrase newer').click()
+    await urlFor(c)
+    await page.goBack()
+    await urlFor(b)
     assert.deepEqual(opened, [])
     return
   }
