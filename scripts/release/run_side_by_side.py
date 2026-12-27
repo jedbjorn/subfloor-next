@@ -10,6 +10,13 @@ import time
 LIMIT = 1200
 
 
+def suite_environment(env):
+    # Each suite creates a private directory. In its user namespace /home
+    # is unmapped, while /tmp is a trusted sticky root. Keep paths short
+    # for PostgreSQL and the update clone's copy of the build on disk.
+    return {"SF_UPDATE_SCRATCH": "/var/tmp", **env, "TMPDIR": "/tmp"}
+
+
 def one(name, command, logs, env):
     log = logs / f"{name}.log"
     start = time.monotonic()

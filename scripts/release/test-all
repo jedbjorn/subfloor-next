@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from run_side_by_side import ROOT, finish, run, width
+from run_side_by_side import ROOT, finish, run, suite_environment, width
 
 
 def listed():
@@ -61,7 +61,8 @@ def main():
                 sys.exit("The build failed.")
     logs = ROOT / "target/suites"
     print(f"{len(together)} suites, {args.jobs} side by side, then {len(alone)} alone. Logs: {logs}", flush=True)
-    failed = run(parts[0], logs, max(1, args.jobs)) + run(parts[1], logs, 1)
+    env = suite_environment(os.environ)
+    failed = run(parts[0], logs, max(1, args.jobs), env) + run(parts[1], logs, 1, env)
     return finish(failed, logs, len(together) + len(alone))
 
 
