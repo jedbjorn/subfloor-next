@@ -2203,7 +2203,7 @@ def exercise(root):
         return
     if '--progress-ui' in sys.argv:
         import progress_ui
-        progress_ui.check(request,sql,wait_for,await_input,project,port)
+        progress_ui.check(request,sql,wait_for,await_input,project,port,env)
         return
     if '--converter' in sys.argv:
         import converter

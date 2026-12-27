@@ -1,8 +1,8 @@
 import { strict as assert } from 'node:assert'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 
-export async function progress(page, url, { project, active, old, recent }, shot) {
+export async function progress(page, url, { project, active, old, recent, release }, shot) {
   const button = name => page.getByRole('button', { name, exact: true })
   const card = name => page.locator('.board article').filter({ hasText: name })
   const board = url + '/?tab=sprints&project=' + project
@@ -263,12 +263,12 @@ export async function progress(page, url, { project, active, old, recent }, shot
   } })
   assert(question.ok())
   const { id } = await question.json()
-  const answer = async () => {
+  const answer = async (comment = '') => {
     const { questions } = await (await page.request.get(url + '/api/questions')).json()
     const mine = questions.filter(q => q.run_id === id)
     assert.equal(mine.length, 1)
     const reply = await page.request.post(url + '/api/questions/submit',
-      { data: { id: randomUUID(), answers: [{ id: mine[0].id, version: mine[0].version, choice: 0 }] } })
+      { data: { id: randomUUID(), answers: [{ id: mine[0].id, version: mine[0].version, choice: 0, comment }] } })
     assert(reply.ok())
   }
   const waiting = card('Choose a report layout')
@@ -291,11 +291,15 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await fits()
   await viewport(390, 844)
   await shot('phone-progress-question')
-  await answer()
-  await progress.getByText(/Adjusted finish/).waitFor()
-  await forecasts.getByText(/Original finish/).first().waitFor()
-  await viewport(1440, 960)
-  await shot('progress-answer')
+  // The next step starts a fresh forecast. Keep the answering turn
+  // live until the browser has seen the repair forecast shift.
+  await answer('HOLD:timing-answer')
+  try {
+    await progress.getByText(/Adjusted finish/).waitFor()
+    await forecasts.getByText(/Original finish/).first().waitFor()
+    await viewport(1440, 960)
+    await shot('progress-answer')
+  } finally { writeFileSync(release, '') }
   await button('Sprints').click()
   await waiting.getByLabel('Sprint concluded').waitFor({ timeout: 15000 })
   await viewport(320, 740)
