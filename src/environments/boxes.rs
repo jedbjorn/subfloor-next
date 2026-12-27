@@ -382,7 +382,7 @@ async fn accept(
     if login != LOCAL {
         return Err(denied());
     }
-    manage::accept(&app, id, edit.revision).await?;
+    manage::accept_review(&app, id, edit.revision, true).await?;
     Ok(Json(json!({"ok":true})))
 }
 

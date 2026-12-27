@@ -123,6 +123,12 @@ def agent(request):
         save("started")
         wait("go")
         save("withdraw", sc("run", "--", "touch", "forbidden", status=1))
+    elif scenario == "temporary":
+        take()
+        save("held")
+        wait("go")
+        sc("release", status=3)
+        save("returned", sc("release", status=4))
     elif scenario == "dirty":
         take()
         sc("run", "--", "sh", "-c", 'echo "nginx 1.24" >> "$SF_BOX_ROOT/fake-state/packages"; '
