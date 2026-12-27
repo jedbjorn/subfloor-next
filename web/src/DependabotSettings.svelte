@@ -16,7 +16,6 @@
   let data = $state.raw<Roster>()
   let preview = $state.raw<{ data: Roster; item?: Entry }>()
   let lead = $state.raw<Dashboard>()
-  let leadRevision = $state('')
   let pick = $state<Choice>('inherit')
   let query = $state('')
   let reading = $state(false)
@@ -79,10 +78,9 @@
     error = notice = ''
     try {
       if (!action) {
-        leadRevision = data!.revision
         lead = await api<Dashboard>('/maintenance')
       } else if (lead && 'lead' in action) {
-        await api('/maintenance', { revision: lead.revision, ...action })
+        await api('/maintenance', { revision: lead.revision, roster_revision: lead.roster_revision, ...action })
         notice = 'Your maintenance lead was saved.'
         lead = undefined
       }
@@ -244,7 +242,7 @@
     {/snippet}
   </Dialog>
 {:else if lead}
-  <MaintenanceDialog choice={{ kind: 'lead' }} dashboard={lead} current={lead} {disabled} changedElsewhere={leadRevision !== data?.revision} close={() => lead = undefined}
+  <MaintenanceDialog choice={{ kind: 'lead' }} dashboard={lead} current={lead} {disabled} changedElsewhere={lead.roster_revision !== data?.revision} close={() => lead = undefined}
     save={action => changeLead(action)}/>
 {/if}
 

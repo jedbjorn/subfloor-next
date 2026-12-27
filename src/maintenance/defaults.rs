@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Serialize, Deserialize)]
-struct Roster {
+pub(super) struct Roster {
     revision: String,
     mode: Option<String>,
     lead: Option<Value>,
@@ -34,12 +34,54 @@ pub(super) async fn read(State(app): State<App>, Extension(Operator(login)): Act
 
 async fn snapshot(db: &mut sqlx::PgConnection, login: &str) -> sqlx::Result<Roster> {
     Ok(
-        sqlx::query_scalar::<_, DbJson<Roster>>(include_str!("defaults.sql"))
+        sqlx::query_scalar::<_, DbJson<Roster>>("SELECT maintenance_roster($1)")
             .bind(login)
             .fetch_one(db)
             .await?
             .0,
     )
+}
+
+// Match Project::lock's order. A new consent must either finish before
+// this read (invalidating the preview), or see the lead edit first.
+pub(super) async fn lock(tx: &mut Tx<'_>, login: &str) -> Api<Roster> {
+    let ids = sqlx::query_scalar::<_, Uuid>(
+        "SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
+         WHERE m.login=$1 AND m.role='admin' ORDER BY p.id FOR UPDATE OF p,m",
+    )
+    .bind(login)
+    .fetch_all(&mut **tx)
+    .await?;
+    own_lead(tx, login).await?;
+    sqlx::query("SELECT 1 FROM maintenance_lead WHERE login=$1 FOR UPDATE")
+        .bind(login)
+        .execute(&mut **tx)
+        .await?;
+    let before = snapshot(tx, login).await?;
+    if before.projects.iter().any(|p| !ids.contains(&p.id)) {
+        return Err(stale());
+    }
+    Ok(before)
+}
+
+impl Roster {
+    fn check(&self, revision: &str) -> Api<()> {
+        if self.revision != revision {
+            return Err(conflict(
+                "Dependabot settings or project access changed. Review the current projects and save again.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_lead(&self, revision: Option<&str>) -> Api<()> {
+        // Earlier clients can still set their first lead if it cannot
+        // invalidate a pending fix or revoke an event authorization.
+        if revision.is_none() && self.lead.is_none() && !self.projects.iter().any(|p| p.events) {
+            return Ok(());
+        }
+        self.check(revision.unwrap_or_default())
+    }
 }
 
 #[derive(Deserialize)]
@@ -76,28 +118,13 @@ pub(super) async fn change(
         return Err(bad("Choose a Dependabot mode."));
     }
     let mut tx = app.db.begin().await?;
-    // Use Project::lock's order, with projects ordered for concurrent admins.
-    let ids = sqlx::query_scalar::<_, Uuid>(
-        "SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
-         WHERE m.login=$1 AND m.role='admin' ORDER BY p.id FOR UPDATE OF p,m",
-    )
-    .bind(&login)
-    .fetch_all(&mut *tx)
-    .await?;
-    if ids.is_empty() || project.is_some_and(|id| !ids.contains(&id)) {
+    let before = lock(&mut tx, &login).await?;
+    if before.projects.is_empty()
+        || project.is_some_and(|id| !before.projects.iter().any(|p| p.id == id))
+    {
         return Err(denied());
     }
-    own_lead(&mut tx, &login).await?;
-    sqlx::query("SELECT 1 FROM maintenance_lead WHERE login=$1 FOR UPDATE")
-        .bind(&login)
-        .execute(&mut *tx)
-        .await?;
-    let before = snapshot(&mut tx, &login).await?;
-    if before.revision != revision {
-        return Err(conflict(
-            "Dependabot settings or project access changed. Review the current projects and save again.",
-        ));
-    }
+    before.check(&revision)?;
     let follows = project.is_none() || mode == "inherit";
     let next = match (project, mode.as_str()) {
         (Some(_), "inherit") => before.mode.as_deref(),
