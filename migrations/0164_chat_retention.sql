@@ -40,6 +40,8 @@ CREATE FUNCTION chat_in_use(chat uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
                   WHERE r.status IN ('queued','running') OR r.job_wake='pending'
                   OR (r.status='blocked' AND NOT r.cancel_requested AND
                      (r.resume_at IS NOT NULL OR r.delivery->>'stage' IN ('limited','escalated'))))
+        OR EXISTS(SELECT FROM chat_actions WHERE conversation_id=chat AND detail='reserve')
+        OR EXISTS(SELECT FROM run_inputs WHERE run_id IN (SELECT id FROM turns) AND status IN ('pending','sending'))
         OR EXISTS(SELECT FROM background_jobs WHERE source_run IN (SELECT id FROM turns)
                   AND state IN ('queued','running'))
         OR EXISTS(SELECT FROM subagent_activity WHERE work_id IN (SELECT id FROM turns) AND outstanding>0)

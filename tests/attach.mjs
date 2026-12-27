@@ -1,5 +1,6 @@
 // Files in a chat and the quick starts' dialogs, in a browser. Run by integration.py --attach-ui.
 import { strict as assert } from 'node:assert'
+import { writeFileSync } from 'node:fs'
 
 export async function attach(page, url, data, shot) {
   const button = (name, on = page) => on.getByRole('button', { name, exact: true })
@@ -62,7 +63,7 @@ export async function attach(page, url, data, shot) {
   await box.getByText('· passed on unread').waitFor()
   assert.deepEqual(await tiles(box), ['week-overlap.png', 'notes.md', 'raw-export.zip', 'recording.mov'], 'pictures come first')
   await box.getByText('25.1 MB · over 25 MB').waitFor()
-  await box.getByText('Deleted when this chat closes.').waitFor()
+  await box.getByText(/Sent files are deleted when this chat closes/).waitFor()
   await give('paste', [{ name: 'image.png', type: 'image/png', data: data.tall }], 'textarea[aria-label=Message]')
   await page.waitForFunction(() => [...document.querySelectorAll('.tile')].some(t => /^Pasted \d\d\.\d\d\.png/.test(t.title)))
   assert(await page.locator('.composer input[type=file]').isHidden(), 'the browser\'s own file control stays out of sight')
@@ -165,15 +166,53 @@ export async function attach(page, url, data, shot) {
   assert.equal(await log.getByText('See the attached files.').count(), 0, 'the host\'s words are not the person\'s')
   const close = button('Close chat')
   assert.equal(await close.getAttribute('title'), 'Closing deletes 3 pictures and 4 files')
+  const oldURL = await log.getByRole('link', { name: /notes\.md/ }).getAttribute('href')
+  await message.fill('Continue in the same chat')
+  await give('drop', [phone])
+  await page.waitForFunction(() => !document.querySelector('.tile.waiting'))
   await close.click()
-  await page.getByText('Chat closed · 3 pictures and 4 files deleted').waitFor()
-  assert.equal(await message.count(), 0)
-  assert.equal(await log.locator('.shot').count(), 0)
   await log.locator('.gone').getByText('week-overlap.png').waitFor()
+  assert.equal(await message.inputValue(), 'Continue in the same chat')
+  assert.deepEqual(await tiles(box), ['phone.png'])
+  assert.equal(await log.locator('.shot, .doc').count(), 0)
+  assert.equal(await log.getByText('Deleted', { exact: true }).count(), 7)
+  assert.equal((await page.request.get(new URL(oldURL, url).href)).status(), 410)
   await looks('chat-closed')
-  await button('Open again').click()
+  await page.reload()
+  await log.locator('.gone').getByText('week-overlap.png').waitFor()
+  assert.equal(await log.getByText('Deleted', { exact: true }).count(), 7)
   await message.waitFor()
-  console.log('✓ Files show in the chat, open large, can go without words, and leave their names when it closes')
+  assert.equal(await button('Open again').count(), 0)
+  console.log('✓ Manual close keeps unsent files, and labels each sent one Deleted without a preview or download')
+
+  // Automatic close while the person types. The original picture is
+  // open in a second window when the reply settles.
+  await open('PLN')
+  await give('drop', [week])
+  await page.waitForFunction(() => document.querySelector('.tile') && !document.querySelector('.tile.waiting'))
+  await message.fill('Hold this note.')
+  await message.press('Enter')
+  await log.getByRole('button', { name: 'Open week-overlap.png large' }).waitFor()
+  await page.waitForURL(u => !!u.searchParams.get('conversation'))
+  const second = await page.context().browser().newPage()
+  try {
+    await second.goto(page.url())
+    await button('Open week-overlap.png large', second).click()
+    await second.getByRole('dialog', { name: 'week-overlap.png' }).waitFor()
+    await give('drop', [phone])
+    await message.fill('A new question for you')
+    writeFileSync(data.release, 'done')
+    await log.locator('.gone').getByText('week-overlap.png').waitFor({ timeout: 15000 })
+    await second.locator('.gone').getByText('week-overlap.png').waitFor()
+    assert.equal(await second.getByRole('dialog').count(), 0)
+    assert.equal(await message.inputValue(), 'A new question for you')
+    assert.deepEqual(await tiles(box), ['phone.png'])
+    assert.equal(await log.locator('.shot, .doc').count(), 0)
+    await page.reload()
+    await log.getByText('Deleted', { exact: true }).waitFor()
+    assert.equal(await log.locator('.shot, .doc').count(), 0)
+  } finally { await second.close() }
+  console.log('✓ Automatic close protects typing, removes open previews across windows and keeps filenames on reload')
 
   // ---- The dialogs: nothing is asked for. Closing gives the box its own back and keeps what was put in the card.
   await open('PLN')

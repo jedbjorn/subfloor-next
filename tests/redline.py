@@ -90,8 +90,12 @@ def exercise(h, project, fresh):
     def attached(on, chat=None, name="mark.png"):
         """A redline sent in a chat and attached to a spec."""
         file = add(name, png(color=(9, 9, 9)))
-        turn = ask([file], conversation_id=chat) if chat else ask([file])
+        turn = api(path + "/runs", {"kind": "ask", "prompt": "Long running redline review",
+                   "selection": CODEX, "conversation_id": chat, "files": [file["id"]]})
+        h.await_input(turn)
         api(f"files/{file['id']}/spec", {"spec_id": on})
+        api(f"runs/{turn['id']}/steer", h.update("finish now"))
+        wait(turn, "complete")
         return file["id"], turn["conversation_id"]
 
     booking, waitlist, loose = feature("Booking week view"), feature("Waitlist"), feature("Loose")
@@ -125,7 +129,7 @@ def exercise(h, project, fresh):
     # ---- Not every file is a redline, and only a sent one of your own goes to a current spec.
     assert sql(f"SELECT redline FROM chat_files WHERE id='{add('notes.md', b'# Notes')['id']}'") == "f"
     unsent, plain = add("unsent.png", png()), add("plain.png", png(), redline=False)
-    ask([plain], conversation_id=chat)
+    ask([plain], "CHECK_IN_QUESTION Keep the drawing?", conversation_id=chat)
     for file in (unsent, plain):
         api(f"files/{file['id']}/spec", {"spec_id": drawn}, status=409)
     api(f"files/{mine['id']}/spec", {"spec_id": str(uuid.uuid4())}, status=409)
@@ -163,7 +167,25 @@ def exercise(h, project, fresh):
     assert not (store / plain["id"]).exists()
     assert (store / mine["id"]).exists() and row(mine["id"])[0] == "false"
     assert api("files/" + mine["id"], raw=True)[1] == image
-    print("✓ Closing its chat deletes an unattached redline and keeps an attached one", flush=True)
+    api(f"files/{loose_file['id']}", status=410)
+    assert (store / unsent["id"]).exists()
+    assert sql(f"SELECT bytes IS NOT NULL FROM outputs WHERE id='{proof['id']}'") == "t"
+    print("✓ A manual close keeps the linked redline, the output and an unsent upload", flush=True)
+
+    # A different chat automatically closes after ordinary work settles.
+    # A spec-linked redline has a lifetime independent from its chat.
+    protected, auto_chat = attached(ideas)
+    unlinked = add("unlinked.png", png(color=(10, 20, 30)))
+    ask([unlinked], conversation_id=auto_chat)
+    shredded(unlinked["id"])
+    api(f"files/{unlinked['id']}", status=410)
+    auto = api("state?conversation=" + auto_chat)
+    assert next(t for t in auto["conversations"] if t["id"] == auto_chat)["closed_at"]
+    stale = next(f for r in auto["runs"] for f in r.get("files") or [] if f["id"] == unlinked["id"])
+    assert stale["deleted"] and stale["name"] == "unlinked.png"
+    assert protected in auto["retained_files"] and (store / protected).exists()
+    assert api("files/" + mine["id"], raw=True)[1] == image
+    print("✓ An automatic close removes only its own unattached files", flush=True)
 
     # ---- A sprint started from another chat: every step of it has the picture in its folder.
     log, reviewed = (Path(h.env[home]) / "redline-turns.jsonl" for home in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"))
