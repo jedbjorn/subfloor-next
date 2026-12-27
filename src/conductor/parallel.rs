@@ -817,10 +817,8 @@ async fn launch(
     )
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE conversations SET lane=choose_seat(id) WHERE id=$1")
-        .bind(chat)
-        .execute(&mut *tx)
-        .await?;
+    // A unit is unassigned until its first DEV turn actually starts.
+    // Concurrent launches must not all preselect the same free lane.
     // On the sprint's own terms, as it was launched.
     sqlx::query(
         "INSERT INTO runs(id,conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,

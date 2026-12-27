@@ -40,7 +40,7 @@
         </div>
         {#if unit.seat || !unit.question}
           <small class="row wrap">
-            {#if unit.seat}<RoleCode code={unit.seat + (unit.lane ?? '')} live/>{/if}
+            {#if unit.seat}<RoleCode code={unit.seat + (unit.lane ? ' ' + unit.lane : '')} live/>{/if}
             {#if !unit.question}<span>{now.label}</span>{/if}
           </small>
         {/if}

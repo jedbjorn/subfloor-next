@@ -17,6 +17,7 @@ pub(crate) fn routes() -> Router<App> {
 #[serde(deny_unknown_fields)]
 struct New {
     role: String,
+    lane: Option<i32>,
 }
 
 /// The person opened a new chat with `role`. Their last one closes out in the
@@ -40,7 +41,22 @@ async fn open(
     if !member {
         return Err(missing());
     }
-    if let Some(chat) = super::closing::last(&app, project, &login, &new.role, None).await? {
+    if let Some(lane) = new.lane
+        && !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM project_seats WHERE project_id=$1 AND role=$2
+                AND lane=$3 AND state='open')",
+        )
+        .bind(project)
+        .bind(&new.role)
+        .bind(lane)
+        .fetch_one(&app.db)
+        .await?
+    {
+        return Err(bad("Choose an available agent."));
+    }
+    if let Some(chat) =
+        super::closing::last(&app, project, &login, &new.role, None, new.lane).await?
+    {
         super::closing::request(&app, chat).await?;
     }
     Ok(Json(json!({"ok":true})))

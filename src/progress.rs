@@ -191,7 +191,7 @@ pub(crate) struct Claimed {
 
 /// Start the run the scheduler admitted, on the seat it chose. A seat that
 /// began draining since, or a run cancelled since, stays put. A step takes a
-/// seat of its own role; only a step of the chat's role moves the chat's label.
+/// seat of its own role. Only the first assignment can label the chat.
 pub(crate) async fn claim(app: &App, id: Uuid, lane: Option<i32>) -> sqlx::Result<Option<Claimed>> {
     let mut tx = app.db.begin().await?;
     // A step's envelope first, then the step and the chat: the order a cancel
@@ -209,13 +209,29 @@ pub(crate) async fn claim(app: &App, id: Uuid, lane: Option<i32>) -> sqlx::Resul
             "SELECT s.lane FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id)
              JOIN conversations c ON c.id=e.conversation_id
              JOIN project_seats s ON s.project_id=c.project_id AND s.role=coalesce(r.seat,c.role)
-             WHERE r.id=$1 AND s.lane=$2 AND s.state='open' FOR SHARE OF s",
+             WHERE r.id=$1 AND s.lane=$2 AND s.state='open'
+               AND (r.lane IS NULL OR r.lane=s.lane)
+               AND (s.role<>c.role OR c.lane IS NULL OR s.lane=c.lane)
+             FOR NO KEY UPDATE OF s",
         )
         .bind(id)
         .bind(lane)
         .fetch_optional(&mut *tx)
         .await?;
-        if open.is_none() {
+        // Recheck after the seat lock: a concurrent claimant can have
+        // started between the scheduler's snapshot and this transaction.
+        if open.is_none()
+            || sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id)
+             JOIN conversations c ON c.id=e.conversation_id
+             JOIN seat_work w ON w.project_id=c.project_id AND w.role=coalesce(r.seat,c.role)
+             WHERE r.id=$1 AND w.lane=$2)",
+            )
+            .bind(id)
+            .bind(lane)
+            .fetch_one(&mut *tx)
+            .await?
+        {
             return Ok(None);
         }
     }
@@ -235,11 +251,11 @@ pub(crate) async fn claim(app: &App, id: Uuid, lane: Option<i32>) -> sqlx::Resul
     let Some((id, reviewed, estimate, notify, parent)) = next else {
         return Ok(None);
     };
-    // The chat's seat label follows the seat it now runs on.
+    // Resolve an unassigned entry once. Other roles never relabel the chat.
     if lane.is_some() {
         sqlx::query(
             "UPDATE conversations c SET lane=$2 FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id)
-             WHERE r.id=$1 AND c.id=e.conversation_id AND coalesce(r.seat,c.role)=c.role",
+             WHERE r.id=$1 AND c.id=e.conversation_id AND c.lane IS NULL AND coalesce(r.seat,c.role)=c.role",
         )
         .bind(id)
         .bind(lane)

@@ -95,8 +95,8 @@
   --gutter: clamp(14px, 1.65vw, 28px);
   --section-gap: clamp(14px, 1.3vw, 20px);
   --panel-padding: clamp(14px, 1.55vw, 24px);
-  --sidebar-width: clamp(336px, 27vw, 408px);
-  --role-width: clamp(94px, 7.2vw, 108px);
+  --sidebar-width: clamp(370px, 30vw, 448px);
+  --role-width: clamp(128px, 10vw, 146px);
   --drawer-width: 440px;
   --search-width: 368px;
   --filter-width: clamp(146px, 15vw, 244px);

@@ -4,6 +4,7 @@
   import CornerDownLeft from '@lucide/svelte/icons/corner-down-left'
   import FlagIcon from '@lucide/svelte/icons/flag'
   import { timestamp } from './api'
+  import { workspace as ws } from './workspace.svelte'
   import { correction, Status } from './lib/ui'
   import QuestionNote from './QuestionNote.svelte'
   import QuestionOptions from './QuestionOptions.svelte'
@@ -25,6 +26,7 @@
   } = $props()
   let draft = $derived(drafts.all[q.id])
   let role = $derived(roleName(q.role))
+  let lane = $derived(earlier && ws.data?.conversations.find(t => t.id === q.conversation_id && t.role === q.role)?.lane)
   let name = $derived(earlier ? q.topic || 'question' : 'question ' + q.position)
   let card = $state<HTMLElement>()
   let asked = $derived(new Date(q.created_ms).toISOString())
@@ -79,7 +81,7 @@
     onkeydown={key} {@attach correction(q.was)}>
     <div class="head">
       {#if earlier}
-        {#if q.conversation_id}<button type="button" class="chat" title="Open this chat" onclick={() => openChat(q)}>{q.chat}</button>
+        {#if q.conversation_id}<button type="button" class="chat" title="Open this chat" onclick={() => openChat(q)}>{lane ? role + ' ' + lane + ' · ' : ''}{q.chat}</button>
         {:else}<span class="chat">Deleted chat</span>{/if}
         <time datetime={asked} title={timestamp(asked, true)}>{timestamp(asked)}</time>
       {:else}

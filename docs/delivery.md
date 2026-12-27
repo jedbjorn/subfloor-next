@@ -141,6 +141,8 @@ In a full sprint, leave **DEV work units** at **Single unit** for the usual path
 
 Each unit has a task and lists the units it needs first. You can close the app. A **report** investigates a copy of the code, can run its tests, and hands findings to later work. A **build** changes the code. At least one unit must implement a change. For an investigation alone use **Ask**.
 
+Open **Agent handoffs** in the sprint chat or Review to see the numbered agent and stage for each step that started. The developer can take other work while the reviewer checks the candidate. A repair waits for the same developer, even if another developer is free. Pauses and retries preserve the assignment. A sprint leaves the agent’s **Current** interactive chat in place.
+
 Open the sprint to see each unit's execution order, dependencies, lead, time, tree and result. The unit number in the plan stays with it even if a prerequisite runs first. You can steer an editing DEV unit while it accepts input. If DEV has moved on, check the intended recipient before reusing a draft. An explicit question or interruption stops further handoffs. Earlier results and the partial candidate remain available for inspection.
 
 #### Side by side, on one branch
@@ -236,7 +238,7 @@ An agent asks what is yours to decide and goes on without waiting. Its questions
 
 The control at the panel's left edge folds it away. Folded, the number of open questions rests above the message box. On a phone the panel never opens by itself. Unsent answers stay on your device. Keep passwords, codes and tokens out of answers. An answer gives an agent no permission it did not have.
 
-Nothing expires. Your open questions follow you into the next chat with the same role under **From earlier chats**, and **Check in** shows them for every role. An answer reaches the agent live while it works, or wakes the chat, also one you closed. If you started another chat with that role, it goes to the chat you are in.
+Nothing expires. Your open questions follow you into the next chat with the same role under **From earlier chats**, and **Check in** shows them for every role. Each answer goes back to the chat and agent that asked, even if you answer from another agent’s chat. An eligible turn receives it live. Otherwise it wakes the original chat, including a closed one. Answering leaves your open chat and **Current** in place. If the original chat was deleted, a fresh chat with that role receives the answer.
 
 In a sprint or mini-sprint, DEV finishes what does not depend on the answer, then waits up to ten minutes at the end of its step. If you miss it, the agent decides from your active decisions, then superseded and obsolete ones, and the work goes on. Reviewed work lists that under **Liberties taken**. The question stays open, and your later answer counts as a correction. In a sprint it also reaches the units. If the finished work still waits for its merge, REV looks at it again with your answer first.
 

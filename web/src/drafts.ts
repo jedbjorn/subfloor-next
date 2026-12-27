@@ -6,7 +6,7 @@ import { openingOf, setupPrompt, starterCard, type StarterKey } from './starters
 import { draftScope, workspace as ws } from './workspace.svelte'
 
 export function draftKey(role: Role, thread?: string, context?: string) {
-  return draftScope(ws.data!) + (thread ?? (role + '/' + (context ?? '')))
+  return draftScope(ws.data!) + (thread ?? [role, ws.draftLane(role), context].join('/'))
 }
 
 export function hasDraft(role: Role) {

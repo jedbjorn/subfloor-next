@@ -78,9 +78,10 @@ const DUE_NOW: &str = "SELECT a.id,a.owner_login,a.project_id,a.role,a.conversat
         coalesce(t.status='running' AND t.input_open,false) AS open
      FROM question_answers a LEFT JOIN LATERAL (
         SELECT r.id,r.status,r.input_open FROM runs r WHERE NOT r.cancel_requested
+          AND r.conversation_id=a.conversation_id
           AND ((r.id=a.asked_run AND (r.status IN ('queued','running') OR (r.status='blocked'
                   AND (r.resume_at IS NOT NULL OR r.delivery->>'stage' IN ('limited','escalated')))))
-              OR (r.conversation_id=a.conversation_id AND r.status='running' AND r.delivery IS NULL))
+              OR (r.status='running' AND r.delivery IS NULL))
         ORDER BY r.id=a.asked_run DESC LIMIT 1) t ON true
      WHERE a.delivered_at IS NULL AND a.run_id IS NULL AND a.retry_at<=now()
        AND role_open(a.project_id,a.role,a.owner_login) ORDER BY a.created_at LIMIT 100";
@@ -125,10 +126,11 @@ async fn deliver(app: &App) -> Result<()> {
 async fn live(app: &App, due: &Due, turn: Uuid) -> Result<()> {
     let sent = sqlx::query(
         "WITH target AS (
-            SELECT r.id,r.delivery FROM runs r WHERE r.id=$2 AND r.status='running' AND r.input_open AND NOT r.cancel_requested
+            SELECT r.id,r.delivery,r.conversation_id FROM runs r WHERE r.id=$2 AND r.status='running' AND r.input_open AND NOT r.cancel_requested
         ), given AS (
             UPDATE question_answers a SET run_id=t.id,place='live' FROM target t
-            WHERE a.id=$1 AND a.delivered_at IS NULL AND a.run_id IS NULL RETURNING a.id,a.body
+            WHERE a.id=$1 AND a.conversation_id=t.conversation_id AND a.delivered_at IS NULL AND a.run_id IS NULL
+              AND role_open(a.project_id,a.role,a.owner_login) RETURNING a.id,a.body
         )
         INSERT INTO run_inputs(id,run_id,body,stage,round,unit)
         SELECT g.id,t.id,g.body,t.delivery->>'stage',jsonb_array_length(t.delivery->'rounds')+1,(t.delivery->>'active_unit')::int
@@ -174,13 +176,17 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
         "SELECT a.id,a.body,a.asked_run,coalesce(r.delivery IS NOT NULL,false),coalesce(r.setup_grant IS NOT NULL,false),r.role_message,
             CASE WHEN r.answer='' OR r.status NOT IN ('complete','verified','blocked','failed') THEN left(r.prompt,4000) END,
             a.passed_on
-         FROM question_answers a LEFT JOIN runs r ON r.id=a.asked_run
-         WHERE (a.id=$1 OR a.conversation_id=$2) AND a.delivered_at IS NULL AND a.run_id IS NULL
+         FROM question_answers a LEFT JOIN runs r ON r.id=a.asked_run AND r.conversation_id=a.conversation_id
+         WHERE (a.id=$1 OR a.conversation_id=$2) AND a.conversation_id IS NOT DISTINCT FROM $2
+           AND a.owner_login=$3 AND a.project_id IS NOT DISTINCT FROM $4
+           AND a.delivered_at IS NULL AND a.run_id IS NULL
            AND (r.id IS NULL OR NOT (r.status IN ('queued','running') OR (r.status='blocked'
                AND (r.resume_at IS NOT NULL OR coalesce(r.delivery->>'stage','') IN ('limited','escalated'))))) ORDER BY a.created_at FOR UPDATE OF a",
     )
     .bind(due.id)
     .bind(due.conversation_id)
+    .bind(&due.owner_login)
+    .bind(due.project_id)
     .fetch_all(&mut *tx)
     .await?;
     // As much as one message holds; the rest follows with the next turn.
@@ -320,7 +326,7 @@ pub(crate) async fn read(app: &App, run: Uuid) -> sqlx::Result<String> {
         "WITH chat AS (SELECT conversation_id AS id FROM runs WHERE id=$1), taken AS (
             UPDATE question_answers a SET run_id=$1,place='read',delivered_at=now() FROM chat
             WHERE a.conversation_id=chat.id AND a.delivered_at IS NULL AND a.run_id IS NULL
-              AND NOT EXISTS(SELECT FROM runs r WHERE r.id=a.asked_run AND r.id<>$1 AND r.status IN ('queued','running'))
+              AND NOT EXISTS(SELECT FROM runs r WHERE r.id=a.asked_run AND r.conversation_id=chat.id AND r.id<>$1 AND r.status IN ('queued','running'))
             RETURNING a.body,a.created_at)
          SELECT body FROM (SELECT * FROM taken UNION ALL
             SELECT body,created_at FROM question_answers WHERE run_id=$1 AND place='read') t ORDER BY created_at",
@@ -340,7 +346,8 @@ pub(crate) async fn reviewed(app: &App, run: Uuid) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE question_answers SET run_id=$1,place='read',delivered_at=now(),
             stage=(SELECT delivery->>'stage' FROM runs WHERE id=$1)
-         WHERE asked_run=$1 AND delivered_at IS NULL AND run_id IS NULL",
+         WHERE asked_run=$1 AND conversation_id=(SELECT conversation_id FROM runs WHERE id=$1)
+           AND delivered_at IS NULL AND run_id IS NULL",
     )
     .bind(run)
     .execute(&app.db)
@@ -401,7 +408,8 @@ pub(crate) async fn after_step(
     let answers: Vec<String> = sqlx::query_scalar(
         "WITH taken AS (UPDATE question_answers SET run_id=$1,place='read',delivered_at=now(),
                 stage=(SELECT delivery->>'stage' FROM runs WHERE id=$1)
-            WHERE asked_run=$1 AND delivered_at IS NULL AND run_id IS NULL RETURNING body,created_at)
+            WHERE asked_run=$1 AND conversation_id=(SELECT conversation_id FROM runs WHERE id=$1)
+           AND delivered_at IS NULL AND run_id IS NULL RETURNING body,created_at)
          SELECT body FROM taken ORDER BY created_at",
     )
     .bind(run)
