@@ -142,13 +142,16 @@ def exercise(h, project, fresh):
         tree, head = "1" * 40, f"{number:040x}"
         seen = "d" * 40 if moved else head
         checks = json.dumps({"total": 2, "done": 1 if ci == "pending" else 2, "failing": list(failing)})
+        # These checks already came from the watcher. Without head_seen_at it
+        # adopts the hour-old pull as new and replaces the scheduled read before
+        # the list can use the checks. A missing pull still forces a fresh read.
         sql(f"""INSERT INTO pull_requests(project_id,run_id,repository,number,branch,base_sha,head_sha,pushed_tree,
                 approved_tree,state,draft,opened_by,observed_head,ci_head,ci_state,ci_checks,mergeable_state,
-                failure_class,failure_since,next_poll_at,created_at)
+                failure_class,failure_since,head_seen_at,next_poll_at,created_at)
               VALUES('{where}','{run}','{REPO}',{number},'sf/b{number}','{"2" * 40}','{head}','{tree}',
                 {f"'{tree}'" if reviewed else 'NULL'},'{state}',{draft},'local','{seen}','{seen}','{ci}','{checks}',
                 {f"'{mergeable}'" if mergeable else 'NULL'},{f"'{problem}'" if problem else 'NULL'},
-                {'now()' if problem else 'NULL'},now()+interval '1 day',now()-interval '1 hour'+interval '{number} seconds')""")
+                {'now()' if problem else 'NULL'},now(),now()+interval '1 day',now()-interval '1 hour'+interval '{number} seconds')""")
         if title:
             sql(f"""INSERT INTO branch_commits(run_id,position,project_id,repository,branch,base_sha,parent_sha,tree,head_sha,made_at,message)
                   VALUES('{run}',1,'{where}','{REPO}','sf/b{number}','{"2" * 40}','{"2" * 40}','{tree}','{head}',1700000000,'{title}')""")
@@ -249,7 +252,8 @@ def exercise(h, project, fresh):
     by = {p["number"]: p for p in mine["pulls"]}
     # Those the host opened a moment ago and GitHub's list has not: shown while the list is not whole.
     assert set(by) == {101, 102, 103, 107, 108, 109, 110, 120, 121, 122}, sorted(by)
-    assert by[101]["conversation_id"] and by[101]["reviewed"] and by[102]["checks"]["failing"] == ["Tests"]
+    assert by[101]["conversation_id"] and by[101]["reviewed"], by[101]
+    assert by[102]["checks"]["failing"] == ["Tests"], by[102]
     assert not by[103]["reviewed"] and by[103]["head_moved"]
     assert by[110]["conversation_id"] is None and by[110]["title"] == "Prices from a file"
     assert not by[120]["reviewed"] and by[120]["author"] == "dependabot" and by[121]["reviewed"]
