@@ -295,7 +295,7 @@ Subfloor cleans up temporary check, live-drive and inspection resources and proc
 The server clears a chat's worktree away without a question or an agent turn. The chat, its patches, reports and outputs stay as they are, and the next turn gets its folder back at the same path.
 
 - **Merged work**: right after the merge, once the integration check and PLN's conclusion are through. A pull request merged on GitHub counts, and so does work you merged by hand when its approved files are a commit of the local default branch. The units of a sprint and its private branch go too. The next turn starts from the current default branch.
-- **Other work**: when you close the chat, or after seven days without a turn. The server first saves its state, checks that the saved patch gives exactly the same files, and puts them back when the chat goes on or you open a pull request. A chat's saved work has no end date.
+- **Other work** stays in place for seven days without a turn, even if the chat closes. The server first saves its state, checks that the saved patch gives exactly the same files, and puts them back when the chat goes on or you open a pull request. A chat's saved work has no end date.
 
 Changes in merged work that are neither in the merge nor in the run's patch are saved as one patch for 30 days: download it in **Review**. Over 64 MiB, or with a value of the vault in it, they go, and Review names the files with their sizes. Other work over that size, or with a Git repository or changed submodule of its own inside, keeps its worktree. Ignored files such as dependencies, build output and `.env` files are never saved: install or create them again. A commit on no branch is kept, a staged state is not.
 

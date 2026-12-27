@@ -194,6 +194,7 @@ class Workspace {
   opened = $state(-Infinity)
   /** A person asked for a new chat: the model choice opens over it, once. */
   asked = $state(false)
+  retainedFiles = $derived(this.data?.retained_files && new Set(this.data.retained_files))
   private older = $state.raw<Run[]>([])
   runs = $derived(this.thread ? [...this.older, ...this.data!.runs] : [])
   // Only the selected conversation carries the fields. Board rows can

@@ -106,7 +106,7 @@ export interface Thread extends WorkRefs {
   preview: string
   /** The quick start it began with (starters.ts). */
   starter?: string | null
-  /** Closed by the person: its files are deleted. */
+  /** In history, ready for a compatible next send. */
   closed_at?: string | null
   /** How many files people added to it. */
   pictures?: number
@@ -748,6 +748,8 @@ export interface State {
   conversations: Thread[]
   agent_history?: AgentHistory[]
   agent_work?: AgentWork[]
+  /** Still available in this chat, including earlier transcript pages. */
+  retained_files?: string[]
   presets: Preset[]
   delivery_defaults: DeliveryDefaults | null
   /** The person's presets and delivery defaults for every project without its own. */
