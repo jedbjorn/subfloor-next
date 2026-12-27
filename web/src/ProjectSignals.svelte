@@ -10,6 +10,7 @@
   import ShieldAlert from '@lucide/svelte/icons/shield-alert'
   import { Working } from './lib/ui'
   import { groups, type Signal } from './activitySignals'
+  import ProjectActivityPages from './ProjectActivityPages.svelte'
   import { attention } from './attention.svelte'
   import { onDestroy } from 'svelte'
 
@@ -67,7 +68,9 @@
 
   function hide(key: string) {
     clearTimeout(leave)
-    leave = setTimeout(() => { if (inspected === key) inspected = undefined }, 130)
+    leave = setTimeout(() => {
+      if (inspected === key && !detail?.contains(document.activeElement)) inspected = undefined
+    }, 130)
   }
   function scroll(event: KeyboardEvent) {
     if (!detail || !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(event.key)) return
@@ -96,9 +99,17 @@
     {#if item.total > 1}<span>{item.total}</span>{/if}
   </button>
   {#if inspected === key}
-    <div bind:this={detail} class="details" id={key} role="tooltip" style={position}
+    <div bind:this={detail} class="details" id={key} role={item.pages ? 'region' : 'tooltip'} style={position}
+      aria-label={item.pages ? label(item) : undefined}
+      onfocusin={() => clearTimeout(leave)} onfocusout={() => hide(key)}
       onpointerenter={() => clearTimeout(leave)} onpointerleave={() => hide(key)}>
-      {#each item.lines as line}<div>{line}</div>{/each}
+      {#if item.pages}
+        {#key item.pages.revision}
+          <ProjectActivityPages {project} {...item.pages} total={item.total} first={item.lines} container={detail}/>
+        {/key}
+      {:else}
+        {#each item.lines as line}<div>{line}</div>{/each}
+      {/if}
     </div>
   {/if}
 {/each}

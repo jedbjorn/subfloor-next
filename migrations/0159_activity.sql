@@ -103,7 +103,9 @@ CREATE VIEW chat_actions AS
     WHERE c.owner_login=d.login AND c.project_id=d.project_id
     UNION ALL
     -- Only this person's own approvals here, even for an administrator.
-    SELECT c.owner_login,c.project_id,c.id,r.id,c.role,'merge',r.id,p.updated_at
+    SELECT c.owner_login,c.project_id,c.id,r.id,c.role,
+           CASE WHEN p.merge_wait IN ('approval','blocked','overlaps','answered')
+                THEN 'merge_'||p.merge_wait ELSE 'merge' END,r.id,p.updated_at
     FROM pull_requests p JOIN runs r ON r.id=p.run_id JOIN conversations c ON c.id=r.conversation_id
     LEFT JOIN work_items u ON u.unit_run=r.id
     WHERE p.state='open' AND p.project_id=c.project_id AND NOT EXISTS(SELECT FROM merges x WHERE x.pull_request=p.id)
@@ -144,50 +146,9 @@ CREATE VIEW work_activity AS
     LEFT JOIN LATERAL (SELECT seat,lane,step FROM runs WHERE parent_run=e.id
                        ORDER BY created_at DESC,id DESC LIMIT 1) s ON true
     WHERE e.conducted AND c.role<>'OPS' AND NOT e.cancel_requested
-      AND (e.status IN ('queued','running') OR (e.status='blocked' AND e.resume_at IS NOT NULL))
+      -- A running parent waiting on parallel units, a merge, or its next
+      -- step is not itself queued. Keep genuine launch waits and holds.
+      AND (e.status='queued' OR (e.status='running' AND work_on_hold(e))
+          OR (e.status='blocked' AND e.resume_at IS NOT NULL))
       AND NOT EXISTS(SELECT FROM runs child WHERE child.parent_run=e.id AND
           (child.status IN ('queued','running') OR (child.status='blocked' AND child.resume_at IS NOT NULL)));
-
--- Authorize once for each reader. Neither these rows nor the project list
--- need to read prompts, answers, progress logs or the transcript.
-CREATE VIEW chat_activity AS
-    SELECT a.owner_login,a.project_id,a.conversation_id,a.run_id,
-           CASE WHEN l.id IS NOT NULL AND a.state='result' THEN l.role ELSE a.role END AS role,
-           CASE WHEN l.id IS NOT NULL AND a.state='result' THEN l.lane
-                -- A temporary worker does not take its launcher's numbered
-                -- seat while it waits. The planner's conclusion still does.
-                WHEN l.id IS NOT NULL AND a.role<>'PLN' AND a.state IN ('queued','paused') THEN NULL
-                ELSE a.lane END AS lane,
-           a.state,a.detail,a.stage,a.created_at,a.source_id,l.id AS launch_chat
-    FROM (
-        SELECT q.owner_login,q.project_id,q.conversation_id,q.run_id,q.role,
-               CASE WHEN q.role=c.role THEN coalesce(r.lane,c.lane)
-                    ELSE (SELECT s.lane FROM runs s WHERE s.parent_run=r.id AND s.seat=q.role
-                          AND s.started_at<=q.created_at AND (s.finished_at IS NULL OR s.finished_at>=q.created_at)
-                          ORDER BY s.started_at DESC LIMIT 1) END AS lane,
-               'needs'::text AS state,q.detail,NULL::text AS stage,q.created_at,q.source_id
-        FROM chat_actions q LEFT JOIN conversations c ON c.id=q.conversation_id AND c.owner_login=q.owner_login
-            AND c.project_id=q.project_id
-        LEFT JOIN runs r ON r.id=q.run_id AND r.conversation_id=c.id
-        WHERE q.role<>'OPS' AND (c.id IS NOT NULL OR q.conversation_id IS NULL)
-        UNION ALL
-        SELECT owner_login,project_id,conversation_id,run_id,role,lane,'result',kind,NULL,created_at,id
-        FROM unseen_results
-        UNION ALL
-        SELECT owner_login,project_id,conversation_id,run_id,role,lane,state,kind,stage,created_at,source_id
-        FROM work_activity
-    ) a JOIN members m ON m.project_id=a.project_id AND m.login=a.owner_login
-    -- A temporary mini-sprint can have a separate, unnumbered checkout.
-    -- The launch card on its original chat links to that transcript.
-    -- Count its result once, keep its receipt and actual steps in place.
-    LEFT JOIN LATERAL (
-        SELECT source.id,source.role,coalesce(origin.lane,source.lane) AS lane
-        FROM launch_proposals p JOIN runs origin ON origin.id=p.run_id
-        JOIN conversations source ON source.id=origin.conversation_id
-        JOIN runs e ON e.id=p.launched_run JOIN conversations c ON c.id=e.conversation_id
-        WHERE p.launched_run=a.run_id AND e.kind='build' AND e.delivery->>'agreed'='true'
-          AND c.id=a.conversation_id AND c.lane IS NULL AND c.role='DEV'
-          AND source.owner_login=a.owner_login AND source.project_id=a.project_id
-          AND source.role IN ('DEV','PLN') AND coalesce(origin.lane,source.lane) IS NOT NULL
-        LIMIT 1
-    ) l ON true;

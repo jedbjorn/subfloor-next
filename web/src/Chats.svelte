@@ -56,7 +56,7 @@
   let selectedHistory = $derived(directory.find(h => sameAgent(h, selected)))
   let selectedCode = $derived(seatLabel(ws.project!, selected.role, selected.lane))
   const history = agentHistory(() => ws.project!.id, () => selected,
-    () => ws.data!.conversations, () => selectedHistory)
+    () => ws.data!.conversations, () => selectedHistory, () => ws.receivedAt)
   let query = $state('')
   let threads = $derived(history.threads.filter(t =>
     matchesWork(query, t, t.title, t.status, t.kind, selectedCode, t.preview, t.question)))
@@ -67,14 +67,12 @@
   // The panel says itself when it goes: a moment after the last answer, or once Undo is over.
   let shown = $state(false)
   let panelOut = $derived(shown && !inbox && !current)
-  // A sprint or build that is done but for the person's click counts as waiting for them, like a question.
+  // Keep the full transcript's pull request details up to date too.
   let merging = $derived([...ws.data!.sprints, ...ws.data!.mini_sprints].filter(r => r.delivery?.stage === 'merging'))
   $effect(() => {
     ws.receivedAt
     if (merging.length) pullRequests.refresh()
   })
-  const waiting = (t: { id: string; question?: string | null; live_question_id?: string | null; open_questions?: number | null }) =>
-    questionLabel(t) ?? (merging.some(r => r.conversation_id === t.id && pullRequests.waits(r)) ? 'Ready to merge' : undefined)
   function capacity(role: Agent['role']) {
     const open = seats.filter(s => s.role === role && s.state === 'open')
     return open.filter(s => agentState(ws.data!, role, s.lane).available).length + '/' + open.length + ' free'
@@ -83,7 +81,7 @@
   function requestLabel(state: Assignment) {
     if (!state.request) return ''
     const chat = ws.data!.conversations.find(t => t.id === state.request?.conversation_id)
-    return (chat && waiting(chat)) ?? describe('needs', { detail: state.request.kind })
+    return (chat && questionLabel(chat)) ?? describe('needs', { detail: state.request.kind })
   }
   function markLabel(state: Assignment) {
     if (state.request) return requestLabel(state)
@@ -229,16 +227,17 @@
               {const began = $derived(startedWith(t.starter))}
               {const facts = $derived(ws.stale ? [] : t.activity ?? [])}
               {const signal = $derived(facts[0])}
-              {const settled = $derived(!signal && !waiting(t) && runState(t.status) === 'done')}
+              {const question = $derived(questionLabel(t))}
+              {const settled = $derived(!signal && !question && runState(t.status) === 'done')}
               {const git = $derived(!!worstGit(gitEntries(t.git, ws.project!.github).map(e => e.state)))}
-              <div class={['thread', git && (settled ? 'git' : 'git beside')]}>
+              <div class={['thread', git && (settled ? 'git' : 'git beside')]} data-chat={t.id} {@attach history.watch}>
               <button class="item" title={t.title} aria-current={!inbox && ws.thread?.id === t.id ? 'true' : undefined}
                 onclick={() => open(t.id)}>
                 <span class="row head">
                   {#if began}<QuickIcon name={began.key} size={18}/>{/if}
                   <span class="grow">{t.work_ref ? workLabel(t) : t.title}</span>
-                  {#if waiting(t) && !ws.stale}
-                    <Status state="you" label={waiting(t)} embedded class={'status ' + t.status}/>
+                  {#if question && !ws.stale}
+                    <Status state="you" label={question} embedded class={'status ' + t.status}/>
                   {:else if signal}
                     <ActivityMark state={signal.state} label={describe(signal.state, signal)}/>
                   {:else if !git || !settled}

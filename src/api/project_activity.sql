@@ -1,7 +1,7 @@
 -- The switcher is private to the person. The header's existing roll-up is
 -- independent. A reply, successful command or check is never a delivery here.
 WITH facts AS MATERIALIZED (
-    SELECT * FROM chat_activity WHERE owner_login=$1
+    SELECT * FROM chat_activity WHERE owner_login=$1 AND ($2::uuid IS NULL OR project_id=$2)
 ), signals AS (
     SELECT project_id,state,role,lane,detail,stage,created_at,source_id::text AS source
     FROM facts
@@ -32,15 +32,20 @@ WITH facts AS MATERIALIZED (
       AND NOT EXISTS (SELECT FROM acceptance_checks newer WHERE newer.run_id=a.run_id
           AND newer.login=a.login AND (newer.created_at,newer.id)>(a.created_at,a.id))
 ), ranked AS (
-    SELECT *,row_number() OVER (PARTITION BY project_id,state ORDER BY created_at DESC,source) AS n
+    SELECT *,row_number() OVER (PARTITION BY project_id,state ORDER BY created_at DESC,source,detail) AS n
     FROM signals
+    WHERE ($2::uuid IS NULL OR project_id=$2) AND ($3::text IS NULL OR state=$3)
 ), grouped AS (
     SELECT project_id,state,count(*) AS total,
+        -- Invalidate an open page if the underlying items change between
+        -- reads, even when a new item has taken the place of an old one.
+        CASE WHEN count(*)>100 THEN sum(hashtext(concat_ws('/',n,source,detail,stage,role,lane)))::text END AS revision,
         jsonb_agg(jsonb_strip_nulls(jsonb_build_object('role',role,'lane',lane,'detail',detail,'stage',stage))
-            ORDER BY n) FILTER (WHERE n<=100) AS items
+            ORDER BY n) FILTER (WHERE n>$4::bigint AND n<=$4+100) AS items
     FROM ranked GROUP BY project_id,state
 ), projects AS (
-    SELECT project_id,jsonb_object_agg(state,jsonb_build_object('total',total,'items',items)) AS groups
+    SELECT project_id,jsonb_object_agg(state,jsonb_build_object(
+        'total',total,'items',coalesce(items,'[]'),'revision',revision)) AS groups
     FROM grouped GROUP BY project_id
 )
 SELECT coalesce(jsonb_object_agg(project_id,groups),'{}') FROM projects

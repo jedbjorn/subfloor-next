@@ -8,7 +8,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Extension, State},
+    extract::{Extension, Path, Query, State},
     routing::get,
 };
 use serde::Serialize;
@@ -16,7 +16,9 @@ use serde_json::json;
 use uuid::Uuid;
 
 pub fn routes() -> Router<App> {
-    Router::new().route("/api/attention", get(list))
+    Router::new()
+        .route("/api/attention", get(list))
+        .route("/api/projects/{id}/activity", get(page))
 }
 
 const DAY: i64 = 86_400;
@@ -301,14 +303,52 @@ async fn list(
 ) -> Api {
     // Already read in one batch for all projects. The switcher uses the
     // same authorized facts as Chats, independently of the header roll-up.
-    let activity =
-        sqlx::query_scalar::<_, serde_json::Value>(include_str!("api/project_activity.sql"))
-            .bind(&login)
-            .fetch_one(&app.db)
-            .await?;
+    let activity = activity(&app, &login, None, None, 0).await?;
     Ok(Json(
         json!({ "items": items(&app, &login, local).await, "activity": activity }),
     ))
+}
+
+#[derive(serde::Deserialize)]
+struct ActivityPage {
+    state: String,
+    offset: u32,
+}
+
+/// A deliberate next/previous click reads only this authorized group.
+/// A hover, focus or first tap always uses the existing drawer snapshot.
+async fn page(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(project): Path<Uuid>,
+    Query(page): Query<ActivityPage>,
+) -> Api {
+    crate::api::access(&app, project, &login, false).await?;
+    if !matches!(
+        page.state.as_str(),
+        "needs" | "result" | "running" | "paused" | "queued" | "failed"
+    ) || !page.offset.is_multiple_of(100)
+    {
+        return Err(crate::bad("Choose an activity group and page."));
+    }
+    let mut groups = activity(&app, &login, Some(project), Some(&page.state), page.offset).await?;
+    Ok(Json(groups[project.to_string()][&page.state].take()))
+}
+
+async fn activity(
+    app: &App,
+    login: &str,
+    project: Option<Uuid>,
+    state: Option<&str>,
+    offset: u32,
+) -> Api<serde_json::Value> {
+    Ok(sqlx::query_scalar(include_str!("api/project_activity.sql"))
+        .bind(login)
+        .bind(project)
+        .bind(state)
+        .bind(i64::from(offset))
+        .fetch_one(&app.db)
+        .await?)
 }
 
 /// What needs attention for this caller, as the bell shows it.
