@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DependabotSettings from './DependabotSettings.svelte'
   import GitPullRequest from '@lucide/svelte/icons/git-pull-request'
   import { api, message } from './api'
   import { workspace as ws } from './workspace.svelte'
@@ -162,6 +163,7 @@
       {/if}
     </Card>
     {#if settings.repository && settings.can_edit}<Card as="section" pad><NeverPost/></Card>{/if}
+    {#key settings.revision}<DependabotSettings project={ws.project!.id}/>{/key}
   {/if}
 </div>
 

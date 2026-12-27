@@ -76,7 +76,7 @@ grep -Fo 'Expected text' "$TMPDIR/page"
   let note = $state('')
   let forget = $state(false)
   let error = $state('')
-  const endpoint = '/projects/' + ws.project!.id + '/environments'
+  const endpoint = '/projects/' + ws.project?.id + '/environments'
 
   async function submit(event: SubmitEvent) {
     event.preventDefault()
@@ -155,7 +155,8 @@ grep -Fo 'Expected text' "$TMPDIR/page"
         <h3>{source.name}</h3>
         {#if 'asOf' in current}<small class="dim">Assignments as of {new Date(current.asOf).toLocaleString()}</small>{/if}
       </div>
-      <MachineWork machine={source} summary/>
+      <MachineWork machine={source}/>
+      {#if source.box}<p class="dim small">All projects share this test box. The table shows dev assignments and accepted work.</p>{/if}
       {#if maintenance}
         {#if source.paused}
           {#if source.pause_note}<p class="warn small">{source.pause_note}</p>{/if}

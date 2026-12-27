@@ -148,6 +148,10 @@ Every command is kept with who ran it, the project, the machine and the exit cod
 
 ### Share a machine across projects
 
+Open **Global settings → VM pool** to see the shared test boxes and the dev targets of projects you administer. **Environments** opens the selected project's target, verification commands and add-ons. A project admin can check availability and request a dev machine there.
+
+The server owner can also filter the pool, compare outstanding requests and manage each machine, including pausing or resuming new work. Review the project assignments and counts before saving. Opening the pool and **Refresh counts** read saved information. Choose **Check** to contact a machine. **Admin → Server** still opens the same controls.
+
 All projects can use the [shared test VM pool](#use-test-boxes). Each guest has one [test account and desktop](tailscale.md#baseline-for-every-test-vm). A project only needs separate settings when it uses a machine for dev verification.
 
 A server-wide machine represents one connection and runner identity. **Edit machine** updates the connection for every attached project. Each project's command and add-ons belong to its own environment settings. The server owner manages registration, connection edits and machine removal. Project admins can configure and activate attached environments. They can **Detach** an inactive remote environment from the project. Local stays attached. The owner can **Forget machine** after its last project is detached and work has finished.
