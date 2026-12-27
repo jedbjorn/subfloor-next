@@ -382,20 +382,20 @@ assert not investigating or not os.access("candidate" if judging else ".", os.W_
 allow_rules = (json.loads(option("--settings")).get("permissions") or {}).get("allow", [])
 builtin_allow = [r for r in allow_rules if not r.startswith("mcp__")]
 # Beside the shell: the web and sub-agents, which answer within the turn.
-BESIDE = ["WebSearch", "WebFetch", "Agent"]
+BESIDE = ["WebSearch", "WebFetch"]
 assert (os.environ.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS") == "1") is shell
 if closing:
     assert mode == "dontAsk" and option("--max-turns") == "4" and not builtin_allow, args
     files = ("Read,Glob,Grep" + ("" if investigating or "Edit" not in tools else ",Edit,Write")
-             + (",Bash,WebSearch,WebFetch,Agent" if shell else ""))
+             + (",Bash,WebSearch,WebFetch" if shell else ""))
 elif investigating:
-    files = "Read,Glob,Grep,Bash,WebSearch,WebFetch,Agent"
+    files = "Read,Glob,Grep,Bash,WebSearch,WebFetch"
 elif readonly:
     assert mode == ("manual" if interactive else "dontAsk")
     files = "" if snapshot else "Read,Glob,Grep"
 else:
     assert not (snapshot or reviewing)
-    files = "Read,Glob,Grep,Edit,Write" + (",Bash,WebSearch,WebFetch,Agent" if shell else "")
+    files = "Read,Glob,Grep,Edit,Write" + (",Bash,WebSearch,WebFetch" if shell else "")
 if closing:
     pass
 elif investigating:
@@ -432,7 +432,7 @@ daemon_tools = []
 
 
 # A sub-agent works in this checkout: no cloud and no worktree of its own.
-rules = {"deny": ["Agent(isolation:remote)", "Agent(isolation:worktree)"]} if shell and not closing else {}
+rules = {}
 
 
 def lead_ask(request):
@@ -690,6 +690,8 @@ can_ask = daemon_tools != every_tool
 daemon_tools = daemon_tools[:-1] if daemon_tools[-1:] == [BROWSER] else daemon_tools
 mixed = daemon_tools[-1:] == [HELPER]
 daemon_tools = daemon_tools[:-1] if mixed else daemon_tools
+if daemon_tools[-1:] == ["delegate_subagent"]:
+    daemon_tools = daemon_tools[:-1]
 offered_here, daemon_tools = daemon_tools, without_machines(daemon_tools)
 assert daemon_tools == offered_here or not judging or prompt.startswith("Subfloor. Role DEV. Verification.")
 if "--resume" in args:

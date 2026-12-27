@@ -58,6 +58,7 @@ export interface WorkRefs {
 }
 
 export interface AgentTask {
+  subagents?: number
   id: string
   conversation_id: string
   title: string
@@ -82,6 +83,7 @@ export interface AgentHistory {
 }
 
 export interface Thread extends WorkRefs {
+  subagents?: number
   current?: true
   setup?: boolean
   id: string
@@ -555,6 +557,7 @@ export type Leftover = {
   at_ms: number
 }
 export interface Run extends WorkRefs {
+  subagents?: number
   /** Recorded on the turn itself. Never infer earlier turns from the current roster. */
   lane?: number | null
   assignments?: { role: SeatRole; lane: number; step: string; round?: number; unit?: number; status: Status }[]

@@ -75,9 +75,7 @@ impl Daemon {
 
     /// `--settings` for this run: allow rules for the daemon tools, so no
     /// permission mode asks the user or refuses them. `allow` adds built-in
-    /// tools that run without asking. A sub-agent runs here, in this
-    /// checkout: not in Anthropic's cloud and not in a worktree of its own,
-    /// which would leave its edits out of the candidate.
+    /// tools that run without asking. The CLI's own Agent tool is absent.
     pub(super) fn settings(&self, allow: &[&str]) -> String {
         let mut settings = json!({"disableAllHooks":true,"autoMemoryEnabled":false,
             // The app says who made a commit (`crate::attribution`).
@@ -88,10 +86,6 @@ impl Daemon {
         }
         if !rules.is_empty() {
             settings["permissions"] = json!({ "allow": rules });
-        }
-        if allow.contains(&super::AGENT) {
-            settings["permissions"]["deny"] =
-                json!(["Agent(isolation:remote)", "Agent(isolation:worktree)"]);
         }
         settings.to_string()
     }

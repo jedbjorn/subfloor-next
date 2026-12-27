@@ -48,8 +48,6 @@ def respond(handler, body, home, command, api):
                 "id":"fc_"+key, "arguments":json.dumps(params)}
         if name == NATIVE:
             item["namespace"] = "message_user"
-        elif name in ("spawn_agent","wait_agent"):
-            item["namespace"] = "collaboration"
         return item
 
     def call(name, key, **params):
@@ -88,9 +86,9 @@ def respond(handler, body, home, command, api):
                 return call(NATIVE, "child", questions=[dict(LAYOUT, id="layout", header="Layout")])
             return finish("Refunds affect the total.")
         if not results:
-            return call("spawn_agent","spawn",task_name="invoice",fork_turns="none",message=CHILD)
-        if not any(i.get("type") == "agent_message" for i in body["input"]) and "wait" not in results:
-            return call("wait_agent","wait",timeout_ms=10000)
+            return call("delegate_subagent", "spawn", assignment=CHILD)
+        if "wait" not in results:
+            return call("delegate_subagent","wait",id=1)
         return finish("Consultation ended.")
     if model == "local-missed":
         if not results:
@@ -202,7 +200,7 @@ def exercise(h, root):
         assert body["input"][:len(start["input"])] == start["input"]
     print("✓ Installed Codex asked two questions without waiting, went on and got the answers live. Session resumed with the same tools and cache key", flush=True)
 
-    parent = api(url+"/runs", {"kind":"ask","prompt":"Check invoice handling with a helper.",
+    parent = api(url+"/runs", {"kind":"ask","prompt":"Check invoice handling with a subagent on this model.",
                               "selection":{"workload":"question",**lead("local-parent")}})
     h.wait_for(parent, "complete")
     children = [c for c in calls("local-parent") if "Subfloor. Role DEV." not in str(c["input"])]

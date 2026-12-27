@@ -368,13 +368,17 @@ async fn job(app: &App, chat: &Chat) -> Result<Job> {
         closing: true,
         verifying: false,
         bot_pr: false,
-        mixed: chat.helpers.clone().map(|choices| crate::helpers::Grant {
+        mixed: Some(crate::helpers::Grant {
             app: app.clone(),
             login: login.clone(),
             run: chat.run,
             project: chat.project_id,
             conversation: chat.conversation_id,
-            choices: choices.0,
+            choices: chat
+                .helpers
+                .as_ref()
+                .map(|choices| choices.0.clone())
+                .unwrap_or_default(),
             phase: "lead",
         }),
         inbox: None,

@@ -173,7 +173,7 @@
           </section>
           {#if helpers}
             <section>
-              <h3>{ws.route.review ? 'Selected Build' : 'Latest turn'} · Helper usage</h3>
+              <h3>{ws.route.review ? 'Selected Build' : 'Latest turn'} · Subagent usage</h3>
               <div class="age"><HelperReceipt receipt={helpers} open/></div>
             </section>
           {/if}

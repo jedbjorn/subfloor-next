@@ -40,6 +40,10 @@ export function roster(role: Role, seats: Seat[], histories: AgentHistory[]): Ag
   return rows.sort((a, b) => (a.lane ?? Infinity) - (b.lane ?? Infinity))
 }
 
+export function subagentCount(count: number) {
+  return count === 1 ? '1 subagent running' : count + ' subagents running'
+}
+
 export const stepNames: Record<string, string> = {
   plan: 'Planning', develop: 'Development', unit: 'Development', check: 'Check',
   review: 'Review', repair: 'Repair', respec: 'Spec correction', verify: 'Verification',
@@ -68,7 +72,7 @@ export function agentState(data: AgentState, role: Role, lane?: number) {
     paused ? paused === 1 ? 'Paused' : paused + ' paused' : '',
   ].filter(Boolean).join(' · ')
   const task = work ?? next
-  const detail = [task?.stage && (stepNames[task.stage] ?? task.stage), task?.title].filter(Boolean).join(' · ')
+  const detail = [work?.subagents && subagentCount(work.subagents), task?.stage && (stepNames[task.stage] ?? task.stage), task?.title].filter(Boolean).join(' · ')
   return { available, busy, queued, paused, work, next, label, detail }
 }
 

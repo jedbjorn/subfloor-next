@@ -299,7 +299,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
 
   await page.goto(fresh())
   await build('big')
-  const mixed = button('Mixed helpers')
+  const mixed = button('Subagents')
   assert.equal(await mixed.getAttribute('aria-pressed'), 'true')
   await prompt.fill('Check larger totals')
   await post(path + '/presets', { role:'DEV', provider:'claude', workload:'quick', model:'sonnet' })
