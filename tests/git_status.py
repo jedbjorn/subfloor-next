@@ -130,8 +130,8 @@ def exercise(h, project, fresh):
 
     # ------------------------------------------------------------- the chats
     def chat(title, where=pid, login="local", minutes=5, status="verified", diff="x", kind="build"):
-        return sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role,updated_at)
-              VALUES('{where}','{login}','{title}','DEV',now()-interval '{minutes} minutes') RETURNING id)
+        return sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role,lane,updated_at)
+              VALUES('{where}','{login}','{title}','DEV',1,now()-interval '{minutes} minutes') RETURNING id)
             INSERT INTO runs(conversation_id,kind,prompt,answer,status,created_at,finished_at,dev,verify,diff)
               SELECT id,'{kind}','{title}','Done.','{status}',now()-interval '{minutes + 5} minutes',
                 CASE WHEN '{status}'<>'running' THEN now()-interval '{minutes} minutes' END,'Local','','{diff}' FROM c

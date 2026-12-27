@@ -205,9 +205,12 @@ try {
   await page.getByRole('alert').getByText(/out of date/).waitFor()
   assert.equal(await modal(page).count(), 0)
   assert.equal((await read()).features.filter(f => f.stream_id === core).length, 4)
+  const privateTitle = 'Split stream #1 · Core Platform'
+  await page.locator('.chatbar').getByText(privateTitle, { exact: true }).waitFor()
   await phone.goto('https://subfloor.example.ts.net/?tab=chats&project=' + pid)
-  await phone.getByText('Start a chat to see activity here.').waitFor()
-  assert.equal(await phone.getByText('Split stream #1 · Core Platform').count(), 0)
+  await phone.getByLabel('Filter by role').getByRole('button', { name: /^PLN 1\b/ }).click()
+  await phone.getByText('No chats with PLN 1 yet.', { exact: true }).waitFor()
+  assert.equal(await phone.getByText(privateTitle).count(), 0)
   console.log('✓ A second member invalidates an open preview without losing edits or moving features')
 
   await send()
