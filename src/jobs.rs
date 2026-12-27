@@ -1399,6 +1399,7 @@ async fn execute(
     job.inbox = (split.is_none() && !bot_pr).then(|| crate::steering::Inbox {
         app: app.clone(),
         run: id,
+        signal: app.input.listen(id),
         login: a.owner_login.clone(),
         // A command that waits for the person (`runner::approval`).
         questions: (a.interactive() && !force_full)
