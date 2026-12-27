@@ -166,6 +166,7 @@ export async function attach(page, url, data, shot) {
   assert.equal(await log.getByText('See the attached files.').count(), 0, 'the host\'s words are not the person\'s')
   const close = button('Close chat')
   assert.equal(await close.getAttribute('title'), 'Closing deletes 3 pictures and 4 files')
+  const chat = new URL(page.url()).searchParams.get('conversation')
   const oldURL = await log.getByRole('link', { name: /notes\.md/ }).getAttribute('href')
   await message.fill('Continue in the same chat')
   await give('drop', [phone])
@@ -184,6 +185,39 @@ export async function attach(page, url, data, shot) {
   await message.waitFor()
   assert.equal(await button('Open again').count(), 0)
   console.log('✓ Manual close keeps unsent files, and labels each sent one Deleted without a preview or download')
+
+  const draft = 'Keep the old prices.'
+  await message.fill(draft)
+  const uploadNote = page.waitForResponse(r => r.url().endsWith('/files?name=next.txt'))
+  await give('drop', [{ name: 'next.txt', data: Buffer.from('Keep these prices').toString('base64') }])
+  const staged = await (await uploadNote).json()
+  await page.waitForFunction(() => !document.querySelector('.tile.waiting'))
+
+  // Returning to DEV 1 restores the draft without reopening the chat or sending it.
+  const reopens = []
+  page.on('request', r => { if (r.url().endsWith('/reopen')) reopens.push(r.url()) })
+  const rail = page.locator('.rail')
+  const closed = page.locator('.threads [aria-current="true"]').getByText('Closed', { exact: true })
+  await closed.waitFor()
+  await rail.getByRole('button', { name: /^PLN 1\b/ }).click()
+  await closed.waitFor({ state: 'hidden' })
+  assert.equal(await message.inputValue(), '')
+  await rail.getByRole('button', { name: /^DEV 1\b/ }).click()
+  await closed.waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('conversation'), chat)
+  assert.equal(await message.inputValue(), draft)
+  assert.deepEqual(await tiles(box), ['next.txt'])
+  assert.equal(posts.length, 2)
+  await send.click()
+  await log.getByText(/I keep the old prices beside the new ones/).waitFor({ timeout: 20000 })
+  assert.deepEqual(reopens, [])
+  assert.equal(posts.length, 3)
+  const reply = posts[2]
+  assert.deepEqual([reply.conversation_id, reply.role, reply.lane, reply.prompt, reply.files],
+    [chat, 'DEV', 1, draft, [staged.id]])
+  assert.equal(await log.getByText('Deleted', { exact: true }).count(), 7)
+  assert.equal((await page.request.get(new URL(oldURL, url).href)).status(), 410)
+  console.log('✓ Returning to a closed chat keeps its draft. Only the new file goes with the reply to DEV 1.')
 
   // Automatic close while the person types. The original picture is
   // open in a second window when the reply settles.

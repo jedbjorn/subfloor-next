@@ -221,7 +221,7 @@ def exercise(h, project, fresh):
                 add("plan.pdf", b"another one"), add("data.zip", zipped.getvalue()), add("photo.jpg", jpeg)]
         # A real unanswered question keeps these earlier files available
         # through model switches until the person deliberately closes.
-        anchor = ask([], f"CHECK_IN_QUESTION Keep the {who} layout?")
+        anchor = ask([], f"CHECK_IN_QUESTION Keep the {who} layout?", lane=2)
         first = ask(sent, f"SHOW FILES {store}", selection, conversation_id=anchor["conversation_id"])
         if selection is CODEX:
             other_chat_file = sent[0]["id"]
@@ -318,10 +318,15 @@ def exercise(h, project, fresh):
                    VALUES('{cid}','ask','Back again','','complete',now(),'Local','');
                    SELECT closed_at IS NULL FROM conversations WHERE id='{cid}'; ROLLBACK""").split()[-2] == "t"
     api(f"conversations/{cid}/reopen", {}, remote=h.USER, status=404)
+    # A reply alone reopens this chat on its original developer, even with DEV 1 free.
     resumed = ask([], "SHOW FILES", other, conversation_id=cid)
+    assert resumed["conversation_id"] == cid and resumed["lane"] == row["lane"] == 2
+    assert resumed["context_stats"]["resumed"]
     got = json.loads(resumed["answer"])
-    assert resumed["context_stats"]["resumed"] and got["files"] == {} and got["earlier"] == [], got
-    print("✓ Manual close keeps names and the session. A direct reply receives none of the files.", flush=True)
+    assert got["files"] == {} and got["earlier"] == [] and got["pictures"] == [], got
+    assert sql(f"SELECT closed_at IS NULL FROM conversations WHERE id='{cid}'") == "t"
+    api("files/" + kept[0], status=410)
+    print("✓ A reply resumes the closed chat on DEV 2 without bringing back its deleted files", flush=True)
 
     # Nothing but a fresh result keeps a finished Build open. A plain
     # state read does not mark the result seen. Clear the synthetic
@@ -431,7 +436,8 @@ def check_blockers(sql, project, chat, run, built):
     blocked(f"UPDATE runs SET status='blocked',reserve_held=true WHERE id='{run}'", "f")
     blocked(f"""UPDATE runs SET status='blocked',kind='build',job_follow_up=false,verify='check',delivery='{{"stage":"escalated"}}' WHERE id='{run}'""", "f")
     launch = f"""UPDATE conversations SET lane=NULL WHERE id='{built["conversation_id"]}';
-        UPDATE runs SET delivery='{{"agreed":true,"stage":"concluded"}}',job_follow_up=false,verify='check' WHERE id='{built["id"]}';
+        UPDATE runs SET temporary_mini=true,delivery='{{"agreed":true,"stage":"concluded"}}',
+            job_follow_up=false,verify='check' WHERE id='{built["id"]}';
         INSERT INTO launch_proposals(run_id,proposal,launched_run) VALUES('{run}','{{}}','{built["id"]}')"""
     blocked(launch)
     blocked(launch + f"""; INSERT INTO unseen_results(owner_login,project_id,conversation_id,run_id,kind,source_id,role)
