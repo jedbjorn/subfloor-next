@@ -24,9 +24,9 @@
   }
 </script>
 
-<Dialog title="Mixed helpers" {close}>
+<Dialog title="Subagents" {close}>
   <div class="fields small">
-    {#if initial.length}<p>{role} can ask these models for advice. They read the project and change nothing.</p>{/if}
+    <p>Tell {role} which models to use in chat. These presets are for read-only advice.</p>
     <div class="choices" role="group" aria-label="Allowed DEV presets">
       {#each initial as choice}
         <label class={{ selected: selected.includes(choice.workload) }}>
@@ -38,13 +38,13 @@
           </span>
         </label>
       {:else}
-        <p>Save a preset for DEV first. Choose Quick fix or larger.</p>
+        <p>For a preset, save Quick fix or larger for DEV.</p>
       {/each}
       <button class="link" onclick={() => ws.navigate({ tab: 'Settings', settings: 'presets', preset: 'quick' })}>Edit presets</button>
     </div>
   </div>
   {#snippet footer()}
-    {#if changed}<p class="warn small" role="status">Models changed. Reopen Mixed helpers.</p>{/if}
+    {#if changed}<p class="warn small" role="status">Models changed. Reopen Subagents.</p>{/if}
     {#if ws.stale}<p class="warn small" role="status">{ws.syncMessage}</p>{/if}
     <div class="actions">
       {#if current}<button class="link" onclick={() => apply()}>Turn off</button>{/if}

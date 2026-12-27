@@ -9,16 +9,19 @@ export type HelperChoice = {
 /** A saved DEV preset, or one of the open-weight models a Data Leak Audit attacks with. */
 type Helper = HelperChoice['workload'] | `attacker-${number}`
 
-export function helperName(workload: Helper) {
+export function helperName(workload: Helper | 'read' | 'edit') {
+  if (workload === 'read') return 'Read-only'
+  if (workload === 'edit') return 'Candidate edits'
   return workload.startsWith('attacker-') ? 'Attacker ' + workload.slice(9) : workloads[workload as HelperChoice['workload']]
 }
 
 export type HelperReceipt = {
   choices: (Omit<HelperChoice, 'workload'> & { workload: Helper })[]
   calls: (Lead & {
-    workload: Helper
+    workload: Helper | 'read' | 'edit'
+    resolved?: string
     phase: 'lead' | 'repair' | 'repair2'
-    status: 'running' | 'complete' | 'held' | 'failed' | 'cancelled'
+    status: 'queued' | 'running' | 'complete' | 'held' | 'failed' | 'cancelled'
     reason: string | null
     input_tokens: number | null
     output_tokens: number | null
