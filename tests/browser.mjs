@@ -1,5 +1,5 @@
 import { docsUrl, serveDocs, githubMarkdown } from './help.mjs'
-import { live } from './live.mjs'
+import { live, receipts } from './live.mjs'
 import { progress } from './progress.mjs'
 import { converter } from './converter.mjs'
 import { retries } from './retries.mjs'
@@ -154,6 +154,7 @@ async function workspace() {
 }
 try {
   if (path === '--context') await contextIntegrity(browser, page, url, JSON.parse(verification))
+  else if (path === '--steering-ui') await receipts(page, url, JSON.parse(verification))
   else if (path === '--starters') await starters(page, url, JSON.parse(verification), shot)
   else if (path === '--families-ui') await (await import('./families.mjs')).families(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--report-ui') await reportUI(page, url, JSON.parse(verification), shot)

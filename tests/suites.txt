@@ -164,6 +164,7 @@ specs
 starters
 legacy
 steering
+steering-ui
 vault-ui
 native-mixed
 revoke

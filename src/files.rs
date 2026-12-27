@@ -1000,7 +1000,8 @@ pub(crate) async fn given(
     let files: Vec<Given> = sqlx::query_as(
         "SELECT f.id,f.name,f.place,f.bytes,f.kind,f.mime,f.view,f.redline FROM chat_files f
          WHERE f.run_id IN (SELECT unnest(ARRAY[id,sprint_run]) FROM runs WHERE id=$1)
-           AND f.input_id IS NOT DISTINCT FROM $2 AND f.deleted_at IS NULL ORDER BY f.run_id=$1,f.position",
+           AND f.input_id IS NOT DISTINCT FROM $2 AND ($2 IS NULL OR f.run_id=$1)
+           AND f.deleted_at IS NULL ORDER BY f.run_id=$1,f.position",
     )
     .bind(run)
     .bind(input)
@@ -1011,7 +1012,10 @@ pub(crate) async fn given(
     } else {
         sqlx::query_scalar(
             "SELECT f.place FROM chat_files f JOIN runs r ON r.conversation_id=f.conversation_id
-             WHERE r.id=$1 AND (f.run_id<>r.id OR f.input_id IS NOT NULL) AND f.deleted_at IS NULL ORDER BY f.created_at",
+             WHERE r.id=$1 AND (f.run_id<>r.id OR f.input_id IS NOT NULL) AND f.deleted_at IS NULL
+               AND (f.input_id IS NULL OR EXISTS (SELECT FROM run_inputs i
+                    WHERE i.run_id=f.run_id AND i.id=f.input_id AND i.status='accepted'))
+             ORDER BY f.created_at",
         )
         .bind(run)
         .fetch_all(&app.db)
@@ -1129,15 +1133,25 @@ impl Attached {
 
 /// Copy the chat's files, and the redlines on its feature's spec, into the
 /// folder a turn works in.
-/// `more` only adds what came since: the turn may be reading the others.
-pub(crate) async fn put_in(app: &App, run: Uuid, cwd: &FsPath, more: bool) -> anyhow::Result<()> {
+/// Only the update being dispatched can bring new files. Later turns and
+/// stages inherit files from accepted updates alongside the original prompt.
+pub(crate) async fn put_in(
+    app: &App,
+    run: Uuid,
+    cwd: &FsPath,
+    input: Option<Uuid>,
+) -> anyhow::Result<()> {
+    let more = input.is_some();
     let mut files: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT f.id,f.place FROM chat_files f WHERE f.deleted_at IS NULL AND f.conversation_id IN (
             SELECT conversation_id FROM runs WHERE id=$1
             UNION SELECT s.conversation_id FROM runs r JOIN runs s ON s.id=r.sprint_run WHERE r.id=$1)
+         AND (f.input_id IS NULL OR (f.run_id=$1 AND f.input_id=$2) OR EXISTS (
+             SELECT FROM run_inputs i WHERE i.run_id=f.run_id AND i.id=f.input_id AND i.status='accepted'))
          ORDER BY f.created_at",
     )
     .bind(run)
+    .bind(input)
     .fetch_all(&app.db)
     .await?;
     let attached = on_spec(app, run).await?;

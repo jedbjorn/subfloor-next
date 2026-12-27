@@ -90,16 +90,21 @@ Use **Roadmap** to create features, record acceptance criteria, link decisions a
 
 Open your active conversation from Chats on the desktop or phone browser connected to the same server and identity. The composer displays **Live · Codex**, **Live · Claude Code** or **Live · OpenCode** when the provider is accepting input. Enter revised instructions and choose **Steer** (Enter). For a sprint, open its card under **Sprints** or choose **Steer DEV**. Live progress and receipts update across connected clients. On a small screen, Sprints is in the top navigation and Settings is under **More**.
 
-Codex sends updates into the active turn. Claude Code and OpenCode interrupt the current response and continue in the same native session. Each uses a delivery receipt attached to the original Subfloor run and actual DEV round for a reviewed build or sprint. Provider acceptance confirms receipt. An accepted correction is supplied to independent REV. Inspect the final response and review to confirm the correction was applied.
+Codex sends updates into the active turn. Claude Code and OpenCode interrupt the current response and continue in the same native session. Each receipt stays with the original run and, for reviewed work, the relevant DEV round. Provider acceptance confirms receipt. An accepted correction is supplied to independent REV. Inspect the final response and review to confirm the correction was applied.
 
 | Receipt | Meaning |
 | --- | --- |
-| Waiting to send / Sending… | Subfloor queued the update or is awaiting the provider. |
+| Queued for Codex | Subfloor has saved the update and will send it when the provider is ready. |
+| Sending to Codex… | Dispatch has started. Subfloor is waiting for the provider to confirm receipt. |
 | Accepted by Codex / Claude Code / OpenCode | The provider acknowledged the update. Accepted text joins later history of answered turns. |
 | Not delivered | The update was rejected or the turn closed before dispatch. |
 | Delivery unconfirmed | The provider connection or turn ended before Subfloor could establish delivery. Check the reply before resending. |
 
-Use **Use as draft** on a failed or unconfirmed update to recover the text. If a turn ends while you are typing, the composer keeps your draft and asks whether to use it as the next message. If a different turn takes over, confirm **Use for this turn**. Queued and verification-stage work may have **Live input unavailable**. Model changes during active work apply to the next turn. Each update is limited to 16 KiB, with up to 64 updates and 64 KiB total per run. Use the conversation's **Cancel** control to stop the turn when needed.
+If the browser loses the submission response, check the transcript. If there is no receipt yet, retry the unchanged update in the same tab. Subfloor uses the original message ID to recover a submission that already reached the server.
+
+**Not delivered** and **Delivery unconfirmed** stay with the original turn. Subfloor never automatically resends them. **Use as draft** copies the text into an empty composer for you to edit and send. It leaves existing drafts and uploads alone. Add files again yourself if needed. A files-only update has no text to recover.
+
+If a turn ends while you are typing, the composer keeps your draft and asks whether to use it as the next message. If a different turn takes over, confirm **Use for this turn**. Queued and verification-stage work may have **Live input unavailable**. Model changes during active work apply to the next turn. Each update is limited to 16 KiB, with up to 64 updates and 64 KiB total per run. Use the conversation's **Cancel** control to stop the turn when needed.
 
 The local CLI accepts the same live updates and prints the receipt. Use the IDs from `run` or `show`. Add `--round 2` to target the first repair, `--round 3` for the second and so on. From the second repair on, the round is required. Reuse the same message UUID when retrying a request with an uncertain response.
 

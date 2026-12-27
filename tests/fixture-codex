@@ -769,7 +769,7 @@ while early or select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))
     uuid.UUID(params["clientUserMessageId"])
     message = params["input"][0]["text"]
     blocks += params["input"][1:]
-    if message == "reject this steering":
+    if message.partition("\n")[0] == "reject this steering":
         print(json.dumps({"id":frame["id"],"error":{"code":-32000,"message":"already finished"}}),flush=True)
     elif message == "lose connection":
         sys.exit(2)
@@ -796,6 +796,9 @@ while early or select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))
     elif message == "hold acknowledgement":
         time.sleep(120)
     else:
+        if message == "codex first":
+            while not (home_dir / "ack-first").exists() and time.monotonic() < deadline:
+                time.sleep(.025)
         updates.append(message)
         reply(frame, turnId=turn)
         if message in ("Stream private samples", "Include tax in private samples"):

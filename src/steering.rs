@@ -109,15 +109,20 @@ pub async fn send(
     .bind(crate::api::wants_references(&headers))
     .fetch_one(&mut *tx)
     .await?;
-    if let Some((prior, state, original_unit)) = sqlx::query_as::<_, (String, String, Option<i32>)>(
-        "SELECT body,status,unit FROM run_inputs WHERE run_id=$1 AND id=$2",
+    if let Some((same, state, original_unit)) = sqlx::query_as::<_, (bool, String, Option<i32>)>(
+        "SELECT body=$3 AND unspoken=$4 AND ARRAY(
+            SELECT id FROM chat_files WHERE run_id=$1 AND input_id=$2 ORDER BY position
+         )=$5, status,unit FROM run_inputs WHERE run_id=$1 AND id=$2",
     )
     .bind(run)
     .bind(update.id)
+    .bind(body)
+    .bind(unspoken)
+    .bind(&update.files)
     .fetch_optional(&mut *tx)
     .await?
     {
-        if prior != body {
+        if !same {
             return Err(conflict("Message ID already used."));
         }
         // A disconnected request can commit before it wakes the runner.
@@ -307,7 +312,7 @@ impl Inbox {
         if files.note.is_empty() {
             return;
         }
-        if let Err(e) = crate::files::put_in(&self.app, self.run, &cwd, true).await {
+        if let Err(e) = crate::files::put_in(&self.app, self.run, &cwd, Some(update.id)).await {
             eprintln!("Could not give a turn the chat's files: {e}");
         }
         update.body += &files.note;

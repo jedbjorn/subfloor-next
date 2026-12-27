@@ -152,7 +152,7 @@ impl Files {
 
     /// Put the chat's kept texts into the folder a turn works in.
     pub(crate) async fn show(&self, cwd: &Path) {
-        if let Err(e) = crate::files::put_in(&self.app, self.run, cwd, false).await {
+        if let Err(e) = crate::files::put_in(&self.app, self.run, cwd, None).await {
             eprintln!("Could not give a turn the chat's files: {e}");
         }
         let (chat, cwd) = (self.chat, cwd.to_owned());

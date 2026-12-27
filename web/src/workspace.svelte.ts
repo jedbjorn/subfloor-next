@@ -51,7 +51,8 @@ type Location = {
 }
 export type Draft = {
   prompt: string; kind: Exclude<Kind, 'sprint'>; selection: Selection; last?: string
-  target?: string; updateId?: string; busy?: boolean; error?: string
+  target?: string; busy?: boolean; error?: string
+  update?: { id: string; run: string; files: string[] }
   review?: BuildReview | null
   helpers?: HelperChoice[] | null
   /** The New chat card chosen for this draft (starters.ts). */
