@@ -1,4 +1,5 @@
 import { allRoles, type Output } from './api.ts'
+import { teamSizes } from './team.ts'
 
 interface WorkspaceLinks {
   help: ReadonlyMap<string, string>
@@ -20,12 +21,14 @@ function readingLink(path: string, params: URLSearchParams, { project, plan }: W
 
   // The address bar retains chat and filter state across tabs. Validate
   // those fields, then rebuild the destination without private context.
+  const draft = key !== 'output' && allRoles.find(role => role === params.get('draft'))
   for (const [name, value] of params) {
     if (name === 'tab' || name === key || (library && name === 'outputs')) continue
     if (name === 'project' && value === project) continue
     if (name === 'conversation' && !params.has('draft') && uuid.test(value)) continue
     if (name === 'stream' && (value === 'unassigned' || plan.streams.some(s => s.id === value))) continue
-    if (name === 'draft' && key !== 'output' && allRoles.some(role => role === value)) continue
+    if (name === 'draft' && draft) continue
+    if (name === 'lane' && draft && draft !== 'ADM' && /^[1-9]$/.test(value) && Number(value) <= teamSizes.large[draft]) continue
     // My outputs clears the draft role but can retain its selected feature.
     if (name === 'context' && (params.has('draft') || library) && plan.features.some(f => f.id === value)) continue
     return

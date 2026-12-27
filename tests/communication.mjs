@@ -12,9 +12,17 @@ export async function communication(page, url, data, shot) {
   })
   context.on('request', request => {
     // Opening Markdown in MD Converter takes and releases a private read-only view.
-    // A new draft lets the last chat close out.
-    if (request.method() !== 'GET' && request.method() !== 'HEAD' && !request.url().endsWith('/new-chat')
-      && !currentMarker(request) && !new URL(request.url()).pathname.startsWith('/api/markdown/views')) unexpected.push(request.url())
+    if (request.method() === 'GET' || request.method() === 'HEAD'
+      || new URL(request.url()).pathname.startsWith('/api/markdown/views')) return
+    // Only the original tab enters chats or starts the feature draft.
+    if (request.frame().page() === page) {
+      if (currentMarker(request)) return
+      if (request.method() === 'POST' && request.url() === url + '/api/projects/' + data.project + '/new-chat') {
+        assert.deepEqual(request.postDataJSON(), { role: 'DEV', lane: 1 })
+        return
+      }
+    }
+    unexpected.push(request.url())
   })
   // Exercise explicit copy and its failure state without touching a real clipboard.
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
@@ -126,6 +134,7 @@ export async function communication(page, url, data, shot) {
   await page.getByRole('button', { name: /Spec #1 · Invoice totals/ }).click()
   const fromDraft = page.url()
   assert.equal(new URL(fromDraft).searchParams.get('draft'), 'DEV')
+  assert.equal(new URL(fromDraft).searchParams.get('lane'), '1')
   assert.equal(new URL(fromDraft).searchParams.get('context'), data.feature)
   await button('Back to documents').click()
   await button('My outputs').click()
