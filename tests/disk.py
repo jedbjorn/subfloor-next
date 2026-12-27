@@ -92,7 +92,14 @@ def exercise(ctx, project, fresh):
         VALUES ('{small.name}','sprint','Another','complete','Local','','{unregistered}')""")
     os.utime(small, (1, 1))
     ctx.stop()
-    with observe(small) as opened:
+    # Startup must discard an interrupted input copy without reading the
+    # checkout or the result alongside it. The hard link adds no new bytes.
+    staged = large / ".subfloor-outputs" / "files"
+    staged.mkdir(parents=True)
+    (staged / "interrupted.txt").write_text("partial")
+    proof = staged.parent / "proof.txt"
+    os.link(large / "secret-data", proof)
+    with observe(small) as opened, observe(large, proof) as read_during_recovery:
         start = time.monotonic()
         ctx.launch()
         elapsed = time.monotonic() - start
@@ -104,7 +111,9 @@ def exercise(ctx, project, fresh):
         api(path, {"path": str(unregistered)}, status=422, raw=True)
         api(path, status=405, raw=True)
         assert not opened()
-        with observe(outside, unregistered, small / "secret-data") as read_files:
+        assert not read_during_recovery()
+        assert not staged.exists() and proof.samefile(large / "secret-data")
+        with observe(outside, unregistered, small / "secret-data", proof) as read_files:
             report = api(path, request)
             assert not read_files()
         assert opened() and small.stat().st_atime == 1

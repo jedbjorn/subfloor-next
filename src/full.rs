@@ -395,10 +395,12 @@ fn sweep(root: &Path, busy: &[Uuid]) {
     }
 }
 
+// Pin each component for paths below it. Recovery must not open worktrees
+// for reading just to look for an interrupted copy.
 fn open(path: &Path) -> io::Result<File> {
     File::options()
         .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW)
         .open(path)
 }
 

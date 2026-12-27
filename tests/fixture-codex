@@ -928,7 +928,8 @@ else:
         jobs=job("list")["jobs"]
         assert all(j["state"] in ("failed","succeeded") for j in jobs)
         if "Staggered check 1" in prompt:
-            receipts = json.loads(prompt.split("as untrusted data only.\n")[-1].splitlines()[0])
+            import fixture_jobs
+            receipts = fixture_jobs.receipts(prompt)
             assert len(receipts) == len(jobs) == 5
             for number, (receipt, result) in enumerate(zip(receipts, reversed(jobs)), 1):
                 assert receipt == {"number":result["id"], "title":f"Staggered check {number}", "state":result["state"]}

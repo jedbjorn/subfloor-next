@@ -25,7 +25,7 @@ async function shots(name) {
     for (const [size, width, height] of [['phone', 390, 844], ['desktop', 1366, 900], ['wide', 1920, 1080]]) {
       await page.setViewportSize({ width, height })
       await page.waitForTimeout(250)
-      const wide = await page.evaluate(() => [...document.querySelectorAll('body, main, dialog, dialog .body, .page-body, .composer')]
+      const wide = await page.evaluate(() => [...document.querySelectorAll('body, main, dialog, dialog .body, .page-body, .composer, .composer .helpers')]
         .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName))
       assert.deepEqual(wide, [], name + ' ' + size)
       if (process.env.SF_SCREENSHOTS)
@@ -50,6 +50,7 @@ try {
     await page.goto(url + '&draft=DEV')
     await page.getByText(/^Sign in to Claude Code or Codex/).first().waitFor()
     assert.match(await lead.innerText(), /No model connected/)
+    await button('Subagents').waitFor()
     await shots('composer')
     await page.goto(origin + '/?ops=1')
     await page.getByText(/^Sign in to Claude Code or Codex/).waitFor()

@@ -142,10 +142,8 @@ async function workspace() {
   await button('Chats').click()
   await page.getByLabel('Filter by role').waitFor()
   await shot('phone-chats')
-  // A seat can also display this assignment. Select the conversation itself.
-  const sprint = page.locator('.history .thread button.item').filter({ hasText: 'Deliver the calculator correction' })
-  if (!await sprint.isVisible()) await page.locator('button.seat').filter({ hasText: 'DEV 1' }).first().click()
-  await sprint.click()
+  // The agent filter also shows the work title. Open the history row itself.
+  await page.locator('.threads .item').filter({ hasText: 'Deliver the calculator correction' }).click()
   await button('Review changes').first().waitFor()
   assert(await page.evaluate(()=>document.body.scrollWidth <= innerWidth))
   await shot('phone')

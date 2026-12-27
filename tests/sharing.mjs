@@ -46,7 +46,7 @@ export async function sharing(page, browser, path, shot) {
   const button = name => page.getByRole('button',{name,exact:true})
   const previous = page.viewportSize()
   await page.setViewportSize({width:1366,height:850})
-  await page.getByRole('button',{name:/Switch project/}).click()
+  await page.getByRole('button',{name:/^Switch project, current project /}).click()
   const [picker] = await Promise.all([
     page.context().waitForEvent('page'), page.getByRole('link',{name:'Switch server'}).click(),
   ])
