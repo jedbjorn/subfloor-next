@@ -2,6 +2,20 @@
 
 [Linux release](https://jedbjorn.github.io/subfloor-next/#download) · [Illustrated workflows](https://jedbjorn.github.io/subfloor-next/guide/index.html) · [Download the interactive guide](https://github.com/jedbjorn/subfloor-next/releases/latest/download/feature-guide.html)
 
+## Recent changes through alpha.30
+
+**Before upgrading from an earlier release, [save any decisions you need](start.md#updating-an-existing-subfloor-next-installation).** The first upgrade clears existing decisions across all projects.
+
+| To do this | Open |
+| --- | --- |
+| Find an unread result or resume the same numbered agent’s chat | [Project activity](workspace.md#switch-projects) · [Current and chat history](workspace.md#find-the-right-conversation) |
+| Mark up a picture or check which attachments survive a closed chat | [Picture markup](workspace.md#mark-up-a-picture) · [Chat files](workspace.md#add-files-to-a-chat) |
+| See which agent has a sprint step or put a stopped run in Finished | [Agent handoffs](delivery.md#how-each-role-works) · [Sprint board](delivery.md#progress-and-private-timing) |
+| Read a concluded sprint or mini-sprint report | [Review and offline copies](delivery.md#inspect-and-close) |
+| Let a long check report back in the same chat | [Job follow-up](jobs.md#inspect-jobs-and-continue-automatically) |
+| Use shared test machines and choose defaults across projects | [Test boxes](admin.md#use-test-boxes) · [Global defaults](workspace.md#set-defaults-for-every-project) · [Dependabot](delivery.md#maintain-dependencies-across-projects) |
+| Enable Jev, review a teammate’s proposal or check a private preference | [Decisions and documents](workspace.md#decisions-and-documents) |
+
 ## Guide
 
 1. [Run Subfloor on Linux](start.md#run-the-app) or [update an existing installation](start.md#updating-an-existing-subfloor-next-installation).

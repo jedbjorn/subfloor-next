@@ -35,6 +35,8 @@ Not tried: opening past the password prompt, signing in with the Tailscale app, 
 
 ## Linux test results
 
+[0.4.0-alpha.30](https://github.com/jedbjorn/subfloor-next/releases/tag/v0.4.0-alpha.30) passed all 183 Linux integration suites and seven upgrade checks on commit `fc7437c1`. The release included the workspace and sprint board changes developed for alpha.29 alongside scoped decisions and private preferences. Alpha.29 was never published. The [upgrade instructions](start.md#updating-an-existing-subfloor-next-installation) explain the one-time decision reset.
+
 Version 0.3.3 opens the public GitHub Pages manuals from the workspace, tray and CLI. The [sprint replay](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) demonstrates review and repair on a shared analytics dashboard.
 
 Version 0.3.2 points the workspace, tray client and agent citations to GitHub. All 90 sections in the six manuals resolved both in GitHub’s rendered pages and in the packaged offline CLI. A fresh clone reproduced the standalone guide. Chromium checked the documentation preview at desktop and phone widths.

@@ -1,4 +1,4 @@
-# Subfloor Next · 0.3.0 client contract
+# Subfloor Next · 0.4.0-alpha.30 client contract
 
 The daemon serves versioned assets and a same-origin HTTP API under `/api`. Use JSON POSTs unless indicated. IDs are UUID strings except numeric background job IDs and numeric legacy source IDs. Ordinary timestamps are ISO UTC strings, while `*_ms` values in timing records are integer Unix epoch milliseconds. Errors use `{"error":"message"}`. Changes can return 409 for stale revisions or conflicting requests.
 
@@ -28,6 +28,8 @@ The private `activity` object maps project IDs to groups named `needs`, `failed`
 
 `GET /api/state?project={id}&conversation={id}&review={run_id}` accepts optional selectors. It defaults to the first accessible project and most recently updated conversation. The selected conversation returns up to 50 runs oldest first. `review` can retrieve a specific authorized run via `linked_run` outside the current page. `GET /api/conversations/{id}/turns?before={run_id}` fetches the previous 50 turns in chronological order.
 
+The private `agent_history` directory lists each agent with chats as `{role,lane?,total,latest,current?}`. The last two references are conversation IDs. The most recently updated conversation can differ from the one the operator entered. Reading history and previews leaves **Current** unchanged.
+
 The private `agent_work` array includes outstanding requests, results, pauses and assignments across all chats in the project. Each visible conversation can also include `activity` in priority order, with the most recent item and count per state. A delivered file, saved spec receipt or finished work turn carries its own `result_id` while unseen.
 
 `POST /api/conversations/{id}/seen` accepts `{"results":["<result_id>"]}` with 1 to 100 result UUIDs. Send only receipts visible in this chat in the foreground. The route requires the chat owner and an active project membership. A repeated ID or an ID from another chat changes nothing.
@@ -50,7 +52,7 @@ type Project = {
 }
 // Open and draining seats. A draining seat takes no new turns and closes once its work ends.
 type Seat = { role:'PLN'|'DEV'|'REV', lane:number, state:'open'|'draining', busy:boolean }
-type Thread = { id:string, title:string, updated_at:string, role:Role, lane:number|null, status:Status, kind:Kind, preview:string, question?:string, live_question_id?:string, git?:object }
+type Thread = { id:string, title:string, updated_at:string, role:Role, lane:number|null, current?:true, closed_at?:string|null, status:Status, kind:Kind, preview:string, question?:string, live_question_id?:string, git?:object }
 type State = {
   server_ms:number, is_owner:boolean, user:string, model:string, effort:string,
   projects:Project[], project_id:string|null, invitations:object[], presets:object[], questions:number,
@@ -107,7 +109,9 @@ A plain sprint form can include `plan_reply`, the run UUID of the operator's com
 | POST `/preferences` | Partial `Preferences` changes for the authenticated operator. Omitted values remain saved. Renderer options and app theme are independent. An older client's `history_kib` is ignored: the history budget is a fixed 256 KiB. |
 | GET `/conversations/{id}/context` | Chat owner. The status line: `last_message_at`, `context_tokens`, `cached_tokens`, `cache_write_tokens`, `context_window`, `limit`, `burn`, `model_activity_at`, `cache_minutes`, `idle_minutes`, `large`, `floor`, `compact:{supported,available,busy,pending}`, the latest 50 `compactions` and `server_time`. Sizes from another model before a switch read as null. |
 | POST `/conversations/{id}/compact` | Chat owner. `{}` queues a manual compaction of the chat's saved session. 409 while a turn runs, while one is queued, with no saved session or under 100k tokens. |
-| POST `/projects/{id}/new-chat` | Member. `{role}` with `PLN`, `DEV`, `REV` or `ADM`: the person opened a new chat, so their last one with that role writes down where it stopped, in the background. Answers `{ok:true}` at once. |
+| GET `/projects/{id}/history?role=DEV&lane=2` | Up to 200 conversation summaries for that agent and caller, newest first. Omit `lane` for unnumbered history. Pass `before` with the last conversation UUID for the next page. |
+| POST `/conversations/{id}/current` | Mark the caller’s chat as Current for its project, role and lane. Requires a numbered PLN, DEV or REV chat. Returns `{ok:true}`. |
+| POST `/projects/{id}/new-chat` | Member. Send `{role,lane?}` when opening a draft. Use the selected open seat for PLN, DEV or REV. Omit the lane for ADM. Returns `{ok:true}` while the preceding chat with that agent prepares a handoff. |
 | GET `/projects/{id}/members` | Admin roster including invitations and current members. |
 | POST `/projects/{id}/members` | Admin only `{login,role:'admin'|'user'|'remove'}`. Creates an invitation or changes/revokes membership. |
 | GET `/projects/{id}/team` | `{mode,seats}` for a member. |
@@ -148,7 +152,7 @@ type Selection = {
   expected_fallback?:Fallback|null, continue_from?:string
 }
 type RunRequest = {
-  request_id?:string, conversation_id?:string|null, prompt:string, kind:Kind, role?:Role,
+  request_id?:string, conversation_id?:string|null, prompt:string, kind:Kind, role?:Role, lane?:number,
   feature_id?:string, selection?:Selection, reviewer?:Selection, planner?:Selection,
   setup?:boolean, starter?:string, files?:string[], spec_review?:{ document_id:string, revision:number },
   launch?:{project:string, user:string, grant:string,
@@ -331,7 +335,7 @@ type Delivery = {
 }
 ```
 
-Use terminal `Run.status` as well as `delivery.stage` and the final round's actual check, drive and verdict before labeling a result. An earlier green round cannot represent approval of a later changed tree. Only the server's committed concluded full Sprint has an HTML report. `GET /runs/{id}/report` serves private printable HTML. `?download=true` returns a standalone attachment with unexpired, attested round media embedded. Private work membership and author are checked on each open. Stalled, failed and incomplete results remain inspectable through Review. A changed target or later worktree has warnings. Old reports retain their original evidence and links when accessible. See [delivery](delivery.md#inspect-and-close).
+Use terminal `Run.status` as well as `delivery.stage` and the final round's actual check, drive and verdict before labeling a result. An earlier green round cannot represent approval of a later changed tree. A verified sprint or mini-sprint has a private HTML report once PLN concludes it and saves the governing spec and guide. `GET /runs/{id}/report` serves private printable HTML. `?download=true` returns a standalone attachment with unexpired, attested round media embedded. Private work membership and author are checked on each open. Stalled, failed and incomplete results remain inspectable through Review. A changed target or later worktree has warnings. Old reports retain their original evidence and links when accessible. See [delivery](delivery.md#inspect-and-close).
 
 ## Private progress and timing
 

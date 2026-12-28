@@ -37,7 +37,7 @@ Checks U04 S03 S04 U08 W06
 ## Switch projects from the drawer
 
 1. Select the **Subfloor logo** at the top left. Search by project name or checkout path. Pick a project to switch. Return to it in this window to pick up your chat or draft.
-2. An amber exclamation takes priority over blue activity and a green check. [Check in](#check-in-across-projects) takes you to the exact chat. Check **Jobs** for failed commands. Green means your work finished successfully in the last 24 hours.
+2. Point at or tap a sign under a project to inspect it without switching. Amber means you have a request. A green package marks an unread result. Bring its message into view in the foreground chat to clear it. [Check in](#check-in-across-projects) takes you to waiting work.
 3. To open the current repository, choose **Status → Repository**. For a local checkout, **Copy path** gives you the path on the server.
 4. Choose **Global settings** from the drawer for personal preferences and connections. Its **Defaults** set models, delivery, team size and command access once for every project. Change a project that differs in its **Settings**, where **Use global default** gives it back. **Commands** is **Approve for me** or **Full access**.
 5. Keep your provider keys in **Global settings → Vault** and one project's in its **Settings → Tokens**. They serve your own runs; the server owner also keeps project tokens such as GitHub there. Use **Rotate** to change a value. See the [token vault](workspace.md#token-vault).
@@ -55,7 +55,7 @@ Checks S01 U15 U16 U17 U19 M10 M11 S11 U18 M21
 ## Make the workspace yours
 
 1. Open **Settings → General → Appearance**. Choose **Light**, **Dark** or **System** under **App theme**. Select **Save preferences**. Switch projects and check that your theme follows you.
-2. In **Chats**, choose a role and use **Jobs** or **New chat** beside the page title. Search below the tabs to find a conversation. **Sprints**, **Roadmap** and **Docs** follow the same layout.
+2. In **Chats**, pick a numbered agent. Each group shows free seats. Search that agent’s history, including closed chats. **Current** marks where you’ll return. Opening an older chat moves the marker. Reading a preview leaves it in place.
 3. On a phone, use **Check in** for open questions, **Chats** for a quick reply or **Docs** to read a spec. Review shared choices in [Decisions](#keep-project-knowledge). A theme or reader preset belongs to your login.
 
 Checks U01 U02 U03 U07 P03
@@ -263,7 +263,7 @@ Checks V11 V23 P09 P10
 4. DEV builds it in a new chat, REV reviews it, and PLN sums up the result and saves the spec and docs.
 5. Try the other cards: PLN writes a spec or starts a sprint on one that is ready. DEV fixes what you show it. REV audits data leaks or memory. ADM sweeps the flags, adds a machine or sets up the project.
 
-You can also ignore the cards and write. Any chat takes files: drop, choose or paste them. Closing the chat deletes them and keeps their names. On a computer you can also open a picture an agent made, mark it up and choose **Add to chat**; open that redline to **Attach to spec**, and it stays until that work is done: the spec frozen or retired, or the feature shipped.
+You can also ignore the cards and write. Drop, choose or paste a file. Chats can close automatically after work and outstanding actions finish. Save a copy first because closing deletes ordinary attachments and keeps their names. On a computer you can also open a picture an agent made, mark it up and choose **Add to chat**; open that redline to **Attach to spec**, and it stays until that work is done: the spec frozen or retired, or the feature shipped.
 
 Checks W25 W24 W17 W27
 
@@ -353,7 +353,8 @@ Checks V04 V05 V15 V16 V17 V21 V23
 1. Open **Sprints → All**, **Builds** or **Sprints**. Builds are quick fixes from DEV and mini-sprints from PLN. Your private board shows each assignment once. A repair or background follow-up stays on its original card. Read-only questions stay in Chats.
 2. Open **Review run → Timeline** for the current role, round, pending work and step durations. The bar counts completed steps. A new repair adds steps. A long DEV turn stays active until its actual handoff.
 3. The layered mark moves during model work. Checks, Live drive, queues and job waits have their own indicators. Reduced motion keeps the phase labels. Leave the host running and reconnect from any client.
-4. **Ahead** counts assignments and integrated dev checks sharing the worker. Queue wait is separate from execution time. The server clock measures elapsed work from dispatch. Cancellation, interruption and stalls preserve completed steps and show where work stopped.
+4. Open **Agent handoffs** in Review to see the numbered agent for each step. For a stopped failure or blocker, **Move to history** files the row under **Finished**. Use **Restore to Needs attention** in Review to bring it back. Filing leaves the result and merge permissions alone.
+5. **Ahead** counts assignments and integrated dev checks sharing the worker. Queue wait is separate from execution time. The server clock measures elapsed work from dispatch. Cancellation, interruption and stalls preserve completed steps and show where work stopped.
 
 Checks W06 W14 W17 W18 U10
 Example thinking
@@ -381,8 +382,8 @@ Checks W19 W20
 
 ## Read the sprint report
 
-1. **Check passed** means the saved command succeeded. **Review approved** adds REV’s judgment. **Sprint concluded** requires approval and successful PLN closeout. Only a concluded full sprint has the private report. With a Roadmap card, a passed Live drive ships it; otherwise choose **Ship it** or **Keep open** in the chat or **Check in**.
-2. In **Review run**, choose **Open report**. Compare the candidate IDs, check logs and proof for each round. In this replay of Subfloor v1 Sprint #38, two projects share a session ID. The first dashboard drops a session. The repair restores all 4 sessions and 48,000 tokens. The role replies and data are simulated. The saved checks and Firefox captures are real.
+1. **Check passed** means the saved command succeeded. **Review approved** adds REV’s judgment. **Sprint concluded** and **Mini-sprint concluded** mean PLN finished closeout and the private report is ready. If the Roadmap card needs your decision, choose **Ship it** or **Keep open** in chat or **Check in**.
+2. Open the assignment in Review and choose **Open report**. Compare the candidate IDs, check logs and proof for each round. In this replay of Subfloor v1 Sprint #38, two projects share a session ID. The first dashboard drops a session. The repair restores all 4 sessions and 48,000 tokens. The role replies and data are simulated. The saved checks and Firefox captures are real.
 3. Choose **Save offline** while proof is available. Media of a feature goes [seven days after its work is done](delivery.md#evidence-of-a-feature), other media after 72 hours unless you keep it. The server keeps the findings and receipts. Keep your downloaded copy private. **Project docs** and **Frozen spec** open the records PLN published to members.
 4. Use **Download patch** and run `git apply --check change.patch` at its base with the downloaded filename. Request fresh checks if the target or tree has changed. You decide what to apply, merge and release.
 
@@ -720,7 +721,7 @@ Checks U14 P05 P06 P08 V11 W21
 
 1. Use **Docs → New document** to write a project note or spec. In **Frozen docs and specs**, open a finished sprint’s immutable spec and choose **New draft** for future edits. Working drafts survive closeout.
 2. On **Roadmap**, select a stream and use **Split stream** to distribute cards while preserving links. Choose **Raise flag** on a feature to track an issue. Say who is next: you, an agent or something outside. **Flags** opens on **For you**. Resolve or reopen one there. High priority comes first.
-3. With [Jev enabled](workspace.md#decisions-and-documents), tell the agent a lasting project or feature choice in chat. Admins can approve their own proposals there or defer them to **Decisions → Proposed**. Review teammates’ proposals there too. Personal preferences apply automatically and stay private under **Decisions → My preferences**.
+3. With [Jev enabled](workspace.md#decisions-and-documents), tell the agent a lasting project or feature choice in chat. Admins can approve their own proposals there or defer them to **Decisions → Proposed**. Review teammates’ proposals there too. Personal preferences apply automatically and stay private under **Decisions → My preferences**. Feedback is optional. Rejecting a current item retires it immediately.
 4. For repeatable instructions, admins can use **Settings → Skills → New skill**. Set a trigger, the audience and the roles it is for, then **Create skill**. Members can invoke an assigned skill by its dollar-prefixed name.
 
 Checks P01 P02 P03 P06 P07 P08 M17 M18

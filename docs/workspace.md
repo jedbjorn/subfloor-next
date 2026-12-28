@@ -33,7 +33,7 @@ Set the dev target, account and presets in Next. Recreate any local workflows yo
 
 To return to v1, let active Next work finish or stop it deliberately. Preserve candidate changes, proof and any new decisions you need. Check the repository and worktrees before restarting the original runtime. New work in Next does not sync back automatically.
 
-**From an earlier Next release.** Run `./scripts/subfloor update` in the install, or choose **Update** in **Admin → Server**. For a release without the update command, save drafts and let work finish, then run `./scripts/subfloor install` from the new directory. Install closes the tray and stops its idle local host and managed database. If it reports active work, wait and retry. Back up the stopped state before opening the app. Follow the [backup and rollback steps](https://jedbjorn.github.io/subfloor-next/help/start.html#updating-an-existing-subfloor-next-installation). Never point an old binary at a migrated database.
+**From an earlier Next release.** Save any decisions you need before upgrading from a version before alpha.30. The first upgrade clears them across all projects. As server owner, run `./scripts/subfloor update` in the install or choose **Global settings → Server → Update**. For a release without the update command, save drafts and let work finish, then run `./scripts/subfloor install` from the new directory. Install closes the tray and stops its idle local host and managed database. If it reports active work, wait and retry. Back up the stopped state before opening the app. Follow the [backup and rollback steps](https://jedbjorn.github.io/subfloor-next/help/start.html#updating-an-existing-subfloor-next-installation). Never point an old binary at a migrated database.
 
 ## Switch projects
 
@@ -126,9 +126,15 @@ Only you can open the files you send. **Keep a copy of anything you need later.*
 
 The server removes temporary working copies, including extracted PDF text, when a turn ends, fails or stops. If the server exits unexpectedly, it clears those copies at startup before work resumes.
 
-Both ways of closing delete your sent attachments, including previews. The original messages keep each filename marked **Deleted**. Old download links stop working. A closed chat can still be **Current**. Select it in history and write your next message to continue. Closing leaves your draft, compatible session and [worktree retention](delivery.md#worktrees-go-by-themselves) unchanged.
+Closing deletes sent attachments and their previews, except for redlines attached to a spec. The original messages keep each filename marked **Deleted**. Old download links stop working. A closed chat can still be **Current**. Select it in history and write your next message to continue. Closing leaves your draft, compatible session and [worktree retention](delivery.md#worktrees-go-by-themselves) unchanged.
 
-Unsent uploads expire after seven days. Generated outputs keep their own expiry. A redline already attached to a spec follows that spec’s rules. Attach it while the chat is open. Existing inactive chats keep their files on upgrade until you use or close the chat.
+Unsent uploads expire after seven days. Generated outputs keep their [own expiry](delivery.md#keep-a-finished-output). Existing inactive chats keep their files on upgrade until you use or close the chat.
+
+### Mark up a picture
+
+On a computer, open a picture the agent made. Draw on it and add numbered comments. Choose **Add to chat**, review the draft, then send it. The agent gets a marked-up copy.
+
+To keep the redline with the work, open the sent picture while the chat is still open. Choose **Attach to spec** and select a current spec on an open feature. Your agent can use it in later turns on that feature. It survives chat closure. Freezing, retiring or deleting the spec or shipping or retiring the feature removes it. Keep your own copy if you need it later.
 
 ## Find an item by number and name
 
