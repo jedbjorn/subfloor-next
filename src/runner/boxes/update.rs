@@ -66,11 +66,11 @@ impl Update {
             return None;
         }
         let evidence = super::ubuntu::PROOF;
-        if before.contains_key(evidence)
-            && after.contains_key(evidence)
-            && before.get(evidence) != after.get(evidence)
-        {
-            return None;
+        if let (Some(old), Some(new)) = (before.get(evidence), after.get(evidence)) {
+            let version = super::ubuntu::proof_version(old);
+            if version.is_some() && version == super::ubuntu::proof_version(new) && old != new {
+                return None;
+            }
         }
         let categories = before.keys().chain(after.keys());
         for category in categories {

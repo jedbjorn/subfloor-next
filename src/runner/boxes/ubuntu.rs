@@ -6,6 +6,14 @@ use std::{
 
 pub(super) const PROOF: &str = "ubuntu-proof";
 
+pub(super) fn proof_version(proof: &BTreeSet<String>) -> Option<&'static str> {
+    match (proof.contains("v1"), proof.contains("v2")) {
+        (true, false) => Some("v1"),
+        (false, true) => Some("v2"),
+        _ => None,
+    }
+}
+
 fn ubuntu(fp: &Fingerprint) -> bool {
     fp.get("os").is_some_and(|os| {
         os.contains("init=systemd") && os.iter().any(|os| os.starts_with("id=ubuntu "))
@@ -16,6 +24,7 @@ fn ubuntu(fp: &Fingerprint) -> bool {
 
 #[derive(Default)]
 struct Evidence<'a> {
+    version: &'static str,
     safe: BTreeSet<&'a str>,
     roots: BTreeMap<&'a str, &'a str>,
     entries: BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -25,13 +34,17 @@ struct Evidence<'a> {
 impl<'a> Evidence<'a> {
     fn read(fp: &'a Fingerprint) -> Option<Self> {
         let proof = fp.get(PROOF)?;
-        if !ubuntu(fp) || !proof.contains("v1") {
+        if !ubuntu(fp) {
             return None;
         }
-        let mut evidence = Self::default();
+        let version = proof_version(proof)?;
+        let mut evidence = Self {
+            version,
+            ..Self::default()
+        };
         for row in proof {
             match row.split_once('\t') {
-                None if row == "v1" => {}
+                None if row == version => {}
                 None if row == "fwupd" => evidence.fwupd = true,
                 Some(("safe", scope)) if scope.starts_with('/') && !scope.contains('\t') => {
                     evidence.safe.insert(scope);
@@ -71,7 +84,8 @@ pub fn rolling_diff(before: &Fingerprint, after: &Fingerprint) -> Vec<String> {
     let compare = || -> Option<Vec<String>> {
         let old = Evidence::read(before)?;
         let new = Evidence::read(after)?;
-        if before.get("os") != after.get("os")
+        if old.version != new.version
+            || before.get("os") != after.get("os")
             || before.get("access") != after.get("access")
             || before.get("limit") != after.get("limit")
             || !credentials(before).is_empty()
@@ -209,5 +223,29 @@ mod tests {
             "ubuntu-proof\troot\t/tmp\tdrwxrwxrwt:0:0 257\n"
         ));
         assert!(rolling_diff(&before, &after).is_empty());
+    }
+
+    #[test]
+    fn different_profiles_compare_the_raw_inventory() {
+        let before = fingerprint(concat!(
+            "path\t/var/cache/fwupd 2 12 1\n",
+            "ubuntu-proof\tv1\n",
+            "ubuntu-proof\troot\t/var/cache\tdrwxr-xr-x:0:0 257\n",
+            "ubuntu-proof\tentry\t/var/cache/fwupd\tfwupd/metadata.xmlb\t-rw-r--r--:0:0:1 12 1.0 257\n"
+        ));
+        let proof = concat!(
+            "ubuntu-proof\tv2\n",
+            "ubuntu-proof\troot\t/var/cache\tdrwxr-xr-x:0:0 257\n",
+            "ubuntu-proof\tsafe\t/var/cache/fwupd\n",
+            "ubuntu-proof\tentry\t/var/cache/fwupd\tfwupd/metadata.xmlb\t-rw-r--r--:0:0:1 257\n"
+        );
+        let same = fingerprint(&format!("path\t/var/cache/fwupd 2 12 1\n{proof}"));
+        let changed = fingerprint(&format!("path\t/var/cache/fwupd 2 15 2\n{proof}"));
+        assert!(rolling_diff(&before, &same).is_empty());
+        assert_eq!(
+            rolling_diff(&before, &changed),
+            ["path changed: /var/cache/fwupd"]
+        );
+        assert!(rolling_diff(&same, &changed).is_empty());
     }
 }

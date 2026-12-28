@@ -401,7 +401,7 @@ def exercise(h, project, fresh):
     mac, _ = reveal("aaa-mac", "darwin", {})
     assert sql("SELECT platform FROM box_pool WHERE live ORDER BY lower(name) LIMIT 1") == "macos"
     plan = {**PLAN, "test_box": {"platform": "linux", "arch": "build",
-            "tools": ["git", "tar", "release-fixture-tool"], "user_namespaces": True},
+            "tools": ["firefox", "unshare", "git", "tar", "release-fixture-tool"], "user_namespaces": True},
             "test": [{"name": "Upgrade", "on": "test box", "run":
                       'test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"; sh release/test.sh; touch .upgrade'},
                      {"name": "All suites", "on": "test box", "run":
@@ -446,10 +446,19 @@ def exercise(h, project, fresh):
     # The next request waits in place until the right machine appears.
     api(path + "/releases", {"deploys": True})
     rid, queued = waiting("1.6.3")
-    ready, chosen = reveal("zzz-linux", "linux", {
+    tools = {
+        "firefox": "exit 0",
+        "unshare": 'test "$*" = "-rn true"',
         "release-fixture-tool": "exit 0",
         "bwrap": 'test "$*" = "--unshare-all --unshare-user --disable-userns --die-with-parent --ro-bind / / --proc /proc --dev /dev true"',
-    })
+    }
+    _, skipped = reveal("yy-linux", "linux", {**tools, "unshare": "exit 1"})
+    until(lambda: sql(f"SELECT tool FROM box_capability_gaps WHERE queue_id='{queued}' "
+                      f"AND machine_id='{skipped}'") == "unshare", "a release-specific namespace mismatch")
+    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{skipped}'") == "idle"
+    assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{skipped}'")
+    assert not sql(f"SELECT 1 FROM box_repairs WHERE machine_id='{skipped}'")
+    ready, chosen = reveal("zzz-linux", "linux", tools)
     reaches("held")
     until(lambda: sql(f"SELECT status FROM box_queue WHERE id='{queued}'") == "finished", "returned release box")
     assert sql(f"SELECT string_agg(test_index::text,',' ORDER BY id),count(DISTINCT lease_id),"

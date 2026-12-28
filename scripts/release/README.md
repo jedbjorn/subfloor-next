@@ -16,9 +16,9 @@ The Mac app is not one of these steps: run `scripts/release/build-mac` on an App
 
 Then the app looks for secrets and private details, signs, publishes and compares. The updater needs the archive and the `.sha256` beside it.
 
-Both test steps share one Linux guest with the build server’s architecture. The release waits for a match in the pool and leaves the project’s dev target unchanged. Before sending the checkout or archives, the host checks the CPU, required executables and whether Bubblewrap can create the user namespaces the suites need.
+Both test steps share one Linux guest with the build server’s architecture. The release waits for a match in the pool and leaves the project’s dev target unchanged. Before sending the checkout or archives, the host checks the CPU and required executables and runs the Bubblewrap and `unshare -rn true` namespace checks as the guest account.
 
-The guest needs the [source install dependencies](../../INSTALL.md), [desktop build packages](../../desktop/README.md), Chromium, FFmpeg and Xvfb. Keep its `/tmp` in memory if possible. Each test starts a database there.
+The guest needs the [source install dependencies](../../INSTALL.md), [desktop build packages](../../desktop/README.md), Firefox, Chromium, FFmpeg and Xvfb. The analytics replay uses Firefox. The one-server suite uses `unshare` to create a user and network namespace. If either prerequisite fails, the release waits for a compatible guest and the current guest stays in the pool. Keep its `/tmp` in memory if possible. Each test starts a database there.
 
 On Ubuntu 24.04, install both `at-spi2-core` (the AT-SPI registry) and `gir1.2-atspi-2.0` (introspection data for PyGObject). The desktop checks also use `python3-gi`, `python3-dbus`, `python3-xlib`, `dbus-daemon`, `xauth`, `xdotool`, `libgtk-3-bin` and `imagemagick`. Tray screenshots additionally need `gir1.2-gtk-3.0` and `gir1.2-dbusmenu-gtk3-0.4`.
 

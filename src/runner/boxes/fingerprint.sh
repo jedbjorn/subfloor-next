@@ -194,7 +194,7 @@ case "$os_release" in
                 fwupd=1
                 emit ubuntu-proof fwupd
             fi
-            emit ubuntu-proof v1
+            emit ubuntu-proof v2
         fi
         ;;
 esac
@@ -228,7 +228,7 @@ digest() {
             }
             function tracking(top) {
                 return ubuntu && ((root == r "/var/cache" && top ~ /^(apt|fwupd|motd-news|swcatalog)$/) ||
-                    (root == r "/var/lib" && top ~ /^(PackageKit|apt|logrotate|systemd|ubuntu-advantage)$/) ||
+                    (root == r "/var/lib" && top ~ /^(PackageKit|apt|fwupd|logrotate|systemd|ubuntu-advantage)$/) ||
                     ((root == r "/tmp" || root == r "/var/tmp") &&
                      top ~ /^systemd-private-.*-fwupd[.]service-/))
             }
@@ -244,6 +244,7 @@ digest() {
                 if (proof_dev[name] != root_dev || !parents_safe(name)) return 0
                 if (root == r "/var/cache" && mode == "-rw-r--r--:0:0:1") {
                     if (name == "fwupd/devices.json") return size == 0
+                    if (name == "fwupd/metadata.xmlb") return fwupd && size > 0
                     return size > 0 && ((name == "motd-news" && size <= 4096) ||
                         name ~ /^apt\/(pkgcache|srcpkgcache)[.]bin$/ ||
                         name ~ /^swcatalog\/cache\/C-(os-catalog|local-metainfo)[.]xb$/)
@@ -252,6 +253,10 @@ digest() {
                 if (name == "logrotate/status") return mode == "-rw-r-----:0:0:1" && size > 0
                 if (mode != "-rw-r--r--:0:0:1") return 0
                 if (name == "PackageKit/transactions.db") return size > 0
+                if (name ~ /^fwupd\/metadata\/lvfs\/firmware[.]xml[.]zst([.]jcat)?$/) {
+                    return fwupd && size > 0
+                }
+                if (name == "systemd/timers/stamp-fstrim.timer") return size == 0
                 if (name == "apt/daily_lock" || name ~ /^apt\/periodic\/(update-success|update|download-upgradeable)-stamp$/ ||
                     name ~ /^systemd\/timers\/stamp-(dpkg-db-backup|fwupd-refresh|apt-daily|logrotate|motd-news)[.]timer$/) {
                     return size == 0
@@ -269,9 +274,9 @@ digest() {
                 }
                 if (safe) {
                     printf "ubuntu-proof\tsafe\t%s\n", scope
-                    # Active cache data may refresh in place, but only empty
-                    # stamps and an empty fwupd tree can come and go.
-                    if (proof_size[name] > 0) {
+                    # Active cache data may refresh in place. Only some
+                    # empty stamps and the empty fwupd trees can come and go.
+                    if (proof_size[name] > 0 || name == "systemd/timers/stamp-fstrim.timer") {
                         printf "ubuntu-proof\tentry\t%s\t%s\t%s %s\n",
                             scope, name, proof_mode[name], proof_dev[name]
                     }

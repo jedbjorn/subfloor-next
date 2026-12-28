@@ -131,6 +131,18 @@ fi
         path.touch()
         path.chmod(0o644)
     cache.write_text("before")
+    fwupd_metadata = [
+        root / "var/cache/fwupd/metadata.xmlb",
+        root / "var/lib/fwupd/metadata/lvfs/firmware.xml.zst",
+        root / "var/lib/fwupd/metadata/lvfs/firmware.xml.zst.jcat",
+    ]
+    fstrim = stamp.with_name("stamp-fstrim.timer")
+    for path in fwupd_metadata:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("firmware metadata before refresh")
+        path.chmod(0o644)
+    fstrim.touch()
+    fstrim.chmod(0o644)
 
     # Procfs models the host check, its own SSH chain and other guest work.
     proc = root / "proc"
@@ -168,7 +180,7 @@ fi
     sql(f"""UPDATE test_boxes SET state='needs_look',reference=NULL,revision=revision+1,
              look='{{"reason":"setup"}}' WHERE machine_id='{box.machine}'""")
     recheck(True)
-    assert sql(f"SELECT reference->'ubuntu-proof' ? 'v1' FROM test_boxes WHERE machine_id='{box.machine}'") == "t"
+    assert sql(f"SELECT reference->'ubuntu-proof' ? 'v2' FROM test_boxes WHERE machine_id='{box.machine}'") == "t"
 
     # Report an interrupted return without a note, as when inventory was
     # unavailable. An apparently tidy filesystem cannot attest process exit.
@@ -218,6 +230,9 @@ fi
         (folder / "tmp").chmod(0o1777)
     running.write_text(stopped + "fwupd.service loaded active running\n")
     cache.write_text("next refresh")
+    for path in fwupd_metadata:
+        path.write_text("firmware metadata after refresh")
+    fstrim.touch()
     private_file = private[0] / "tmp" / "unknown"
     private_file.touch()
     sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,
@@ -225,8 +240,48 @@ fi
     recheck(False)
     assert box.owner()["box"]["look"]["residue"] == ["path added: /tmp/" + private[0].name]
     private_file.unlink()
+
+    extra_firmware = fwupd_metadata[1].with_name("unexplained")
+    extra_firmware.write_text("private")
+    recheck(False)
+    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/lib/fwupd"]
+    extra_firmware.unlink()
+
+    for path, scope in zip(fwupd_metadata + [fstrim], [
+        "/var/cache/fwupd", "/var/lib/fwupd", "/var/lib/fwupd", "/var/lib/systemd",
+    ]):
+        outside = root / "fake-state/saved-record"
+        outside.hardlink_to(path)
+        recheck(False)
+        assert f"path changed: {scope}" in box.owner()["box"]["look"]["residue"]
+        outside.unlink()
+        path.rename(outside)
+        recheck(False)
+        assert f"path changed: {scope}" in box.owner()["box"]["look"]["residue"]
+        outside.rename(path)
+
+    # A local unit override means the firmware files no longer qualify.
+    stock_unit = systemctl.read_text()
+    systemctl.write_text(stock_unit.replace("DropInPaths=", "DropInPaths=/etc/override.conf"))
+    recheck(False)
+    assert "path changed: /var/lib/fwupd" in box.owner()["box"]["look"]["residue"]
+    systemctl.write_text(stock_unit)
+
     recheck(True)
     assert box.owner()["box"]["state"] == "idle"
+    created = fwupd_metadata[2]
+    created.unlink()
+    sql(f"""UPDATE test_boxes SET state='needs_look',reference=NULL,revision=revision+1,
+             look='{{"reason":"setup"}}' WHERE machine_id='{box.machine}'""")
+    recheck(True)
+    sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,
+             look='{{"reason":"changes","ending":"run_ended"}}' WHERE machine_id='{box.machine}'""")
+    created.write_text("new metadata record")
+    created.chmod(0o644)
+    recheck(False)
+    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/lib/fwupd"]
+    created.unlink()
+    recheck(True)
     print("✓ Ubuntu recheck proves routine churn and waits for interrupted guest work to finish", flush=True)
 
 def before_first_use(box):

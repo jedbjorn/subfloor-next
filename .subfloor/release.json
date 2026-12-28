@@ -13,7 +13,7 @@
     "platform": "linux",
     "arch": "build",
     "tools": [
-      "git", "tar", "python3", "curl", "psql", "pg_config", "initdb", "pg_ctl", "pg_isready",
+      "firefox", "unshare", "git", "tar", "python3", "curl", "psql", "pg_config", "initdb", "pg_ctl", "pg_isready",
       "bwrap", "node", "npm", "cargo", "rustc", "cc", "pkg-config", "chromium", "ffmpeg", "Xvfb"
     ],
     "user_namespaces": true

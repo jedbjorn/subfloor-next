@@ -19,6 +19,10 @@ for tool do
             fi ;;
     esac
     command -v "$tool" >/dev/null 2>&1 || result "missing=$tool"
+    if [ "$tool" = unshare ] && [ "$platform" = linux ] && [ "$namespaces" = true ]; then
+        # The one-server suite creates its own user and network namespaces.
+        unshare -rn true >/dev/null 2>&1 || result missing=unshare
+    fi
 done
 if [ "$namespaces" = true ]; then
     command -v bwrap >/dev/null 2>&1 || result missing=bwrap
