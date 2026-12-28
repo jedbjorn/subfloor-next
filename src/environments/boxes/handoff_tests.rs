@@ -284,6 +284,7 @@ async fn rolling_handoff() {
     application_data(&app, machine, a, b, &root).await;
     restored_setting(&app, machine, a, &home).await;
     verified_drift(&app, machine, b, &root).await;
+    settle_user_session(&app, a, &root).await;
     assert!(looks(&app).await.unwrap().is_empty());
     assert!(!dir.join("libvirt/calls.log").exists());
     withdrawn(&app, machine, a, &home).await;
@@ -869,6 +870,65 @@ pub(super) async fn run(caller: &Caller, script: &str) -> String {
         .unwrap();
     assert_eq!(reply["exit_code"], 0, "{reply}");
     reply["output"]["stdout"].as_str().unwrap().to_owned()
+}
+
+async fn settle_user_session(app: &App, project: Uuid, root: &Path) {
+    let uid = Command::new("id").arg("-u").output().unwrap();
+    assert!(uid.status.success());
+    let runtime = root
+        .join("run/user")
+        .join(String::from_utf8_lossy(&uid.stdout).trim());
+    fs::create_dir_all(&runtime).unwrap();
+    let bus = std::os::unix::net::UnixListener::bind(runtime.join("bus")).unwrap();
+    let ctl = root.join("fakebin/systemctl");
+    let original = fs::read_to_string(&ctl).unwrap();
+    fs::write(
+        &ctl,
+        format!(
+            r#"{original}
+if [ "$1" = --user ]; then exec cat "$SF_BOX_ROOT/fake-state/user-units"; fi
+"#
+        ),
+    )
+    .unwrap();
+    let units = root.join("fake-state/user-units");
+    fs::write(&units, "").unwrap();
+
+    let caller = turn(app, project).await;
+    borrow(&caller, "Pool").await.unwrap();
+    run(
+        &caller,
+        r#"printf '%s\n' 'at-spi-dbus-bus.service loaded active running' \
+            'dbus-broker.service loaded active running' > "$SF_BOX_ROOT/fake-state/user-units""#,
+    )
+    .await;
+    tokio::join!(release(&caller), async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let phase: Option<String> = sqlx::query_scalar(
+                    "SELECT x.phase FROM box_leases x JOIN box_events e ON e.lease_id=x.id
+                     WHERE x.run_id=$1 AND e.kind='settling_session'",
+                )
+                .bind(caller.run)
+                .fetch_optional(&app.db)
+                .await
+                .unwrap();
+                if let Some(phase) = phase {
+                    assert_eq!(phase, "releasing");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the host should wait once while the lease remains exclusive");
+        fs::write(&units, "").unwrap();
+    });
+
+    fs::write(ctl, original).unwrap();
+    fs::remove_file(units).unwrap();
+    drop(bus);
+    fs::remove_file(runtime.join("bus")).unwrap();
 }
 
 pub(super) async fn wait_for_release(caller: &Caller) {

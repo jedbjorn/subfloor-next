@@ -141,3 +141,68 @@ async fn explicit_windows_runner_excludes_box_loans_through_every_alias() -> sql
     assert!(!promote(&db, queue, guest).await?);
     Ok(())
 }
+
+#[test]
+fn only_new_user_accessibility_and_session_bus_units_can_settle() {
+    let a11y = "unit added: user at-spi-dbus-bus.service running";
+    let dbus = "unit added: user dbus.service running";
+    let broker = "unit added: user dbus-broker.service running";
+    let eligible = |changes: &[&str]| {
+        session_start_only(
+            &changes
+                .iter()
+                .map(|line| line.to_string())
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert!(eligible(&[a11y, dbus]));
+    assert!(eligible(&[a11y, broker]));
+    assert!(!eligible(&[]));
+    for other in [
+        "unit removed: user dbus.service running",
+        "unit added: dbus.service running",
+        "unit added: user dbus.service enabled",
+        "unit added: user other.service running",
+        "path changed: /home/sf-test/work",
+        UNKNOWN,
+    ] {
+        assert!(!eligible(&[dbus, other]));
+    }
+}
+
+#[tokio::test]
+async fn session_grace_requires_a_successful_receipt_and_is_per_lease() -> sqlx::Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        eprintln!("queue test skipped: PostgreSQL server tools are not installed");
+        return Ok(());
+    };
+    let db = cluster.pool("postgres").await;
+    sqlx::migrate!().run(&db).await.unwrap();
+    sqlx::raw_sql(POOL).execute(&db).await?;
+    let lease = sqlx::query_scalar::<_, Uuid>(
+        "UPDATE box_leases SET phase='releasing',run_id=(SELECT id FROM runs)
+         WHERE machine_id=(SELECT id FROM dev_machines WHERE name='A') RETURNING id",
+    )
+    .fetch_one(&db)
+    .await?;
+    assert!(!start_session_settle(&db, lease).await?);
+    sqlx::query(
+        "INSERT INTO machine_commands(machine_id,machine,run_id,login,role,command,state,exit_code,finished_at)
+         SELECT machine_id,'A',run_id,'tester','DEV','Send checkout','exited',0,now()
+         FROM box_leases WHERE id=$1",
+    )
+    .bind(lease)
+    .execute(&db)
+    .await?;
+    assert!(!start_session_settle(&db, lease).await?);
+    sqlx::query("UPDATE machine_commands SET command='fixture',exit_code=1")
+        .execute(&db)
+        .await?;
+    assert!(!start_session_settle(&db, lease).await?);
+    sqlx::query("UPDATE machine_commands SET exit_code=0")
+        .execute(&db)
+        .await?;
+    assert!(start_session_settle(&db, lease).await?);
+    assert!(!start_session_settle(&db, lease).await?);
+    Ok(())
+}

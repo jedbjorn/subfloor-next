@@ -1006,9 +1006,52 @@ pub(crate) async fn finish_probe(app: &App, guest: Option<Claim>) -> anyhow::Res
     Ok(())
 }
 
+const SESSION_SETTLE: Duration = Duration::from_secs(15);
+
+fn session_start_only(residue: &[String]) -> bool {
+    !residue.is_empty()
+        && residue.iter().all(|line| {
+            matches!(
+                line.as_str(),
+                "unit added: user at-spi-dbus-bus.service running"
+                    | "unit added: user dbus.service running"
+                    | "unit added: user dbus-broker.service running"
+            )
+        })
+}
+
+/// Persist the one grace period under the claim so a restart or the
+/// borrower's cleanup round cannot grant another one for this lease.
+async fn start_session_settle(db: &sqlx::PgPool, lease: Uuid) -> sqlx::Result<bool> {
+    let saved = sqlx::query(&format!(
+        "INSERT INTO box_events(machine_id,kind,lease_id,run_id,request_key,project_id,login)
+         SELECT x.machine_id,'settling_session',x.id,x.run_id,x.request_key,x.project_id,x.login
+         FROM box_leases x JOIN test_boxes b USING(machine_id)
+         WHERE x.id=$1 AND x.phase='releasing' AND b.live AND b.reset='rolling'
+           AND x.residue IS NULL AND NOT {UNCERTAIN}
+           AND NOT EXISTS(SELECT FROM box_events WHERE machine_id=x.machine_id
+                          AND lease_id=x.id AND kind='settling_session')
+           AND CASE WHEN x.release_id IS NOT NULL THEN coalesce((
+               SELECT a.action='test' AND a.state='exited' AND a.code=0
+               FROM box_release_actions a WHERE a.lease_id=x.id AND a.release_id=x.release_id
+               ORDER BY a.id DESC LIMIT 1
+           ),false) ELSE coalesce((
+               SELECT c.state='exited' AND c.exit_code=0 FROM machine_commands c
+               WHERE c.machine_id=x.machine_id AND c.run_id=x.run_id AND c.started_at>=x.taken_at
+                 AND c.command NOT IN ('Send checkout','Send check candidate')
+               ORDER BY c.id DESC LIMIT 1
+           ),false) END",
+    ))
+    .bind(lease)
+    .execute(db)
+    .await?;
+    Ok(saved.rows_affected() == 1)
+}
+
 /// Release a lease already marked `releasing`: remove what the host put on
-/// the box, fingerprint again, compare and settle. A box that cannot be
-/// checked is never assumed clean and the check is not retried.
+/// the box, fingerprint again, compare and settle. A failed fingerprint
+/// withholds the box. A narrow, successful observation can warrant one
+/// later comparison after the guest's SSH session has had time to stop.
 pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Result<Released> {
     let machine = claim.0;
     let _exclusive = activity(machine).write_owned().await;
@@ -1030,24 +1073,47 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
         finish(app, machine, &w, "needs_look").await?;
         return Ok(Released::NeedsLook);
     }
-    let Ok(after) = transport::fingerprint(&w.target).await else {
-        look(
-            app,
-            machine,
-            "unreachable",
-            &[],
-            &[],
-            w.note.as_deref(),
-            ending,
-        )
-        .await?;
-        finish(app, machine, &w, "needs_look").await?;
-        return Ok(Released::NeedsLook);
-    };
     let before: Option<Fingerprint> = w
         .before
         .clone()
         .and_then(|b| serde_json::from_value(b).ok());
+    let mut settled = false;
+    let after = loop {
+        // Each fingerprint independently checks the live tag and peer.
+        let Ok(observed) = transport::fingerprint(&w.target).await else {
+            look(
+                app,
+                machine,
+                "unreachable",
+                &[],
+                &[],
+                w.note.as_deref(),
+                ending,
+            )
+            .await?;
+            finish(app, machine, &w, "needs_look").await?;
+            return Ok(Released::NeedsLook);
+        };
+        if settled
+            || w.uncertain
+            || w.round_done
+            || w.platform != "linux"
+            || super::manage::setup_gap(&observed).is_some()
+            || !transport::credentials(&observed).is_empty()
+            || !before.as_ref().is_some_and(|baseline| {
+                baseline.get("os") == observed.get("os")
+                    && baseline.get("access") == observed.get("access")
+                    && baseline.get("limit") == observed.get("limit")
+                    && transport::credentials(baseline).is_empty()
+                    && session_start_only(&transport::rolling_diff(baseline, &observed))
+            })
+            || !start_session_settle(&app.db, w.lease).await?
+        {
+            break observed;
+        }
+        settled = true;
+        tokio::time::sleep(SESSION_SETTLE).await;
+    };
     // Box observations, never values; still scrubbed like any box output.
     let scrub = |lines: Vec<String>| -> Vec<String> {
         lines
