@@ -96,7 +96,8 @@ export function agentState(data: AgentState, role: Role, lane?: number, issues: 
   const blocked = own.find(t => t.status === 'blocked' && !t.paused && !t.question && !t.set_aside && !t.live_question_id &&
     !t.open_questions && !t.activity?.some(a => a.state !== 'result'))
   const failed = !blocked && issues.some(i => i.detail === 'failed' && !!i.role && sameAgent(i as { role: Role; lane?: number }, agent))
-  const mark: AgentMark | undefined = request ? 'question' : blocked ? 'blocked' : failed ? 'failed' : results ? 'result' : undefined
+  // A request that waits on a block outside, as a merge GitHub holds back, is a block and not a question.
+  const mark: AgentMark | undefined = request ? request.kind === 'merge_blocked' ? 'blocked' : 'question' : blocked ? 'blocked' : failed ? 'failed' : results ? 'result' : undefined
   const stop = blocked ?? (failed ? own.find(t => t.status === 'failed') : undefined)
   return { available, busy, queued, paused, work, next, request, result, results, pause, label, detail, signal, stripe,
     ripple, mark, stop, draining: seat?.state === 'draining' }

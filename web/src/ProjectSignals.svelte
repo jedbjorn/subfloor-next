@@ -57,10 +57,14 @@
     const list = node.closest('.list')
     const resize = new ResizeObserver(move)
     if (list) resize.observe(list)
+    // The project list slides in: details opened on the way belong where their sign comes to rest.
+    const drawer = node.closest('dialog')
+    drawer?.addEventListener('transitionend', move)
     window.addEventListener('resize', move)
     document.addEventListener('scroll', move, true)
     return () => {
       resize.disconnect()
+      drawer?.removeEventListener('transitionend', move)
       window.removeEventListener('resize', move)
       document.removeEventListener('scroll', move, true)
     }

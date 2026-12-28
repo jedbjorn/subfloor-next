@@ -182,6 +182,8 @@ try {
     assert.equal(reads, 0)
     for (const width of [1280, 320]) {
       await page.setViewportSize({ width, height: 800 })
+      // A narrower list wraps its signs away from the resting pointer, which closes the details.
+      await files.hover()
       await page.waitForFunction(() => {
         const box = document.querySelector('[role=tooltip]')?.getBoundingClientRect()
         return box && box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight

@@ -77,6 +77,13 @@ test('the glow says paused and draining first; one sign at the right, a block un
   assignment.request = { ...task, kind: 'question', conversation_id: 'b' }
   assignment.results = 1
   assert.deepEqual(show(), ['paused', 'question'])
+  // A merge GitHub holds back waits as a block, and other requests as questions.
+  assignment.request.kind = 'merge_blocked'
+  assert.deepEqual(show(), ['paused', 'blocked'])
+  for (const kind of ['launch', 'card', 'merge_approval', 'reserve', 'command']) {
+    assignment.request.kind = kind
+    assert.deepEqual(show(), ['paused', 'question'])
+  }
   delete assignment.request
   assert.deepEqual(show(), ['paused', 'blocked'])
   assert.equal(agentState(data, 'DEV', 2).stop?.id, 'old')

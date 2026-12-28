@@ -101,7 +101,8 @@
     paused: { tone: 'grey', live: false }, draining: { tone: 'grey', live: true },
   }
   function signLabel(state: Assignment) {
-    if (state.mark === 'question') return requestLabel(state)
+    // A waiting request comes first, so the sign beside it is its own, also when it says blocked.
+    if (state.request) return requestLabel(state)
     if (state.mark === 'blocked') return 'Blocked'
     if (state.mark === 'failed') return 'Failed'
     return state.results > 1 ? state.results + ' new results' : 'New result'
@@ -111,7 +112,7 @@
     const sign = ws.stale || !state.mark ? '' : signLabel(state)
     const work = [state.work && stagedWork(state.work.kind), state.detail].filter(Boolean).join(' · ')
       || (state.draining ? 'Finishing existing work' : state.busy ? 'Occupied by another member' : '')
-    const chat = ws.stale ? undefined : state.mark === 'question' ? state.request
+    const chat = ws.stale ? undefined : state.request ? state.request
       : state.mark === 'result' ? state.result : state.stop && { conversation_id: state.stop.id, title: state.stop.title }
     const other = chat && chat.conversation_id !== (state.work ?? state.next ?? state.pause)?.conversation_id ? chat.title : ''
     return [[seatLabel(ws.project!, agent.role, agent.lane), state.label, sign].filter(Boolean).join(' · '), work, other].filter(Boolean)
@@ -136,21 +137,28 @@
   }
   /** Beside the card, inside the window. Where there is no room beside it, as on a phone, under it. */
   function placeTip(node: HTMLElement) {
-    const card = tip!.anchor.getBoundingClientRect()
-    const beside = card.right + 8 + node.offsetWidth <= innerWidth - 6
-    node.style.left = Math.max(6, Math.min(innerWidth - node.offsetWidth - 6, beside ? card.right + 8 : card.left)) + 'px'
-    node.style.top = Math.max(4, Math.min(innerHeight - node.offsetHeight - 6, beside ? card.top : card.bottom + 6)) + 'px'
+    const anchor = tip!.anchor
+    const place = () => {
+      const card = anchor.getBoundingClientRect()
+      const beside = card.right + 8 + node.offsetWidth <= innerWidth - 6
+      node.style.left = Math.max(6, Math.min(innerWidth - node.offsetWidth - 6, beside ? card.right + 8 : card.left)) + 'px'
+      node.style.top = Math.max(4, Math.min(innerHeight - node.offsetHeight - 6, beside ? card.top : card.bottom + 6)) + 'px'
+    }
+    // The words follow their card when its list scrolls, as when the keyboard brings it into view.
+    // A scroll elsewhere, such as a growing transcript, does not concern them.
+    const scrolled = (event: Event) => { if ((event.target as Node).contains(anchor)) place() }
+    place()
+    document.addEventListener('scroll', scrolled, true)
+    return () => document.removeEventListener('scroll', scrolled, true)
   }
   $effect(() => {
     if (!tip) return
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape') hideTip() }
     document.addEventListener('pointerdown', hideTip, true)
     document.addEventListener('keydown', key, true)
-    document.addEventListener('scroll', hideTip, true)
     return () => {
       document.removeEventListener('pointerdown', hideTip, true)
       document.removeEventListener('keydown', key, true)
-      document.removeEventListener('scroll', hideTip, true)
     }
   })
   $effect(() => () => clearTimeout(tipTimer))
