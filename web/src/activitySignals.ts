@@ -30,6 +30,9 @@ const actions: Record<string, string> = {
 const labels: Record<State, string> = { needs: 'Needs you', result: 'New result', paused: 'Paused',
   running: 'Running', queued: 'Queued', failed: 'Failed' }
 
+/** Sprint or Mini-sprint: work that runs in stages. */
+export const stagedWork = (kind: string) => kind === 'sprint' || kind === 'mini' ? types[kind] : ''
+
 export function describe(state: State, item: Detail, agent = true) {
   const who = agent && item.role ? [item.role, item.lane].filter(Boolean).join(' ') : ''
   const stage = item.stage && stepNames[item.stage]

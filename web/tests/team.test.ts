@@ -59,6 +59,36 @@ test('the assigned turn supplies the work while the waiting chat stays queued', 
   assert.equal(wait.signal, undefined)
   assert.equal(agentState(data, 'REV', 1).label, 'Available')
   assert.equal(agentState(data, 'DEV', 3).available, false)
+  // The glow: working before queued, a shared seat in use, a turn that waits, nothing when free.
+  assert.deepEqual([two.ripple, one.ripple, wait.ripple, agentState(data, 'REV', 1).ripple], ['working', 'busy', 'queued', undefined])
+})
+
+test('the glow says paused and draining first; one sign at the right, a block until its chat goes on', () => {
+  const task: AgentTask = { id: 'one', conversation_id: 'a', title: 'Update invoices', kind: 'sprint', stage: 'develop' }
+  const assignment: AgentWork = { role: 'DEV', lane: 2, work: task, queued: 1, paused: 0 }
+  const seats = small.map(s => s.role === 'DEV' && s.lane === 2 ? { ...s, state: 'draining' as const } : s)
+  const chat = { id: 'old', role: 'DEV' as const, lane: 2, title: 'Set up the test machine', status: 'blocked' as const, paused: false }
+  const data = { project_id: 'this', projects: [{ id: 'this', seats }], agent_work: [assignment], conversations: [chat] }
+  const failure = [{ role: 'DEV' as const, lane: 2, detail: 'failed' }]
+  const show = (issues = failure) => { const state = agentState(data, 'DEV', 2, issues); return [state.ripple, state.mark] }
+  assert.deepEqual(show(), ['draining', 'blocked'])
+  assignment.paused = 1
+  assert.deepEqual(show(), ['paused', 'blocked'])
+  assignment.request = { ...task, kind: 'question', conversation_id: 'b' }
+  assignment.results = 1
+  assert.deepEqual(show(), ['paused', 'question'])
+  delete assignment.request
+  assert.deepEqual(show(), ['paused', 'blocked'])
+  assert.equal(agentState(data, 'DEV', 2).stop?.id, 'old')
+  // A pause, a question or a turn set aside in that chat is not a block, and neither is a block of another agent.
+  Object.assign(chat, { set_aside: true })
+  assert.deepEqual(show(), ['paused', 'failed'])
+  Object.assign(chat, { set_aside: undefined, paused: true })
+  assert.deepEqual(show(), ['paused', 'failed'])
+  assert.deepEqual(show([{ role: 'DEV', lane: 1, detail: 'failed' }, { role: 'DEV', lane: 2, detail: 'blocked' }]), ['paused', 'result'])
+  assert.equal(agentState(data, 'DEV', 1, failure).mark, undefined)
+  assignment.results = 0
+  assert.deepEqual(show([]), ['paused', undefined])
 })
 
 test('one mark across chats, with the stripe reserved for the active sprint participant', () => {

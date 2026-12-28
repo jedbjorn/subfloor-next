@@ -399,6 +399,7 @@ async fn chat_index(
             AND h.login=c.owner_login AND h.role=c.role AND h.lane=c.lane
         JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,people.subagents,CASE WHEN status='running' THEN id END AS running_id,paused,
             CASE WHEN NOT question_set_aside THEN question END AS question,
+            CASE WHEN question_set_aside THEN true END AS set_aside,
             CASE WHEN input_open THEN (SELECT q.id FROM pending_questions q WHERE q.run_id=r.id) END AS live_question_id,
             (SELECT nullif(count(*),0) FROM questions q WHERE q.conversation_id=c.id AND q.status='open') AS open_questions,
             CASE WHEN input_open AND live_message<>'' THEN left(live_message,240)

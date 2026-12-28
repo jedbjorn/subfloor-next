@@ -15,7 +15,8 @@
   import Server from '@lucide/svelte/icons/server'
   import GitCompare from '@lucide/svelte/icons/git-compare'
   import { active, api, message, timestamp } from './api'
-  import { agentState, modeNames, roster, sameAgent, seatLabel, subagentCount, type Agent } from './team'
+  import { agentState as readAgent, modeNames, roster, sameAgent, seatLabel, subagentCount, type Agent, type Ripple as Glow } from './team'
+  import { attention as activity } from './attention.svelte'
   import { agentHistory } from './agentHistory.svelte'
   import { workspace as ws } from './workspace.svelte'
   import Composer from './Composer.svelte'
@@ -26,9 +27,9 @@
   import Deferred from './Deferred.svelte'
   import RunStatus from './RunStatus.svelte'
   import ActivityMark from './ActivityMark.svelte'
-  import { describe } from './activitySignals'
+  import { describe, stagedWork } from './activitySignals'
   import GitWork from './GitWork.svelte'
-  import { Button, QuickIcon, RoleCode, SectionLabel, Segmented, Status, worstGit } from './lib/ui'
+  import { Button, QuickIcon, Ripple, RoleCode, SectionLabel, Segmented, Status, worstGit } from './lib/ui'
   import { gitEntries } from './gitWork'
   import { questionLabel, runState } from './statusMap'
   import { startedWith } from './starters'
@@ -73,6 +74,9 @@
     ws.receivedAt
     if (merging.length) pullRequests.refresh()
   })
+  // Recent failures are the ones the project list counts.
+  let issues = $derived(activity.activity[ws.project!.id]?.failed?.items ?? [])
+  const agentState = (data: NonNullable<typeof ws.data>, role: Agent['role'], lane?: number) => readAgent(data, role, lane, issues)
   function capacity(role: Agent['role']) {
     const open = seats.filter(s => s.role === role && s.state === 'open')
     return open.filter(s => agentState(ws.data!, role, s.lane).available).length + '/' + open.length + ' free'
@@ -90,6 +94,66 @@
     if (state.work) return describe('running', { detail: state.work.kind, stage: state.work.stage })
     return ''
   }
+  // An agent's card: a glow behind its icon for what it is doing, one sign at the right for
+  // what wants the person. The words come on hover, keyboard focus or touch.
+  const glows: Record<Glow, { tone: 'sky' | 'sea' | 'amber' | 'grey'; live: boolean }> = {
+    working: { tone: 'sky', live: true }, busy: { tone: 'sea', live: true }, queued: { tone: 'amber', live: false },
+    paused: { tone: 'grey', live: false }, draining: { tone: 'grey', live: true },
+  }
+  function signLabel(state: Assignment) {
+    if (state.mark === 'question') return requestLabel(state)
+    if (state.mark === 'blocked') return 'Blocked'
+    if (state.mark === 'failed') return 'Failed'
+    return state.results > 1 ? state.results + ' new results' : 'New result'
+  }
+  /** The card in words: the agent, its state and its sign, then the work and the chat that wants a look. */
+  function cardLines(agent: Agent, state: Assignment) {
+    const sign = ws.stale || !state.mark ? '' : signLabel(state)
+    const work = [state.work && stagedWork(state.work.kind), state.detail].filter(Boolean).join(' · ')
+      || (state.draining ? 'Finishing existing work' : state.busy ? 'Occupied by another member' : '')
+    const chat = ws.stale ? undefined : state.mark === 'question' ? state.request
+      : state.mark === 'result' ? state.result : state.stop && { conversation_id: state.stop.id, title: state.stop.title }
+    const other = chat && chat.conversation_id !== (state.work ?? state.next ?? state.pause)?.conversation_id ? chat.title : ''
+    return [[seatLabel(ws.project!, agent.role, agent.lane), state.label, sign].filter(Boolean).join(' · '), work, other].filter(Boolean)
+  }
+  let tip = $state<{ agent: Agent; anchor: HTMLElement }>()
+  let tipTimer: ReturnType<typeof setTimeout> | undefined
+  // A finger has no hover: its tap shows the words.
+  let tapped = false
+  function hideTip() {
+    clearTimeout(tipTimer)
+    tip = undefined
+  }
+  function showTip(agent: Agent, anchor: HTMLElement) {
+    clearTimeout(tipTimer)
+    tip = { agent, anchor }
+  }
+  function waitTip(event: PointerEvent, agent: Agent) {
+    if (event.pointerType !== 'mouse') return
+    const anchor = event.currentTarget as HTMLElement
+    hideTip()
+    tipTimer = setTimeout(() => showTip(agent, anchor), 2000)
+  }
+  /** Beside the card, inside the window. Where there is no room beside it, as on a phone, under it. */
+  function placeTip(node: HTMLElement) {
+    const card = tip!.anchor.getBoundingClientRect()
+    const beside = card.right + 8 + node.offsetWidth <= innerWidth - 6
+    node.style.left = Math.max(6, Math.min(innerWidth - node.offsetWidth - 6, beside ? card.right + 8 : card.left)) + 'px'
+    node.style.top = Math.max(4, Math.min(innerHeight - node.offsetHeight - 6, beside ? card.top : card.bottom + 6)) + 'px'
+  }
+  $effect(() => {
+    if (!tip) return
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') hideTip() }
+    document.addEventListener('pointerdown', hideTip, true)
+    document.addEventListener('keydown', key, true)
+    document.addEventListener('scroll', hideTip, true)
+    return () => {
+      document.removeEventListener('pointerdown', hideTip, true)
+      document.removeEventListener('keydown', key, true)
+      document.removeEventListener('scroll', hideTip, true)
+    }
+  })
+  $effect(() => () => clearTimeout(tipTimer))
   let status = $derived(agentState(ws.data!, selected.role, selected.lane))
   let task = $derived(status.work ?? status.next ?? status.pause)
   let attention = $derived(ws.stale ? undefined : status.request)
@@ -150,26 +214,19 @@
       {/if}
       {#each rows as agent (agent.lane)}
         {const state = $derived(agentState(ws.data!, agent.role, agent.lane))}
-        {const request = $derived(ws.stale ? undefined : state.request)}
-        {const signal = $derived(ws.stale ? undefined : state.signal)}
-        <button class={['seat', { draining: agent.state === 'draining', striped: !!signal && state.stripe }]}
-          data-activity={signal}
-          onclick={() => openSeat(agent)} aria-pressed={sameAgent(agent, selected)}
-          title={[state.label, state.detail, signal && markLabel(state), request?.title ?? state.result?.title].filter(Boolean).join(' · ')}>
+        {const glow = $derived(ws.stale || !state.ripple ? undefined : glows[state.ripple])}
+        {const mark = $derived(ws.stale ? undefined : state.mark)}
+        <button class={['seat', { draining: agent.state === 'draining' }]}
+          data-activity={ws.stale ? undefined : state.signal} data-ripple={glow && state.ripple}
+          aria-pressed={sameAgent(agent, selected)} aria-label={cardLines(agent, state).join('\n')}
+          onclick={e => { openSeat(agent); if (tapped) showTip(agent, e.currentTarget); tapped = false }}
+          onpointerenter={e => waitTip(e, agent)} onpointerleave={hideTip} onblur={hideTip}
+          onpointerdown={e => { hideTip(); tapped = e.pointerType !== 'mouse' }}
+          onfocus={e => { if (e.currentTarget.matches(':focus-visible')) showTip(agent, e.currentTarget) }}>
+          {#if glow}<Ripple {...glow}/>{/if}
           <Icon size={15}/>
-          <span class="name">
-            {seatLabel(ws.project!, agent.role, agent.lane)}
-            {#if agent.role !== 'ADM'}
-              <small>{state.label}</small>
-              {#if state.detail}<small class="assignment-title">{state.detail}</small>{/if}
-            {/if}
-            {#if request}
-              <small class="assignment-title attention">{requestLabel(state)}{request.conversation_id !== state.work?.conversation_id ? ' · ' + request.title : ''}</small>
-            {:else if signal === 'result' && state.result}
-              <small class="assignment-title good">{describe('result', { detail: state.result.kind })} · {state.result.title}</small>
-            {/if}
-          </span>
-          {#if signal}<ActivityMark state={signal} label={markLabel(state)} dense/>{/if}
+          <span class="name">{seatLabel(ws.project!, agent.role, agent.lane)}</span>
+          {#if mark}<ActivityMark state={mark} label={signLabel(state)} hint={false}/>{/if}
         </button>
       {/each}
     </div>
@@ -180,6 +237,13 @@
     </button>
   {/if}
 {/snippet}
+
+{#if tip}
+  {const lines = $derived(cardLines(tip.agent, agentState(ws.data!, tip.agent.role, tip.agent.lane)))}
+  {#key lines.join()}
+    <div class="seat-tip" role="tooltip" {@attach placeTip}>{#each lines as line}<div>{line}</div>{/each}</div>
+  {/key}
+{/if}
 
 <WorkspacePage title="Chats" search="Search chats" bind:query panes detail={!inbox}>
   {#snippet info()}
@@ -377,43 +441,43 @@
   .feature small { flex: none }
   aside { display: flex }
   .rail, .history, section { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
-  .rail { flex: 0 0 var(--role-width); padding: 0 8px 0 15px; overflow-y: auto; background: var(--rail); border-right: 1px solid var(--line) }
+  .rail { flex: 0 0 var(--role-width); padding: 0 9px; overflow-y: auto; background: var(--rail); border-right: 1px solid var(--line) }
+  /* On a touch screen and in a window as narrow as a phone the project rail lies over the edge instead of beside it. */
+  @media (pointer: coarse), (max-width: 600px) { .rail { padding-left: 15px } }
   .rail :global(h2.eyebrow) { min-height: var(--pane-bar-height); display: flex; align-items: center; padding-left: 9px }
-  .agent-group { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; padding: 0 0 14px }
-  .agent-group h3 { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 3px; margin: 0; padding: 0 1px 3px; font-size: 11.5px; font-weight: 560; line-height: 1.4; color: var(--dim) }
+  .agent-group { display: grid; grid-template-columns: minmax(0,1fr); gap: 2px; padding: 0 0 14px }
+  .agent-group h3 { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 3px; margin: 0; padding: 0 1px 5px; font-size: 11.5px; font-weight: 560; line-height: 1.4; color: var(--dim) }
+  /* Every card is 40 px: the glow behind the icon and one sign at the right say the rest. */
   .seat {
-    position: relative; width: 100%; min-height: 38px; padding: 7px 8px; justify-content: flex-start;
-    gap: 7px; border: 1px solid transparent; border-radius: 9px;
-    font: 500 12px/1.3 var(--mono); letter-spacing: .04em; color: var(--dim);
+    position: relative; width: 100%; height: 40px; padding: 0 9px; justify-content: flex-start;
+    gap: 10px; border: 1px solid transparent; border-radius: 9px;
+    font: 600 12px/1.3 var(--mono); letter-spacing: .04em; color: var(--dim);
   }
+  .seat > :global(:not(.sf-ripple)) { position: relative }
+  /* As approved: a card without a glow sits 10 px in, so the agents at work stand out to the left. */
+  .rail .seat:not([data-ripple]) { padding-left: 19px }
   .seat > :global(.lucide) { color: var(--faint); flex: none }
-  .name { text-align: left; min-width: 0 }
+  .name { text-align: left; min-width: 0; white-space: nowrap }
   .capacity { font-weight: 400; white-space: nowrap }
+  .seat-tip {
+    position: fixed; z-index: 30; max-width: min(310px, 90vw); padding: 11px 15px; border-radius: 9px; pointer-events: none;
+    background: var(--ink); color: var(--panel); box-shadow: var(--lift-2); font-size: 13px; line-height: 1.48; overflow-wrap: anywhere;
+  }
   .agent-summary { padding: 4px var(--gutter); font-size: 12px; line-height: 1.4; color: var(--dim); border-bottom: 1px solid var(--line) }
   .agent-summary button { display: block; max-width: 100%; text-align: left; font-size: inherit; padding: 3px 0 }
-  .agent-summary .attention, .name small.attention { color: var(--accent) }
-  .name small { display: block; font: 400 11px/1.3 var(--sans); color: var(--dim); letter-spacing: 0; overflow-wrap: anywhere }
-  .name .assignment-title.attention { line-clamp: 3; -webkit-line-clamp: 3 }
-  .name .assignment-title { display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
-  /* Let long stage and chat names use the full width under the icons. */
-  .rail .seat:not(.ops) { display: grid; grid-template-columns: 15px minmax(0,1fr) 16px; row-gap: 2px; text-align: left }
-  .rail .name { display: contents }
-  .rail .name small { grid-column: 1/-1 }
-  .rail .seat > :global([data-status]) { grid-area: 1/3 }
-  .seat:hover { color: var(--ink) }
+  .agent-summary .attention { color: var(--accent) }
+  .seat:hover { color: var(--ink); border-color: var(--line-2) }
   .seat[aria-pressed=true] {
     color: var(--ink); background: var(--raised); border-color: var(--line-2);
     font-weight: 650; box-shadow: var(--lit), var(--lift-1); transform: translateY(-1px);
   }
   .seat[aria-pressed=true] > :global(.lucide) { color: var(--blue-text) }
+  .seat[data-ripple] > :global(.lucide) { color: var(--ink) }
   [data-activity=needs] { --tint: var(--amber) }
   [data-activity=result] { --tint: var(--ok) }
   [data-activity=paused] { --tint: var(--purple-text) }
   [data-activity=running] { --tint: var(--blue-text) }
-  .seat[data-activity], .agent-summary[data-activity] {
-    background: color-mix(in srgb, var(--tint) 10%, var(--rail));
-  }
-  .seat[aria-pressed=true][data-activity] { background: color-mix(in srgb, var(--tint) 15%, var(--raised)) }
+  .agent-summary[data-activity] { background: color-mix(in srgb, var(--tint) 10%, var(--rail)) }
   .striped { position: relative }
   .striped::before {
     content: ''; position: absolute; width: 3px; border-radius: 2px; background: var(--indigo);
@@ -421,7 +485,6 @@
   }
   .chat-activity { display: flex; flex-wrap: wrap; column-gap: 8px; font-size: 12px; font-weight: 500; overflow-wrap: anywhere }
   .chat-activity span { color: var(--tint, var(--dim)) }
-  .seat :global(.st), .seat :global(.sig) { margin-left: auto; --st: 14px; --sg: 14px; --pad: 2px }
   .rail .admin { border-top: 1px solid var(--line); padding-block: 8px 4px }
   .rail .ops { margin-bottom: 12px }
   .mode { text-transform: uppercase; letter-spacing: .14em; color: var(--faint); font-size: 10px; font-weight: 600; padding: 14px; margin-top: auto; border-top: 1px solid var(--line) }
@@ -477,8 +540,7 @@
     padding: 10px var(--gutter); border-bottom: 1px solid var(--line); max-height: 38dvh; overflow-y: auto }
   .roles .agent-group { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 }
   .roles h3 { flex: 0 0 100%; padding: 0 2px }
-  .roles .seat { width: auto; max-width: 128px; min-height: 40px; padding-inline: 8px }
-  .roles .seat > :global(.lucide) { display: none }
+  .roles .seat { width: auto; max-width: 128px }
   .preview { font-size: 12.5px; color: var(--dim); font-weight: 400; display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
   .preview.question { color: var(--accent) }
   .question :global(svg) { margin-right: 5px; vertical-align: -2px }

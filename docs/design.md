@@ -33,6 +33,7 @@ spaced. Role codes (`DEV`, `PLN1`) are mono, 12 px, spaced. Operator text stays 
 | `SectionLabel` | The spaced-capitals label above a section or a column. |
 | `GroupLabel` | The label over one group inside a list or a column, such as one stream's records: the spaced label, the group's `count`, a hairline to the edge. One per group; the rows under it do not repeat it. A lone group that the page already names goes without. `as` is the heading level. |
 | `RoleCode` | A role or unit code in mono. `live` when that role is working. |
+| `Ripple` | The glow behind an agent's icon on its card: `tone` sky for working, sea for a shared seat in use, amber for queued, grey for paused or draining. `live` sends one soft wave through it every 2.6 s. First child of a positioned card, with the card's content lifted over it. |
 | `Field` | A labelled input with its hint. The label is a string or a snippet; `for` when the input is not its direct child. `dense` in a packed form. |
 | `Picker` | One record from a list: a conversation, a feature, a stream. The browser's select does the choosing and the closed state is drawn: `selected` cut with an ellipsis, one `meta`, the chevron. `wrap` in a form. Do not set a height on a bare `select`. |
 | `PickerButton` | The picker's closed face as a button, where choosing opens a list of whole rows that a select would flatten to text: the DevOps chats on a phone. `label` says what opens. |
@@ -78,6 +79,7 @@ exported from the library's `index.ts`.
 - Motion says something: work in hand, light rising, a correction. Nothing moves for decoration.
 - Pills respond in 180 ms. Overlays fade in 160 ms.
 - Every `Working` mark shares one clock, so a list breathes together. It pauses off screen and in a hidden tab.
+- A panel that slides out of an edge uses `--slide-open` and `--slide-close`: 340 ms in, 240 ms back. Questions and the project list do.
 - Everything has a still state under `prefers-reduced-motion`. Add one for anything new.
 
 ## Before you add something

@@ -52,6 +52,8 @@ export async function layout(page, shot) {
     }
     return {
       overflow, title: rect(bar.querySelector('h1')), bar: rect(bar),
+      // The project rail's own column: the page starts beside it, the header runs over it.
+      edge: parseFloat(getComputedStyle(document.querySelector('.shell')).paddingLeft),
       input: rect(bar.querySelector('input')), search: rect(bar.querySelector('.search')), primary: rect(bar.querySelector('.btn.primary')),
       placeholder: bar.querySelector('input')?.placeholder,
       nav: strip, navOverflow: nav.scrollWidth > nav.clientWidth + 1,
@@ -76,8 +78,9 @@ export async function layout(page, shot) {
     assert(!m.navOverflow, label + ' truncates navigation')
     near(center(m.nav), width / 2, label + ' navigation centered in the viewport')
     assert.deepEqual(m.headerActions, ['Check in', 'Status'], label + ' right header controls')
-    near(m.launcher.left, m.title.left, label + ' left navigation launcher')
-    near(m.status.right, width - m.title.left, label + ' Status aligned to the right gutter')
+    assert.equal(m.edge, width > 600 ? 25 : 0, label + ' project rail column')
+    near(m.launcher.left, m.title.left - m.edge, label + ' left navigation launcher')
+    near(m.status.right, width - (m.title.left - m.edge), label + ' Status aligned to the right gutter')
     if (m.input && width > 860) {
       near(center(m.input), center(m.nav), label + ' search centered under navigation')
       assert(m.input.width <= m.nav.width * .618 + 1, label + ' search should be narrower than navigation')
@@ -95,8 +98,8 @@ export async function layout(page, shot) {
       const m = await measure()
       const label = tab + ' at ' + width
       aligned(m, width, label)
-      assert.equal(m.bar.width, width, label)
-      assert.equal(m.body.width, width, label)
+      assert.equal(m.bar.width, width - m.edge, label)
+      assert.equal(m.body.width, width - m.edge, label)
       baseline ??= m
       assert.equal(m.title.left, baseline.title.left, label + ' title alignment')
       if (tab !== 'Settings') {
@@ -120,7 +123,7 @@ export async function layout(page, shot) {
         assert(m.sidebar, label + ' needs a list')
         sidebar ??= m.sidebar.width
         assert.equal(m.sidebar.width, sidebar, label + ' sidebar width')
-        if (phone) assert.equal(sidebar, width, label + ' uses a full screen list')
+        if (phone) assert.equal(sidebar, width - m.edge, label + ' uses a full screen list')
       }
       if (tab === 'Chats' && !phone) {
         near(m.jobs.left, m.rail.right, label + ' Jobs aligned with Roles and Conversations divider')
@@ -128,7 +131,7 @@ export async function layout(page, shot) {
           assert(m.jobs.right <= m.primary.left, label + ' Jobs precedes New chat')
           assert(m.primary.right < m.search.left, label + ' actions are next to Chats')
         }
-        near(m.composer.right, width - m.title.left, label + ' composer right gutter')
+        near(m.composer.right, width - (m.title.left - m.edge), label + ' composer right gutter')
         near(m.composer.left, m.sidebar.width + m.title.left, label + ' composer gutter')
       }
       if (width === 1366 && ['Flags','Decisions','Settings'].includes(tab)) await shot(tab.toLowerCase())

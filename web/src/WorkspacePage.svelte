@@ -26,7 +26,7 @@
   }
 </script>
 
-<main class="workspace-page" aria-label={title}>
+<main class={['workspace-page', { panes }]} aria-label={title}>
   <header class={['page-toolbar', { detail, searching: !!search, filtered: !!filters }]}>
     <div class="page-heading">
       <h1>{title}</h1>
@@ -71,11 +71,16 @@
   }
   .searching {
     /* Keep equal side columns while reserving space for titles and actions. */
-    --search-space: max(170px, calc(100vw - 2 * var(--gutter) - 2 * var(--tool-gap) - 720px));
+    --search-space: max(170px, calc(100vw - var(--project-rail, 0px) - 2 * var(--gutter) - 2 * var(--tool-gap) - 720px));
     grid-template-columns: minmax(0,1fr) min(var(--search-width), var(--search-space)) minmax(0,1fr);
   }
+  /* The page starts beside the project rail. The search stays under the middle of the header's navigation. */
+  .searching .search { margin-inline: calc(var(--project-rail, 0px) / -2) calc(var(--project-rail, 0px) / 2) }
+  /* Only a page with a list under its title lines its actions up with that list.
+     The others give the project rail's width back to their actions. */
+  .workspace-page:not(.panes) { --title-give: var(--project-rail, 0px) }
   h1 {
-    min-width: calc(var(--role-width) - var(--gutter) - var(--tool-gap));
+    min-width: calc(var(--role-width) - var(--gutter) - var(--tool-gap) - var(--title-give, 0px));
     font-size: 20px;
     letter-spacing: -.03em;
   }
@@ -109,6 +114,7 @@
     .page-actions { margin-left: auto; justify-content: flex-end; max-width: 100% }
     .page-meta, .searching .page-meta { display: contents }
     .search { grid-column: 1 / -1; grid-row: 2 }
+    .searching .search { margin-inline: 0 }
     .filtered .search { grid-column: 1 }
     .filters { grid-column: 2; grid-row: 2; width: 100% }
     .info { display: none }

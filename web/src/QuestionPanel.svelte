@@ -203,8 +203,8 @@
 
 <style>
   /* The right-hand column of the chat. It pushes the chat and never covers it. */
-  .wrap { --q-width: clamp(340px, 24.5vw, 470px); flex: none; position: relative; width: 0; overflow: hidden; visibility: hidden; transition: width .24s var(--ease-in-out), visibility 0s linear .24s }
-  .wrap.out { width: var(--q-width); visibility: visible; transition: width .34s var(--ease-out), visibility 0s }
+  .wrap { --q-width: clamp(340px, 24.5vw, 470px); flex: none; position: relative; width: 0; overflow: hidden; visibility: hidden; transition: width var(--slide-close), visibility 0s linear var(--slide-close-time) }
+  .wrap.out { width: var(--q-width); visibility: visible; transition: width var(--slide-open), visibility 0s }
   .panel { position: absolute; inset: 0 auto 0 0; width: var(--q-width); display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line) }
   .top { gap: 10px; padding-inline: 9px 16px }
   h2 { display: flex; align-items: baseline; gap: 7px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap }
@@ -227,8 +227,8 @@
   @media (max-width: 860px) {
     /* A phone: the panel fills the chat's place, coming up from below. */
     .wrap, .wrap.out { position: absolute; inset: 0; z-index: 20; width: auto }
-    .wrap { transform: translateY(100%); transition: transform .24s var(--ease-in-out), visibility 0s linear .24s }
-    .wrap.out { transform: none; transition: transform .34s var(--ease-out), visibility 0s }
+    .wrap { transform: translateY(100%); transition: transform var(--slide-close), visibility 0s linear var(--slide-close-time) }
+    .wrap.out { transform: none; transition: transform var(--slide-open), visibility 0s }
     .panel { width: 100%; border-left: 0 }
     .top { min-height: 52px; padding-inline: 8px 14px }
     .foot :global(.btn) { min-height: 44px }

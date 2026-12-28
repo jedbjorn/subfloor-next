@@ -99,6 +99,8 @@ export interface Thread extends WorkRefs {
   running_id?: string
   live_question_id?: string
   question?: string
+  /** The person set the question of its last turn aside. */
+  set_aside?: true
   /** Questions its agent has open with the person. */
   open_questions?: number
   title: string

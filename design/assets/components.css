@@ -41,6 +41,30 @@
 /* live: the lit edge */
 .roles li.live::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 0 2px 2px 0; background: var(--sunset); }
 .roles li > .st, .roles li > .sig { margin-left: auto; }
+/* An agent's card: 40 high, the glow behind its icon for what it is doing, one sign at the right for what needs a person. */
+.seats { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; width: 150px; }
+.seats li {
+  display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 9px 0 19px; border: 1px solid transparent; border-radius: 9px; position: relative;
+  color: var(--dim); font: 600 12px/1.3 var(--mono); letter-spacing: 0.04em;
+}
+.seats li > * { position: relative; }
+.seats li > svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; color: var(--faint); }
+.seats li > svg:last-child { width: 17px; height: 17px; margin-left: auto; color: var(--purple-text); }
+.seats li.on { background: var(--raised); border-color: var(--line-2); color: var(--ink); box-shadow: var(--lit), var(--lift-1); }
+.seats li:has(.ripple) { padding-left: 9px; }
+.seats li:has(.ripple) > svg:first-of-type { color: var(--ink); }
+.ripple { position: absolute !important; left: 4px; top: 3px; width: 48px; height: 32px; overflow: hidden; border-radius: 4px; pointer-events: none; }
+.ripple--sky { --c: var(--ripple-sky); } .ripple--sea { --c: var(--ripple-sea); } .ripple--amber { --c: var(--ripple-amber); } .ripple--grey { --c: var(--ripple-grey); }
+.ripple::before, .ripple.is-live::after { content: ""; position: absolute; inset: 0; }
+.ripple::before { background: linear-gradient(90deg, var(--c), color-mix(in srgb, var(--c) 10%, transparent) 24px, transparent 48px); }
+.ripple.is-live::before { animation: ripple-glow 2.6s ease-in-out infinite; }
+.ripple.is-live::after {
+  background: radial-gradient(circle at -5px 50%, transparent 40%, color-mix(in srgb, var(--c) 20%, transparent) 53%, color-mix(in srgb, var(--c) 62%, transparent) 66%, transparent 83%);
+  animation: ripple-wave 2.6s linear infinite;
+}
+@keyframes ripple-glow { 0%, 100% { opacity: 0.68; } 42% { opacity: 1; } 78% { opacity: 0.68; } }
+@keyframes ripple-wave { 0%, 21% { transform: translateX(-35px); opacity: 0; } 38% { opacity: 0.9; } 54% { opacity: 0.55; } 74%, 100% { transform: translateX(9px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ripple.is-live::before, .ripple.is-live::after { animation: none; } .ripple.is-live::after { display: none; } }
 .drawer .foot { margin-top: auto; padding: 12px 10px 0; border-top: 1px solid var(--line); display: grid; gap: 9px; }
 .drawer .foot div { display: flex; align-items: center; gap: 8px; height: 18px; }
 .drawer .foot .code { color: var(--faint); margin-right: auto; }

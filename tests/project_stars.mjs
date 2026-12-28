@@ -195,6 +195,20 @@ export async function projectStars(page, browser, url, { project, fresh, north }
   page.off('request', track)
   muted = false
   assert.deepEqual(reads, [])
+  // The rail is 25 px with a 7.5 px grip. The list slides out of the edge as the Questions panel does,
+  // and the pointer has 270 ms to come back before it slides away over 240 ms.
+  assert.deepEqual(await rail.evaluate(el => [el.getBoundingClientRect().width, getComputedStyle(el, '::before').width]), [25, '7.5px'])
+  await rail.hover()
+  await sidebar(page).waitFor()
+  assert.match(await sidebar(page).evaluate(el => getComputedStyle(el).transition), /^transform 0\.34s cubic-bezier\(0\.22, 1, 0\.36, 1\)/)
+  await page.mouse.move(900, 500)
+  const [stays, slides] = await sidebar(page).evaluate(el => new Promise(done => {
+    let stays
+    setTimeout(() => stays = el.classList.contains('out'), 150)
+    setTimeout(() => done([stays, el.isConnected && !el.classList.contains('out') && getComputedStyle(el).transitionDuration]), 390)
+  }))
+  assert.deepEqual([stays, slides], [true, '0.24s'])
+  await sidebar(page).waitFor({state:'hidden'})
   for (let i = 0; i < 2; i++) {
     for (const name of [two, quill]) {
       await rail.hover()

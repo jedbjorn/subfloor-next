@@ -222,7 +222,7 @@ async function checkIn() {
   await message.waitFor()
   assert.equal(await message.inputValue(), 'Retain this ADM draft during project navigation')
   // The seeded CSV conversations predate numbered assignments.
-  await page.locator('.rail').getByRole('button', {name: /^DEV\s+Unnumbered\b/}).click()
+  await page.locator('.rail').getByRole('button', {name: /^DEV · Unnumbered\b/}).click()
   await page.locator('.threads .item').filter({ hasText: 'Check the CSV layout' }).click()
   await page.waitForURL(url => url.searchParams.get('conversation') === draft)
   assert.equal(await message.inputValue(), 'Save this draft for exports')
@@ -489,10 +489,17 @@ async function checkActivity({ question, pause, file, work, holds }) {
     const target = state ? '[data-activity=' + state + ']' : ':not([data-activity])'
     await page.locator('.rail .seat' + target).filter({ hasText: 'PLN 1' }).waitFor()
     assert.equal(await planner.getAttribute('aria-pressed'), String(selected))
+    // A request or a result is the one sign at the right. Work and a pause are the glow behind the icon.
     const marks = planner.getByRole('img')
-    assert.equal(await marks.count(), state ? 1 : 0)
-    if (state) assert(await marks.getAttribute('aria-label'))
-    assert(!await planner.evaluate(el => el.classList.contains('striped')))
+    const sign = { needs: 'question', result: 'result' }[state]
+    assert.equal(await marks.count(), sign ? 1 : 0)
+    if (sign) assert(await marks.getAttribute('aria-label') && await marks.getAttribute('data-status') === sign)
+    const glow = await planner.getAttribute('data-ripple')
+    if (state === 'running') assert.equal(glow, 'working')
+    if (state === 'paused') assert.equal(glow, 'paused')
+    if (!state) assert.equal(glow, null)
+    assert.equal((await planner.boundingBox()).height, 40)
+    assert.equal(await planner.innerText(), 'PLN 1')
   }
   const count = async n => {
     const snapshot = (await api('attention')).activity[project]
@@ -583,15 +590,17 @@ async function checkActivity({ question, pause, file, work, holds }) {
   assert.deepEqual(posts, [])
   console.log('✓ Private foreground-only receipts, old results, project refresh and unselected agent priority')
 
-  // Named stages hand the stripe off with the seat. Observe the actual
-  // conductor, including a mini-sprint in a numbered DEV conversation.
+  // Named stages hand the glow off with the seat: sprint work looks like any other work.
+  // Observe the actual conductor, including a mini-sprint in a numbered DEV conversation.
   await api('projects/' + project + '/team', {mode: 'small'})
-  const stripe = page.locator('.rail .seat.striped[data-activity=running]')
+  const active = page.locator('.rail .seat[data-ripple=working][data-activity=running]')
   const stage = async (role, text) => {
-    const marked = stripe.filter({hasText: role})
+    const marked = active.filter({hasText: role})
     await marked.waitFor({ timeout: 25_000 })
-    assert.equal(await stripe.count(), 1)
-    assert.equal(await marked.getByRole('img').getAttribute('aria-label'), text)
+    assert.equal(await active.count(), 1)
+    assert((await marked.getAttribute('aria-label')).split('\n')[1].startsWith(text + ' · '))
+    assert.equal(await marked.getByRole('img').count(), 0)
+    assert.equal(await page.locator('.rail .striped').count(), 0)
   }
   const reviewer = {provider:'claude', workload:'medium', model:'sonnet'}
   for (const [kind, name] of [['sprint', 'Sprint'], ['build', 'Mini-sprint']]) {
@@ -608,7 +617,7 @@ async function checkActivity({ question, pause, file, work, holds }) {
     await page.goto(projectURL + '&draft=ADM')
   }
   assert.deepEqual(issues, [])
-  console.log('✓ Only the active DEV and REV seats receive the sprint and mini-sprint stripes')
+  console.log('✓ Only the active DEV and REV seats glow for sprint and mini-sprint work')
 }
 
 try {

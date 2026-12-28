@@ -22,12 +22,15 @@
   import Dialog from './Dialog.svelte'
   import { SectionLabel } from './lib/ui'
 
-  let { close, add, invite, preview }: {
+  let { close: closed, add, invite, preview }: {
     preview: boolean
     close: () => void
     add: () => void
     invite: () => void
   } = $props()
+  let drawer = $state<ReturnType<typeof Dialog>>()
+  // Leaving goes through the drawer, which slides back first.
+  const close = () => void drawer?.leave()
 
   let inspected = $state<string>()
   let query = $state('')
@@ -87,7 +90,7 @@
   }
 </script>
 
-<Dialog title="Navigation" drawer="left" {close} {preview}>
+<Dialog bind:this={drawer} title="Navigation" drawer="left" close={closed} {preview}>
   <div class="navigation">
     <button class="entry" aria-current={ws.route.global ? 'page' : undefined} onclick={goGlobal}
       aria-describedby={levels.settings === 'none' ? undefined : 'global-settings-status'}>

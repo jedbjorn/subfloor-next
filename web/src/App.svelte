@@ -42,6 +42,7 @@
   let visibleTabs = $derived(tabs.filter(t => t !== 'Admin' || ws.project?.role === 'admin'))
   let devOps = $derived(!!ws.opsPlace && !!ws.route.ops)
   let showWorkspace = $derived(!!ws.project && !devOps && !ws.route.global && !ws.route.research)
+  let railed = $derived(showWorkspace && !ws.loading && !ws.error)
   const primary: Tab[] = ['Chats', 'Sprints', 'Docs']
   let tabsWidth = $state(0)
   let more = $state(false)
@@ -165,7 +166,7 @@
   onfocusin={dismiss}
   onkeydown={e => { if (e.key === 'Escape') more = false }}/>
 
-<div class="shell" style:--search-width={showWorkspace && tabsWidth ? tabsWidth * .618 + 'px' : undefined}>
+<div class={['shell', { railed }]} style:--search-width={showWorkspace && tabsWidth ? tabsWidth * .618 + 'px' : undefined}>
   <header class={{workspace: showWorkspace}}>
     <button class="brand sf-hoverable" id="workspace-home" aria-haspopup="dialog" aria-expanded={navigation}
       aria-label={showWorkspace ? 'Switch project, current project ' + ws.project!.name : 'Open navigation'}
@@ -232,7 +233,7 @@
       {#if ws.data}<Usage showUsage={showWorkspace}/>{/if}
     </div>
   </header>
-  {#if showWorkspace && !ws.loading && !ws.error}
+  {#if railed}
     <button class="project-rail" aria-label="Switch projects" aria-haspopup="dialog" aria-expanded={navigation}
       onpointerenter={peek} onpointerleave={() => clearTimeout(hover)} onclick={openNavigation}></button>
   {/if}
@@ -402,15 +403,20 @@
 {/if}
 
 <style>
-  .shell { display: flex; flex-direction: column; height: 100% }
+  /* --project-rail: the column the rail takes from the page below the header. */
+  .shell { --project-rail: 0px; display: flex; flex-direction: column; height: 100%; padding-left: var(--project-rail) }
+  .shell > header { margin-left: calc(var(--project-rail) * -1) }
+  .railed { --project-rail: 25px }
   .project-rail {
-    position: fixed; inset: var(--header-height) auto 0 0; width: 10px; padding: 0;
+    position: fixed; inset: var(--header-height) auto 0 0; width: 25px; padding: 0;
     background: var(--rail); border-right: 1px solid var(--line); z-index: 3;
   }
-  .project-rail::before { content: ''; width: 3px; height: 46px; border-radius: 2px; background: var(--line-2) }
+  .project-rail::before { content: ''; width: 7.5px; height: 46px; border-radius: 5px; background: var(--line-2) }
   .project-rail:hover::before, .project-rail:focus-visible::before { background: var(--blue-text) }
   .project-rail:focus-visible { outline-offset: -2px }
-  @media (pointer: coarse) {
+  /* On a touch screen and in a window as narrow as a phone the rail lies over the edge and takes no column. */
+  @media (pointer: coarse), (max-width: 600px) {
+    .railed { --project-rail: 0px }
     .project-rail { width: 14px; background: transparent; border: 0 }
   }
   header {

@@ -10,7 +10,7 @@
 2. On Welcome, **Ask DevOps** opens a chat that can walk you through setup. Choose **Check connections**. [Sign in to Codex or Claude Code](tailscale.md#pair-the-host-and-use-official-sign-in) on the host. Refresh until your chosen provider shows a connection. Claude Code warns when its sign-in ends within seven days. Choose **Sign in** on the host to renew it. Keep passwords, tokens and login codes out of chat.
 3. For a first local project, [add the repository](#add-a-project) and ask ADM to prepare its checks. For a shared guest, [enable tagged access](tailscale.md#test-boxes). Subfloor discovers it and handles preparation, waiting and cleanup.
 
-In [Chats](#find-the-right-conversation), the raised card is your selection. Each agent shows one sign, in order of priority. Amber asks for your help, green marks a new result, purple means paused and blue means working. An indigo stripe on blue identifies the agent running a sprint or mini-sprint stage.
+In [Chats](#find-the-right-conversation), the raised card is your selection. A glow behind an agent’s icon shows what it’s doing. A blue ripple means working, steady amber means queued and steady grey means paused. A sign at the right shows what needs you: a violet question mark, a red sign for blocked or failed work, or a green package for a new result.
 
 Leave the server running during unattended work. Closing the desktop window hides it in the tray. The tray icon is the Subfloor mark, two blue tiles over an orange one. An amber dot means **Action needed**. Open the menu for counts or a connection warning. Choose **Check in** for waiting questions across your projects. Choose **Answer in chat** to reply. A waiting lead counts in both **Running** and **Action needed**. Check **Jobs** for failed background commands. Check the host with `./scripts/subfloor status` in the installation directory.
 
@@ -37,7 +37,7 @@ To return to v1, let active Next work finish or stop it deliberately. Preserve c
 
 ## Switch projects
 
-Point at the slim rail on the left below the header, then click a project. Your cursor stays in the message box while the list opens. You can also tap the **Subfloor logo** at the top left or focus it and press Enter. Press Escape or click away to close the list.
+Point at the rail on the left below the header, then click a project. The list slides out and slides back shortly after you move away. Your cursor stays in the message box while the list opens. You can also tap the **Subfloor logo** at the top left or focus it and press Enter. Press Escape or click away to close the list.
 
 Search by project name, checkout path, **Personal** or **Shared**. In the same window, returning to a project brings back its last page and selected chat or draft. Save anything important before reloading or quitting.
 
@@ -89,9 +89,11 @@ The note is only a pointer. What is worth keeping belongs in the project's recor
 
 ## Find the right conversation
 
-In **Chats**, select a numbered agent under **Planners**, **Developers** or **Reviewers**. The raised card shows your selection. Each heading shows free seats out of the team’s open seats. On a phone, the chat header shows the selected agent’s number, availability and queue. Tap the work title beneath it to open that agent’s other active chat. **Working** names the current assignment. **Queued** counts your messages waiting to run. A question names the chat that needs you. A shared seat in use by someone else shows **Busy** without their chat details. Its history includes closed chats, most recent first. Search and the count apply to that agent. On a phone, use **Back to chats**, pick an agent and open a conversation.
+In **Chats**, select a numbered agent under **Planners**, **Developers** or **Reviewers**. The raised card shows your selection. Each heading shows free seats out of the team’s open seats. On a phone, the chat header shows the selected agent’s number, availability and queue. Tap the work title beneath it to open that agent’s other active chat. A card shows the agent’s icon and name. To read its state and the work’s title, point at the card for two seconds, move to it with the keyboard or tap it. **Working** names the current assignment. **Queued** counts your messages waiting to run. A shared seat in use by someone else shows **Busy** without their chat details. Its history includes closed chats, most recent first. Search and the count apply to that agent. On a phone, use **Back to chats**, pick an agent and open a conversation.
 
-Selected or not, each agent shows the highest priority across your chats. An amber request comes first, then a green [new result](#switch-projects), a purple pause and blue work in progress. Answer a question and the next sign takes its place. An indigo stripe on blue means that agent is running a sprint or mini-sprint stage. A queued turn has no working sign. Look in the chat list for the individual requests, results and stages.
+Selected or not, the glow behind each agent’s icon shows what it’s doing. A blue ripple means working, sprint stages included. A seafoam ripple means a teammate is using the shared seat. Steady amber means your turns are queued and steady grey means paused. A grey ripple means the seat is draining. An available agent has no glow. A pause shows first, and working shows before queued.
+
+The sign at the right shows what needs you across your chats with that agent. A violet question mark is a request, a red stop sign is blocked work, a red cross is a failure and a green package is a [new result](#switch-projects). One sign shows at a time, in that order. Answer a question and the next sign takes its place. A blocked sign stays until its chat continues, even after you read or close it. A failure sign goes when you dismiss the issue in **Check in** or after a day. Look in the chat list for the individual requests, results and stages.
 
 **Current** marks the conversation you return to for that agent. It’s personal to you in this project. The highlighted row shows which transcript is open in this window. Enter an older chat or follow its result link to move **Current**. A search, preview, unsent draft or background reply leaves the marker in place.
 
@@ -99,7 +101,7 @@ Choose **New chat** and [a preset or a model](models.md#choose-a-lead) to start 
 
 Each numbered agent handles one turn at a time. If PLN 2 is busy, your next message in another PLN 2 chat waits for PLN 2. A different agent can keep working. Each DEV chat has its own worktree. Older chats without a recorded number are under **Unnumbered**. **Draining** and **Former** agents keep their history. Choose an available agent for new work.
 
-Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-questions) for an agent's questions or **Reply in chat** if reviewed work stopped. To dismiss a recent issue, check its box or open it.
+Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. **Codex** and **Claude Code** there link to each provider’s own usage page. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-questions) for an agent's questions or **Reply in chat** if reviewed work stopped. To dismiss a recent issue, check its box or open it.
 
 | What you need | Where to start |
 | --- | --- |

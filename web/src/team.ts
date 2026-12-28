@@ -1,6 +1,6 @@
 // The project's team: Solo, Small team or Large team, and the seats each mode gives.
 // A seat is a numbered lane of a role, such as DEV 2. ADM is one per project and not a seat.
-import type { AgentHistory, AgentWork, Mode, Project, Role, Seat, SeatRole } from './api.ts'
+import type { AgentHistory, AgentWork, Mode, Project, Role, Seat, SeatRole, Thread } from './api.ts'
 
 export const teamSizes: Record<Mode, Record<SeatRole, number>> = {
   solo: { PLN: 1, DEV: 1, REV: 1 },
@@ -54,11 +54,18 @@ type AgentState = {
   project_id: string | null
   projects: Pick<Project, 'id' | 'seats'>[]
   agent_work?: AgentWork[]
+  conversations?: Pick<Thread, 'id' | 'role' | 'lane' | 'title' | 'status' | 'paused' | 'question' | 'set_aside' | 'live_question_id' | 'open_questions' | 'activity'>[]
 }
 
+/** What glows behind an agent's icon. Working, busy and draining move; queued and paused hold still. */
+export type Ripple = 'working' | 'busy' | 'queued' | 'paused' | 'draining'
+/** The one sign at the right of an agent's card. */
+export type AgentMark = 'question' | 'blocked' | 'failed' | 'result'
+
 /** Capacity is shared. Only the person's own assignments carry details.
- * Current and the order of the private transcript index play no part. */
-export function agentState(data: AgentState, role: Role, lane?: number) {
+ * Current and the order of the private transcript index play no part.
+ * `issues`: the project's recent failures, as the project list counts them. */
+export function agentState(data: AgentState, role: Role, lane?: number, issues: { role?: Role; lane?: number; detail: string }[] = []) {
   const agent = { role, lane }
   const seat = data.projects.find(p => p.id === data.project_id)?.seats?.find(s => sameAgent(s, agent))
   const { work, next, request, result, pause, results = 0, queued = 0, paused = 0 } = data.agent_work?.find(a => sameAgent(a, agent)) ?? {}
@@ -78,7 +85,21 @@ export function agentState(data: AgentState, role: Role, lane?: number) {
   const signal = request ? 'needs' as const : results ? 'result' as const :
     paused ? 'paused' as const : work ? 'running' as const : undefined
   const stripe = signal === 'running' && (work?.kind === 'sprint' || work?.kind === 'mini')
-  return { available, busy, queued, paused, work, next, request, result, results, pause, label, detail, signal, stripe }
+  // The glow keeps the same order: a pause before work. A draining seat is finishing
+  // its work, so it says that first. Working comes before a turn that waits.
+  const ripple: Ripple | undefined = paused ? 'paused' : seat?.state === 'draining' ? 'draining'
+    : work ? 'working' : busy ? 'busy' : queued ? 'queued' : undefined
+  // A chat whose latest turn is blocked says so until that chat goes on, read or closed.
+  // A pause, a question, what the person set aside and work under way are not a block.
+  // A failure shows while it is recent, as in the project list and Check in.
+  const own = (data.conversations ?? []).filter(t => sameAgent(t, agent))
+  const blocked = own.find(t => t.status === 'blocked' && !t.paused && !t.question && !t.set_aside && !t.live_question_id &&
+    !t.open_questions && !t.activity?.some(a => a.state !== 'result'))
+  const failed = !blocked && issues.some(i => i.detail === 'failed' && !!i.role && sameAgent(i as { role: Role; lane?: number }, agent))
+  const mark: AgentMark | undefined = request ? 'question' : blocked ? 'blocked' : failed ? 'failed' : results ? 'result' : undefined
+  const stop = blocked ?? (failed ? own.find(t => t.status === 'failed') : undefined)
+  return { available, busy, queued, paused, work, next, request, result, results, pause, label, detail, signal, stripe,
+    ripple, mark, stop, draining: seat?.state === 'draining' }
 }
 
 function list(names: string[]) {

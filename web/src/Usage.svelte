@@ -2,6 +2,7 @@
   import { Button, Status } from './lib/ui'
   import { linkState } from './statusMap'
   import { tick } from 'svelte'
+  import ExternalLink from '@lucide/svelte/icons/external-link'
   import Gauge from '@lucide/svelte/icons/gauge'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import X from '@lucide/svelte/icons/x'
@@ -73,6 +74,9 @@
   }
 
   function count(n?: number | null) { return n == null ? 'Unknown' : n.toLocaleString() }
+
+  /** Where each provider shows the same limits itself. */
+  const usagePages = { codex: 'https://chatgpt.com/settings/usage?tab=overview', claude: 'https://claude.ai/new#settings/usage' }
 </script>
 
 {#snippet connectionIndicator()}
@@ -130,8 +134,11 @@
                   <tr>
                     <td>
                       <small class="dim">
-                        {#if row.provider === 'claude'}Claude Code{family(row.bucket)}
-                        {:else}{row.bucket === 'codex' ? 'Codex' : row.bucket}{/if}
+                        {#if row.provider === 'claude'}
+                          <a href={usagePages.claude} target="_blank" rel="noopener noreferrer">Claude Code <ExternalLink size={13} aria-hidden="true"/></a>{family(row.bucket)}
+                        {:else if row.bucket === 'codex'}
+                          <a href={usagePages.codex} target="_blank" rel="noopener noreferrer">Codex <ExternalLink size={13} aria-hidden="true"/></a>
+                        {:else}{row.bucket}{/if}
                       </small><br/><span>{period(row.minutes)}</span>
                     </td>
                     <td title={row.reset ? new Date(row.reset * 1000).toLocaleString() : ''}>
@@ -247,6 +254,9 @@
   th, td { padding: 9px 7px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }
   td { font-variant-numeric: tabular-nums }
   td time, td:last-child small { display: block; font-size: 11px }
+  td a { font-weight: 600; text-decoration: none; white-space: nowrap }
+  td a:hover { text-decoration: underline }
+  td a :global(svg) { vertical-align: -2px }
   .meter + time { margin-top: 3px }
   th:last-child, td:last-child { text-align: right }
   article { overflow-wrap: anywhere }

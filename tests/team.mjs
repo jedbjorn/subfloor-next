@@ -21,6 +21,17 @@ export async function team(page, url, { project, first, second, phase, a, b, c }
     assert.deepEqual(overflow, [])
   }
   const seat = (name, scope = rail) => scope.getByRole('button', { name: new RegExp('^' + name + '\\b') })
+  // A card shows its agent only: 40 px high, the glow behind the icon. The rest is its name for a screen reader.
+  const card = async (name, words, glow) => {
+    const row = seat(name)
+    await rail.locator('.seat' + (glow ? '[data-ripple=' + glow + ']' : ':not([data-ripple])')).filter({ hasText: name }).waitFor()
+    assert.match(await row.getAttribute('aria-label'), words)
+    assert.equal(await row.innerText(), name)
+    assert.equal(await row.getAttribute('data-ripple'), glow)
+    assert.equal(await row.locator('.sf-ripple').count(), glow ? 1 : 0)
+    assert.equal((await row.boundingBox()).height, 40)
+    return row
+  }
   const chat = id => url + '/?tab=chats&project=' + project + '&conversation=' + id
   const box = page.getByLabel('Message', { exact: true })
   const items = page.locator('.threads .item')
@@ -85,8 +96,7 @@ export async function team(page, url, { project, first, second, phase, a, b, c }
   if (phase === 'busy') {
     await page.goto(chat(b))
     const header = page.locator('.chatbar .code')
-    await seat('PLN 2').getByText('Working · 1 queued').waitFor()
-    await seat('PLN 2').getByText('Long running Common phrase newer').waitFor()
+    await card('PLN 2', /^PLN 2 · Working · 1 queued\b.*\nLong running Common phrase newer(\n|$)/, 'working')
     await rail.getByText('1/2 free').waitFor()
     assert.equal(await header.innerText(), 'PLN 2')
     await page.setViewportSize({ width: 320, height: 640 })
@@ -193,11 +203,24 @@ export async function team(page, url, { project, first, second, phase, a, b, c }
   for (const role of ['Planners', 'Developers', 'Reviewers']) {
     await rail.getByRole('heading', { name: role }).waitFor()
   }
-  await draining.getByText(/Draining/).waitFor()
-  await draining.getByText('Long running import check').waitFor()
-  await seat('DEV 1').getByText('Working', { exact: true }).waitFor()
-  await seat('PLN 1').getByText('Available', { exact: true }).waitFor()
-  await seat('DEV 1').getByText('Long running export check').waitFor()
+  assert.equal(await (await card('DEV 2', /^DEV 2 · Draining · Working\b.*\nLong running import check(\n|$)/, 'draining')).evaluate(el => el.className.includes('draining')), true)
+  const working = await card('DEV 1', /^DEV 1 · Working\b.*\nLong running export check(\n|$)/, 'working')
+  await card('PLN 1', /^PLN 1 · Available\b/, null)
+  // One wave every 2.6 s behind the icon; the words only after two seconds under the pointer, at once for the keyboard.
+  assert.deepEqual(await working.locator('.sf-ripple').evaluate(el => [getComputedStyle(el, '::after').animationDuration, el.getBoundingClientRect().width]), ['2.6s', 48])
+  const tip = page.getByRole('tooltip')
+  await working.hover()
+  await page.waitForTimeout(1500)
+  assert.equal(await tip.count(), 0)
+  await tip.getByText('DEV 1 · Working').waitFor({ timeout: 2000 })
+  await tip.getByText('Long running export check').waitFor()
+  await page.mouse.move(700, 400)
+  await tip.waitFor({ state: 'hidden' })
+  await working.focus()
+  await page.keyboard.press('Tab')
+  await tip.waitFor()
+  await page.keyboard.press('Escape')
+  await tip.waitFor({ state: 'hidden' })
   await rail.getByRole('heading', { name: 'Developers' }).getByText('0/1 free', { exact: true }).waitFor()
   await seat('PLN 1').waitFor()
   await seat('REV 1').waitFor()

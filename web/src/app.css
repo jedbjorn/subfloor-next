@@ -56,6 +56,11 @@
   --on-danger: #3a0810;
   --danger-rim: transparent;
   --danger-wash: rgba(255, 135, 144, 0.12);
+  /* The glow behind an agent's icon in Chats: at work, a shared seat in use, queued, paused or draining. */
+  --ripple-sky: #75beff;
+  --ripple-sea: #36e1c1;
+  --ripple-amber: #ffb118;
+  --ripple-grey: #919db4;
   /* Pull requests (GitIcon): a glyph on its pastel. Green and purple mean nothing else in the app. */
   --pr-red: #ff8f97;
   --pr-red-fill: #46252b;
@@ -93,6 +98,10 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-settle: cubic-bezier(0.3, 1.45, 0.5, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  /* A panel that slides out of its edge comes in over 340 ms and goes back over 240 ms. */
+  --slide-open: .34s var(--ease-out);
+  --slide-close-time: .24s;
+  --slide-close: var(--slide-close-time) var(--ease-in-out);
   --header-height: 56px;
   --gutter: clamp(14px, 1.65vw, 28px);
   --section-gap: clamp(14px, 1.3vw, 20px);
@@ -448,6 +457,10 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
   --on-danger: #ffffff;
   --danger-rim: transparent;
   --danger-wash: rgba(185, 44, 58, 0.09);
+  --ripple-sky: #63aeff;
+  --ripple-sea: #2bbea6;
+  --ripple-amber: #ea9512;
+  --ripple-grey: #6f7990;
   --pr-red: #b02a37;
   --pr-red-fill: #fbd8db;
   --pr-yellow: #7a5200;

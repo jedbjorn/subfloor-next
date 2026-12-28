@@ -60,6 +60,9 @@
   --danger-rim: transparent;
   --danger-wash: rgba(255, 135, 144, 0.12);
   --scrim: rgba(8, 8, 10, 0.74);   /* the one translucent surface: it dims what is behind an overlay */
+  /* the glow behind an agent's icon: at work, a shared seat in use, queued, paused or draining */
+  --ripple-sky: #75beff; --ripple-sea: #36e1c1; --ripple-amber: #ffb118; --ripple-grey: #919db4;
+  --purple-text: #c3a6ff;      /* a question on an agent's card, a pause */
   /* depth: a surface is a slab, lit on its top edge, with a thin edge underneath */
   --lit: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   --lift-1: 0 1px 0 rgba(0, 0, 0, 0.5), 0 6px 16px -10px rgba(0, 0, 0, 0.7);
@@ -97,6 +100,8 @@
   --on-amber: #3a2900;
   --amber-rim: #a87600;
   --amber-wash: rgba(196, 140, 14, 0.16);
+  --ripple-sky: #63aeff; --ripple-sea: #2bbea6; --ripple-amber: #ea9512; --ripple-grey: #6f7990;
+  --purple-text: #7740aa;
   --danger: #b92c3a;
   --danger-fill: #d43a49;
   --on-danger: #ffffff;
@@ -114,6 +119,9 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-settle: cubic-bezier(0.3, 1.45, 0.5, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  /* a panel that slides out of its edge: 340 ms in, 240 ms back */
+  --slide-open: 0.34s var(--ease-out);
+  --slide-close: 0.24s var(--ease-in-out);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
