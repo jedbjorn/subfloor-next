@@ -315,6 +315,9 @@ impl Session<'_> {
         verb: BoxVerb,
         handles: &Handles,
     ) -> Api<()> {
+        if matches!(self.who, Who::Adm { .. }) && verb == BoxVerb::Recheck {
+            return self.recheck_shared_box(choice).await;
+        }
         let (id, revision) = self.test_box_of(choice, handles)?;
         let m = self.tailnet(choice)?;
         drop(self.begin(Some(choice)).await?);
@@ -356,7 +359,7 @@ impl Session<'_> {
                 manage::reset(self.app, id, revision, &["idle", "needs_look"]).await?;
                 format!("Reset {name} to its Fresh image. The VM is off and the box is idle.")
             }
-            BoxVerb::Recheck => match manage::recheck(self.app, id, revision).await? {
+            BoxVerb::Recheck => match manage::recheck_for_ops(self.app, id, revision).await? {
                 left if left.is_empty() => {
                     format!("Nothing is left on {name}. It is idle again.")
                 }
@@ -379,6 +382,49 @@ impl Session<'_> {
                 format!(
                     "{name} is no longer a test box. The machine, its VM and every snapshot stay as they are."
                 )
+            }
+        };
+        self.note(&receipt).await
+    }
+
+    async fn recheck_shared_box(&mut self, choice: &Choice) -> Api<()> {
+        if !self.asked || (self.login != LOCAL && choice.settings.is_none()) {
+            return Err(denied());
+        }
+        let unavailable =
+            || conflict("Choose a test box marked for recheck in the current inventory.");
+        let (id, revision) = choice.recheck_box.ok_or_else(unavailable)?;
+        let machine = choice.registration()?.machine.id;
+        let name = json!(choice.shown());
+        self.progress(&format!("Rechecking {name}")).await;
+        let mut tx = self.begin(Some(choice)).await?;
+        // Check the alias and recorded baseline again under the current grant.
+        // The host recheck claims the guest and checks its revision and live identity.
+        let current: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM test_boxes b
+                WHERE b.machine_id=$1 AND b.revision=$2 AND b.reference IS NOT NULL
+                  AND b.machine_id=coalesce((SELECT a.box_id FROM box_aliases a WHERE a.machine_id=$3),$3))",
+        )
+        .bind(id)
+        .bind(revision)
+        .bind(machine)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !current {
+            return Err(unavailable());
+        }
+        drop(tx);
+        let receipt = match manage::recheck_for_admin(self.app, id, revision).await {
+            Ok(left) if left.is_empty() => {
+                format!("The host rechecked {name} and returned it to the pool.")
+            }
+            Ok(_) => {
+                format!("The host rechecked {name}. It still needs a look from the server owner.")
+            }
+            Err(_) => {
+                return Err(conflict(
+                    "The host could not complete the recheck. Refresh the inventory for the current state.",
+                ));
             }
         };
         self.note(&receipt).await

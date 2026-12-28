@@ -99,6 +99,29 @@ fn owner_bridge_is_scoped_to_the_current_project() {
     }
 }
 
+#[test]
+fn adm_can_recheck_a_guest_without_server_box_controls() {
+    let recheck = action(json!({"action":"test_box","target":"m1","do":"recheck"}));
+    for who in [
+        Who::Adm { owner: true },
+        Who::Adm { owner: false },
+        Who::Server,
+    ] {
+        assert!(recheck.allowed(who));
+    }
+    for op in SERVER_ONLY.iter().chain(&[
+        r#"{"action":"test_box","target":"m1","do":"accept"}"#,
+        r#"{"action":"test_box","target":"m1","do":"release"}"#,
+    ]) {
+        let op = action(serde_json::from_str(op).unwrap());
+        assert!(!op.allowed(Who::Adm { owner: true }));
+        assert!(!op.allowed(Who::Adm { owner: false }));
+    }
+    assert!(
+        parse(r#"{"action":"test_box","target":"m1","do":"recheck","command":"pwd"}"#).is_err()
+    );
+}
+
 /// Another admin's DevOps reaches the project's own machines and nothing of
 /// the server.
 #[test]

@@ -1,4 +1,4 @@
-# Subfloor Next · 0.4.0-alpha.30 client contract
+# Subfloor Next client contract
 
 The daemon serves versioned assets and a same-origin HTTP API under `/api`. Use JSON POSTs unless indicated. IDs are UUID strings except numeric background job IDs and numeric legacy source IDs. Ordinary timestamps are ISO UTC strings, while `*_ms` values in timing records are integer Unix epoch milliseconds. Errors use `{"error":"message"}`. Changes can return 409 for stale revisions or conflicting requests.
 
@@ -451,7 +451,11 @@ The project environment inventory includes `boxes`. Every project can borrow fro
 
 An unfinished cleanup from an older server reports `cleanup_status` as `queued`, `blocked` (waiting for a timed retry) or `running`. The `devops` flag alone means the host is handling the finding. New guest repairs run on the host without opening a chat.
 
-The server owner can read findings in `GET /api/machines`. For a rolling box that needs attention, send the box's current `{revision}` to `POST /api/machines/{id}/test-box/recheck`. The host checks access, required capabilities and remaining changes. A clean result returns `{ok:true}` and makes the box available. If changes remain, it returns `{ok:false}` and updates the findings. Refresh the inventory on conflict. This action never accepts new changes as normal or starts a conversation.
+The server owner can read findings in `GET /api/machines`. For a rolling box that needs attention, send the box's current `{revision}` to `POST /api/machines/{id}/test-box/recheck`. The host checks access, required capabilities and remaining changes. A clean result returns `{ok:true}` and makes the box available. If changes remain, it returns `{ok:false}`. Refresh the inventory on conflict. This action never starts a conversation.
+
+On supported Ubuntu guests the host compares records from both sides of the loan to distinguish routine service changes from unexplained files. An older inventory without those records still uses the original comparison. After an interrupted command on a supported headless guest, the host checks for active work before cleanup. If it cannot confirm the guest is idle, the box stays unavailable.
+
+An explicit request through ADM in Manage mode can also trigger a host recheck for a blocked rolling box with a saved inventory. The server owner can request it for any shared box and a project admin can request it for a box assigned to that project. ADM reports the outcome without returning private findings. The direct API remains owner-only.
 
 For a returned rolling box, a recheck that finds only removed temporary directories marks `box.look.temporary_removals` and advances `box.revision`. Review the complete `residue` list, then send the new `{revision}` to `POST /api/machines/{id}/test-box/accept` only if all were deliberately discarded. This exception is limited to the direct server owner action and top-level generated temporary directories under `/tmp` or `/var/tmp` whose pre-loan inventory included children. The host requires the exact same removals in a fresh inventory. On conflict, refresh and review the current list. The owner’s latest cleanup receipt includes `box.cleanup.reviewed_revision` and `box.cleanup.temporary_removals`. DevOps and automatic return continue to withhold the box.
 

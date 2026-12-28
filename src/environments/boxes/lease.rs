@@ -414,7 +414,7 @@ pub async fn using(machine: Uuid) -> tokio::sync::OwnedRwLockReadGuard<()> {
 }
 
 const STAGING: &str = "Check ~/work, ~/.cache/subfloor/test-files, ~/.cache/subfloor/scratch and any former runner's .sf-tests and drive-workspaces. The host could not verify removal of private guest copies.";
-const UNKNOWN: &str = "A command on this box did not report back. Verify it and its children are no longer running, and check its changes.";
+pub(super) const UNKNOWN: &str = "A command on this box did not report back. Verify it and its children are no longer running, and check its changes.";
 
 /// This includes guest copies made before the shared pool existed. A
 /// fingerprint alone cannot prove that the private copies are gone.
@@ -1061,7 +1061,8 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
         {
             Vec::new()
         }
-        Some(b) => scrub(transport::diff(b, &after)),
+        Some(b) if w.uncertain => scrub(transport::diff(b, &after)),
+        Some(b) => scrub(transport::rolling_diff(b, &after)),
         None => vec!["The pre-run inventory is missing.".to_owned()],
     };
     if w.uncertain {

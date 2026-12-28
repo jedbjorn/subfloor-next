@@ -473,18 +473,48 @@ impl Drop for Open {
 /// Compare a rolling box that needs a look with how it was before its last
 /// run. With nothing left it is idle again; otherwise say what is.
 pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
+    recheck_guest(app, id, revision, false, false).await
+}
+
+pub(crate) async fn recheck_for_admin(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
+    recheck_guest(app, id, revision, true, true).await
+}
+
+pub(crate) async fn recheck_for_ops(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
+    recheck_guest(app, id, revision, false, true).await
+}
+
+async fn recheck_guest(
+    app: &App,
+    id: Uuid,
+    revision: i64,
+    require_reference: bool,
+    require_quiescence: bool,
+) -> Api<Vec<String>> {
     let _claim = reserve(app, id).await?;
-    let (reset, reference, initial, tools) = sqlx::query_as::<_, (String, Option<Value>,bool, Vec<String>)>(
+    let (reset, reference, initial, tools, uncertain, repair) =
+        sqlx::query_as::<_, (String, Option<Value>, bool, Vec<String>, bool, Option<Vec<String>>)>(
         "SELECT b.reset,b.reference,
               b.reference IS NULL AND b.look->>'reason' IN ('access','setup','capability')
                 AND NOT EXISTS(SELECT FROM box_events WHERE machine_id=b.machine_id AND kind='taken'),
-              ARRAY(SELECT jsonb_array_elements_text(b.look->'residue') WHERE b.look->>'reason'='capability')
+              ARRAY(SELECT jsonb_array_elements_text(b.look->'residue') WHERE b.look->>'reason'='capability'),
+              coalesce(b.look->>'note'=$3, false) OR coalesce((
+                 SELECT kind='released' AND detail->>'result'='needs_look' AND detail->>'uncertain'='true'
+                 FROM box_events WHERE machine_id=b.machine_id
+                   AND kind IN ('released','accepted','cleaned','registered') ORDER BY id DESC LIMIT 1
+              ), false) OR EXISTS(SELECT FROM machine_commands c
+                 WHERE c.machine_id=b.machine_id AND c.state IN ('running','lost','stopped')
+                   AND (c.state='running' OR b.look->>'at' IS NULL
+                        OR c.started_at>=to_timestamp((b.look->>'at')::bigint - 1))),
+              (SELECT coalesce(action, ARRAY[]::text[]) FROM box_repairs r WHERE r.machine_id=b.machine_id AND r.revision=b.revision
+                   AND r.verified_at IS NULL AND r.outcome IN ('started','uncertain','timed_out'))
              FROM test_boxes b
              WHERE b.machine_id=$1 AND b.revision=$2 AND b.state='needs_look'
                AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)",
     )
     .bind(id)
     .bind(revision)
+    .bind(lease::UNKNOWN)
     .fetch_optional(&app.db)
     .await?
     .ok_or_else(|| conflict(STALE))?;
@@ -492,12 +522,35 @@ pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<Strin
         return Err(conflict("Reset a snapshot box to its Fresh image instead."));
     }
     let before = reference.and_then(|r| serde_json::from_value(r).ok());
-    if before.is_none() && !initial {
+    if before.is_none() && (require_reference || !initial) {
         return Err(conflict(
             "The host has no earlier picture of this box to compare with. Accept it as it is once it is clean.",
         ));
     };
     let guest = target(app, id).await?;
+    let uncertain = uncertain || repair.is_some();
+    let mut process_check = false;
+    if uncertain {
+        if require_quiescence
+            && repair
+                .as_ref()
+                .is_some_and(|actions| actions.iter().any(|a| a == "reboot"))
+        {
+            return Ok(vec![lease::UNKNOWN.to_owned()]);
+        }
+        process_check = before.as_ref().is_some_and(transport::quiescence_supported);
+        if !process_check {
+            let current = transport::fingerprint(&guest)
+                .await
+                .map_err(|fault| conflict(lease::unreached(fault, lease::NO_ANSWER)))?;
+            process_check = transport::quiescence_supported(&current);
+        }
+        if (process_check && !transport::quiescent(&guest).await)
+            || (!process_check && require_quiescence)
+        {
+            return Ok(vec![lease::UNKNOWN.to_owned()]);
+        }
+    }
     let after = cleaned(app, id, &guest).await?;
     prove_tools(&guest, &tools).await?;
     let scrub = |lines: Vec<String>| -> Vec<String> {
@@ -512,16 +565,18 @@ pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<Strin
         {
             vec![]
         }
-        Some(b) => scrub(transport::diff(b, &after)),
+        Some(b) if uncertain && !process_check => scrub(transport::diff(b, &after)),
+        Some(b) => scrub(transport::rolling_diff(b, &after)),
         None => vec![],
     };
     let credentials = scrub(transport::credentials(&after));
     let clean = residue.is_empty() && credentials.is_empty();
-    if clean {
-        sqlx::query(
+    let updated = if clean {
+        let saved = sqlx::query(
             "UPDATE test_boxes SET state='idle',look=NULL,reference=$3,os=$4,checked_at=now(),revision=revision+1,
                 cleanup=jsonb_build_object('result','clean','at',extract(epoch FROM now())::bigint)
-             WHERE machine_id=$1 AND revision=$2 AND state='needs_look'",
+             WHERE machine_id=$1 AND revision=$2 AND state='needs_look' AND live AND operation IS NULL
+               AND NOT EXISTS(SELECT FROM box_leases WHERE machine_id=$1)",
         )
         .bind(id)
         .bind(revision)
@@ -529,7 +584,10 @@ pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<Strin
         .bind(json!(after.get("os")))
         .execute(&app.db)
         .await?;
-        lease::event(app, id, "cleaned", None, None, json!({})).await;
+        if saved.rows_affected() == 1 {
+            lease::event(app, id, "cleaned", None, None, json!({})).await;
+        }
+        saved
     } else {
         // What is there now replaces what the last look found.
         let reason = if credentials.is_empty() {
@@ -539,14 +597,16 @@ pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<Strin
         };
         // Each eligible review gets its own revision. A stale browser must
         // never approve a different list after a second check.
-        let removed = before
-            .as_ref()
-            .is_some_and(|b| transport::temporary_removals(b, &after, &residue));
+        let removed = !uncertain
+            && before
+                .as_ref()
+                .is_some_and(|b| transport::temporary_removals(b, &after, &residue));
         sqlx::query(
             "UPDATE test_boxes SET revision=revision+($7 AND look->>'ending' IS NOT NULL)::int,
                 look=(look-'temporary_removals')||jsonb_build_object('reason',$3::text,'residue',$4::jsonb,'more',$5::int,'credentials',$6::jsonb)
                     ||CASE WHEN $7 AND look->>'ending' IS NOT NULL THEN jsonb_build_object('temporary_removals',true) ELSE '{}'::jsonb END
-             WHERE machine_id=$1 AND revision=$2 AND state='needs_look'",
+             WHERE machine_id=$1 AND revision=$2 AND state='needs_look' AND live AND operation IS NULL
+               AND NOT EXISTS(SELECT FROM box_leases WHERE machine_id=$1)",
         )
         .bind(id)
         .bind(revision)
@@ -556,7 +616,10 @@ pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<Strin
         .bind(json!(credentials.iter().take(20).collect::<Vec<_>>()))
         .bind(removed)
         .execute(&app.db)
-        .await?;
+        .await?
+    };
+    if updated.rows_affected() != 1 {
+        return Err(conflict(STALE));
     }
     app.changed();
     lease::poke();

@@ -21,7 +21,9 @@ use tokio::{
 };
 
 pub mod hypervisor;
+mod ubuntu;
 mod update;
+pub use ubuntu::{quiescence_supported, quiescent, rolling_diff};
 pub use update::Update;
 
 const SCRIPT: &str = include_str!("boxes/fingerprint.sh");
@@ -723,7 +725,7 @@ pub fn parse(text: &str) -> Option<Fingerprint> {
             continue;
         }
         if category.len() > 16 || item.len() > 2048 {
-            if matches!(category, "path" | "cred") {
+            if matches!(category, "path" | "cred" | "ubuntu-proof") {
                 return None;
             }
             continue;
@@ -897,6 +899,14 @@ pub fn temporary_removals(before: &Fingerprint, after: &Fingerprint, seen: &[Str
 /// What appeared, disappeared or changed between two fingerprints, as short
 /// lines for the agent that holds the box. Excludes facts and OS churn.
 pub fn diff(before: &Fingerprint, after: &Fingerprint) -> Vec<String> {
+    comparison(before, after, |_, _| false)
+}
+
+fn comparison(
+    before: &Fingerprint,
+    after: &Fingerprint,
+    ignore: impl Fn(&str, &str) -> bool,
+) -> Vec<String> {
     let home = home(after).or_else(|| home(before));
     let empty = BTreeSet::new();
     let categories: BTreeSet<_> = before.keys().chain(after.keys()).collect();
@@ -907,7 +917,10 @@ pub fn diff(before: &Fingerprint, after: &Fingerprint) -> Vec<String> {
         };
         let index = |set: &BTreeSet<String>| -> BTreeMap<String, String> {
             set.iter()
-                .filter(|item| !churn(category, key(category, item), home))
+                .filter(|item| {
+                    let k = key(category, item);
+                    !churn(category, k, home) && !ignore(category, k)
+                })
                 .map(|item| (key(category, item).to_owned(), item.clone()))
                 .collect()
         };

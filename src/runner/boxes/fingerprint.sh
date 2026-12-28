@@ -24,8 +24,10 @@ for tool in git python3 node cargo dotnet java cmake npm gcc docker sudo; do
     has "$tool" && emit os "tool=$tool"
 done
 
+os_release=""
 if [ -r "$R/etc/os-release" ]; then
-    (. "$R/etc/os-release"; emit os "id=${ID:-} like=${ID_LIKE:-} version=${VERSION_ID:-}")
+    os_release=$(. "$R/etc/os-release"; printf 'id=%s like=%s version=%s' "${ID:-}" "${ID_LIKE:-}" "${VERSION_ID:-}")
+    emit os "$os_release"
 fi
 emit os "arch=$(uname -m)"
 emit os "home=${H#"$R"}"
@@ -52,6 +54,7 @@ desktop() {
 }
 
 if has systemctl; then
+    init=systemd
     emit os init=systemd
     enabled=$(systemctl list-unit-files --no-legend --no-pager --plain --state=enabled 2>/dev/null) || exit 1
     running=$(systemctl list-units --no-legend --no-pager --plain --type=service --state=running 2>/dev/null) || exit 1
@@ -170,13 +173,39 @@ print(summary.hexdigest() if included else "empty")
 SETTINGS
 }
 
+# Collect Ubuntu evidence from the same walk as the ordinary fingerprint.
+# A legacy fingerprint has no evidence to compare, and cannot use it.
+ubuntu=""
+boot=""
+fwupd=""
+case "$os_release" in
+    "id=ubuntu "*)
+        if [ "$(uname -s)" = Linux ] && [ "${init:-}" = systemd ] &&
+            { [ -n "$S" ] || [ "$(id -u)" = 0 ]; } && has dpkg-query; then
+            ubuntu=1
+            boot=$(cat "$R/proc/sys/kernel/random/boot_id" 2>/dev/null | tr -d '-')
+            if ! printf '%s\n' "$boot" | grep -Eq '^[0-9a-f]{32}$'; then boot=""; fi
+            # The packaged system service uses private temporary directories.
+            if dpkg-query -W -f='${db:Status-Status}\n' fwupd 2>/dev/null | grep -qx installed &&
+                properties=$(systemctl show fwupd.service -p FragmentPath -p DropInPaths -p PrivateTmp 2>/dev/null) &&
+                printf '%s\n' "$properties" | grep -Eq '^FragmentPath=/(usr/)?lib/systemd/system/fwupd\.service$' &&
+                printf '%s\n' "$properties" | grep -qx 'DropInPaths=' &&
+                printf '%s\n' "$properties" | grep -qx 'PrivateTmp=yes'; then
+                fwupd=1
+                emit ubuntu-proof fwupd
+            fi
+            emit ubuntu-proof v1
+        fi
+        ;;
+esac
+
 # One metadata digest per entry under each watched root. Never accept a
 # partial walk (including an unsupported find) as an empty inventory.
 walk() {
     if [ "$(uname -s)" = Darwin ]; then
         $S find -H "$1" -xdev -exec stat -f '%Sp %z %Fc %N' {} +
     else
-        $S find "$1" -xdev -printf '%M:%U:%G:%n %s %C@ %p\n'
+        $S find "$1" -xdev -printf '%M:%U:%G:%n %s %C@ %D %p\0'
     fi
 }
 digest() {
@@ -187,12 +216,79 @@ digest() {
         [ ! -L "$H/.config" ] || return 1
         config=$(settings) || return 1
     fi
-    { walk "$root" && echo complete; } 2>/dev/null \
-        | awk -v root="$root" -v r="$R" -v h="$H" -v config="$config" '
+    linux=""
+    [ "$(uname -s)" = Darwin ] || linux=1
+    { walk "$root" && { [ -z "$linux" ] && echo complete || printf 'complete\0'; }; } 2>/dev/null \
+        | awk -v root="$root" -v r="$R" -v h="$H" -v config="$config" -v linux="$linux" \
+              -v ubuntu="$ubuntu" -v boot="$boot" -v fwupd="$fwupd" '
+            BEGIN { if (linux) RS = "\0" }
+            function directory(name, mode) {
+                return proof_mode[name] ~ ("^" mode ":0:0:[0-9]+$") &&
+                    proof_dev[name] == root_dev
+            }
+            function tracking(top) {
+                return ubuntu && ((root == r "/var/cache" && top ~ /^(apt|fwupd|motd-news|swcatalog)$/) ||
+                    (root == r "/var/lib" && top ~ /^(PackageKit|apt|logrotate|systemd|ubuntu-advantage)$/) ||
+                    ((root == r "/tmp" || root == r "/var/tmp") &&
+                     top ~ /^systemd-private-.*-fwupd[.]service-/))
+            }
+            function parents_safe(name, parent) {
+                if (!directory("", "drwxr-xr-x")) return 0
+                parent = name
+                while (sub(/\/[^/]+$/, "", parent)) {
+                    if (!directory(parent, "drwxr-xr-x")) return 0
+                }
+                return 1
+            }
+            function safe_record(name, mode, size) {
+                if (proof_dev[name] != root_dev || !parents_safe(name)) return 0
+                if (root == r "/var/cache" && mode == "-rw-r--r--:0:0:1") {
+                    if (name == "fwupd/devices.json") return size == 0
+                    return size > 0 && ((name == "motd-news" && size <= 4096) ||
+                        name ~ /^apt\/(pkgcache|srcpkgcache)[.]bin$/ ||
+                        name ~ /^swcatalog\/cache\/C-(os-catalog|local-metainfo)[.]xb$/)
+                }
+                if (root != r "/var/lib") return 0
+                if (name == "logrotate/status") return mode == "-rw-r-----:0:0:1" && size > 0
+                if (mode != "-rw-r--r--:0:0:1") return 0
+                if (name == "PackageKit/transactions.db") return size > 0
+                if (name == "apt/daily_lock" || name ~ /^apt\/periodic\/(update-success|update|download-upgradeable)-stamp$/ ||
+                    name ~ /^systemd\/timers\/stamp-(dpkg-db-backup|fwupd-refresh|apt-daily|logrotate|motd-news)[.]timer$/) {
+                    return size == 0
+                }
+                return size > 0 && name ~ /^(ubuntu-advantage\/apt-esm\/var\/lib\/)?apt\/lists\/(security[.]ubuntu[.]com_ubuntu|([a-z0-9-]+[.])?archive[.]ubuntu[.]com_ubuntu|ports[.]ubuntu[.]com_ubuntu-ports|esm[.]ubuntu[.]com_(apps|infra)_ubuntu|pkgs[.]tailscale[.]com_stable_ubuntu)_dists_[a-z0-9-]+_(InRelease|[a-z]+_dep11_Components-amd64[.]yml[.]gz)$/
+            }
+            function proof(name, top, dir_mode, scope, safe) {
+                scope = root_path "/" top
+                if (root == r "/tmp" || root == r "/var/tmp") {
+                    safe = fwupd && boot != "" && top ~ ("^systemd-private-" boot "-fwupd[.]service-[A-Za-z0-9]{6}$") &&
+                        directory("", "drwxrwxrwt") && directory(top, "drwx------") &&
+                        directory(top "/tmp", "drwxrwxrwt") && proof_count[top] == 2
+                } else {
+                    safe = safe_record(name, proof_mode[name], proof_size[name])
+                }
+                if (safe) {
+                    printf "ubuntu-proof\tsafe\t%s\n", scope
+                    # Active cache data may refresh in place, but only empty
+                    # stamps and an empty fwupd tree can come and go.
+                    if (proof_size[name] > 0) {
+                        printf "ubuntu-proof\tentry\t%s\t%s\t%s %s\n",
+                            scope, name, proof_mode[name], proof_dev[name]
+                    }
+                    return
+                }
+                # Keep every other name and its metadata. Directory size,
+                # time and link count also move when a child is replaced.
+                dir_mode = proof_mode[name]
+                if (dir_mode ~ /^d/) sub(/:[0-9]+$/, "", dir_mode)
+                printf "ubuntu-proof\tentry\t%s\t%s\t%s %s %s %s\n", scope, name,
+                    dir_mode, proof_size[name], proof_time[name], proof_dev[name]
+            }
             $0 == "complete" { complete=1; next }
             { size = $2; mt = $3; p = substr($0, length($1) + length($2) + length($3) + 4)
-              if (index(p, root) != 1) { invalid=1; next }
-              if (p == root) next
+              if (linux) { dev = $4; p = substr(p, length(dev) + 2) }
+              if (p == root) { root_dev = dev; proof_dev[""] = dev; proof_mode[""] = $1; next }
+              if (index(p, root "/") != 1 || (linux && p ~ /[[:cntrl:]]/)) { invalid=1; next }
               if (config == "empty" && p == h "/.config") next
               if (config != "" && index(p, h "/.config/") == 1) next
               if ($1 ~ /^d/ && (p == h "/.cache" || p == h "/.cache/subfloor" ||
@@ -200,7 +296,16 @@ digest() {
               if ($1 ~ /^-/ && size == 0 && p == h "/.config/subfloor-next/runner.lock") next
               if ($1 ~ /^d/) { size = 0; mt = 0 }
               rel = substr(p, length(root) + 2); slash = index(rel, "/")
-              key = root "/" (slash ? substr(rel, 1, slash - 1) : rel)
+              top = slash ? substr(rel, 1, slash - 1) : rel
+              key = root "/" top
+              if (tracking(top) && !(root == r "/var/lib" && $1 ~ /^-/ && rel == "systemd/timesync/clock" && !size)) {
+                  proof_count[top]++
+                  proof_top[rel] = top
+                  proof_mode[rel] = $1
+                  proof_size[rel] = size
+                  proof_time[rel] = mt
+                  proof_dev[rel] = dev
+              }
               # fwupd can refresh two empty records while the box is idle.
               # Keep counting both, including their mode, owner, link count
               # and parent metadata. Only a safe empty stamp can change time.
@@ -233,6 +338,12 @@ digest() {
               }
               n[key]++; s[key] += size; m[key] += int(mt); frac[key] += substr(mt, index(mt,".")+1, 9)+0 }
             END { if (!complete || invalid) exit 1
+                  root_path = substr(root, length(r) + 1)
+                  if (ubuntu && root_dev != "" && root_path ~ /^\/(tmp|var\/(tmp|cache|lib))$/) {
+                      mode = proof_mode[""]; sub(/:[0-9]+$/, "", mode)
+                      printf "ubuntu-proof\troot\t%s\t%s %s\n", root_path, mode, root_dev
+                  }
+                  for (name in proof_top) proof(name, proof_top[name])
                   for (k in n) { kk = k; if (r != "" && index(kk, r) == 1) kk = substr(kk, length(r) + 1)
                   extra = (k == h "/.config" ? config : stamp[k])
                   printf "path\t%s %.0f %.0f %.0f.%.0f%s\n", kk, n[k], s[k], m[k], frac[k], extra } }'

@@ -1,4 +1,4 @@
-# Subfloor Next 0.4.0-alpha.30 requirements checklist
+# Subfloor Next 0.4.0-alpha.31 requirements checklist
 
 The conversation defines the scope. A replacement should preserve earlier terms that still apply. Each row says where to look and what would demonstrate the result.
 

@@ -210,6 +210,7 @@ def exercise(h, root):
     api(env, {"action": "register", "machine": {
         "name": "Alias", "kind": "tailscale", "address": "box1", "platform": "linux"}}, status=409)
     assert not sql("SELECT 1 FROM project_environments e JOIN pooled_machines b ON b.id=e.machine_id")
+
     # An unrelated private device can still be detached and forgotten.
     spare = api(env, {"action": "register", "machine": {
         "name": "Private", "kind": "tailscale", "address": "private", "platform": "linux"}})["id"]
@@ -348,4 +349,75 @@ def exercise(h, root):
         assert str(h.state) not in call["prompt"] and str(repos) not in call["prompt"]
         assert h.USER not in call["prompt"] and h.OWNER not in call["prompt"]
     print("✓ A server update check reports from the host; CLI updates from any of the owner's devices",
+          flush=True)
+
+    assert sql(f"SELECT reference IS NULL FROM test_boxes WHERE machine_id='{rolling}'") == "t"
+    sql(f"""WITH fault AS (UPDATE test_boxes SET state='needs_look',
+               look='{{"reason":"setup","repair":"blocked"}}',revision=revision+1
+               WHERE machine_id='{rolling}' RETURNING machine_id,revision)
+            INSERT INTO box_repairs(machine_id,revision,reason,tools,observed_at)
+               SELECT machine_id,revision,'setup','{{}}',now() FROM fault""")
+    baseline = "Recheck box1 after preparing it for the first loan"
+    plan(baseline, [{"action": "test_box", "target": "@box1", "do": "recheck"}, "Checked the guest."])
+    assert 'It is idle again.' in ask(baseline)["answer"]
+    assert sql(f"SELECT reference IS NOT NULL FROM test_boxes WHERE machine_id='{rolling}'") == "t"
+    guest = h.state.parent / "testbox" / "boxes" / testbox.BOX
+    residue = guest / "opt" / "private-recheck-fixture"
+    residue.write_text("owner-only finding")
+    sql(f"""UPDATE test_boxes SET state='needs_look',
+        look='{{"reason":"changes","residue":["private-recheck-fixture"]}}',revision=revision+1
+        WHERE machine_id='{rolling}'""")
+
+    def adm_recheck(goal, remote=None, expected="complete"):
+        target = "m99" if expected == "blocked" else "@box1"
+        ops_admin.answer(h, {goal: {"action": "test_box", "target": target, "do": "recheck"}})
+        run = api(f"projects/{pid}/runs", {"role": "ADM", "kind": "ask", "prompt": goal,
+                  "setup": True, "request_id": str(uuid.uuid4()),
+                  "selection": {"provider": "codex", "workload": "question"}}, remote=remote)
+        until = time.monotonic() + 30
+        while time.monotonic() < until:
+            row = api("state?conversation=" + run["conversation_id"], remote=remote)["runs"][0]
+            if row["status"] not in ("queued", "running"):
+                assert row["status"] == expected, row
+                captures = [c for c in ops_admin.captured(h) if goal in c["prompt"]]
+                return row["answer"], captures
+            time.sleep(.04)
+        raise AssertionError(row)
+
+    url = f"projects/{pid}"
+    marker = repos / "alpha" / ".test-repository"
+    marker.write_text("Subfloor integration test")
+    h.membership(url, pid)
+    api(url + "/members", {"login": h.USER, "role": "admin"})
+    (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
+    goal = "Project admin recheck of an unassigned guest"
+    _, recorded = adm_recheck(goal, remote=h.USER, expected="blocked")
+    assert not any(t.get("test_box_recheck") for t in picture(recorded[0])["targets"])
+    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{rolling}'") == "needs_look"
+
+    goal = "Owner ADM recheck of blocked box1"
+    answer, recorded = adm_recheck(goal)
+    assert 'rechecked "box1". It still needs a look' in answer, answer
+    shown, = [t for t in picture(recorded[0])["targets"] if t.get("test_box_recheck")]
+    assert shown["label"] == "box1" and not shown["assigned"], shown
+    assert "private-recheck-fixture" not in answer + "".join(c["prompt"] for c in recorded)
+    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{rolling}'") == "needs_look"
+
+    residue.unlink()
+    answer, _ = adm_recheck("Recheck box1 after cleanup")
+    assert 'rechecked "box1" and returned it to the pool' in answer, answer
+    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{rolling}'") == "idle"
+
+    sql(f"""INSERT INTO project_environments(project_id,machine_id,dev_checks,verify)
+        VALUES('{pid}','{rolling}',true,'make saved-check');
+        UPDATE test_boxes SET state='needs_look',look='{{"reason":"changes"}}',revision=revision+1
+        WHERE machine_id='{rolling}'""")
+    answer, _ = adm_recheck("Project admin recheck of the assigned guest", remote=h.USER)
+    assert 'rechecked "box1" and returned it to the pool' in answer, answer
+    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{rolling}'") == "idle"
+    assert sql(f"SELECT verify FROM project_environments WHERE project_id='{pid}' AND machine_id='{rolling}'") \
+        == "make saved-check"
+    sql(f"DELETE FROM project_environments WHERE project_id='{pid}' AND machine_id='{rolling}'")
+    marker.unlink()
+    print("✓ ADM rechecks rolling guests with scoped access and keeps owner findings private",
           flush=True)

@@ -65,9 +65,17 @@ impl Update {
         }) {
             return None;
         }
+        let evidence = super::ubuntu::PROOF;
+        if before.contains_key(evidence)
+            && after.contains_key(evidence)
+            && before.get(evidence) != after.get(evidence)
+        {
+            return None;
+        }
         let categories = before.keys().chain(after.keys());
         for category in categories {
             if !matches!(category.as_str(), "path" | "pkg" | "os")
+                && category != evidence
                 && before.get(category) != after.get(category)
             {
                 return None;

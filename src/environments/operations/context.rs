@@ -12,6 +12,8 @@ struct Inventory {
     fresh: bool,
     work: Value,
     settings: Option<sqlx::types::Json<Settings>>,
+    recheck_box: Option<Uuid>,
+    recheck_revision: Option<i64>,
 }
 
 #[derive(FromRow)]
@@ -29,6 +31,8 @@ pub(super) struct Choice {
     pub trust: Option<Target>,
     pub registered: Option<Registered>,
     pub settings: Option<Settings>,
+    /// The current rolling guest available for host recheck, including aliases.
+    pub recheck_box: Option<(Uuid, i64)>,
 }
 
 impl Choice {
@@ -113,6 +117,9 @@ impl Choice {
             if !s.revit_year.is_empty() {
                 data["revit_year"] = json!(s.revit_year);
             }
+        }
+        if self.recheck_box.is_some() {
+            data["test_box_recheck"] = json!(true);
         }
         data
     }
@@ -255,12 +262,18 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     let machines=sqlx::query_as::<_,Inventory>(
         "SELECT d.*,s.paused,s.pause_revision,coalesce(i.fresh,false) AS fresh,to_jsonb(e) AS settings,
          EXISTS(SELECT FROM pooled_machines WHERE id=d.id) AS pooled,
-         CASE WHEN $2 THEN dev_work_counts(d.id) ELSE '{}'::jsonb END AS work
+         CASE WHEN $2 THEN dev_work_counts(d.id) ELSE '{}'::jsonb END AS work,
+         x.machine_id AS recheck_box,x.revision AS recheck_revision
          FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
          JOIN setup_inventory i ON i.id=d.id LEFT JOIN dev_environments e ON e.machine_id=d.id AND e.project_id=$1
+         LEFT JOIN box_aliases a ON a.machine_id=d.id
+         LEFT JOIN box_pool b ON $5 AND ($2 OR e.machine_id IS NOT NULL) AND b.machine_id=coalesce(a.box_id,d.id)
+            AND b.live AND b.reset='rolling' AND b.state='needs_look' AND NOT b.paused
+         LEFT JOIN test_boxes x ON x.machine_id=b.machine_id AND x.reference IS NOT NULL
+            AND x.operation IS NULL AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=x.machine_id)
          WHERE $2 OR e.machine_id IS NOT NULL
-         ORDER BY (d.id=$3) DESC,(d.id=$4) DESC,e.machine_id IS NULL,d.kind<>'local',d.id LIMIT 48"
-    ).bind(pid).bind(owner).bind(active).bind(request.offered).fetch_all(&mut *tx).await?;
+         ORDER BY (d.id=$3) DESC,(d.id=$4) DESC,x.machine_id IS NULL,e.machine_id IS NULL,d.kind<>'local',d.id LIMIT 48"
+    ).bind(pid).bind(owner).bind(active).bind(request.offered).bind(matches!(who, Who::Adm { .. })).fetch_all(&mut *tx).await?;
     // The owner can assess a shared change before acting. Include accepted
     // work even after a project switches away, and prioritize busy targets
     // within the bounded sample. No job labels, prompts, paths or logins.
@@ -323,6 +336,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             trust,
             registered: Some(row.registration),
             settings,
+            recheck_box: row.recheck_box.zip(row.recheck_revision),
         };
         let mut data = choice.describe(active, who);
         if offered {
@@ -405,6 +419,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
                 trust: Some(target),
                 registered: None,
                 settings: None,
+                recheck_box: None,
             };
             targets.push(choice.describe(active, who));
             inventory.push(choice);

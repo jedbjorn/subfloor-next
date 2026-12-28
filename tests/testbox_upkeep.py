@@ -1,5 +1,6 @@
 """Guest-only upkeep. Run solely with the isolated fake tailnet and commands."""
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -85,6 +86,149 @@ exec /usr/bin/find "$1" -xdev -type d -printf "$dirs" -o -printf "$files"
         assert "cred\t/home/sf-test/.netrc" in inventory()
 
 
+
+def rolling_ubuntu_recheck(box, root):
+    (root / "etc/os-release").write_text("ID=ubuntu\nVERSION_ID=24.04\n")
+    (root / "fakebin/pacman").unlink()
+    fake = {
+        "dpkg-query": """case "$*" in *fwupd) echo installed ;; *) printf 'fwupd 1.9\ntailscale 1.80\n' ;; esac""",
+        "id": """[ "$*" = "-u" ] && { echo 1000; exit 0; }; exec /usr/bin/id "$@" """,
+        "find": """[ "$2" = -xdev ] || exec /usr/bin/find "$@"
+format=$(printf %s "$4" | sed 's/%U:%G/0:0/')
+exec /usr/bin/find "$1" -xdev -printf "$format"
+""",
+    }
+    for name, script in fake.items():
+        tool = root / "fakebin" / name
+        tool.write_text("#!/bin/sh\n" + script + "\n")
+        tool.chmod(0o755)
+    systemctl = root / "fakebin/systemctl"
+    systemctl.write_text(systemctl.read_text() + """
+if [ "$1" = show ] && [ "$2" = fwupd.service ]; then
+    printf '%s\n' 'FragmentPath=/usr/lib/systemd/system/fwupd.service' 'DropInPaths=' 'PrivateTmp=yes'
+fi
+""")
+
+    boot = (root / "proc/sys/kernel/random/boot_id").read_text().strip().replace("-", "")
+    running = root / "fake-state/units-running"
+    stopped = running.read_text()
+    running.write_text(stopped + "fwupd.service loaded active running\n")
+    private = []
+    for location in ("tmp", "var/tmp"):
+        parent = root / location
+        parent.mkdir(parents=True, exist_ok=True)
+        parent.chmod(0o1777)
+        folder = parent / f"systemd-private-{boot}-fwupd.service-aB9sD0"
+        folder.mkdir(mode=0o700)
+        (folder / "tmp").mkdir()
+        (folder / "tmp").chmod(0o1777)
+        private.append(folder)
+
+    stamp = root / "var/lib/systemd/timers/stamp-apt-daily.timer"
+    cache = root / "var/cache/apt/pkgcache.bin"
+    for path in (stamp, cache):
+        path.parent.mkdir(parents=True)
+        path.touch()
+        path.chmod(0o644)
+    cache.write_text("before")
+
+    # Procfs models the host check, its own SSH chain and other guest work.
+    proc = root / "proc"
+    def process(pid, ppid, uid, *, marker=b"", loginuid=4294967295):
+        path = proc / str(pid)
+        path.mkdir()
+        (path / "status").write_text(f"PPid: {ppid}\nUid: {uid} {uid} {uid} {uid}\nState: S (sleeping)\n")
+        (path / "loginuid").write_text(str(loginuid))
+        (path / "environ").write_bytes(marker)
+        return path
+
+    process(1, 0, 0)
+    kernel = process(2, 0, 0)
+    with (kernel / "status").open("a") as entry:
+        entry.write("Kthread: 1\n")
+    (kernel / "environ").unlink()
+    process(20, 1, 1000)
+    process(30, 20, 0)
+    (proc / "self").symlink_to("30")
+    scope = "0::/user.slice/user-1000.slice/user@1000.service/init.scope\n"
+    for pid, parent, name, executable in [(21, 1, "systemd", "systemd"),
+                                           (22, 21, "(sd-pam)", "systemd-executor")]:
+        manager = process(pid, parent, 1000)
+        (manager / "comm").write_text(name + "\n")
+        (manager / "cgroup").write_text(scope)
+        (manager / "exe").symlink_to("/usr/lib/systemd/" + executable)
+
+    sql = box.h.sql
+    endpoint = f"machines/{box.machine}/test-box/recheck"
+
+    def recheck(ok):
+        revision = box.owner()["box"]["revision"]
+        assert box.h.request(endpoint, {"revision": revision}) == {"ok": ok}
+
+    sql(f"""UPDATE test_boxes SET state='needs_look',reference=NULL,revision=revision+1,
+             look='{{"reason":"setup"}}' WHERE machine_id='{box.machine}'""")
+    recheck(True)
+    assert sql(f"SELECT reference->'ubuntu-proof' ? 'v1' FROM test_boxes WHERE machine_id='{box.machine}'") == "t"
+
+    # Report an interrupted return without a note, as when inventory was
+    # unavailable. An apparently tidy filesystem cannot attest process exit.
+    sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,
+             look='{{"reason":"unreachable","ending":"run_ended"}}' WHERE machine_id='{box.machine}';
+             INSERT INTO box_events(machine_id,kind,detail)
+             VALUES ('{box.machine}','released','{{"result":"needs_look","uncertain":true}}')""")
+    stamp.touch()
+    cache.write_text("after refreshed Ubuntu package metadata")
+    for folder in private:
+        shutil.rmtree(folder)
+    running.write_text(stopped)
+
+    for uid, marker, loginuid in [(1000, b"", 4294967295), (0, b"SF_COMMAND=detached\0", 4294967295),
+                                 (0, b"", 1000)]:
+        active = process(40, 1, uid, marker=marker, loginuid=loginuid)
+        recheck(False)
+        assert box.owner()["box"]["state"] == "needs_look"
+        shutil.rmtree(active)
+
+    user_unit = process(40, 21, 1000)
+    (user_unit / "cgroup").write_text(scope.replace("init.scope", "app.slice/other.service"))
+    (user_unit / "comm").write_text("systemd\n")
+    (user_unit / "exe").symlink_to("/usr/lib/systemd/systemd")
+    recheck(False)
+    assert box.owner()["box"]["state"] == "needs_look"
+    shutil.rmtree(user_unit)
+
+    extra = cache.with_name("unexplained")
+    extra.touch()
+    recheck(False)
+    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/cache/apt"]
+    extra.unlink()
+    token = root / "home/sf-test/.netrc"
+    token.write_text("private")
+    recheck(False)
+    assert box.owner()["box"]["look"]["reason"] == "credentials"
+    token.unlink()
+    recheck(True)
+    assert box.owner()["box"]["state"] == "idle"
+
+    # The next check uses the newly recorded reference. A service start
+    # can recreate these roots, but any actual contents remain a finding.
+    for folder in private:
+        folder.mkdir(mode=0o700)
+        (folder / "tmp").mkdir()
+        (folder / "tmp").chmod(0o1777)
+    running.write_text(stopped + "fwupd.service loaded active running\n")
+    cache.write_text("next refresh")
+    private_file = private[0] / "tmp" / "unknown"
+    private_file.touch()
+    sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,
+             look='{{"reason":"changes","ending":"run_ended"}}' WHERE machine_id='{box.machine}'""")
+    recheck(False)
+    assert box.owner()["box"]["look"]["residue"] == ["path added: /tmp/" + private[0].name]
+    private_file.unlink()
+    recheck(True)
+    assert box.owner()["box"]["state"] == "idle"
+    print("✓ Ubuntu recheck proves routine churn and waits for interrupted guest work to finish", flush=True)
+
 def before_first_use(box):
     fwupd_stamps()
     h = box.h
@@ -122,6 +266,7 @@ echo a3a3fb1f-6243-4186-8cd2-6d63de715b36 > "$SF_BOX_ROOT/proc/sys/kernel/random
     fresh.until(lambda: verified(fresh, "reboot"), "a different boot ID, access and guest readiness")
     assert boot.read_text().startswith("a3a3fb1f")
     assert h.sql("SELECT count(*) FROM runs") == turns
+    rolling_ubuntu_recheck(fresh, root)
     temp = status.with_suffix(".tmp")
     temp.write_text(initial)
     temp.replace(status)
