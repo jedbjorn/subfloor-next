@@ -175,9 +175,15 @@ Say so to PLN and agree on the corrected spec. Its launch form then goes on from
 
 REV looks for services that already do the work under review. It names the overlap and explains what reuse, consolidation or optimization would save. For example, two polling loops may be worth combining later. If they send the same customer two invoices, REV can request an immediate fix for that behavior.
 
+DEV lists what it added and why existing code would not do. With Jev configured, the host checks these additions and new files against similar files in the project. On a repair it checks only what the repair added.
+
+REV sees only the additions Jev questions, with DEV’s reasons. REV opens the code and makes the case for keeping each addition or consolidating it into existing code. Jev replies once. REV can keep the addition and approve even if Jev still doubts it. If REV chooses consolidation, DEV does it in this loop.
+
 REV judges materiality and progress using its findings, code and actual proof. A high finding is a material spec failure, security risk or likely serious damage such as lost data. Medium covers concrete correctness or recovery issues that a user could plausibly encounter. Low covers modest polish or harmless hypothetical concerns. Very unlikely interaction patterns deserve proportionate attention. A rare but genuinely damaging defect can still warrant a fix.
 
 On a request for changes, the host groups actionable high and medium findings into one DEV repair and checks the new candidate independently. REV examines the original findings, changes since its last review, accepted operator updates and credible regressions introduced by the repair. Low findings become deduplicated project flags and can be handled later. The flags can contain explicitly shareable issue text, with the feature linkage when applicable. Chat history, raw logs and proof files stay private. Review Ask still works as a read-only conversation with recommendations.
+
+From round 3, if REV asks for changes, Jev can advise which high and medium findings to fix now and which can wait. REV weighs timing and reuse together in one final turn in the same round. If Jev has no advice or the final turn fails to produce a valid review, the first review stands.
 
 REV can approve, request grouped changes, reject the delivery or call a stall on the first or any later round. Judgment about likely progress, evidence and severity comes from the model. The host enforces authorization and evidence integrity. A broken runner, unavailable provider, uncertain assessment or exhausted budget is displayed as its own blocker. **REV stalled** records an actual reviewer judgment. **Changes requested** means REV found unresolved issues at the authorized limit. Open the saved candidate, findings and checks, correct the blocker or narrow the request, then deliberately launch the next assignment when ready.
 

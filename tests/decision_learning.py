@@ -12,7 +12,7 @@ from jev_upstream import Jev
 from vault_upstream import closed_origin, route
 
 
-def check(h, project, fresh, *, review=False):
+def check(h, project, fresh, *, review=False, advice=False):
     key = "ts" + "-" + "test" + secrets.token_hex(12)
     fake = Jev(key)
     route(h.env, closed_origin())
@@ -26,7 +26,10 @@ def check(h, project, fresh, *, review=False):
     h.launch()
     try:
         submit = submitter(h, project["id"])
-        if review:
+        if advice:
+            import review_advice
+            review_advice.exercise(h, project, fake, key, submit)
+        elif review:
             import decision_review
             decision_review.exercise(h, project, fresh, fake, key, submit)
         else:

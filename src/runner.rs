@@ -37,6 +37,7 @@ pub(crate) mod process;
 mod reading;
 pub(crate) mod release;
 pub(crate) mod remote;
+pub(crate) mod reuse;
 mod scratch;
 mod taps;
 #[cfg(test)]
@@ -815,6 +816,30 @@ pub async fn confirm_delivery(job: &Job, candidate: &Outcome) -> Result<()> {
     })
     .await
     .context("Timed out confirming the candidate")?
+}
+
+pub(crate) async fn change_size(job: &Job, from: &str, tree: &str) -> Result<String> {
+    let stat = git::query(
+        &job.worktree,
+        &[
+            "diff",
+            "--shortstat",
+            "--no-ext-diff",
+            "--no-textconv",
+            from,
+            tree,
+            "--",
+            ".",
+            ":(top,exclude).subfloor-outputs",
+        ],
+    )
+    .await?;
+    Ok(if stat.is_empty() {
+        "unchanged"
+    } else {
+        stat.trim()
+    }
+    .to_owned())
 }
 
 pub(crate) async fn review_diff(job: &Job, previous: &str, tree: &str) -> Result<String> {

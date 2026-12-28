@@ -1,7 +1,7 @@
 //! Record settled choices through chat. Jev scores the new statement in
 //! context and decides which existing statements it affects. Only a project
 //! admin can put a proposal into force. Preferences follow one login.
-mod jev;
+pub(crate) mod jev;
 
 use crate::{
     Api, App, api,
@@ -100,12 +100,12 @@ pub(crate) struct Message {
 /// filled in, what stands in for a message without words and generated reviews
 /// carry other words and are left out.
 pub(crate) async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message>> {
-    read_messages(db, run, false).await
+    read_messages(db, &[run], false).await
 }
 
 /// Looking up a stored source must also work in long conversations where
 /// the original run has fallen out of the recent turns used for capture.
-async fn read_messages(db: &PgPool, run: Uuid, only_run: bool) -> sqlx::Result<Vec<Message>> {
+async fn read_messages(db: &PgPool, runs: &[Uuid], only_run: bool) -> sqlx::Result<Vec<Message>> {
     type Row = (
         String,
         Uuid,
@@ -116,12 +116,13 @@ async fn read_messages(db: &PgPool, run: Uuid, only_run: bool) -> sqlx::Result<V
         bool,
     );
     let rows = sqlx::query_as::<_, Row>(
-        "WITH own AS (
+        "SELECT history.* FROM unnest($1::uuid[]) AS t(target) CROSS JOIN LATERAL (
+         WITH own AS (
             SELECT r.*,(SELECT right(b.answer,1500) FROM runs b WHERE b.conversation_id=r.conversation_id
                 AND (b.created_at,b.id)<(r.created_at,r.id) ORDER BY b.created_at DESC,b.id DESC LIMIT 1) AS before
             FROM runs r JOIN run_requests q ON q.run_id=r.id
-            WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1)
-              AND (NOT $2 OR r.id=$1)
+            WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=t.target)
+              AND (NOT $2 OR r.id=t.target)
             ORDER BY r.created_at DESC,r.id DESC LIMIT 200)
          SELECT source,id,body,before,answers,m.run,(SELECT delivery IS NULL AND sprint_run IS NULL FROM runs WHERE runs.id=m.run)
          FROM (
@@ -134,31 +135,32 @@ async fn read_messages(db: &PgPool, run: Uuid, only_run: bool) -> sqlx::Result<V
               AND NOT EXISTS(SELECT FROM question_answers a WHERE a.run_id=own.id AND a.place='woke')
             UNION ALL SELECT 'input',i.id,i.body,NULL,NULL,i.created_at,i.run_id
             FROM run_inputs i JOIN runs r ON r.id=i.run_id
-            WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1) AND NOT i.passed_on AND NOT i.unspoken
+            WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=t.target) AND NOT i.passed_on AND NOT i.unspoken
               AND NOT EXISTS(SELECT FROM question_answers a WHERE a.id=i.id)
             UNION ALL SELECT 'question',q.id,concat_ws(E'\n',q.options->q.choice->>'label',nullif(q.comment,'')),q.body,NULL,
                 q.closed_at,coalesce(a.run_id,a.asked_run)
             FROM question_answers a JOIN questions q ON q.id=ANY(a.questions) AND q.submission=a.submission
             JOIN runs r ON r.id=coalesce(a.run_id,a.asked_run)
-            WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1)
+            WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=t.target)
               AND q.status='answered' AND NOT q.handed_back AND NOT a.passed_on
             UNION ALL SELECT 'answer',q.id,'',NULL,jsonb_build_object('fields',q.fields,'answers',q.answers),q.submitted_at,q.run_id
             FROM run_questions q
-            WHERE q.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1) AND q.answers IS NOT NULL
+            WHERE q.conversation_id=(SELECT conversation_id FROM runs WHERE id=t.target) AND q.answers IS NOT NULL
               AND NOT q.passed_on
-         ) m WHERE NOT $2 OR m.run=$1 ORDER BY created_at DESC LIMIT 400",
+         ) m WHERE NOT $2 OR m.run=t.target ORDER BY created_at DESC LIMIT 400) history",
     )
-    .bind(run)
+    .bind(runs)
     .bind(only_run)
     .fetch_all(db)
     .await?;
-    let offered = handoff::lines(db, run).await?;
+    let offered = handoff::lines(db, runs).await?;
     let mut all = Vec::new();
     for (source, id, body, before, answers, run, plain) in rows {
         let Some(answers) = answers else {
+            let lines = offered.get(if only_run { &run } else { &runs[0] });
             all.push(Message {
                 source: format!("{source}:{id}"),
-                text: launch::own_text(&body, &offered),
+                text: launch::own_text(&body, lines.map_or(&[], Vec::as_slice)),
                 before: before.unwrap_or_default(),
                 run,
                 plain,
@@ -290,6 +292,78 @@ async fn enabled(db: &PgPool) -> sqlx::Result<bool> {
         .await
 }
 
+/// The same switch and server key as chat capture.
+pub(crate) async fn review_enabled(db: &PgPool) -> bool {
+    sqlx::query_scalar(
+        "SELECT jev AND EXISTS(SELECT FROM vault_entries
+         WHERE kind=$1 AND project_id IS NULL AND sealed IS NOT NULL) FROM decision_settings",
+    )
+    .bind(jev::KIND)
+    .fetch_one(db)
+    .await
+    .unwrap_or(false)
+}
+
+/// Active choices for this project and feature. Only Jev sees the words
+/// behind them, and only from the run owner's own surviving messages.
+pub(crate) async fn review_decisions(
+    db: &PgPool,
+    project: Uuid,
+    run: Uuid,
+    login: &str,
+) -> sqlx::Result<Vec<Value>> {
+    let rows = sqlx::query_as::<_, (i32, String, String, bool, Db<Vec<Source>>, Option<String>)>(
+        "SELECT n.number,decision_title(d.body),d.body,d.later,d.sources,s.words
+         FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
+         JOIN runs r ON r.id=$2
+         LEFT JOIN decision_submissions s ON s.decision_id=d.id AND s.login=$3
+         WHERE d.project_id=$1 AND d.status='active' AND (
+            d.memory_feature=r.feature_id OR EXISTS(SELECT FROM feature_decisions f
+                WHERE f.decision_id=d.id AND f.feature_id=r.feature_id)
+            OR (d.memory_feature IS NULL AND NOT EXISTS(SELECT FROM feature_decisions f
+                WHERE f.decision_id=d.id)))
+         ORDER BY n.number",
+    )
+    .bind(project)
+    .bind(run)
+    .bind(login)
+    .fetch_all(db)
+    .await?;
+    let runs: Vec<_> = rows
+        .iter()
+        .flat_map(|r| r.4.iter().map(|s| s.run))
+        .collect();
+    let own = sqlx::query_scalar::<_, Uuid>(
+        "SELECT r.id FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         WHERE r.id=ANY($1) AND c.project_id=$2 AND c.owner_login=$3",
+    )
+    .bind(runs)
+    .bind(project)
+    .bind(login)
+    .fetch_all(db)
+    .await?;
+    let messages: std::collections::HashMap<_, _> = read_messages(db, &own, true)
+        .await?
+        .into_iter()
+        .map(|m| ((m.run, m.source), m.text))
+        .collect();
+    Ok(rows
+        .into_iter()
+        .map(|(number, title, body, later, Db(sources), quote)| {
+            let words: Vec<_> = quote
+                .iter()
+                .chain(
+                    sources
+                        .into_iter()
+                        .filter_map(|s| messages.get(&(s.run, s.message))),
+                )
+                .map(|text| jev::clip(text, 4000))
+                .collect();
+            json!({"number":number,"title":title,"body":body,"later":later,"words":words})
+        })
+        .collect())
+}
+
 async fn settings(State(app): State<App>, Extension(Operator(login)): Actor) -> Api {
     if login != LOCAL {
         return Err(denied());
@@ -407,7 +481,7 @@ async fn context(db: &PgPool, login: &str, source: &Source) -> sqlx::Result<Opti
     let Some(answer) = answer else {
         return Ok(None);
     };
-    let history = read_messages(db, source.run, true).await?;
+    let history = read_messages(db, &[source.run], true).await?;
     let Some(at) = history
         .iter()
         .position(|m| m.source == source.message && m.run == source.run)

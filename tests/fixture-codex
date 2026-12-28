@@ -959,6 +959,11 @@ else:
         (dest / "AGENTS.md").write_text("# Agent rules\n\n- Run `make test` before you finish.\n")
     answer = ("Fixed the arithmetic in `calculator.py`. The original checkout is untouched.\n\n"
               "[Read the notes](notes.md) · [Watch the clip](clip.webm) · [Inspect proof](proof.png) · [Open slides](slides.html)")
+if "CHECK_REUSE" in request:
+    assert "Added: path" in prompt
+    Path("new total.py").write_text("# Add totals.\ndef total(a, b): return a + b\n")
+    answer += "\nAdded: calculator.py — public sum route because the helper is internal."
+    answer += "\nAdded: new total.py - invoices have separate rounding."
 answer += lead_research + perm_note
 if "LIMIT_DEV_" in prompt and not readonly:
     if carried:

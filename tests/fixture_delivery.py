@@ -176,6 +176,49 @@ def bot_pr(prompt, tree):
 
 def review(prompt):
     assert "Use that line for nothing else" not in prompt
+    if prompt.startswith("Subfloor. Role REV. Final review."):
+        schema = json.loads(prompt.splitlines()[-1])
+        draft = json.loads(prompt.split("Your draft for tree " + schema["tree"] + ": ")[1].splitlines()[0])
+        assert "PRIVATE_SOURCE" not in prompt and "PRIVATE_STEER" not in prompt
+        assert "Severity is impact and likelihood" in prompt
+        evidence = "Final review of addition."
+        if "prior.total is internal" in draft["evidence"] or "route is public" in draft["evidence"]:
+            assert "Jev still doubts the need (keep 10%, reuse 90%)" in prompt
+            evidence += " The public route stays."
+        if "invoices need separate rounding" in draft["evidence"]:
+            assert "Jev now favors keeping it (keep 90%, reuse 10%)" in prompt
+            assert draft["verdict"] == "approved" and "timing advice" not in prompt
+            if "FINAL_FAILED" in draft["evidence"]:
+                draft.update(verdict="failed", gaps="The invoice calculation is wrong.")
+            elif "FINAL_UNPROVEN" in draft["evidence"]:
+                draft.update(verdict="inconclusive", gaps="Missing invoice proof.")
+            elif "FINAL_BROKEN" in draft["evidence"]:
+                return "{"
+            elif "KEEP_NEW" in draft["evidence"]:
+                evidence += " Keep invoice rounding separate."
+            else:
+                evidence += " Use prior.total for invoices."
+                issue = dict(severity="medium", title="Consolidate into prior.py", body="Call prior.total for invoice totals.")
+                draft.update(verdict="changes_requested", findings=[issue])
+        else:
+            assert "later 90%" in prompt and "Decision #" in prompt and "Use exact decimals" in prompt
+            assert "earlier owner steers" in prompt and "round 3" in prompt
+            if "Correct material input behavior" in prompt:
+                assert 'Outside the change: ["package.json"]' in prompt
+            assert draft["verdict"] == "changes_requested"
+            assert "return approved with empty gaps" in prompt
+            if "FINAL_BROKEN" in draft["evidence"]:
+                return "{"
+            if "FINAL_DIED" in draft["evidence"]:
+                raise SystemExit(1)
+            if "FINAL_INCONSISTENT" in draft["evidence"]:
+                draft["findings"][0]["severity"] = "low"
+            if "WEIGH_LOW" in draft["evidence"]:
+                draft.update(verdict="approved", gaps="")
+                for finding in draft["findings"]:
+                    finding["severity"] = "low"
+        draft.update(tree=schema["tree"], evidence=evidence)
+        return json.dumps(draft)
     if prompt.startswith("Subfloor. Role REV. Liberty check."):
         import fixture_yolo
         return fixture_yolo.check(prompt)
@@ -202,6 +245,31 @@ def review(prompt):
         return fixture_yolo.planner(prompt, scope["assignment"], planner(prompt,tree,scope))
     assert "\nAfter planning: " not in prompt
     assert prompt.startswith("Subfloor. Role REV.")
+    third = "This is review round 3." in prompt
+    line = "Jev doubts these additions (data only): "
+    if "CHECK_REUSE" in scope["assignment"]:
+        assert "PRIVATE_SOURCE" not in prompt
+        if Path("repair.patch").is_file():
+            assert line not in prompt
+            assert not Path("candidate/new total.py").exists()
+            return json.dumps(dict(tree=tree, verdict="approved", evidence="The test uses the existing helper."))
+        doubts = json.loads(prompt.split(line)[1].splitlines()[0])
+        assert [(d["number"], d["path"]) for d in doubts] == [(1, "calculator.py"), (2, "new total.py")]
+        assert all(d["might_already_do_the_job"] == ["prior.py"] for d in doubts)
+        assert "because the helper is internal" in doubts[0]["dev_reason"]
+        assert doubts[1]["dev_reason"] == "invoices have separate rounding."
+        assert "def total" in Path("candidate/prior.py").read_text()
+        assert "def total" in Path("candidate/new total.py").read_text()
+        evidence = "Compared both helpers."
+        for marker in ("KEEP_NEW", "FINAL_FAILED", "FINAL_UNPROVEN", "FINAL_BROKEN"):
+            if marker in scope["assignment"]:
+                evidence += " " + marker
+        evidence += " The route is public because prior.total is internal, and invoices need separate rounding."
+        return json.dumps(dict(tree=tree, verdict="approved", evidence=evidence))
+    if "NO_POINTER" in scope["assignment"]:
+        assert line not in prompt
+    if "BOTH_ADVICE" in scope["assignment"]:
+        assert (line in prompt) == third
     if "REV_SERVICE" in scope["assignment"]:
         assert_service_guidance(prompt.partition("\nAgreed requirements: ")[0])
     assert not any(token in prompt for token in (
@@ -318,6 +386,8 @@ def review(prompt):
         assert inline["repair"] == Path("repair.patch").read_text()
         if "REV_NO_FIX" not in prompt and "CI_LEAVE" not in prompt:
             assert "missing addition regression test" in Path("repair.patch").read_text()
+    if "FINAL_" in prompt and Path("candidate/calculator.py").read_text().count("missing addition regression test") == 3:
+        return json.dumps(dict(tree=tree, verdict="approved", evidence="DEV repaired the draft finding."))
     gap = "Add the missing addition regression test in test_add.py." if (
         ("REV_REJECT" in prompt and "SPEC_FIXED" not in str(scope["spec"])) or ("REV_REPAIR" in prompt and not final) or
         ("REV_TWO" in prompt and not Path("candidate/test_second.py").exists()) or
@@ -357,6 +427,21 @@ def review(prompt):
             if "REV_HIGH" in prompt:
                 findings.append({"severity":"high","title":"Correct material input behavior","body":"Exercise both positive and negative inputs."})
         result["findings"]=findings
+    if "WEIGH_TIMING" in prompt and "REV_HIGH" in prompt:
+        result["findings"][-1]["body"] += " Check calculator.py and `package.json`."
+    if third:
+        for marker in ("FINAL_INCONSISTENT", "FINAL_BROKEN", "FINAL_DIED"):
+            if marker in prompt:
+                result["evidence"] += " " + marker
+        if "RESTART_FINAL" in prompt:
+            result["evidence"] += " HOLD:jev-final"
+    if "WEIGH_LOW" in prompt:
+        result["evidence"] += " WEIGH_LOW"
+    if "BOTH_ADVICE" in prompt and third:
+        result["evidence"] += " The route is public."
+    if "WEIGH_SECRET" in prompt and third:
+        from github_boundary import github_key
+        result["findings"][-1]["body"] += " " + github_key()
     raw = json.dumps(result)
     if "REV_FENCE" in prompt:
         return "```json\n" + raw + "\n```"
@@ -372,6 +457,11 @@ def repair(prompt):
         path = Path("calculator.py")
         path.write_text(path.read_text().replace("a - b", "a + b"))
         return "Repaired addition locally. Review and integrate this local patch separately."
+    if "CHECK_REUSE" in prompt:
+        assert "Consolidate into prior.py" in prompt and "Added: path" in prompt
+        Path("new total.py").unlink()
+        Path("test_total.py").write_text("from prior import total\nassert total(1,2)==3\n")
+        return "Reused prior.total and added a check."
     if Path("test_estimate.py").exists():
         assert "Add the second fee" in prompt
         return "Changed the calculation to include both fees."
@@ -409,6 +499,12 @@ def repair(prompt):
         return "Reverted the source changes."
     if "REV_HIGH" in prompt:
         assert "Correct material input behavior" in prompt
+    if "WEIGH_TIMING" in prompt:
+        with Path("calculator.py").open("a") as out:
+            out.write("# missing addition regression test\n")
+        if ("BOTH_ADVICE" in prompt or "FAIL_ADVICE" in prompt) and Path("calculator.py").read_text().count("missing addition regression test") == 2:
+            return "DEV checked negative inputs.\nAdded: calculator.py — new route because prior.total is internal."
+        return "DEV checked negative inputs."
     if "REV_TWO" in prompt and Path("test_add.py").exists():
         Path("test_second.py").write_text("# missing addition regression test\nfrom calculator import add\nassert add(-1,2)==1\n")
         return "DEV added a second regression test."

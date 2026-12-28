@@ -1,5 +1,5 @@
-//! Ask Jev, TypeSafe's typed-decision model, about a new submission and
-//! its effect on each active item in the same scope (https://docs.typesafe.ai/api). Jev answers with
+//! Ask Jev, TypeSafe's typed-decision model, about decisions
+//! and delivery review (https://docs.typesafe.ai/api). Jev answers with
 //! probabilities over options this file lists; it writes nothing and decides
 //! nothing. Everything sent passes the same check as text for GitHub first.
 use crate::vault::{self, Error, detect, providers, proxy, scrub};
@@ -9,7 +9,7 @@ use std::{sync::OnceLock, time::Duration};
 use tokio::time::{Instant, sleep, timeout_at};
 
 /// Pinned: aliases move, and scores of two versions do not compare.
-pub(super) const MODEL: &str = "jev-1.16.0";
+pub(crate) const MODEL: &str = "jev-1.16.0";
 const UPSTREAM: &str = "https://api.typesafe.ai/v1/systemone";
 pub(super) const KIND: &str = "typesafe";
 /// All a turn ever waits for an answer, retries included.
@@ -18,11 +18,11 @@ const WAIT: Duration = Duration::from_secs(4);
 const BACKOFF: Duration = Duration::from_millis(300);
 /// The whole request. Jev reads 32k tokens for each question; this is under
 /// that even at two bytes a token.
-const MAX: usize = 48 * 1024;
+pub(crate) const MAX: usize = 48 * 1024;
 const MAX_ANSWER: usize = 64 * 1024;
 
 #[derive(Debug)]
-pub(super) enum Unjudged {
+pub(crate) enum Unjudged {
     NoKey,
     Rejected,
     Secret,
@@ -30,6 +30,14 @@ pub(super) enum Unjudged {
     Timeout,
     Unavailable,
 }
+
+impl std::fmt::Display for Unjudged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for Unjudged {}
 
 const THRESHOLD: f64 = 0.60;
 
@@ -49,7 +57,7 @@ pub(super) struct Judged {
     /// Offsets in Material.known, never ids supplied by the model.
     pub changes: Vec<usize>,
 }
-pub(super) fn clip(text: &str, max: usize) -> String {
+pub(crate) fn clip(text: &str, max: usize) -> String {
     let text = text.trim();
     if text.len() <= max {
         text.to_owned()
@@ -110,11 +118,11 @@ fn endpoint() -> &'static str {
 
 pub(super) async fn judge(material: &Material<'_>) -> Result<Judged, Unjudged> {
     let sent = request(material);
-    parse(&sent, &send(&sent).await?).ok_or(Unjudged::Unavailable)
+    parse(&sent, &send(&sent, WAIT).await?).ok_or(Unjudged::Unavailable)
 }
 
-async fn send(request: &Value) -> Result<Value, Unjudged> {
-    let until = Instant::now() + WAIT;
+async fn send(request: &Value, wait: Duration) -> Result<Value, Unjudged> {
+    let until = Instant::now() + wait;
     let mut limited = false;
     timeout_at(until, ask(request, until, &mut limited))
         .await
@@ -179,7 +187,7 @@ async fn ask(request: &Value, until: Instant, limited: &mut bool) -> Result<Valu
                     .and_then(|v| v.to_str().ok()?.trim().parse().ok())
                     .map(Duration::from_secs);
                 let wait = asked.unwrap_or(pause).max(pause);
-                if Instant::now() + wait >= until {
+                if wait >= until.saturating_duration_since(Instant::now()) {
                     return Err(Unjudged::Limited);
                 }
                 sleep(wait).await;
@@ -241,6 +249,112 @@ fn request(m: &Material<'_>) -> Value {
     }})
 }
 
+fn probabilities<'a>(
+    offered: &serde_json::Map<String, Value>,
+    answer: &'a Value,
+) -> Option<&'a serde_json::Map<String, Value>> {
+    let options = answer["probabilities"].as_object()?;
+    let mut total = 0.;
+    for (name, value) in options {
+        offered.get(name)?;
+        total += chance(value)?;
+    }
+    ((total - 1.).abs() <= 0.01).then_some(options)
+}
+
+/// Each review stage has minutes for paging. A slow page holds just
+/// one slot for up to twenty seconds, including retries.
+pub(crate) const REVIEW_WAIT: Duration = Duration::from_secs(180);
+
+/// Screen complete evidence before splitting it, including secrets which
+/// would straddle two requests. Each send still checks its own request.
+pub(crate) async fn screen(value: &Value) -> Result<(), Unjudged> {
+    let needles = scrub::complete().await.map_err(|_| Unjudged::NoKey)?;
+    if holds_secret(&needles, value, &value.to_string()) {
+        return Err(Unjudged::Secret);
+    }
+    Ok(())
+}
+
+fn split(value: Value) -> (Value, Value) {
+    let text = if let Value::String(s) = value {
+        s
+    } else {
+        value.to_string()
+    };
+    let (a, b) = text.split_at(text.floor_char_boundary(text.len() / 2));
+    (json!(a), json!(b))
+}
+
+pub(crate) fn fits(request: &Value) -> bool {
+    request.to_string().len() <= MAX
+}
+
+/// Keep lists of choices intact at item boundaries. Long evidence
+/// and findings can also span pages, after screening the whole text.
+pub(crate) fn pages(
+    subject: &Value,
+    data: &Value,
+    build: impl Fn(&Value, &Value) -> Value,
+) -> Vec<Value> {
+    let mut pages = Vec::new();
+    let mut pending = vec![(subject.clone(), data.clone())];
+    while let Some((subject, data)) = pending.pop() {
+        let request = build(&subject, &data);
+        if fits(&request) {
+            pages.push(request);
+        } else if let Some(items) = data.as_array().filter(|a| a.len() > 1) {
+            let (left, right) = items.split_at(items.len() / 2);
+            pending.push((subject.clone(), json!(right)));
+            pending.push((subject, json!(left)));
+        } else if subject.to_string().len() > data.to_string().len() {
+            let (left, right) = split(subject);
+            pending.push((right, data.clone()));
+            pending.push((left, data));
+        } else if !data.is_array() {
+            let (left, right) = split(data);
+            pending.push((subject.clone(), right));
+            pending.push((subject, left));
+        }
+    }
+    pages
+}
+
+/// Keep completed pages in input order even if another page fails or
+/// the stage runs out of time. Dropping the stream cancels pending calls.
+pub(crate) async fn review<T>(requests: Vec<(T, Value)>, until: Instant) -> Vec<(T, Value, Value)> {
+    use futures_util::{StreamExt, stream};
+    let mut calls = stream::iter(requests.into_iter().enumerate())
+        .map(|(i, (tag, mut request))| async move {
+            let answer = choices(&request).await.ok()?;
+            Some((i, (tag, request["state"].take(), answer)))
+        })
+        .buffer_unordered(4);
+    let mut done = Vec::new();
+    while let Ok(Some(page)) = timeout_at(until, calls.next()).await {
+        if let Some(page) = page {
+            done.push(page);
+        }
+    }
+    done.sort_unstable_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
+/// Only the probabilities of listed choices may come back into a prompt.
+async fn choices(request: &Value) -> Result<Value, Unjudged> {
+    let reply = send(request, Duration::from_secs(20)).await?;
+    let mut scores = json!({});
+    for (name, q) in request["questions"]
+        .as_object()
+        .ok_or(Unjudged::Unavailable)?
+    {
+        let offered = q["criteria"].as_object().ok_or(Unjudged::Unavailable)?;
+        let p = probabilities(offered, &reply["answers"][name]).ok_or(Unjudged::Unavailable)?;
+        scores[name] = Value::Object(p.clone());
+    }
+    Ok(scores)
+}
+
 fn parse(sent: &Value, answer: &Value) -> Option<Judged> {
     let answers = &answer["answers"];
     let impact = chance(&answers["lasting"]["noul"])?;
@@ -255,15 +369,7 @@ fn parse(sent: &Value, answer: &Value) -> Option<Judged> {
     {
         let key = item["id"].as_str()?;
         let offered = sent["questions"][key]["criteria"].as_object()?;
-        let options = answers[key]["probabilities"].as_object()?;
-        let mut total = 0.;
-        for (name, value) in options {
-            offered.get(name)?;
-            total += chance(value)?;
-        }
-        if (total - 1.).abs() > 0.01 {
-            return None;
-        }
+        let options = probabilities(offered, &answers[key])?;
         if options
             .get("changes")
             .and_then(chance)

@@ -180,6 +180,9 @@ struct Round {
 /// The most DEV work units one planned sprint may have.
 pub(crate) const MAX_UNITS: u8 = 10;
 
+const REPAIR: &str = "\n\n### DEV repair\n\n";
+const ADDITIONS: &str = "\nIn your hand-in list each new service, module, screen element, animation, table, route, setting or dependency from this turn on its own line. Write ‘Added: path — what it is and why existing code could not be changed instead’. Keep it public.\n";
+
 fn one() -> u8 {
     1
 }
@@ -770,7 +773,14 @@ impl Sprint<'_> {
     /// What every role of this work is held to. A long spec, task or report
     /// goes in short, with the place of the whole.
     async fn scope(&self, job: &Job) -> Result<String> {
-        let lean = |value| crate::full::lean(job.full.as_ref(), value);
+        Ok(self.requirements(Some(job)).await?.to_string())
+    }
+
+    async fn requirements(&self, job: Option<&Job>) -> Result<Value> {
+        let lean = |value| match job {
+            Some(job) => crate::full::lean(job.full.as_ref(), value),
+            None => value,
+        };
         let updates = self.updates().await?;
         let all: Vec<_> = updates.iter().map(|(body, _)| body).collect();
         let repair: Vec<_> = updates
@@ -792,7 +802,7 @@ impl Sprint<'_> {
         if let Some(corrections) = self.corrections().await? {
             scope["spec_corrections"] = corrections;
         }
-        Ok(scope.to_string())
+        Ok(scope)
     }
 
     async fn record(
@@ -997,6 +1007,9 @@ impl Sprint<'_> {
         if let Some(questions) = &job.questions {
             questions.waits(true);
         }
+        if crate::decisions::review_enabled(&self.app.db).await {
+            job.prompt += ADDITIONS;
+        }
         let mut first =
             jobs::dispatch(self.app, self.id, self.login, job, Phase::Develop, stop).await?;
         // What it asked and still waits for: the answers, or after ten
@@ -1187,10 +1200,7 @@ Major findings: {findings}
             reason.as_deref(),
         )
         .await?;
-        result.answer = format!(
-            "{}\n\n### DEV repair\n\n{}",
-            candidate.answer, result.answer
-        );
+        result.answer = format!("{}{REPAIR}{}", candidate.answer, result.answer);
         Ok(result)
     }
 }

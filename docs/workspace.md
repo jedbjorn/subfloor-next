@@ -201,6 +201,10 @@ The server owner can enable **Global settings → Server → Decisions → Use J
 - **Private preferences** take effect automatically. Chat shows **Preference logged**. Open **Decisions → My preferences** to see yours. Your preferences leave project rules and settings unchanged.
 - **Feedback is optional.** On **Decisions**, admins can mark an active shared decision **Useful** or **Reject** it. You can do the same for your own preferences. Rejecting a current item retires it immediately. Jev uses recent feedback to judge future submissions. To change the wording, tell the agent what changed in chat.
 
+The same setting lets Jev question new additions from the first review. TypeSafe receives DEV’s reasons, paths and first comments from similar files, and project and feature decisions with your available source messages. For additions Jev questions, it also receives REV’s case and replies once. REV decides. The host discards the candidate list.
+
+From review round 3, Jev can also advise REV on timing. TypeSafe receives the findings, requirements, spec, project and feature decisions, your own available source messages and earlier accepted steers in this project, check and Live drive results, DEV’s report and review history. It also learns which files a finding names outside the change. The host checks for secrets first. Only REV decides what to fix.
+
 Jev checks each submission against the current items in its scope. It skips choices that add nothing or have low scores for lasting impact or accuracy. At 60% confidence or higher that a new choice changes an earlier one, the research model writes a single updated statement in one pass. It receives the affected statements and, where available, your own source messages with one message on either side. Other members’ private chats stay private.
 
 For example, “Archive finished chats” followed by “Keep unread results visible” could become “Archive finished chats only after all results have been read.” The originals stay current until the replacement takes effect. If the rewrite fails, they stay in place. A **Later** decision guides planning for future work.

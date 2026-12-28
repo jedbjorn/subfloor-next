@@ -2113,9 +2113,10 @@ def exercise(root):
         import exposure
         exposure.check(sys.modules[__name__], project, fresh)
         return
-    if {"--decision-learning", "--decision-review"} & set(sys.argv):
+    if {"--decision-learning", "--decision-review", "--review-advice"} & set(sys.argv):
         import decision_learning
-        decision_learning.check(sys.modules[__name__], project, fresh, review="--decision-review" in sys.argv)
+        decision_learning.check(sys.modules[__name__], project, fresh, review="--decision-review" in sys.argv,
+                                advice="--review-advice" in sys.argv)
         return
     if "--vault-ui" in sys.argv:
         import vault_ui
@@ -2528,7 +2529,7 @@ if __name__=="__main__":
     if role_handoff_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role handoff fixture separately.")
     vault_test = bool(set(sys.argv) & {"--vault", "--vault-ui", "--attention-ui", "--research", "--research-ui", "--research-views",
-                                       "--exposure", "--decision-learning", "--decision-review"})
+                                       "--exposure", "--decision-learning", "--decision-review", "--review-advice"})
     if vault_test and len(sys.argv) != 2:
         sys.exit("Run the disposable vault fixture separately.")
     teammates_test = "--teammates" in sys.argv or "--teammates-ui" in sys.argv

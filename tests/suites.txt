@@ -18,6 +18,7 @@ limits
 parallel
 decision-learning
 decision-review
+review-advice
 merge
 compaction
 testbox
