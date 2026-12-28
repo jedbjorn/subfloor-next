@@ -489,21 +489,33 @@ def checks(w, h):
     # Also with the project's test files there.
     test_files.put(h, w.pid, "input.txt", b"made-up input")
     read = 'test -r "$SF_TEST_FILES/input.txt"\n'
-    for name, extra in (
-            ("stopped-check", {"verify": read + write("stopped-check") + "\nsleep 60", "live_drive": ""}),
-            ("stopped-drive", {"verify": h.CHECK, "live_drive": read + write("stopped-drive") + "\nsleep 60"})):
-        configure(**extra)
-        run = w.api(w.url + "/runs", {"kind": "build", "prompt": "Exercise the calculator",
-                                      "live_drive": bool(extra["live_drive"]), "feature_id": w.cards["Measured"],
-                                      "selection": {"provider": "claude", "workload": "medium", "model": "sonnet"},
-                                      "reviewer": {"provider": "codex", "workload": "big", "model": "standard"}})
-        end = h.time.monotonic() + 90
-        while not list(h.state.rglob(name + ".md")):
-            assert h.time.monotonic() < end, "It wrote nothing: " + name
-            h.time.sleep(.2)
-        w.api(f"runs/{run['id']}/cancel", {})
-        w.until(f"SELECT count(*) FROM benchmarks WHERE name='{name}'", "1")
-        assert w.ended(run)["status"] == "cancelled"
+    # Keep the first evidence write in flight across the runner's 500ms
+    # cancellation poll, before the result's foreign key can lock the run.
+    h.sql("""CREATE FUNCTION delay_stopped_benchmark() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN PERFORM pg_sleep(1.5); RETURN NEW; END $$;
+             CREATE TRIGGER delay_stopped_benchmark BEFORE INSERT ON benchmarks
+                FOR EACH ROW WHEN (NEW.name='stopped-check') EXECUTE FUNCTION delay_stopped_benchmark()""")
+    try:
+        for name, extra in (
+                ("stopped-check", {"verify": read + write("stopped-check") + "\nsleep 60", "live_drive": ""}),
+                ("stopped-drive", {"verify": h.CHECK, "live_drive": read + write("stopped-drive") + "\nsleep 60"})):
+            configure(**extra)
+            run = w.api(w.url + "/runs", {"kind": "build", "prompt": "Exercise the calculator",
+                                          "live_drive": bool(extra["live_drive"]), "feature_id": w.cards["Measured"],
+                                          "selection": {"provider": "claude", "workload": "medium", "model": "sonnet"},
+                                          "reviewer": {"provider": "codex", "workload": "big", "model": "standard"}})
+            body = f"# {name}\n\n12 ms"
+            end = h.time.monotonic() + 90
+            while not any(path.read_text().strip() == body for path in h.state.rglob(name + ".md")):
+                assert h.time.monotonic() < end, "It wrote nothing: " + name
+                h.time.sleep(.2)
+            w.api(f"runs/{run['id']}/cancel", {})
+            w.until(f"SELECT count(*) FROM benchmarks WHERE name='{name}'", "1")
+            assert h.sql(f"SELECT r.body FROM benchmarks b JOIN benchmark_runs r ON r.benchmark_id=b.id "
+                         f"WHERE b.name='{name}' AND r.run_id='{run['id']}'") == body
+            assert w.ended(run)["status"] == "cancelled"
+    finally:
+        h.sql("DROP TRIGGER delay_stopped_benchmark ON benchmarks; DROP FUNCTION delay_stopped_benchmark()")
     configure(verify=h.CHECK, live_drive="")
     w.api(f"{w.url}/test-files?path=input.txt", {}, method="DELETE")
     print("✓ What a check and a Live drive measured is read from the copy they ran in, also when "

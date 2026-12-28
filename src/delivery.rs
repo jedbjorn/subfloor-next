@@ -404,14 +404,16 @@ pub(crate) struct Sprint<'a> {
 // way round, an answer or a removed member can deadlock with a poll, and the
 // one PostgreSQL gives up on can be the work.
 macro_rules! current_query {
-    ($project:literal) => {
+    ($project:literal, $cancel:literal) => {
         concat!(
-            "SELECT a.event_pin FROM runs r JOIN conversations c ON r.conversation_id=c.id
+            "SELECT a.event_pin,r.cancel_requested FROM runs r JOIN conversations c ON r.conversation_id=c.id
     JOIN projects p ON p.id=c.project_id
     JOIN members m ON m.project_id=p.id AND m.login=c.owner_login
     JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
     LEFT JOIN current_maintenance a ON a.run_id=r.id AND r.delivery->>'maintenance_base' IS NOT NULL
-    WHERE r.id=$1 AND r.status='running' AND NOT r.cancel_requested
+    WHERE r.id=$1 AND r.status='running'",
+            $cancel,
+            "
       AND (r.delivery->>'maintenance_base' IS NULL OR a.run_id IS NOT NULL)
       -- Merged work only needs its conclusion: nothing is checked or built any more.
       AND (r.delivery->>'merged' IS NOT NULL OR (
@@ -427,12 +429,18 @@ macro_rules! current_query {
         )
     };
 }
-const CURRENT: &str = current_query!("FOR SHARE");
-const PUBLISH: &str = current_query!("FOR NO KEY UPDATE");
+const CURRENT: &str = current_query!("FOR SHARE", " AND NOT r.cancel_requested");
+const MONITOR: &str = current_query!("FOR SHARE", "");
+const PUBLISH: &str = current_query!("FOR NO KEY UPDATE", " AND NOT r.cancel_requested");
 const STALE: &str = "Project access, decisions or dev settings changed. Inspect the worktree and run a fresh check.";
 
 pub(crate) async fn current(app: &App, id: Uuid) -> Result<()> {
-    check_current(app, &app.db, id, CURRENT).await
+    check_current(app, &app.db, id, CURRENT).await.map(drop)
+}
+
+/// Read cancellation alongside the active grants so the runner can finish stopping.
+pub(crate) async fn cancellation(app: &App, id: Uuid) -> Result<bool> {
+    check_current(app, &app.db, id, MONITOR).await
 }
 
 /// In a publication's transaction: hold the run, its grants and the target
@@ -442,7 +450,7 @@ pub(crate) async fn lock_current<'e>(
     db: impl sqlx::PgExecutor<'e>,
     id: Uuid,
 ) -> Result<()> {
-    check_current(app, db, id, PUBLISH).await
+    check_current(app, db, id, PUBLISH).await.map(drop)
 }
 
 async fn check_current<'e>(
@@ -450,8 +458,8 @@ async fn check_current<'e>(
     db: impl sqlx::PgExecutor<'e>,
     id: Uuid,
     query: &'static str,
-) -> Result<()> {
-    let pin = sqlx::query_scalar::<_, Option<Vec<u8>>>(query)
+) -> Result<bool> {
+    let (pin, cancelled) = sqlx::query_as::<_, (Option<Vec<u8>>, bool)>(query)
         .bind(id)
         .fetch_optional(db)
         .await?
@@ -462,7 +470,7 @@ async fn check_current<'e>(
             "The approved GitHub event profile changed. Review the project before retrying."
         );
     }
-    Ok(())
+    Ok(cancelled)
 }
 
 impl Plan {

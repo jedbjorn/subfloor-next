@@ -1905,7 +1905,11 @@ async fn dispatch_inner(
                         }
                     }
                     if reviewed || job.named_checks.is_some() {
-                        crate::delivery::current(app, id).await?;
+                        if crate::delivery::cancellation(app, id).await? {
+                            // The runner stops the check and records its evidence before returning.
+                            let _ = cancel.send(true);
+                            break Ok(());
+                        }
                         if model_step
                             && sqlx::query_scalar::<_, bool>(
                                 "SELECT switch_requested IS NOT NULL FROM runs WHERE id=$1",
