@@ -2734,6 +2734,8 @@ if __name__=="__main__":
             import dependabot
             env.update(SF_GH=str(Path(tmp)/"fixture-dependabot"), GH_CONFIG_DIR=str(Path(tmp)/"gh"))
             dependabot.install(sys.modules[__name__])
+            if "--acceptance-ui" in sys.argv:
+                env["SF_PR_WATCH_SCALE"]="0.01"  # Let the worktree worker see local integration promptly.
             if event_test or maintenance_pr_test:
                 import event_intake
                 event_intake.install(sys.modules[__name__])

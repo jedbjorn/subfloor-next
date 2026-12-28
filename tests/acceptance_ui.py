@@ -8,6 +8,27 @@ import acceptance_pr
 import github_pr
 import notify
 from git_handoff import git, snapshot
+from pr_watch import until
+
+
+def quiet_snapshot(repo):
+    # The worker drops the integrated sprint's ref after tidying its worktrees.
+    # Two equal snapshots alone could both fall before its next pass.
+    until(lambda: not git(repo, "for-each-ref", "refs/subfloor/sprint"), what="sprint cleanup")
+    previous = None
+
+    def settled():
+        nonlocal previous
+        try:
+            current = snapshot(repo)
+        except FileNotFoundError:
+            previous = None
+            return None
+        if current == previous:
+            return current
+        previous = current
+
+    return until(settled, step=.1, what="a quiet repository")
 
 
 def exercise(h, project, other):
@@ -20,7 +41,7 @@ def exercise(h, project, other):
         approved = run["delivery"]["rounds"][-1]
         args = {"project": pid, "run": run["id"], "commit": commit, "owner": h.OWNER, "member": h.USER,
                 "repo": str(h.repo), "tree": approved["tree"], "base": approved["base"], **options}
-        before = snapshot(h.repo)
+        before = quiet_snapshot(h.repo)
         subprocess.run(["node", "tests/acceptance.mjs", str(h.port), phase, json.dumps(args)], check=True)
         after = snapshot(h.repo)
         assert before == after, sorted(str(p) for p in before.keys() | after.keys() if before.get(p) != after.get(p))
