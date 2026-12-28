@@ -93,9 +93,11 @@ def rolling_ubuntu_recheck(box, root):
     fake = {
         "dpkg-query": """case "$*" in *fwupd) echo installed ;; *) printf 'fwupd 1.9\ntailscale 1.80\n' ;; esac""",
         "id": """[ "$*" = "-u" ] && { echo 1000; exit 0; }; exec /usr/bin/id "$@" """,
-        "find": """[ "$2" = -xdev ] || exec /usr/bin/find "$@"
+        "find": r"""[ "$2" = -xdev ] || exec /usr/bin/find "$@"
 format=$(printf %s "$4" | sed 's/%U:%G/0:0/')
-exec /usr/bin/find "$1" -xdev -printf "$format"
+man_format=$(printf %s "$4" | sed 's/%U:%G/6:12/')
+exec /usr/bin/find "$1" -xdev \( -path "$SF_BOX_ROOT/var/cache/man" -o \
+    -path "$SF_BOX_ROOT/var/cache/man/*" \) -printf "$man_format" -o -printf "$format"
 """,
     }
     for name, script in fake.items():
@@ -139,6 +141,9 @@ fi
     existing_stamps = [
         stamp.with_name("stamp-fstrim.timer"),
         stamp.with_name("stamp-apt-daily-upgrade.timer"),
+        stamp.with_name("stamp-man-db.timer"),
+        stamp.with_name("stamp-e2scrub_all.timer"),
+        stamp.with_name("stamp-update-notifier-motd.timer"),
         root / "var/lib/apt/periodic/upgrade-stamp",
         root / "var/lib/apt/periodic/unattended-upgrades-stamp",
     ]
@@ -150,6 +155,21 @@ fi
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
         path.chmod(0o644)
+
+    stock_tag = (
+        b"Signature: 8a477f597d28d172789f06886806bc55\n"
+        b"# This file is a cache directory tag created by man-db.\n"
+        b"# For information about cache directory tags, see:\n"
+        b"#\thttp://www.brynosaurus.com/cachedir/\n"
+    )
+    man = root / "var/cache/man"
+    man_tags = [man / "CACHEDIR.TAG", man / "pt_BR/CACHEDIR.TAG"]
+    for path in man_tags:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(stock_tag)
+        path.chmod(0o644)
+    (man / "en").mkdir()
+    (man / "de").mkdir()
 
     # Procfs models the host check, its own SSH chain and other guest work.
     proc = root / "proc"
@@ -196,7 +216,7 @@ fi
              INSERT INTO box_events(machine_id,kind,detail)
              VALUES ('{box.machine}','released','{{"result":"needs_look","uncertain":true}}')""")
     stamp.touch()
-    for path in existing_stamps:
+    for path in existing_stamps + man_tags:
         path.touch()
     cache.write_text("after refreshed Ubuntu package metadata")
     for folder in private:
@@ -241,7 +261,7 @@ fi
     cache.write_text("next refresh")
     for path in fwupd_metadata:
         path.write_text("firmware metadata after refresh")
-    for path in existing_stamps:
+    for path in existing_stamps + man_tags:
         path.touch()
     private_file = private[0] / "tmp" / "unknown"
     private_file.touch()
@@ -263,10 +283,9 @@ fi
     assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/lib/apt"]
     extra_stamp.unlink()
 
-    for path, scope in zip(fwupd_metadata + existing_stamps, [
-        "/var/cache/fwupd", "/var/lib/fwupd", "/var/lib/fwupd",
-        "/var/lib/systemd", "/var/lib/systemd", "/var/lib/apt", "/var/lib/apt",
-    ]):
+    records = fwupd_metadata + existing_stamps + man_tags
+    for path in records:
+        scope = "/" + "/".join(path.relative_to(root).parts[:3])
         outside = root / "fake-state/saved-record"
         outside.hardlink_to(path)
         recheck(False)
@@ -281,6 +300,30 @@ fi
             recheck(False)
             assert f"path changed: {scope}" in box.owner()["box"]["look"]["residue"]
             path.write_text("")
+
+    invalid_tag = man_tags[1]
+    invalid_tag.write_bytes(b"X" + stock_tag[1:])
+    recheck(False)
+    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/cache/man"]
+    invalid_tag.write_bytes(stock_tag)
+    invalid_tag.parent.chmod(0o777)
+    recheck(False)
+    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/cache/man"]
+    invalid_tag.parent.chmod(0o755)
+    outside_tag = root / "fake-state/stock-tag"
+    outside_tag.write_bytes(stock_tag)
+    invalid_tag.unlink()
+    invalid_tag.symlink_to(outside_tag)
+    recheck(False)
+    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/cache/man"]
+    invalid_tag.unlink()
+    invalid_tag.write_bytes(stock_tag)
+    for location in ("de/CACHEDIR.TAG", "en/CACHEDIR.TAG", "pt_BR/unexplained"):
+        extra_tag = man / location
+        extra_tag.write_bytes(stock_tag)
+        recheck(False)
+        assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/cache/man"]
+        extra_tag.unlink()
 
     # A local unit override means the firmware files no longer qualify.
     stock_unit = systemctl.read_text()

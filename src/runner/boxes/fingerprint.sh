@@ -199,13 +199,82 @@ case "$os_release" in
         ;;
 esac
 
+# Bind the stock man-db tag bytes to the inode, change time and parents
+# seen by the metadata walk. The probe never runs as root or follows links.
+man_tags() {
+    /usr/bin/python3 -IS - "${R:-/}" <<'MAN_TAGS'
+from contextlib import ExitStack
+from hashlib import sha256
+import os, stat, sys
+
+DIRECTORY = os.O_DIRECTORY | os.O_NOFOLLOW
+TAG = "CACHEDIR.TAG"
+DIGEST = "8b55d7cbbc76e617005d85c23c06a52019a10c6a622a0a43287c198b6f6f2100"
+LOCALES = "cs da de es fi fr hr hu id it ja ko nl pl pt pt_BR ro ru sl sr sv tr uk zh_CN zh_TW".split()
+
+
+def descriptor(stack, name, flags, parent=None):
+    fd = os.open(name, flags, dir_fd=parent)
+    stack.callback(os.close, fd)
+    return fd
+
+
+def tag_receipt(parent, device):
+    with ExitStack() as stack:
+        # O_PATH pins the node so a swap cannot turn a tag read into an
+        # open on a symlink, FIFO or device.
+        node = descriptor(stack, TAG, os.O_PATH | os.O_NOFOLLOW, parent)
+        info = os.fstat(node)
+        if (info.st_dev != device or info.st_nlink != 1 or info.st_size != 190
+                or info.st_mode != (stat.S_IFREG | 0o644)):
+            return None
+        fd = descriptor(stack, f"/proc/self/fd/{node}", os.O_RDONLY)
+        content = os.read(fd, 191)
+        end = os.fstat(fd)
+        if end.st_ctime_ns != info.st_ctime_ns or sha256(content).hexdigest() != DIGEST:
+            return None
+        seconds, nanos = divmod(info.st_ctime_ns, 1_000_000_000)
+        return f"{device} {info.st_ino} {seconds}.{nanos:09d}0"
+
+
+if os.geteuid() == 0:
+    sys.exit(0)
+
+try:
+    with ExitStack() as chain:
+        root = descriptor(chain, sys.argv[1], DIRECTORY)
+        var = descriptor(chain, "var", DIRECTORY, root)
+        cache = descriptor(chain, "cache", DIRECTORY, var)
+        man = descriptor(chain, "man", DIRECTORY, cache)
+        cache_info, man_info = map(os.fstat, (cache, man))
+        if cache_info.st_dev != man_info.st_dev:
+            sys.exit(0)
+        for locale in ["", *LOCALES]:
+            try:
+                with ExitStack() as folder:
+                    parent = descriptor(folder, locale, DIRECTORY, man) if locale else man
+                    parent_info = os.fstat(parent)
+                    if parent_info.st_dev != cache_info.st_dev:
+                        continue
+                    receipt = tag_receipt(parent, cache_info.st_dev)
+                    if receipt:
+                        name = f"man/{locale}/{TAG}" if locale else f"man/{TAG}"
+                        sys.stdout.write(f"man-tag {receipt} {cache_info.st_ino} {man_info.st_ino} "
+                                         f"{parent_info.st_ino} {name}\0")
+            except OSError:
+                continue
+except OSError:
+    pass
+MAN_TAGS
+}
+
 # One metadata digest per entry under each watched root. Never accept a
 # partial walk (including an unsupported find) as an empty inventory.
 walk() {
     if [ "$(uname -s)" = Darwin ]; then
         $S find -H "$1" -xdev -exec stat -f '%Sp %z %Fc %N' {} +
     else
-        $S find "$1" -xdev -printf '%M:%U:%G:%n %s %C@ %D %p\0'
+        $S find "$1" -xdev -printf '%M:%U:%G:%n %s %C@ %D %i %p\0'
     fi
 }
 digest() {
@@ -218,7 +287,10 @@ digest() {
     fi
     linux=""
     [ "$(uname -s)" = Darwin ] || linux=1
-    { walk "$root" && { [ -z "$linux" ] && echo complete || printf 'complete\0'; }; } 2>/dev/null \
+    {
+        if [ -n "$ubuntu" ] && [ "$root" = "$R/var/cache" ]; then man_tags; fi
+        walk "$root" && { [ -z "$linux" ] && echo complete || printf 'complete\0'; }
+    } 2>/dev/null \
         | awk -v root="$root" -v r="$R" -v h="$H" -v config="$config" -v linux="$linux" \
               -v ubuntu="$ubuntu" -v boot="$boot" -v fwupd="$fwupd" '
             BEGIN { if (linux) RS = "\0" }
@@ -227,7 +299,7 @@ digest() {
                     proof_dev[name] == root_dev
             }
             function tracking(top) {
-                return ubuntu && ((root == r "/var/cache" && top ~ /^(apt|fwupd|motd-news|swcatalog)$/) ||
+                return ubuntu && ((root == r "/var/cache" && top ~ /^(apt|fwupd|man|motd-news|swcatalog)$/) ||
                     (root == r "/var/lib" && top ~ /^(PackageKit|apt|fwupd|logrotate|systemd|ubuntu-advantage)$/) ||
                     ((root == r "/tmp" || root == r "/var/tmp") &&
                      top ~ /^systemd-private-.*-fwupd[.]service-/))
@@ -243,10 +315,27 @@ digest() {
             function existing_stamp(name) {
                 return name == "systemd/timers/stamp-fstrim.timer" ||
                     name == "systemd/timers/stamp-apt-daily-upgrade.timer" ||
+                    name == "systemd/timers/stamp-man-db.timer" ||
+                    name == "systemd/timers/stamp-e2scrub_all.timer" ||
+                    name == "systemd/timers/stamp-update-notifier-motd.timer" ||
                     name == "apt/periodic/upgrade-stamp" ||
                     name == "apt/periodic/unattended-upgrades-stamp"
             }
+            function stock_man_tag(name, mode, size, parent, receipt) {
+                if (mode != "-rw-r--r--:6:12:1" || size != 190 ||
+                    !directory("", "drwxr-xr-x") ||
+                    proof_mode["man"] !~ /^drwxr-xr-x:6:12:[0-9]+$/) return 0
+                parent = name; sub(/\/CACHEDIR[.]TAG$/, "", parent)
+                if (proof_mode[parent] !~ /^drwxr-xr-x:6:12:[0-9]+$/ ||
+                    proof_dev[parent] != root_dev || proof_dev["man"] != root_dev) return 0
+                receipt = proof_dev[name] " " proof_inode[name] " " proof_time[name] " " \
+                    proof_inode[""] " " proof_inode["man"] " " proof_inode[parent]
+                return (name in man_receipts) && man_receipts[name] == receipt
+            }
             function safe_record(name, mode, size) {
+                if (root == r "/var/cache" && name ~ /^man\/(.*\/)?CACHEDIR[.]TAG$/) {
+                    return stock_man_tag(name, mode, size)
+                }
                 if (proof_dev[name] != root_dev || !parents_safe(name)) return 0
                 if (root == r "/var/cache" && mode == "-rw-r--r--:0:0:1") {
                     if (name == "fwupd/devices.json") return size == 0
@@ -296,9 +385,16 @@ digest() {
                     dir_mode, proof_size[name], proof_time[name], proof_dev[name]
             }
             $0 == "complete" { complete=1; next }
+            $1 == "man-tag" {
+                man_receipts[$8] = $2 " " $3 " " $4 " " $5 " " $6 " " $7
+                next
+            }
             { size = $2; mt = $3; p = substr($0, length($1) + length($2) + length($3) + 4)
-              if (linux) { dev = $4; p = substr(p, length(dev) + 2) }
-              if (p == root) { root_dev = dev; proof_dev[""] = dev; proof_mode[""] = $1; next }
+              if (linux) { dev = $4; inode = $5; p = substr(p, length(dev) + length(inode) + 3) }
+              if (p == root) {
+                  root_dev = dev; proof_dev[""] = dev; proof_mode[""] = $1; proof_inode[""] = inode
+                  next
+              }
               if (index(p, root "/") != 1 || (linux && p ~ /[[:cntrl:]]/)) { invalid=1; next }
               if (config == "empty" && p == h "/.config") next
               if (config != "" && index(p, h "/.config/") == 1) next
@@ -316,6 +412,7 @@ digest() {
                   proof_size[rel] = size
                   proof_time[rel] = mt
                   proof_dev[rel] = dev
+                  proof_inode[rel] = inode
               }
               # fwupd can refresh two empty records while the box is idle.
               # Keep counting both, including their mode, owner, link count
