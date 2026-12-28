@@ -153,7 +153,7 @@ try {
   await button('Chats', draft).click()
   await button('Ask', draft).click()
   assert(await button('Send message', draft).isEnabled())
-  await button('ADM', draft).click()
+  await draft.locator('.rail').getByRole('button', { name: /^ADM\b/ }).click()
   await message(draft).fill('Which check is saved?')
   assert(await button('Send message', draft).isEnabled())
   await draft.goto(ownerURL + '&conversation=' + live)

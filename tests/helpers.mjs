@@ -121,7 +121,7 @@ try {
   await button('Build').click()
   assert.equal(await mixed.getAttribute('aria-pressed'), 'false')
   await authorize(/Quick fix/)
-  await page.locator('.rail').getByRole('button', {name:'ADM', exact:true}).click()
+  await page.locator('.rail').getByRole('button', {name: /^ADM\b/}).click()
   await button('Ask another role').click()
   assert(page.url().includes(source))
   await button('DEV', page.getByRole('dialog', { name: 'Ask another role' })).click()
