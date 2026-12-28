@@ -136,13 +136,20 @@ fi
         root / "var/lib/fwupd/metadata/lvfs/firmware.xml.zst",
         root / "var/lib/fwupd/metadata/lvfs/firmware.xml.zst.jcat",
     ]
-    fstrim = stamp.with_name("stamp-fstrim.timer")
+    existing_stamps = [
+        stamp.with_name("stamp-fstrim.timer"),
+        stamp.with_name("stamp-apt-daily-upgrade.timer"),
+        root / "var/lib/apt/periodic/upgrade-stamp",
+        root / "var/lib/apt/periodic/unattended-upgrades-stamp",
+    ]
     for path in fwupd_metadata:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("firmware metadata before refresh")
         path.chmod(0o644)
-    fstrim.touch()
-    fstrim.chmod(0o644)
+    for path in existing_stamps:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        path.chmod(0o644)
 
     # Procfs models the host check, its own SSH chain and other guest work.
     proc = root / "proc"
@@ -189,6 +196,8 @@ fi
              INSERT INTO box_events(machine_id,kind,detail)
              VALUES ('{box.machine}','released','{{"result":"needs_look","uncertain":true}}')""")
     stamp.touch()
+    for path in existing_stamps:
+        path.touch()
     cache.write_text("after refreshed Ubuntu package metadata")
     for folder in private:
         shutil.rmtree(folder)
@@ -232,7 +241,8 @@ fi
     cache.write_text("next refresh")
     for path in fwupd_metadata:
         path.write_text("firmware metadata after refresh")
-    fstrim.touch()
+    for path in existing_stamps:
+        path.touch()
     private_file = private[0] / "tmp" / "unknown"
     private_file.touch()
     sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,
@@ -247,8 +257,15 @@ fi
     assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/lib/fwupd"]
     extra_firmware.unlink()
 
-    for path, scope in zip(fwupd_metadata + [fstrim], [
-        "/var/cache/fwupd", "/var/lib/fwupd", "/var/lib/fwupd", "/var/lib/systemd",
+    extra_stamp = existing_stamps[-1].with_name("unattended-upgrades-extra-stamp")
+    extra_stamp.touch()
+    recheck(False)
+    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/lib/apt"]
+    extra_stamp.unlink()
+
+    for path, scope in zip(fwupd_metadata + existing_stamps, [
+        "/var/cache/fwupd", "/var/lib/fwupd", "/var/lib/fwupd",
+        "/var/lib/systemd", "/var/lib/systemd", "/var/lib/apt", "/var/lib/apt",
     ]):
         outside = root / "fake-state/saved-record"
         outside.hardlink_to(path)
@@ -259,6 +276,11 @@ fi
         recheck(False)
         assert f"path changed: {scope}" in box.owner()["box"]["look"]["residue"]
         outside.rename(path)
+        if path in existing_stamps:
+            path.write_text("not an empty stamp")
+            recheck(False)
+            assert f"path changed: {scope}" in box.owner()["box"]["look"]["residue"]
+            path.write_text("")
 
     # A local unit override means the firmware files no longer qualify.
     stock_unit = systemctl.read_text()
@@ -269,18 +291,21 @@ fi
 
     recheck(True)
     assert box.owner()["box"]["state"] == "idle"
-    created = fwupd_metadata[2]
-    created.unlink()
+    created = [fwupd_metadata[2], existing_stamps[-1]]
+    for path in created:
+        path.unlink()
     sql(f"""UPDATE test_boxes SET state='needs_look',reference=NULL,revision=revision+1,
              look='{{"reason":"setup"}}' WHERE machine_id='{box.machine}'""")
     recheck(True)
     sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,
              look='{{"reason":"changes","ending":"run_ended"}}' WHERE machine_id='{box.machine}'""")
-    created.write_text("new metadata record")
-    created.chmod(0o644)
-    recheck(False)
-    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/lib/fwupd"]
-    created.unlink()
+    for path, scope, contents in zip(created, ["/var/lib/fwupd", "/var/lib/apt"],
+                                     ["new metadata record", ""]):
+        path.write_text(contents)
+        path.chmod(0o644)
+        recheck(False)
+        assert box.owner()["box"]["look"]["residue"] == [f"path changed: {scope}"]
+        path.unlink()
     recheck(True)
     print("✓ Ubuntu recheck proves routine churn and waits for interrupted guest work to finish", flush=True)
 

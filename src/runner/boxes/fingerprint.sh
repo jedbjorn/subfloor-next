@@ -240,6 +240,12 @@ digest() {
                 }
                 return 1
             }
+            function existing_stamp(name) {
+                return name == "systemd/timers/stamp-fstrim.timer" ||
+                    name == "systemd/timers/stamp-apt-daily-upgrade.timer" ||
+                    name == "apt/periodic/upgrade-stamp" ||
+                    name == "apt/periodic/unattended-upgrades-stamp"
+            }
             function safe_record(name, mode, size) {
                 if (proof_dev[name] != root_dev || !parents_safe(name)) return 0
                 if (root == r "/var/cache" && mode == "-rw-r--r--:0:0:1") {
@@ -256,7 +262,7 @@ digest() {
                 if (name ~ /^fwupd\/metadata\/lvfs\/firmware[.]xml[.]zst([.]jcat)?$/) {
                     return fwupd && size > 0
                 }
-                if (name == "systemd/timers/stamp-fstrim.timer") return size == 0
+                if (existing_stamp(name)) return size == 0
                 if (name == "apt/daily_lock" || name ~ /^apt\/periodic\/(update-success|update|download-upgradeable)-stamp$/ ||
                     name ~ /^systemd\/timers\/stamp-(dpkg-db-backup|fwupd-refresh|apt-daily|logrotate|motd-news)[.]timer$/) {
                     return size == 0
@@ -276,7 +282,7 @@ digest() {
                     printf "ubuntu-proof\tsafe\t%s\n", scope
                     # Active cache data may refresh in place. Only some
                     # empty stamps and the empty fwupd trees can come and go.
-                    if (proof_size[name] > 0 || name == "systemd/timers/stamp-fstrim.timer") {
+                    if (proof_size[name] > 0 || existing_stamp(name)) {
                         printf "ubuntu-proof\tentry\t%s\t%s\t%s %s\n",
                             scope, name, proof_mode[name], proof_dev[name]
                     }
