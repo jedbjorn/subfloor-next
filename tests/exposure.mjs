@@ -88,6 +88,8 @@ try {
     await checkIn()
     await card.waitFor()
     const remaining = await section().locator('article').count() - 1
+    const header = page.locator('header .tools')
+    const before = parseInt(await header.getByText(/^\d+ needs? attention now$/).textContent(), 10)
     await historyLink().click()
     console.log('watching-rotation')
     const closed = history().locator('article', { hasText: 'Key exposed to an agent: ' + entry + '.' })
@@ -96,6 +98,9 @@ try {
     if (remaining) await section().getByRole('heading', { name: 'Exposed secrets ' + remaining, exact: true }).waitFor()
     else assert.equal(await section().count(), 0)
     assert.equal(await closed.getByRole('button', { name: 'Reopen' }).count(), 0)
+    if (before === 1) await header.locator('[data-count="blocked"]').waitFor({ state: 'detached', timeout: 5000 })
+    else await header.getByText((before - 1) + (before === 2 ? ' needs attention now' : ' need attention now'),
+      { exact: true }).waitFor({ state: 'attached', timeout: 5000 })
   } else {
     await checkIn()
     await historyLink().click()

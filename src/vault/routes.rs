@@ -505,8 +505,8 @@ async fn rotate(
         .rotate(id, req.version, &value, remind, providers::find, !local)
         .await
         .map_err(failure)?;
-    // Other open tabs must re-read Check in after the rotation commits.
-    app.private_changed(&login);
+    // Other tabs must re-read Check in and its badge after the rotation commits.
+    app.attention_changed(Some(&login));
     Ok(Json(done))
 }
 

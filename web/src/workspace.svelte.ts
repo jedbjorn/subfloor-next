@@ -658,7 +658,7 @@ class Workspace {
     return result.conversation_id
   }
 
-  start() {
+  start(onAttentionChange: () => void) {
     let socket: WebSocket
     let retry: ReturnType<typeof setTimeout>
     let delay = 1000
@@ -675,12 +675,14 @@ class Workspace {
       socket = new WebSocket(protocol + '//' + location.host + '/api/events')
       socket.onopen = () => {
         socket.send('activity')
+        socket.send('refresh-attention')
         this.listening = true
         delay = 1000
         this.changed()
       }
       socket.onmessage = ({ data }) => {
-        if (data === 'refresh') this.heard()
+        if (data === 'refresh-attention') onAttentionChange()
+        if (data === 'refresh' || data === 'refresh-attention') this.heard()
         if (data === 'activity') this.changed(data)
         // A read already in flight can predate a membership change.
         if (data === 'revalidate' || data === 'access-changed') {

@@ -135,7 +135,7 @@
   const planningTabs = ['Roadmap', 'Docs', 'Flags']
   const loadPlanning = () => import('./Planning.svelte')
   onMount(() => {
-    const stop = ws.start()
+    const stop = ws.start(() => attention.invalidate())
     const stopAttention = attention.start()
     // On a direct link, load the selected page alongside the workspace data.
     // Deferred handles failures and retries once the workspace is ready.

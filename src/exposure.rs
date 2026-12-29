@@ -397,7 +397,8 @@ async fn set_handled(app: &App, login: &str, id: Uuid, handled: bool) -> Api {
         return Err(missing());
     };
     if changed.is_some() {
-        app.changed();
+        let private = finding["kind"] == "vault" || finding["project_id"].is_null();
+        app.attention_changed(private.then_some(login));
     }
     if !handled && finding["handled_by"] == "rotation" {
         return Err(conflict("Closed by rotation."));
