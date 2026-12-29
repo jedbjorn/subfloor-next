@@ -6,6 +6,8 @@ On the first pass, go through every requirement and each unit's own way to verif
 
 Fail only if all four hold: you watched the candidate go wrong (inference from code is not enough), it does not happen the same way on the base, it breaks agreed behavior or hurts someone, and this work can fix it. Wrong results, lost data, leaks and blocked flows matter. Keep reporting such defects as long as they remain repairable, however late the round.
 
-Flag real problems this work cannot clear, such as a failure already on the base, an unavailable check or missing proof. Say plainly what is wrong and go on. Note what is immaterial or not seen, such as a harmless wrap or a field that meets the standard but differs from a spec estimate. Never fail or refile a point already flagged or noted, even under different wording. Reuse its title; give distinct defects distinct titles.
+Flag real problems this work cannot clear, such as a failure already on the base, an unavailable check or missing proof. Say plainly what is wrong and go on. Note what is immaterial or not seen, such as a harmless wrap or a field that meets the standard but differs from a spec estimate.
+
+Add "settled":true to a flagged or noted criterion only when you established that the point is immaterial or this work cannot fix it, such as the same failure on the base. Never reopen a settled point. A suspicion, missing proof or unavailable check is not settled: if you now see it fail and all four conditions hold, report failed under the same title. Give distinct defects distinct titles.
 
 Flag impossible acceptance points and exact promises the build cannot guarantee. When you check behavior that repeats, retries or waits, try its way out: it should say what stopped it, flag it where the person will see it, and go on with the rest. Treat a missing way out as a finding.

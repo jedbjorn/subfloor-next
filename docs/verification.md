@@ -8,7 +8,9 @@ The saved dev check and optional scripted Live drive provide evidence before REV
 
 Both checkers decide what they saw. Only a new defect observed on the candidate that breaks agreed behavior or harms someone and that this work can fix goes to DEV. A real problem the work cannot clear, such as a failure on the base or an unavailable check, becomes a public project flag linked to the work. Immaterial or unseen concerns stay as notes in Review and the report. Neither flags nor notes are proof of success.
 
-The first live check covers the agreed scope. Later checks receive the patch since the last live check and focus on the repair and affected behavior. Checkers reuse titles for the same issue and give new defects distinct titles. The host ignores capitalization and spacing when matching earlier flags and notes; it does not guess whether different descriptions mean the same thing. A focused recheck alone does not establish full coverage for the Roadmap.
+The first live check covers the agreed scope. Later checks receive the patch since the last live check and focus on the repair and affected behavior. A focused recheck alone does not establish full coverage for the Roadmap.
+
+Checkers reuse titles for the same issue and give new defects distinct titles. The host ignores capitalization and spacing, but a matching flag or note blocks a repeat repair only when the checker explicitly settled it as immaterial or outside this work. A suspicion or unavailable check stays open to evidence: if the live check sees the suspected defect and it meets all four conditions, it goes to DEV.
 
 Run `scripts/release/test-all sprint-branch` to exercise reviewer routing and usage, one repair alongside two flags and notes, a flags-only pass, and repeated points. The fixture also checks the round-five question, a new repair in round six and the YOLO spec correction after eight rounds of live-check failures despite review approvals. No round number makes a defect pass.
 

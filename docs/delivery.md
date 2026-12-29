@@ -171,7 +171,9 @@ Review and verification use the same rule:
 - **Flag** a real problem this work cannot clear. A failure already on the base, an impossible requirement or an unavailable check becomes a project flag linked to the work and shown in Review.
 - **Note** anything immaterial or not seen. A suspected bug inferred from code or a measurement that misses an estimate but meets the standard stays on the result, not the flag list.
 
-Only repairs start another round. The first verification covers the agreed scope. Later ones check the repair and what it could have affected, without reopening flagged or noted points or claiming full coverage. If the default branch moved in the same files before the merge, the work is reviewed and the affected behavior is verified again. Where it cannot be, for example because the dev settings changed, only your click on the pull request merges it.
+Only repairs start another round. The first verification covers the agreed scope. Later ones check the repair and what it could have affected, without claiming full coverage. A point established as immaterial or outside this work stays settled. A suspicion or unavailable check does not: if a checker later sees a defect that meets all four conditions, DEV gets the repair even under the same title.
+
+If the default branch moved in the same files before the merge, the work is reviewed and the affected behavior is verified again. Where it cannot be, for example because the dev settings changed, only your click on the pull request merges it.
 
 Then the PR [merges](#merge-a-pull-request-subfloor-opened), and PLN concludes on what is merged. A mini-sprint goes the same way with one unit.
 
@@ -189,7 +191,7 @@ REV sees only the additions Jev questions, with DEV’s reasons. REV opens the c
 
 REV judges materiality and progress using its findings, code and actual proof. A high finding is a material spec failure, security risk or likely serious damage such as lost data. Medium covers concrete correctness or recovery issues that a user could plausibly encounter. Modest polish and harmless hypothetical concerns are notes. Very unlikely interaction patterns deserve proportionate attention. A rare but genuinely damaging defect can still warrant a fix.
 
-On a request for changes, the host groups observed, repairable high and medium findings into one DEV repair and checks the new candidate independently. REV examines the original repair findings, changes since its last review, accepted operator updates and credible regressions introduced by the repair. REV uses low findings for project flags, including findings the work cannot clear. They are deduplicated and shown with the result, not sent back to DEV in later rounds. The flags can contain explicitly shareable issue text, with the feature linkage when applicable. Chat history, raw logs and proof files stay private. Review Ask still works as a read-only conversation with recommendations.
+On a request for changes, the host groups observed, repairable high and medium findings into one DEV repair and checks the new candidate independently. REV examines the original repair findings, changes since its last review, accepted operator updates and credible regressions introduced by the repair. REV uses low findings for project flags, including findings the work cannot clear. They are deduplicated and shown with the result. The flags can contain explicitly shareable issue text, with the feature linkage when applicable. Chat history, raw logs and proof files stay private. Review Ask still works as a read-only conversation with recommendations.
 
 From round 3, if REV asks for changes, Jev can advise which high and medium findings to fix now and which can wait. REV weighs timing and reuse together in one final turn in the same round. If Jev has no advice or the final turn fails to produce a valid review, the first review stands.
 

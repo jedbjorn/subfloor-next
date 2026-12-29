@@ -1213,13 +1213,20 @@ mod tests {
         let fresh = work("review", json!([round("passed", Some("approved"))]));
         assert_eq!(fresh.next(), Some(Next::Verify(0)));
         let mut mixed = used(&["failed", "flagged", "noted"]);
-        mixed["findings"] = json!([{"severity":"note","title":"Wrap","body":"No loss."}]);
+        mixed["findings"] = json!([
+            {"severity":"note","title":"Wrap","body":"No loss.","settled":true},
+            {"severity":"note","title":"Missing row","body":"Suspected from code."},
+            {"severity":"low","title":"Export","body":"Could not run."}
+        ]);
+        mixed["verified"]["criteria"][1]["settled"] = json!(true);
+        mixed["verified"]["criteria"][2]["settled"] = json!(true);
         let result = work("verifying", json!([mixed]));
         assert_eq!(result.next(), Some(Next::Repair(0)));
         assert_eq!(result.settled_titles(), ["flagged", "noted", "wrap"]);
         assert_eq!(result.not_working(0), "failed");
         let only = work("verifying", json!([used(&["flagged", "noted"])]));
         assert_eq!(only.next(), Some(Next::Settle));
+        assert!(only.settled_titles().is_empty());
         // What cannot be shown here holds nothing up.
         let fine = json!([used(&["seen", "production", "not_verified"])]);
         assert_eq!(work("verifying", fine.clone()).next(), Some(Next::Settle));

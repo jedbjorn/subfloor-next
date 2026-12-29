@@ -50,7 +50,9 @@ def exercise(h, project):
     done = wait(turn, "verified")
     delivery = done["delivery"]
     assert delivery["stage"] == "concluded" and "Original scope" in delivery["scope"]
-    assert len(delivery["rounds"]) == 2 and all(r["flags"] == [flag["id"]] for r in delivery["rounds"])
+    first, last = delivery["rounds"]
+    assert first["flags"] == [flag["id"]]
+    assert [c["result"] for c in last["verified"]["criteria"]] == ["flagged"]
     spec_id, doc_id = (delivery["conclusion"][k] for k in ("spec_id", "doc_id"))
     spec, guide = document(spec_id), document(doc_id)
     assert spec["frozen"] and spec["kind"] == "spec" and spec["body"] == delivery["plan"]["spec"] == SPEC
@@ -65,7 +67,9 @@ def exercise(h, project):
     assert all("body" not in d and d["frozen"] == (d["id"] == spec_id) for d in shared["docs"])
     # Approved, but nothing was seen working: the card waits for the person.
     assert shared["features"][0]["status"] == "next" and shared["features"][0]["delivered"] == {}
-    resolved, = shared["flags"]
+    resolved, unavailable = sorted(shared["flags"], key=lambda f: f["number"])
+    assert unavailable["title"] == "The live check returned no usable result" and not unavailable["resolved"]
+    assert unavailable["feature_id"] == feature and last["flags"] == [flag["id"], unavailable["id"]]
     assert resolved["id"] == flag["id"] and resolved["resolved"] and resolved["title"] == "Human resolution"
     assert flag["number"] == resolved["number"] == 1
     assert sql(f"SELECT original_title FROM flag_numbers WHERE flag_id='{flag['id']}'") == flag["title"]
@@ -80,9 +84,9 @@ def exercise(h, project):
     for private in (turn["id"], turn["conversation_id"], launch["prompt"], "Private steering", h.USER, h.OWNER,
                     delivery["conclusion"]["summary"], done["worktree"], done["verification"]):
         assert private and json.dumps(private)[1:-1] not in public
-    # The documents and the card.
-    assert revision() == edited + 2
-    assert request(runs, launch) == turn and revision() == edited + 2 and plan() == shared
+    # The verification flag, the documents and the card.
+    assert revision() == edited + 3
+    assert request(runs, launch) == turn and revision() == edited + 3 and plan() == shared
     print("✓ Concurrent draft and flag edits survive re-review, one private receipt and one public pair", flush=True)
 
     for change in ({"body":"replace"}, {"title":"rename"}, {"kind":"doc"}, {"feature_id":None},
@@ -92,7 +96,7 @@ def exercise(h, project):
     request(f"projects/{other}/docs/{spec_id}", status=404)
     request(f"projects/{other}/docs/{spec_id}", remote=h.USER, status=404)
     request("state?review=" + turn["id"], remote=h.USER, status=404)
-    assert document(spec_id) == spec and revision() == edited + 2
+    assert document(spec_id) == spec and revision() == edited + 3
 
     # Fill all eight active slots and all 32 KiB. Historical specs must never
     # consume either limit, or appear among the linked inputs on future runs.

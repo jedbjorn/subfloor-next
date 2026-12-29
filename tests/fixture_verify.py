@@ -11,6 +11,7 @@ import re
 import time
 
 FOUND = "The note is missing when the app is opened."
+MISSING = "The note is missing"
 BASE = "Old time zone names are rejected"
 UNAVAILABLE = "The settings check requires a panel that cannot open here"
 FIGURE = "The field height differs from the estimate"
@@ -39,7 +40,7 @@ def verify(prompt):
     ]
     needs_spec = "VERIFY_RESPEC" in asked and "SPEC_FIXED" not in (scope["spec"] or "")
     if "VERIFY_NEVER" in asked or needs_spec or ("VERIFY_FAIL" in asked and not Path("candidate/used.txt").exists()):
-        title = "The note is shown"
+        title = MISSING
         if needs_spec:
             repairs = Path("candidate/format-repairs.txt")
             n = len(repairs.read_text().splitlines()) if repairs.exists() else 0
@@ -49,7 +50,8 @@ def verify(prompt):
         assert "An earlier candidate was verified." in prompt and FOUND in prompt
         assert "Recheck only its repair findings" in prompt
         assert "used.txt" in Path("repair.patch").read_text()
-        assert all(title.lower() in prompt for title in (BASE, FIGURE, WRAP, UNAVAILABLE))
+        assert all(title.lower() in prompt for title in (BASE, FIGURE, WRAP))
+        assert UNAVAILABLE.lower() not in prompt
         # A checker accidentally marks the known point as repairable again.
         criteria = [
             {"criterion": "The note is shown", "result": "seen", "note": "It is there now."},
@@ -58,11 +60,11 @@ def verify(prompt):
         ]
     if "VERIFY_FLAGS_ONLY" in asked or ("VERIFY_FAIL" in asked and not Path("candidate/used.txt").exists()):
         criteria += [
-            {"criterion": BASE, "result": "flagged", "note": "The base fails the same way."},
+            {"criterion": BASE, "result": "flagged", "note": "The base fails the same way.", "settled": True},
             {"criterion": UNAVAILABLE, "result": "flagged", "note": "The required panel is not available on this platform."},
         ]
         if "VERIFY_FAIL" in asked:
-            criteria.append({"criterion": FIGURE, "result": "noted", "note": "The field meets the standard."})
+            criteria.append({"criterion": FIGURE, "result": "noted", "note": "The field meets the standard.", "settled": True})
     for unit in scope["units"]:
         if unit.get("verify") == "Only testable in production.":
             criteria.append({"criterion": unit["title"], "result": "production", "note": "Only the live server shows it."})

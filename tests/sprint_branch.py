@@ -241,6 +241,9 @@ def exercise(h, project, fresh):
     run = sprint(unit("Used note", write={"used-note.txt": "u\n"}), unit("Other note", write={"other.txt": "o\n"}), says="VERIFY_FAIL")
     done = finished(run, 90)
     first, last = done["delivery"]["rounds"]
+    # REV only suspected the missing note. The live check saw it fail under the same title.
+    suspicion = first["findings"][1]
+    assert suspicion["severity"] == "note" and suspicion["title"] == first["verified"]["criteria"][1]["criterion"]
     assert [c["result"] for c in first["verified"]["criteria"]] == ["seen", "failed", "flagged", "flagged", "noted"], first["verified"]
     assert [c["result"] for c in last["verified"]["criteria"]] == ["seen", "noted", "noted"], last["verified"]
     assert last["verdict"] == "approved" and [f["severity"] for f in last["findings"]] == ["note", "note"]
@@ -472,7 +475,9 @@ def exercise(h, project, fresh):
     first, last = (unit_run(run, n) for n in (1, 3))
     since = "What the person answered since the sprint was planned."
     assert told("CODEX_HOME", since, "Use blue everywhere.", "Colour note\n"), "DEV of the later unit"
-    assert len(told("CLAUDE_CONFIG_DIR", "Use blue everywhere.", "accepted_updates_in_order")) == 3, "REV of both units and of the whole"
+    reviews = told("CLAUDE_CONFIG_DIR", "Use blue everywhere.", "accepted_updates_in_order")
+    assert sum("Role REV. Fresh independent review." in p for p in reviews) == 3, "REV of both units and of the whole"
+    assert sum("Role REV. Verification." in p for p in reviews) == 1, "REV verifying the whole"
     # Landed is done, whatever its row says yet.
     sql(f"UPDATE work_items SET state='active' WHERE run_id='{run['id']}' AND unit=1")
     request("runs/" + run["id"] + "/skip", {"unit": 1}, status=409)
