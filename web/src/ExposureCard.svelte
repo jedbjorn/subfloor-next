@@ -5,24 +5,29 @@
   import { message, timestamp, type Exposure } from './api'
   import KeyLink from './KeyLink.svelte'
   import { Card, Status } from './lib/ui'
+  import { attention } from './attention.svelte'
   import { exposures } from './exposure.svelte'
   import { directionLabels, handledLine, headline, placeName, rotateRoute, seenCount } from './exposure'
   import { workspace as ws } from './workspace.svelte'
 
   // One exposure finding: red until handled; a vault key's card goes
   // straight to that entry's Rotate.
-  let { finding, onrotate }: { finding: Exposure; onrotate?: () => void } = $props()
+  let { finding, onrotate, onchange }: {
+    finding: Exposure; onrotate?: () => void; onchange?: (finding: Exposure) => void
+  } = $props()
   let busy = $state(false)
   let error = $state('')
   let rotate = $derived(rotateRoute(finding))
   let open = $derived(finding.status === 'open')
   let count = $derived(seenCount(finding))
 
-  async function handle() {
+  async function setHandled() {
     busy = true
     error = ''
     try {
-      await exposures.handle(finding.id)
+      const saved = await exposures.setHandled(finding.id, open)
+      onchange?.(saved)
+      attention.refresh(true)
       await ws.refresh()
     } catch (e) {
       error = message(e)
@@ -72,16 +77,21 @@
       {#if rotate}
         <button class="link open" onclick={goRotate}>Rotate <ArrowRight size={14}/></button>
       {/if}
-      <button class="link aside" disabled={busy} onclick={handle}>{busy ? 'Saving…' : 'Mark handled'}</button>
+      <button class="link aside" disabled={busy} onclick={setHandled}>{busy ? 'Saving…' : 'Mark handled'}</button>
     {:else}
-      <span class="small dim">{handledLine(finding)}{finding.handled_at ? ' · ' + timestamp(finding.handled_at) : ''}</span>
+      <span class="small dim">{handledLine(finding)}{#if finding.handled_at}
+        · <time datetime={finding.handled_at}>{timestamp(finding.handled_at, true)}</time>
+      {/if}</span>
+      {#if finding.handled_by !== 'rotation'}
+        <button class="link" disabled={busy} onclick={setHandled}>{busy ? 'Saving…' : 'Reopen'}</button>
+      {/if}
     {/if}
   </div>
 </Card>
 
 <style>
   :global(.item.exposure) { border-color: color-mix(in srgb, var(--red) 45%, var(--panel)) }
-  :global(.item.exposure.handled) { border-color: var(--line); opacity: .8 }
+  :global(.item.exposure.handled) { border-color: var(--line) }
   :global(.item.exposure) h4 { gap: 7px; align-items: flex-start; font-weight: 550 }
   :global(.item.exposure.handled) h4 { color: var(--dim); font-weight: 450 }
   details { margin: 2px 0 4px }

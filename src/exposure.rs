@@ -15,7 +15,7 @@
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
-    missing,
+    conflict, missing,
     vault::detect::{self, Kind, Scope, Sighting},
 };
 use axum::{
@@ -31,6 +31,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/exposure", get(list))
         .route("/api/exposure/{id}/handle", post(handle))
+        .route("/api/exposure/{id}/reopen", post(reopen))
 }
 
 /// A database error for the server log. Values are never bound to a query,
@@ -247,12 +248,18 @@ fn may_see(f: &str) -> String {
     )
 }
 
-/// Findings this caller may see: every open one, and those handled in the
-/// last day. `only` narrows to one finding.
+/// The latest 200 findings per status this caller may see. The history is
+/// ordered by when each finding was handled, not when it was last seen.
 async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
     close_rotated(db).await?;
     let sql = format!(
-        "SELECT jsonb_strip_nulls(jsonb_build_object(
+        "WITH ranked AS (
+            SELECT f.id,row_number() OVER (PARTITION BY f.status
+                ORDER BY coalesce(f.handled_at,f.last_seen) DESC,f.id) AS position
+            FROM exposure_findings f LEFT JOIN members m ON m.project_id=f.project_id AND m.login=$1
+            WHERE ({}) AND ($3::uuid IS NULL OR f.id=$3)
+         )
+         SELECT jsonb_strip_nulls(jsonb_build_object(
             'id',f.id,'project_id',CASE WHEN $2 OR m.login IS NOT NULL THEN f.project_id END,
             'project_name',CASE WHEN $2 OR m.login IS NOT NULL THEN p.name END,
             'kind',CASE WHEN f.entry_id IS NULL THEN 'shape' ELSE 'vault' END,
@@ -268,12 +275,11 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
               FROM jsonb_array_elements(f.sightings) WITH ORDINALITY t(s,i)
               LEFT JOIN conversations c ON c.id=(s->>'chat')::uuid
               WHERE $2 OR coalesce(m.role='admin',false) OR s->>'owner'=$1)))
-         FROM exposure_findings f LEFT JOIN projects p ON p.id=f.project_id
+         FROM ranked JOIN exposure_findings f USING (id) LEFT JOIN projects p ON p.id=f.project_id
          LEFT JOIN members m ON m.project_id=f.project_id AND m.login=$1
          LEFT JOIN vault_entries v ON v.id=f.entry_id
-         WHERE ({}) AND (f.status='open' OR f.handled_at>now()-interval '1 day')
-           AND ($3::uuid IS NULL OR f.id=$3)
-         ORDER BY f.status='open' DESC,f.last_seen DESC,f.id LIMIT 200",
+         WHERE ranked.position<=200
+         ORDER BY f.status='open' DESC,ranked.position",
         may_see("f")
     );
     let mut rows: Vec<Value> = sqlx::query_scalar(&sql)
@@ -300,7 +306,7 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
     Ok(rows)
 }
 
-/// Findings for Check in: open ones and those handled in the last day.
+/// Findings for Check in and its history.
 pub(crate) async fn recent(db: &PgPool, login: &str) -> sqlx::Result<Vec<Value>> {
     visible(db, login, None).await
 }
@@ -351,24 +357,50 @@ async fn handle(
     Extension(Operator(login)): Extension<Operator>,
     Path(id): Path<Uuid>,
 ) -> Api {
+    set_handled(&app, &login, id, true).await
+}
+
+async fn reopen(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+) -> Api {
+    set_handled(&app, &login, id, false).await
+}
+
+async fn set_handled(app: &App, login: &str, id: Uuid, handled: bool) -> Api {
+    let (set, from) = if handled {
+        (
+            "status='handled',handled_by=$1,handled_at=now()",
+            "f.status='open'",
+        )
+    } else {
+        (
+            "status='open',handled_by=NULL,handled_at=NULL",
+            "f.status='handled' AND f.handled_by<>'rotation'",
+        )
+    };
     let sql = format!(
-        "UPDATE exposure_findings f SET status='handled',handled_by=$1,handled_at=now()
+        "UPDATE exposure_findings f SET {set}
          FROM exposure_findings x LEFT JOIN members m ON m.project_id=x.project_id AND m.login=$1
-         WHERE f.id=$3 AND x.id=f.id AND ({}) AND f.status='open' RETURNING f.id",
+         WHERE f.id=$3 AND x.id=f.id AND ({}) AND ({from}) RETURNING f.id",
         may_see("x")
     );
     let changed = sqlx::query_scalar::<_, Uuid>(&sql)
-        .bind(&login)
+        .bind(login)
         .bind(login == LOCAL)
         .bind(id)
         .fetch_optional(&app.db)
         .await?;
-    let found = visible(&app.db, &login, Some(id)).await?;
+    let found = visible(&app.db, login, Some(id)).await?;
     let Some(finding) = found.into_iter().next() else {
         return Err(missing());
     };
     if changed.is_some() {
         app.changed();
+    }
+    if !handled && finding["handled_by"] == "rotation" {
+        return Err(conflict("Closed by rotation."));
     }
     Ok(Json(json!({"finding": finding})))
 }

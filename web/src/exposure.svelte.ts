@@ -15,9 +15,10 @@ class Findings {
     this.unscanned = new Set(result.unscanned_runs)
   }
 
-  /** Mark a finding handled; returns it as the server now has it. */
-  async handle(id: string) {
-    const { finding } = await api<{ finding: Exposure }>('/exposure/' + id + '/handle', {}, AbortSignal.timeout(15000))
+  /** Change a finding's status and return the server's view. */
+  async setHandled(id: string, handled: boolean) {
+    const action = handled ? 'handle' : 'reopen'
+    const { finding } = await api<{ finding: Exposure }>('/exposure/' + id + '/' + action, {}, AbortSignal.timeout(15000))
     this.items = this.items.map(f => f.id === id ? finding : f)
     return finding
   }

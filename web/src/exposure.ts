@@ -56,6 +56,12 @@ export function handledLine(finding: Exposure) {
   return finding.handled_by === 'rotation' ? 'Closed by rotation' : 'Handled by ' + (finding.handled_by ?? 'someone')
 }
 
+/** Handled findings in the order they were dealt with, not last seen. */
+export function handledHistory(findings: Exposure[]) {
+  const at = (finding: Exposure) => finding.handled_at ? Date.parse(finding.handled_at) : 0
+  return findings.filter(f => f.status === 'handled').sort((a, b) => at(b) - at(a))
+}
+
 /** Runs with an open finding, for the small mark beside a turn. */
 export function exposedRuns(findings: Exposure[]) {
   const runs = new Set<string>()

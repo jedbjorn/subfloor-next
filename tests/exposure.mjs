@@ -28,9 +28,11 @@ async function theme(value) {
 }
 const panel = () => page.getByRole('dialog', { name: 'Check in' })
 const section = () => panel().getByRole('region', { name: 'Exposed secrets' })
+const history = () => panel().getByRole('region', { name: 'Secret warning history' })
+const historyLink = () => panel().getByRole('button', { name: 'History', exact: true })
 async function checkIn() {
   await page.getByRole('button', { name: 'Check in' }).click()
-  await section().waitFor()
+  await historyLink().waitFor()
 }
 
 try {
@@ -50,8 +52,15 @@ try {
       assert((await cards.count()) >= 5)
       assert.equal(await section().getByRole('button', { name: 'Mark handled' }).count(), await cards.count())
     } else {
-      await section().getByText('Closed by rotation').first().waitFor()
-      await section().getByText('Handled by local').first().waitFor()
+      assert.equal(await section().count(), 0)
+      assert.equal(await history().count(), 0)
+      await historyLink().click()
+      const rotated = history().locator('article', { hasText: 'Closed by rotation' })
+      await rotated.getByText('Closed by rotation').waitFor()
+      assert.equal(await rotated.getByRole('button', { name: 'Reopen' }).count(), 0)
+      const handled = history().locator('article', { hasText: 'Key exposed to an agent: Check key.' })
+      await handled.getByText('Handled by local', { exact: false }).waitFor()
+      assert(await handled.locator('.actions time').getAttribute('datetime'))
     }
     if (phase === 'open') await cards.filter({ hasText: 'Delete the old key at' }).scrollIntoViewIfNeeded()
     await shot(phase + '-' + look.toLowerCase() + '-' + size)
@@ -76,6 +85,17 @@ try {
     await dialog.waitFor({ state: 'detached' })
     // The turn where it happened carries a small mark.
     await page.goto(local + '/?project=' + project)
+  } else {
+    await checkIn()
+    await historyLink().click()
+    const handled = history().locator('article', { hasText: 'Key exposed to an agent: Check key.' })
+    await handled.getByRole('button', { name: 'Reopen' }).click()
+    await handled.waitFor({ state: 'detached' })
+    await section().getByRole('heading', { name: 'Exposed secrets 1' }).waitFor()
+    const reopened = section().locator('article', { hasText: 'Rotate Check key.' })
+    await reopened.getByRole('button', { name: 'Mark handled' }).click()
+    await section().waitFor({ state: 'detached' })
+    await history().locator('article').first().getByText('Key exposed to an agent: Check key.').waitFor()
   }
   assert.deepEqual(issues, [])
   console.log('✓ Exposure notices in the browser: ' + phase)

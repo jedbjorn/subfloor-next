@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { exposedRuns, handledLine, headline, placeDetail, placeName, rotateRoute, ruleLabel, seenCount } from '../src/exposure.ts'
+import { exposedRuns, handledHistory, handledLine, headline, placeDetail, placeName, rotateRoute, ruleLabel, seenCount } from '../src/exposure.ts'
 import type { Exposure } from '../src/api.ts'
 
 const base: Exposure = {
@@ -38,4 +38,13 @@ test('counts, handled words and the turns that get a mark', () => {
   assert.equal(handledLine({ ...base, status: 'handled', handled_by: 'tester@example.com' }), 'Handled by tester@example.com')
   const runs = exposedRuns([base, { ...base, id: 'f2', status: 'handled', places: [{ ...base.places[0], run: 'r2' }] }])
   assert.deepEqual([...runs], ['r1'])
+})
+
+test('history excludes open warnings and sorts by when they were handled', () => {
+  const older: Exposure = { ...base, id: 'older', status: 'handled', handled_by: 'rotation',
+    handled_at: '2026-12-22T11:00:00Z', last_seen: '2026-12-24T11:00:00Z' }
+  const newer: Exposure = { ...base, id: 'newer', status: 'handled', handled_by: 'tester@example.test',
+    handled_at: '2026-12-23T11:00:00Z' }
+  assert.deepEqual(handledHistory([base, older, newer]), [newer, older])
+  assert.deepEqual(handledHistory([base]), [])
 })

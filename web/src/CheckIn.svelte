@@ -9,7 +9,7 @@
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import Server from '@lucide/svelte/icons/server'
   import MessagesSquare from '@lucide/svelte/icons/messages-square'
-  import { api, message, timestamp, type AskedGroup, type CheckGroup, type CheckIn, type CheckItem, type MessageWait } from './api'
+  import { api, message, timestamp, type AskedGroup, type CheckGroup, type CheckIn, type CheckItem, type Exposure, type MessageWait } from './api'
   import { roleName, stalledLine } from './roleMessages'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
@@ -26,6 +26,7 @@
   import Telescope from '@lucide/svelte/icons/telescope'
   import { counts, researchTitle, researchLabel, type ResearchRun } from './research'
   import ExposureCard from './ExposureCard.svelte'
+  import { handledHistory } from './exposure'
   import RefusalDetail from './RefusalDetail.svelte'
   import { refusalLine } from './refusal'
   import { mergeWords } from './merge'
@@ -49,6 +50,10 @@
     { key: 'recent', title: 'Recent issues', empty: 'No blocked or failed runs.' },
   ]
   let items = $state.raw<CheckIn>()
+  let showHistory = $state(false)
+  let openExposures = $derived((items?.exposures ?? []).filter(f => f.status === 'open'))
+  let history = $derived(handledHistory(items?.exposures ?? []))
+  let checkRequest: AbortController | undefined
   let running = $state.raw<ResearchRun[]>([])
   let error = $state('')
   let saving = $state('')
@@ -71,7 +76,7 @@
       failure = ''
       return
     }
-    const controller = new AbortController()
+    const controller = checkRequest = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
     api<{ runs: ResearchRun[] }>('/research?active=true', undefined, signal).then(result => {
       if (!controller.signal.aborted) running = result.runs
@@ -87,6 +92,13 @@
     })
     return () => controller.abort()
   })
+
+  function updateExposure(finding: Exposure) {
+    if (!items) return
+    // A check-in read started before the action must not restore the old list.
+    checkRequest?.abort()
+    items = { ...items, exposures: [finding, ...(items.exposures ?? []).filter(f => f.id !== finding.id)] }
+  }
 
   // Its feature, where the files and Move all are.
   function openEvidence(project: string, feature: string) {
@@ -182,18 +194,32 @@
   }
 </script>
 
-<div class="scope small dim">Your agents on this server</div>
+<div class="scope row">
+  <span class="small dim grow">Your agents on this server</span>
+  {#if items && !ws.stale}
+    <button class="link" aria-expanded={showHistory} onclick={() => showHistory = !showHistory}>History</button>
+  {/if}
+</div>
 {#if ws.stale}
   <p class="small warn" role="status">Reconnecting…</p>
 {:else if items}
   {#if failure}<p class="alert" role="alert">{failure}</p>{/if}
-  {#if items.exposures?.length}
-    {const open = $derived(items.exposures.filter(f => f.status === 'open').length)}
+  {#if showHistory}
+    <section aria-label="Secret warning history">
+      <h3>Secret warning history</h3>
+      {#each history as finding (finding.id)}
+        <ExposureCard {finding} onchange={updateExposure}/>
+      {:else}
+        <p class="dim small">No handled warnings.</p>
+      {/each}
+    </section>
+  {/if}
+  {#if openExposures.length}
     <section aria-label="Exposed secrets">
-      <h3 class="row">{#if open}<Status state="blocked" size="heading" decorative written label=""/>{/if}
-        Exposed secrets <span class="mono dim">{open}</span></h3>
-      {#each items.exposures as finding (finding.id)}
-        <ExposureCard {finding} onrotate={leave}/>
+      <h3 class="row"><Status state="blocked" size="heading" decorative written label=""/>
+        Exposed secrets <span class="mono dim">{openExposures.length}</span></h3>
+      {#each openExposures as finding (finding.id)}
+        <ExposureCard {finding} onrotate={leave} onchange={updateExposure}/>
       {/each}
     </section>
   {/if}

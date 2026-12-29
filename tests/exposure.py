@@ -191,6 +191,11 @@ def check(h, project, fresh):
     api(f"exposure/{answer['id']}/handle", {}, remote=h.USER, status=404)
     print("✓ A member sees only findings from their own chats and cannot handle another's", flush=True)
 
+    # Leave only history so Check in can prove the open heading really goes away.
+    for f in findings():
+        if f["status"] == "open":
+            api(f"exposure/{f['id']}/handle", {})
+    assert not any(i["area"] == "exposure" for i in api("attention")["items"])
     subprocess.run(["node", "tests/exposure.mjs", str(h.port), "handled",
                     json.dumps({"project": pid})], check=True, timeout=180)
 
