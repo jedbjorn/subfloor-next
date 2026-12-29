@@ -62,8 +62,12 @@ async fn read(cli: &Path, home: Option<&Path>) -> Result<Value> {
     let _ = child.wait().await;
     let models = models.unwrap_or_default();
     let limits = limits.unwrap_or_default();
-    ensure!(!models.is_empty() || !limits.is_empty(), "No readings");
-    Ok(json!({"models":models,"windows":limits,"signed_in":account.flatten()}))
+    let signed_in = account.flatten();
+    ensure!(
+        signed_in == Some(false) || !models.is_empty() || !limits.is_empty(),
+        "No readings"
+    );
+    Ok(json!({"models":models,"windows":limits,"signed_in":signed_in}))
 }
 
 // Only the presence of an account object. Never its email, plan or workspace.

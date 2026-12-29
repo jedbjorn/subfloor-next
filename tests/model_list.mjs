@@ -4,7 +4,7 @@ import { pickModel } from './model_field.mjs'
 
 // The preset editor lists each harness's own models. tests/model_list_ui.py
 // checks what was saved and steers the fixture CLIs through their config dirs.
-export async function modelList(page, url, { project, claude }, shot) {
+export async function modelList(page, url, { project, claude, codex }, shot) {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
   const field = name => page.getByLabel(name, { exact: true })
   const dialog = page.getByRole('dialog')
@@ -130,4 +130,79 @@ export async function modelList(page, url, { project, claude }, shot) {
   rmSync(claude + '/fixture-signed-out')
   await button('Cancel').click()
   console.log('✓ Saved unknown ID kept, Other… accepts an ID, Codex list, Refresh re-reads and the signed-out hint')
+
+  const set = (home, file, value) => writeFileSync(home + '/' + file, value)
+  const remove = (home, file) => rmSync(home + '/' + file)
+  const claudeUsage = percent => set(claude, 'fixture-usage.json', JSON.stringify({
+    five_hour: { utilization: percent, resets_at: new Date(Date.now() + 600_000).toISOString() },
+  }))
+  const calls = []
+  page.on('request', r => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith('/api/models/')) calls.push(new URL(r.url()).pathname)
+  })
+  await button('Status').click()
+  const refresh = button('Refresh', dialog)
+  const alert = dialog.getByRole('alert')
+  const used = (provider, percent) => dialog.getByRole('row').filter({ hasText: new RegExp(provider + '.*5-hour') })
+    .getByText(percent + '%', { exact: true }).waitFor()
+  const reread = async () => {
+    const response = page.waitForResponse(r => r.url().endsWith('/api/models/refresh') && r.request().method() === 'POST')
+    await refresh.click()
+    const result = await response
+    assert(result.ok())
+    return result.json()
+  }
+
+  set(claude, 'fixture-models.json', JSON.stringify([
+    { value: 'fresh-claude', name: 'Fresh Claude', resolved: 'claude-fixture-fresh', description: 'Fixture model' },
+  ]))
+  set(codex, 'fixture-models.json', JSON.stringify([{ model: 'fresh-codex', displayName: 'Fresh Codex' }]))
+  claudeUsage(24)
+  set(codex, 'simulated-percent', '37')
+  const both = await reread()
+  assert.deepEqual(Object.keys(both.available).sort(), ['claude', 'codex', 'now'])
+  assert.deepEqual(both.issues, [])
+  assert.deepEqual(both.available.claude.models.map(m => m.id), ['fresh-claude'])
+  assert.deepEqual(both.available.codex.models.map(m => m.id), ['fresh-codex'])
+  await used('Claude Code', 24)
+  await used('Codex', 37)
+  await button('Close', dialog).click()
+  await button('Edit DEV preset').click()
+  await dialog.locator('option[value="fresh-claude"]').waitFor({ state: 'attached' })
+  await button('Cancel', dialog).click()
+  await button('Edit ADM preset').click()
+  await dialog.locator('option[value="fresh-codex"]').waitFor({ state: 'attached' })
+  await button('Cancel', dialog).click()
+
+  await button('Status').click()
+  set(codex, 'fixture-reading-fails', '')
+  claudeUsage(27)
+  await reread()
+  await alert.getByText(/^Codex:/).waitFor()
+  await used('Claude Code', 27)
+  await used('Codex', 37)
+  remove(codex, 'fixture-reading-fails')
+
+  // Claude exits without a usage answer. Its list and the Codex probe still succeed.
+  set(claude, 'fixture-usage.json', 'not JSON')
+  set(codex, 'simulated-percent', '41')
+  const partial = await reread()
+  assert.equal(partial.available.claude.status, 'live')
+  await alert.getByText(/^Claude Code: Couldn’t read usage limits/).waitFor()
+  await used('Codex', 41)
+  await used('Claude Code', 27)
+  assert.equal(await alert.getByText(/^Codex:/).count(), 0)
+
+  set(claude, 'fixture-signed-out', '')
+  set(codex, 'fixture-signed-out', '')
+  const skipped = await reread()
+  assert.deepEqual(skipped.issues, [])
+  assert.equal(skipped.family_refresh, null)
+  assert.equal(skipped.available.claude.status, 'unavailable')
+  assert.equal(skipped.available.codex.status, 'unavailable')
+  assert.deepEqual(calls, Array(4).fill('/api/models/refresh'))
+  for (const [home, file] of [[claude, 'fixture-models.json'], [codex, 'fixture-models.json'],
+    [claude, 'fixture-usage.json'], [codex, 'simulated-percent'],
+    [claude, 'fixture-signed-out'], [codex, 'fixture-signed-out']]) remove(home, file)
+  console.log('✓ Status refreshes both model lists and limits in one POST, keeps other results after either failure, and skips signed-out accounts')
 }

@@ -1,6 +1,6 @@
 //! Lead requests, host quota readings and per-operator reported usage.
-//! The drawer reads PostgreSQL. Explicit refresh and opted-in reserve checks
-//! can query the operator’s own Codex CLI without starting a model turn.
+//! The drawer reads PostgreSQL. Explicit refresh and reserve checks can query
+//! the operator’s own provider CLIs without starting a model turn.
 //! The catalog lists each harness's models for the lead pickers.
 mod catalog;
 pub(crate) mod defaults;
@@ -617,15 +617,86 @@ async fn read(State(app): State<App>, Extension(Operator(login)): Extension<Oper
     ))
 }
 
-async fn refresh(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
+#[derive(Deserialize)]
+struct Refresh {
+    #[serde(default)]
+    all: bool,
+}
+
+async fn refresh(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    req: Option<Json<Refresh>>,
+) -> Api {
     let home = crate::connections::profile(&app, &login)
         .await
         .map_err(|_| denied())?;
-    let snapshot = presets::families::snapshot(&app.db, &login).await?;
-    let receipt = reserve::refresh(&app, &login, home.as_deref(), Some(&snapshot)).await?;
-    // New readings can move the model the next turn runs on.
+    let home = home.as_deref();
+    // Keep the Codex-only CLI/API call and its error status.
+    if !req.is_some_and(|Json(req)| req.all) {
+        let (receipt, _) = refresh_codex(&app, &login, home).await?;
+        app.private_changed(&login);
+        return Ok(Json(json!({"ok":true,"family_refresh":receipt})));
+    }
+
+    let (codex, (claude, claude_issue)) = tokio::join!(
+        async {
+            if !catalog::codex_installed(&app) {
+                return Ok((Value::Null, None));
+            }
+            refresh_codex(&app, &login, home)
+                .await
+                .map(|(receipt, list)| (receipt, Some(list)))
+        },
+        async {
+            let list = catalog::listing(&app, &login, "claude", true).await;
+            let mut issue = list.refresh_issue().map(str::to_owned);
+            if !list.disconnected()
+                && let Err(e) = reserve::read_claude(&app, &login, home).await
+            {
+                issue = Some(match issue {
+                    Some(models) => format!("{models} {}", e.1),
+                    None => e.1,
+                });
+            }
+            (list, issue)
+        },
+    );
+    let (receipt, codex, codex_issue) = match codex {
+        Ok((receipt, list)) => {
+            let issue = list
+                .as_ref()
+                .and_then(Listing::refresh_issue)
+                .map(str::to_owned);
+            (receipt, list, issue)
+        }
+        Err(e) => (Value::Null, None, Some(e.1)),
+    };
+    let issues: Vec<_> = [("codex", codex_issue), ("claude", claude_issue)]
+        .into_iter()
+        .filter_map(|(provider, issue)| {
+            issue.map(|message| json!({"provider":provider,"message":message}))
+        })
+        .collect();
+    let mut available = json!({"now":catalog::now(),"claude":claude});
+    if let Some(list) = codex {
+        available["codex"] = json!(list);
+    }
+    defaults::refresh(&app, &login);
     app.private_changed(&login);
-    Ok(Json(json!({"ok":true,"family_refresh":receipt})))
+    Ok(Json(
+        json!({"ok":true,"family_refresh":receipt,"available":available,"issues":issues}),
+    ))
+}
+
+async fn refresh_codex(
+    app: &App,
+    login: &str,
+    home: Option<&std::path::Path>,
+) -> Api<(Value, Listing)> {
+    let snapshot = presets::families::snapshot(&app.db, login).await?;
+    let (receipt, cache) = reserve::refresh(app, login, home, Some(&snapshot)).await?;
+    Ok((receipt, catalog::remember_codex(app, login, &cache)))
 }
 
 // Keep only allowlisted, typed fields from harness-level events. No tool output,
