@@ -137,7 +137,7 @@
       <RefreshCw size={15} class={reading ? 'spin' : ''}/> Reload
     </Button>
   {/snippet}
-  <AdminNav/>
+  {#snippet tabs()}<AdminNav/>{/snippet}
   {#if error}
     <p class="alert" role="alert" {@attach el => el.scrollIntoView({block:'nearest'})}>{error}</p>
   {/if}

@@ -243,7 +243,7 @@
 </section>
 
 <style>
-  .analytics { width: 100%; max-width: 1000px; margin: 0 auto; padding-bottom: 24px }
+  .analytics { padding-bottom: 24px }
   .head { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 22px }
   .head h2 { margin: 0 }
   .head .dim { margin-top: 8px }

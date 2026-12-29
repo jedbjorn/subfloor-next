@@ -8,10 +8,11 @@
   import { readySpecs, type StarterCard } from './starters'
   import { workspace as ws } from './workspace.svelte'
   import { Button, QuickIcon, StatusIcon } from './lib/ui'
+  import { followLayout } from './lib/ui/followLayout'
 
   // A quick start: a bigger message box, not a form. All of it is optional, and closing keeps what is in it.
-  let { card, draft, files, begin, close }: {
-    card: StarterCard; draft: { text: string; pick?: string }; files: Attachments
+  let { anchor, card, draft, files, begin, close }: {
+    anchor?: HTMLElement; card: StarterCard; draft: { text: string; pick?: string }; files: Attachments
     begin: () => void; close: () => void
   } = $props()
   const id = $props.id()
@@ -19,8 +20,6 @@
   let text: HTMLTextAreaElement
   let dropping = $state(false)
   let told = $state(false)
-  let top = $state<number>()
-  let middle = $state<number>()
   let list = $derived(card.key === 'start-sprint')
   let specs = $derived(list ? readySpecs(ws.plan, active) : [])
   let picked = $derived(specs.find(s => s.id === draft.pick))
@@ -28,16 +27,24 @@
   untrack(() => { if (specs.length === 1) draft.pick ??= specs[0].id })
 
   onMount(() => {
-    // It opens where the hand is: over the cards.
-    const over = document.querySelector('.intro h2')?.getBoundingClientRect()
-    if (over) [top, middle] = [over.top, over.left + over.width / 2]
     dialog.showModal()
+    const unfollow = followLayout(() => {
+      // Stay over the cards, even when the chat column moves or the draft grows.
+      const over = anchor?.getBoundingClientRect()
+      const height = dialog.offsetHeight
+      dialog.style.setProperty('--top', over?.width ? over.top - 14 + 'px' : '')
+      dialog.style.setProperty('--middle', over?.width ? over.left + over.width / 2 + 'px' : '')
+      dialog.style.setProperty('--dialog-height', height + 'px')
+    })
     if (list && specs.length && !picked) dialog.querySelector<HTMLElement>('.opt')?.focus()
     else {
       text.focus()
       text.setSelectionRange(text.value.length, text.value.length)
     }
-    return () => dialog.close()
+    return () => {
+      unfollow()
+      dialog.close()
+    }
   })
   $effect(() => {
     draft.text
@@ -50,7 +57,7 @@
   const pick = (spec: { id: string }) => draft.pick = draft.pick === spec.id ? undefined : spec.id
 </script>
 
-<dialog bind:this={dialog} class={{ dropping, list: specs.length > 0 }} aria-labelledby={id} style:--top={top && top - 14 + 'px'} style:--middle={middle && middle + 'px'}
+<dialog bind:this={dialog} class={{ dropping, list: specs.length > 0 }} aria-labelledby={id}
   {@attach intake(() => files, on => dropping = on)}
   oncancel={e => { e.preventDefault(); close() }}
   onpointerdown={e => { if (e.target === dialog) { e.preventDefault(); close() } }}
@@ -96,7 +103,8 @@
 
 <style>
   dialog {
-    --half: min(290px, 50% - 14px); position: fixed; inset: 0 auto auto clamp(var(--half) + 14px, var(--middle, 50%), 100% - var(--half) - 14px); margin: 0; top: clamp(14px, var(--top, 18dvh), max(14px, calc(100dvh - 460px)));
+    --half: min(290px, 50% - 14px); position: fixed; inset: 0 auto auto clamp(var(--half) + 14px, var(--middle, 50%), 100% - var(--half) - 14px); margin: 0;
+    top: clamp(14px, var(--top, (100dvh - var(--dialog-height, 0px)) / 2), 100dvh - 14px - var(--dialog-height, 0px));
     transform: translateX(-50%); width: min(580px, calc(100% - 28px)); max-width: none; max-height: calc(100dvh - 28px); padding: 0; overflow: visible;
     background: var(--panel); color: var(--ink); border: 1px solid var(--edge); border-radius: 16px; box-shadow: var(--lit), var(--lift-2), 0 34px 80px -34px rgba(0, 0, 0, .55);
     animation: open .28s var(--ease-out); transform-origin: 50% 40%;
@@ -137,7 +145,7 @@
   .none { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; padding: 11px 12px; border: 1px dashed var(--line-2); border-radius: 10px; font-size: 13px; color: var(--soft) }
   .none .st { color: var(--dim) }
   /* A phone: it comes up from the bottom. */
-  @media (max-width: 860px) {
+  @media (max-width: 600px) {
     dialog { inset: auto 0 0; transform: none; width: 100%; max-height: calc(100dvh - 40px); border-radius: 18px 18px 0 0; border-width: 1px 0 0; animation-name: up }
     .in { max-height: calc(100dvh - 41px) }
     textarea { font-size: 16px }

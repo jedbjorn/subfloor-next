@@ -133,12 +133,12 @@
 {/if}
 
 <style>
-  :global(.surface.ask) { display: grid; gap: 12px; padding: var(--panel-padding); max-width: 760px; margin-bottom: var(--section-gap) }
+  :global(.surface.ask) { display: grid; gap: 12px; padding: var(--panel-padding); margin-bottom: var(--section-gap) }
   textarea { resize: vertical; min-height: 0; padding: 8px 10px; line-height: 1.45; font: inherit }
   .size { gap: 12px }
   .size input { width: 104px }
   .submit { gap: 12px; justify-content: flex-end }
-  section { display: grid; gap: 8px; max-width: 760px }
+  section { display: grid; gap: 8px }
   :global(.surface.run) { padding: 10px 14px; overflow-wrap: anywhere }
   .top { gap: 6px 12px; align-items: flex-start }
   .title { text-align: left; white-space: normal; font-weight: 560; color: var(--ink); min-height: 0; padding: 0 }

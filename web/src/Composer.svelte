@@ -60,6 +60,7 @@
   let told = $state(false)
   // The model choice, open over a chat that was just asked for.
   let choosing = $state(false)
+  let quickAnchor = $state<HTMLHeadingElement>()
   // The quick start whose dialog is open.
   let quick = $state.raw<{ card: StarterCard; lent: Lent } & ReturnType<typeof quickDraft>>()
   const arriving = untrack(() => !ws.thread && performance.now() - ws.opened < 1000)
@@ -517,7 +518,7 @@
         <h2>Start a sprint</h2>
         <p>PLN plans · DEV builds · REV reviews · PLN reports</p>
       {:else}
-      <h2>What are we working on?</h2>
+      <h2 bind:this={quickAnchor}>What are we working on?</h2>
       <p>{unset && ws.role !== 'ADM' ? 'New project? ADM, your project admin chat, can walk you through setup.' : ws.role === 'REV' ? 'Run an audit, or just write.' : 'Pick a start, or just write.'}</p>
       {#if !compact.current || !draft.prompt.trim()}
         <StarterCards role={ws.role} chosen={card?.key} {choose} disabled={busy || !!pending || ws.stale}/>
@@ -727,7 +728,7 @@
     apply={choice => { change(() => draft.review = choice ?? null); reviewOptions = false }}/>
 {/if}
 
-{#if quick}<QuickStart card={quick.card} draft={quick.draft} files={quick.files} {begin} close={leave}/>{/if}
+{#if quick}<QuickStart anchor={quickAnchor} card={quick.card} draft={quick.draft} files={quick.files} {begin} close={leave}/>{/if}
 
 {#if sprint}
   <LaunchForm

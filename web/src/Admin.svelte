@@ -110,7 +110,7 @@
       <Button disabled={busy} onclick={refresh}><RefreshCw size={14} class={busy ? 'spin' : ''}/> Refresh</Button>
     {/if}
   {/snippet}
-  <AdminNav/>
+  {#snippet tabs()}<AdminNav/>{/snippet}
   <div class="page-note row wrap">
     <span>{project.name} · Read-only{updated && data ? ' · Updated ' + updated : ''}</span>
     {#if view === 'Services' && project.role === 'admin' && ws.data?.can_maintain && !ws.stale}

@@ -51,7 +51,8 @@
   }
 </script>
 
-<WorkspacePage title={tab} search={'Search ' + selected} bind:query panes detail={tab === 'Docs' && !!ws.route.doc}
+<!-- Full width for Roadmap’s six columns and Docs’ list beside its reader. Flags has its own standard scrolling body. -->
+<WorkspacePage full={tab !== 'Flags'} title={tab} search={'Search ' + selected} bind:query panes detail={tab === 'Docs' && !!ws.route.doc}
   onquery={() => { if (ws.route.doc) ws.navigate({ doc: undefined }) }}>
   {#snippet filters()}
     <select aria-label="Filter by stream" value={ws.route.stream ?? ''} onchange={e => filter(e.currentTarget.value)}>
