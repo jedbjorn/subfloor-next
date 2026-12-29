@@ -97,7 +97,8 @@
   }
 </script>
 
-<WorkspacePage title="Sprints" search="Search sprints" bind:query>
+<!-- Full width: the sprint board has four columns. -->
+<WorkspacePage full title="Sprints" search="Search sprints" bind:query>
   {#snippet actions()}
     <Button round aria-label="Timing" title="Timing" onclick={() => report = true}><ChartNoAxesColumn size={15}/></Button>
     {#if ws.project!.mode !== 'solo'}

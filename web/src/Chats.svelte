@@ -7,6 +7,7 @@
   import { chatPreview } from './search'
   import { matchesWork, workLabel } from './delivery'
   import { featureLabel } from './references'
+  import { followLayout } from './lib/ui/followLayout'
   import WorkspacePage from './WorkspacePage.svelte'
   import SquareTerminal from '@lucide/svelte/icons/square-terminal'
   import ClipboardList from '@lucide/svelte/icons/clipboard-list'
@@ -138,18 +139,13 @@
   /** Beside the card, inside the window. Where there is no room beside it, as on a phone, under it. */
   function placeTip(node: HTMLElement) {
     const anchor = tip!.anchor
-    const place = () => {
+    return followLayout(() => {
       const card = anchor.getBoundingClientRect()
+      if (!card.width) return hideTip()
       const beside = card.right + 8 + node.offsetWidth <= innerWidth - 6
       node.style.left = Math.max(6, Math.min(innerWidth - node.offsetWidth - 6, beside ? card.right + 8 : card.left)) + 'px'
       node.style.top = Math.max(4, Math.min(innerHeight - node.offsetHeight - 6, beside ? card.top : card.bottom + 6)) + 'px'
-    }
-    // The words follow their card when its list scrolls, as when the keyboard brings it into view.
-    // A scroll elsewhere, such as a growing transcript, does not concern them.
-    const scrolled = (event: Event) => { if ((event.target as Node).contains(anchor)) place() }
-    place()
-    document.addEventListener('scroll', scrolled, true)
-    return () => document.removeEventListener('scroll', scrolled, true)
+    })
   }
   $effect(() => {
     if (!tip) return
@@ -253,7 +249,8 @@
   {/key}
 {/if}
 
-<WorkspacePage title="Chats" search="Search chats" bind:query panes detail={!inbox}>
+<!-- Full width: roles, conversations, work and Questions sit side by side. -->
+<WorkspacePage full title="Chats" search="Search chats" bind:query panes detail={!inbox}>
   {#snippet info()}
     {#if activeCount}<span class="fact"><Status state="working" size="dense" decorative/>{activeCount} active</span>{/if}
   {/snippet}

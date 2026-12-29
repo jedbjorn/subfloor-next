@@ -112,33 +112,35 @@
         <HelpLink page="workspace" label="Subfloor help"/>
       {/if}
     {/snippet}
-    {#if global}
-      <div class="page-tools">
-        <Tabs label="Global settings sections">
-          <NavItem pressed={globalSection === '1'} onclick={() => show('1')}>General</NavItem>
-          <NavItem pressed={globalSection === 'defaults'} onclick={() => show('defaults')}>Defaults</NavItem>
-          <NavItem pressed={globalSection === 'connections'} onclick={() => show('connections')}
-            aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
-          {#if vault}
-            <NavItem pressed={globalSection === 'vault'} onclick={() => { vaultAdd = undefined; show('vault') }}
-              aria-describedby={areas.vault === 'none' ? undefined : 'settings-vault-status'}>Vault{@render flag('vault')}</NavItem>
-          {/if}
-          <NavItem pressed={globalSection === 'research'} onclick={() => show('research')}
-            aria-describedby={areas.research === 'none' ? undefined : 'settings-research-status'}>Research{@render flag('research')}</NavItem>
-          {#if manage}
-            <NavItem pressed={globalSection === 'dependabot'} onclick={() => show('dependabot')}>Dependabot</NavItem>
-            <NavItem pressed={globalSection === 'machines'} onclick={() => show('machines')}>VM pool</NavItem>
-          {/if}
-          {#if ws.data!.is_owner}
-            <NavItem pressed={globalSection === 'analytics'} onclick={() => show('analytics')}>Token analytics</NavItem>
-            <NavItem pressed={globalSection === 'server'} onclick={() => show('server')}
-              aria-describedby={areas.server === 'none' ? undefined : 'settings-server-status'}>Server{@render flag('server')}</NavItem>
-          {/if}
-        </Tabs>
-      </div>
-    {:else}
-      {@render sections()}
-    {/if}
+    {#snippet tabs()}
+      {#if global}
+        <div class="page-tools">
+          <Tabs label="Global settings sections">
+            <NavItem pressed={globalSection === '1'} onclick={() => show('1')}>General</NavItem>
+            <NavItem pressed={globalSection === 'defaults'} onclick={() => show('defaults')}>Defaults</NavItem>
+            <NavItem pressed={globalSection === 'connections'} onclick={() => show('connections')}
+              aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
+            {#if vault}
+              <NavItem pressed={globalSection === 'vault'} onclick={() => { vaultAdd = undefined; show('vault') }}
+                aria-describedby={areas.vault === 'none' ? undefined : 'settings-vault-status'}>Vault{@render flag('vault')}</NavItem>
+            {/if}
+            <NavItem pressed={globalSection === 'research'} onclick={() => show('research')}
+              aria-describedby={areas.research === 'none' ? undefined : 'settings-research-status'}>Research{@render flag('research')}</NavItem>
+            {#if manage}
+              <NavItem pressed={globalSection === 'dependabot'} onclick={() => show('dependabot')}>Dependabot</NavItem>
+              <NavItem pressed={globalSection === 'machines'} onclick={() => show('machines')}>VM pool</NavItem>
+            {/if}
+            {#if ws.data!.is_owner}
+              <NavItem pressed={globalSection === 'analytics'} onclick={() => show('analytics')}>Token analytics</NavItem>
+              <NavItem pressed={globalSection === 'server'} onclick={() => show('server')}
+                aria-describedby={areas.server === 'none' ? undefined : 'settings-server-status'}>Server{@render flag('server')}</NavItem>
+            {/if}
+          </Tabs>
+        </div>
+      {:else}
+        {@render sections()}
+      {/if}
+    {/snippet}
     {#if section === 'presets'}
       <PresetEditor/>
     {:else if section === 'defaults'}

@@ -264,7 +264,7 @@
   {:else if !ws.project}
     <main class="welcome" hidden={devOps}>
       {#if ws.data.is_owner}
-        <div class="setup">
+        <div class="page-content setup">
           <div class="intro">
             <div class="art"><Stack/></div>
             <h1 class="t-h2">Welcome to Subfloor</h1>
@@ -280,16 +280,18 @@
           </Card>
         </div>
       {:else if ws.data.invitations.length}
-        <div class="pending">
+        <div class="page-content pending">
           <h1>Project invitations</h1>
           <p class="dim">Signed in as {ws.data.user}</p>
           <Invitations/>
         </div>
       {:else}
-        <div class="empty">
-          <Stack/>
-          <h2>No projects available</h2>
-          <p>Ask a project admin to invite <strong>{ws.data.user}</strong>.</p>
+        <div class="page-content">
+          <div class="empty">
+            <Stack/>
+            <h2>No projects available</h2>
+            <p>Ask a project admin to invite <strong>{ws.data.user}</strong>.</p>
+          </div>
         </div>
       {/if}
     </main>
@@ -465,7 +467,7 @@
   .tools { grid-column: 2; min-width: 0; gap: 10px; justify-content: flex-end }
   .workspace .tools { grid-column: 3 }
   .loading { display: inline-flex; align-items: center; gap: 10px; font-size: 13px }
-  .pending { width: min(100%,520px); margin: auto }
+  .welcome > :global(.page-content) { margin-block: auto }
   .pending p { font-size: 13px; margin: 8px 0 24px; overflow-wrap: anywhere }
   .menu {
     position: absolute;
@@ -483,8 +485,6 @@
   .welcome { flex: 1; display: flex; overflow: auto; padding: var(--section-gap) var(--gutter) }
   .welcome[hidden] { display: none }
   .setup {
-    width: 100%;
-    margin: auto;
     display: grid;
     grid-template-columns: minmax(0, .8fr) minmax(0, 1fr);
     gap: var(--section-gap);

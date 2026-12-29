@@ -97,82 +97,84 @@
     <Button onclick={() => ws.navigate({ outputs: undefined })}>Project docs</Button>
   {/snippet}
   <div class="page-body" bind:this={list}>
-    <p class="page-note">
-      Private files in <strong>{ws.project!.name}</strong>. Keep linked files separately.
-    </p>
-    {#if ws.stale}<p class="warn" role="status">Reconnecting…</p>
-    {:else if error}<p class="alert" role="alert">{error}</p>
-    {:else if result}
-      {const usage = $derived(result.usage)}
-      <Card as="section" class="summary" aria-label="Your storage in this project">
-        {#each [['All files', usage.count, usage.bytes], ['Kept', usage.kept_count, usage.kept_bytes],
-                ['Next 24 hours', usage.day_count, usage.day_bytes]] as metric}
-          <div>
-            <h3>{metric[0]}</h3>
-            <strong title={metric[2].toLocaleString() + ' bytes'}>{fileSize(Number(metric[2]))}</strong>
-            <small>{metric[1]} {metric[1] === 1 ? 'file' : 'files'}</small>
-          </div>
-        {/each}
-        <p>Next expiry · {usage.next_expiry ? fileDate(usage.next_expiry) : 'None scheduled'}</p>
-      </Card>
-      <div class="filters row wrap">
-        <select aria-label="File type" bind:value={kind} onchange={() => page(0)}>
-          <option value="">All types</option>
-          {#each Object.entries(types) as [key, name]}<option value={key}>{name}</option>{/each}
-        </select>
-        <select aria-label="Retention" bind:value={status} onchange={() => page(0)}>
-          <option value="">All files</option>
-          <option value="kept">Kept</option>
-          <option value="expiring">Expiring</option>
-          <option value="day">Next 24 hours</option>
-        </select>
-        <select aria-label="Sort outputs" bind:value={sort} onchange={() => page(0)}>
-          <option value="recent">Newest first</option>
-          <option value="expires">Expiry first</option>
-          <option value="size">Largest first</option>
-        </select>
-        <span class="small dim" role="status">{result.total ? offset + 1 + '–' + (offset + result.items.length) + ' of ' + result.total : '0 files'}</span>
-      </div>
-      {#each result.items as item (item.id)}
-        {const Icon = $derived(icons[item.kind])}
-        {const review = $derived(item.run_kind !== 'ask')}
-        {const expired = $derived(unavailable(item))}
-        <Card as="article" class="output" aria-label={item.name}>
-          <div class="row">
-            <Icon size={18} class="accent"/>
-            <div class="grow">
-              <a class="name" href={ws.outputLink(item.id)} data-output={item.id} onclick={() => remember(item.id)}>{item.name}</a>
-              <p>{types[item.kind]} · <span title={item.size.toLocaleString() + ' bytes'}>{fileSize(item.size)}</span></p>
+    <div class="page-content">
+      <p class="page-note">
+        Private files in <strong>{ws.project!.name}</strong>. Keep linked files separately.
+      </p>
+      {#if ws.stale}<p class="warn" role="status">Reconnecting…</p>
+      {:else if error}<p class="alert" role="alert">{error}</p>
+      {:else if result}
+        {const usage = $derived(result.usage)}
+        <Card as="section" class="summary" aria-label="Your storage in this project">
+          {#each [['All files', usage.count, usage.bytes], ['Kept', usage.kept_count, usage.kept_bytes],
+                  ['Next 24 hours', usage.day_count, usage.day_bytes]] as metric}
+            <div>
+              <h3>{metric[0]}</h3>
+              <strong title={metric[2].toLocaleString() + ' bytes'}>{fileSize(Number(metric[2]))}</strong>
+              <small>{metric[1]} {metric[1] === 1 ? 'file' : 'files'}</small>
             </div>
-          </div>
-          <div class="source">
-            <a href={review ? '?tab=chats&review=' + item.run_id : '?tab=chats&conversation=' + item.conversation_id}
-              onclick={e => {
-                if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
-                e.preventDefault()
-                remember(item.id)
-                ws.openThread(item.conversation_id, review ? item.run_id : undefined)
-              }}>{review ? 'Review ' + workLabel({ kind: item.run_kind, work_ref: item.work_ref }) : 'Open chat'}</a>
-            {#if item.feature_ref}<p>{featureLabel(item.feature_ref)}</p>{/if}
-            <time datetime={item.created_at} title={timestamp(item.created_at, true)}>{fileDate(item.created_at)}</time>
-          </div>
-          {#if expired}
-            <span class="dim">Expired</span>
-          {:else}
-            <OutputRetention file={item}/>
-            <a class="icon download" href={item.url} download={item.name} title="Download" aria-label={'Download ' + item.name}><Download size={17}/></a>
-          {/if}
+          {/each}
+          <p>Next expiry · {usage.next_expiry ? fileDate(usage.next_expiry) : 'None scheduled'}</p>
         </Card>
-      {:else}
-        <p class="empty">{usage.count ? 'No files match these filters.' : 'No outputs yet.'}</p>
-      {/each}
-      {#if result.total > limit}
-        <div class="actions">
-          <Button disabled={!offset} onclick={() => page(offset - limit)}>Previous</Button>
-          <Button disabled={offset + limit >= result.total} onclick={() => page(offset + limit)}>Next</Button>
+        <div class="filters row wrap">
+          <select aria-label="File type" bind:value={kind} onchange={() => page(0)}>
+            <option value="">All types</option>
+            {#each Object.entries(types) as [key, name]}<option value={key}>{name}</option>{/each}
+          </select>
+          <select aria-label="Retention" bind:value={status} onchange={() => page(0)}>
+            <option value="">All files</option>
+            <option value="kept">Kept</option>
+            <option value="expiring">Expiring</option>
+            <option value="day">Next 24 hours</option>
+          </select>
+          <select aria-label="Sort outputs" bind:value={sort} onchange={() => page(0)}>
+            <option value="recent">Newest first</option>
+            <option value="expires">Expiry first</option>
+            <option value="size">Largest first</option>
+          </select>
+          <span class="small dim" role="status">{result.total ? offset + 1 + '–' + (offset + result.items.length) + ' of ' + result.total : '0 files'}</span>
         </div>
-      {/if}
-    {:else}<p class="dim" role="status">Loading outputs…</p>{/if}
+        {#each result.items as item (item.id)}
+          {const Icon = $derived(icons[item.kind])}
+          {const review = $derived(item.run_kind !== 'ask')}
+          {const expired = $derived(unavailable(item))}
+          <Card as="article" class="output" aria-label={item.name}>
+            <div class="row">
+              <Icon size={18} class="accent"/>
+              <div class="grow">
+                <a class="name" href={ws.outputLink(item.id)} data-output={item.id} onclick={() => remember(item.id)}>{item.name}</a>
+                <p>{types[item.kind]} · <span title={item.size.toLocaleString() + ' bytes'}>{fileSize(item.size)}</span></p>
+              </div>
+            </div>
+            <div class="source">
+              <a href={review ? '?tab=chats&review=' + item.run_id : '?tab=chats&conversation=' + item.conversation_id}
+                onclick={e => {
+                  if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+                  e.preventDefault()
+                  remember(item.id)
+                  ws.openThread(item.conversation_id, review ? item.run_id : undefined)
+                }}>{review ? 'Review ' + workLabel({ kind: item.run_kind, work_ref: item.work_ref }) : 'Open chat'}</a>
+              {#if item.feature_ref}<p>{featureLabel(item.feature_ref)}</p>{/if}
+              <time datetime={item.created_at} title={timestamp(item.created_at, true)}>{fileDate(item.created_at)}</time>
+            </div>
+            {#if expired}
+              <span class="dim">Expired</span>
+            {:else}
+              <OutputRetention file={item}/>
+              <a class="icon download" href={item.url} download={item.name} title="Download" aria-label={'Download ' + item.name}><Download size={17}/></a>
+            {/if}
+          </Card>
+        {:else}
+          <p class="empty">{usage.count ? 'No files match these filters.' : 'No outputs yet.'}</p>
+        {/each}
+        {#if result.total > limit}
+          <div class="actions">
+            <Button disabled={!offset} onclick={() => page(offset - limit)}>Previous</Button>
+            <Button disabled={offset + limit >= result.total} onclick={() => page(offset + limit)}>Next</Button>
+          </div>
+        {/if}
+      {:else}<p class="dim" role="status">Loading outputs…</p>{/if}
+    </div>
   </div>
 </WorkspacePage>
 

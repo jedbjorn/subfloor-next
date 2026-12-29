@@ -7,6 +7,7 @@
   import ExternalLink from '@lucide/svelte/icons/external-link'
   import type { Project } from './api'
   import { GitIcon, worstGit } from './lib/ui'
+  import { followLayout } from './lib/ui/followLayout'
   import { gitEntries, gitName, offWords, type ChatGit } from './gitWork'
   import { canConnect, connect } from './gitHubLink'
   import { workspace as ws } from './workspace.svelte'
@@ -35,10 +36,12 @@
   function place() {
     if (!button || !panel) return
     const at = button.getBoundingClientRect()
-    const { width, height } = panel.getBoundingClientRect()
+    if (!at.width) return hide()
+    const { offsetWidth: width, offsetHeight: height } = panel
     const below = at.bottom + 6
     panel.style.left = Math.max(8, Math.min(at.right - width, innerWidth - width - 8)) + 'px'
-    panel.style.top = (below + height > innerHeight - 8 && at.top > height + 14 ? at.top - height - 6 : below) + 'px'
+    const top = below + height > innerHeight - 8 && at.top > height + 14 ? at.top - height - 6 : below
+    panel.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + 'px'
   }
   async function show() {
     clearTimeout(timer)
@@ -49,8 +52,10 @@
     await tick()
     if (!shown || !panel) return
     panel.showPopover()
-    place()
   }
+  $effect(() => {
+    if (shown && panel) return followLayout(place)
+  })
   function hide() {
     clearTimeout(timer)
     if (shut === hide) shut = undefined
@@ -83,13 +88,13 @@
     hide()
     button?.focus()
   }
-  // Its place is where the row was: a scroll or a click elsewhere ends it.
+  // A scroll or click elsewhere still dismisses it.
   function elsewhere(event: Event) {
     if (shown && !(event.target instanceof Node && root?.contains(event.target))) hide()
   }
 </script>
 
-<svelte:window onresize={hide} onscrollcapture={elsewhere} onpointerdowncapture={elsewhere}/>
+<svelte:window onscrollcapture={elsewhere} onpointerdowncapture={elsewhere}/>
 
 {#if stands}
   <!-- svelte-ignore a11y_no_static_element_interactions -->

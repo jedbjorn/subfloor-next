@@ -170,7 +170,7 @@
       <Button variant="primary" disabled={busy} onclick={() => filesInput.click()}><FilePlus size={14}/> Add files</Button>
     {/if}
   {/snippet}
-  <AdminNav/>
+  {#snippet tabs()}<AdminNav/>{/snippet}
   <p class="page-note">Test files: inputs {project.name}’s tests need that stay outside Git. Checks and agents read them in <code>SF_TEST_FILES</code>.</p>
   <input class="hidden" type="file" multiple bind:this={filesInput} onchange={chosen} aria-label="Files to add"/>
   <input class="hidden" type="file" webkitdirectory bind:this={folderInput} onchange={chosen} aria-label="Folder to add"/>

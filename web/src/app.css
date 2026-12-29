@@ -103,6 +103,7 @@
   --slide-close-time: .24s;
   --slide-close: var(--slide-close-time) var(--ease-in-out);
   --header-height: 56px;
+  --page-width: 1000px;
   --gutter: clamp(14px, 1.65vw, 28px);
   --section-gap: clamp(14px, 1.3vw, 20px);
   --panel-padding: clamp(14px, 1.55vw, 24px);
@@ -365,6 +366,7 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
 /* ---- Page furniture ---- */
 .page-body, .split-view { flex: 1; min-height: 0; min-width: 0 }
 .page-body { overflow: auto; padding: var(--section-gap) var(--gutter); overflow-wrap: anywhere }
+.page-content { width: 100%; max-width: var(--page-width); margin-inline: auto }
 .page-note { color: var(--dim); font-size: 13px; margin-bottom: var(--section-gap) }
 .sync-notice { padding: 5px var(--gutter); justify-content: space-between; background: var(--panel); border-bottom: 1px solid var(--line) }
 .page-body .sync-notice { margin-bottom: 10px }

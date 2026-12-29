@@ -144,7 +144,7 @@
       <RefreshCw size={14} class={busy ? 'spin' : ''}/> Refresh
     </Button>
   {/snippet}
-  <AdminNav/>
+  {#snippet tabs()}<AdminNav/>{/snippet}
   <div class="fields">
     {#if error}<p role="alert" class="alert">{error}</p>{/if}
     {#if busy}
