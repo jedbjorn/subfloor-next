@@ -11,10 +11,7 @@ use std::{
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
-use tokio::{
-    sync::{Semaphore, watch},
-    time::timeout,
-};
+use tokio::{sync::watch, time::timeout};
 
 /// Seconds after which a reading is taken again.
 fn old() -> f64 {
@@ -98,7 +95,5 @@ async fn read(app: &App, login: &str, provider: &str) -> bool {
     if provider == "codex" {
         return reserve::refresh(app, login, home, None).await.is_ok();
     }
-    static CLAUDE: Semaphore = Semaphore::const_new(1);
-    let _one = CLAUDE.acquire().await;
     matches!(reserve::read_claude(app, login, home).await, Ok(true))
 }

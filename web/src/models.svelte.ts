@@ -91,6 +91,11 @@ interface Available {
   now: number; claude?: Listing; codex?: Listing
   opencode?: { efforts?: Record<string, string[]> } | null
 }
+interface RefreshResult {
+  family_refresh: FamilyRefresh | null
+  available: Available
+  issues: { provider: Provider; message: string }[]
+}
 
 function storageKey(role: Role) {
   return ['subfloor.workload', ws.data?.user, ws.project?.id, role].join('/')
@@ -115,6 +120,7 @@ export function initialSelection(role: Role, last?: Run): Selection {
 class ModelSettings {
   data = $state.raw<Models>()
   error = $state('')
+  refreshIssues = $state.raw<string[]>([])
   refreshing = $state(false)
   available = $state.raw<Available>()
   listing = $state<Record<Listed, boolean>>({ claude: false, codex: false })
@@ -193,12 +199,15 @@ class ModelSettings {
     if (this.refreshing) return
     this.refreshing = true
     this.error = ''
+    this.refreshIssues = []
     try {
-      const { family_refresh } = await api<{ family_refresh: FamilyRefresh }>('/models/refresh', {})
+      const { family_refresh, available, issues } = await api<RefreshResult>('/models/refresh', { all: true })
+      this.setAvailable(available)
+      this.refreshIssues = issues.map(issue => providers[issue.provider] + ': ' + issue.message)
       await Promise.all([this.read(), family_refresh?.changed.length ? ws.refresh() : undefined])
       // Report this action even if the follow-up read of quotas failed or
       // another client has since requested a refresh.
-      return family_refresh
+      return family_refresh ?? undefined
     } catch (e) {
       ++this.version
       this.error = message(e)

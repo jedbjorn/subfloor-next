@@ -159,6 +159,8 @@ fn claude_usage(reply: &Value) -> Vec<Value> {
 /// Read this login's Claude Code windows again, without a turn. False when
 /// it gave none, as for an API key. The stored ones stay then.
 pub(super) async fn read_claude(app: &App, login: &str, home: Option<&Path>) -> Api<bool> {
+    static CLAUDE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _one = CLAUDE.acquire().await;
     let busy = || conflict("A CLI update is running. Retry after it finishes.");
     let _cli = app.harness.try_read().map_err(|_| busy())?;
     if !crate::harness_updates::ready(app, "claude").await {
@@ -169,7 +171,7 @@ pub(super) async fn read_claude(app: &App, login: &str, home: Option<&Path>) -> 
         .await
         .ok()
         .and_then(Result::ok)
-        .ok_or_else(|| conflict("Couldn’t read Claude Code. Previous readings are unchanged."))?;
+        .ok_or_else(|| conflict(super::USAGE_READ_FAILED))?;
     let windows = claude_usage(&reply);
     if windows.is_empty() {
         return Ok(false);
@@ -185,7 +187,7 @@ pub(super) async fn refresh(
     login: &str,
     home: Option<&Path>,
     enrollment: Option<&families::Snapshot>,
-) -> Api<Value> {
+) -> Api<(Value, Value)> {
     // A refresh someone asked for waits for a background reading, but a
     // second one beside it is refused at once.
     static ASKED: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -200,13 +202,15 @@ pub(super) async fn refresh(
     let (cache, mut tx) = inspect(app, login, home).await?;
     // Reserve checks need only quota windows. Only an explicit refresh
     // supplies a snapshot and may update the catalog and opted-in presets.
-    let receipt = if let Some(snapshot) = enrollment {
+    let receipt = if let Some(snapshot) = enrollment
+        && cache["signed_in"] != false
+    {
         families::apply(&mut tx, login, snapshot, &cache["models"]).await?
     } else {
         Value::Null
     };
     tx.commit().await?;
-    Ok(receipt)
+    Ok((receipt, cache))
 }
 
 /// Read this login's Codex windows again. It costs no usage; a failed read
@@ -242,7 +246,9 @@ pub(super) async fn inspect<'a>(
     let cache=probe::inspect(&app.cfg.codex,home).await.map_err(|_|bad(
         "Couldn’t read Codex. Check your CLI login on this server. Previous readings are unchanged."))?;
     let mut tx = app.db.begin().await?;
-    store(&mut tx, login, "codex", &cache["windows"]).await?;
+    if cache["signed_in"] != false {
+        store(&mut tx, login, "codex", &cache["windows"]).await?;
+    }
     Ok((cache, tx))
 }
 

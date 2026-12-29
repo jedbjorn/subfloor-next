@@ -7,7 +7,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
   const dialog = page.getByRole('dialog')
   const rows = dialog.locator('.change:visible')
   const lead = button('Choose lead model')
-  const refresh = button('Refresh Codex')
+  const refresh = button('Refresh')
   const message = field('Message')
   const effort = field('Reasoning effort')
   const follow = dialog.getByRole('checkbox', { name: /^Follow latest/ })
@@ -90,7 +90,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
     await message.fill('Keep this draft')
     await lead.click()
     // The picker lists the CLI's models by itself. Listing never moves a
-    // followed preset: that stays the explicit Refresh Codex in Status.
+    // followed preset: that stays the explicit Refresh in Status.
     await page.getByRole('dialog').locator('option[value="gpt-6.2-sol"]').waitFor({ state: 'attached' })
     assert.equal(await refresh.count(), 0)
     assert.equal(posts.length, 0)

@@ -109,6 +109,14 @@ impl Listing {
     pub(super) fn built_in(&self) -> bool {
         self.status == "fallback"
     }
+
+    pub(super) fn disconnected(&self) -> bool {
+        matches!(self.reason, Some(SIGNED_OUT | MISSING))
+    }
+
+    pub(super) fn refresh_issue(&self) -> Option<&'static str> {
+        self.reason.filter(|_| !self.disconnected())
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -141,7 +149,7 @@ static CACHE: LazyLock<Mutex<HashMap<(String, &'static str), Entry>>> =
 static CLAUDE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static CODEX: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
@@ -440,6 +448,10 @@ fn stamp(cli: &Path) -> Option<Stamp> {
     Some((path, meta.len(), modified))
 }
 
+pub(super) fn codex_installed(app: &App) -> bool {
+    executable(&app.cfg.codex).is_some()
+}
+
 async fn read_claude(app: &App, home: Option<&Path>) -> Read {
     let Ok(_cli) = app.harness.try_read() else {
         return Read::Busy;
@@ -475,7 +487,7 @@ async fn read_codex(app: &App, login: &str, home: Option<&Path>) -> Read {
     }
     let read = codex_listed(&cache["models"]);
     // Persist a non-empty list. Presets that follow a release still move
-    // only on the explicit Refresh Codex in Status.
+    // only on the explicit Refresh in Status.
     if matches!(read, Read::Listed { .. }) {
         let stored = sqlx::query(
             "UPDATE operators SET codex_cache=jsonb_set(coalesce(codex_cache,'{}'::jsonb),'{models}',$2),
@@ -525,6 +537,22 @@ pub(super) fn known(login: &str, provider: &'static str) -> Option<Listing> {
     cache
         .get(&(login.to_owned(), provider))
         .map(|e| e.listing.clone())
+}
+
+/// Share the explicit refresh's list with the pickers without a second probe.
+pub(super) fn remember_codex(app: &App, login: &str, cache: &Value) -> Listing {
+    let read = if cache["signed_in"] == false {
+        Read::SignedOut
+    } else {
+        codex_listed(&cache["models"])
+    };
+    let listing = settle(read, known(login, "codex").as_ref(), now());
+    remember(
+        (login.to_owned(), "codex"),
+        listing.clone(),
+        stamp(&app.cfg.codex),
+    );
+    listing
 }
 
 pub(super) async fn listing(

@@ -552,7 +552,7 @@ Checks U07 W07 W08 W09 W10 Q05
 
 ## Manage models and usage
 
-1. The **Status** gauge beside **Check in** shows your connection and usage. For Codex, start with **Status → Refresh Codex**. Open **Settings → Model presets → Suggested presets** and choose **Codex**, **Claude Code** or **Both · usage reserve**. Check the model IDs, then **Fill missing presets**. Existing choices marked **Kept** stay intact.
+1. The **Status** gauge beside **Check in** shows your connection and usage. For Codex, start with **Status → Refresh**. Open **Settings → Model presets → Suggested presets** and choose **Codex**, **Claude Code** or **Both · usage reserve**. Check the model IDs, then **Fill missing presets**. Existing choices marked **Kept** stay intact.
 2. To change one role, pick a workload in **Model presets** and choose **Edit** beside DEV, ADM, REV or PLN. Set the provider, model and effort, then **Save preset**. These choices belong to your login on this project.
 3. Optional fallbacks, tried in order, can switch a new turn when reported usage reaches the reserve, 90% unless the owner moves it. Past it, **Go over** lets one turn or launch continue. Check the age below each reading. **Unknown** keeps the primary. The preset says whether a fallback with unknown usage may run. The host can pause if neither provider is eligible.
 4. Open **Settings → General → Chat history** to inspect the last dispatch. Compatible sessions continue without an eight-turn reset. Long handoffs may shorten older exchanges, and long chats [compact](models.md#compact-a-long-chat) on their own. Saved chat history remains available. Open **Status** for recent usage by role and any provider switch.
@@ -571,7 +571,7 @@ Checks M01 M03 M04 M05 M06 M07 M09 M10 M11
 
 1. In **Settings → Model presets**, edit a role and workload. Pick a numbered Codex model and an effort. The examples below use a simulated catalog. Your CLI reports the models available on your account.
 2. Select **Follow latest** for an eligible primary or alternate. Choose **Save preset**. Leave this off for a model you want to keep.
-3. When you want to update, choose **Status → Refresh Codex**. This checks your enrolled presets across projects on this server. Each replacement must be newer, in the same family and support the saved effort.
+3. When you want to update, choose **Status → Refresh**. This checks your enrolled presets across projects on this server. Each replacement must be newer, in the same family and support the saved effort.
 4. Open **Last refresh** to check each change. New assignments can use the updated choices. Ongoing chats keep their lead. You can still [change one chat](#change-the-model-for-one-chat).
 
 Checks M04 M05 M06 M07 M19

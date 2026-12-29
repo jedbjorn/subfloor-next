@@ -112,7 +112,7 @@
     </datalist>
     <p class="small dim">
       {#if choice !== 'claude'}
-        {catalog.length && cache?.checked_at ? 'Codex list from ' + timestamp(cache.checked_at, true) + '.' : 'No cached models. Use Refresh Codex.'}
+        {catalog.length && cache?.checked_at ? 'Codex list from ' + timestamp(cache.checked_at, true) + '.' : 'No cached models. Use Refresh in Status.'}
       {/if}
       Blank IDs use host defaults.
     </p>

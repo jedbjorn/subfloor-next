@@ -65,14 +65,15 @@
     {/each}
   </div>
 </div>
-{#if needsCatalog || refreshed}
+{#if needsCatalog || refreshed || models.refreshIssues.length}
   <div>
+    {#each models.refreshIssues as issue}<p class="alert" role="alert">{issue}</p>{/each}
     {#if needsCatalog}
       {#if models.error}<p class="alert" role="alert">{models.error}</p>{/if}
       <div class="row wrap small dim">
         <span class="grow">{models.error ? 'Codex list unavailable' : 'No cached Codex models'}</span>
         <button class="link" type="button" disabled={models.refreshing} onclick={async () => { refreshed = await models.refresh() }}>
-          {models.refreshing ? 'Checking…' : 'Refresh Codex'}
+          {models.refreshing ? 'Checking…' : 'Refresh'}
         </button>
       </div>
     {/if}
