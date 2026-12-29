@@ -425,7 +425,7 @@ async fn wait(
             _ = tokio::time::sleep_until(deadline) => {},
             event = events.recv() => match event {
                 Ok(Change::Activity(_)) => continue,
-                Ok(Change::Private(login)) if login.as_ref() != inbox.login => continue,
+                Ok(Change::Private(login) | Change::Attention(Some(login))) if login.as_ref() != inbox.login => continue,
                 _ => {}
             }
         }

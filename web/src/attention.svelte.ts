@@ -19,6 +19,11 @@ class Attention {
   private request?: AbortController
   private trailing?: ReturnType<typeof setTimeout>
 
+  /** A finding changed status on the server: let the next workspace read refresh the counts. */
+  invalidate() {
+    this.last = 0
+  }
+
   /** Read project badges and settings items, at most once per GAP unless forced. */
   refresh(force = false) {
     if (!ws.data || ws.stale) return

@@ -145,6 +145,7 @@ enum Change {
     Shared,
     Access,
     Private(Arc<str>),
+    Attention(Option<Arc<str>>),
     Activity(Arc<str>),
 }
 
@@ -174,6 +175,9 @@ impl App {
     }
     fn private_changed(&self, login: &str) {
         let _ = self.events.send(Change::Private(login.into()));
+    }
+    fn attention_changed(&self, login: Option<&str>) {
+        let _ = self.events.send(Change::Attention(login.map(Arc::from)));
     }
     fn activity(&self, login: &str) {
         let _ = self.events.send(Change::Activity(login.into()));
@@ -235,6 +239,7 @@ async fn events(
     ws.on_upgrade(move |mut socket| async move {
         let mut tick = tokio::time::interval(Duration::from_secs(30));
         let mut activity = false;
+        let mut refresh_attention = false;
         permissions.mark_changed();
         loop {
             if !local && permissions.has_changed().unwrap_or(true) {
@@ -248,7 +253,9 @@ async fn events(
             }
             let frame = tokio::select! {
                 update = updates.recv() => match update {
-                    Ok(Change::Private(owner) | Change::Activity(owner)) if *owner != login => continue,
+                    Ok(Change::Private(owner) | Change::Attention(Some(owner)) | Change::Activity(owner))
+                        if *owner != login => continue,
+                    Ok(Change::Attention(_)) if refresh_attention => Message::Text("refresh-attention".into()),
                     Ok(Change::Activity(_)) if activity => Message::Text("activity".into()),
                     // Even a still-permitted login can lose the current project.
                     Ok(Change::Access) | Err(broadcast::error::RecvError::Lagged(_)) if activity =>
@@ -270,6 +277,10 @@ async fn events(
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                     Some(Ok(Message::Text(text))) if text == "activity" => {
                         activity = true;
+                        continue;
+                    }
+                    Some(Ok(Message::Text(text))) if text == "refresh-attention" => {
+                        refresh_attention = true;
                         continue;
                     }
                     _ => continue,

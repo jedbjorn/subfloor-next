@@ -81,6 +81,17 @@ impl Case {
         .map(|Json(v)| v)
         .map_err(|e| StatusCodeOnly(e.0.as_u16()))
     }
+
+    async fn reopen(&self, login: &str, id: &str) -> Result<Value, StatusCodeOnly> {
+        reopen(
+            State(self.app.clone()),
+            Extension(Operator(login.into())),
+            Path(id.parse().unwrap()),
+        )
+        .await
+        .map(|Json(v)| v)
+        .map_err(|e| StatusCodeOnly(e.0.as_u16()))
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -258,6 +269,10 @@ async fn rotation_closes_and_handled_reopens(c: Case) {
         (f["status"].as_str(), f["handled_by"].as_str()),
         (Some("handled"), Some("rotation"))
     );
+    assert_eq!(
+        c.reopen("local", f["id"].as_str().unwrap()).await,
+        Err(StatusCodeOnly(409))
+    );
     assert!(attention(&c.app.db, "local").await.unwrap().is_empty());
     // The old value seen again stays closed.
     c.see(run, vault, "cccccccccccc", "check").await;
@@ -375,7 +390,46 @@ async fn who_sees_and_handles(c: Case) {
     // Handling twice is harmless and keeps the first handler.
     let again = c.handle(ADMIN, shared).await.unwrap();
     assert_eq!(again["finding"]["handled_by"], ALICE);
-    assert_eq!(attention(&c.app.db, ALICE).await.unwrap().len(), 0);
+    c.handle(BOB, &bobs).await.unwrap();
+    c.handle("local", &vault_id).await.unwrap();
+    let server = owner.iter().find(|f| f["project_id"].is_null()).unwrap()["id"]
+        .as_str()
+        .unwrap();
+    c.handle("local", server).await.unwrap();
+    assert!(attention(&c.app.db, "local").await.unwrap().is_empty());
+
+    // History retains older findings and orders them by handling, not sighting.
+    c.exec(&format!(
+        "UPDATE exposure_findings SET handled_at=now()-interval '2 days',last_seen=now() WHERE id='{shared}'"
+    ))
+    .await;
+    let history = c.list(ADMIN).await;
+    assert_eq!(history[0]["id"], bobs);
+    assert_eq!(history[1]["id"], shared);
+
+    // Reopen uses exactly the same scope as Handle, also in history.
+    for (caller, id) in [
+        (ALICE, &*bobs),
+        (OUTSIDER, &bobs),
+        (ALICE, &vault_id),
+        (ADMIN, server),
+    ] {
+        assert_eq!(c.reopen(caller, id).await, Err(StatusCodeOnly(404)));
+    }
+    let reopened = c.reopen(ALICE, shared).await.unwrap();
+    let f = &reopened["finding"];
+    assert_eq!(f["status"], "open");
+    assert!(f.get("handled_by").is_none());
+    assert!(f.get("handled_at").is_none());
+    assert_eq!(f["count"], mine[0]["count"]);
+    assert_eq!(f["places"], mine[0]["places"]);
+    let open = attention(&c.app.db, ALICE).await.unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].0, Some(c.project));
+    assert_eq!(
+        c.reopen(ADMIN, &bobs).await.unwrap()["finding"]["status"],
+        "open"
+    );
 }
 
 async fn steps_mark_their_envelope_and_titles_are_cleaned(c: Case) {

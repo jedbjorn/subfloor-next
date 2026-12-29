@@ -5,6 +5,7 @@ blocked or changed, and no value is ever stored, logged or sent back. Every
 secret-shaped sample is assembled at run time from pieces."""
 import json
 import secrets
+import select
 import subprocess
 import time
 from pathlib import Path
@@ -157,13 +158,21 @@ def check(h, project, fresh):
     absent(json.dumps(checkin), every, "check-in")
     assert {x["id"] for x in checkin["exposures"]} >= open_ids
 
-    # The browser: badge, both kinds in Check in, Rotate to the entry, handled state.
-    subprocess.run(["node", "tests/exposure.mjs", str(h.port), "open",
-                    json.dumps({"project": pid, "entry": "Answer key"})], check=True, timeout=180)
-
-    # Rotating the entry closes its finding.
+    # Rotate from a separate client after the browser is already watching Check in.
     answer = finding(entry("Answer key"))
-    api(f"vault/entries/{entries['Answer key']['id']}/rotate", {"value": rotated, "version": 1})
+    with subprocess.Popen(["node", "tests/exposure.mjs", str(h.port), "open",
+                           json.dumps({"project": pid, "entry": "Answer key"})],
+                          text=True, stdout=subprocess.PIPE) as browser:
+        try:
+            assert select.select([browser.stdout], [], [], 120)[0], "Check in did not open"
+            assert browser.stdout.readline().strip() == "watching-rotation"
+            api(f"vault/entries/{entries['Answer key']['id']}/rotate", {"value": rotated, "version": 1})
+            output, _ = browser.communicate(timeout=20)
+            print(output, end="", flush=True)
+            assert browser.returncode == 0
+        finally:
+            if browser.poll() is None:
+                browser.terminate()
     closed = next(x for x in findings() if x["id"] == answer["id"])
     assert (closed["status"], closed["handled_by"]) == ("handled", "rotation"), closed
     print("✓ Rotate goes to the entry and rotating it closes the finding", flush=True)
@@ -191,6 +200,11 @@ def check(h, project, fresh):
     api(f"exposure/{answer['id']}/handle", {}, remote=h.USER, status=404)
     print("✓ A member sees only findings from their own chats and cannot handle another's", flush=True)
 
+    # Leave only history so Check in can prove the open heading really goes away.
+    for f in findings():
+        if f["status"] == "open":
+            api(f"exposure/{f['id']}/handle", {})
+    assert not any(i["area"] == "exposure" for i in api("attention")["items"])
     subprocess.run(["node", "tests/exposure.mjs", str(h.port), "handled",
                     json.dumps({"project": pid})], check=True, timeout=180)
 
