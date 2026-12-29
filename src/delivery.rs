@@ -846,9 +846,14 @@ impl Sprint<'_> {
         self.readings_saved &= result.readings_saved;
         self.plan.readings_lost |= !result.readings_saved;
         let route = (step != "lead").then(|| {
-            json!({
+            let mut route = json!({
                 "provider": job.provider, "model": job.model, "effort": job.effort, "reason": reason
-            })
+            });
+            // Keep historical verification turns on DEV.
+            if step == "verification" {
+                route["seat"] = json!("REV");
+            }
+            route
         });
         let part = self.part(step, again);
         models::record(self.app, self.id, &result.telemetry, step, &part, route).await?;
@@ -874,13 +879,16 @@ impl Sprint<'_> {
         Ok(())
     }
 
-    async fn select_reviewer(&mut self, job: &mut Job, attempt: usize) -> Result<()> {
-        let primary = &self.plan.reviewer;
+    async fn review_lead(&self, job: &Job, primary: &Lead) -> Result<(Lead, Option<String>)> {
         let policy = self.plan.fallback.clone().map(|fallback| Policy {
             primary: primary.clone(),
             fallback,
         });
-        let (lead, reason) = self.route(job, "REV", None, primary, policy).await?;
+        self.route(job, "REV", None, primary, policy).await
+    }
+
+    async fn select_reviewer(&mut self, job: &mut Job, attempt: usize) -> Result<()> {
+        let (lead, reason) = self.review_lead(job, &self.plan.reviewer).await?;
         select(self, job, "review", lead.clone()).await?;
         self.plan.rounds[attempt].reviewer = Some(lead);
         self.plan.rounds[attempt].route_reason = reason;

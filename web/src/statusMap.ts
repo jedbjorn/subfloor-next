@@ -65,6 +65,7 @@ export const checkStates: Record<'passed' | 'failed' | 'blocked' | 'pending' | '
 /** What a verification saw of one criterion. */
 export const seenStates: Record<Verified['criteria'][number]['result'], [StatusState, string]> = {
   seen: ['done', 'Seen working'], failed: ['failed', 'Failed'],
+  flagged: ['warning', 'Flagged'], noted: ['stopped', 'Note'],
   production: ['waiting', 'Only in production'], not_verified: ['stopped', 'Not verified'],
 }
 

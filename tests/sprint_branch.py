@@ -171,6 +171,11 @@ def exercise(h, project, fresh):
     assert record["stage"] == "concluded" and "merged" not in record and len(record["rounds"]) == 1, record
     assert "Merged: nowhere. Verified: True. Left out: nothing. Files: one.txt shared.txt three.txt two.txt." in said(done), said(done)
     assert steps(run) == ["plan", "sync", "check", "review", "verify", "conclude"], steps(run)
+    first = record["rounds"][0]
+    assert first["verified"]["lead"] == first["reviewer"] != first["developer"]
+    assert sql(f"SELECT seat,provider,model FROM runs WHERE parent_run='{passed}' AND step='verify'") == "REV|claude|sonnet"
+    usage = next(u for u in request("models")["recent"] if u["step"] == "verification")
+    assert (usage["role"], usage["provider"], usage["requested_model"]) == ("REV", "claude", "sonnet")
     results = [(c["criterion"], c["result"]) for c in record["rounds"][0]["verified"]["criteria"]]
     assert results == [("It does what was asked", "seen"), ("Note two", "production")], results
     # Its report lists every unit and what was seen.
@@ -231,36 +236,68 @@ def exercise(h, project, fresh):
     print("✓ Three units on one file: REV judges two together, DEV resolves the conflict. One pull request, pushed once,"
           " verified, merged by itself, then concluded. A restart in the middle goes on.", flush=True)
 
-    # ---- It fails when it is used: DEV repairs, and nothing is merged before
+    # ---- Only observed, repairable failures go back. Flags are shown in the result.
     before = len(merged())
     run = sprint(unit("Used note", write={"used-note.txt": "u\n"}), unit("Other note", write={"other.txt": "o\n"}), says="VERIFY_FAIL")
     done = finished(run, 90)
     first, last = done["delivery"]["rounds"]
-    assert [c["result"] for c in first["verified"]["criteria"]] == ["seen", "failed"], first["verified"]
-    assert [c["result"] for c in last["verified"]["criteria"]] == ["seen", "seen"], last["verified"]
+    assert [c["result"] for c in first["verified"]["criteria"]] == ["seen", "failed", "flagged", "flagged", "noted"], first["verified"]
+    assert [c["result"] for c in last["verified"]["criteria"]] == ["seen", "noted", "noted"], last["verified"]
+    assert last["verdict"] == "approved" and [f["severity"] for f in last["findings"]] == ["note", "note"]
+    assert sql(f"SELECT count(*) FROM delivery_flags WHERE run_id='{run['id']}'") == "2"
+    assert {f["title"] for f in done["delivery_flags"]} == {"Old time zone names are rejected", "The settings check requires a panel that cannot open here"}
+    assert set(first["flags"]) == {f["id"] for f in done["delivery_flags"]}
+    report = request("runs/" + run["id"] + "/report", raw=True)[1].decode()
+    assert all(t in report for t in ("Note · The preview fits on one line", "The field meets the standard.", "Flagged"))
     assert len(merged()) == before + 1 and "used.txt" in notes()
     order = [s for s in steps(run) if s in ("review", "verify", "repair", "conclude")]
     assert order == ["review", "verify", "repair", "review", "verify", "conclude"], order
+    print("✓ One observed defect goes back to DEV and two flags show in the result. Only the repair is rechecked; a repeated flag does not fail.", flush=True)
+
+    run = sprint(unit("Flags only", write={"flagged-note.txt": "ok\n"}),
+                 unit("Other flag note", write={"flagged-other.txt": "ok\n"}), says="VERIFY_FLAGS_ONLY")
+    done = finished(run, 90)
+    only, = done["delivery"]["rounds"]
+    assert only["verdict"] == "approved" and "repair" not in steps(run)
+    assert [c["result"] for c in only["verified"]["criteria"]] == ["flagged", "flagged"]
+    assert set(only["flags"]) == {f["id"] for f in done["delivery_flags"]} and len(only["flags"]) == 2
+    assert len(merged()) == before + 2 and "flagged-note.txt" in notes()
+    print("✓ Two flags without an observed defect pass without a repair, and both flags are shown.", flush=True)
 
     # ---- It keeps failing: after five rounds the person is asked, and "stop" merges nothing
+    before = len(merged())
     run = sprint(unit("Bad note", write={"bad.txt": "b\n"}), unit("Bad other", write={"bad2.txt": "b\n"}), says="VERIFY_NEVER")
     until(lambda: current(run)["delivery"]["stage"] == "escalated", 180, "the question")
     row = current(run)
     assert len(row["delivery"]["rounds"]) == 5 and "Round 5 was approved, but it still fails when it is used" in row["question"], row["question"]
-    assert "Nothing is merged." in row["question"] and len(merged()) == before + 1
+    assert "Nothing is merged." in row["question"] and len(merged()) == before
     assert "token" not in row["board"] and not row["board"]["history"]
     request("runs/" + run["id"] + "/history", {"token": "old", "history": True}, status=409)
     browse("failing", run)
     request("runs/" + run["id"] + "/escalation", {"choice": "stop", "round": 5})
     time.sleep(1)
     assert current(run)["progress"] == "You stopped after round 5. It still fails when it is used.", current(run)["progress"]
-    assert len(merged()) == before + 1 and "bad.txt" not in notes()
+    assert len(merged()) == before and "bad.txt" not in notes()
     print("✓ Work that fails when it is used goes back to DEV. Nothing of it is merged, and after five rounds the person is asked.", flush=True)
+
+    # ---- YOLO also reaches PLN at round eight when only the live check is failing.
+    run = sprint(unit("Note format", write={"note-format.txt": "note\n"}),
+                 unit("Other format", write={"other-format.txt": "other\n"}), says="VERIFY_RESPEC", yolo=True)
+    done = finished(run, 180)
+    record = done["delivery"]
+    assert len(record["rounds"]) == 9 and all(r["verdict"] == "approved" for r in record["rounds"])
+    sixth = record["rounds"][5]["verified"]["criteria"][-1]
+    assert sixth["criterion"] == "Note 6 is missing" and sixth["result"] == "failed"
+    assert steps(run).count("repair") == 8
+    assert [(e["round"], e.get("corrected", False)) for e in record["escalations"]] == [(5, False), (8, True)]
+    assert [r["round"] for r in record["respecs"]] == [8] and steps(run).count("respec") == 1
+    print("✓ Eight live-check failures reach PLN under YOLO even though REV approved every round.", flush=True)
 
     # ---- No usable verification: named, never a stop
     run = sprint(unit("Mute note", write={"mute.txt": "m\n"}), unit("Mute other", write={"mute2.txt": "m\n"}), says="VERIFY_MUTE")
     done = finished(run)
-    assert [c["result"] for c in done["delivery"]["rounds"][0]["verified"]["criteria"]] == ["not_verified"]
+    assert [c["result"] for c in done["delivery"]["rounds"][0]["verified"]["criteria"]] == ["flagged"]
+    assert [f["title"] for f in done["delivery_flags"]] == ["The live check returned no usable result"]
     assert "mute.txt" in notes()
 
     # ---- Merging deploys to a server: it waits for the click, through a restart and a moved default branch
@@ -365,7 +402,8 @@ def exercise(h, project, fresh):
     # ---- Started while merging was safe, and it deploys by the time it is ready: what holds then
     #      is the project's answer. Only the click on the pull request merges it.
     before = len(merged())
-    # Both verifications must overlap. Each returns to its own selected DEV.
+    # Both verifications must overlap. A small team has only one REV.
+    request(path + "/team", {"mode": "large"})
     late = sprint(unit("Late note", write={"late.txt": "l\n"}), unit("Late other", write={"late2.txt": "l\n"}), says="VERIFY_STAY:late", lane=1)
     deadline = time.monotonic() + 90
     until(lambda: started("late"), deadline - time.monotonic(), "the first verification")
@@ -373,7 +411,7 @@ def exercise(h, project, fresh):
     until(lambda: started("late") and started("back"), deadline - time.monotonic(), "both verifications")
     assert sql(f"""SELECT count(DISTINCT parent_run),count(DISTINCT lane) FROM runs
                    WHERE parent_run IN ('{late['id']}','{back['id']}') AND step='verify'
-                     AND seat='DEV' AND status='running'""") == "2|2"
+                     AND seat='REV' AND status='running'""") == "2|2"
     assert all(request(f"runs/{r['id']}/merges")["allowed"] for r in (late, back))
     request(path + "/merge-settings", {"merge_deploys": True})
     assert request(f"runs/{late['id']}/merges") == {"allowed": False, "can_change": False, "grant": None}
@@ -399,6 +437,7 @@ def exercise(h, project, fresh):
     # Safe again: the word it was started with counts again.
     request(path + "/merge-settings", {"merge_deploys": False})
     finished(back, 90)
+    request(path + "/team", {"mode": "small"})
     assert len(merged()) == before + 2
     print("✓ A sprint started while merging was safe waits for the click once merging deploys.", flush=True)
 

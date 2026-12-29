@@ -1,4 +1,4 @@
-//! YOLO work that keeps failing its review. From `escalation::SPEC_ROUNDS` on
+//! YOLO work that keeps failing review or verification. From `escalation::SPEC_ROUNDS` on
 //! the spec is the likely problem: PLN corrects it, and the work goes on by
 //! itself. Every `AGAIN_AFTER` rounds after that PLN looks again. The person
 //! is asked only when PLN says no spec can help. Without YOLO nothing here
@@ -89,7 +89,7 @@ impl Sprint<'_> {
 {guidance}
 {yolo}{communication}
 {bounds}
-REV has not approved this work in {seen} rounds. That many rounds usually mean the spec is the problem: it asks for something unclear, contradictory, out of reach or beside the point. Inspect candidate/, changes.patch and the review history, find what keeps it from approval and correct the spec so that DEV can finish. Settle what is unclear, change or drop what does not hold, and keep what the person asked for. DEV goes on from the current candidate with your spec, and REV judges against it.
+The work is still being sent back after {seen} rounds. {returned} That many rounds usually mean the spec is the problem: it asks for something unclear, contradictory, out of reach or beside the point. Inspect candidate/, changes.patch and the review history, find what keeps sending it back and correct the spec so that DEV can finish. Settle what is unclear, change or drop what does not hold, and keep what the person asked for. If repairs are clearing real defects, keep the requirements intact. The round number alone never justifies relaxing them. DEV goes on from the current candidate with your spec, and REV judges against it.
 {unit}Agreed requirements: {scope}
 Review history: {history}
 Host dev evidence: {evidence}
@@ -99,6 +99,11 @@ Return one JSON object. Copy the tree. spec is the whole corrected spec in Markd
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(),
             bounds = bounds(job),
+            returned = if self.plan.fell_through(attempt) {
+                "REV approved this candidate, but it failed when used. In the review history, used is the live check after approval."
+            } else {
+                "REV requested changes on this candidate."
+            },
             unit = if self.plan.part.is_some() {
                 "This is one unit of a sprint: correct what concerns this unit and leave the rest of the spec as it is.\n"
             } else {

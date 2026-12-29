@@ -1,6 +1,6 @@
 //! Shared records from a guarded delivery. The caller locks the project, run
 //! and membership and commits the private receipt in this same transaction.
-//! Only the explicit public fields from REV and PLN cross into the plan.
+//! Only explicit public fields from review, verification and PLN cross into the plan.
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
@@ -51,7 +51,7 @@ pub(crate) async fn criteria(app: &crate::App, run: Uuid, text: &str) -> Result<
 }
 
 /// One issue under the same title, however it is spaced or capitalized.
-fn title_key(title: &str) -> String {
+pub(crate) fn title_key(title: &str) -> String {
     let words: Vec<_> = title.split_whitespace().collect();
     words.join(" ").to_lowercase()
 }
@@ -76,7 +76,7 @@ pub(crate) async fn flags(
     let before = known.len();
     let mut ids = Vec::new();
     for (title, body) in items {
-        // REV reuses the issue title across rounds. Keep the first published
+        // Checkers reuse the issue title across rounds. Keep the first published
         // details and any subsequent human edits, including resolution.
         let key = title_key(title);
         let id = if let Some(id) = known.get(&key) {

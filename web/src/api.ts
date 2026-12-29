@@ -424,7 +424,7 @@ export interface CheckReceipt {
 }
 
 export interface Finding {
-  severity: 'low' | 'medium' | 'high'
+  severity: 'note' | 'low' | 'medium' | 'high'
   title: string
   body: string
 }
@@ -465,7 +465,7 @@ export interface Verified {
   route_reason?: string | null
   machines?: string[]
   summary: string
-  criteria: { criterion: string; result: 'seen' | 'failed' | 'production' | 'not_verified'; note?: string }[]
+  criteria: { criterion: string; result: 'seen' | 'failed' | 'flagged' | 'noted' | 'production' | 'not_verified'; note?: string }[]
 }
 
 export interface Liberty {

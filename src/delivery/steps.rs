@@ -25,7 +25,7 @@ pub(crate) enum Next {
     Repair(usize),
     /// PLN corrects the spec after round n (YOLO, `respec`).
     Respec(usize),
-    /// A DEV seat uses round n's approved candidate on a running copy.
+    /// REV uses round n's approved candidate on a running copy.
     Verify(usize),
     /// The host brings approved work to a default branch that moved.
     Sync,
@@ -79,7 +79,7 @@ impl Next {
     pub(crate) fn seat(&self) -> Option<&'static str> {
         match self {
             Self::Plan | Self::Respec(_) | Self::Conclude => Some("PLN"),
-            Self::Review(_) | Self::Liberties => Some("REV"),
+            Self::Review(_) | Self::Verify(_) | Self::Liberties => Some("REV"),
             Self::Settle => None,
             _ => Some("DEV"),
         }
@@ -1087,6 +1087,7 @@ mod tests {
             Next::Unit(3),
             Next::Check(0),
             Next::Review(4),
+            Next::Verify(4),
             Next::Repair(2),
             Next::Sync,
             Next::Conclude,
@@ -1098,6 +1099,8 @@ mod tests {
             assert_eq!(Next::from_row(next.kind(), round, unit), Some(next.clone()));
         }
         assert_eq!(Next::Review(0).seat(), Some("REV"));
+        assert_eq!(Next::Verify(0).seat(), Some("REV"));
+        assert_eq!(limits::stage_seat("verifying"), Some("REV"));
         assert_eq!(Next::Conclude.seat(), Some("PLN"));
         assert_eq!(Next::Check(0).seat(), Some("DEV"));
         assert_eq!(Next::Settle.seat(), None);
@@ -1209,6 +1212,14 @@ mod tests {
         };
         let fresh = work("review", json!([round("passed", Some("approved"))]));
         assert_eq!(fresh.next(), Some(Next::Verify(0)));
+        let mut mixed = used(&["failed", "flagged", "noted"]);
+        mixed["findings"] = json!([{"severity":"note","title":"Wrap","body":"No loss."}]);
+        let result = work("verifying", json!([mixed]));
+        assert_eq!(result.next(), Some(Next::Repair(0)));
+        assert_eq!(result.settled_titles(), ["flagged", "noted", "wrap"]);
+        assert_eq!(result.not_working(0), "failed");
+        let only = work("verifying", json!([used(&["flagged", "noted"])]));
+        assert_eq!(only.next(), Some(Next::Settle));
         // What cannot be shown here holds nothing up.
         let fine = json!([used(&["seen", "production", "not_verified"])]);
         assert_eq!(work("verifying", fine.clone()).next(), Some(Next::Settle));
@@ -1225,6 +1236,22 @@ mod tests {
         broken.review_rounds = 1;
         assert!(matches!(
             broken.after(Verdict::Approved, 0, "t"),
+            After::Escalate
+        ));
+        // REV approval does not reset either live-check stretch.
+        let failed_round = used(&["failed"]);
+        let mut repeated = work("verifying", json!(vec![failed_round; 8]));
+        assert!(matches!(
+            repeated.after(Verdict::Approved, 4, "t"),
+            After::Escalate
+        ));
+        repeated.continued_after = 5;
+        assert!(matches!(
+            repeated.after(Verdict::Approved, 5, "t"),
+            After::Repair
+        ));
+        assert!(matches!(
+            repeated.after(Verdict::Approved, 7, "t"),
             After::Escalate
         ));
         // Earlier work, and a unit of a sprint, end as they did.

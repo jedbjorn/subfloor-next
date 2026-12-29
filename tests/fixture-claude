@@ -696,7 +696,7 @@ daemon_tools = daemon_tools[:-1] if mixed else daemon_tools
 if daemon_tools[-1:] == ["delegate_subagent"]:
     daemon_tools = daemon_tools[:-1]
 offered_here, daemon_tools = daemon_tools, without_machines(daemon_tools)
-assert daemon_tools == offered_here or not judging or prompt.startswith("Subfloor. Role DEV. Verification.")
+assert daemon_tools == offered_here or not judging or prompt.startswith("Subfloor. Role REV. Verification.")
 if "--resume" in args:
     tail = daemon_tools[1:]
     # Both records tools, or reading only in a delivery's turns.

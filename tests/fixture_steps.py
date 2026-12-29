@@ -11,7 +11,7 @@ import subprocess
 import time
 
 STEPS = {"Role PLN. Conclusion": "conclusion", "Role PLN.": "planning", "Role DEV. Read-only report.": "report",
-         "Role DEV. Verification.": "verification",
+         "Role REV. Verification.": "verification",
          "Role REV. Liberty check.": "liberties", "Role REV.": "review"}
 # A sample's own test command, and the build output it leaves beside its code.
 SAMPLES = {"python": (["python3", "-m", "unittest", "-q"], "build/total.txt"),

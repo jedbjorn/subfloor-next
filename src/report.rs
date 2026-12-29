@@ -575,6 +575,8 @@ fn verified(html: &mut String, verified: &Value) {
         let result = match text(&item["result"]) {
             "seen" => "Seen working",
             "failed" => "Failed",
+            "flagged" => "Flagged",
+            "noted" => "Note",
             "production" => "Only in production",
             _ => "Not verified",
         };
@@ -828,6 +830,7 @@ impl Report<'_> {
             let severity = match text(&item["severity"]) {
                 "high" => "High",
                 "medium" => "Medium",
+                "note" => "Note",
                 _ => "Low",
             };
             *html += &format!(
