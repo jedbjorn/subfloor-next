@@ -222,7 +222,7 @@ def review(prompt):
     if prompt.startswith("Subfloor. Role REV. Liberty check."):
         import fixture_yolo
         return fixture_yolo.check(prompt)
-    if prompt.startswith("Subfloor. Role DEV. Verification."):
+    if prompt.startswith("Subfloor. Role REV. Verification."):
         import fixture_verify
         return fixture_verify.verify(prompt)
     scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])

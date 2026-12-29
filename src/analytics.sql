@@ -23,7 +23,7 @@ counts AS (
     FROM model_usage u
     JOIN runs r ON r.id = u.run_id
     JOIN conversations c ON c.id = r.conversation_id
-    CROSS JOIN LATERAL (SELECT CASE WHEN u.step IN ('review','recheck','recheck2','liberties') THEN 'REV'
+    CROSS JOIN LATERAL (SELECT CASE WHEN u.step IN ('review','recheck','recheck2','liberties') OR u.route->>'seat'='REV' THEN 'REV'
         WHEN u.step IN ('plan','conclusion') THEN 'PLN' ELSE c.role END AS role) seat
     LEFT JOIN LATERAL (
         SELECT s.started_at, s.finished_at, s.lane, s.session_id FROM runs s

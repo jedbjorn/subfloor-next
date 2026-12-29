@@ -41,6 +41,16 @@ def joined(prompt, scope, tree):
     evidence = "The units fit together."
     if "Synced with the default branch" in prompt:
         evidence += " Looked at the sync."
+    if "VERIFY_FAIL" in request:
+        from fixture_verify import BASE, FIGURE, MISSING, WRAP
+        if not Path("candidate/used.txt").exists():
+            return json.dumps({"tree": tree, "verdict": "approved", "evidence": evidence,
+                               "findings": [{"severity": "note", "title": WRAP, "body": "Nothing is lost.", "settled": True},
+                                            {"severity": "note", "title": MISSING, "body": "Suspected from code, not seen."}]})
+        assert all(title.lower() in prompt for title in (BASE, FIGURE, WRAP))
+        return json.dumps({"tree": tree, "verdict": "changes_requested", "evidence": evidence,
+                           "gaps": BASE, "findings": [{"severity": "medium", "title": title, "body": "Still the same."}
+                                                       for title in (BASE, FIGURE)]})
     return json.dumps({"tree": tree, "verdict": "changes_requested" if gap else "approved", "evidence": evidence,
                        "gaps": gap, "findings": [{"severity": "medium", "title": "Note missing", "body": gap}] if gap else []})
 

@@ -371,7 +371,7 @@ if not resumed:
     if tools and tools[-1]["name"] == "delegate_subagent":
         tools = tools[:-1]
     machines = tools[len(without_machines([t["name"] for t in tools])):]
-    assert not machines or not judging or prompt.startswith("Subfloor. Role DEV. Verification.")
+    assert not machines or not judging or prompt.startswith("Subfloor. Role REV. Verification.")
     assert all(t["type"] == "function" and not t["deferLoading"] for t in machines)
     tools = tools[:len(tools) - len(machines)]
     assert [t["name"] for t in tools] == expected + (["subfloor_docs"] if guides else []) + research + records, \

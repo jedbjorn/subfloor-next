@@ -72,16 +72,12 @@ impl Sprint<'_> {
         let number = self.plan.counted(self.plan.rounds.len() - 1);
         if number < 3
             || draft.verdict != Verdict::ChangesRequested
-            || draft.findings.iter().all(|f| f.severity == Severity::Low)
+            || !draft.findings.iter().any(Finding::blocking)
         {
             return Ok(Advice::default());
         }
         let round = self.plan.rounds.last().context("Missing round")?;
-        let findings: Vec<_> = draft
-            .findings
-            .iter()
-            .filter(|f| f.severity != Severity::Low)
-            .collect();
+        let findings: Vec<_> = draft.findings.iter().filter(|f| f.blocking()).collect();
         let overhead = findings
             .iter()
             .map(|f| {

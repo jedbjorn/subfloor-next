@@ -2,6 +2,18 @@
 
 The [operator checklist](requirements.md) tracks the requests and the [feature guide](https://jedbjorn.github.io/subfloor-next/guide/index.html) shows where to find them. The [original Subfloor comparison](research/v1-feature-parity.md) is a source inventory. Unless otherwise identified, the recorded test results below are from release 0.3.1 and earlier disposable exercises. They used private test databases, temporary account directories and isolated development services. Reproduction instructions cover the historical 0.3.2 checks and the public documentation checks for 0.3.3.
 
+## Findings that send work back
+
+The saved dev check and optional scripted Live drive provide evidence before REV. The live check after approval runs in a fresh session on the reviewer’s model. Usage stays a separate verification step, attributed to REV. Earlier DEV checks keep their original attribution.
+
+Both checkers decide what they saw. Only a new defect observed on the candidate that breaks agreed behavior or harms someone and that this work can fix goes to DEV. A real problem the work cannot clear, such as a failure on the base or an unavailable check, becomes a public project flag linked to the work. Immaterial or unseen concerns stay as notes in Review and the report. Neither flags nor notes are proof of success.
+
+The first live check covers the agreed scope. Later checks receive the patch since the last live check and focus on the repair and affected behavior. A focused recheck alone does not establish full coverage for the Roadmap.
+
+Checkers reuse titles for the same issue and give new defects distinct titles. The host ignores capitalization and spacing, but a matching flag or note blocks a repeat repair only when the checker explicitly settled it as immaterial or outside this work. A suspicion or unavailable check stays open to evidence: if the live check sees the suspected defect and it meets all four conditions, it goes to DEV.
+
+Run `scripts/release/test-all sprint-branch` to exercise reviewer routing and usage, one repair alongside two flags and notes, a flags-only pass, and repeated points. The fixture also checks the round-five question, a new repair in round six and the YOLO spec correction after eight rounds of live-check failures despite review approvals. No round number makes a defect pass.
+
 ## Decision review
 
 Run `scripts/release/test-all decision-review decision-learning` for the decision workflow. These exercises use disposable projects, PostgreSQL, Chromium and scripted responses from the agents and Jev. They cover inline admin approval and deferral, review of member proposals, privacy across users and projects, one-pass consolidation at 60% confidence, failures, competing replacements and the 20-item limit in each scope. The fake provider should never receive a stored secret.

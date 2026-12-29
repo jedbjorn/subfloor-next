@@ -677,8 +677,8 @@ async fn opencode_listed(app: &App, login: &str, run: Uuid, lead: &Lead) -> Api<
 pub(super) fn stage_seat(stage: &str) -> Option<&'static str> {
     match stage {
         "planning" | "correcting" | "concluding" => Some("PLN"),
-        "development" | "repair" | "verifying" => Some("DEV"),
-        "review" => Some("REV"),
+        "development" | "repair" => Some("DEV"),
+        "review" | "verifying" => Some("REV"),
         _ => None,
     }
 }
