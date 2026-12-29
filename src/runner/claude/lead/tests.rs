@@ -1,6 +1,7 @@
 use super::*;
 use crate::runner::lead_tools::tests::job;
 use tokio::process::Command;
+use uuid::Uuid;
 
 /// `cat` stands in for the CLI: every frame the host sends comes back.
 fn echo() -> Interactive {
@@ -35,6 +36,63 @@ fn result(frame: &Value) -> (bool, String) {
         answer["isError"] == true,
         answer["content"][0]["text"].as_str().unwrap().to_owned(),
     )
+}
+
+#[tokio::test]
+async fn later_init_accepts_a_subfolder_without_changing_permissions() {
+    let scratch = tempfile::tempdir().unwrap();
+    let cwd = scratch.path().canonicalize().unwrap();
+    let sub = cwd.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let job = job("ask", "claude", false);
+    let daemon = Daemon::new(&job);
+    let session = Uuid::new_v4();
+    let first = json!({"type":"system","subtype":"init","cwd":cwd,"session_id":session,
+        "permissionMode":"dontAsk","additional_directories":[],"mcp_servers":daemon.servers(),
+        "tools":["Bash",daemon.names()[0]]});
+    let mut later = first.clone();
+    later["cwd"] = json!(sub);
+    let result =
+        json!({"type":"result","subtype":"success","session_id":session,"result":"Continued"});
+    let run = async |frames: &[&Value]| {
+        // The CLI emits these frames after receiving the opening prompt.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", r#"IFS= read -r line && printf '%s\n' "$@""#, "claude"])
+            .args(frames.iter().map(|frame| frame.to_string()))
+            .arg(result.to_string())
+            .process_group(0)
+            .kill_on_drop(true);
+        let mut cli = Interactive::spawn(&mut cmd).unwrap();
+        super::super::stream(
+            &mut cli,
+            &job,
+            &cwd,
+            &Progress::quiet(),
+            &["Bash"],
+            "dontAsk",
+            &mut Daemon::new(&job),
+        )
+        .await
+        .map(|ended| ended.event)
+    };
+    assert_eq!(run(&[&first, &later]).await.unwrap()["result"], "Continued");
+
+    for (field, value) in [
+        ("cwd", json!(cwd.parent().unwrap())),
+        ("permissionMode", json!("default")),
+        ("additional_directories", json!([sub])),
+        ("mcp_servers", json!([])),
+        ("tools", json!(["Bash"])),
+    ] {
+        let mut changed = later.clone();
+        changed[field] = value;
+        let err = run(&[&first, &changed]).await.unwrap_err();
+        assert_eq!(err.to_string(), POSTURE, "{field}");
+    }
+
+    // The first init must still report the exact starting directory.
+    let err = run(&[&later]).await.unwrap_err();
+    assert_eq!(err.to_string(), POSTURE);
 }
 
 #[tokio::test]

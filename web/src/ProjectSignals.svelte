@@ -9,6 +9,7 @@
   import GitPullRequest from '@lucide/svelte/icons/git-pull-request'
   import ShieldAlert from '@lucide/svelte/icons/shield-alert'
   import { Working } from './lib/ui'
+  import { followLayout } from './lib/ui/followLayout'
   import { groups, type Signal } from './activitySignals'
   import ProjectActivityPages from './ProjectActivityPages.svelte'
   import { attention } from './attention.svelte'
@@ -32,42 +33,28 @@
     clearTimeout(leave)
     anchor = button
     inspected = key
-    place(button)
   }
 
-  function place(button: HTMLButtonElement) {
+  function place(button: HTMLButtonElement, drawer: HTMLDialogElement | null) {
     const box = button.getBoundingClientRect()
     // Keep every icon in a wrapped row reachable while inspecting one.
     const row = button.closest('.item')?.getBoundingClientRect() ?? box
     const above = row.top > innerHeight - row.bottom
     const space = above ? row.top : innerHeight - row.bottom
     const width = Math.min(290, innerWidth - 24)
-    position = [
-      'width:' + width + 'px',
-      'left:' + Math.max(12, Math.min(box.left - 10, innerWidth - width - 12)) + 'px',
-      'max-height:' + Math.min(240, space - 18) + 'px',
-      above ? 'bottom:' + (innerHeight - row.top + 2) + 'px' : 'top:' + (row.bottom + 2) + 'px',
-    ].join(';')
+    const height = Math.min(240, space - 18)
+    // While the drawer slides, its transform makes it the fixed containing block.
+    const frame = drawer && getComputedStyle(drawer).transform !== 'none' ? drawer.getBoundingClientRect() : undefined
+    const left = Math.max(12, Math.min(box.left - 10, innerWidth - width - 12)) - (frame?.left ?? 0)
+    const edge = above ? (frame?.bottom ?? innerHeight) - row.top + 2 : row.bottom + 2 - (frame?.top ?? 0)
+    position = `width:${width}px;left:${left}px;max-height:${height}px;${above ? 'bottom' : 'top'}:${edge}px`
   }
 
   $effect(() => {
     const node = anchor
     if (!detail || !node) return
-    const move = () => place(node)
-    const list = node.closest('.list')
-    const resize = new ResizeObserver(move)
-    if (list) resize.observe(list)
-    // The project list slides in: details opened on the way belong where their sign comes to rest.
     const drawer = node.closest('dialog')
-    drawer?.addEventListener('transitionend', move)
-    window.addEventListener('resize', move)
-    document.addEventListener('scroll', move, true)
-    return () => {
-      resize.disconnect()
-      drawer?.removeEventListener('transitionend', move)
-      window.removeEventListener('resize', move)
-      document.removeEventListener('scroll', move, true)
-    }
+    return followLayout(() => place(node, drawer))
   })
 
   function hide(key: string) {

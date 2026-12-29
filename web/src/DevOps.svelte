@@ -198,6 +198,7 @@
   }
 </script>
 
+<!-- Full width: the chat sits beside its history and side panels. -->
 <main aria-label="DevOps">
   <div class="pane-bar">
     <button class="icon" onclick={() => ws.navigate({ ops: undefined })} aria-label="Back from DevOps"

@@ -368,6 +368,22 @@ struct Ended {
     model: Option<String>,
 }
 
+fn init_directory(event: &Value, cwd: &Path, confirmed: bool) -> bool {
+    let Some(dir) = event["cwd"].as_str().map(Path::new) else {
+        return false;
+    };
+    if !confirmed {
+        return dir == cwd;
+    }
+    // Claude keeps Bash's cwd across live updates. Resolve it before
+    // accepting a subfolder so a symlink or `..` cannot escape the root.
+    dir == cwd
+        || (dir.starts_with(cwd)
+            && dir
+                .canonicalize()
+                .is_ok_and(|dir| dir.starts_with(cwd) && dir.is_dir()))
+}
+
 async fn stream(
     server: &mut process::Interactive,
     job: &Job,
@@ -502,7 +518,7 @@ async fn stream(
                     let mut allowed = tools.to_vec();
                     allowed.extend(daemon.names().iter().map(String::as_str));
                     ensure!(
-                        event["cwd"].as_str().is_some_and(|s| Path::new(s) == cwd)
+                        init_directory(&event, cwd, open)
                             && event["permissionMode"] == mode
                             && event["additional_directories"] == json!([])
                             && event["mcp_servers"] == daemon.servers()
@@ -866,6 +882,45 @@ fn ran(event: &Value, reading: &Reading) -> bool {
         && event["tool_use_result"]["stdout"]
             .as_str()
             .is_some_and(|text| reading.shown(text))
+}
+
+#[test]
+fn subsequent_init_only_allows_directories_under_the_start() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().canonicalize().unwrap();
+    let cwd = root.join("work");
+    let sub = cwd.join("sub");
+    let sibling = root.join("work-other");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::create_dir(&sibling).unwrap();
+    std::fs::write(cwd.join("file"), "").unwrap();
+    std::os::unix::fs::symlink(&sibling, cwd.join("link")).unwrap();
+
+    assert!(init_directory(&json!({"cwd":cwd}), &cwd, false));
+    assert!(init_directory(&json!({"cwd":cwd}), &cwd, true));
+    assert!(!init_directory(&json!({"cwd":sub}), &cwd, false));
+    assert!(init_directory(&json!({"cwd":sub}), &cwd, true));
+    for rejected in [
+        json!(sibling),
+        json!(sub.join("../..")),
+        json!(cwd.join("link")),
+        json!(cwd.join("file")),
+        json!("sub"),
+        Value::Null,
+    ] {
+        assert!(!init_directory(&json!({"cwd":rejected}), &cwd, true));
+    }
+}
+
+#[test]
+fn subsequent_init_accepts_the_noncanonical_start_directory() {
+    let scratch = tempfile::tempdir().unwrap();
+    let work = scratch.path().join("work");
+    let cwd = scratch.path().join("work-link");
+    std::fs::create_dir(&work).unwrap();
+    std::os::unix::fs::symlink(&work, &cwd).unwrap();
+
+    assert!(init_directory(&json!({"cwd":cwd}), &cwd, true));
 }
 
 #[test]

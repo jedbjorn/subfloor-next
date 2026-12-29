@@ -217,6 +217,129 @@ mod tests {
     use serde_json::json;
 
     #[tokio::test]
+    async fn upgrade_repairs_test_box_pool() -> sqlx::Result<()> {
+        let Some(cluster) = Cluster::start() else {
+            eprintln!("box pool repair upgrade skipped: PostgreSQL server tools are not installed");
+            return Ok(());
+        };
+        let db = cluster.pool("postgres").await;
+        let migrations = sqlx::migrate!();
+        let mut old = sqlx::migrate!();
+        old.migrations.to_mut().retain(|m| m.version < 168);
+        old.run(&db).await.unwrap();
+        sqlx::raw_sql(
+            r#"WITH fixtures(name,reset,look,reference,operation) AS (VALUES
+                ('example-empty','rolling','{"reason":"changes","credentials":[]}','{}',NULL),
+                ('example-absent','rolling','{"reason":"changes"}','{}',NULL),
+                ('example-credentials','rolling','{"reason":"changes","credentials":["example-entry"]}','{}',NULL),
+                ('example-snapshot','snapshots','{"reason":"changes"}','{}',NULL),
+                ('example-snapshot-access','snapshots','{"reason":"access"}',NULL,NULL),
+                ('example-unusable','rolling','{"reason":"access"}',NULL,NULL),
+                ('example-repair-started','rolling','{"reason":"access"}',NULL,NULL),
+                ('example-repair-timed_out','rolling','{"reason":"access"}',NULL,NULL),
+                ('example-repair-uncertain','rolling','{"reason":"access"}',NULL,NULL),
+                ('example-taken','rolling','{"reason":"access"}',NULL,NULL),
+                ('example-reference','rolling','{"reason":"access"}','{}',NULL),
+                ('example-leased','rolling','{"reason":"access"}',NULL,NULL),
+                ('example-operation','rolling','{"reason":"changes"}','{}','{"op":"example"}')
+            ), added AS (
+                INSERT INTO dev_machines(name,kind,address,platform)
+                    SELECT name,'tailscale',name||'.test','linux' FROM fixtures RETURNING id,name
+            )
+            INSERT INTO test_boxes(machine_id,reset,state,look,reference,operation,revision,hypervisor_id,domain)
+                SELECT id,reset,'needs_look',look::jsonb,reference::jsonb,operation::jsonb,7,
+                    CASE WHEN reset='snapshots' THEN (SELECT id FROM dev_machines WHERE kind='local') END,
+                    CASE WHEN reset='snapshots' THEN name END
+                FROM added JOIN fixtures USING(name);
+            INSERT INTO box_aliases SELECT machine_id,machine_id FROM test_boxes;
+            INSERT INTO box_events(machine_id,kind)
+                SELECT id,CASE WHEN name='example-taken' THEN 'taken' ELSE 'refused' END
+                FROM dev_machines WHERE name IN ('example-taken','example-unusable','example-snapshot-access');
+            INSERT INTO box_images(machine_id,kind,gen,snapshot,state)
+                SELECT id,images.kind,gen,snapshot,'current' FROM dev_machines
+                CROSS JOIN (VALUES ('recovery',0,'adopted'),('fresh',1,'sf-fresh-1')) images(kind,gen,snapshot)
+                WHERE name='example-snapshot-access';
+            INSERT INTO box_repairs(machine_id,revision,reason,tools,action,outcome)
+                SELECT id,7,'access',ARRAY['git'],ARRAY['git'],outcome FROM dev_machines
+                JOIN (VALUES ('started'),('timed_out'),('uncertain')) repairs(outcome)
+                    ON name='example-repair-'||outcome;
+            INSERT INTO box_leases(machine_id,holder_kind,phase,until,heartbeat_until)
+                SELECT id,'operator','preparing',now(),now() FROM dev_machines WHERE name='example-leased';
+            INSERT INTO box_queue(machine_id,last_machine,lane,holder_kind,minutes,request_key,seen_until)
+                SELECT CASE WHEN pinned THEN id END,id,0,'operator',5,gen_random_uuid(),now()
+                FROM dev_machines CROSS JOIN (VALUES (true),(false)) goals(pinned)
+                WHERE name='example-unusable';"#,
+        )
+        .execute(&db)
+        .await?;
+        migrations.run(&db).await.unwrap();
+
+        let boxes = sqlx::query_as::<_, (String, Option<String>, Option<i64>)>(
+            "SELECT m.name,b.state,b.revision FROM dev_machines m LEFT JOIN test_boxes b ON b.machine_id=m.id
+             WHERE m.name LIKE 'example-%' ORDER BY m.name",
+        )
+        .fetch_all(&db)
+        .await?;
+        let states: Vec<_> = boxes
+            .iter()
+            .map(|(name, state, revision)| (name.as_str(), state.as_deref(), *revision))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("example-absent", Some("idle"), Some(8)),
+                ("example-credentials", Some("needs_look"), Some(7)),
+                ("example-empty", Some("idle"), Some(8)),
+                ("example-leased", Some("needs_look"), Some(7)),
+                ("example-operation", Some("needs_look"), Some(7)),
+                ("example-reference", Some("needs_look"), Some(7)),
+                ("example-repair-started", Some("needs_look"), Some(7)),
+                ("example-repair-timed_out", Some("needs_look"), Some(7)),
+                ("example-repair-uncertain", Some("needs_look"), Some(7)),
+                ("example-snapshot", Some("needs_look"), Some(7)),
+                ("example-snapshot-access", Some("needs_look"), Some(7)),
+                ("example-taken", Some("needs_look"), Some(7)),
+                ("example-unusable", None, None),
+            ]
+        );
+        let images = sqlx::query_scalar::<_, String>(
+            "SELECT i.snapshot FROM box_images i JOIN dev_machines m ON m.id=i.machine_id
+             WHERE m.name='example-snapshot-access' ORDER BY i.snapshot",
+        )
+        .fetch_all(&db)
+        .await?;
+        assert_eq!(images, ["adopted", "sf-fresh-1"]);
+        let outcomes = sqlx::query_scalar::<_, String>(
+            "SELECT r.outcome FROM box_repairs r JOIN dev_machines m ON m.id=r.machine_id
+             WHERE m.name LIKE 'example-repair-%' ORDER BY r.outcome",
+        )
+        .fetch_all(&db)
+        .await?;
+        assert_eq!(outcomes, ["started", "timed_out", "uncertain"]);
+        let receipts: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM test_boxes b JOIN box_events e USING(machine_id)
+               WHERE b.state='idle' AND b.look IS NULL AND b.reference='{}'::jsonb
+                 AND b.cleanup @> '{"result":"accepted","migration":168}'::jsonb
+                 AND (b.cleanup->>'at')::bigint=extract(epoch FROM e.at)::bigint
+                 AND e.kind='accepted' AND e.detail='{"migration":168}'::jsonb"#,
+        )
+        .fetch_one(&db)
+        .await?;
+        assert_eq!(receipts, 2);
+        let removed = sqlx::query_scalar::<_, bool>(
+            "SELECT NOT EXISTS(SELECT FROM box_aliases WHERE box_id=m.id)
+                AND NOT EXISTS(SELECT FROM box_events WHERE machine_id=m.id)
+                AND NOT EXISTS(SELECT FROM box_queue WHERE machine_id=m.id)
+                AND EXISTS(SELECT FROM box_queue WHERE last_machine=m.id AND machine_id IS NULL)
+             FROM dev_machines m WHERE m.name='example-unusable'",
+        )
+        .fetch_one(&db)
+        .await?;
+        assert!(removed);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn upgrade_preserves_targets_and_binds_the_actual_guest_once() {
         let Some(cluster) = Cluster::start() else {
             eprintln!("inventory upgrade skipped: PostgreSQL server tools are not installed");

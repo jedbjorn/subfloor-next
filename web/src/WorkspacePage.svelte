@@ -4,8 +4,8 @@
   import X from '@lucide/svelte/icons/x'
 
   let {
-    title, search, query = $bindable(''), onquery, filters, actions, info, children,
-    panes = false, detail = false,
+    title, search, query = $bindable(''), onquery, filters, actions, info, tabs, children,
+    panes = false, detail = false, full = false,
   }: {
     title: string
     search?: string
@@ -14,9 +14,11 @@
     filters?: Snippet
     actions?: Snippet
     info?: Snippet
+    tabs?: Snippet
     children: Snippet
     panes?: boolean
     detail?: boolean
+    full?: boolean
   } = $props()
   let input = $state<HTMLInputElement>()
   function clearSearch() {
@@ -52,7 +54,14 @@
   {#if panes}
     {@render children()}
   {:else}
-    <div class="page-body">{@render children()}</div>
+    <div class="page-body">
+      {@render tabs?.()}
+      {#if full}
+        {@render children()}
+      {:else}
+        <div class="page-content">{@render children()}</div>
+      {/if}
+    </div>
   {/if}
 </main>
 

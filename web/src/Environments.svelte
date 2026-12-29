@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Status } from './lib/ui'
+  import { Button, Card, Picker, Status } from './lib/ui'
   import { combine, machineState } from './statusMap'
   import { onMount, untrack, type ComponentProps } from 'svelte'
   import Plus from '@lucide/svelte/icons/plus'
@@ -33,6 +33,7 @@
   let { view, globalPool = false }: { view: EnvironmentView; globalPool?: boolean } = $props()
   const endpoint = '/projects/' + ws.project?.id + '/environments'
   const icons = { local: Monitor, tailscale: Network }
+  const systems = ['linux', 'windows', 'macos'] as const
   let edit = $state.raw<ComponentProps<typeof EnvironmentEditor>['edit']>()
   let change = $state.raw<RequestChange>()
   let requests = $state.raw<Fleet['requests']>([])
@@ -42,7 +43,8 @@
   let serverPacks = $state.raw<Pack[]>([])
   let asOf = $state('')
   let query = $state('')
-  let connection = $state('')
+  let connection = $state<keyof typeof kinds | ''>('')
+  let system = $state<(typeof systems)[number] | ''>('')
   let checking = $state('')
   let testing = $state<{ id: string; pack: string; error?: string }>()
   let busy = $state(false)
@@ -64,13 +66,20 @@
     if (globalPool) compareProject = id
     else ws.navigate({ target: id })
   }
-  let filter = $state('')
   let boxes = $derived(machines.filter(m => !!m.box))
   let attention = $derived(machines.filter(m => m.box?.state === 'needs_look' || m.box?.live === false || m.box?.missing?.length))
+  let machineFilters = $derived({
+    '': 'All machines · ' + machines.length,
+    pool: 'Shared test boxes · ' + boxes.length,
+    attention: 'Needs attention · ' + attention.length,
+    paused: 'Paused · ' + machines.filter(m => m.paused).length,
+  })
+  let filter = $state<keyof typeof machineFilters>('')
   let comparing = $derived(requests.find(r => r.project_id === comparison))
   let choices = $derived(new Map(comparing?.matches.map(match => [match.id, match])))
   let fleet = $derived(machines.filter(m => (!comparison || choices.has(m.id)) &&
     (!globalPool || comparison || !filter || (filter === 'pool' ? !!m.box : filter === 'paused' ? m.paused : attention.includes(m))) &&
+    (!system || m.platform === system) &&
     visible(m, m.runner, ...(m.box?.capabilities ?? []), ...m.projects.flatMap(p => [p.name, ...p.packs])))
     .sort((a,b) => globalPool ? Number(!!b.box) - Number(!!a.box) : 0))
   let catalog = $derived(packs.filter(p => matches(query, p.name, p.summary, p.id, ...p.platforms))
@@ -86,6 +95,7 @@
     void comparison
     query = ''
     connection = ''
+    system = ''
   })
 
   function display(server: Fleet) {
@@ -184,6 +194,7 @@
     if (edit?.action !== 'maintenance') {
       query = ''
       connection = ''
+      system = ''
     }
     edit = undefined
     testing = undefined
@@ -313,16 +324,23 @@
   {/if}
 {/snippet}
 
+  {#snippet connections()}
+    <option value="">All connections</option>
+    {#each Object.entries(kinds) as [key, name]}<option value={key}>{name}</option>{/each}
+  {/snippet}
   {#snippet filters()}
     {#if view === 'Add-ons'}
       <select aria-label="Add-on environment" value={selected?.id ?? ''} onchange={event => ws.navigate({ target: event.currentTarget.value })}>
         {#if !selected}<option value="" disabled>Choose environment</option>{/if}
         {#each targets as t}<option value={t.id}>{t.name}{t.active ? ' · active' : ''}</option>{/each}
       </select>
+    {:else if globalPool}
+      <Picker label="Filter by connection" bind:value={connection} selected={connection ? kinds[connection] : 'All connections'}>
+        {@render connections()}
+      </Picker>
     {:else}
       <select aria-label="Filter by connection" bind:value={connection}>
-        <option value="">All connections</option>
-        {#each Object.entries(kinds) as [key, name]}<option value={key}>{name}</option>{/each}
+        {@render connections()}
       </select>
     {/if}
   {/snippet}
@@ -343,7 +361,6 @@
   <HelpLink page="admin" section="use-test-boxes" label="How shared test boxes work"/>
 {/snippet}
 {#snippet content()}
-  {#if !globalPool}<AdminNav/>{/if}
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
   {#if !loaded}
     {#if !error}<p class="page-note">Loading environments…</p>{/if}
@@ -554,18 +571,20 @@
 {#if globalPool}
   <div class="pool-tools row wrap">
     <input type="search" aria-label="Search machines" placeholder="Find machine or project…" bind:value={query}/>
-    <select aria-label="Show machines" bind:value={filter} disabled={!!comparison}>
-      <option value="">All machines · {machines.length}</option>
-      <option value="pool">Shared test boxes · {boxes.length}</option>
-      <option value="attention">Needs attention · {attention.length}</option>
-      <option value="paused">Paused · {machines.filter(m => m.paused).length}</option>
-    </select>
+    <Picker label="Show machines" bind:value={filter} selected={machineFilters[filter]} disabled={!!comparison}>
+      {#each Object.entries(machineFilters) as [value, label]}<option {value}>{label}</option>{/each}
+    </Picker>
     {@render filters()}
+    <Picker label="Filter by system" bind:value={system} selected={system ? platforms[system] : 'All systems'}>
+      <option value="">All systems</option>
+      {#each systems as platform}<option value={platform}>{platforms[platform]}</option>{/each}
+    </Picker>
     <div class="row wrap">{@render actions()}</div>
   </div>
   {@render content()}
 {:else}
   <WorkspacePage {title} search={view === 'Server' ? 'Search machines' : 'Search ' + view.toLowerCase()} bind:query {filters} {actions}>
+    {#snippet tabs()}<AdminNav/>{/snippet}
     {@render content()}
   </WorkspacePage>
 {/if}
@@ -578,9 +597,8 @@
 
 <style>
   .pool-tools { gap: 8px; margin-bottom: var(--section-gap) }
-  .pool-tools :is(input, select) { max-width: 100%; width: auto; min-width: 0 }
-  .pool-tools input { flex: 1 1 210px }
-  .pool-tools select { flex: 1 1 160px }
+  .pool-tools input { flex: 1 1 210px; max-width: 100%; width: auto }
+  .pool-tools > :global(.picker) { flex: 1 1 160px }
   .pool-tools > div { gap: 8px }
   .approval { margin-bottom: 14px }
   .machine { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto; align-items: center; gap: 18px }

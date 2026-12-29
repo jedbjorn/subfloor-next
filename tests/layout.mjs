@@ -20,6 +20,7 @@ export async function layout(page, shot) {
   // 1707 CSS pixels matches the 2560-pixel desktop at 150% scaling.
   const sizes = [1920, 1707, 1411, 1366, 1280, 1081, 1024, 961, 861, 768, 390, 320]
   const tabs = ['Chats', 'Sprints', 'Roadmap', 'Docs', 'Flags', 'Decisions', 'Admin', 'Settings']
+  const standard = new Set(['Flags', 'Decisions', 'Admin', 'Settings'])
   const subjects = {
     Chats: 'chats', Sprints: 'sprints', Roadmap: 'features', Docs: 'documents',
     Flags: 'flags', Decisions: 'decisions', Admin: 'environments',
@@ -50,7 +51,13 @@ export async function layout(page, shot) {
           Math.min(box.bottom, other.box.bottom) - Math.max(box.top, other.box.top) > 1)
         .map(other => name + ' / ' + other.name))
     }
+    const body = document.querySelector('main > .page-body, main > .split-view, main > .board')
+    const content = rect(body.querySelector(':scope > .page-content'))
+    const bodyStyle = getComputedStyle(body)
+    const innerLeft = body.getBoundingClientRect().left + body.clientLeft + parseFloat(bodyStyle.paddingLeft)
+    const innerWidth = body.clientWidth - parseFloat(bodyStyle.paddingLeft) - parseFloat(bodyStyle.paddingRight)
     return {
+      content, innerLeft, innerWidth,
       overflow, title: rect(bar.querySelector('h1')), bar: rect(bar),
       // The project rail's own column: the page starts beside it, the header runs over it.
       edge: parseFloat(getComputedStyle(document.querySelector('.shell')).paddingLeft),
@@ -68,7 +75,7 @@ export async function layout(page, shot) {
       jobs: rect(bar.querySelector('[aria-label="Background jobs"]')),
       rail: rect(document.querySelector('main > .split-view .rail')),
       sidebar: rect(document.querySelector('main > .split-view > aside')),
-      body: rect(document.querySelector('main > .page-body, main > .split-view, main > .board')),
+      body: rect(body),
       composer: rect(document.querySelector('.composer .box')),
     }
   })
@@ -99,7 +106,14 @@ export async function layout(page, shot) {
       const label = tab + ' at ' + width
       aligned(m, width, label)
       assert.equal(m.bar.width, width - m.edge, label)
-      assert.equal(m.body.width, width - m.edge, label)
+      assert.equal(m.body.width, width - m.edge, label + ' scrolling body')
+      if (standard.has(tab)) {
+        assert(m.content, label + ' needs a standard content wrapper')
+        near(m.content.width, Math.min(1000, m.innerWidth), label + ' content width')
+        near(center(m.content), m.innerLeft + m.innerWidth / 2, label + ' content centered in the body')
+      } else {
+        assert.equal(m.content, null, label + ' uses full-width content')
+      }
       baseline ??= m
       assert.equal(m.title.left, baseline.title.left, label + ' title alignment')
       if (tab !== 'Settings') {
@@ -186,5 +200,5 @@ export async function layout(page, shot) {
     assert(await input.evaluate(el => el === document.activeElement))
   }
   await page.setViewportSize(before)
-  console.log('✓ Full-width workspace, centered navigation and search, aligned chat controls, mobile reading and search across twelve widths')
+  console.log('✓ Full and centered standard pages, centered navigation and search, aligned chat controls, mobile reading and search across twelve widths')
 }

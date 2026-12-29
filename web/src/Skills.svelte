@@ -119,7 +119,7 @@
   }
 </script>
 
-<WorkspacePage title="Settings" search="Search skills" bind:query>
+<WorkspacePage title="Settings" search="Search skills" bind:query tabs={sections}>
   {#snippet filters()}
     <select aria-label="Skill source" bind:value={scope}>
       <option value="all">All skills</option>
@@ -135,7 +135,6 @@
       <Button variant="primary" disabled={busy || !data} onclick={() => edit()}><Plus size={16}/> New skill</Button>
     {/if}
   {/snippet}
-  {@render sections()}
   <p class="page-note">
     Use <code>$skill-name</code> in your prompt.
   </p>
