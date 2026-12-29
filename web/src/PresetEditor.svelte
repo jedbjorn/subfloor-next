@@ -188,7 +188,7 @@
       <Checkbox class="grow" disabled={!canFollow} bind:checked={following}>Follow latest {family || 'release'}</Checkbox>
     </div>
     <p class="small dim">
-      {#if canFollow}Refresh Codex updates this preset for new work.
+      {#if canFollow}Refresh in Status updates this preset for new work.
       {:else if family}Choose an explicit effort to follow {family}.
       {:else}Choose a numbered Astra, Sol or Luna model and effort.{/if}
     </p>

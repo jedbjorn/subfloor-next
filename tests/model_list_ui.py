@@ -25,7 +25,7 @@ def exercise(h, project, fresh):
     assert listed["codex"]["models"] == [{"id": "owner-model", "label": "Owner Model",
                                           "description": "Fixture model for this account",
                                           "efforts": ["low", "medium", "high"]}]
-    # The Codex list persists in the operator's cache, as Refresh Codex does.
+    # The Codex list persists in the operator's cache, as Refresh in Status does.
     assert h.request("models")["cache"]["data"]["models"][0]["label"] == "Owner Model"
     # Cached: a second read does not start the CLI again.
     (claude / "fixture-models.json").write_text(json.dumps([dict(

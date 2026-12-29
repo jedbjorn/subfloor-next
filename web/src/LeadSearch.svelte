@@ -15,8 +15,6 @@
   let refreshed = $state.raw<RefreshReceipt>()
   let needsCatalog = $derived(!!models.error || !!models.data && !models.data.cache?.data?.models.length
     && !models.list('codex')?.models.length && !models.listing.codex)
-  // The Flag #38 store arrives from main; the sprint base still uses the old store.
-  let refreshIssues = $derived('refreshIssues' in models && Array.isArray(models.refreshIssues) ? models.refreshIssues : [])
   let search = $state<HTMLInputElement>()
   let list: HTMLDivElement
   let options = $derived(leadChoices())
@@ -64,9 +62,9 @@
     {/each}
   </div>
 </div>
-{#if needsCatalog || refreshed || refreshIssues.length}
+{#if needsCatalog || refreshed || models.refreshIssues.length}
   <div>
-    {#each refreshIssues as issue}<p class="alert" role="alert">{issue}</p>{/each}
+    {#each models.refreshIssues as issue}<p class="alert" role="alert">{issue}</p>{/each}
     {#if needsCatalog}
       {#if models.error}<p class="alert" role="alert">{models.error}</p>{/if}
       <div class="row wrap small dim">

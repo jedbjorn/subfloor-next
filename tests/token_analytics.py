@@ -170,6 +170,11 @@ def exercise(h, project, fresh):
     h.request("server/analytics", remote=h.USER, status=403)
     h.request("server/analytics?tz=Nowhere/Nothing", status=400)
 
+    # Chromium can report the legacy name; it must keep the same midnight boundary.
+    recent = api("&days=3")
+    assert any(s["title"] == "Ship it" for s in recent["sessions"])
+    assert h.request("server/analytics?tz=Asia/Calcutta&days=3") == recent
+
     # ---- A week, counted by hand: input, output, cache read, cache write, reasoning.
     week = api()
     assert figures(week) == (7160, 5160, 14100, 900, 400), figures(week)

@@ -100,12 +100,14 @@
           <div class="row wrap">
             <h3 class="grow">Your usage limits</h3>
               <Button size="sm" disabled={models.refreshing} onclick={async () => { refreshed = await models.refresh() }}
-                title="Check Codex models, limits and followed presets">
+                title="Check models, limits and followed presets">
                 <RefreshCw size={13} class={models.refreshing ? 'spin' : ''}/>
-                {models.refreshing ? 'Checking…' : 'Refresh Codex'}
+                {models.refreshing ? 'Checking…' : 'Refresh'}
               </Button>
           </div>
-          {#if models.error}<p class="alert age" role="alert">{models.error}</p>{/if}
+          {#each [models.error, ...models.refreshIssues].filter(Boolean) as issue}
+            <p class="alert age" role="alert">{issue}</p>
+          {/each}
           <FamilyRefresh result={refreshed} previous={models.data?.family_refresh}/>
           <p class="small dim age">
             {#if cache?.checked_at}

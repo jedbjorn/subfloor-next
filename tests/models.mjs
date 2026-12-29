@@ -128,7 +128,7 @@ export async function models(page, shot) {
     page.off('request', monitor)
   }
   await button('Status').click()
-  await button('Refresh Codex').click()
+  await button('Refresh').click()
   await drawer.getByText('39%',{exact:true}).waitFor()
   await button('Close').click()
 }
