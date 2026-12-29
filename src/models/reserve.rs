@@ -171,7 +171,7 @@ pub(super) async fn read_claude(app: &App, login: &str, home: Option<&Path>) -> 
         .await
         .ok()
         .and_then(Result::ok)
-        .ok_or_else(|| conflict("Couldn’t read usage limits. Previous readings are unchanged."))?;
+        .ok_or_else(|| conflict(super::USAGE_READ_FAILED))?;
     let windows = claude_usage(&reply);
     if windows.is_empty() {
         return Ok(false);

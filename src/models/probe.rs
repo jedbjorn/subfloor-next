@@ -1,6 +1,6 @@
 //! An operator-triggered, read-only exchange with the local Codex app-server.
 //! Don't open a thread, inspect its history, or request account credentials.
-//! Of the account reply keep only whether one is signed in.
+//! Keep only sign-in status and whether a quota error applies to this account.
 use super::{catalog::text, effort_level, model_id};
 use crate::runner::process;
 use anyhow::{Context, Result, ensure};
@@ -49,9 +49,14 @@ async fn read(cli: &Path, home: Option<&Path>) -> Result<Value> {
                 ).as_bytes()).await?;
             }
             Some(2) if initialized => models = Some(model_list(&reply["result"])),
-            Some(3) if initialized => limits = Some(windows(&reply["result"])),
+            Some(3) if initialized => {
+                limits = Some((windows(&reply["result"]), reply["error"].is_object()));
+            }
             // An older CLI answers with an error. Then sign-in stays unknown.
-            Some(4) if initialized => account = Some(signed_in(&reply["result"])),
+            Some(4) if initialized => {
+                let result = &reply["result"];
+                account = Some((signed_in(result), result["account"]["type"] == "apiKey"));
+            }
             _ => continue,
         }
         if models.is_some() && limits.is_some() && account.is_some() {
@@ -61,16 +66,19 @@ async fn read(cli: &Path, home: Option<&Path>) -> Result<Value> {
     drop(group);
     let _ = child.wait().await;
     let models = models.unwrap_or_default();
-    let limits = limits.unwrap_or_default();
-    let signed_in = account.flatten();
+    let (limits, limits_failed) = limits.unwrap_or_default();
+    let (signed_in, api_key) = account.unwrap_or_default();
     ensure!(
         signed_in == Some(false) || !models.is_empty() || !limits.is_empty(),
         "No readings"
     );
-    Ok(json!({"models":models,"windows":limits,"signed_in":signed_in}))
+    Ok(
+        json!({"models":models,"windows":limits,"signed_in":signed_in,
+        "limits_failed":limits_failed && signed_in != Some(false) && !api_key}),
+    )
 }
 
-// Only the presence of an account object. Never its email, plan or workspace.
+// Never keep the account object, with its email, plan or workspace.
 fn signed_in(result: &Value) -> Option<bool> {
     if result["account"].is_object() {
         Some(true)

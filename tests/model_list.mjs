@@ -193,6 +193,24 @@ export async function modelList(page, url, { project, claude, codex }, shot) {
   await used('Claude Code', 27)
   assert.equal(await alert.getByText(/^Codex:/).count(), 0)
 
+  // Only the Codex limits request fails; its new list and preset check still arrive.
+  set(codex, 'fixture-limits-fail', '')
+  set(codex, 'fixture-models.json', JSON.stringify([{ model: 'next-codex', displayName: 'Next Codex' }]))
+  claudeUsage(29)
+  const codexPartial = await reread()
+  assert.deepEqual(codexPartial.available.codex.models.map(m => m.id), ['next-codex'])
+  assert.equal(codexPartial.family_refresh.catalog_available, true)
+  await alert.getByText(/^Codex: Couldn’t read usage limits/).waitFor()
+  await used('Codex', 41)
+  await used('Claude Code', 29)
+
+  // The same reply is expected for an account without plan limits.
+  set(codex, 'fixture-api-key', '')
+  const keyLogin = await reread()
+  assert.deepEqual(keyLogin.issues, [])
+  assert.equal(keyLogin.available.codex.status, 'live')
+  remove(codex, 'fixture-api-key')
+
   set(claude, 'fixture-signed-out', '')
   set(codex, 'fixture-signed-out', '')
   const skipped = await reread()
@@ -200,9 +218,9 @@ export async function modelList(page, url, { project, claude, codex }, shot) {
   assert.equal(skipped.family_refresh, null)
   assert.equal(skipped.available.claude.status, 'unavailable')
   assert.equal(skipped.available.codex.status, 'unavailable')
-  assert.deepEqual(calls, Array(4).fill('/api/models/refresh'))
+  assert.deepEqual(calls, Array(6).fill('/api/models/refresh'))
   for (const [home, file] of [[claude, 'fixture-models.json'], [codex, 'fixture-models.json'],
-    [claude, 'fixture-usage.json'], [codex, 'simulated-percent'],
+    [claude, 'fixture-usage.json'], [codex, 'simulated-percent'], [codex, 'fixture-limits-fail'],
     [claude, 'fixture-signed-out'], [codex, 'fixture-signed-out']]) remove(home, file)
-  console.log('✓ Status refreshes both model lists and limits in one POST, keeps other results after either failure, and skips signed-out accounts')
+  console.log('✓ Status refreshes both providers in one POST, keeps fresh results after full or partial failure, and skips unavailable plan limits')
 }

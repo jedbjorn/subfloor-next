@@ -623,6 +623,8 @@ struct Refresh {
     all: bool,
 }
 
+const USAGE_READ_FAILED: &str = "Couldn’t read usage limits. Previous readings are unchanged.";
+
 async fn refresh(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
@@ -634,7 +636,7 @@ async fn refresh(
     let home = home.as_deref();
     // Keep the Codex-only CLI/API call and its error status.
     if !req.is_some_and(|Json(req)| req.all) {
-        let (receipt, _) = refresh_codex(&app, &login, home).await?;
+        let (receipt, _, _) = refresh_codex(&app, &login, home).await?;
         app.private_changed(&login);
         return Ok(Json(json!({"ok":true,"family_refresh":receipt})));
     }
@@ -642,11 +644,11 @@ async fn refresh(
     let (codex, (claude, claude_issue)) = tokio::join!(
         async {
             if !catalog::codex_installed(&app) {
-                return Ok((Value::Null, None));
+                return Ok((Value::Null, None, None));
             }
             refresh_codex(&app, &login, home)
                 .await
-                .map(|(receipt, list)| (receipt, Some(list)))
+                .map(|(receipt, list, issue)| (receipt, Some(list), issue))
         },
         async {
             let list = catalog::listing(&app, &login, "claude", true).await;
@@ -663,13 +665,7 @@ async fn refresh(
         },
     );
     let (receipt, codex, codex_issue) = match codex {
-        Ok((receipt, list)) => {
-            let issue = list
-                .as_ref()
-                .and_then(Listing::refresh_issue)
-                .map(str::to_owned);
-            (receipt, list, issue)
-        }
+        Ok(result) => result,
         Err(e) => (Value::Null, None, Some(e.1)),
     };
     let issues: Vec<_> = [("codex", codex_issue), ("claude", claude_issue)]
@@ -693,10 +689,18 @@ async fn refresh_codex(
     app: &App,
     login: &str,
     home: Option<&std::path::Path>,
-) -> Api<(Value, Listing)> {
+) -> Api<(Value, Listing, Option<String>)> {
     let snapshot = presets::families::snapshot(&app.db, login).await?;
     let (receipt, cache) = reserve::refresh(app, login, home, Some(&snapshot)).await?;
-    Ok((receipt, catalog::remember_codex(app, login, &cache)))
+    let list = catalog::remember_codex(app, login, &cache);
+    let mut issue = list.refresh_issue().map(str::to_owned);
+    if cache["limits_failed"] == true {
+        issue = Some(match issue {
+            Some(models) => format!("{models} {USAGE_READ_FAILED}"),
+            None => USAGE_READ_FAILED.into(),
+        });
+    }
+    Ok((receipt, list, issue))
 }
 
 // Keep only allowlisted, typed fields from harness-level events. No tool output,
