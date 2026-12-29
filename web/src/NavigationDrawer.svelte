@@ -159,6 +159,7 @@
   .navigation { display: grid; gap: 20px; min-width: 0 }
   .navigation > .entry + .entry { margin-top: -18px }
   section { min-width: 0 }
+  .page-tools { --search-width: 100% }
   .entry {
     display: flex; align-items: center; justify-content: flex-start;
     gap: 11px; width: 100%; padding: 10px 11px; min-height: 42px;

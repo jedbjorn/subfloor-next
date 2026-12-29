@@ -175,7 +175,7 @@
 
 <style>
   .fields { gap: 14px; overflow-wrap: anywhere }
-  .fields > .page-tools { margin-bottom: 0 }
+  .fields > .page-tools { margin-bottom: 0; --search-width: 100% }
   .list { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px }
   .item { font-size: 13px; padding: 10px 12px; text-align: left; background: var(--canvas); border: 1px solid var(--line); border-radius: 9px }
   .item:hover { border-color: var(--blue-edge) }

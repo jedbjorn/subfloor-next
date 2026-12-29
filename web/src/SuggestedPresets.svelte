@@ -163,6 +163,7 @@
   .fields { gap: 8px }
   .mapping { display: grid; grid-template-columns: 100px repeat(3,minmax(0,1fr)); gap: 16px; align-items: center }
   label { display: grid; grid-template-columns: 48px minmax(0,1fr); align-items: center; gap: 8px; color: var(--soft); font-size: 12px }
+  table { table-layout: fixed }
   th, td { vertical-align: top }
   th { background: var(--bg) }
   tbody th { font-weight: 550 }
@@ -183,6 +184,8 @@
     .row :global(.providers button) { flex: 1 1 auto; padding: 6px 4px }
     .mapping { grid-template-columns: minmax(0,1fr); gap: 5px }
     label { grid-template-columns: 54px minmax(0,1fr) }
+    /* Keep the fallback wrap from the 13px preview with the 12px phone table text. */
+    td { grid-template-columns: minmax(0,5fr) minmax(0,8fr) }
     .actions p { flex-basis: 100% }
   }
 </style>

@@ -60,6 +60,9 @@ applies only to fields that started at 38.8 px. These other changes are intended
 Use Inter for text and JetBrains Mono for codes and commands. Headings use `t-h1`, `t-h2` and
 `t-h3`; small text uses `t-small`. Role codes (`DEV`, `PLN1`) are spaced. Operator text stays short.
 
+A standalone search directly above the project list or jobs list uses the
+list's full width. Rows with other controls keep the toolbar search cap.
+
 ### Deliberate exceptions
 
 - `QuickStart.svelte` is anchored to the chat intro rather than centered in the window.

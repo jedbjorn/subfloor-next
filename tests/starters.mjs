@@ -48,6 +48,15 @@ export async function starters(page, url, { project, custom, other, queued }, sh
   await shot('suggested-presets-light')
   await page.setViewportSize({ width: 390, height: 844 })
   await controls(page)
+  await page.evaluate(() => document.fonts.ready)
+  const quickFix = preview.locator('tbody tr').filter({ has: page.getByText('DEV', { exact: true }) })
+    .locator('td').filter({ hasText: 'Quick fix' })
+  const fallbackLines = await quickFix.getByText(/^→ Claude Code · sonnet · medium$/).evaluate(el => {
+    const text = document.createRange()
+    text.selectNodeContents(el)
+    return new Set([...text.getClientRects()].map(rect => rect.top)).size
+  })
+  assert.equal(fallbackLines, 2, 'the DEV Quick fix fallback wraps on a phone')
   await shot('suggested-presets-phone')
   await page.setViewportSize({ width: 320, height: 680 })
   assert(await preview.evaluate(el => el.scrollWidth <= el.clientWidth))
