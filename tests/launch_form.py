@@ -526,9 +526,16 @@ def exercise(h, project, fresh):
     print("✓ Starting a mini-sprint allows its merges; a kept one, and a project that deploys on merge, do not", flush=True)
 
     # ---- PLN's sprint keeps its form.
-    plan = turn("PLN", opening({**SPRINT, "units": 3}), selection={"workload": "big"})
+    plan = turn("PLN", opening({**SPRINT, "units": 3, "feature": 1}), selection={"workload": "big"})
     assert plan["launch"]["units"] == 3
-    whole = api(path + "/runs", {"kind": "sprint", "role": "DEV", "request_id": str(uuid.uuid4()), "proposal": plan["id"],
+    scope = dict(title="Line totals", summary="", criteria="Two and three total five.", specs={}, blockers={})
+    launch = dict(kind="sprint", role="DEV", request_id=str(uuid.uuid4()), proposal=plan["id"],
+                  feature_id=totals, expected_scope=scope, prompt="Add tax to the total.")
+    doc = api(path + "/docs", dict(kind="spec", title="Tax", feature_id=totals, body="Show the tax."))
+    assert "Linked scope changed" in api(path + "/runs", launch, status=409)["error"]
+    scope["specs"][doc["id"]] = doc["revision"]
+    api(path + "/flags", dict(title="An unrelated concern", body=""))
+    whole = api(path + "/runs", {**launch,
                                  "prompt": "Add tax to the total.\n\nAcceptance criteria\nTotals include tax.",
                                  "reviewer": {"workload": "big"}, "planner": {"workload": "big"}, "max_units": 3, "repairs": 1})
     assert whole["conversation_id"] != plan["conversation_id"]

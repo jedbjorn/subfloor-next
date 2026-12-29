@@ -91,7 +91,7 @@ async fn overview(
     let mut runs = sqlx::query_as::<_, (Uuid, Value)>(
         "SELECT c.id, jsonb_build_object(
             'id',c.id, 'title',c.title, 'run',r.id, 'kind',r.kind, 'status',r.status,
-            'created_at',r.created_at, 'settings_match',r.dev=p.dev AND r.verify=p.verify
+            'created_at',r.created_at, 'settings_match',r.verify=p.verify
                 AND r.machine_id=p.machine_id AND r.environment_revision=p.environment_revision)
          FROM (SELECT id,title FROM conversations
                WHERE project_id=$1 AND owner_login=$2 ORDER BY updated_at DESC LIMIT 500) c

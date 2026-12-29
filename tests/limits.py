@@ -179,7 +179,7 @@ def exercise(h, project):
         def written():
             return set((h.state / "worktrees").glob("*/partial.txt"))
         before = written()
-        row = launch("Fix addition. SWITCH_HOLD")
+        row = launch("Fix addition. SWITCH_HOLD hold for steering")
         h.await_input(row, lambda item: item["status"] == "running" and item["delivery"]["stage"] == "development")
         end = time.monotonic() + 25
         while not written() - before:
@@ -191,10 +191,17 @@ def exercise(h, project):
     row = switching()
     assert route(row, {"role": "DEV", "provider": "codex", "model": codex_model, "now": True}) == \
         {"ok": True, "stopping": True}
+    live = h.await_input(row, lambda r: r["provider"] == "codex" and r["input_open"])
+    assert live["delivery"]["stage"] == "development"
+    message = "Use cents and finish now"
+    steer = {**h.update(message), "stage": "development", "round": 1}
+    request(f"runs/{row['id']}/steer", steer)
     done = wait(row, "verified", timeout=120)
     r = done["delivery"]["rounds"][0]
     assert r["developer"]["provider"] == "codex" and r["dev_route_reason"] == "switched by you", r
     assert "partial.txt" in done["diff"] and not done["delivery"].get("paused")
+    assert message in done["answer"] and done["inputs"][0]["status"] == "accepted"
+    assert request(f"runs/{row['id']}/steer", steer)["status"] == "accepted"
     # OpenCode, from the vault's list, takes over a running Claude Code step.
     row = switching()
     opencode_model = request("models/available")["opencode"]["models"][0]
