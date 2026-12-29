@@ -292,7 +292,14 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   await button('Choose DevOps model').click()
   await field('Model choices').getByText('opus', { exact: true }).waitFor()
   assert.doesNotMatch(await dialog.innerText(), /project-lead|my-custom-planner|backup/)
-  await size(390, 844, 'ops-model-phone')
+  const search = field('Search models')
+  for (const look of ['Dark', 'Light']) {
+    await theme(look)
+    await size(390, 844, look === 'Light' ? 'ops-model-phone' : undefined)
+    await search.waitFor()
+    await controls(page)
+    assert.equal(await search.evaluate(el => getComputedStyle(el).fontSize), '16px')
+  }
   await size(320, 568)
   await help()
   assert.equal(await field('Message DevOps').inputValue(), 'Keep this server draft.')
