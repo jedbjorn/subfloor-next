@@ -83,8 +83,19 @@ try {
     await shot('rotate-dialog')
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
-    // The turn where it happened carries a small mark.
+    // Keep this drawer open while the fixture rotates from a different client.
     await page.goto(local + '/?project=' + project)
+    await checkIn()
+    await card.waitFor()
+    const remaining = await section().locator('article').count() - 1
+    await historyLink().click()
+    console.log('watching-rotation')
+    const closed = history().locator('article', { hasText: 'Key exposed to an agent: ' + entry + '.' })
+    await closed.getByText('Closed by rotation').waitFor({ timeout: 5000 })
+    await card.waitFor({ state: 'detached' })
+    if (remaining) await section().getByRole('heading', { name: 'Exposed secrets ' + remaining, exact: true }).waitFor()
+    else assert.equal(await section().count(), 0)
+    assert.equal(await closed.getByRole('button', { name: 'Reopen' }).count(), 0)
   } else {
     await checkIn()
     await historyLink().click()

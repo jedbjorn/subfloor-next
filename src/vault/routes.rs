@@ -501,10 +501,13 @@ async fn rotate(
     let v = vault()?;
     scoped(&app, v, id, &login).await?;
     let remind = reminder(req.rotate_days)?;
-    v.rotate(id, req.version, &value, remind, providers::find, !local)
+    let done = v
+        .rotate(id, req.version, &value, remind, providers::find, !local)
         .await
-        .map(Json)
-        .map_err(failure)
+        .map_err(failure)?;
+    // Other open tabs must re-read Check in after the rotation commits.
+    app.private_changed(&login);
+    Ok(Json(done))
 }
 
 #[derive(Deserialize)]
