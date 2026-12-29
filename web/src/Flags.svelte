@@ -110,32 +110,34 @@
     <Tabs label="Flags" class="flag-tabs" value={shown} onchange={value => tab = value}
       items={(Object.keys(tabs) as Tab[]).map(value => ({ value, label: tabs[value] + (compact.current && value === 'resolved' ? '' : ' · ' + lists[value].length) }))}/>
   </div>
-  {#if error && !ws.route.flag}<p class="alert" role="alert">{error}</p>{/if}
-  {#each groups as group (group.key)}
-    <div class="group" role={named ? 'group' : undefined} aria-labelledby={named ? 'group-' + group.key : undefined}>
-      {#if named}
-        <GroupLabel as="h2" id={'group-' + group.key} count={group.items.length} title={group.stream?.purpose || undefined}>{groupLabel(group)}</GroupLabel>
-      {/if}
-      {#each group.items as flag (flag.id)}
-        {const question = $derived(sent?.q.flag?.id === flag.id ? sent.q : flag.resolved ? undefined : asked.get(flag.id))}
-        {const here = $derived(answering === flag.id)}
-        <FlagRow {flag} {busy} asked={question} toggle={() => void save(flag)}
-          children={question && (here || question.status === 'answered') ? reply : undefined}
-          actions={question?.status === 'deferred' ? offer : undefined}/>
-        {#snippet reply()}{#if question}<FlagAnswer q={question} sent={q => { answering = ''; sent = { q, tab: shown } }}/>{/if}{/snippet}
-        {#snippet offer()}
-          <Button size="sm" aria-expanded={here} onclick={() => answering = here ? '' : flag.id}>
-            {#if here}Not now{:else}<MessageReply size={14}/> Answer{/if}
-          </Button>
-        {/snippet}
-      {/each}
-    </div>
-  {:else}
-    <div class="empty">
-      <FlagIcon size={30}/>
-      <h2>{searching ? 'No matching flags' : empty[shown]}</h2>
-    </div>
-  {/each}
+  <div class="page-content">
+    {#if error && !ws.route.flag}<p class="alert" role="alert">{error}</p>{/if}
+    {#each groups as group (group.key)}
+      <div class="group" role={named ? 'group' : undefined} aria-labelledby={named ? 'group-' + group.key : undefined}>
+        {#if named}
+          <GroupLabel as="h2" id={'group-' + group.key} count={group.items.length} title={group.stream?.purpose || undefined}>{groupLabel(group)}</GroupLabel>
+        {/if}
+        {#each group.items as flag (flag.id)}
+          {const question = $derived(sent?.q.flag?.id === flag.id ? sent.q : flag.resolved ? undefined : asked.get(flag.id))}
+          {const here = $derived(answering === flag.id)}
+          <FlagRow {flag} {busy} asked={question} toggle={() => void save(flag)}
+            children={question && (here || question.status === 'answered') ? reply : undefined}
+            actions={question?.status === 'deferred' ? offer : undefined}/>
+          {#snippet reply()}{#if question}<FlagAnswer q={question} sent={q => { answering = ''; sent = { q, tab: shown } }}/>{/if}{/snippet}
+          {#snippet offer()}
+            <Button size="sm" aria-expanded={here} onclick={() => answering = here ? '' : flag.id}>
+              {#if here}Not now{:else}<MessageReply size={14}/> Answer{/if}
+            </Button>
+          {/snippet}
+        {/each}
+      </div>
+    {:else}
+      <div class="empty">
+        <FlagIcon size={30}/>
+        <h2>{searching ? 'No matching flags' : empty[shown]}</h2>
+      </div>
+    {/each}
+  </div>
 </div>
 
 {#if ws.route.flag && ws.route.flag !== 'new' && !draft}

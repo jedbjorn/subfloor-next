@@ -175,7 +175,7 @@
 
 <style>
   .heading { margin-bottom: 8px }
-  :global(.record.research) { margin-bottom: var(--section-gap); max-width: 640px }
+  :global(.record.research) { margin-bottom: var(--section-gap) }
   .pick { align-items: flex-end; gap: 12px }
   .pick :global(.field) { min-width: 220px }
   .state { white-space: nowrap; margin-bottom: 4px; font-size: 12px }

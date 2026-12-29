@@ -60,7 +60,7 @@
   }
 </script>
 
-<WorkspacePage title="Settings" search="Search members" bind:query>
+<WorkspacePage title="Settings" search="Search members" bind:query tabs={sections}>
   {#snippet filters()}
     <select aria-label="Member status" bind:value={status}>
       <option value="">All members</option>
@@ -74,7 +74,6 @@
     </button>
     <Button variant="primary" onclick={() => open()} disabled={busy}><UserPlus size={15}/> Invite member</Button>
   {/snippet}
-  {@render sections()}
   <h2 class="row"><Users size={18} class="accent"/>{ws.project!.name}</h2>
   <p class="page-note">{ws.project!.shared ? 'Shared project' : 'Personal project'} · Chats and model presets stay private.</p>
   {#if error && !mode}<p class="alert" role="alert">{error}</p>{/if}

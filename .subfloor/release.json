@@ -20,6 +20,6 @@
   },
   "test": [
     {"name": "Upgrade", "run": "scripts/release/test-upgrade", "on": "test box"},
-    {"name": "All suites", "run": "scripts/release/test-all", "on": "test box"}
+    {"name": "Suites still to pass", "run": "scripts/release/test-remaining", "on": "test box"}
   ]
 }

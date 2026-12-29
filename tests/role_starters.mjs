@@ -87,6 +87,46 @@ export async function roleStarters(page, browser, url, data, shot) {
   await card('Add a machine').click()
   assert.deepEqual(await pressed(), [], 'choosing a card again takes it back')
   assert(await send.isDisabled())
+  // Keep the modal open while both the window and the chat column move.
+  const questionRoute = '**/api/questions?project=' + data.project
+  await page.route(questionRoute, route => route.fulfill({ json: { questions: [{
+    id: 'preview-question', number: 1, version: 1, project_id: data.project, role: 'PLN',
+    topic: 'Scope', question: 'What belongs in the spec?', options: [], status: 'open',
+    list: 1, position: 1, created_ms: Date.now(),
+  }] } }))
+  await page.setViewportSize({ width: 1280, height: 820 })
+  await page.goto(url + '/?project=' + data.project + '&draft=PLN')
+  const fold = page.locator('.split-view .out .panel .widget[aria-expanded=true]')
+  const unfold = page.locator('.dock .widget')
+  await fold.click()
+  await card('Start a spec').click()
+  const spec = page.getByRole('dialog', { name: 'Start a spec' })
+  for (const [width, height] of [[1280, 820], [1920, 1080], [2560, 1440], [720, 480], [1280, 820]]) {
+    await page.setViewportSize({ width, height })
+    for (const out of [false, true]) {
+      // The modal keeps the underlying buttons inert to the user. Trigger the same panel change
+      // programmatically, as if a question arrived while the modal was open.
+      const toggle = out ? unfold : fold
+      if (await toggle.count()) await toggle.evaluate(b => b.click())
+      await page.waitForFunction(out => document.querySelector('.split-view').classList.contains('asks') === out, out)
+      await spec.evaluate(el => Promise.allSettled([...el.getAnimations(), ...document.querySelector('.split-view').getAnimations({ subtree: true })]
+        .filter(anim => anim.effect.getTiming().iterations !== Infinity).map(anim => anim.finished)))
+      await page.waitForFunction(() => {
+        const rect = document.querySelector('dialog[open]').getBoundingClientRect()
+        const anchor = document.querySelector('.intro h2').getBoundingClientRect()
+        const half = rect.width / 2
+        const x = Math.max(half + 14, Math.min(anchor.left + anchor.width / 2, innerWidth - half - 14))
+        const y = Math.max(14, Math.min(anchor.top - 14, innerHeight - rect.height - 14))
+        return Math.abs(rect.left + half - x) <= 1 && Math.abs(rect.top - y) <= 1 &&
+          rect.left >= 13 && rect.right <= innerWidth - 13 && rect.bottom <= innerHeight - 13
+      })
+    }
+  }
+  await page.keyboard.press('Escape')
+  await spec.waitFor({ state: 'hidden' })
+  await page.unroute(questionRoute)
+  await page.setViewportSize({ width: 1366, height: 850 })
+
   // A dialog closes without a trace.
   await page.goto(url + '/?project=' + data.project + '&draft=PLN')
   await card('Start a mini-sprint').click()
