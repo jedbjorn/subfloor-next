@@ -6,7 +6,7 @@
   import { api, ApiError, type Output } from '../api'
   import { workspace as ws } from '../workspace.svelte'
   import { profiles, styles, type Options, type Source } from './options'
-  import { Button, Segmented, Status } from '../lib/ui'
+  import { Button, Picker, Segmented, Status } from '../lib/ui'
 
   /** `inline` places the converter in a reading pane instead of a dialog. */
   let { title, source, record, outputs = [], close, tools, preview, footer, inline = false }: {
@@ -99,16 +99,16 @@
 {#snippet view()}
   <div class={['converter', { inline }]}>
     {#if record}<p class="record-label small">{record}</p>{/if}
-    <div class="tools row">
+    <div class="tools page-tools">
       {#if !record}<h3 class="row"><BookOpen size={17} class="accent"/> MD Converter</h3>{/if}
       <Segmented label="Converter profile">
         {#each profiles as item}
           <button aria-pressed={options.profile === item.id} onclick={() => options.profile = item.id}>{item.label}</button>
         {/each}
       </Segmented>
-      <select class="control" aria-label="Converter style" bind:value={options.style}>
+      <Picker aria-label="Converter style" bind:value={options.style}>
         {#each styles as item}<option value={item.id}>{item.label}</option>{/each}
-      </select>
+      </Picker>
     </div>
     {#if error}
       <div class="empty" role="alert">
@@ -144,15 +144,13 @@
   .inline { flex: 1; min-height: 0 }
   .inline .tools { padding-inline: var(--gutter) }
   .record-label { flex: none; overflow-wrap: anywhere; padding: 8px 18px 0; max-height: 30dvh; overflow-y: auto }
-  .tools { flex: none; padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--bg) }
+  .tools { flex: none; margin-bottom: 0; padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--bg) }
   h3 { margin-right: auto; font-size: 13px; font-weight: 500; color: var(--soft) }
-  select { width: auto; min-width: 130px }
   .problem { flex: none; padding: 7px 18px; border-bottom: 1px solid var(--line); background: var(--amber-wash) }
   iframe { flex: 1; min-height: 0; width: 100%; border: 0 }
   iframe.loading { visibility: hidden; flex: 0 }
   @media (max-width: 540px) {
     h3 { display: none }
     .tools { padding: 6px 12px; justify-content: space-between }
-    select { min-width: 0; flex: 1; max-width: 146px }
   }
 </style>

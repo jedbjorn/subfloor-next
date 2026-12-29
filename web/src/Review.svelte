@@ -191,17 +191,15 @@
 </div>
 
 {#if approved && (linked || handoff === run.id)}
-  <div class="handoff">
-    <Dialog title="Git handoff" close={closeHandoff}>
-      {#await import('./GitHandoff.svelte')}
-        <p class="dim small" role="status">Opening Git handoff…</p>
-      {:then panel}
-        {#key run.id}<panel.default {run} {linked} {canCheck} round={approved}/>{/key}
-      {:catch}
-        <p role="alert">Handoff unavailable. Reload or close this panel to download the patch.</p>
-      {/await}
-    </Dialog>
-  </div>
+  <Dialog title="Git handoff" close={closeHandoff} wide>
+    {#await import('./GitHandoff.svelte')}
+      <p class="dim small" role="status">Opening Git handoff…</p>
+    {:then panel}
+      {#key run.id}<panel.default {run} {linked} {canCheck} round={approved}/>{/key}
+    {:catch}
+      <p role="alert">Handoff unavailable. Reload or close this panel to download the patch.</p>
+    {/await}
+  </Dialog>
 {/if}
 
 {#if unit}
@@ -217,9 +215,7 @@
 {/if}
 
 <style>
-  .handoff { display: contents }
   .controls:empty { display: none }
-  .handoff :global(dialog) { width: min(660px, 94vw) }
   .picker { flex-basis: 210px }
   .scope, .scope .link { white-space: normal; overflow-wrap: anywhere; text-align: left }
   @media (max-width: 600px) {

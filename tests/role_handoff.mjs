@@ -1,4 +1,5 @@
 // Driven by integration.py --role-handoff-ui with its disposable host and models.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -89,6 +90,7 @@ try {
   assert(preview.includes('> 2. Apply `round(total, 2)`.'))
   assert(preview.includes('$ plan-feature'))
   assert.doesNotMatch(preview, /Earlier requirement|Old unrelated|steering|PRIVATE_|example.test|127\.0\.0\.1|https?:|\.subfloor/)
+  await controls(page)
   await shot('handoff')
   await pick('ADM')
   await pick('REV')

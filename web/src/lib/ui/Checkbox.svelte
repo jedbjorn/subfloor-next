@@ -7,13 +7,14 @@
   // box its `value`. With no children it is the box alone: give it an `aria-label`.
   type Props = Omit<HTMLInputAttributes, 'class' | 'type' | 'checked' | 'value' | 'children'> & {
     checked?: boolean
+    line?: boolean
     group?: T[]
     value?: T
     class?: ClassValue
     element?: HTMLInputElement
     children?: Snippet
   }
-  let { checked = $bindable(false), group = $bindable(), value, class: klass, element = $bindable(), title, onchange, children, ...rest }: Props = $props()
+  let { checked = $bindable(false), line = false, group = $bindable(), value, class: klass, element = $bindable(), title, onchange, children, ...rest }: Props = $props()
   let on = $derived(group ? group.includes(value as T) : checked)
 
   function change(event: Event & { currentTarget: EventTarget & HTMLInputElement }) {
@@ -27,7 +28,7 @@
 </script>
 
 {#if children}
-  <label class={['checkbox', klass]} {title}>
+  <label class={['checkbox', line && 'line', klass]} {title}>
     <input bind:this={element} type="checkbox" checked={on} onchange={change} {...rest}/>{@render children()}
   </label>
 {:else}

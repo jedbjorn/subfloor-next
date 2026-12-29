@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Field, Status, Stop } from './lib/ui'
+  import { Button, Field, Picker, Status, Stop } from './lib/ui'
   import { integrationState } from './statusMap'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import { api, ApiError, timestamp } from './api'
@@ -142,12 +142,12 @@
           <p>You handle deployment.</p>
         </div>
         <div class="row wrap">
-          <select class="grow" aria-label="Operator record" bind:value={decision} disabled={locked}>
+          <Picker class="grow" label="Operator record" bind:value={decision} disabled={locked}>
             <option value="">{latest.decisions.length ? 'Update decision…' : 'Choose a decision…'}</option>
             {#each Object.entries(decisions) as [key, label]}
               <option value={key} disabled={key === latest.decisions[0]?.decision}>{label}</option>
             {/each}
-          </select>
+          </Picker>
           <Button size="field" disabled={locked || !decision} onclick={() => submit('decision')}>Confirm record</Button>
         </div>
         {#if decision === 'needed' && data.maintenance}
@@ -227,7 +227,7 @@
   .previous { max-width: 100%; text-align: left; white-space: normal }
   .block { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px }
   .operator { background: var(--canvas); border: 1px solid var(--line); padding: 14px; border-radius: 9px }
-  .operator select { background: var(--panel); min-width: 185px }
+  .operator :global(.picker) { min-width: 185px }
   h3:not(.good,.warn,.bad,.accent), strong { color: var(--ink) }
   .link { min-height: 28px }
   .row :global(.field) { min-width: 130px }

@@ -1,3 +1,4 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
 import { chatMetadata } from './chat_marker.mjs'
@@ -109,6 +110,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   await lead.press('Enter')
   assert(await focused(card('Ask a question')))
   await size(1366, 850, 'model-picker')
+  await controls(page)
   await page.keyboard.press('Shift+Tab')
   assert(await focused(card('Quick fix')))
   await provider.selectOption('codex')
@@ -116,6 +118,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   assert.deepEqual(await effort.locator('option').evaluateAll(all => all.map(o => o.value)), ['', 'medium', 'xhigh'])
   await effort.selectOption('xhigh')
   await size(390, 844, 'model-picker-phone')
+  await controls(page)
   await size(320, 568, 'model-picker-320')
   await help()
   assert.equal(await effort.inputValue(), 'xhigh')
@@ -258,6 +261,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   assert.deepEqual(await opencodeModel.locator('option').evaluateAll(all => all.map(o => o.value)), ['', 'demo/extra-11'])
   await field('Search models').press('Enter')
   assert(await dialog.isVisible())
+  await controls(page)
   await opencodeModel.selectOption('demo/extra-11')
   await size(390, 844, 'model-search-phone')
   await page.keyboard.press('Escape')

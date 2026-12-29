@@ -26,7 +26,7 @@
   import { instructionFile } from './instructions'
   import Eye from '@lucide/svelte/icons/eye'
   import Evidence from './Evidence.svelte'
-  import { Button, GroupLabel } from './lib/ui'
+  import { Button, GroupLabel, Picker } from './lib/ui'
 
   let { docs }: { docs: PlanDoc[] } = $props()
   let kind = $state('all')
@@ -90,13 +90,13 @@
 <div class={['split-view', { opened: !!ws.route.doc }]}>
   <aside class="sidebar" aria-label="Documents">
     <div class="pane-bar filter">
-      <select class="control" aria-label="Document filter" bind:value={kind} onchange={() => ws.navigate({ doc: undefined })}>
+      <Picker label="Document filter" bind:value={kind} onchange={() => ws.navigate({ doc: undefined })}>
         <option value="all">All docs and specs</option>
         <option value="doc">Documents</option>
         <option value="spec">Active specs</option>
         <option value="frozen">Frozen docs and specs</option>
         <option value="retired">Retired</option>
-      </select>
+      </Picker>
     </div>
     {#if lists}
       <p class="lists small dim">

@@ -14,7 +14,7 @@
   import AskSplit from './AskSplit.svelte'
   import type { Stream } from './planning'
   import Flags from './Flags.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Picker } from './lib/ui'
 
   let tab = $derived(ws.route.tab)
   let stream = $derived(ws.plan.streams.find(s => s.id === ws.route.stream))
@@ -55,13 +55,13 @@
 <WorkspacePage full={tab !== 'Flags'} title={tab} search={'Search ' + selected} bind:query panes detail={tab === 'Docs' && !!ws.route.doc}
   onquery={() => { if (ws.route.doc) ws.navigate({ doc: undefined }) }}>
   {#snippet filters()}
-    <select aria-label="Filter by stream" value={ws.route.stream ?? ''} onchange={e => filter(e.currentTarget.value)}>
+    <Picker label="Filter by stream" value={ws.route.stream ?? ''} onchange={e => filter(e.currentTarget.value)}>
       <option value="">All streams</option>
       <option value="unassigned">Unassigned</option>
       {#each streamTree() as entry}
         <option value={entry.stream.id}>{'↳ '.repeat(entry.level)}{streamLabel(entry.stream)}</option>
       {/each}
-    </select>
+    </Picker>
   {/snippet}
   {#snippet actions()}
     {#if tab === 'Docs'}

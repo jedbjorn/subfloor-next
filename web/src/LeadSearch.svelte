@@ -1,10 +1,10 @@
 <script lang="ts">
-  import Search from '@lucide/svelte/icons/search'
   import Check from '@lucide/svelte/icons/check'
   import { models, providers, type FamilyRefresh as RefreshReceipt, type Provider } from './models.svelte'
   import { leadChoices } from './leadChoices'
   import FamilyRefresh from './FamilyRefresh.svelte'
   import { compact } from './viewport.svelte'
+  import { Search } from './lib/ui'
 
   // DevOps: every model its server offers, in one searchable list.
   let { provider, model, choose }: {
@@ -15,7 +15,9 @@
   let refreshed = $state.raw<RefreshReceipt>()
   let needsCatalog = $derived(!!models.error || !!models.data && !models.data.cache?.data?.models.length
     && !models.list('codex')?.models.length && !models.listing.codex)
-  let search: HTMLInputElement
+  // The Flag #38 store arrives from main; the sprint base still uses the old store.
+  let refreshIssues = $derived('refreshIssues' in models && Array.isArray(models.refreshIssues) ? models.refreshIssues : [])
+  let search = $state<HTMLInputElement>()
   let list: HTMLDivElement
   let options = $derived(leadChoices())
   let results = $derived.by(() => {
@@ -34,20 +36,17 @@
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const next = index + (event.key === 'ArrowDown' ? 1 : -1)
-      if (next === -1) search.focus()
+      if (next === -1) search?.focus()
       else list.querySelectorAll('button')[next]?.focus()
     }
   }
 </script>
 
 <div class="catalog">
-  <div class="search">
-    <Search size={16}/>
-    <input type="search" aria-label="Search models" placeholder="Search models"
-      bind:this={search} bind:value={query} data-focus={!compact.current || undefined}
-      autocomplete="off" autocapitalize="off" spellcheck="false"
-      onkeydown={e => navigate(e, -1)} oninput={() => { list.scrollTop = 0 }}/>
-  </div>
+  <Search aria-label="Search models" placeholder="Search models"
+    bind:element={search} bind:value={query} data-focus={!compact.current || undefined}
+    autocapitalize="off" spellcheck="false"
+    onkeydown={e => navigate(e, -1)} oninput={() => { list.scrollTop = 0 }}/>
   <div class="results" role="group" aria-label="Model choices" bind:this={list}>
     {#each results as option, i}
       {const selected = $derived(provider === option.provider && model === option.model)}
@@ -65,14 +64,15 @@
     {/each}
   </div>
 </div>
-{#if needsCatalog || refreshed}
+{#if needsCatalog || refreshed || refreshIssues.length}
   <div>
+    {#each refreshIssues as issue}<p class="alert" role="alert">{issue}</p>{/each}
     {#if needsCatalog}
       {#if models.error}<p class="alert" role="alert">{models.error}</p>{/if}
       <div class="row wrap small dim">
         <span class="grow">{models.error ? 'Codex list unavailable' : 'No cached Codex models'}</span>
         <button class="link" type="button" disabled={models.refreshing} onclick={async () => { refreshed = await models.refresh() }}>
-          {models.refreshing ? 'Checking…' : 'Refresh Codex'}
+          {models.refreshing ? 'Checking…' : 'Refresh'}
         </button>
       </div>
     {/if}
@@ -82,9 +82,7 @@
 
 <style>
   .catalog { background: var(--canvas); border: 1px solid var(--edge); border-radius: 9px }
-  .search { position: relative; border-bottom: 1px solid var(--line) }
-  .search :global(svg) { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--dim); pointer-events: none }
-  input { padding-left: 34px; border: 1px solid transparent; background: transparent }
+  .catalog > :global(.search) { border-bottom: 1px solid var(--line) }
   .results { max-height: min(262px, 32dvh); overflow: auto; overscroll-behavior: contain; border-radius: 0 0 8px 8px }
   .results button { width: 100%; padding: 7px 12px; text-align: left; font-size: 13px; overflow-wrap: anywhere }
   button + button { border-top: 1px solid var(--line) }
@@ -95,7 +93,7 @@
   small { display: block; color: var(--dim) }
   p { padding: 10px }
   @media (max-width: 600px) {
-    input { font-size: 16px }
+    .catalog :global(input) { font-size: 16px }
     .results button { padding: 6px 9px }
   }
   @media (max-height: 640px) { .results { max-height: 100px } }

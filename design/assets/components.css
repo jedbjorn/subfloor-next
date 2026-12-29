@@ -181,24 +181,44 @@
 .card.ask p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--ink); }
 .card.ask .acts { display: flex; gap: 8px; margin-top: 2px; }
 
+:root { --field-height: 38px; --control-height: 34px; }
+@media (max-width: 860px) { :root { --control-height: 36px; } }
+.toolbar-controls { --field-height: var(--control-height); }
+
 /* ---- field: a label over its control, one short hint under it ---- */
 .field { display: flex; flex-direction: column; gap: 7px; font-size: 13px; font-weight: 500; color: var(--ink); }
-.field input, .field select, .field textarea {
+.field input, .field textarea, .search input {
   width: 100%; font: 420 13px/1.6 var(--sans); color: var(--ink); background: var(--well);
   border: 1px solid var(--line-2); border-radius: 9px; padding: 8px 12px;
   transition: border-color 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
 }
-.field input::placeholder, .field textarea::placeholder { color: var(--faint); opacity: 1; }
-.field input:focus, .field select:focus, .field textarea:focus { outline: 0; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash); }
+.field input, .search input { height: var(--field-height); padding-block: 0; }
+.field textarea { min-height: 5em; }
+.field input::placeholder, .field textarea::placeholder, .search input::placeholder { color: var(--faint); opacity: 1; }
+.field input:focus, .field textarea:focus, .search input:focus { outline: 0; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash); }
 .field small { font-size: 12px; font-weight: 420; line-height: 1.5; color: var(--dim); }
 /* packed into a dialog column or a row of filters: the label sits 4 px from its control */
 .field--dense { gap: 4px; }
+/* ---- search: a field with a leading magnifier and a clear action ---- */
+.search { display: flex; align-items: center; position: relative; min-width: 0; color: var(--dim); }
+.search > svg { position: absolute; left: 10px; pointer-events: none; }
+.search input { padding-inline: 32px; }
+.search input::-webkit-search-cancel-button { display: none; }
+.search button {
+  position: absolute; right: 2px; display: grid; place-items: center; width: 28px; height: calc(100% - 4px);
+  border: 0; border-radius: 9px; background: transparent; color: var(--dim); cursor: pointer;
+}
+.search button:hover { background: var(--hover); color: var(--ink); }
+.search button .ic { width: 14px; height: 14px; }
+.search input:placeholder-shown + button { display: none; }
+
 /* ---- picker: choose one record from a list (a conversation, a feature). The browser's own select
    does the choosing, so the keyboard, a screen reader and a phone's wheel work as they do
    everywhere. Its closed state is drawn here, because a browser fits one line of its own into
    whatever height it is given: the chosen title in ink, cut with an ellipsis, one piece of meta
    (a time) in --faint, the chevron. As tall as an input; a pill beside it is .pill--field. ---- */
-.picker { position: relative; display: grid; min-width: 0; font: 420 13px/1.6 var(--sans); color: var(--ink); }
+.picker { --picker-height: var(--field-height); position: relative; display: grid; min-width: 0; font: 420 13px/1.6 var(--sans); color: var(--ink); }
+.picker--sm { --picker-height: 28px; font-size: 12px; }
 .picker select {
   position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0 12px; appearance: none; cursor: pointer;
   font: inherit; color: transparent; background: var(--well); border: 1px solid var(--line-2); border-radius: 9px;
@@ -206,17 +226,18 @@
 }
 .picker select:focus { outline: 0; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash); }
 .picker select option { color: var(--ink); background: var(--canvas); }
-.picker .face { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 12px; pointer-events: none; }
+.picker .face { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; height: var(--picker-height); padding: 0 12px; pointer-events: none; }
 .picker .face .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .picker .face .m { flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .picker .face .ic { flex: none; width: 14px; height: 14px; color: var(--dim); }
 .picker:has(select:disabled) { opacity: 0.48; }
 /* in a form, a long name takes the lines it needs */
+.picker--wrap .face { height: auto; min-height: var(--picker-height); padding-block: max(0px, calc((var(--picker-height) - 1.6em) / 2)); }
 .picker--wrap .face .t { white-space: normal; overflow-wrap: anywhere; }
 /* the same face as a button, where choosing opens a list of whole rows (a drawer of conversations
    with their status) that a select would flatten to text */
 .picker--button {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 8px 12px; text-align: left; cursor: pointer;
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; height: var(--field-height); padding: 0 12px; text-align: left; cursor: pointer;
   font: 420 13px/1.6 var(--sans); color: var(--ink); background: var(--well); border: 1px solid var(--line-2); border-radius: 9px;
   transition: border-color 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
 }
@@ -231,6 +252,14 @@
 .check input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--blue); cursor: pointer; }
 .check input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .check:has(input:disabled) { color: var(--dim); cursor: default; }
+/* ---- table: shared cell rhythm, with numeric columns aligned on the right ---- */
+.table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.table :is(th, td) { padding: 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.table th { font-weight: inherit; }
+.table thead th { font-size: 12px; font-weight: 500; color: var(--dim); }
+.table .num { text-align: right; }
+@media (max-width: 600px) { .table { font-size: 12px; } }
+
 /* ---- group label: over one group in a list or a column. The label, how many the group holds, and
    a hairline out to the edge that shows where the group starts. One per group: the rows under it
    do not repeat it. A long name wraps and the hairline gives way. ---- */

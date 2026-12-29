@@ -1,4 +1,5 @@
 // Driven by integration.py --outputs-ui against disposable profiles and projects.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { once } from 'node:events'
 import { existsSync, readFileSync } from 'node:fs'
@@ -62,6 +63,7 @@ try {
   await shot()
   await button('My outputs').click()
   await video.waitFor()
+  await controls(page)
   await shot()
   await page.setViewportSize(desktop)
   await page.getByText('1–5 of 5').waitFor()

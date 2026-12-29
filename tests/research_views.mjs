@@ -1,4 +1,5 @@
 // Run only through integration.py --research-views on the disposable local host.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -78,6 +79,7 @@ try {
   await button(done, 'Open report').click()
   let view = report(TITLE)
   await view.getByText('Rust 1.100 is the latest stable release', { exact: false }).waitFor()
+  await controls(page)
   const sources = view.getByRole('region', { name: 'Sources' })
   const items = await sources.locator('li').evaluateAll(rows => rows.map(li => [li.value, li.innerText]))
   assert.equal(items.length, 3, JSON.stringify(items))
@@ -154,6 +156,7 @@ try {
   await button(held, 'Cancel').click()
   await held.getByLabel('Cancelled', { exact: true }).waitFor({ timeout: 15000 })
   await looks('page', () => list.getByRole('article', { name: TITLE }).waitFor())
+  await controls(page)
   await broken.getByRole('button', { name: /^Delete research #/ }).click()
   await broken.waitFor({ state: 'detached' })
   // Open and close from the list.

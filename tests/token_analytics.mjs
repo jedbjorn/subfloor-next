@@ -1,5 +1,6 @@
 // Global settings → Token analytics (integration.py --token-analytics), over the
 // rows tests/token_analytics.py seeded. The figures are its hand count.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { serve } from './serve.mjs'
 
@@ -135,6 +136,7 @@ export async function tokenAnalytics(page, browser, url, { phase, project, other
       const overflow = await page.locator('body, main, .analytics, .view, .panels, .cards, .filter-row')
         .evaluateAll(rows => rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName))
       assert.deepEqual(overflow, [], theme + ' ' + width)
+      await controls(page)
       await shot(`token-analytics-${width}-${theme.toLowerCase()}`)
     }
   }

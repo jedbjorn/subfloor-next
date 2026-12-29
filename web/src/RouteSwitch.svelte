@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, message, type Delivery } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, Checkbox } from './lib/ui'
+  import { Button, Checkbox, Picker } from './lib/ui'
   import Dialog from './Dialog.svelte'
   import ModelPick from './ModelPick.svelte'
 
@@ -51,18 +51,18 @@
   <Dialog title="Switch model" close={() => { if (!busy) open = false }}>
     <div class="body" role="group" aria-label="Switch model">
       <div class="row wrap">
-        <select aria-label="Seat" bind:value={role}>
+        <Picker aria-label="Seat" bind:value={role}>
           {#each seats as seat (seat)}<option value={seat}>{seat}</option>{/each}
-        </select>
+        </Picker>
         {#if role === 'DEV' && units.length}
-          <select aria-label="Unit" bind:value={unit}>
+          <Picker aria-label="Unit" bind:value={unit}>
             <option value="">Every unit</option>
             {#each units as u (u.id)}<option value={String(u.id)}>Unit {u.id}{u.kind === 'report' ? ' · report' : ''}</option>{/each}
-          </select>
+          </Picker>
         {/if}
       </div>
       <ModelPick bind:provider bind:model bind:effort label={'Model for ' + role}/>
-      <Checkbox bind:checked={now}>Stop its running step and continue on this model</Checkbox>
+      <Checkbox line bind:checked={now}>Stop its running step and continue on this model</Checkbox>
       <p class="small dim">Applies from the seat's next step for the rest of the sprint.</p>
     </div>
     {#snippet footer()}
@@ -79,7 +79,7 @@
   .route { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; justify-self: start }
   .body { display: grid; gap: 12px }
   .row { display: flex; gap: 6px; align-items: center }
-  .row select { min-width: 0; flex: 1 1 8em }
+  .row > :global(.picker) { flex: 1 1 8em }
   .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
   p.alert { padding: 6px 18px 0 }
 </style>

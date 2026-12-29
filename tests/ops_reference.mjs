@@ -1,3 +1,4 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 
 // The DevOps screen on a fuller server: several chats, machines in each
@@ -170,6 +171,7 @@ export async function reference(page, url, { project, other }, shot) {
   await button('Reference').click()
   const side = page.getByRole('dialog', { name: 'Reference' })
   await side.locator('[data-machine="Runner Two"]').waitFor()
+  await controls(page)
   await size(1024, 'devops-several-medium-reference', 768)
   await page.keyboard.press('Escape')
   await side.waitFor({ state: 'hidden' })

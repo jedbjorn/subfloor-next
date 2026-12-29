@@ -1,4 +1,5 @@
 // Run only through integration.py --check-in-ui on the disposable local host.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -106,8 +107,10 @@ async function checkIn() {
   assert.match(await row('Handle discounts').innerText(), /stall/i)
   assert.match(await row(questionText).innerText(), /Calculator.*PLN/is)
   assert.doesNotMatch(await panel.innerText(), /rounding\.|private|I’m checking|CHECK_IN_/)
+  await controls(page)
   await shot('checkin')
   await theme('Light')
+  await controls(page)
   await shot('checkin-light')
   await page.keyboard.press('Escape')
   await panel.waitFor({state:'hidden'})
@@ -173,6 +176,7 @@ async function checkIn() {
   await openNavigation()
   await projectSearch.fill('no-such-project-908703')
   await navigation.getByText('No matching projects.').waitFor()
+  await controls(page)
   assert.equal(await projectRow('Calculator').count(), 0)
   await navigation.getByRole('button', { name: 'Clear search', exact: true }).click()
   await projectRow('Calculator').waitFor()
@@ -200,6 +204,7 @@ async function checkIn() {
   assert.equal(await message.inputValue(), 'Save this draft for exports')
   await button('Status').click()
   await status.getByRole('button', { name: 'Copy path' }).waitFor()
+  await controls(page)
   assert.equal(await repo.count(), 0)
   assert.deepEqual(repositories, ['/api/projects/' + project + '/repository', '/api/projects/' + other + '/repository'])
   await page.keyboard.press('Escape')
@@ -244,6 +249,7 @@ async function checkIn() {
   await row(questionText).waitFor()
   await fits(320,680)
   await fits(390)
+  await controls(page)
   await shot('checkin-phone')
   await row(questionText).getByRole('button', {name:'Answer in chat'}).click()
   await asks.getByText(questionText).waitFor()

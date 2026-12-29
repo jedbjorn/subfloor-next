@@ -2,7 +2,7 @@
   // Global settings → Token analytics: the v1 Manager's page, over every project.
   import { onMount } from 'svelte'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
-  import { Button, Card, Field, Segmented } from './lib/ui'
+  import { Button, Card, Field, Picker, Segmented } from './lib/ui'
   import { api, message } from './api'
   import { providers } from './models.svelte'
   import AnalyticsChart from './AnalyticsChart.svelte'
@@ -139,24 +139,24 @@
       {#snippet projectLabel()}<span class="micro">Project</span>{/snippet}
       {#snippet harnessLabel()}<span class="micro">Harness</span>{/snippet}
       {#snippet modelLabel()}<span class="micro">Model</span>{/snippet}
-      <div class="filter-row">
+      <div class="filter-row page-tools">
         <Field label={projectLabel} dense class="filter">
-          <select aria-label="Project" bind:value={project} onchange={() => narrow('project')}>
+          <Picker aria-label="Project" bind:value={project} onchange={() => narrow('project')}>
             <option value="">All</option>
             {#each data.projects as p}<option value={p.id}>{p.name}</option>{/each}
-          </select>
+          </Picker>
         </Field>
         <Field label={harnessLabel} dense class="filter">
-          <select aria-label="Harness" bind:value={harness} onchange={() => narrow('harness')}>
+          <Picker aria-label="Harness" bind:value={harness} onchange={() => narrow('harness')}>
             <option value="">All</option>
             {#each data.harnesses as h}<option value={h}>{harnessName(h)}</option>{/each}
-          </select>
+          </Picker>
         </Field>
         <Field label={modelLabel} dense class="filter">
-          <select aria-label="Model" bind:value={model} onchange={() => narrow('model')}>
+          <Picker aria-label="Model" bind:value={model} onchange={() => narrow('model')}>
             <option value="">All</option>
             {#each data.models as m}<option value={m}>{m}</option>{/each}
-          </select>
+          </Picker>
         </Field>
         <div class="switches">
           <Segmented label="Period" options={ranges.map(([label, value]) => ({ label, value: String(value) }))}
@@ -250,8 +250,8 @@
   .tools { display: flex; align-items: center; gap: 10px; margin-left: auto }
   .micro { margin: 0 0 4px; color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: .15em }
   .view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px }
-  .filter-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px }
-  .filter-row :global(.filter) { min-width: 130px; max-width: 260px }
+  .filter-row { align-items: flex-end; margin-bottom: 0 }
+  .filter-row :global(.filter) { flex: 0 1 auto; min-width: 160px }
   .switches { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin-left: auto }
   .cards { display: flex; flex-wrap: wrap; gap: 6px }
   .stat-card {

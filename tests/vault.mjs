@@ -1,4 +1,5 @@
 // Run only through integration.py --vault-ui on the disposable local host.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -91,11 +92,13 @@ try {
   await button('Vault').click()
   await page.getByRole('heading', { name: 'Token vault' }).waitFor()
   await page.getByText('Global tokens serve every project').waitFor()
+  await controls(page)
 
   // Add a stash token. Its value never shows in the list.
   await button('Add token').click()
   let form = dialog('Add token')
   await form.getByLabel('Kind').selectOption('custom')
+  await controls(page)
   await form.getByLabel('Name').fill('Deploy notes')
   // An "Other" value has no provider page; a known kind links to its own.
   assert.equal(await form.getByRole('link').count(), 0)
@@ -122,6 +125,7 @@ try {
   await form.getByLabel('New value').fill(STASH_NEW)
   assert.equal(await form.getByLabel('Remind me to rotate it').inputValue(), '0')
   await form.getByLabel('Remind me to rotate it').selectOption({ label: 'Every 90 days' })
+  await controls(page)
   await shot(page, 'rotate')
   await clean(page, [STASH_NEW])
   await form.getByRole('button', { name: 'Rotate', exact: true }).click()
@@ -192,6 +196,7 @@ try {
   const tokens = await open(local, '/?project=' + project + '&tab=settings&settings=tokens')
   watch(tokens)
   await tokens.getByRole('heading', { name: 'Project tokens' }).waitFor()
+  await controls(tokens)
   await shot(tokens, 'project-empty')
   await tokens.getByRole('button', { name: 'Tokens', exact: true }).waitFor()
   await tokens.getByRole('button', { name: 'Add token', exact: true }).click()

@@ -5,7 +5,7 @@
   import { reference } from './references'
   import { matches } from './search'
   import { describeChange, type Entry, type Report } from './legacy'
-  import { Button, Card, Checkbox } from './lib/ui'
+  import { Button, Card, Checkbox, Picker, Search } from './lib/ui'
 
   let { report }: { report: Report } = $props()
   let counts = $derived(report.counts)
@@ -109,13 +109,13 @@
       </button>
     {/each}
   </div>
-  <div class="filters row wrap">
-    <input type="search" class="control" aria-label="Search import records" placeholder="Search name or number…"
+  <div class="filters page-tools">
+    <Search aria-label="Search import records" placeholder="Search name or number…"
       bind:value={query} oninput={() => limit = batch}/>
-    <select class="control" aria-label="Record status" bind:value={status} onchange={() => limit = batch}>
+    <Picker aria-label="Record status" bind:value={status} onchange={() => limit = batch}>
       <option value="">All statuses</option>
       {#each statuses as value}<option value={value}>{value.replaceAll('_', ' ')}</option>{/each}
-    </select>
+    </Picker>
     <small class="dim grow">{results.length} of {rows.length}</small>
     {#if !preview}
       <Checkbox bind:checked={ids} class="ids">Show Next IDs</Checkbox>
@@ -161,9 +161,7 @@
   .categories strong { font-size: 19px }
   .categories small { font-size: 11.5px; color: var(--dim) }
   .filters, article, footer { padding: 12px var(--panel-padding); border-top: 1px solid var(--line) }
-  .filters { background: var(--bg) }
-  .filters input[type=search] { width: min(100%, 260px) }
-  .filters select { width: auto; margin-right: 6px }
+  .filters { background: var(--bg); margin-bottom: 0 }
   .filters :global(.ids) { font-size: 12px }
   article { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr) auto; align-items: baseline }
   .title { display: grid; gap: 4px; justify-items: start; grid-template-columns: minmax(0,1fr) }
@@ -182,8 +180,9 @@
     .categories { grid-template-columns: repeat(2,minmax(0,1fr)) }
     .categories button { padding: 8px 10px; font-size: 13px; gap: 0 }
     .categories strong { font-size: 16px }
-    .filters input[type=search] { flex: 1; min-width: 112px }
-    .filters select { max-width: 45%; margin: 0 }
+    /* Keep search and status together, above the count and checkbox. */
+    .filters > :global(.search) { flex-basis: 40% }
+    .filters > :global(.picker) { flex-grow: 0 }
     .filters .grow { flex-basis: 50% }
     article { grid-template-columns: minmax(0,1fr); gap: 6px }
   }

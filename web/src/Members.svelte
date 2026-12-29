@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Field, Status } from './lib/ui'
+  import { Button, Card, Field, Picker, Status } from './lib/ui'
   import { onMount, type Snippet } from 'svelte'
   import UserPlus from '@lucide/svelte/icons/user-plus'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
@@ -62,11 +62,11 @@
 
 <WorkspacePage title="Settings" search="Search members" bind:query tabs={sections}>
   {#snippet filters()}
-    <select aria-label="Member status" bind:value={status}>
+    <Picker label="Member status" bind:value={status}>
       <option value="">All members</option>
       <option value="joined">Joined</option>
       <option value="pending">Invited</option>
-    </select>
+    </Picker>
   {/snippet}
   {#snippet actions()}
     <button class="icon" aria-label="Refresh members" title="Refresh members" disabled={busy} onclick={refresh}>
@@ -117,10 +117,10 @@
           <input data-focus required maxlength="255" bind:value={login} type="email" placeholder="name@example.com" disabled={!!editing}/>
         </Field>
         <Field label="Project role">
-          <select bind:value={role}>
+          <Picker bind:value={role}>
             <option value="user">User</option>
             <option value="admin">Admin</option>
-          </select>
+          </Picker>
           <small>{role === 'admin' ? 'Manage settings, decisions and members.' : 'Run tasks and propose decisions.'}</small>
         </Field>
         {#if !editing}

@@ -10,7 +10,7 @@
   import { asFallback, asLead, chosen, type ChosenLead } from './leadChoices'
   import { behind, describeLead, models, type Provider } from './models.svelte'
   import { active, github, modes, preparing, sourceLabel, type Action, type Dashboard, type Edit, type Mode } from './maintenance'
-  import { Button, Checkbox, Field } from './lib/ui'
+  import { Button, Checkbox, Field, Picker } from './lib/ui'
 
   let { choice, dashboard, current, save, close, disabled, changedElsewhere = false }: {
     changedElsewhere?: boolean
@@ -101,11 +101,11 @@
       {/if}
     {:else if choice.kind === 'mode' && project}
       <Field label="Maintenance mode">
-        <select bind:value={mode}>
+        <Picker bind:value={mode}>
           {#each Object.entries(modes) as [key, name]}
             <option value={key} disabled={(key === 'prepare' && !canFix) || (key === 'drive' && !canDrive)}>{name}</option>
           {/each}
-        </select>
+        </Picker>
       </Field>
       <p>
         {#if mode === 'off'}Stop syncing and hide items.

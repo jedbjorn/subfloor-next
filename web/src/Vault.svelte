@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Field, Status } from './lib/ui'
+  import { Button, Card, Field, Picker, Status } from './lib/ui'
   import { combine, keyCheckStates } from './statusMap'
   import { onDestroy, onMount } from 'svelte'
   import Plus from '@lucide/svelte/icons/plus'
@@ -195,10 +195,10 @@
 
 {#snippet remind()}
   <Field label="Remind me to rotate it">
-    <select bind:value={form.remind}>
+    <Picker bind:value={form.remind}>
       {#each Object.entries(REMIND) as [days, text]}<option value={days}>{text}</option>{/each}
       {#if !(form.remind in REMIND)}<option value={form.remind}>Every {form.remind} days</option>{/if}
-    </select>
+    </Picker>
   </Field>
 {/snippet}
 
@@ -294,9 +294,9 @@
     <form class="fields" onsubmit={submit}>
       {#if dialog.mode === 'add'}
         <Field label="Kind">
-          <select bind:value={form.kind} data-focus>
+          <Picker bind:value={form.kind} data-focus>
             {#each kinds as kind}<option value={kind.kind}>{kind.label}</option>{/each}
-          </select>
+          </Picker>
         </Field>
         <Field label="Name"><input bind:value={form.name} maxlength="80" placeholder={chosen?.label}/></Field>
         {#if form.kind === 'openai-compatible'}
@@ -356,6 +356,5 @@
   .state { display: inline-flex }
   .key { display: grid; gap: 6px; justify-items: start }
   .key > :global(.field) { width: 100% }
-  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
-  @media (max-width: 630px) { article > .grow { flex-basis: max-content } .pair { grid-template-columns: minmax(0,1fr) } }
+  @media (max-width: 630px) { article > .grow { flex-basis: max-content } }
 </style>

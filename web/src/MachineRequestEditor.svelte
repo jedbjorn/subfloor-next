@@ -6,7 +6,7 @@
   import { api, ApiError, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { platforms, requestKinds, requirements, type MachineRequest, type Registration, type RequestChange } from './environments'
-  import { Button, Checkbox, Field } from './lib/ui'
+  import { Button, Checkbox, Field, Picker } from './lib/ui'
 
   let { edit, now, close, saved }: {
     edit: RequestChange; now: number; close: () => void; saved: () => void
@@ -68,23 +68,23 @@
         : 'Your active target stays the same.'}</p>
       <div class="pair">
         <Field label="Machine type">
-          <select bind:value={kind} data-focus>
+          <Picker bind:value={kind} data-focus>
             {#each Object.entries(requestKinds) as [key, name]}<option value={key}>{name}</option>{/each}
-          </select>
+          </Picker>
         </Field>
         <Field label="Operating system">
-          <select bind:value={platform}>
+          <Picker bind:value={platform}>
             {#each Object.entries(platforms).filter(([id]) => id !== 'unknown') as [key, name]}
               <option value={key}>{name}</option>
             {/each}
-          </select>
+          </Picker>
         </Field>
       </div>
       <fieldset>
         <legend>Required add-ons</legend>
         {#each compatible as pack (pack.id)}
           {const requiredBy = $derived(compatible.find(p => p.requires === pack.id && packs.includes(p.id)))}
-          <Checkbox checked={packs.includes(pack.id)} disabled={!!requiredBy}
+          <Checkbox line checked={packs.includes(pack.id)} disabled={!!requiredBy}
             onchange={e => toggle(pack.id, pack.requires, e.currentTarget.checked)}>
             {pack.name}
             {#if requiredBy}<small class="dim">Required by {requiredBy.name}</small>{/if}
@@ -133,8 +133,6 @@
 
 <style>
   form { overflow-wrap: anywhere }
-  .pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(158px,100%),1fr)); gap: 12px }
   fieldset { border: 0; padding: 0; margin: 0 }
   legend { padding: 0; font-size: 13px; font-weight: 500; margin-bottom: 5px }
-  fieldset :global(.checkbox) { min-height: 34px }
 </style>

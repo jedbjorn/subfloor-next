@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Segmented, Status } from './lib/ui'
+  import { Button, Card, Picker, Segmented, Status } from './lib/ui'
   import { forecastStates } from './statusMap'
   import { untrack } from 'svelte'
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right'
@@ -69,12 +69,12 @@
         <button aria-pressed={kind === filter} onclick={() => filter = kind}>{label}</button>
       {/each}
     </Segmented>
-    <select class="control" aria-label="Workload" bind:value={workload}>
+    <Picker aria-label="Workload" bind:value={workload}>
       <option value="">All workloads</option>
       {#each Object.entries(presets) as [key, label]}
         <option value={key}>{label}</option>
       {/each}
-    </select>
+    </Picker>
     <div class="exports row">
       <Button disabled={!visible.length} onclick={copy}><Copy size={14}/> Copy CSV</Button>
       <Button data-blob-download="csv" disabled={!visible.length} onclick={download}><Download size={14}/> Download CSV</Button>
@@ -165,8 +165,6 @@
 
 <style>
   .report { padding: var(--gutter); font-size: 13px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
-  .page-tools { margin-bottom: 10px; gap: 10px }
-  select { width: 170px; background: var(--bg) }
   .exports { margin-left: auto }
   .scope, .report > [role=status], textarea { margin-bottom: var(--section-gap) }
   .scope { gap: 4px 16px }
@@ -190,7 +188,6 @@
   :global(.surface.runs) .dim { font-size: 12px }
   b { margin-left: 6px }
   @media (max-width: 760px) {
-    select { flex: 1 1 150px }
     .page-tools :global(.segments) { flex: 1 1 auto }
     .page-tools :global(.segments button) { flex: 1 1 auto; padding-inline: 8px }
     .exports { width: 100% }

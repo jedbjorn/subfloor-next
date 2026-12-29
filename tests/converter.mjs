@@ -1,3 +1,4 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { readdirSync, readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -38,6 +39,7 @@ export async function converter(page, url, data, shot) {
   // A selected document reads in MD Converter in the Docs pane itself.
   await page.goto(documentUrl)
   await docView.locator('html[data-style="dossier"] .tab-panel.active .stats').waitFor()
+  await controls(page)
   await expectFiles(1)
   assert.match(readFileSync(data.directory + '/' + files()[0], 'utf8'), /# Checkout study/)
   assert.equal(page.url().includes('Checkout'), false)

@@ -1,3 +1,4 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 
 // Runs on the disposable project after browser.mjs exercises all four outputs.
@@ -31,9 +32,11 @@ export async function planning(page, shot) {
   await button('Roadmap').click()
   await button('New stream').click()
   await field('Stream name').fill('Core Platform')
+  await controls(page)
   await field('Purpose').fill('Calculator operations and verification')
   await submit('Create stream')
   await button('Split stream').waitFor()
+  await controls(page)
   const parent = await board().inputValue()
   const add = async (name, status, number, link = false) => {
     await button('Add feature').click()
@@ -57,6 +60,7 @@ export async function planning(page, shot) {
   assert.equal(await dialog.getByText(/free of third-party/).count(), 0)
   const oldLink = page.url()
   await field('Link document').selectOption({ label: 'Doc #1 · Calculation notes · revision 1' })
+  await controls(page)
   await submit('Link document')
   await dialog.getByText('Doc #1 · Calculation notes · revision 2', { exact: true }).waitFor()
   await submit('New document')
@@ -84,6 +88,7 @@ export async function planning(page, shot) {
   await field('Move all features').selectOption({ label: 'Arithmetic' })
   await field('Move Feature #2 · Add calculator UI').selectOption({ label: 'Interface' })
   await field('Move Feature #3 · Run tests in CI').selectOption({ label: 'Verification' })
+  await controls(page)
   await submit('Split stream')
   await button('Stream #3 · Interface').waitFor()
   await shot('roadmap')

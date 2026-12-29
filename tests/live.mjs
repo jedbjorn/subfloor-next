@@ -1,3 +1,4 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { keepUsual } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
@@ -197,7 +198,10 @@ export async function live(page, browser, shot) {
   await page.setViewportSize({width:320,height:780})
   await button('Back to chats').click()
   await button('Background jobs').click()
-  await dialog.getByRole('button',{name:/Calculation test.*Running/}).click()
+  const runningJob = dialog.getByRole('button',{name:/Calculation test.*Running/})
+  await runningJob.waitFor()
+  await controls(page)
+  await runningJob.click()
   await button('Stop job').click()
   await button('Confirm stop').click()
   await dialog.getByText('Cancelled',{exact:true}).waitFor()

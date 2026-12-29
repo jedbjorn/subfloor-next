@@ -133,20 +133,20 @@
           </div>
         </section>
         <section aria-label="Server outputs">
-          <table>
+          <table class="table">
             <thead>
-              <tr><th scope="col">Server outputs</th><th scope="col">Files</th><th scope="col">Size</th></tr>
+              <tr><th scope="col">Server outputs</th><th scope="col" class="num">Files</th><th scope="col" class="num">Size</th></tr>
             </thead>
             <tbody>
-              <tr><th scope="row">Expired, awaiting cleanup</th><td>{disk.due_count}</td><td>{@render size(disk.due_bytes)}</td></tr>
-              <tr><th scope="row">Next 24 hours</th><td>{disk.day_count}</td><td>{@render size(disk.day_bytes)}</td></tr>
-              <tr><th scope="row">Later</th><td>{disk.later_count}</td><td>{@render size(disk.later_bytes)}</td></tr>
+              <tr><th scope="row">Expired, awaiting cleanup</th><td class="num">{disk.due_count}</td><td class="num">{@render size(disk.due_bytes)}</td></tr>
+              <tr><th scope="row">Next 24 hours</th><td class="num">{disk.day_count}</td><td class="num">{@render size(disk.day_bytes)}</td></tr>
+              <tr><th scope="row">Later</th><td class="num">{disk.later_count}</td><td class="num">{@render size(disk.later_bytes)}</td></tr>
               <tr><th scope="row">Kept <small class="dim">{fileSize(disk.kept_limit)} limit</small></th>
-                <td>{disk.kept_count}</td><td>{@render size(disk.kept_bytes)}</td></tr>
+                <td class="num">{disk.kept_count}</td><td class="num">{@render size(disk.kept_bytes)}</td></tr>
             </tbody>
             <tfoot>
               <tr><th scope="row">All outputs <small class="dim">{fileSize(disk.limit)} limit</small></th>
-                <td>{disk.count}</td><td>{@render size(disk.bytes)}</td></tr>
+                <td class="num">{disk.count}</td><td class="num">{@render size(disk.bytes)}</td></tr>
             </tfoot>
           </table>
           <p class="dim small">Next expiry · {disk.next_expiry ? fileDate(disk.next_expiry) : 'None scheduled'}</p>
@@ -191,12 +191,10 @@
   .row small, th small { margin-left: 5px; font-weight: 400 }
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px }
   section + section { border-top: 1px solid var(--line); padding-top: 12px }
-  table { width: 100%; border-collapse: collapse; text-align: right }
-  th, td { padding: 3px 0 3px 8px }
-  th:not(:first-child), td { white-space: nowrap }
-  th:first-child { padding-left: 0; text-align: left }
+  .num { white-space: nowrap }
   tbody th { font-weight: 400 }
-  tfoot { border-top: 1px solid var(--line); font-weight: 600 }
+  tfoot { font-weight: 600 }
+  tfoot th { font-weight: 700 }
   @media (max-width: 480px) {
     .row small, th small { display: block; margin: 0 }
   }

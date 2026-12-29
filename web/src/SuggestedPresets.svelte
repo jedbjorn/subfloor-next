@@ -112,18 +112,18 @@
     </datalist>
     <p class="small dim">
       {#if choice !== 'claude'}
-        {catalog.length && cache?.checked_at ? 'Codex list from ' + timestamp(cache.checked_at, true) + '.' : 'No cached models. Use Refresh Codex.'}
+        {catalog.length && cache?.checked_at ? 'Codex list from ' + timestamp(cache.checked_at, true) + '.' : 'No cached models. Use Refresh in Status.'}
       {/if}
       Blank IDs use host defaults.
     </p>
   </div>
 
-  <table aria-label="Preset preview">
+  <table class="table" aria-label="Preset preview">
     <thead><tr><th>Role</th>{#each keys as key}<th>{workloads[key]}</th>{/each}</tr></thead>
     <tbody>
       {#each rows as row}
         <tr>
-          <th scope="row" class="mono accent">{row.role}</th>
+          <th scope="row"><span class="mono accent">{row.role}</span></th>
           {#each row.slots as { preset, kept }}
             <td>
               <strong>{workloads[preset.workload]}</strong>
@@ -163,10 +163,9 @@
   .fields { gap: 8px }
   .mapping { display: grid; grid-template-columns: 100px repeat(3,minmax(0,1fr)); gap: 16px; align-items: center }
   label { display: grid; grid-template-columns: 48px minmax(0,1fr); align-items: center; gap: 8px; color: var(--soft); font-size: 12px }
-  input { padding: 5px 10px }
-  table { border-collapse: collapse; table-layout: fixed; font-size: 13px; text-align: left }
-  th, td { padding: 9px; border-bottom: 1px solid var(--line); vertical-align: top }
-  th { background: var(--bg); font-weight: 550 }
+  th, td { vertical-align: top }
+  th { background: var(--bg) }
+  tbody th { font-weight: 550 }
   thead th:first-child { width: 62px }
   td strong { display: none }
   @media (max-width: 930px) {

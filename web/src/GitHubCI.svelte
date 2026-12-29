@@ -4,7 +4,7 @@
   import { api, message } from './api'
   import { modes, sourceLabel, type GitHubSettings, type CheckKey } from './github'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, Field, Segmented } from './lib/ui'
+  import { Button, Field, Picker, Segmented } from './lib/ui'
 
   let { settings, checks = [], saved, cancel }: {
     settings: GitHubSettings; checks?: CheckKey[]; saved: (next: GitHubSettings) => void; cancel?: () => void
@@ -82,7 +82,7 @@
       <summary>Add a check manually</summary>
       <div class="manual">
         <Field label="Source">
-          <select bind:value={source}><option value="check">Check run</option><option value="status">Commit status</option></select>
+          <Picker bind:value={source}><option value="check">Check run</option><option value="status">Commit status</option></Picker>
         </Field>
         <Field label={source === 'check' ? 'GitHub App ID' : 'Creator ID'}>
           <input inputmode="numeric" bind:value={issuer}/>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, ApiError, message } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { Card, Field, SectionLabel, Status } from './lib/ui'
+  import { Card, Field, Picker, SectionLabel, Status } from './lib/ui'
 
   // Settings → Server: how much work runs at once, and the owner's cap on turns.
   type Snapshot = {
@@ -81,11 +81,11 @@
     {/if}
     {#if recent}<p class="dim small memory">{recent}</p>{/if}
     <Field label="Turn cap" hint="Each turn is one agent working. New work also waits while memory or the processor is short.">
-      <select value={data.choice === null ? 'auto' : String(data.choice)} disabled={saving}
+      <Picker class="turn-cap" value={data.choice === null ? 'auto' : String(data.choice)} disabled={saving}
         onchange={event => choose(event.currentTarget.value)}>
         <option value="auto">Auto ({data.auto} on this computer)</option>
         {#each data.choices as n (n)}<option value={String(n)}>{n}</option>{/each}
-      </select>
+      </Picker>
     </Field>
   {:else if !error}
     <p class="dim" role="status">Reading…</p>
@@ -97,5 +97,5 @@
   :global(.server-turns) { margin-bottom: var(--section-gap); font-size: 13px; display: grid; gap: 10px }
   .caps { gap: 4px 12px }
   .memory { margin-top: -4px }
-  select { max-width: 260px }
+  :global(.server-turns .turn-cap) { max-width: 260px }
 </style>

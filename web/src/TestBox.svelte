@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Field, Status } from './lib/ui'
+  import { Button, Field, Picker, Status } from './lib/ui'
   import { boxStatus } from './statusMap'
   import { api, ApiError, message } from './api'
   import { ops } from './ops.svelte'
@@ -153,13 +153,13 @@
           <p>Runs once when idle. The host checks the result without starting a chat.</p>
           <div class="row wrap">
             <Field dense label="Action" class="grow">
-              <select aria-label="Guest maintenance action" bind:value={task}>
+              <Picker label="Guest maintenance action" bind:value={task}>
                 <option value="prepare">Prepare guest</option>
                 {#if box.platform === 'linux'}
                   <option value="update">Update packages</option>
                   {#if box.mode === 'rolling'}<option value="reboot">Restart guest</option>{/if}
                 {/if}
-              </select>
+              </Picker>
             </Field>
             <Button disabled={busy || working || !task} onclick={() => act('/upkeep', { revision: box.revision, task })}>Run when idle</Button>
           </div>
@@ -213,10 +213,10 @@
     <div class="row wrap">
       {#if !box?.first_login}
         <Field dense label="Reset" class="grow">
-          <select aria-label="Reset" value={reset} onchange={e => chooseMode(e.currentTarget.value as 'rolling' | 'snapshots')}>
+          <Picker label="Reset" value={reset} onchange={e => chooseMode(e.currentTarget.value as 'rolling' | 'snapshots')}>
             <option value="rolling">Rolling — checked cleanup</option>
             <option value="snapshots">Snapshots — reset after every run</option>
-          </select>
+          </Picker>
         </Field>
       {/if}
       <Field dense label="Box account" class="grow">
@@ -226,16 +226,16 @@
     {#if reset === 'snapshots'}
       <div class="row wrap">
         <Field dense label="VM" class="grow">
-          <select aria-label="VM" value={vm} disabled={!vms} onchange={e => chooseVm(e.currentTarget.value)}>
+          <Picker label="VM" value={vm} disabled={!vms} onchange={e => chooseVm(e.currentTarget.value)}>
             <option value="" disabled>{vms ? (vms.length ? 'Choose a VM' : 'No VMs on this server') : 'Loading…'}</option>
             {#each vms ?? [] as v}<option value={v.name}>{v.name} · {powerWords[v.power as keyof typeof powerWords] ?? v.power}</option>{/each}
-          </select>
+          </Picker>
         </Field>
         <Field dense label="Start from snapshot" class="grow">
-          <select aria-label="Start from snapshot" bind:value={snapshot} disabled={!snapshots}>
+          <Picker label="Start from snapshot" bind:value={snapshot} disabled={!snapshots}>
             <option value="" disabled>{!vm ? 'Choose a VM first' : !snapshots ? 'Loading…' : snapshots.length ? 'Choose a snapshot' : 'No snapshot taken with the VM off'}</option>
             {#each snapshots ?? [] as s}<option value={s.name}>{s.name}{s.created ? ' · ' + date(s.created) : ''}</option>{/each}
-          </select>
+          </Picker>
         </Field>
       </div>
       <p class="small dim">The VM is reset to this snapshot after every run. The snapshot itself is never changed.</p>
@@ -258,7 +258,6 @@
   details p { margin: 6px 0 0 }
   summary { cursor: pointer; color: var(--soft) }
   .box :global(.field) { flex-basis: 220px; min-width: 0 }
-  .box select { min-width: 0; max-width: 100% }
   p { margin: 0 }
   .detail { overflow-wrap: anywhere }
 </style>

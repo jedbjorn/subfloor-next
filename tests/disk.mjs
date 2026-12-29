@@ -1,4 +1,5 @@
 // Driven by integration.py --disk-ui on a loopback host and private proxy socket.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -36,6 +37,7 @@ async function shot(name) {
       (el.matches('p,[role=alert]') && el.clientHeight > 3 * parseFloat(getComputedStyle(el).lineHeight) + 1))
       .map(el => el.innerText))
   assert.deepEqual(problems, [])
+  await controls(page)
   const lines = await report.locator('section[aria-label="Server disk space"] p').evaluateAll(rows =>
     rows.reduce((n, el) => n + Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)), 0))
   assert(lines <= 3, 'Server guidance took ' + lines + ' lines')

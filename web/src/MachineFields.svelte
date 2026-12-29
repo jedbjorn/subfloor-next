@@ -2,7 +2,7 @@
   import { platforms, type Registration } from './environments'
   import { api, message } from './api'
   import HelpLink from './HelpLink.svelte'
-  import { Button, Field } from './lib/ui'
+  import { Button, Field, Picker } from './lib/ui'
 
   // Every machine is a tailnet device: tag:sf-test means the server may work
   // there. Production devices are listed but never selectable.
@@ -39,25 +39,27 @@
   </div>
   {#if error}<small role="alert">{error}</small>
   {:else if devices?.length}
-    <select aria-label="Tagged devices" value={machine.address} onchange={event => choose(event.currentTarget.value)}>
+    <Picker label="Tagged devices" value={machine.address} onchange={event => choose(event.currentTarget.value)}>
       <option value="">Select a tagged device</option>
       {#each devices as d}
         <option value={d.address} disabled={d.role === 'prod'}>{d.address} · {platforms[d.platform]} · {d.role === 'prod' ? 'Production' : d.online === null ? 'Unknown' : d.online ? 'Online' : 'Offline'}</option>
       {/each}
-    </select>
+    </Picker>
   {:else if devices}<small>No tagged devices are visible to the server.</small>{/if}
 </div>
-<div class="pair">
-  <Field label="Machine name">
-    <input required maxlength="120" placeholder="Build machine" bind:value={machine.name}/>
-  </Field>
-  <Field label="Operating system">
-    <select bind:value={machine.platform} disabled={existing}>
-      {#each Object.entries(platforms).filter(([id]) => id !== 'unknown') as [key, name]}
-        <option value={key}>{name}</option>
-      {/each}
-    </select>
-  </Field>
+<div class="machine-pair">
+  <div class="pair">
+    <Field label="Machine name">
+      <input required maxlength="120" placeholder="Build machine" bind:value={machine.name}/>
+    </Field>
+    <Field label="Operating system">
+      <Picker bind:value={machine.platform} disabled={existing}>
+        {#each Object.entries(platforms).filter(([id]) => id !== 'unknown') as [key, name]}
+          <option value={key}>{name}</option>
+        {/each}
+      </Picker>
+    </Field>
+  </div>
 </div>
 <Field label="Tailscale device">
   <input class="mono" required maxlength="200" placeholder="devbox.example.ts.net"
@@ -74,6 +76,8 @@
 </Field>
 
 <style>
-  .pair { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap: 12px }
-  @media (max-width: 420px) { .pair { grid-template-columns: minmax(0,1fr) } }
+  .machine-pair { container: machine-pair / inline-size }
+  .pair { grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) }
+  /* 158px for the narrower field, plus the 1.3 share and the shared gap. */
+  @container machine-pair (width < 375.4px) { .pair { grid-template-columns: minmax(0,1fr) } }
 </style>

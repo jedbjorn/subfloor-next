@@ -1,4 +1,5 @@
 // The launch form a role opens, in a browser. Run by integration.py --launch-form-ui.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { writeFileSync } from 'node:fs'
 
@@ -40,6 +41,7 @@ export async function launchForm(page, url, data, shot) {
       for (const value of ['Light', 'Dark']) {
         await theme(value)
         await page.waitForTimeout(350)
+        if (dialog) await controls(page)
         await shot(name + suffix + '-' + value.toLowerCase())
       }
     }

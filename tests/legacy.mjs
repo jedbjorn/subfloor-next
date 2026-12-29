@@ -1,4 +1,5 @@
 // Driven by python3 -B tests/integration.py --legacy-ui on the disposable host.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { createRequire } from 'node:module'
 import { existsSync, readFileSync } from 'node:fs'
@@ -42,6 +43,7 @@ async function shot(name, scroll = false) {
   }, scroll)
   assert(await page.locator('main, .page-body, .surface').evaluateAll(nodes =>
     nodes.every(el => el.scrollWidth <= el.clientWidth + 1)))
+  await controls(page)
   if (process.env.SF_SCREENSHOTS) await page.screenshot({path:process.env.SF_SCREENSHOTS + '/legacy-' + name + '.png'})
 }
 async function sizes(name) {
@@ -132,6 +134,7 @@ try {
   assert.equal(await activate.isChecked(),true)
   await button('Import records').click()
   await dialog.getByText(/Activate all 2/).waitFor()
+  await controls(page)
   assert.equal(await dialog.locator('.help-link').count(),0)
   await button('Cancel').click()
   assert(!requests.some(r => r.url().includes('/legacy/import')))

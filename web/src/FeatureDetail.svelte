@@ -98,8 +98,8 @@
   }
 </script>
 
-<div class="feature">
-  <Dialog title={editing ? feature ? 'Edit feature' : 'Add feature' : 'Feature'} {close}>
+<div>
+  <Dialog wide title={editing ? feature ? 'Edit feature' : 'Add feature' : 'Feature'} {close}>
     {#snippet actions()}
       {#if !editing && feature}
         <Button onclick={edit}><Pencil size={14}/> Edit feature</Button>
@@ -112,9 +112,9 @@
         <Field label="Feature title"><input data-focus required maxlength="240" bind:value={title} placeholder="What are we building?"/></Field>
         <div class="row fields-row">
           <Field label="Status" class="grow">
-            <select aria-label="Status" bind:value={status}>
+            <Picker label="Status" bind:value={status}>
               {#each statuses as value}<option {value}>{stages[value]}</option>{/each}
-            </select>
+            </Picker>
           </Field>
           <Field label="Stream" class="grow">
             <Picker wrap label="Stream" bind:element={picker} bind:value={stream} selected={destination ? streamLabel(destination) : 'Unassigned'}>
@@ -130,7 +130,7 @@
           <summary>Blockers · {blockers.length}</summary>
           <div class="choices">
             {#each ws.plan.features.filter(f => f.id !== feature?.id) as other}
-              <Checkbox value={other.id} bind:group={blockers}>{featureLabel(other)}</Checkbox>
+              <Checkbox line value={other.id} bind:group={blockers}>{featureLabel(other)}</Checkbox>
             {:else}
               <small class="dim">No other features yet.</small>
             {/each}
@@ -242,7 +242,6 @@
 {/if}
 
 <style>
-  .feature :global(dialog) { width: min(660px,94vw) }
   .fields { overflow-wrap: anywhere }
   .alert { margin-bottom: 12px }
   summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--soft) }

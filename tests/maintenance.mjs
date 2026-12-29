@@ -1,4 +1,5 @@
 // Driven by integration.py --maintenance-ui. All GitHub reads go to a fixture.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -103,6 +104,7 @@ async function defaults() {
   await button('Dependabot').press('Enter')
   await expect(calc, 'Off', 'Suggested')
   await expect(invoices, 'Off', 'Suggested')
+  await controls(page)
   await button('Set default').press('Enter')
   await edit.selectOption('prepare')
   assert(await button('Save default', dialog).isDisabled())
@@ -132,6 +134,7 @@ async function defaults() {
   await page.keyboard.press('Escape')
   await button('GitHub settings', calc).click()
   await page.getByRole('region', {name:'GitHub repository'}).waitFor()
+  await controls(page)
   await expect(calc, 'Off', 'Project')
   await button('Use global default', calc).click()
   await save('Save project mode')
@@ -188,6 +191,7 @@ async function setup() {
   await page.goto(origin + '/?project=' + project + '&tab=admin')
   await button('Maintenance').click()
   await calc.getByText('No GitHub repository connected').waitFor()
+  await controls(page)
   await shot('off')
   await button('GitHub settings', calc).click()
   await page.getByLabel('GitHub.com repository').waitFor()
@@ -197,6 +201,7 @@ async function setup() {
   await button('Change mode · Off', calc).click()
   assert(await picker.locator('option[value=prepare]').isDisabled())
   await picker.selectOption('track')
+  await controls(page)
   await dialog.getByRole('tooltip').filter({ hasText: 'Set up dev environment for Live drive' }).waitFor()
   await button('Open Admin', dialog).click()
   await button('Back to draft').click()

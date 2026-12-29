@@ -1,3 +1,4 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
 
@@ -72,6 +73,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
     }
     await expired(/Codex.*5-hour/, 75)
     await expired(/Claude Code.*5-hour/, 91)
+    await controls(page)
     await used(/Codex.*Weekly/).getByText('90%', {exact:true}).waitFor()
     await used(/Claude Code.*Weekly/).getByText('83%', {exact:true}).waitFor()
     await dialog.getByText(/90% reached/).waitFor()

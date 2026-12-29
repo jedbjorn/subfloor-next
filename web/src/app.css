@@ -113,6 +113,7 @@
   --search-width: 368px;
   --filter-width: clamp(146px, 15vw, 244px);
   --control-height: 34px;
+  --field-height: 38px;
   --control-radius: 9px;
   --card-radius: 13px;
   --tool-gap: 10px;
@@ -288,7 +289,7 @@ button.conversation:hover { color: var(--ink) }
 .btn.large { height: 40px; font-size: 14px; padding: 0 20px }
 .btn.compact { height: 28px; padding: 0 12px; font-size: 12px }
 /* Beside an input, a pill stands as tall as the input. */
-.btn.beside { height: 38px }
+.btn.beside { height: var(--field-height) }
 /* An icon alone: as wide as it is tall. */
 .btn.round { width: 34px; min-height: 0; padding: 0 }
 .btn.round.compact { width: 28px }
@@ -326,9 +327,16 @@ input, textarea, select {
   transition: border-color .18s var(--ease-out), box-shadow .18s var(--ease-out);
 }
 textarea { resize: vertical; min-height: 5em }
+input:where(:not([type]), [type=text], [type=search], [type=email], [type=password], [type=url], [type=tel],
+  [type=number], [type=date], [type=time], [type=datetime-local], [type=month], [type=week]) { height: var(--field-height) }
 input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1 }
 select { cursor: pointer }
 input:focus, textarea:focus, select:focus { outline: 0; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash) }
+/* Validation stays visible over focus styles, even on a normally borderless field. */
+:is(input, textarea, select)[aria-invalid=true] {
+  border: 1px solid var(--danger) !important;
+  box-shadow: 0 0 0 3px var(--danger-wash) !important;
+}
 /* A checkbox or a radio is the browser's own box in the system's blue, 16 px. */
 input[type=checkbox], input[type=radio] {
   display: inline-block; flex: none; width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--blue); cursor: pointer;
@@ -337,6 +345,7 @@ input[type=checkbox]:disabled, input[type=radio]:disabled { cursor: default }
 input[type=checkbox]:focus, input[type=radio]:focus { box-shadow: none }
 input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
 .checkbox { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer }
+.checkbox.line { min-height: 30px }
 .checkbox:has(:disabled) { cursor: default }
 .field { display: flex; flex-direction: column; gap: 7px }
 .field.dense { gap: 4px }
@@ -346,6 +355,7 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
 .choices .checkbox { padding: 5px 0; font-weight: 400; color: var(--soft) }
 .choices .checkbox small { display: block; white-space: pre-wrap }
 .fields { display: grid; gap: 18px; grid-template-columns: minmax(0,1fr) }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)); gap: 12px }
 .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px }
 .alert {
   display: flex;
@@ -366,7 +376,11 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
 /* ---- Page furniture ---- */
 .page-body, .split-view { flex: 1; min-height: 0; min-width: 0 }
 .page-body { overflow: auto; padding: var(--section-gap) var(--gutter); overflow-wrap: anywhere }
-.page-content { width: 100%; max-width: var(--page-width); margin-inline: auto }
+.page-content { width: 100%; max-width: var(--page-width); margin-inline: auto; container: page-content / inline-size }
+.page-columns { display: grid; grid-template-columns: var(--columns, repeat(2, minmax(0, 1fr))); gap: var(--section-gap); align-items: start }
+@container page-content (width < 720px) {
+  .page-columns { grid-template-columns: minmax(0, 1fr) }
+}
 .page-note { color: var(--dim); font-size: 13px; margin-bottom: var(--section-gap) }
 .sync-notice { padding: 5px var(--gutter); justify-content: space-between; background: var(--panel); border-bottom: 1px solid var(--line) }
 .page-body .sync-notice { margin-bottom: 10px }
@@ -377,10 +391,21 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
   min-width: 0; min-height: var(--pane-bar-height); padding: 6px var(--gutter);
   border-bottom: 1px solid var(--line); background: var(--bg);
 }
-.control, .page-toolbar select, .page-toolbar .btn { height: var(--control-height); font-size: 12.5px }
+/* The VM pool uses its own toolbar until it moves onto .page-tools. */
+.page-toolbar, .page-tools, .pane-bar, .pool-tools { --field-height: var(--control-height) }
+.control, .page-toolbar select:not(:where(.picker > select)), .page-toolbar .btn { height: var(--control-height); font-size: 12.5px }
+input.control { height: var(--field-height) }
 .control, .page-toolbar select { padding: 0 12px; border-radius: var(--control-radius) }
 .page-toolbar .btn.primary { min-width: 142px }
-.page-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-bottom: var(--section-gap) }
+.page-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--tool-gap); margin-bottom: var(--section-gap) }
+.page-tools > .search { flex: 1 1 210px; max-width: var(--search-width) }
+.page-tools > .picker, .page-tools > .field:has(> .picker) { flex: 1 1 160px; max-width: 260px }
+.page-tools > .actions { margin-left: auto }
+.table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums }
+.table :is(th, td) { padding: 8px; border-bottom: 1px solid var(--line); text-align: left }
+.table th { font-weight: inherit }
+.table thead th { font-size: 12px; font-weight: 500; color: var(--dim) }
+.table .num { text-align: right }
 .record { padding: var(--panel-padding); display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; overflow-wrap: anywhere }
 .record + .record { margin-top: 12px }
 /* A card is a slab: lit on its top edge, a thin edge underneath. */
@@ -401,6 +426,11 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
   .page-toolbar .secondary-label { display: none }
   .page-toolbar .secondary-icon { width: var(--control-height); padding: 0 }
 }
+/* The centered search can grow with the navigation badges. Leave its width alone. */
+@media (1024px < width < 1366px) {
+  .page-toolbar.searching .secondary-label { display: none }
+  .page-toolbar.searching .secondary-icon { width: var(--control-height); padding: 0 }
+}
 @media (max-width: 860px) {
   :root { --tool-gap: 8px; --control-height: 36px }
   .page-toolbar .btn { font-size: 12px; padding-inline: 12px }
@@ -410,6 +440,8 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
 }
 @media (max-width: 600px) {
   h1 { font-size: 20px }
+  .checkbox.line { min-height: 36px }
+  .table { font-size: 12px }
   .btn { min-height: 36px }
   .page-toolbar .btn { padding-inline: 10px; gap: 5px }
   .page-toolbar .secondary-label { display: none }

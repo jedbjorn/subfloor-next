@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Field, Status } from './lib/ui'
+  import { Button, Card, Field, Picker, Status } from './lib/ui'
   import { onMount } from 'svelte'
   import Globe from '@lucide/svelte/icons/globe'
   import KeyLink from './KeyLink.svelte'
@@ -105,11 +105,11 @@
   <Card as="section" pad class="research" aria-label="Research web">
     <div class="row wrap pick">
       <Field label="Web" class="grow">
-        <select bind:value={choice} onchange={choose} disabled={!owner || busy}>
+        <Picker bind:value={choice} onchange={choose} disabled={!owner || busy}>
           {#each data.options as option (option.id)}
             <option value={option.id} disabled={option.key === 'missing' && option.id !== data.backend}>{option.label}{suffix(option)}</option>
           {/each}
-        </select>
+        </Picker>
       </Field>
       <span class="state" role="status" aria-label="Research status">
         <Status state={data.ready ? 'done' : 'warning'} written
@@ -135,27 +135,27 @@
   <Card as="section" pad class="research" aria-label="Research lead">
     <div class="row wrap pick">
       <Field label="Lead" class="grow">
-        <select bind:value={pick.lead} onchange={() => saveLead(true)} disabled={leadBusy}>
+        <Picker bind:value={pick.lead} onchange={() => saveLead(true)} disabled={leadBusy}>
           <option value="">Automatic</option>
           {#each leads.leads as lead (lead.id)}
             <option value={lead.id} disabled={!lead.available && leads.choice?.lead !== lead.id}>{lead.label}</option>
           {/each}
-        </select>
+        </Picker>
       </Field>
       {#if chosenLead && chosenLead.models.length}
         <Field label="Model" class="grow">
-          <select bind:value={pick.model} onchange={() => saveLead(false)} disabled={leadBusy}>
+          <Picker bind:value={pick.model} onchange={() => saveLead(false)} disabled={leadBusy}>
             <option value="">Latest</option>
             {#each chosenLead.models as model (model.id)}<option value={model.id}>{model.id}</option>{/each}
-          </select>
+          </Picker>
         </Field>
       {/if}
       {#if chosenLead && efforts.length}
         <Field label="Effort">
-          <select bind:value={pick.effort} onchange={() => saveLead(false)} disabled={leadBusy}>
+          <Picker bind:value={pick.effort} onchange={() => saveLead(false)} disabled={leadBusy}>
             <option value="">Default</option>
             {#each efforts as effort (effort)}<option value={effort}>{effort}</option>{/each}
-          </select>
+          </Picker>
         </Field>
       {/if}
     </div>

@@ -1,3 +1,4 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -114,6 +115,7 @@ export async function progress(page, url, { project, active, old, recent, releas
     return { text, entries }
   }
   await history.waitFor()
+  await controls(page)
   assert.match(await report.innerText(), /Median AI execution · 3m 41s across 10 runs/)
   assert.match(await history.innerText(), /3 of 10 runs estimated/)
   assert.doesNotMatch(await history.innerText(), /midpoint/)

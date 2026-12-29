@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Checkbox, GroupLabel, Status } from './lib/ui'
+  import { Button, Card, Checkbox, GroupLabel, Picker, Status } from './lib/ui'
   import BookCheck from '@lucide/svelte/icons/book-check'
   import Check from '@lucide/svelte/icons/check'
   import { untrack } from 'svelte'
@@ -100,14 +100,14 @@
 
 <WorkspacePage title="Decisions" search="Search decisions" bind:query>
   {#snippet filters()}
-    <select aria-label="Decision status" bind:value={status}>
+    <Picker label="Decision status" bind:value={status}>
       <option value="">All items</option>
       <option value="active">Active decisions</option>
       <option value="proposed">Proposed</option>
       {#if hasImported || status === 'imported'}<option value="imported">Imported from v1</option>{/if}
       {#if ws.route.feature}<option value="feature">{feature ? reference(feature, 'Feature') : 'Feature decisions'}</option>{/if}
       <option value="preferences">My preferences</option>
-    </select>
+    </Picker>
   {/snippet}
   <Rules/>
   <InstructionFiles/>

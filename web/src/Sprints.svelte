@@ -299,7 +299,6 @@
 <style>
   .filing { margin-bottom: 8px }
   .filing button { white-space: normal; text-align: left; overflow-wrap: anywhere }
-  .page-tools { margin-bottom: 10px }
   .board { display: grid; gap: var(--section-gap); grid-template-columns: repeat(4,minmax(0,1fr)) }
   section h3 { font-size: 13px; padding: 10px 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px }
   section h3 span { margin-left: auto; font-size: 12px }
@@ -329,7 +328,7 @@
     .board { grid-template-columns: minmax(0,1fr) }
     .vacantColumn { display: none }
     .page-tools :global(.segments) { width: 100% }
-    .page-tools :global(.segments button) { flex: 1 1 auto; min-height: 32px }
+    .page-tools :global(.segments button) { flex: 1 1 auto }
     .running { order: -1 }
     footer .link { min-height: 36px }
   }

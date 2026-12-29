@@ -8,7 +8,7 @@
     type ServerMachine, type Environment, type Pack, type Registration } from './environments'
   import { api, ApiError, message } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, Field } from './lib/ui'
+  import { Button, Field, Picker } from './lib/ui'
 
   type Action =
     | { action: 'add'; platform?: Registration['platform'] }
@@ -134,12 +134,12 @@ grep -Fo 'Expected text' "$TMPDIR/page"
     {:else if current.action === 'add'}
       {#if compatible.length}
         <Field label="Machine">
-          <select bind:value={selected}>
+          <Picker bind:value={selected}>
             {#each compatible as m}
-                <option value={m.id}>{m.name} · {m.pooled ? 'Shared test machine' : kinds[m.kind]} · {platforms[m.platform]}{m.paused ? ' · paused' : ''}</option>
+              <option value={m.id}>{m.name} · {m.pooled ? 'Shared test machine' : kinds[m.kind]} · {platforms[m.platform]}{m.paused ? ' · paused' : ''}</option>
             {/each}
             <option value="">Register a new machine</option>
-          </select>
+          </Picker>
         </Field>
       {/if}
       {#if shared}

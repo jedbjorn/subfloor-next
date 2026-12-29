@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, SectionLabel, Status } from './lib/ui'
+  import { Button, Card, Picker, SectionLabel, Status } from './lib/ui'
   import { onMount } from 'svelte'
   import GitBranch from '@lucide/svelte/icons/git-branch'
   import AdminNav from './AdminNav.svelte'
@@ -96,10 +96,10 @@
 
 <WorkspacePage title="Project admin" search={'Search ' + view.toLowerCase()} bind:query onquery={() => limit = batch}>
   {#snippet filters()}
-    <select aria-label="Filter by group" bind:value={selected} disabled={!groups.length} onchange={() => limit = batch}>
+    <Picker label="Filter by group" bind:value={selected} disabled={!groups.length} onchange={() => limit = batch}>
       <option value="">{view === 'Worktrees' ? 'All statuses' : 'All groups'}</option>
       {#each groups as group}<option value={group}>{group}</option>{/each}
-    </select>
+    </Picker>
   {/snippet}
   {#snippet actions()}
     {#if project.role === 'admin'}

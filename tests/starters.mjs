@@ -1,3 +1,4 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { runsOn, openModels } from './model_field.mjs'
 
@@ -39,12 +40,14 @@ export async function starters(page, url, { project, custom, other, queued }, sh
   assert.match(await preview.innerText(), /15 to fill · 1 kept/)
   assert.match(await preview.innerText(), /Kept · Codex · personal/)
   assert.equal(await preview.locator('td').count(), 16)
+  await controls(page)
   await shot('suggested-presets')
   assert((await page.request.post(url + '/api/preferences', { data: { theme: 'Light' } })).ok())
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'Light')
   await page.waitForFunction(() => !document.getAnimations().some(a => a instanceof CSSTransition))
   await shot('suggested-presets-light')
   await page.setViewportSize({ width: 390, height: 844 })
+  await controls(page)
   await shot('suggested-presets-phone')
   await page.setViewportSize({ width: 320, height: 680 })
   assert(await preview.evaluate(el => el.scrollWidth <= el.clientWidth))

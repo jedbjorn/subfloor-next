@@ -306,7 +306,6 @@
 
 <style>
   .fields { font-size: 13px; overflow-wrap: anywhere }
-  .pair { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px }
   .identity { display: grid; gap: 3px }
   .identity strong { font-size: 14px }
   code { font-size: 12px }
@@ -320,7 +319,6 @@
   .metadata { margin-top: 10px; display: grid; gap: 6px }
   .metadata span { margin-right: 10px }
   @media (max-width: 680px) {
-    .pair { grid-template-columns: minmax(0,1fr) }
     .heading { flex-basis: 100% }
   }
 </style>

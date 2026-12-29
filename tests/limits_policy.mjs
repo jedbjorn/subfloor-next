@@ -1,5 +1,6 @@
 // Run through integration.py --limits-policy: a chat turn held at the usage
 // reserve, then the owner's reserve and file room, and a research run's size.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 
 export async function limits(page, url, { project, held }) {
@@ -26,10 +27,12 @@ export async function limits(page, url, { project, held }) {
     await shot('held-' + name)
     await page.goto(url + '/?global=server')
     await reserve.waitFor()
+    await controls(page)
     await page.getByRole('region', { name: 'Chat files' }).scrollIntoViewIfNeeded()
     await shot('server-' + name)
     await page.goto(url + '/?project=' + project + '&research=1')
     await page.getByLabel('Searches').waitFor()
+    await controls(page)
     await shot('research-' + name)
   }
   await page.goto(url + '/?global=server')

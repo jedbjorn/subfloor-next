@@ -1,4 +1,5 @@
 // Run only through integration.py --teammates-ui on the disposable local host.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -60,6 +61,7 @@ try {
     await shot('document-' + name)
     await page.getByRole('button', { name: /History/ }).first().click()
     await page.getByRole('dialog', { name: 'History' }).getByText(ids.user, { exact: true }).waitFor()
+    await controls(page)
     await shot('history-' + name)
 
     await page.goto(at('&tab=decisions'))
