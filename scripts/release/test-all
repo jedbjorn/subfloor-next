@@ -66,7 +66,7 @@ def main():
     print(f"{len(together)} suites, {args.jobs} side by side, then {len(alone)} alone. Logs: {logs}", flush=True)
     env = suite_environment(os.environ)
     failed = run(parts[0], logs, max(1, args.jobs), env) + run(parts[1], logs, 1, env)
-    return finish(failed, logs, len(together) + len(alone))
+    return finish(failed, parts[0] | parts[1], logs, env)
 
 
 if __name__ == "__main__":

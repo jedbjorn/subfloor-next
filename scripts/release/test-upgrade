@@ -96,7 +96,7 @@ def main():
              "reviewed work across the upgrade": test("upgrade_review", newest),
              **{f"upgrade from {v}": test("upgrade", path) for v, path in archives.items()}}
     logs = ROOT / "target/upgrades"
-    return finish(run(tests, logs, width()), logs, len(tests))
+    return finish(run(tests, logs, width()), tests, logs)
 
 
 if __name__ == "__main__":

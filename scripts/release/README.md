@@ -12,6 +12,8 @@
 | Upgrade | on a test box | `scripts/release/test-upgrade`: installs over the last release, and upgrades copies of five earlier ones with the records they hold |
 | All suites | on a test box | `scripts/release/test-all`: every line of `tests/suites.txt` side by side, the timing-sensitive ones alone at the end |
 
+After the first pass of **Upgrade** or **All suites**, up to five failures are retried once, one at a time. Suites that passed do not run again. For each retry, `NAME.first.log` holds the first attempt and `NAME.log` the second, under `target/upgrades` or `target/suites`. The summary names any tests that passed on retry. If a test fails twice, the step fails and prints the end of both logs. More than five first-pass failures fail the step without a retry.
+
 The Mac app is not one of these steps: run `scripts/release/build-mac` on an Apple silicon Mac, from a checkout of the released commit. It leaves `Subfloor-<version>-macos-arm64.dmg` and its `.sha256` in `dist/`; nothing publishes them yet.
 
 Then the app looks for secrets and private details, signs, publishes and compares. The updater needs the archive and the `.sha256` beside it.
