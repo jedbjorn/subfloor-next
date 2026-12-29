@@ -1,6 +1,7 @@
 """What each role runs on without a saved preset (src/models/defaults.rs): the first model of
 its row that is signed in and listed, the rest behind it. Fake CLIs only, no model turns."""
 import json
+import os
 import subprocess
 import time
 import uuid
@@ -8,6 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import ops_admin
+from disk import observe
 
 SOL, ASTRA = "gpt-6.2-sol", "gpt-6.3-astra"
 KIMI, FLASH = "ollama-cloud/kimi-k3.1-pro", "ollama-cloud/deepseek-v4.1-flash"
@@ -588,6 +590,23 @@ def exercise(h, project):
     print("✓ After an update saved presets and queued work stay as they were", flush=True)
 
 
+def refresh_skips_opencode(h):
+    # Invalidate the effort cache without changing which models are configured.
+    binary = Path(h.env["SF_OPENCODE"])
+    stamp = binary.stat()
+    os.utime(binary, (stamp.st_atime, int(stamp.st_mtime) + 1))
+    with observe(binary) as opened:
+        refreshed = h.request("models/refresh", {"all": True})
+        assert set(refreshed["available"]) == {"now", "claude", "codex"}
+        # A default-lead scan would be started in the background by the POST.
+        time.sleep(2)
+        assert not opened(), "Status refresh started an OpenCode probe"
+        # An explicit catalog read still refreshes the invalidated cache.
+        assert h.request("models/available")["opencode"]["efforts"][KIMI]
+        assert opened(), "The fixture did not observe the explicit OpenCode probe"
+    print("✓ Status refresh leaves OpenCode alone even when its effort cache is invalidated", flush=True)
+
+
 def screens(h, project):
     at = Leads(h, project)
     h.request(at.url, {**project, "mode": "small"})
@@ -597,6 +616,7 @@ def screens(h, project):
         else:
             at.connect()
         subprocess.run(["node", "tests/default_leads.mjs", str(h.port), project["id"], phase], check=True)
+    refresh_skips_opencode(h)
     # A limit reached outside Subfloor, then the first choice at its limit, then every one.
     turns = h.sql("SELECT count(*) FROM runs WHERE prompt<>''")
     meter = h.fixture_home / "simulated-percent"

@@ -678,7 +678,7 @@ async fn refresh(
     if let Some(list) = codex {
         available["codex"] = json!(list);
     }
-    defaults::refresh(&app, &login);
+    // Let default leads keep their own refresh schedule: that scan also probes OpenCode.
     app.private_changed(&login);
     Ok(Json(
         json!({"ok":true,"family_refresh":receipt,"available":available,"issues":issues}),
