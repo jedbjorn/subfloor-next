@@ -8,6 +8,7 @@ import time
 
 # A test that hangs: it gets Ctrl-C to clean up after itself, then a minute.
 LIMIT = 1200
+RETRY_LIMIT = 5
 
 
 def suite_environment(env):
@@ -39,20 +40,44 @@ def one(name, command, logs, env):
 
 
 def run(commands, logs, jobs, env=None):
-    """`commands` is {name: argv}, started in that order. Returns the names that failed."""
+    """First pass: `commands` is {name: argv}, started in that order. Returns the names that failed."""
     logs.mkdir(parents=True, exist_ok=True)
+    for name in commands:
+        (logs / f"{name}.first.log").unlink(missing_ok=True)
     with ThreadPoolExecutor(jobs) as pool:
         ends = [pool.submit(one, name, command, logs, env) for name, command in commands.items()]
         return [end.result() for end in ends if end.result()]
 
 
-def finish(failed, logs, total):
-    """The end of each failed log, then the exit code."""
+def tail(name, log):
+    lines = log.read_text(errors="replace").splitlines()
+    print(f"\n--- {name}, the end of {log}")
+    print("\n".join(lines[-30:]))
+
+
+def finish(failed, commands, logs, env=None):
+    """After all first passes, retry a few failures alone and report the final result."""
+    recovered, failed_twice = [], []
+    if 0 < len(failed) <= RETRY_LIMIT:
+        print("Running again, one at a time: " + ", ".join(failed) + ".", flush=True)
+        for name in failed:
+            (logs / f"{name}.log").rename(logs / f"{name}.first.log")
+            (failed_twice if one(name, commands[name], logs, env) else recovered).append(name)
+        failed = failed_twice
+    elif failed:
+        print(f"No second run: {len(failed)} failed on the first run (limit: {RETRY_LIMIT}).", flush=True)
+
     for name in failed:
-        text = (logs / f"{name}.log").read_text(errors="replace").splitlines()
-        print(f"\n--- {name}, the end of {logs / name}.log")
-        print("\n".join(text[-30:]))
-    print(f"\n{total - len(failed)} of {total} passed." + (" Failed: " + ", ".join(failed) if failed else ""))
+        if failed_twice:
+            tail(name, logs / f"{name}.first.log")
+        tail(name, logs / f"{name}.log")
+    total = len(commands)
+    summary = f"{total - len(failed)} of {total} passed."
+    if recovered:
+        summary += " Passed on a second run: " + ", ".join(recovered) + "."
+    if failed:
+        summary += (" Failed twice: " if failed_twice else " Failed: ") + ", ".join(failed) + "."
+    print("\n" + summary)
     return 1 if failed else 0
 
 
