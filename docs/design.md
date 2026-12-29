@@ -32,11 +32,13 @@ design source, A the established app pattern, and S the consolidation standard.
 | Slider | 32 high, at most 360 wide, the value at the right in tabular figures. | `Slider` | A |
 | States | Hover: the edge of an outlined control turns `--dim`, an icon or a row takes `--hover`. Focus: a field gets the blue edge and a 3 px `--blue-wash`, anything else the 2 px blue outline at 2 px. Chosen: `aria-pressed` or `aria-current`, blue or raised. Disabled: opacity .48 and the default cursor. Invalid: `aria-invalid="true"` gives the `--danger` edge and a 3 px `--danger-wash`. Changes take 180 ms. | Global rules in `app.css` | D and A, invalid is S |
 
-Moving a 38.8 px field to the form height saves 0.8 px; other starting heights
-give different results. The DevOps model search keeps its 16 px text on phones
-but takes the form height instead of growing with its text and padding. Fields
-that used toolbar sizing outside a toolbar, such as the Research size fields,
-grow to the form height.
+The form height is 38 px, not a 0.8 px reduction everywhere. That reduction
+applies only to fields that started at 38.8 px. These other changes are intended:
+
+- The DevOps model search goes from 43.6 to 38 px on phones. Its text stays 16 px.
+- The Research size fields, the Research report follow-up, and the Server chat
+  file limits no longer use toolbar sizing outside a toolbar. They go from 34
+  to 38 px on desktop and from 36 to 38 px in a narrow window.
 
 ### Layout
 

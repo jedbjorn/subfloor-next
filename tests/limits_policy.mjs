@@ -18,7 +18,10 @@ export async function limits(page, url, { project, held }) {
   const over = page.getByRole('button', { name: 'Go over 90%', exact: true })
   const reserve = page.getByRole('slider', { name: 'Hold new work at' })
   const chat = url + '/?project=' + project + '&conversation=' + held
-  const looks = [['Light', 'light', 1440, 1000], ['Dark', 'dark', 1440, 1000], ['Light', 'phone', 390, 844]]
+  const files = page.getByRole('region', { name: 'Chat files' })
+  const all = files.getByLabel('All files, GB'), kept = files.getByLabel('Kept files, GB')
+  const looks = [['Light', 'light', 1280, 820], ['Dark', 'dark', 1280, 820],
+    ['Light', 'phone', 390, 844], ['Dark', 'phone-dark', 390, 844]]
   for (const [look, name, width, height] of looks) {
     await page.setViewportSize({ width, height })
     await page.goto(chat)
@@ -26,9 +29,8 @@ export async function limits(page, url, { project, held }) {
     await over.waitFor()
     await shot('held-' + name)
     await page.goto(url + '/?global=server')
-    await reserve.waitFor()
+    await all.scrollIntoViewIfNeeded()
     await controls(page)
-    await page.getByRole('region', { name: 'Chat files' }).scrollIntoViewIfNeeded()
     await shot('server-' + name)
     await page.goto(url + '/?project=' + project + '&research=1')
     await page.getByLabel('Searches').waitFor()
@@ -42,8 +44,6 @@ export async function limits(page, url, { project, held }) {
   await page.waitForFunction(() => !document.querySelector('#usage-reserve').disabled)
   await reserve.press('ArrowRight')
   await page.getByText(/Past 90% of a plan’s usage/).waitFor()
-  const files = page.getByRole('region', { name: 'Chat files' })
-  const all = files.getByLabel('All files, GB'), kept = files.getByLabel('Kept files, GB')
   assert.deepEqual([await all.inputValue(), await kept.inputValue()], ['10', '5'])
   await all.fill('20')
   const saved = page.waitForResponse(r => r.url().endsWith('/server/limits') && r.request().method() === 'POST')
