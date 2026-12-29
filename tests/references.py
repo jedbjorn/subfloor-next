@@ -105,12 +105,15 @@ def exercise(h, project, fresh):
     assert accepted == proposal
     assert current("features", feature)["decision_refs"] == [summary(accepted)]
     updated = turn(conversation_id=cid)
-    assert not updated["context_stats"]["resumed"] and "Decision #2 · Use cents" in updated["answer"]
+    assert updated["context_stats"]["resumed"] and "Use cents" not in updated["answer"]
+    assert sql(f"SELECT count(DISTINCT session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
     once = api(decisions, {"body": "Use cents"})
     extra = turn(conversation_id=cid)
-    assert extra["context_stats"]["resumed"] and extra["answer"].count("Use cents") == 1
-    assert f"Decision #{once['number']} · Use cents" in extra["answer"] and "Subfloor. Role" not in extra["answer"]
-    print("✓ Paired references in read-only Ask, skill boundaries, decision replay and session invalidation", flush=True)
+    assert extra["context_stats"]["resumed"] and "Use cents" not in extra["answer"]
+    fresh = turn(**link)["answer"]
+    assert "Decision #2 · Use cents" in fresh and f"Decision #{once['number']} · Use cents" in fresh
+    assert "Keep fractions" not in fresh
+    print("✓ Replacing and adding decisions preserve the native chat. A new chat gets both current decisions.", flush=True)
 
     ruling = "### \u202eTax\u2069\tthreshold " + "😀" * 100 + "\r\nUse gross sales"
     long = api(decisions, {"body": ruling})

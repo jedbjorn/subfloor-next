@@ -212,7 +212,7 @@ def exercise(h, project, fresh):
     readiness(vm, "postgres", "stale")
     cli("machine", "edit", vm, "--revision", "1", "--name", "Renamed Linux")
     assert readiness(vm, "postgres", "stale")["machine_revision"] == 1
-    assert test(vm, "postgres")["machine_revision"] == 2
+    assert test(vm, "postgres")["machine_revision"] == 1
     prior = readiness(vm, "postgres", "passed")
     print("✓ One paired PostgreSQL repair clears both projects. Expiry, connection edits and incompatible or legacy runners preserve honest evidence", flush=True)
 

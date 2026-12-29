@@ -1,6 +1,6 @@
 //! Linked specs and decisions of any size. What fits goes into the prompt;
-//! the rest is named there. Reviewed work keeps the named ones as they were
-//! at launch and gives them to its read-only roles as files.
+//! the rest is named there. Keep the launch receipt, but give read-only
+//! roles the original specs and current decisions as files.
 use uuid::Uuid;
 
 /// The line that stands in for a record the prompt does not show.
@@ -42,9 +42,27 @@ pub(crate) async fn save(
     Ok(())
 }
 
-pub(crate) async fn files(db: &sqlx::PgPool, run: Uuid) -> sqlx::Result<Vec<(String, String)>> {
-    sqlx::query_as("SELECT file,body FROM run_scope WHERE run_id=$1 ORDER BY file")
-        .bind(run)
-        .fetch_all(db)
-        .await
+/// Specs stay at launch. Only give the next role files for decisions still
+/// named in its prompt, including any newly linked since launch.
+pub(crate) async fn files(
+    db: &mut sqlx::PgConnection,
+    run: Uuid,
+    decisions: &str,
+) -> sqlx::Result<Vec<(String, String)>> {
+    sqlx::query_as(
+        "SELECT file,body FROM run_scope WHERE run_id=$1 AND file LIKE 'spec-%'
+         UNION ALL
+         SELECT 'decision-'||n.number||'.md',CASE WHEN d.later THEN $3||E'\n\n' ELSE '' END||d.body
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         JOIN feature_decisions f ON f.feature_id=r.feature_id
+         JOIN decisions d ON d.id=f.decision_id AND d.project_id=c.project_id
+         JOIN decision_numbers n ON n.decision_id=d.id
+         WHERE r.id=$1 AND d.status='active' AND strpos($2,'scope/decision-'||n.number||'.md ')>0
+         ORDER BY file",
+    )
+    .bind(run)
+    .bind(decisions)
+    .bind(crate::jobs::LATER)
+    .fetch_all(db)
+    .await
 }

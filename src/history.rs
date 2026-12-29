@@ -114,18 +114,14 @@ pub async fn prepare(
     boot: &str,
     skills: &[String],
 ) -> sqlx::Result<Handoff> {
-    // Compare the stable scope, including caller, selected skills, active
-    // decisions, approved access mode and worktree. A failed/interrupted turn
-    // never implicitly reuses a possibly partially executed native context.
+    // Compare the stable scope: caller, selected skills, approved access
+    // mode and worktree. Decisions belong to the session that read them.
+    // Never implicitly reuse a partially executed native context.
     let previous = sqlx::query_as::<_, Prior>(
         "SELECT provider,model,session_id,session_decisions,
         array_remove(skills,'subfloor-docs') AS skills,native_compacted,
         CASE WHEN setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0) THEN answer END AS setup_receipt,
-        coalesce(split_part(session_scope,'/',1)=md5($3),false)
-        AND NOT EXISTS(
-          SELECT FROM decisions d WHERE d.id=ANY(runs.session_decisions)
-            AND (d.status<>'active' OR d.later_changed>runs.created_at)
-        ) scope_matches,
+        coalesce(split_part(session_scope,'/',1)=md5($3),false) AS scope_matches,
         (answer<>'' AND status IN ('complete','verified','blocked','failed')) answered
         FROM runs WHERE conversation_id=$1 AND id<>$2 ORDER BY created_at DESC,id DESC LIMIT 1",
     )
