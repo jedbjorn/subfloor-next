@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Run only the suites that failed by chance in earlier runs of 0.4.0-alpha.33 on identical app code and remove this script after that release.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+exec scripts/release/test-all thinking check-in-ui events
