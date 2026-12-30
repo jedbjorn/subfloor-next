@@ -520,11 +520,11 @@ pub(crate) async fn answer(
         sqlx::query(
             "UPDATE runs r SET status=CASE WHEN free THEN 'queued' ELSE r.status END,
                 resume_at=CASE WHEN NOT free THEN now() END,finished_at=CASE WHEN NOT free THEN r.finished_at END,
-                resume='switch',provider=$2,model=$3,effort=$4,
+                resume=CASE WHEN $6 THEN 'switch' ELSE resume END,provider=$2,model=$3,effort=$4,
                 model_override=CASE WHEN $8 THEN model_override ELSE true END,
-                lead_policy=$9,route_reason=$5,limit_tries=0,
+                lead_policy=$9,route_reason=CASE WHEN $6 THEN $5 ELSE route_reason END,limit_tries=0,
                 limited=CASE WHEN $8 THEN (limited-'offer')||jsonb_build_object('first',$9::jsonb#>'{original,primary}') END,
-                session_reason='limit_continue',
+                session_reason=CASE WHEN $6 THEN 'limit_continue' ELSE session_reason END,
                 live_session=CASE WHEN $6 THEN NULL ELSE live_session END,progress=$7
              FROM (SELECT NOT EXISTS(SELECT FROM runs o JOIN runs mine ON mine.conversation_id=o.conversation_id
                 WHERE mine.id=$1 AND o.parent_run IS NULL AND o.status IN ('queued','running')) AS free) f

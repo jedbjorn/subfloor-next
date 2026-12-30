@@ -444,6 +444,26 @@ def limits(h, submit, row, until, ended, holds, told, url, pages):
     assert done["provider"] == "claude" and done["route_reason"] == "fallback after limit"
     assert sql(f"SELECT session_reason FROM runs WHERE id='{child}'") == "limit_fallback"
     print("✓ A background job's follow-up takes the fallback without a click", flush=True)
+
+    # Close, then Continue… on the same model from the manual picker.
+    sql(past)
+    original = {"provider": "codex", "model": "owner-model"}
+    api(url + "/presets", {"role": "DEV", "workload": "big", **original,
+                           "fallback": {"provider": "claude", "model": "sonnet", "allow_unknown": True}})
+    first = submit("ask", "Remember this chat", big)
+    ended(first, "complete")
+    session = sql(f"SELECT session_id FROM runs WHERE id='{first['id']}'")
+    limit("codex")
+    same = submit("ask", "LIMIT_ONCE", big, conversation_id=first["conversation_id"])
+    assert paused(same)["limited"]["offer"]["provider"] == "claude"
+    click(same, "Close")
+    limit("codex", False)
+    api(f"runs/{same['id']}/limit", {"choice": "continue", "pick": original})
+    done = ended(same, "complete")
+    assert done["resume"] == "limit" and not done.get("route_reason")
+    assert session and sql(f"SELECT session_id||':'||session_reason FROM runs WHERE id='{same['id']}'") == session + ":continued"
+    print("✓ Picking the original model after Close keeps the session and counts as continued", flush=True)
+
     api(url + "/presets", {"role": "DEV", "provider": "codex", "workload": "big"})
     sql(past)
     limit("codex")

@@ -4,12 +4,12 @@
 WITH since AS (
     SELECT (date_trunc('day', now() AT TIME ZONE $1) - make_interval(days => $2 - 1)) AT TIME ZONE $1 AS at
 ),
--- Count chat turns, not usage rows or conducted steps. A compaction
--- breaks the cache of the next native follow-up, not the turn it followed.
+-- Count chat turns, not usage rows or conducted steps. Show compactions
+-- by cause without scoring them as lost sessions or inflating the share.
 endings AS (
     SELECT (r.started_at AT TIME ZONE $1)::date AS day,r.provider AS harness,
         CASE WHEN r.session_reason='compaction' AND k.cause IS NOT NULL THEN 'compaction_'||k.cause
-             ELSE r.session_reason END AS reason, count(*) AS turns
+             ELSE r.session_reason END AS reason, r.session_reason='compaction' AS compacted, count(*) AS turns
     FROM runs r JOIN conversations c ON c.id=r.conversation_id
     LEFT JOIN chat_compactions k ON k.id=r.session_compaction
     CROSS JOIN since
@@ -18,10 +18,10 @@ endings AS (
         AND ($3='' OR c.project_id::text=$3) AND ($4='' OR r.provider=$4)
         AND ($5='' OR coalesce((SELECT u.model FROM model_usage u WHERE u.run_id=r.id AND u.step='lead'
             ORDER BY u.recorded_at LIMIT 1),r.model)=$5)
-    GROUP BY 1,2,3
+    GROUP BY 1,2,3,4
 ),
 continuity AS (
-    SELECT day,harness,sum(turns) AS follow_ups,
+    SELECT day,harness,coalesce(sum(turns) FILTER (WHERE NOT compacted),0) AS follow_ups,
         coalesce(sum(turns) FILTER (WHERE reason='continued'),0) AS continued,
         coalesce(json_object_agg(reason,turns) FILTER (WHERE reason<>'continued'),'{}') AS reasons
     FROM endings GROUP BY day,harness
@@ -191,7 +191,7 @@ panels AS (
 SELECT json_build_object(
     'continuity', (SELECT coalesce(json_agg(json_build_object(
         'day',day,'harness',harness,'follow_ups',follow_ups,'continued',continued,
-        'share',continued/follow_ups,'reasons',reasons) ORDER BY day DESC,harness),'[]') FROM continuity),
+        'share',continued/nullif(follow_ups,0),'reasons',reasons) ORDER BY day DESC,harness),'[]') FROM continuity),
     'project_count', (SELECT count(*) FROM projects),
     'projects', (SELECT coalesce(json_agg(json_build_object('id', id, 'name', name) ORDER BY lower(name), id), '[]')
         FROM (SELECT id::text, name FROM projects
