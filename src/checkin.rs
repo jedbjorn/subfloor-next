@@ -110,6 +110,10 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
         result["totals"][&name] = json!(count);
         result[&name] = items;
     }
+    let stops = crate::standstill::list(&app.db, &login).await?;
+    if !stops.is_empty() {
+        result["standstills"] = json!(stops);
+    }
     // Pull requests whose merge waits on this person's approval on GitHub.
     // Listed only when there are some, so an empty Check in keeps its shape.
     let merges = crate::github::merge::waiting_on(&app.db, &login).await?;

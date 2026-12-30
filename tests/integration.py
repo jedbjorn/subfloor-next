@@ -2029,6 +2029,10 @@ def exercise(root):
         import parallel
         parallel.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--stopped-unit" in sys.argv:
+        import stopped_unit
+        stopped_unit.exercise(sys.modules[__name__], project)
+        return
     if sprint_branch_test:
         import sprint_branch
         sprint_branch.exercise(sys.modules[__name__], project, fresh)

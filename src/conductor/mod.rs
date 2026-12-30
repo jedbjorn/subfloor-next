@@ -24,13 +24,23 @@ mod landing;
 pub(crate) mod merging;
 pub(crate) mod parallel;
 pub(crate) mod recover;
+#[cfg(test)]
+mod standstill_tests;
 mod steps;
 
 pub(crate) use steps::turn;
 
-use crate::{App, delivery::Next};
+use crate::{
+    App,
+    delivery::Next,
+    standstill::{self, HOST_FAILURE, STOPPED_UNIT},
+};
 use anyhow::Result;
-use sqlx::types::Json;
+use sqlx::{Acquire, Postgres, Transaction, types::Json};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+};
 use uuid::Uuid;
 
 /// One step of conducted work, as its row records it.
@@ -70,6 +80,154 @@ impl Step {
     }
 }
 
+/// A successful look at the sprint must not reset a failing join or
+/// enqueue inside that look. Only the streak lives in memory; the stopped
+/// work item or open question is the durable brake.
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+enum Attempt {
+    Look(Uuid),
+    Unit(Uuid, i32),
+    Queue(Uuid),
+}
+
+static FAILURES: LazyLock<Mutex<HashMap<Attempt, usize>>> = LazyLock::new(Mutex::default);
+
+impl Attempt {
+    fn succeeded(self) {
+        FAILURES.lock().expect("host failures").remove(&self);
+    }
+
+    fn exhausted(self) -> bool {
+        let mut failures = FAILURES.lock().expect("host failures");
+        let count = failures.entry(self).or_default();
+        *count += 1;
+        *count >= standstill::HOST_FAILURES
+    }
+}
+
+fn reason(error: &anyhow::Error) -> String {
+    let text = crate::vault::scrub::scrub_owned(format!("{error:#}").replace('\0', ""));
+    crate::labels::single_line(&text)
+        .chars()
+        .take(240)
+        .collect()
+}
+
+/// Check before opening a checkout or even decoding a broken plan. A stop
+/// goes through the person's ordinary cancel, which also retires the card.
+async fn held(app: &App, id: Uuid) -> Result<bool> {
+    let row = sqlx::query_as::<_, (String, Option<String>, String, bool)>(
+        "SELECT s.kind,s.answer,s.owner_login,r.progress<>standstill_line(s)
+         FROM standstills s JOIN runs r ON r.id=s.subject
+         WHERE s.subject=$1 AND s.kind IN ($2,$3)
+           AND (s.state='open' OR (s.state='answered' AND s.applied_at IS NULL))",
+    )
+    .bind(id)
+    .bind(HOST_FAILURE.name)
+    .bind(STOPPED_UNIT.name)
+    .fetch_optional(&app.db)
+    .await?;
+    let Some((kind, answer, login, restore)) = row else {
+        return Ok(false);
+    };
+    if answer.as_deref() == Some("stop") {
+        crate::api::cancel_run(app, &login, id)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.1))?;
+        return Ok(true);
+    }
+    if answer.is_none() && restore {
+        // Recovery may have replaced the line with a restart notice.
+        sqlx::query(
+            "UPDATE runs r SET progress=standstill_line(s) FROM standstills s
+            WHERE r.id=$1 AND s.subject=r.id AND s.kind=$2 AND s.state='open'
+              AND r.status IN ('queued','running') AND NOT r.cancel_requested",
+        )
+        .bind(id)
+        .bind(&kind)
+        .execute(&app.db)
+        .await?;
+    }
+    if kind == STOPPED_UNIT.name {
+        return Ok(false); // follow checks whether the unit still needs us
+    }
+    if answer.is_none() {
+        return Ok(true);
+    }
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT FROM runs WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    standstill::take(&mut tx, id, &HOST_FAILURE).await?;
+    tx.commit().await?;
+    Ok(false)
+}
+
+async fn failed(app: &App, id: Uuid, attempt: Attempt, message: &str) -> Result<()> {
+    let mut tx = app.db.begin().await?;
+    let row = sqlx::query_as::<_, (String, Option<Uuid>, String)>(
+        "SELECT c.owner_login,r.sprint_run,w.label||' #'||w.number
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id JOIN work_labels w ON w.run_id=r.id
+         WHERE r.id=$1 AND r.status IN ('queued','running') AND NOT r.cancel_requested AND NOT r.on_hold
+           AND ($2 OR NOT EXISTS(SELECT FROM runs s WHERE s.parent_run=r.id AND s.status IN ('queued','running')))
+         FOR UPDATE OF r",
+    )
+    .bind(id)
+    .bind(matches!(attempt, Attempt::Unit(..)))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((owner, sprint, name)) = row else {
+        return Ok(());
+    };
+    let stopped = attempt.exhausted();
+    let stop_run = stopped && !matches!(attempt, Attempt::Unit(..));
+    if stop_run && sprint.is_none() {
+        standstill::close(&mut tx, id, &STOPPED_UNIT).await?;
+        let what = format!("{name} stopped");
+        let card = HOST_FAILURE.card(
+            &what,
+            message,
+            "This work waits for you. Other work continues.",
+        );
+        standstill::raise(&mut tx, id, card).await?;
+    } else {
+        sqlx::query(
+            "UPDATE runs SET progress=$2,
+            status=CASE WHEN $3 THEN 'blocked' ELSE status END,
+            finished_at=CASE WHEN $3 THEN now() ELSE finished_at END WHERE id=$1",
+        )
+        .bind(id)
+        .bind(message)
+        .bind(stop_run)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if let Attempt::Unit(_, unit) = attempt {
+        // A stopped report must also be excluded by Plan::sprint_step.
+        sqlx::query(
+            "UPDATE work_items SET waits=left($3,240),
+                state=CASE WHEN $4 THEN 'stopped' ELSE state END,
+                on_hold=on_hold OR ($4 AND kind='report'),
+                ended_ms=CASE WHEN $4 THEN run_ms(clock_timestamp()) ELSE ended_ms END
+             WHERE run_id=$1 AND unit=$2 AND state<>'done' AND landed IS NULL",
+        )
+        .bind(id)
+        .bind(unit)
+        .bind(message)
+        .bind(stopped)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    if stopped {
+        attempt.succeeded();
+        parallel::wake();
+    }
+    app.private_changed(&owner);
+    Ok(())
+}
+
 /// Envelopes that need a step: launched, resumed by the operator or a
 /// reset, or whose last step just ended. Each moves on in its own
 /// transaction; one that cannot is reported and retried on the next pass.
@@ -104,7 +262,17 @@ pub(crate) struct Ended<'a> {
 
 /// Queue the next step of one envelope, if it needs one now.
 pub(crate) async fn advance_one(app: &App, id: Uuid) -> Result<bool> {
-    advance_after(app, id, None).await
+    if held(app, id).await? {
+        return Ok(false);
+    }
+    match advance_after(app, id, None).await {
+        Ok(moved) => Ok(moved),
+        Err(error) => {
+            let line = format!("Could not advance this work: {}", reason(&error));
+            failed(app, id, Attempt::Queue(id), &line).await?;
+            Ok(false)
+        }
+    }
 }
 
 /// Record a step's end and queue what comes next in one transaction, so
@@ -159,8 +327,9 @@ pub(crate) async fn advance_after(app: &App, id: Uuid, ended: Option<Ended<'_>>)
         if changed {
             app.private_changed(&login);
         }
-        // Its sprint may have something to launch, merge or conclude.
-        if unit {
+        // A failed enqueue alone must not wake its own retry. A step
+        // ending still moves the sprint, and failed() wakes it on stop.
+        if unit && changed {
             parallel::wake();
         }
         anyhow::Ok(changed)
@@ -197,8 +366,49 @@ pub(crate) async fn advance_after(app: &App, id: Uuid, ended: Option<Ended<'_>>)
         .await?;
         return finish(tx, true).await;
     }
+    // A failed INSERT must not roll the completed step back to running:
+    // keep the handoff atomic on success, roll back just the queue on error.
+    let mut save = tx.begin().await?;
     let mut plan = plan.0;
-    if let Some(units) = items::load(&mut *tx, id).await? {
+    let result = queue(&mut save, id, &mut plan, &status).await;
+    // Reports run on the sprint itself but still belong to one item.
+    let attempt = match plan.next() {
+        Some(Next::Unit(unit)) if plan.side_by_side() => Attempt::Unit(id, unit as i32),
+        _ => Attempt::Queue(id),
+    };
+    let queued = match result {
+        Ok(queued) => {
+            save.commit().await?;
+            queued
+        }
+        Err(error) => {
+            save.rollback().await?;
+            finish(tx, ended.is_some()).await?;
+            let line = match attempt {
+                Attempt::Unit(_, unit) => {
+                    format!("Unit {unit} cannot start its report: {}", reason(&error))
+                }
+                _ => format!("Could not queue the next step: {}", reason(&error)),
+            };
+            failed(app, id, attempt, &line).await?;
+            return Ok(false);
+        }
+    };
+    finish(tx, queued || ended.is_some()).await?;
+    if queued {
+        attempt.succeeded();
+        crate::scheduler::wake();
+    }
+    Ok(queued)
+}
+
+async fn queue(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    plan: &mut crate::delivery::Plan,
+    status: &str,
+) -> Result<bool> {
+    if let Some(units) = items::load(&mut **tx, id).await? {
         plan.set_units(units);
     }
     // Started or resumed: the envelope stays queued until its first step is
@@ -207,7 +417,7 @@ pub(crate) async fn advance_after(app: &App, id: Uuid, ended: Option<Ended<'_>>)
     let opening = status == "queued";
     let next = plan.next();
     if next.is_none() && (plan.side_by_side() || plan.merging()) {
-        return finish(tx, ended.is_some()).await;
+        return Ok(false);
     }
     // A step that ended without moving the record on would be queued again
     // forever. Between two steps of running work that is a defect: stop for
@@ -222,7 +432,7 @@ pub(crate) async fn advance_after(app: &App, id: Uuid, ended: Option<Ended<'_>>)
         .bind(next.kind())
         .bind(next.round().map(|r| r as i32))
         .bind(next.unit().map(|u| u as i32))
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?
         .unwrap_or(false),
         _ => false,
@@ -236,13 +446,11 @@ pub(crate) async fn advance_after(app: &App, id: Uuid, ended: Option<Ended<'_>>)
              WHERE id=$1",
         )
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-        return finish(tx, true).await;
+        return Ok(true);
     };
-    enqueue(&mut tx, id, &plan, &next, opening).await?;
-    finish(tx, true).await?;
-    crate::scheduler::wake();
+    enqueue(tx, id, plan, &next, opening).await?;
     Ok(true)
 }
 

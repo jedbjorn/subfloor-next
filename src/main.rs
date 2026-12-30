@@ -66,6 +66,7 @@ mod server_defaults;
 mod server_update;
 mod sharing;
 mod skills;
+mod standstill;
 mod starters;
 mod steering;
 mod team;
@@ -368,6 +369,7 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/status", get(api::status))
         .route("/api/local/link", post(auth::local::link))
         .route("/api/check-in", get(checkin::list))
+        .route("/api/standstills/{id}/answer", post(standstill::answer))
         .route("/api/held", get(held::list))
         .route("/api/runs/{id}/held/{batch}", post(held::submit))
         .route("/api/state", get(api::state))

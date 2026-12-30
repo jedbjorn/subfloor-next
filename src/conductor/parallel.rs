@@ -16,13 +16,14 @@
 //! up to date with it first (`crate::delivery::sync`).
 //!
 //! Locks: the sprint's row, then its units' rows.
-use super::landing;
+use super::{Attempt, landing};
 use crate::{
     App,
-    delivery::Plan,
     delivery::sync::Follow,
+    delivery::{Plan, manage},
     github::{broker::Repository, sync, watch as pulls},
     runner,
+    standstill::{self, HOST_FAILURE, STOPPED_UNIT},
 };
 use anyhow::{Context, Result, ensure};
 use sqlx::{Postgres, Transaction, types::Json};
@@ -115,6 +116,7 @@ struct Line {
     waits: Option<String>,
     run: Option<Uuid>,
     status: Option<String>,
+    reason: Option<String>,
     asks: bool,
     paused: bool,
     empty: bool,
@@ -138,6 +140,8 @@ struct Line {
 
 const LINES: &str =
     "SELECT w.id,w.unit,w.kind,w.requires,w.state,w.waits,r.id AS run,r.status,
+        coalesce(CASE WHEN r.delivery->>'stage' IN ('blocked','failed','stalled','changes_requested')
+            THEN nullif(trim(r.delivery#>>'{rounds,-1,gaps}'),'') END,nullif(trim(r.progress),'')) AS reason,
         coalesce(r.status='blocked' AND (r.question IS NOT NULL OR r.delivery->>'stage'='escalated'),false) AS asks,
         coalesce(r.status='blocked' AND r.delivery->>'stage'='limited',false) AS paused,
         coalesce(r.status='verified' AND r.diff='',false) AS empty,
@@ -193,6 +197,20 @@ impl Line {
         if self.skipped {
             return at("done", Some("Left out".into()));
         }
+        // A start or join can stop without changing a unit run: it
+        // either doesn't exist yet or still holds its genuine approval.
+        if self.state == "stopped"
+            && (self.run.is_none() || self.local && self.status.as_deref() == Some("verified"))
+            && self.landed.is_none()
+        {
+            return yours(
+                "stopped",
+                self.waits
+                    .clone()
+                    .unwrap_or_else(|| "Could not move this unit on.".into()),
+                format!("Unit {unit} stopped"),
+            );
+        }
         let Some(status) = self.status.as_deref() else {
             return match self.state.as_str() {
                 "active" => at("active", None),
@@ -245,12 +263,14 @@ impl Line {
             },
             "cancelled" => yours(
                 "stopped",
-                "Cancelled. Go on in its chat.".into(),
+                self.reason.clone().unwrap_or_else(|| "Cancelled".into()),
                 format!("Unit {unit} was cancelled"),
             ),
             _ => yours(
                 "stopped",
-                "Stopped. Go on in its chat.".into(),
+                self.reason
+                    .clone()
+                    .unwrap_or_else(|| "Stopped. Go on in its chat.".into()),
                 format!("Unit {unit} stopped"),
             ),
         }
@@ -420,6 +440,41 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
         .execute(&mut *tx)
         .await?;
     }
+    let ready = |l: &&Line| {
+        l.run.is_none() && l.state == "pending" && !l.on_hold && l.unmet(&lines).is_empty()
+    };
+    let busy = stepping
+        || on_hold
+        || status != "running"
+        || lines.iter().any(|l| {
+            ready(&l)
+                || l.stepping
+                || l.paused
+                || matches!(l.status.as_deref(), Some("queued" | "running"))
+                || l.state == "active" && !l.asks && (l.run.is_none() || l.local)
+        });
+    let stopped = lines
+        .iter()
+        .position(|l| l.state == "stopped" && (l.local || l.status.as_deref() != Some("verified")));
+    if let Some(i) = stopped.filter(|_| !busy) {
+        let why = standings[i]
+            .waits
+            .as_deref()
+            .unwrap_or("This unit stopped.");
+        let Some(stopping) = ask(&mut tx, id, &lines, &lines[i], why, branch).await? else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        tx.commit().await?;
+        for run in stopping {
+            crate::scheduler::interrupt(run);
+        }
+        app.private_changed(&owner);
+        crate::scheduler::wake();
+        wake();
+        return Ok(None);
+    }
+    standstill::close(&mut tx, id, &STOPPED_UNIT).await?;
     // A report or the conclusion says its own progress, a pause too.
     if status == "running" && !stepping {
         changed |=
@@ -442,9 +497,6 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
     if on_hold {
         return Ok(None);
     }
-    let ready = |l: &&Line| {
-        l.run.is_none() && l.state == "pending" && !l.on_hold && l.unmet(&lines).is_empty()
-    };
     let report = lines.iter().filter(ready).find(|l| !l.builds());
     Ok(Some(Due {
         start: lines
@@ -471,7 +523,7 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
         branch,
         land: lines
             .iter()
-            .filter(|l| branch && l.status.as_deref() == Some("verified") && l.state != "done")
+            .filter(|l| branch && l.status.as_deref() == Some("verified") && l.state == "active")
             .filter_map(|l| {
                 Some(landing::Unit {
                     item: l.id,
@@ -481,6 +533,135 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
             })
             .collect(),
     }))
+}
+
+/// The first stopped item in planned order owns this question. The sprint
+/// row serializes this with a takeover from the chat or an ordinary skip.
+async fn ask(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    lines: &[Line],
+    line: &Line,
+    why: &str,
+    branch: bool,
+) -> Result<Option<Vec<Uuid>>> {
+    let unit = line.unit;
+    let (number, previous, answer) = sqlx::query_as::<_, (i32, Option<String>, Option<String>)>(
+        "SELECT w.number,s.what,s.answer FROM work_labels w
+         LEFT JOIN standstills s ON s.subject=w.run_id AND s.kind=$2
+           AND (s.state='open' OR (s.state='answered' AND s.applied_at IS NULL))
+         WHERE w.run_id=$1",
+    )
+    .bind(id)
+    .bind(STOPPED_UNIT.name)
+    .fetch_one(&mut **tx)
+    .await?;
+    let what = format!("Sprint #{number} · unit {unit} stopped");
+    // A stop belongs to cancel_run, even if it arrived during this look.
+    if answer.as_deref() == Some("stop") {
+        wake();
+        return Ok(None);
+    }
+    let same = previous.as_deref() == Some(&what);
+    if same && answer.is_none() {
+        return Ok(None);
+    }
+    // A different unit may now be first: never transfer an earlier click.
+    if previous.is_some() && !same {
+        standstill::close(tx, id, &STOPPED_UNIT).await?;
+    }
+    let answer = standstill::take(tx, id, &STOPPED_UNIT)
+        .await?
+        .filter(|_| same);
+    let Some(answer) = answer else {
+        raise_unit(tx, id, lines, unit, why, branch, &what).await?;
+        return Ok(Some(vec![]));
+    };
+    let mut save = sqlx::Acquire::begin(&mut **tx).await?;
+    match apply(&mut save, id, line, &answer).await {
+        Ok(runs) => {
+            save.commit().await?;
+            Ok(Some(runs))
+        }
+        Err(error) => {
+            save.rollback().await?;
+            raise_unit(tx, id, lines, unit, &super::reason(&error), branch, &what).await?;
+            Ok(Some(vec![]))
+        }
+    }
+}
+
+async fn raise_unit(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    lines: &[Line],
+    unit: i32,
+    why: &str,
+    branch: bool,
+    what: &str,
+) -> Result<()> {
+    let needs: Vec<_> = lines
+        .iter()
+        .map(|l| (l.unit, l.requires.as_slice()))
+        .collect();
+    let out = manage::with_what_needs(&needs, unit);
+    let skip = branch
+        && lines
+            .iter()
+            .any(|l| l.builds() && !l.skipped && !out.contains(&l.unit));
+    let waiting: Vec<_> = lines
+        .iter()
+        .filter(|l| l.unit != unit && l.state != "done" && out.contains(&l.unit))
+        .map(|l| l.unit.to_string())
+        .collect();
+    let done = lines
+        .iter()
+        .filter(|l| l.state == "done" && !l.skipped)
+        .count();
+    let word = if branch { "landed" } else { "done" };
+    let mut meanwhile = format!("{done} of {} units {word}. ", lines.len());
+    meanwhile += &match waiting.as_slice() {
+        [] => "No other units wait for this one.".into(),
+        [one] => format!("Unit {one} waits for unit {unit}."),
+        [first @ .., last] => format!(
+            "Units {} and {last} wait for unit {unit}.",
+            first.join(", ")
+        ),
+    };
+    if skip && !waiting.is_empty() {
+        meanwhile += " Leaving it out leaves them out too.";
+    }
+    let card = STOPPED_UNIT.card(what, why, &meanwhile).unit(unit, skip);
+    standstill::raise(tx, id, card).await?;
+    Ok(())
+}
+
+async fn apply(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    line: &Line,
+    answer: &str,
+) -> Result<Vec<Uuid>> {
+    if answer == "skip" {
+        return manage::leave_out(tx, id, line.unit)
+            .await
+            .map(|(_, runs)| runs)
+            .map_err(|e| anyhow::anyhow!(e.1));
+    }
+    ensure!(answer == "go", "The sprint is stopping.");
+    if let Some(run) = line.run
+        && line.status.as_deref() != Some("verified")
+    {
+        manage::go_on(tx, run).await?;
+    }
+    sqlx::query(
+        "UPDATE work_items SET state=CASE WHEN unit_run IS NULL THEN 'pending' ELSE 'active' END,
+        waits=NULL,ended_ms=NULL,on_hold=false WHERE id=$1",
+    )
+    .bind(line.id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(vec![])
 }
 
 /// The sprint's row, held: its plan, owner, status and whether a step of its
@@ -547,7 +728,22 @@ pub(crate) async fn project(app: &App, id: Uuid) -> Result<Project> {
 
 /// Look at one sprint: record where its units stand, start what is ready,
 /// and move the sprint itself on when its turn comes.
-async fn tend(app: &App, id: Uuid) -> Result<()> {
+pub(super) async fn tend(app: &App, id: Uuid) -> Result<()> {
+    if super::held(app, id).await? {
+        return Ok(());
+    }
+    let attempt = Attempt::Look(id);
+    match move_on(app, id).await {
+        Ok(()) => attempt.succeeded(),
+        Err(error) => {
+            let line = format!("Could not move the sprint on: {}", super::reason(&error));
+            super::failed(app, id, attempt, &line).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn move_on(app: &App, id: Uuid) -> Result<()> {
     let Some(due) = follow(app, id).await? else {
         return Ok(());
     };
@@ -580,9 +776,7 @@ async fn tend(app: &App, id: Uuid) -> Result<()> {
             if still {
                 return Ok(());
             }
-            let line = format!("Waiting for GitHub: {error:#}");
-            say(app, id, &line.chars().take(240).collect::<String>()).await?;
-            return Ok(());
+            return Err(error.context("Waiting for GitHub"));
         }
     };
     if due.first && !runner::follow::ancestor(&repo, &planned, &base).await? {
@@ -591,7 +785,8 @@ async fn tend(app: &App, id: Uuid) -> Result<()> {
         return one_by_one(app, id).await;
     }
     for unit in &due.start {
-        start(app, id, *unit, project.id, &repo, &base, &seen).await?;
+        let result = start(app, id, *unit, project.id, &repo, &base, &seen).await;
+        attempted(app, id, *unit, "start", result).await?;
     }
     for (run, item, apart) in &due.looks {
         look(app, *run, *item, *apart, &repo, &base, &seen).await?;
@@ -658,21 +853,26 @@ pub(crate) async fn default_branch(
     Ok(base)
 }
 
-pub(super) async fn say(app: &App, id: Uuid, line: &str) -> Result<()> {
-    let owner = sqlx::query_scalar::<_, String>(
-        "UPDATE runs r SET progress=$2 FROM conversations c WHERE r.id=$1 AND c.id=r.conversation_id
-           AND r.status='running' AND r.progress IS DISTINCT FROM $2
-           AND NOT EXISTS(SELECT FROM runs s WHERE s.parent_run=r.id AND s.status IN ('queued','running'))
-         RETURNING c.owner_login",
-    )
-    .bind(id)
-    .bind(line)
-    .fetch_optional(&app.db)
-    .await?;
-    if let Some(owner) = owner {
-        app.private_changed(&owner);
-    }
-    Ok(())
+/// Count only this item's attempts. A failing start or join never
+/// prevents trying the other ready units in this pass.
+pub(super) async fn attempted<T>(
+    app: &App,
+    id: Uuid,
+    unit: i32,
+    action: &str,
+    result: Result<T>,
+) -> Result<Option<T>> {
+    let attempt = Attempt::Unit(id, unit);
+    let error = match result {
+        Ok(value) => {
+            attempt.succeeded();
+            return Ok(Some(value));
+        }
+        Err(error) => error,
+    };
+    let text = format!("Unit {unit} cannot {action}: {}", super::reason(&error));
+    super::failed(app, id, attempt, &text).await?;
+    Ok(None)
 }
 
 /// Nothing started yet: the units go one after another in the sprint's own
@@ -916,19 +1116,32 @@ pub(crate) async fn takes_over(
     item: i64,
     run: Uuid,
 ) -> sqlx::Result<()> {
-    sqlx::query(
-        "UPDATE work_items SET unit_run=$2,state='active',waits=NULL,ended_ms=NULL WHERE id=$1",
+    let sprint = sqlx::query_scalar(
+        "UPDATE work_items SET unit_run=$2,state='active',waits=NULL,ended_ms=NULL
+         WHERE id=$1 RETURNING run_id",
     )
     .bind(item)
     .bind(run)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
+    standstill::close(tx, sprint, &STOPPED_UNIT).await?;
+    wake();
     Ok(())
 }
 
 /// Stop the running units of a sprint that was just cancelled: their rows
 /// say so already.
 pub(crate) async fn stop_units(app: &App, sprint: Uuid) -> sqlx::Result<()> {
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT FROM runs WHERE id=$1 FOR UPDATE")
+        .bind(sprint)
+        .execute(&mut *tx)
+        .await?;
+    for kind in [&STOPPED_UNIT, &HOST_FAILURE] {
+        standstill::close(&mut tx, sprint, kind).await?;
+        standstill::take(&mut tx, sprint, kind).await?;
+    }
+    tx.commit().await?;
     let units: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM runs WHERE sprint_run=$1 AND cancel_requested AND status='running'",
     )
@@ -955,6 +1168,7 @@ mod tests {
             waits: None,
             run: status.map(|_| Uuid::nil()),
             status: status.map(str::to_owned),
+            reason: None,
             asks: false,
             paused: false,
             empty: false,

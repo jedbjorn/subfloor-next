@@ -1,0 +1,444 @@
+//! Exercise the real conductor with a missing approval and a failing queue.
+//! No scheduler, model or elapsed retry interval is needed.
+use super::*;
+use crate::{Config, auth::Operator, connections::Access, test_db::Cluster};
+use axum::extract::{Extension, Path, State};
+use clap::Parser;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tokio::sync::{broadcast, watch};
+
+async fn setup(db: sqlx::PgPool) -> Result<App> {
+    sqlx::migrate!().run(&db).await?;
+    sqlx::raw_sql(
+        "INSERT INTO projects(path,name,mode,dev,verify) VALUES ('/sample','Sample','small','Local','true');
+         INSERT INTO project_environments(project_id,machine_id) SELECT id,machine_id FROM projects;
+         INSERT INTO operators(login) VALUES ('tester');
+         INSERT INTO members(project_id,login,role) SELECT id,'tester','user' FROM projects;
+         INSERT INTO conversations(project_id,owner_login,title,role) SELECT id,'tester','Sample','DEV' FROM projects;"
+    ).execute(&db).await?;
+    Ok(App {
+        cfg: Arc::new(Config::parse_from(["subfloord", "--state", "/nonexistent"])),
+        db,
+        events: broadcast::channel(4).0,
+        input: Arc::default(),
+        permissions: watch::channel(()).0,
+        markdown: Arc::default(),
+        access: Arc::new(std::sync::RwLock::new(Access {
+            owner: "local".into(),
+            host: None,
+            port: None,
+            operators: false,
+        })),
+        harness: Arc::default(),
+    })
+}
+
+fn plan() -> Value {
+    json!({"stage":"development","reviewer":{"provider":"codex"},"decisions":"",
+        "workload":"big","rounds":[],"flow":2,"max_units":3})
+}
+
+async fn answer(app: &App, card: &Value, choice: &str) -> Result<()> {
+    let _ = standstill::answer(
+        State(app.clone()),
+        Extension(Operator("tester".into())),
+        Path(serde_json::from_value(card["id"].clone())?),
+        axum::Json(serde_json::from_value(json!({"choice":choice}))?),
+    )
+    .await
+    .unwrap();
+    Ok(())
+}
+
+#[tokio::test]
+async fn ten_failed_joins_stop_only_that_item() -> Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        eprintln!("PostgreSQL unavailable");
+        return Ok(());
+    };
+    let app = setup(cluster.pool("postgres").await).await?;
+    let db = &app.db;
+    let repo = tempfile::tempdir()?;
+    crate::runner::init_repo(repo.path()).await?;
+    let tip = crate::runner::base_revision(repo.path(), &repo.path().join("not-started")).await?;
+    sqlx::query("UPDATE projects SET path=$1")
+        .bind(repo.path().to_str())
+        .execute(db)
+        .await?;
+    let mut sprint = plan();
+    sprint["parallel"] = json!(true);
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery,sprint_branch)
+        SELECT id,'sprint','Sample','Local','true','running',$1,$2 FROM conversations RETURNING id",
+    )
+    .bind(sprint)
+    .bind(&tip)
+    .fetch_one(db)
+    .await?;
+    sqlx::raw_sql("INSERT INTO work_items(run_id,unit,position,title,task,kind,conversation_id)
+        SELECT id,1,1,'First','Build','build',conversation_id FROM runs;
+        INSERT INTO conversations(project_id,owner_login,title,role) SELECT id,'tester','Unit','DEV' FROM projects;")
+        .execute(db).await?;
+    let mut unit = plan();
+    unit["part"] = json!({"sprint":id,"unit":1,"of":1,"local":true});
+    let run: Uuid = sqlx::query_scalar("INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery,sprint_run,sprint_item,diff)
+        SELECT c.id,'build','Unit','Local','true','verified',$1,w.run_id,w.id,'patch'
+        FROM work_items w, conversations c WHERE c.title='Unit' RETURNING id")
+        .bind(unit).fetch_one(db).await?;
+    sqlx::query("UPDATE work_items SET unit_run=$1")
+        .bind(run)
+        .execute(db)
+        .await?;
+    let line = || {
+        sqlx::query_scalar::<_, String>("SELECT progress FROM runs WHERE kind='sprint'")
+            .fetch_one(db)
+    };
+    for n in 1..=10 {
+        parallel::tend(&app, id).await?;
+        assert!(line().await?.contains("approval is not on record"));
+        if n == 1 {
+            parallel::attempted(&app, id, 1, "join", Ok(())).await?;
+            parallel::tend(&app, id).await?;
+        }
+        let state: String = sqlx::query_scalar("SELECT state FROM work_items")
+            .fetch_one(db)
+            .await?;
+        assert_eq!(state, if n == 10 { "stopped" } else { "active" });
+    }
+    parallel::tend(&app, id).await?;
+    let cards = standstill::list(db, "tester").await?;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0]["what"], line().await?);
+    assert!(cards[0]["why"].as_str().unwrap().contains("cannot join"));
+    assert!(cards[0]["buttons"]["skip"].is_null());
+    parallel::tend(&app, id).await?;
+    assert!(!FAILURES.lock().unwrap().contains_key(&Attempt::Unit(id, 1)));
+    answer(&app, &cards[0], "go").await?;
+    parallel::tend(&app, id).await?;
+    parallel::tend(&app, id).await?;
+    assert!(line().await?.contains("approval is not on record"));
+    assert!(standstill::list(db, "tester").await?.is_empty());
+    Attempt::Unit(id, 1).succeeded();
+    Ok(())
+}
+
+async fn refuse_steps(db: &sqlx::PgPool) -> Result<()> {
+    sqlx::raw_sql(
+        "CREATE SEQUENCE attempts;
+        CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM nextval('attempts'); RAISE EXCEPTION 'No room for a step'; END $$;
+        CREATE TRIGGER refuse BEFORE INSERT ON runs FOR EACH ROW EXECUTE FUNCTION refuse();",
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_report_does_not_wake_its_own_worker() -> Result<()> {
+    use tokio::time::{Duration, timeout};
+
+    // The wake is process-wide. Other tests answer cards and wake it too.
+    if std::env::var_os("SF_REPORT_FIXTURE").is_none() {
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "conductor::standstill_tests::a_failed_report_does_not_wake_its_own_worker",
+                "--nocapture",
+            ])
+            .env("SF_REPORT_FIXTURE", "1")
+            .env_remove("SF_PR_WATCH_SCALE")
+            .status()?;
+        anyhow::ensure!(status.success());
+        return Ok(());
+    }
+    let Some(cluster) = Cluster::start() else {
+        eprintln!("PostgreSQL unavailable");
+        return Ok(());
+    };
+    let app = setup(cluster.pool("postgres").await).await?;
+    let db = &app.db;
+    let mut sprint = plan();
+    sprint["parallel"] = json!(true);
+    sqlx::query(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery)
+         SELECT id,'sprint','Sample','Local','true','running',$1 FROM conversations",
+    )
+    .bind(sprint)
+    .execute(db)
+    .await?;
+    sqlx::query(
+        "INSERT INTO work_items(run_id,unit,position,title,task,kind,conversation_id)
+         SELECT id,1,1,'Report','Investigate','report',conversation_id FROM runs",
+    )
+    .execute(db)
+    .await?;
+    refuse_steps(db).await?;
+    let mut updates = app.events.subscribe();
+    let (stop, rx) = watch::channel(false);
+    let worker = tokio::spawn(parallel::worker(app.clone(), rx));
+    timeout(Duration::from_secs(5), async {
+        loop {
+            updates.recv().await?;
+            let line: String = sqlx::query_scalar("SELECT progress FROM runs")
+                .fetch_one(db)
+                .await?;
+            if line.contains("No room for a step") {
+                return anyhow::Ok(());
+            }
+        }
+    })
+    .await??;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    stop.send(true)?;
+    worker.await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT last_value FROM attempts")
+            .fetch_one(db)
+            .await?,
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_queue_keeps_the_ended_step_and_waits_for_a_person() -> Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        eprintln!("PostgreSQL unavailable");
+        return Ok(());
+    };
+    let app = setup(cluster.pool("postgres").await).await?;
+    let db = &app.db;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery)
+        SELECT id,'build','Sample','Local','true','running',$1 FROM conversations RETURNING id",
+    )
+    .bind(plan())
+    .fetch_one(db)
+    .await?;
+    let step = sqlx::query_scalar(
+        "INSERT INTO runs(parent_run,kind,step,prompt,dev,verify,status)
+        VALUES ($1,'step','plan','Plan','Local','true','running') RETURNING id",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?;
+    refuse_steps(db).await?;
+    advance_after(
+        &app,
+        id,
+        Some(Ended {
+            step,
+            error: None,
+            stopping: false,
+        }),
+    )
+    .await?;
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT status='complete' FROM runs WHERE id=$1")
+            .bind(step)
+            .fetch_one(db)
+            .await?
+    );
+    for _ in 1..10 {
+        assert!(standstill::list(db, "tester").await?.is_empty());
+        advance(&app).await?;
+    }
+    let cards = standstill::list(db, "tester").await?;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0]["buttons"], json!({"go":"Try again","stop":"Stop"}));
+    assert!(
+        cards[0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("No room for a step")
+    );
+    advance(&app).await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT last_value FROM attempts")
+            .fetch_one(db)
+            .await?,
+        10
+    );
+    sqlx::query("DROP TRIGGER refuse ON runs")
+        .execute(db)
+        .await?;
+    answer(&app, &cards[0], "go").await?;
+    advance(&app).await?;
+    advance(&app).await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT step FROM runs WHERE status='queued'")
+            .fetch_all(db)
+            .await?,
+        ["develop"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stopped_review_waits_for_other_work_and_only_a_person_can_continue() -> Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        eprintln!("PostgreSQL unavailable");
+        return Ok(());
+    };
+    let app = setup(cluster.pool("postgres").await).await?;
+    for action in ["go", "skip", "stop", "chat"] {
+        stopped_unit(&app, action, false).await?;
+        sqlx::query("DELETE FROM runs").execute(&app.db).await?;
+        sqlx::query("DELETE FROM conversations WHERE title='Unit'")
+            .execute(&app.db)
+            .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn go_on_rechecks_the_saved_tree_when_the_runner_was_blocked() -> Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        eprintln!("PostgreSQL unavailable");
+        return Ok(());
+    };
+    let app = setup(cluster.pool("postgres").await).await?;
+    stopped_unit(&app, "go", true).await
+}
+
+async fn stopped_unit(app: &App, action: &str, blocked_check: bool) -> Result<()> {
+    let db = &app.db;
+    let mut sprint = plan();
+    sprint["parallel"] = json!(true);
+    sprint["yolo"] = json!(true);
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery)
+         SELECT id,'sprint','Sample','Local','true','running',$1 FROM conversations RETURNING id",
+    )
+    .bind(sprint)
+    .fetch_one(db)
+    .await?;
+    sqlx::raw_sql(
+        "INSERT INTO work_items(run_id,unit,position,title,task,kind,conversation_id,state,requires)
+         SELECT id,n,n,'Unit','Build','build',conversation_id,
+            CASE WHEN n=1 THEN 'active' ELSE 'pending' END,
+            CASE WHEN n=3 THEN ARRAY[2] ELSE '{}'::int[] END
+         FROM runs,generate_series(1,3) n;
+         INSERT INTO conversations(project_id,owner_login,title,role) SELECT id,'tester','Unit','DEV' FROM projects;"
+    ).execute(db).await?;
+    let mut unit = plan();
+    unit["part"] = json!({"sprint":id,"unit":2,"of":3,"local":true});
+    unit["repairs"] = json!(0);
+    if blocked_check {
+        unit["stage"] = json!("blocked");
+        unit["rounds"] = json!([{
+            "developer":{"provider":"codex"},"base":"original","tree":"saved",
+            "has_patch":true,"binary_omitted":false,"check":"blocked","verification":"Runner unavailable"
+        }]);
+    } else {
+        unit["stage"] = json!("changes_requested");
+        unit["rounds"] = json!([{
+            "developer":{"provider":"codex"},"base":"original","tree":"saved",
+            "has_patch":true,"binary_omitted":false,"check":"passed","verification":"ok",
+            "verdict":"changes_requested","gaps":"Add the missing note.","findings":[],"evidence":"No note."
+        }]);
+    }
+    let run: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery,sprint_run,sprint_item)
+         SELECT c.id,'build','Unit','Local','true','blocked',$1,w.run_id,w.id
+         FROM work_items w, conversations c WHERE c.title='Unit' AND w.unit=2 RETURNING id",
+    ).bind(unit).fetch_one(db).await?;
+    sqlx::query("UPDATE work_items SET unit_run=$1 WHERE unit=2")
+        .bind(run)
+        .execute(db)
+        .await?;
+    parallel::tend(app, id).await?;
+    assert!(standstill::list(db, "tester").await?.is_empty());
+    sqlx::query("UPDATE work_items SET state='done' WHERE unit=1")
+        .execute(db)
+        .await?;
+    parallel::tend(app, id).await?;
+    let cards = standstill::list(db, "tester").await?;
+    assert_eq!(cards.len(), 1);
+    let card = &cards[0];
+    if !blocked_check {
+        assert_eq!(card["why"], "Add the missing note.");
+    }
+    assert!(
+        card["meanwhile"]
+            .as_str()
+            .unwrap()
+            .contains("Unit 3 waits for unit 2")
+    );
+    assert_eq!(card["buttons"]["skip"], "Leave it out");
+
+    if action == "chat" {
+        let mut tx = db.begin().await?;
+        let (item, next) = sqlx::query_as(
+            "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,delivery,sprint_run,sprint_item)
+             SELECT conversation_id,kind,'Go on',dev,verify,delivery,sprint_run,sprint_item FROM runs WHERE id=$1
+             RETURNING sprint_item,id",
+        ).bind(run).fetch_one(&mut *tx).await?;
+        parallel::takes_over(&mut tx, item, next).await?;
+        tx.commit().await?;
+        assert!(
+            sqlx::query_scalar::<_, bool>(
+                "SELECT state='closed' AND answer IS NULL FROM standstills WHERE subject=$1"
+            )
+            .bind(id)
+            .fetch_one(db)
+            .await?
+        );
+        return Ok(());
+    }
+
+    answer(app, card, action).await?;
+    parallel::tend(app, id).await?;
+    assert!(standstill::list(db, "tester").await?.is_empty());
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT applied_at IS NOT NULL FROM standstills WHERE subject=$1"
+        )
+        .bind(id)
+        .fetch_one(db)
+        .await?
+    );
+    if action == "stop" {
+        assert!(
+            sqlx::query_scalar::<_, bool>("SELECT status='cancelled' FROM runs WHERE id=$1")
+                .bind(id)
+                .fetch_one(db)
+                .await?
+        );
+        return Ok(());
+    }
+    if action == "skip" {
+        assert_eq!(
+            sqlx::query_scalar::<_, i32>(
+                "SELECT unit FROM work_items WHERE skipped AND state='done' ORDER BY unit"
+            )
+            .fetch_all(db)
+            .await?,
+            [2, 3]
+        );
+        return Ok(());
+    }
+    advance(app).await?;
+    let steps = sqlx::query_as::<_, (String, i32, Value)>(
+        "SELECT s.step,s.step_round,r.delivery#>'{rounds,0}'
+         FROM runs s JOIN runs r ON r.id=s.parent_run WHERE r.id=$1 AND s.status='queued'",
+    )
+    .bind(run)
+    .fetch_all(db)
+    .await?;
+    assert_eq!(steps.len(), 1);
+    let (step, index, round) = &steps[0];
+    assert_eq!(*index, 0);
+    assert_eq!(round["tree"], "saved");
+    if blocked_check {
+        assert_eq!(step, "check");
+        assert_eq!(round["check"], "pending");
+        assert!(round["verdict"].is_null());
+    } else {
+        assert_eq!(step, "repair");
+        assert_eq!(round["verdict"], "changes_requested");
+    }
+    Ok(())
+}

@@ -8,7 +8,7 @@ import { pickModel, modelValue, keepUsual } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
-const { project, other, active, draft, question, stalled, socket, host, login, activity, releaseAnswer } = JSON.parse(json)
+const { project, standstill, other, active, draft, question, stalled, socket, host, login, activity, releaseAnswer } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
 const servers = []
 async function api(path, body, origin = local) {
@@ -91,6 +91,44 @@ page.on('request', req => {
     posts.push({ path: new URL(req.url()).pathname, body: req.postDataJSON() })
   }
 })
+
+async function checkStandstill() {
+  await page.goto(local + '/?project=' + project)
+  await trigger.click()
+  const questions = panel.getByRole('region', {name:'Questions for you'})
+  const card = questions.getByRole('group', {name:/unit 2 stopped/})
+  await card.waitFor()
+  const actions = card.getByRole('button')
+  assert.equal(await waiting.locator('.sig-n').innerText(), '1')
+  assert.match(await questions.locator('h3').innerText(), /Questions for you\s+1/)
+  for (const mode of ['Light', 'Dark']) {
+    await theme(mode)
+    for (const width of [1920, 390]) {
+      await fits(width)
+      assert.match(await card.innerText(), /Sprint #1 · unit 2 stopped · \d\d:\d\d UTC.*The invoice check ran out of disk space.*Unit 1 landed. Unit 3 waits for unit 2./s)
+      assert.deepEqual(await actions.allInnerTexts(), ['Go on with unit 2', 'Leave it out', 'Stop the sprint'])
+      assert.equal(await card.locator('button.primary,button:focus,[aria-pressed=true]').count(), 0)
+      const link = card.getByRole('link', {name:'Open work'})
+      assert.equal(await link.getAttribute('href'), '?project=' + project + '&review=' + standstill)
+      const path = (process.env.SF_SCREENSHOTS || 'target/screenshots') + '/standstill-' + width + '-' + mode + '.png'
+      await page.screenshot({path, animations:'disabled'})
+    }
+  }
+  // An answer already sent elsewhere: disable all three while sending,
+  // keep the refusal visible after the refresh removes the settled card.
+  await page.route('**/standstills/*/answer', async route => {
+    assert.equal(await card.locator('button:disabled').count(), 3)
+    const first = await route.fetch()
+    assert(first.ok())
+    await route.continue()
+  })
+  await actions.first().click()
+  await panel.getByRole('alert').filter({hasText:'already settled'}).waitFor()
+  await card.waitFor({state:'hidden'})
+  await page.waitForFunction(() => document.getElementById('question-count')?.textContent === '0 questions')
+  assert.deepEqual(issues, [])
+  console.log('✓ One counted standstill at both widths and themes; only the first answer counts')
+}
 
 async function checkIn() {
   await page.goto(local + '/?conversation=' + draft)
@@ -621,7 +659,8 @@ async function checkActivity({ question, pause, file, work, holds }) {
 }
 
 try {
-  if (activity) await checkActivity(activity)
+  if (standstill) await checkStandstill()
+  else if (activity) await checkActivity(activity)
   else await checkIn()
 } finally {
   await Promise.all([browser.close(), ...servers.map(server => server.close())])

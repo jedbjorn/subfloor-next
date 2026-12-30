@@ -171,7 +171,14 @@ export type CheckItem = CheckTurn & (
 )
 
 export type CheckGroup = 'questions' | 'active' | 'recent'
+export interface StandstillItem {
+  id: string; kind: string; since: string; href: string
+  what: string; why: string; meanwhile: string; passes_at?: string
+  buttons: Partial<Record<'go' | 'skip' | 'stop', string>>
+}
+
 export type CheckIn = Record<CheckGroup, CheckItem[]> & {
+  standstills?: StandstillItem[]
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
   exposures?: Exposure[]; refusals?: Refusal[]; cards?: WaitingCard[]
   /** Open questions, by the chat that asked. */
