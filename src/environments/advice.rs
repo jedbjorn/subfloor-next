@@ -71,7 +71,7 @@ pub(crate) async fn snapshot(app: &App, run: Uuid, grant: Uuid) -> Result<String
     let recent = sqlx::query_scalar::<_, Value>(
         "SELECT jsonb_build_object('run',r.id,'status',r.status,'kind',r.kind,
              'settings_match',r.machine_id=p.machine_id AND r.environment_revision=p.environment_revision
-                 AND r.dev=p.dev AND r.verify=p.verify)
+                 AND r.verify=p.verify)
          FROM runs r JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id
          WHERE c.project_id=$1 AND c.owner_login=$2 AND r.kind IN ('build','sprint') AND r.worktree<>''
          ORDER BY r.created_at DESC,r.id DESC LIMIT 3",

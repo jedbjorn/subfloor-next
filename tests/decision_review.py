@@ -149,10 +149,14 @@ def exercise(h, project, fresh, fake, key, submit):
     sql(f"""INSERT INTO decisions(project_id,author,body,status,accepted_by)
             SELECT '{pid}','local','Imported policy '||n,'active','local'
             FROM generate_series(1,25) n""")
-    high = one(file("Project priority."))
+    chat = file("Project priority.")
+    high = one(chat)
+    assert sql(f"""SELECT EXISTS(SELECT FROM decisions d JOIN runs r ON d.id=ANY(r.session_decisions)
+                   WHERE r.id='{chat['id']}' AND d.body='Project policy 6')""") == "t"
     assert "Project policy 6" in current() and "Feature policy" not in fake.seen[-1]["text"]
     approve(high)
     assert "Project policy 6" not in current() and "Project priority." in current()
+    assert submit("Continue after approval.")["context_stats"]["resumed"]
     top = one(file("Feature priority.", feature=feature["number"]))
     assert len(fake.numbers()) == 20 and "Project policy" not in fake.seen[-1]["text"]
     approve(top)

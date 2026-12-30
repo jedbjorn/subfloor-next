@@ -385,16 +385,17 @@ def continuity(url, pid):
     assert stats["compacted"]>0 and stats["budget"]==262144 and 65536<stats["bytes"]<=262144 and stats["omitted"]==0, stats
     assert "include tax" in compact["answer"] and "correction: use local tax rate" in compact["answer"]
     assert sql(f"SELECT length(answer) FROM runs WHERE conversation_id='{cid}' AND prompt='Step 2'")=="3007"
+    next_decision=request(url+"/decisions",{"body":"New rule on a warm session"})
     single=ask("require fresh. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
     assert single["context_stats"]["switched"] and "to codex (other)" in single["answer"]
-    # Relevance reordering and a newly published decision should update an
-    # existing session without repainting the full instruction prefix.
-    next_decision=request(url+"/decisions",{"body":"New rule on a warm session"})
+    assert "New rule on a warm session" in single["answer"]
+    # Neither a changed Later mark nor replacement replays this conversation.
+    sql(f"UPDATE decisions SET later=true,later_changed=clock_timestamp() WHERE id='{next_decision['id']}'")
     extra=ask("require resume. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
-    assert "New rule on a warm session" in extra["answer"] and "Subfloor. Role" not in extra["answer"]
+    assert "New rule on a warm session" not in extra["answer"] and "Subfloor. Role" not in extra["answer"]
     request(url+"/decisions",{"body":"Replacement rule","supersedes":next_decision["id"]})
-    clean=ask("require fresh",selection={**codex,"model":"other"},conversation_id=cid)
-    assert not clean["context_stats"]["resumed"]
+    warm=ask("require resume. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
+    assert warm["context_stats"]["resumed"] and "Replacement rule" not in warm["answer"]
     print("✓ 122 prior exchanges, exact resume, clean Codex ↔ Claude handoffs, same-provider switch, history paging and automatic compaction",flush=True)
 
 

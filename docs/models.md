@@ -145,7 +145,7 @@ For a cross-provider switch, open [Choose a lead](#choose-a-lead), pick the mode
 
 [DevOps](admin.md#give-devops-a-server-goal) is a separate server conversation. Choose any model you can use for the chat. The optional **Also use for new DevOps chats** setting applies on the next send. The host gives the agent a short replay of recent conversation and the available machine inventory. Project presets and project history stay separate.
 
-Open **Settings → General → Chat history** from the selected chat to inspect its last dispatch. The same panel is in **Global settings** under the Subfloor logo. Compatible native sessions resume with the next request and relevant new context such as decision updates. The panel shows whether the CLI reported native compaction and cached input tokens. See [Compact a long chat](#compact-a-long-chat). A cache hit depends on the provider.
+Open **Settings → General → Chat history** from the selected chat to inspect its last dispatch. The same panel is in **Global settings** under the Subfloor logo. Compatible native sessions resume with the next request. Recording, replacing, retiring or marking a decision **Later** does not restart the session or resend the decision list. A fresh session reads the current decisions. The panel shows whether the CLI reported native compaction and cached input tokens. See [Compact a long chat](#compact-a-long-chat). A cache hit depends on the provider.
 
 Upgrading to 0.3.0 can require a one-time clean handoff for an older session. The role instructions now include how to stop for an operator decision. Later compatible turns reuse the native thread. There is no fixed turn cutoff.
 
