@@ -114,6 +114,7 @@ struct Line {
     requires: Vec<i32>,
     state: String,
     waits: Option<String>,
+    ended_ms: Option<i64>,
     run: Option<Uuid>,
     status: Option<String>,
     reason: Option<String>,
@@ -139,7 +140,7 @@ struct Line {
 }
 
 const LINES: &str =
-    "SELECT w.id,w.unit,w.kind,w.requires,w.state,w.waits,r.id AS run,r.status,
+    "SELECT w.id,w.unit,w.kind,w.requires,w.state,w.waits,w.ended_ms,r.id AS run,r.status,
         coalesce(CASE WHEN r.delivery->>'stage' IN ('blocked','failed','stalled','changes_requested')
             THEN nullif(trim(r.delivery#>>'{rounds,-1,gaps}'),'') END,nullif(trim(r.progress),'')) AS reason,
         coalesce(r.status='blocked' AND (r.question IS NOT NULL OR r.delivery->>'stage'='escalated'),false) AS asks,
@@ -411,7 +412,7 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
     let standings: Vec<_> = lines.iter().map(|l| l.standing(&lines)).collect();
     let branch = plan.one_branch();
     let mut changed = false;
-    for ((line, now), before) in lines.iter().zip(&standings).zip(&before) {
+    for ((line, now), before) in lines.iter_mut().zip(&standings).zip(&before) {
         let waits = now.waits.as_deref().map(|w| {
             let short: String = w.chars().take(240).collect();
             short
@@ -421,7 +422,7 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
         }
         changed = true;
         // A unit's own account and trees come from its run once it has any.
-        sqlx::query(
+        line.ended_ms = sqlx::query_scalar(
             "UPDATE work_items w SET state=$2,waits=$3,
                 round=coalesce(jsonb_array_length(r.delivery->'rounds'),w.round),
                 conversation_id=coalesce(r.conversation_id,w.conversation_id),worktree=coalesce(nullif(r.worktree,''),w.worktree),
@@ -431,13 +432,16 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
                 summary=CASE WHEN r.status='verified' THEN r.answer ELSE w.summary END,
                 developer=coalesce(r.delivery#>'{rounds,0,developer}',w.developer),
                 started_ms=coalesce(w.started_ms,run_ms(r.started_at)),
-                ended_ms=CASE WHEN $2 IN ('done','stopped') THEN coalesce(w.ended_ms,run_ms(clock_timestamp())) END
-             FROM work_items i LEFT JOIN runs r ON r.id=i.unit_run WHERE w.id=$1 AND i.id=w.id",
+                ended_ms=CASE WHEN $2 IN ('done','stopped') THEN coalesce(w.ended_ms,
+                    CASE WHEN $2='stopped' AND r.status<>'verified' THEN run_ms(r.finished_at) END,
+                    run_ms(clock_timestamp())) END
+             FROM work_items i LEFT JOIN runs r ON r.id=i.unit_run WHERE w.id=$1 AND i.id=w.id
+             RETURNING w.ended_ms",
         )
         .bind(line.id)
         .bind(now.state)
         .bind(&waits)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
     }
     let ready = |l: &&Line| {
@@ -574,7 +578,7 @@ async fn ask(
         .await?
         .filter(|_| same);
     let Some(answer) = answer else {
-        raise_unit(tx, id, lines, unit, why, branch, &what).await?;
+        raise_unit(tx, id, lines, line, why, branch, &what).await?;
         return Ok(Some(vec![]));
     };
     let mut save = sqlx::Acquire::begin(&mut **tx).await?;
@@ -585,7 +589,7 @@ async fn ask(
         }
         Err(error) => {
             save.rollback().await?;
-            raise_unit(tx, id, lines, unit, &super::reason(&error), branch, &what).await?;
+            raise_unit(tx, id, lines, line, &super::reason(&error), branch, &what).await?;
             Ok(Some(vec![]))
         }
     }
@@ -595,11 +599,12 @@ async fn raise_unit(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     lines: &[Line],
-    unit: i32,
+    line: &Line,
     why: &str,
     branch: bool,
     what: &str,
 ) -> Result<()> {
+    let unit = line.unit;
     let needs: Vec<_> = lines
         .iter()
         .map(|l| (l.unit, l.requires.as_slice()))
@@ -631,7 +636,9 @@ async fn raise_unit(
     if skip && !waiting.is_empty() {
         meanwhile += " Leaving it out leaves them out too.";
     }
-    let card = STOPPED_UNIT.card(what, why, &meanwhile).unit(unit, skip);
+    let card = STOPPED_UNIT
+        .card(what, why, &meanwhile)
+        .unit(unit, skip, line.ended_ms);
     standstill::raise(tx, id, card).await?;
     Ok(())
 }
@@ -1166,6 +1173,7 @@ mod tests {
             requires: requires.to_vec(),
             state: "pending".into(),
             waits: None,
+            ended_ms: None,
             run: status.map(|_| Uuid::nil()),
             status: status.map(str::to_owned),
             reason: None,

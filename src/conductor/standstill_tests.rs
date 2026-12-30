@@ -341,8 +341,8 @@ async fn stopped_unit(app: &App, action: &str, blocked_check: bool) -> Result<()
         }]);
     }
     let run: Uuid = sqlx::query_scalar(
-        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery,sprint_run,sprint_item)
-         SELECT c.id,'build','Unit','Local','true','blocked',$1,w.run_id,w.id
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery,sprint_run,sprint_item,finished_at)
+         SELECT c.id,'build','Unit','Local','true','blocked',$1,w.run_id,w.id,'2026-01-01 04:44:12.345+00'
          FROM work_items w, conversations c WHERE c.title='Unit' AND w.unit=2 RETURNING id",
     ).bind(unit).fetch_one(db).await?;
     sqlx::query("UPDATE work_items SET unit_run=$1 WHERE unit=2")
@@ -358,6 +358,21 @@ async fn stopped_unit(app: &App, action: &str, blocked_check: bool) -> Result<()
     let cards = standstill::list(db, "tester").await?;
     assert_eq!(cards.len(), 1);
     let card = &cards[0];
+    // Unit 1 kept the sprint busy long after unit 2 stopped.
+    let (progress, same_time): (String, bool) = sqlx::query_as(
+        "SELECT r.progress,s.since=u.finished_at FROM runs r
+         JOIN standstills s ON s.subject=r.id JOIN runs u ON u.sprint_run=r.id
+         WHERE r.id=$1 AND s.state='open'",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?;
+    assert!(
+        progress.ends_with("unit 2 stopped · 04:44 UTC"),
+        "{progress}"
+    );
+    assert_eq!(card["what"], progress);
+    assert!(same_time);
     if !blocked_check {
         assert_eq!(card["why"], "Add the missing note.");
     }

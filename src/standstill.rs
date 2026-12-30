@@ -64,6 +64,7 @@ pub(crate) struct Card<'a> {
     why: &'a str,
     meanwhile: &'a str,
     buttons: [Option<String>; 3],
+    since_ms: Option<i64>,
     passes_after: Option<f64>,
 }
 
@@ -75,13 +76,15 @@ impl Kind {
             why,
             meanwhile,
             buttons: self.buttons.map(|b| b.map(str::to_owned)),
+            since_ms: None,
             passes_after: None,
         }
     }
 }
 
 impl Card<'_> {
-    pub(crate) fn unit(mut self, number: i32, leave_out: bool) -> Self {
+    pub(crate) fn unit(mut self, number: i32, leave_out: bool, ended_ms: Option<i64>) -> Self {
+        self.since_ms = ended_ms;
         self.buttons[0] = self.buttons[0]
             .as_ref()
             .map(|b| b.replace("{unit}", &number.to_string()));
@@ -137,9 +140,9 @@ pub(crate) async fn raise(tx: &mut Tx<'_>, run: Uuid, card: Card<'_>) -> Result<
     let raised = sqlx::query_as::<_, (Uuid,String)>(
         "INSERT INTO standstills AS s
             (subject,kind,run_id,project_id,owner_login,audience,href,previous_progress,
-             what,why,meanwhile,go_label,skip_label,stop_label,wait_seconds,passes_at)
+             what,why,meanwhile,go_label,skip_label,stop_label,wait_seconds,passes_at,since)
          SELECT $1,$2,$1,$3,$4,'personal',$5,$6,$7,$8,$9,$10,$11,$12,$13,
-             now()+$14::float8*interval '1 second'
+             now()+$14::float8*interval '1 second',coalesce(to_timestamp($15::bigint/1000.0),clock_timestamp())
          WHERE NOT coalesce((SELECT applied_at IS NULL OR
                      (answer='go' AND answered_at+wait_seconds*interval '1 second'>now())
              FROM standstills WHERE subject=$1 AND kind=$2 AND state='answered'
@@ -153,7 +156,7 @@ pub(crate) async fn raise(tx: &mut Tx<'_>, run: Uuid, card: Card<'_>) -> Result<
         .bind(run).bind(card.kind.name).bind(project).bind(login).bind(href).bind(progress)
         .bind(card.what).bind(card.why).bind(card.meanwhile).bind(go).bind(skip).bind(stop)
         .bind(card.kind.wait.filter(|_|card.passes_after.is_none()).map(secs))
-        .bind(card.passes_after.map(secs)).fetch_optional(&mut **tx).await?;
+        .bind(card.passes_after.map(secs)).bind(card.since_ms).fetch_optional(&mut **tx).await?;
     let Some((id, line)) = raised else {
         return Ok(None);
     };
@@ -301,7 +304,7 @@ mod tests {
             "The disk filled up.",
             "Other projects continue.",
         )
-        .unit(2, true)
+        .unit(2, true, None)
     }
 
     #[test]
@@ -371,7 +374,7 @@ mod tests {
         assert!(open(&mut tx, run, &STOPPED_UNIT).await?);
         let changed = STOPPED_UNIT
             .card("Unit 2 stopped", "No space.", "Unit 3 waits.")
-            .unit(2, false);
+            .unit(2, false, Some(0));
         assert_eq!(raise(&mut tx, run, changed).await?, Some(id));
         tx.commit().await?;
         let cards = list(&db, "tester").await?;
