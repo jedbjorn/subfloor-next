@@ -172,10 +172,7 @@ fn plain(text: &str) -> String {
 
 /// Build the stored report from the agent's answer and what the host saw.
 pub(crate) fn build(answer: &str, seen: &[Seen]) -> Built {
-    crate::vault::detect::seen(
-        crate::vault::detect::At::new("research", crate::vault::detect::Direction::Model),
-        answer,
-    );
+    // The runner already scanned the raw answer in the research run's scope.
     let answer = scrub::scrub(answer);
     let (body, listed) = split(&answer);
     let mut sources = Vec::new();

@@ -8,6 +8,7 @@ import secrets
 import select
 import subprocess
 import time
+import uuid
 from pathlib import Path
 
 FIXED = "[redacted secret]"
@@ -92,7 +93,11 @@ def check(h, project, fresh):
 
     # A check log: removed as before, a finding from command output.
     repo = Path(project["path"])
-    (repo / "secret.txt").write_text(check_key + "\n")
+    marker = f"{uuid.uuid4()}/failed/1234567890.123456"
+    job = f"build/{uuid.uuid4()}/15"
+    every.extend([marker, job])
+    (repo / "secret.txt").write_text(
+        f"{check_key}\nAssertionError: {{'board': {{'token': '{marker}'}}}}\njob_token={job}\n")
     git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "core.hooksPath=/dev/null"]
     subprocess.run(git + ["add", "secret.txt"], cwd=repo, check=True)
     subprocess.run(git + ["commit", "-qm", "fixture secret"], cwd=repo, check=True)
@@ -105,6 +110,11 @@ def check(h, project, fresh):
     absent(rows(built), vault_values, "check row")
     f = finding(entry("Check key"))
     assert any(p["direction"] == "command" and p["surface"] == "check" for p in f["places"]), f["places"]
+    job_warning = finding(lambda x: x["places"][0].get("pattern", {}).get("key") == "job_token")
+    assert len([x for x in findings() if x.get("rule") == "password or token assignment"]) == 1
+    log = api("exposure/exceptions")
+    absent(json.dumps(log), every, "exceptions API")
+    assert len(log) == 1 and log[0]["builtin"] == "Board marker" and log[0]["count"] == 1
     current = next(p for p in api("state?project=" + pid)["projects"] if p["id"] == pid)
     api(url, {**current, "verify": h.CHECK})
     print("✓ A vault value in a check log is removed as before and is a command output finding", flush=True)
@@ -197,6 +207,8 @@ def check(h, project, fresh):
     assert [x["id"] for x in theirs] == [mine["id"]], theirs
     assert findings(remote=MEMBER) == []
     api(f"exposure/{mine['id']}/handle", {}, remote=MEMBER, status=404)
+    api(f"exposure/{mine['id']}/except", {}, remote=MEMBER, status=404)
+    api(f"exposure/{answer['id']}/except", {}, status=404)
     api(f"exposure/{answer['id']}/handle", {}, remote=h.USER, status=404)
     print("✓ A member sees only findings from their own chats and cannot handle another's", flush=True)
 
@@ -208,13 +220,32 @@ def check(h, project, fresh):
     subprocess.run(["node", "tests/exposure.mjs", str(h.port), "handled",
                     json.dumps({"project": pid})], check=True, timeout=180)
 
+    # The browser removed the custom exception. Add it back and print both
+    # matches once in a failing named check. Its reports aren't new sightings.
+    api(f"exposure/{job_warning['id']}/except", {})
+    env = url + "/environments"
+    target = next(e for e in api(env)["environments"] if e["id"] == project["machine_id"])
+    api(env, {"action": "configure", "id": target["id"], "revision": target["settings_revision"],
+              "verify": h.CHECK, "packs": target["packs"], "activate": True,
+              "named_checks": [{"label": "Fail", "script": "cat secret.txt; exit 1"}]})
+    failed = h.wait_for(api(url + "/runs", {"kind": "build", "prompt": "Fix arithmetic"}), "failed", timeout=60)
+    assert [step["status"] for step in failed["checks"]] == ["passed", "failed"]
+    assert finding(entry("Check key"), 2)["places"][0]["run"] == failed["id"]
+    log = api("exposure/exceptions")
+    assert len(log) == 2
+    for rule in log:
+        matches = api(f"exposure/exceptions/{rule['id']}/matches")
+        expected = [failed["id"], built["id"]] if rule["builtin"] else [failed["id"]]
+        assert rule["count"] == len(expected) and [m["run"] for m in matches] == expected
+    print("✓ History counts each printed match once, not its copies in check reports", flush=True)
+
     # No stored row, log line or response carries a value. The person's own
     # message is kept as sent (as before), so it and the shapes the agent wrote
     # are checked in the findings tables, the log and the API only.
     pg = {**h.env, "PGHOST": str(h.state / "pg"), "PGDATABASE": "postgres"}
     dump = subprocess.check_output(["pg_dump"], env=pg, text=True)
     absent(dump, vault_values, "database dump")
-    tables = subprocess.check_output(["pg_dump", "-t", "exposure_findings", "-t", "exposure_gaps"],
+    tables = subprocess.check_output(["pg_dump", "-t", "exposure_*"],
                                      env=pg, text=True)
     absent(tables, every, "findings tables")
     assert tables.count("\n") > 5
