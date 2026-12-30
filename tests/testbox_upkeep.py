@@ -44,19 +44,25 @@ exec /usr/bin/find "$1" -xdev -type d -printf "$dirs" -o -printf "$files"
             assert lines[-1] == "done\tok"
             return {line for line in lines if line.startswith(("path\t", "cred\t"))}
 
-        stamps = [root / "var/lib/systemd/timers/stamp-fwupd-refresh.timer", root / "var/cache/fwupd/devices.json"]
+        timers = root / "var/lib/systemd/timers"
+        firmware = timers / "stamp-fwupd-refresh.timer"
+        shadow = timers / "stamp-shadow.timer"
+        devices = root / "var/cache/fwupd/devices.json"
+        stamps = [firmware, shadow, devices]
         for path in stamps:
-            path.parent.mkdir(parents=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.parent.chmod(0o755)
             path.touch()
             path.chmod(0o644)
-        stamps[0].parent.parent.chmod(0o755)
+        timers.parent.chmod(0o755)
         before = inventory()
-        stamps[0].touch()
-        replacement = stamps[1].with_suffix(".new")
+        shadow.touch()  # Arch's midnight shadow timer
+        assert inventory() == before
+        firmware.touch()
+        replacement = devices.with_suffix(".new")
         replacement.touch()
         replacement.chmod(0o644)
-        replacement.replace(stamps[1])
+        replacement.replace(devices)
         assert inventory() == before
         assert inventory("1000:0") != before and inventory("0:1000") != before
         for path in stamps:
@@ -139,6 +145,7 @@ fi
         root / "var/lib/fwupd/metadata/lvfs/firmware.xml.zst.jcat",
     ]
     existing_stamps = [
+        stamp.with_name("stamp-shadow.timer"),
         stamp.with_name("stamp-fstrim.timer"),
         stamp.with_name("stamp-apt-daily-upgrade.timer"),
         stamp.with_name("stamp-man-db.timer"),

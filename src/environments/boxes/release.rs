@@ -389,7 +389,7 @@ pub(super) async fn interrupted(app: &App, project: Uuid, repo: &Path) {
     // Simulate process loss after admission. The lease is already gone
     // by the time release recovery runs.
     held.release().await;
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(Duration::from_secs(90), async {
         while sqlx::query_scalar("SELECT EXISTS(SELECT FROM box_leases WHERE release_id=$1)")
             .bind(release)
             .fetch_one(&app.db)

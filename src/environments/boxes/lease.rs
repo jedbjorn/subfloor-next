@@ -953,6 +953,23 @@ async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sq
     Ok(())
 }
 
+pub(super) fn findings(reason: &str, residue: &[String], credentials: &[String]) -> Value {
+    // Cron entries and Serve configuration contain values, not just names.
+    let shown: Vec<_> = residue
+        .iter()
+        .take(100)
+        .map(|line| {
+            if line.starts_with("cron ") || line.starts_with("tailscale serve ") {
+                return line.split(':').next().unwrap();
+            }
+            line.as_str()
+        })
+        .collect();
+    json!({"reason":reason,"residue":shown,
+        "more":residue.len().saturating_sub(100),
+        "credentials":credentials.iter().take(20).collect::<Vec<_>>()})
+}
+
 /// Withhold the box for host repair or owner review. Preserve any active
 /// legacy cleanup turn. Residue lines are bounded and omit values.
 async fn look(
@@ -964,9 +981,12 @@ async fn look(
     note: Option<&str>,
     ending: Option<&str>,
 ) -> sqlx::Result<()> {
-    let shown: Vec<_> = residue.iter().take(100).collect();
-    let look = json!({"reason":reason,"residue":shown,"more":residue.len().saturating_sub(100),
-        "credentials":credentials.iter().take(20).collect::<Vec<_>>(),"note":note,"ending":ending});
+    let mut look = findings(reason, residue, credentials);
+    look["note"] = json!(note);
+    look["ending"] = json!(ending);
+    if ending.is_some() && credentials.is_empty() {
+        look["retry_minutes"] = json!(1);
+    }
     let result = if reason == "changes" { "left" } else { reason };
     sqlx::query(
         "UPDATE test_boxes SET state='needs_look',look=$2||jsonb_build_object('at',extract(epoch FROM now())::bigint)
@@ -1006,52 +1026,118 @@ pub(crate) async fn finish_probe(app: &App, guest: Option<Claim>) -> anyhow::Res
     Ok(())
 }
 
-const SESSION_SETTLE: Duration = Duration::from_secs(15);
-
-fn session_start_only(residue: &[String]) -> bool {
-    !residue.is_empty()
-        && residue.iter().all(|line| {
-            matches!(
-                line.as_str(),
-                "unit added: user at-spi-dbus-bus.service running"
-                    | "unit added: user dbus.service running"
-                    | "unit added: user dbus-broker.service running"
-            )
-        })
+struct Inspection {
+    after: Fingerprint,
+    residue: Vec<String>,
+    credentials: Vec<String>,
 }
 
-/// Persist the one grace period under the claim so a restart or the
-/// borrower's cleanup round cannot grant another one for this lease.
-async fn start_session_settle(db: &sqlx::PgPool, lease: Uuid) -> sqlx::Result<bool> {
-    let saved = sqlx::query(&format!(
-        "INSERT INTO box_events(machine_id,kind,lease_id,run_id,request_key,project_id,login)
-         SELECT x.machine_id,'settling_session',x.id,x.run_id,x.request_key,x.project_id,x.login
-         FROM box_leases x JOIN test_boxes b USING(machine_id)
-         WHERE x.id=$1 AND x.phase='releasing' AND b.live AND b.reset='rolling'
-           AND x.residue IS NULL AND NOT {UNCERTAIN}
-           AND NOT EXISTS(SELECT FROM box_events WHERE machine_id=x.machine_id
-                          AND lease_id=x.id AND kind='settling_session')
-           AND CASE WHEN x.release_id IS NOT NULL THEN coalesce((
-               SELECT a.action='test' AND a.state='exited' AND a.code=0
-               FROM box_release_actions a WHERE a.lease_id=x.id AND a.release_id=x.release_id
-               ORDER BY a.id DESC LIMIT 1
-           ),false) ELSE coalesce((
-               SELECT c.state='exited' AND c.exit_code=0 FROM machine_commands c
-               WHERE c.machine_id=x.machine_id AND c.run_id=x.run_id AND c.started_at>=x.taken_at
-                 AND c.command NOT IN ('Send checkout','Send check candidate')
-               ORDER BY c.id DESC LIMIT 1
-           ),false) END",
-    ))
-    .bind(lease)
-    .execute(db)
-    .await?;
-    Ok(saved.rows_affected() == 1)
+impl Inspection {
+    fn reason(&self) -> &'static str {
+        if self.credentials.is_empty() {
+            "changes"
+        } else {
+            "credentials"
+        }
+    }
 }
 
-/// Release a lease already marked `releasing`: remove what the host put on
-/// the box, fingerprint again, compare and settle. A failed fingerprint
-/// withholds the box. A narrow, successful observation can warrant one
-/// later comparison after the guest's SSH session has had time to stop.
+/// Retry only host cleanup and observation, never the borrower's command.
+async fn inspect(
+    app: &App,
+    machine: Uuid,
+    w: &Work,
+    before: Option<&Fingerprint>,
+) -> sqlx::Result<Result<Inspection, &'static str>> {
+    if tidy(app, machine, &w.target, w.project).await?.is_some()
+        && tidy(app, machine, &w.target, w.project).await?.is_some()
+    {
+        return Ok(Err(STAGING));
+    }
+    let after = match transport::fingerprint(&w.target).await {
+        Ok(fp) => fp,
+        Err(_) => match transport::fingerprint(&w.target).await {
+            Ok(fp) => fp,
+            Err(_) => return Ok(Err(NO_ANSWER)),
+        },
+    };
+    let process_check = w.uncertain
+        && (before.is_some_and(transport::quiescence_supported)
+            || transport::quiescence_supported(&after));
+    let mut residue = match before {
+        Some(b)
+            if !w.uncertain && transport::Update::updated_in_place(&w.target, b, &after).await =>
+        {
+            vec![]
+        }
+        Some(b) if w.uncertain && !process_check => transport::diff(b, &after),
+        Some(b) => transport::rolling_diff(b, &after),
+        None => vec!["The pre-run inventory is missing.".to_owned()],
+    };
+    // A stopped run is not itself residue. Check for surviving work where
+    // supported; elsewhere use the owner's strict inventory comparison.
+    let stopped = w.ending.as_deref() == Some(Ending::RunEnded.as_str());
+    if (process_check && !transport::quiescent(&w.target).await)
+        || (w.uncertain && !process_check && !stopped)
+    {
+        residue.push(UNKNOWN.to_owned());
+    }
+    if let Some(gap) = super::manage::setup_gap(&after) {
+        residue.push(gap.to_owned());
+    }
+    let scrub = |lines: Vec<String>| {
+        lines
+            .into_iter()
+            .map(crate::vault::scrub::scrub_owned)
+            .collect()
+    };
+    Ok(Ok(Inspection {
+        residue: scrub(residue),
+        credentials: scrub(transport::credentials(&after)),
+        after,
+    }))
+}
+
+/// Keep the claim during the quiet intervals: a new connection starts
+/// the guest's session shutdown timer over again. Give a live borrower
+/// its cleanup round after the second look, before the final minute check.
+async fn inspect_return(
+    app: &App,
+    machine: Uuid,
+    w: &Work,
+    voluntary: bool,
+) -> sqlx::Result<Result<Inspection, &'static str>> {
+    let before: Option<Fingerprint> = w
+        .before
+        .clone()
+        .and_then(|b| serde_json::from_value(b).ok());
+    let mut result = inspect(app, machine, w, before.as_ref()).await?;
+    for seconds in [15, 45] {
+        let Ok(found) = &result else { break };
+        if found.residue.is_empty()
+            || !found.credentials.is_empty()
+            || (seconds == 45 && voluntary && !w.round_done)
+        {
+            break;
+        }
+        let mut detail = findings(found.reason(), &found.residue, &found.credentials);
+        detail["seconds"] = json!(seconds);
+        event(
+            app,
+            machine,
+            "settling_session",
+            Some(w.lease),
+            w.run,
+            detail,
+        )
+        .await;
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
+        result = inspect(app, machine, w, before.as_ref()).await?;
+    }
+    Ok(result)
+}
+
+/// Release a lease already marked `releasing` under the physical guest claim.
 pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Result<Released> {
     let machine = claim.0;
     let _exclusive = activity(machine).write_owned().await;
@@ -1068,76 +1154,34 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
         return release_snapshot(app, machine, &w).await;
     }
     let ending = w.ending.as_deref();
-    if tidy(app, machine, &w.target, w.project).await?.is_some() {
-        look(app, machine, "changes", &[], &[], Some(STAGING), ending).await?;
-        finish(app, machine, &w, "needs_look").await?;
-        return Ok(Released::NeedsLook);
-    }
-    let before: Option<Fingerprint> = w
-        .before
-        .clone()
-        .and_then(|b| serde_json::from_value(b).ok());
-    let mut settled = false;
-    let after = loop {
-        // Each fingerprint independently checks the live tag and peer.
-        let Ok(observed) = transport::fingerprint(&w.target).await else {
+    let found = match inspect_return(app, machine, &w, voluntary).await? {
+        Ok(found) => found,
+        Err(message) => {
+            let reason = if message == STAGING {
+                "changes"
+            } else {
+                "unreachable"
+            };
             look(
                 app,
                 machine,
-                "unreachable",
+                reason,
+                &[message.into()],
                 &[],
-                &[],
-                w.note.as_deref(),
+                Some(message),
                 ending,
             )
             .await?;
             finish(app, machine, &w, "needs_look").await?;
             return Ok(Released::NeedsLook);
-        };
-        if settled
-            || w.uncertain
-            || w.round_done
-            || w.platform != "linux"
-            || super::manage::setup_gap(&observed).is_some()
-            || !transport::credentials(&observed).is_empty()
-            || !before.as_ref().is_some_and(|baseline| {
-                baseline.get("os") == observed.get("os")
-                    && baseline.get("access") == observed.get("access")
-                    && baseline.get("limit") == observed.get("limit")
-                    && transport::credentials(baseline).is_empty()
-                    && session_start_only(&transport::rolling_diff(baseline, &observed))
-            })
-            || !start_session_settle(&app.db, w.lease).await?
-        {
-            break observed;
         }
-        settled = true;
-        tokio::time::sleep(SESSION_SETTLE).await;
     };
-    // Box observations, never values; still scrubbed like any box output.
-    let scrub = |lines: Vec<String>| -> Vec<String> {
-        lines
-            .into_iter()
-            .map(crate::vault::scrub::scrub_owned)
-            .collect()
-    };
-    let mut residue = match before.as_ref() {
-        Some(b)
-            if !w.uncertain && transport::Update::updated_in_place(&w.target, b, &after).await =>
-        {
-            Vec::new()
-        }
-        Some(b) if w.uncertain => scrub(transport::diff(b, &after)),
-        Some(b) => scrub(transport::rolling_diff(b, &after)),
-        None => vec!["The pre-run inventory is missing.".to_owned()],
-    };
-    if w.uncertain {
-        residue.push(UNKNOWN.to_owned());
-    }
-    if let Some(gap) = super::manage::setup_gap(&after) {
-        residue.push(gap.to_owned());
-    }
-    let credentials = scrub(transport::credentials(&after));
+    let reason = found.reason();
+    let Inspection {
+        after,
+        residue,
+        credentials,
+    } = found;
     match rules::settle(
         !residue.is_empty(),
         !credentials.is_empty(),
@@ -1159,9 +1203,11 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
             Ok(Released::Clean)
         }
         Settle::ReturnToAgent => {
+            let mut detail = findings(reason, &residue, &credentials);
             let mut lines = residue;
             lines.extend(credentials.iter().map(|c| format!("saved credential: {c}")));
             lines.truncate(100);
+            detail["items"] = json!(lines.len());
             sqlx::query(
                 "UPDATE box_leases SET phase='cleanup',residue=$2,ending=NULL,
                     until=greatest(until,now()+make_interval(mins=>$3)) WHERE id=$1",
@@ -1171,24 +1217,11 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
             .bind(rules::CLEANUP_MINUTES as i32)
             .execute(&app.db)
             .await?;
-            event(
-                app,
-                machine,
-                "returned",
-                Some(w.lease),
-                w.run,
-                json!({"items":lines.len()}),
-            )
-            .await;
+            event(app, machine, "returned", Some(w.lease), w.run, detail).await;
             app.changed();
             Ok(Released::Returned(lines))
         }
         Settle::NeedsLook => {
-            let reason = if credentials.is_empty() {
-                "changes"
-            } else {
-                "credentials"
-            };
             look(
                 app,
                 machine,
@@ -1210,19 +1243,17 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
 }
 
 pub(super) async fn finish(app: &App, machine: Uuid, w: &Work, result: &str) -> sqlx::Result<()> {
-    event(
-        app,
-        machine,
-        "released",
-        Some(w.lease),
-        w.run,
-        json!({"result":result,"ending":w.ending,"uncertain":w.uncertain}),
-    )
-    .await;
     sqlx::query(
-        "WITH ended AS (DELETE FROM box_leases WHERE id=$1
-            RETURNING request_id,machine_id,retry_tool,
-                retry_tool IS NOT NULL AND $2 AND $3 IN ('clean','reset') AS resume)
+        "WITH ended AS (DELETE FROM box_leases WHERE id=$1 AND machine_id=$5
+            RETURNING id,request_id,machine_id,retry_tool,run_id,request_key,project_id,login,ending,
+                retry_tool IS NOT NULL AND $2 AND $3 IN ('clean','reset') AS resume
+        ), recorded AS (
+            INSERT INTO box_events(machine_id,kind,lease_id,run_id,request_key,project_id,login,detail)
+            SELECT e.machine_id,'released',e.id,e.run_id,e.request_key,e.project_id,e.login,
+                jsonb_build_object('result',$3::text,'ending',e.ending,'uncertain',$4::boolean)
+                || CASE WHEN $3='needs_look' THEN coalesce(b.look - 'note' - 'retry_minutes','{}')
+                        ELSE '{}' END
+            FROM ended e JOIN test_boxes b USING(machine_id))
         UPDATE box_queue q SET
           status=CASE WHEN status='preparing' THEN 'waiting' WHEN e.resume THEN 'blocked'
                       WHEN $2 THEN 'finished' ELSE 'cancelled' END,
@@ -1236,6 +1267,8 @@ pub(super) async fn finish(app: &App, machine: Uuid, w: &Work, result: &str) -> 
     .bind(w.lease)
     .bind(w.run_alive)
     .bind(result)
+    .bind(w.uncertain)
+    .bind(machine)
     .execute(&app.db)
     .await?;
     app.changed();
