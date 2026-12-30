@@ -222,7 +222,7 @@ def review(prompt):
     if prompt.startswith("Subfloor. Role REV. Liberty check."):
         import fixture_yolo
         return fixture_yolo.check(prompt)
-    if prompt.startswith("Subfloor. Role DEV. Verification."):
+    if prompt.startswith("Subfloor. Role REV. Verification."):
         import fixture_verify
         return fixture_verify.verify(prompt)
     scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
@@ -369,6 +369,10 @@ def review(prompt):
         assert scope["accepted_updates_in_order"] == ["Keep the decimal behavior", "include fractions and finish now"]
     if "REV_DECISION" in prompt:
         assert "Use exact decimals" in scope["project_decisions"]
+    if "REV_CURRENT_DECISIONS" in prompt:
+        current = scope["project_decisions"]
+        assert "Updated decimal handling" in current and "Use cents on receipts" in current
+        assert "New rule while queued" not in current and "Receipt policy 1." not in current
     if "REV_GUEST" in prompt:
         assert Path.home().parent.name == "profiles"
     if "REV_WAIT" in prompt:
@@ -490,7 +494,10 @@ def repair(prompt):
         assert not evidence["drive"]["passed"] and "Calculator / Original" in evidence["drive"]["log"]
         assert "Fix the live result" in prompt
     if "REV_DECISION" in prompt:
-        assert "Use exact decimals" in prompt
+        if "Continue this conversation:" in prompt:
+            assert "project_decisions" not in prompt and "Use exact decimals" not in prompt
+        else:
+            assert "Use exact decimals" in prompt
     assert "a + b" in Path("calculator.py").read_text()
     if "REV_REVERT" in prompt:
         Path("calculator.py").write_text("def add(a, b):\n    return a - b\n")

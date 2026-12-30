@@ -54,6 +54,12 @@ def correct(prompt, scope, tree):
     """PLN's correction of a spec that eight review rounds did not get past."""
     assert ON in prompt and "candidate/ is read-only" in prompt and Path("changes.patch").is_file()
     history = json.loads(prompt.split("\nReview history: ")[1].splitlines()[0])
+    if "VERIFY_RESPEC" in scope["assignment"]:
+        assert history[-1]["assessment"]["verdict"] == "approved"
+        assert "failed" in [c["result"] for c in history[-1]["used"]["criteria"]]
+        assert "REV approved this candidate, but it failed when used" in prompt
+        return json.dumps({"tree": tree, "spec": "# Keep the note\n\nOne visible note is enough. SPEC_FIXED",
+                           "changes": "A visible note is enough; the requested note format was not achievable."})
     assert len(history) >= 8 and history[-1]["assessment"]["verdict"] == "changes_requested"
     if "SPEC_HOPELESS" in scope["assignment"]:
         return json.dumps({"tree": tree, "spec": "", "changes": "The person has to say which tests they want."})

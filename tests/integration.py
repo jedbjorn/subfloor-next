@@ -385,16 +385,17 @@ def continuity(url, pid):
     assert stats["compacted"]>0 and stats["budget"]==262144 and 65536<stats["bytes"]<=262144 and stats["omitted"]==0, stats
     assert "include tax" in compact["answer"] and "correction: use local tax rate" in compact["answer"]
     assert sql(f"SELECT length(answer) FROM runs WHERE conversation_id='{cid}' AND prompt='Step 2'")=="3007"
+    next_decision=request(url+"/decisions",{"body":"New rule on a warm session"})
     single=ask("require fresh. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
     assert single["context_stats"]["switched"] and "to codex (other)" in single["answer"]
-    # Relevance reordering and a newly published decision should update an
-    # existing session without repainting the full instruction prefix.
-    next_decision=request(url+"/decisions",{"body":"New rule on a warm session"})
+    assert "New rule on a warm session" in single["answer"]
+    # Neither a changed Later mark nor replacement replays this conversation.
+    sql(f"UPDATE decisions SET later=true,later_changed=clock_timestamp() WHERE id='{next_decision['id']}'")
     extra=ask("require resume. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
-    assert "New rule on a warm session" in extra["answer"] and "Subfloor. Role" not in extra["answer"]
+    assert "New rule on a warm session" not in extra["answer"] and "Subfloor. Role" not in extra["answer"]
     request(url+"/decisions",{"body":"Replacement rule","supersedes":next_decision["id"]})
-    clean=ask("require fresh",selection={**codex,"model":"other"},conversation_id=cid)
-    assert not clean["context_stats"]["resumed"]
+    warm=ask("require resume. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
+    assert warm["context_stats"]["resumed"] and "Replacement rule" not in warm["answer"]
     print("✓ 122 prior exchanges, exact resume, clean Codex ↔ Claude handoffs, same-provider switch, history paging and automatic compaction",flush=True)
 
 
@@ -1572,6 +1573,15 @@ def background(project):
     request("jobs/"+str(first["id"]),remote=USER,status=404)
     request(f"jobs/{first['id']}/kill",{},remote=USER,status=404)
     assert not request(url+"/jobs",remote=USER)["jobs"]
+    # The suite's private network and its fixture agent's sandbox see only
+    # the job's filesystem, not the running server or the other project.
+    other=repo.parent/"fresh"
+    assert state.is_dir() and other.is_dir()
+    nested=start("unshare","-rn","bwrap","--dev-bind","/","/","sh","-ec",
+                 'test -f calculator.py; test ! -e "$1"; test ! -e "$2"; test ! -e "$3"',
+                 "sh",state,other,ROOT/"target/debug/subfloord")
+    check(nested,"succeeded")
+    print("✓ A job starts a nested sandbox without exposing the server, state or another project",flush=True)
     i=start("sh","-ec","test -z \"$SF_STATE$SF_DATABASE_URL\"; test ! -f /etc/shadow; head -c 90000 /dev/zero; echo last-line; exit 7")
     assert sc("wait",i,"--for",8,status=1)["exit_code"]==7
     tail=sc("tail",i,"--lines",1)

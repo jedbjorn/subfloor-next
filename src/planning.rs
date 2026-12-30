@@ -649,6 +649,31 @@ pub(crate) async fn save_flag_in(tx: &mut Tx<'_>, pid: Uuid, f: Flag) -> Api<Uui
     Ok(id)
 }
 
+// Compare just what the launch form shows, under the same project lock as
+// snapshot(). Flags and decisions come from current records at launch.
+pub(crate) async fn check_scope(tx: &mut Tx<'_>, pid: Uuid, id: Uuid, expected: &Value) -> Api<()> {
+    let matches = sqlx::query_scalar::<_, bool>(
+        "SELECT $3::jsonb=jsonb_build_object(
+            'title',f.title,'summary',f.summary,'criteria',f.criteria,
+            'specs',coalesce((SELECT jsonb_object_agg(d.id,d.revision) FROM documents d
+                WHERE d.feature_id=f.id AND d.kind='spec' AND NOT d.retired AND NOT d.frozen),'{}'),
+            'blockers',coalesce((SELECT jsonb_object_agg(b.id,b.title) FROM feature_blockers x
+                JOIN features b ON b.id=x.blocker_id WHERE x.feature_id=f.id AND b.status<>'shipped'),'{}'))
+         FROM features f WHERE f.project_id=$1 AND f.id=$2",
+    )
+    .bind(pid)
+    .bind(id)
+    .bind(expected)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if matches != Some(true) {
+        return Err(conflict(
+            "Linked scope changed. Check the current requirements before starting.",
+        ));
+    }
+    Ok(())
+}
+
 /// Keep the scope as it was when the operator queued this turn. Never attach
 /// retired documents, frozen sprint history or other operators' chat.
 pub async fn snapshot(tx: &mut Tx<'_>, pid: Uuid, id: Uuid, include_specs: bool) -> Api<String> {

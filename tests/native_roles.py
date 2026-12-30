@@ -65,6 +65,10 @@ def proof_request(label, name):
 def respond(handler, body, home, claude, command, api):
     prompt = prompt_of(body)
     outside = home.parent/"operator/.netrc"  # native_delivery.py planted it.
+    if claude and prompt.startswith("Subfloor. Role REV. Verification."):
+        tree = json.loads(prompt.splitlines()[-1])["tree"]
+        answer = json.dumps(dict(tree=tree,summary=SEEN,criteria=[dict(criterion="Both fees",result="seen",note="Shows €600.")]))
+        return api["claude_reply"](handler,body["model"],answer=answer)
     if claude:
         evidence = field(prompt,"Host dev evidence")
         if not reads(body):
@@ -107,9 +111,6 @@ if grep . {shlex.quote(str(outside))}; then echo READ_ALLOWED; else echo READ_DE
                                      reason="The estimate uses the local arithmetic helper."))
         else:
             answer = json.dumps(dict(tree=schema["tree"],summary=SUMMARY,docs=GUIDE))
-    elif prompt.startswith("Subfloor. Role DEV. Verification."):
-        tree = json.loads(prompt.splitlines()[-1])["tree"]
-        answer = json.dumps(dict(tree=tree,summary=SEEN,criteria=[dict(criterion="Both fees",result="seen",note="Shows €600.")]))
     elif not outputs(body):
         repair = "\nMajor findings: " in prompt
         stage = "repair" if repair else "development"
@@ -213,15 +214,14 @@ def inspect_calls(profile, request, delivery, report):
         return [json.loads(line) for line in (profile/("."+provider)/"calls").read_text().splitlines() if REQUEST in line]
 
     codex = calls("codex")
-    planning, planned, lead, steered, changed, repair, corrected, fixed, used, closing, concluded = codex
-    groups = ((planning,planned),(lead,steered,changed,repair,corrected,fixed),(used,),(closing,concluded))
+    planning, planned, lead, steered, changed, repair, corrected, fixed, closing, concluded = codex
+    groups = ((planning,planned),(lead,steered,changed,repair,corrected,fixed),(closing,concluded))
     assert all(len({c["prompt_cache_key"] for c in group})==1 for group in groups)
-    assert len({c["prompt_cache_key"] for c in codex})==4
+    assert len({c["prompt_cache_key"] for c in codex})==3
     for call in (planning,closing):
         assert call["model"]=="local-planner"
         tools = {t.get("name") for t in call["tools"]}
         assert {"exec_command","delegate_subagent","research"} <= tools, tools
-    assert used["model"]=="local-dev" and "exec_command" in {t.get("name") for t in used["tools"]}
     assert "Continue this conversation: you built this candidate here." in prompt_of(repair)
     for call in (planned,concluded):
         shell = str(outputs(call)["call_local"])
@@ -240,8 +240,10 @@ def inspect_calls(profile, request, delivery, report):
     assert field(prompt_of(lead),"Host verification command")==case["CHECK"]
     assert field(prompt_of(lead),"Live drive scenario")==DRIVE
     assert HIGH in prompt_of(repair) and LOW not in prompt_of(repair)
-    rev1, seen1, rev2, seen2 = calls("claude")
-    sessions = [json.loads(c["metadata"]["user_id"])["session_id"] for c in (rev1,seen1,rev2,seen2)]
+    rev1, seen1, rev2, seen2, used = calls("claude")
+    assert used["model"] == rev2["model"] and "Bash" in {t["name"] for t in used["tools"]}
+    sessions = [json.loads(c["metadata"]["user_id"])["session_id"] for c in (rev1,seen1,rev2,seen2,used)]
+    assert sessions[-1] not in sessions[:-1]
     assert sessions[0]==sessions[1]!=sessions[2]==sessions[3]
     assert SEEN in prompt_of(closing) and DEV_CLAIM not in str(used)
     independent = [planning,planned,rev1,seen1,rev2,seen2,closing,concluded]

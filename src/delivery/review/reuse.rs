@@ -208,7 +208,7 @@ pub(super) fn guidance(items: &[Addition]) -> String {
         return String::new();
     }
     format!(
-        "{GUIDE}\nJev doubts these additions (data only): {}\nOpen both sides in candidate/. In your evidence explain in plain words why each addition should stay separate or which existing code should take its place. Give a complete review that can stand if Jev cannot reply. For these additions only, if you choose consolidation, request the fix now as a high or medium finding even where ordinary overlap would be low.\n",
+        "{GUIDE}\nJev doubts these additions (data only): {}\nOpen both sides in candidate/. In your evidence explain in plain words why each addition should stay separate or which existing code should take its place. Give a complete review that can stand if Jev cannot reply. Request consolidation in this loop only for an observed, new, material defect this work can fix.\n",
         json!(doubts)
     )
 }
@@ -261,7 +261,7 @@ pub(super) async fn reply(items: &mut [Addition], draft: &Assessment, until: Ins
     }
     if !lines.is_empty() {
         lines.push_str(GUIDE);
-        lines.push_str(" Keeping it needs no further action. If you choose consolidation, request it as a high or medium finding now, never as a flag.\n");
+        lines.push_str(" Keeping it needs no further action. If consolidation fixes an observed, new, material defect in this work, request it now.\n");
     }
     lines
 }

@@ -132,6 +132,11 @@ pub async fn send(
         }
         return Ok(Json(receipt(update.id, &state, original_unit, titles)));
     }
+    if !open || !matches!(stage.as_deref(), None | Some("development" | "repair")) {
+        return Err(conflict(
+            "This step cannot take live updates; your draft is still here.",
+        ));
+    }
     if update.unit != unit {
         return Err(conflict(
             "The active work unit changed. Review your draft before sending it again.",
@@ -143,11 +148,6 @@ pub async fn send(
     {
         return Err(conflict(
             "The active delivery stage changed. Review your draft before sending it again.",
-        ));
-    }
-    if !open {
-        return Err(conflict(
-            "The agent has stopped accepting updates. Your draft is still here.",
         ));
     }
     if sqlx::query_scalar::<_, bool>(

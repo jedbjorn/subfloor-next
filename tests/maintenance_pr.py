@@ -383,6 +383,8 @@ def drift(h, p):
     assert p.item()["state"] == "blocked"
     home = Path(h.env["CODEX_HOME"])
     assert home == h.state.parent / "fixture-codex-home"
+    decisions = f"projects/{p.pid}/decisions"
+    decision = h.request(decisions, {"body": "Check dependencies."})["id"]
     for changed in ("ci", "id"):
         (home/"wait-review").touch()
         p.call("verify_pr", item=p.item()["id"])
@@ -392,6 +394,8 @@ def drift(h, p):
                     break
                 time.sleep(.04)
             assert (home/"reviewing").exists(), p.item()
+            # Replacing a decision must not suppress the notice of a real problem.
+            decision = h.request(decisions, {"body": f"Check the {changed}.", "supersedes": decision})["id"]
             if changed == "id":
                 p.pr["id"] += 1
             else:

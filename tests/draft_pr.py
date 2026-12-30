@@ -325,9 +325,12 @@ def exercise(h, project, fresh):
 
     # ---- Red after the approval: the same work repairs it
     ci({"1": [job("Tests", None)], "2": [job("Tests")]})
+    decision = request(path + "/decisions", {"body": "Show cents."})["id"]
     run = h.wait_for(work(""), "verified")
     pull = reviewed(run)
     assert len(rounds(run)) == 1 and watch(run)["checks"]["state"] == "pending"
+    assert sql(f"SELECT '{decision}'=ANY(session_decisions) FROM runs WHERE id='{run['id']}'") == "t"
+    decision = request(path + "/decisions", {"body": "Show whole totals.", "supersedes": decision})["id"]
     report(head_of(pull), [job("Tests", "failure")])
     until(lambda: len(rounds(run)) == 2, what="the repair round")
     run = h.wait_for(run, "verified")
@@ -545,11 +548,14 @@ def exercise(h, project, fresh):
     assert watch(run)["draft"] and tries(run) == [True]
     api(f"{path}/pull-requests/{number}/merge", {})
     until(lambda: watch(run)["merge"]["wait"] == "review", what="the merge waits for REV")
+    assert sql(f"SELECT '{decision}'=ANY(session_decisions) FROM runs WHERE id='{run['id']}'") == "t"
+    request(path + "/decisions", {"body": "Show exact totals.", "supersedes": decision})
     release("merge")
     run = h.wait_for(run, "verified", timeout=60)
     until(lambda: watch(run)["state"] == "merged", what="the merge")
     merged, = [json.loads(line) for line in (root / "merge-calls.log").read_text().splitlines()]
     assert merged["number"] == number and len(rounds(run)) == 2
+    assert rounds(run)[-1]["check"] == "passed" and rounds(run)[-1]["verdict"] == "approved"
     assert git("rev-parse", merged["sha"] + "^{tree}") == rounds(run)[-1]["tree"] == git("rev-parse", "main^{tree}")
     assert sql(f"SELECT tree FROM merges m JOIN pull_requests p ON p.id=m.pull_request WHERE p.number={number}") == rounds(run)[-1]["tree"]
     print("✓ A merge granted during review happens after the approval, with the reviewed tree only.", flush=True)

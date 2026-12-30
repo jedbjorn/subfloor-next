@@ -65,7 +65,7 @@ def exercise(h, project, fresh):
     assert machine(local)["selected"] == 2 and counts(machine(local)) == (0, 0, 0)
     assert "devbox" in [d["name"] for d in cli("machine", "devices")["devices"]]
     remote = cli("env", "register", pid, "--name", "Dev VM",
-                 "--address", "devbox", "--platform", "linux", "--runner", "runner-fixture")["id"]
+                 "--address", "devbox", "--platform", "linux")["id"]
     cli("env", "attach", other, remote)
     # All transport requests go to fixture-dev which starts the disposable runner locally.
     config = h.state / "dev_ssh_config"
@@ -75,7 +75,7 @@ def exercise(h, project, fresh):
                    env={"PATH": os.environ["PATH"], "HOME": str(h.state / "dev-home")})
     missing = cli("machine", "check", remote)["observation"]
     assert not missing["runner"] and missing["detail"] == "The test box identity could not be verified."
-    cli("machine", "edit", remote, "--revision", "1", "--name", "Shared dev")
+    cli("machine", "edit", remote, "--revision", "1", "--name", "Shared dev", "--runner", "runner-fixture")
     current = machine(remote)
     assert current["checked_at"] is None and current["runner"] == "runner-fixture"
     assert current["revision"] == 2 and current["pause_revision"] == 1
