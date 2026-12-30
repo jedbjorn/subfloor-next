@@ -105,7 +105,7 @@ def exercise(h, project, fresh):
         return cli("env", "register", other, "--name", name, "--address", address,
                    "--platform", platform, "--runner", runner)["id"]
 
-    vm = register("Shared dev", "linux-dev", runner="runner-fixture")
+    vm = register("Shared dev", "linux-dev")
     win = register("Windows dev", "win-dev", "windows")
     # A request's kind only describes what is asked for; it matches on platform.
     device = register("Network device", "devbox", "macos")
@@ -127,7 +127,7 @@ def exercise(h, project, fresh):
     for wrong in (win, device, project["machine_id"]):
         call(edit, {**offer, "id": wrong}, status=409)
     call(edit, {**offer, "packs": []}, status=422, raw=True)
-    cli("machine", "edit", vm, "--revision", "1", "--name", "Shared Linux")
+    cli("machine", "edit", vm, "--revision", "1", "--name", "Shared Linux", "--runner", "runner-fixture")
     call(edit, offer, status=409)
     offer["machine_revision"] = 2
     assert candidate(None)["revision"] == 2

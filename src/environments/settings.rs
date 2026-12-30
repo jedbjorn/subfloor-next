@@ -135,6 +135,26 @@ impl Settings {
                 .bind(&next.pack_versions).bind(&next.revit_year).bind(&next.named_checks)
                 .bind(self.revision).bind(self.assignment_id).fetch_one(&mut **tx).await?;
         }
+        // A scenario-only edit advances the project revision, but does not
+        // change a check that skips Live drive. Carry only still-current work
+        // with it, never old evidence or work waiting for a merge.
+        if make_active
+            && !changed
+            && next.verify == self.verify
+            && next.live_drive != self.live_drive
+        {
+            sqlx::query(
+                "UPDATE runs r SET environment_revision=p.environment_revision+1
+                 FROM conversations c JOIN projects p ON p.id=c.project_id
+                 WHERE p.id=$1 AND p.machine_id=$2 AND p.verify=$3 AND p.live_drive<>$4
+                   AND r.conversation_id=c.id AND r.machine_id=p.machine_id
+                   AND r.environment_revision=p.environment_revision AND r.kind IN ('build','sprint')
+                   AND r.status IN ('queued','running') AND r.review_fingerprint IS NULL
+                   AND r.delivery->>'live_drive' IS NULL",
+            )
+            .bind(pid).bind(id).bind(&next.verify).bind(&next.live_drive)
+            .execute(&mut **tx).await?;
+        }
         if make_active {
             activate(tx, pid, id, changed).await?;
         }

@@ -763,6 +763,8 @@ pub struct Turn {
     yolo: bool,
     expected_environment_revision: Option<i64>,
     expected_plan_revision: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_scope: Option<Value>,
     feature_id: Option<Uuid>,
     /// The New chat card this chat begins with (src/starters.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1073,6 +1075,7 @@ impl Turn {
             yolo: false,
             expected_environment_revision: None,
             expected_plan_revision: None,
+            expected_scope: None,
             feature_id: None,
             starter: None,
             files: Vec::new(),
@@ -1310,8 +1313,12 @@ pub(crate) async fn enqueue(
         if matches!(launch, Some(defaults::Launch::Preview(_)))
             && t.kind != "ask"
             && t.expected_plan_revision.is_none()
+            && t.expected_scope.is_none()
         {
             return Err(bad("Review the linked feature before launching."));
+        }
+        if let Some(expected) = &t.expected_scope {
+            crate::planning::check_scope(tx, id, feature, expected).await?;
         }
         if t.kind == "sprint" {
             sprint::reserve(tx, id, feature, command).await?;

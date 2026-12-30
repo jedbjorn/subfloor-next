@@ -44,6 +44,8 @@ New things often begin small, in a chat with DEV. When DEV or REV sees that the 
 
 The launch form starts a **Quick fix** (DEV builds) or a **Sprint**, from a chat, **Sprints** or a Roadmap card. In Solo, a Roadmap card starts a mini-sprint: its button writes the message to PLN for you to send. A Roadmap card without a spec or acceptance criteria suggests **Plan with PLN** first. You can still start it as it is. Enter scope and acceptance criteria, glance at the preset for each role and start. With a saved check, a sprint plans with PLN and reviews with REV by default. Live drive is optional. **More options** holds the planner and review switches, automatic repair and the saved check; turning off planner or independent review permits the lighter Team workflow. The bottom line shows the model-turn estimate and time limit. Reviewed work follows its own workflow rather than starting a separate [background job follow-up](jobs.md#inspect-jobs-and-continue-automatically).
 
+You can leave a Roadmap launch form open while someone files a flag or edits another card. If the linked title, summary, criteria, active specs or open blockers change, compare **Linked scope** with your draft and choose **Use current scope**. Your typed scope and criteria stay as you wrote them.
+
 ## Start with a card
 
 A new chat shows the tasks of its role. A card of PLN or DEV opens a small dialog for a few words and [files](workspace.md#add-files-to-a-chat). All of it is optional: with nothing in it, the role asks. Closing the dialog keeps what you wrote. A card with a play mark starts at once.
@@ -132,6 +134,8 @@ The original stream becomes a summary. Cards keep their ordering, IDs, history, 
 
 ## How each role works
 
+The launch record keeps the original scope. Adding, replacing or retiring a decision does not interrupt a job, a dev check, review or the wait for a merge. A fresh session, including each review and live check, reads current decisions. DEV continuing in the same session keeps its context without another decision list. To change the work in progress, use **Steer** while DEV accepts input.
+
 1. **PLN** examines the relevant repository and safe readiness evidence. It defines a concise implementation spec and assesses whether the agreed work and proof are feasible on the selected dev environment. An infeasible plan stops before DEV, with a reason to address. PLN may estimate remaining AI wall-clock minutes to help you plan your next check-in. Existing linked active specs and decisions inform this work.
 2. **DEV** implements the agreed scope in its local conversation worktree. The host captures the exact candidate tree, patch and checks. At your direction DEV can delegate edits to subagents in the same candidate or [consult other models](models.md#consult-other-models-during-a-build) for read-only advice. If you have enabled independent review, DEV hands off the candidate without issuing the verdict.
 3. **REV** independently inspects the actual candidate, patch, spec, relevant active decisions, accepted steering updates and verification receipts. It starts fresh, without DEV's answer, tool history or private provider session. It cannot change the candidate, and it can [run the project's tests and other commands](models.md#command-access) in a copy of its own. Where it suspects a defect, it tries to prove it by running something. The host runs the saved check and, if selected, Live drive on the recorded dev target before REV judges the result.
@@ -149,7 +153,7 @@ Each unit has a task and lists the units it needs first. You can close the app. 
 
 Open **Agent handoffs** in the sprint chat or Review to see the numbered agent and stage for each step that started. The developer can take other work while the reviewer checks the candidate. A repair waits for the same developer, even if another developer is free. Pauses and retries preserve the assignment. A sprint leaves the agent’s **Current** interactive chat in place.
 
-Open the sprint to see each unit's execution order, dependencies, lead, time, tree and result. The unit number in the plan stays with it even if a prerequisite runs first. You can steer an editing DEV unit while it accepts input. If DEV has moved on, check the intended recipient before reusing a draft. An explicit question or interruption stops further handoffs. Earlier results and the partial candidate remain available for inspection.
+Open the sprint to see each unit's execution order, dependencies, lead, time, tree and result. The unit number in the plan stays with it even if a prerequisite runs first. You can steer an editing DEV unit while it accepts input, including after a model switch. Send the update in the same chat once DEV resumes. If DEV has moved on, check the intended recipient before reusing a draft. An explicit question or interruption stops further handoffs. Earlier results and the partial candidate remain available for inspection.
 
 #### Side by side, on one branch
 
