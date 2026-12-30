@@ -67,7 +67,7 @@ def check(h, project, fresh, root):
     s = Suite(h, project)
 
     # 1. The launch carries the limit: Claude's 500k once a 1M window is
-    #    known for the model, nothing on a smaller window, Codex 250k always.
+    #    known for the model, nothing on a smaller window, Codex 500k always.
     first = s.ask("CONTEXT=60000 WINDOW=1000000", CLAUDE)
     cid = first["conversation_id"]
     assert s.notes(s.claude_home, "fixture-autocompact")[-1] == "none"
@@ -80,16 +80,16 @@ def check(h, project, fresh, root):
     small_window = s.ask("CONTEXT=60000 WINDOW=200000", OPUS)
     s.ask("require resume. CONTEXT=61000", OPUS, small_window["conversation_id"])
     assert s.notes(s.claude_home, "fixture-autocompact")[-1] == "none"
-    assert s.context(small_window["conversation_id"])["limit"] is None
+    assert s.context(small_window["conversation_id"])["limit"] == 200000
     codex_first = s.ask("CONTEXT=40000", CODEX)
-    assert s.notes(s.codex_home, "fixture-autocompact")[-1] == "250000"
-    assert s.context(codex_first["conversation_id"])["limit"] == 250000
+    assert s.notes(s.codex_home, "fixture-autocompact")[-1] == "500000"
+    assert s.context(codex_first["conversation_id"])["limit"] == 272000
     # The window is remembered across a restart.
     h.stop()
     h.launch()
     s.ask("require resume. CONTEXT=62000", CLAUDE, cid)
     assert s.notes(s.claude_home, "fixture-autocompact")[-1] == "500000"
-    print("✓ Launch limits: Claude 500k on a 1M window, none on 200k, Codex 250k; windows survive a restart", flush=True)
+    print("✓ Launch limits: Claude 500k on a 1M window, none on 200k, Codex 500k; windows survive a restart", flush=True)
 
     # 2. Crossing the limit compacts. A harness compaction inside a turn is
     #    recorded from the turn; a turn that ends over the limit is compacted
@@ -114,18 +114,24 @@ def check(h, project, fresh, root):
     after = s.ask("require resume. repeat context", CLAUDE, cid)
     assert after["context_stats"]["resumed"] and after["context_stats"]["regrounded"], after["context_stats"]
     assert REGROUND in after["answer"] and "project_records" in after["answer"]
+    assert s.sql(f"""SELECT session_reason||':'||k.cause FROM runs r JOIN chat_compactions k
+                     ON k.id=r.session_compaction WHERE r.id='{after["id"]}'""") == "compaction:automatic"
     assert "Subfloor. Role" not in after["answer"]
     assert s.sql(f"SELECT count(DISTINCT session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
     plain = s.ask("require resume. repeat context", CLAUDE, cid)
     assert REGROUND not in plain["answer"] and not plain["context_stats"]["regrounded"]
     # Codex: the same between turns.
     codex_cid = codex_first["conversation_id"]
-    s.ask("require resume. CONTEXT=260000", CODEX, codex_cid)
+    s.ask("require resume. CONTEXT=300000 WINDOW=1000000", CODEX, codex_cid)
+    assert s.context(codex_cid)["limit"] == 500000
+    s.quiet(codex_cid)
+    s.ask("require resume. CONTEXT=510000 WINDOW=1000000", CODEX, codex_cid)
     rows = s.settled(codex_cid, 1)
     assert [(r["cause"], r["status"], r["tokens_before"], r["tokens_after"]) for r in rows] == \
-        [("automatic", "done", 260000, 31000)], rows
+        [("automatic", "done", 510000, 31000)], rows
     compacted = json.loads(s.notes(s.codex_home, "fixture-compact-args")[-1])
-    assert compacted["params"]["config"]["model_auto_compact_token_limit"] == 250000
+    assert compacted["params"]["config"]["model_auto_compact_token_limit"] == 500000
+    assert "model_context_window" not in compacted["params"]["config"]
     assert compacted["params"]["sandbox"] == "read-only"
     codex_after = s.ask("require resume. repeat context", CODEX, codex_cid)
     assert REGROUND in codex_after["answer"] and codex_after["context_stats"]["resumed"]
@@ -174,16 +180,16 @@ def check(h, project, fresh, root):
     print("✓ Manual Compact on Claude and Codex; refused during a turn, under 100k and by the harness", flush=True)
 
     # 4. Idle compaction inside the cache life of a large chat; never after
-    #    expiry, never for a chat under 150k.
-    warm = s.ask("CONTEXT=200000 WINDOW=1000000", CLAUDE)
+    #    expiry, never for a chat under 125k.
+    warm = s.ask("CONTEXT=130000 WINDOW=1000000", CLAUDE)
     wcid = warm["conversation_id"]
     status = s.context(wcid)
-    assert (status["cache_minutes"], status["idle_minutes"], status["large"], status["floor"]) == (60, 50, 150000, 100000)
+    assert (status["cache_minutes"], status["idle_minutes"], status["large"], status["floor"]) == (60, 50, 125000, 100000)
     s.idle(wcid, 49)
     s.quiet(wcid, 6)
     s.idle(wcid, 52)
     rows = s.settled(wcid, 1)
-    assert [(r["cause"], r["status"], r["tokens_before"]) for r in rows] == [("idle", "done", 200000)], rows
+    assert [(r["cause"], r["status"], r["tokens_before"]) for r in rows] == [("idle", "done", 130000)], rows
     # Once only for the same quiet spell: the compaction itself counts as activity.
     time.sleep(6)
     assert len(s.rows(wcid)) == 1
@@ -193,7 +199,10 @@ def check(h, project, fresh, root):
     medium = s.ask("CONTEXT=120000 WINDOW=1000000", CLAUDE)
     s.idle(medium["conversation_id"], 52)
     s.quiet(medium["conversation_id"])
-    codex_idle = s.ask("CONTEXT=180000", CODEX)
+    cool = s.ask("CONTEXT=120000", CODEX)
+    s.idle(cool["conversation_id"], 26)
+    s.quiet(cool["conversation_id"])
+    codex_idle = s.ask("CONTEXT=130000", CODEX)
     s.idle(codex_idle["conversation_id"], 26)
     rows = s.settled(codex_idle["conversation_id"], 1)
     assert (rows[0]["cause"], rows[0]["status"]) == ("idle", "done"), rows
@@ -203,7 +212,7 @@ def check(h, project, fresh, root):
     # The cold chat's status carries what the notice needs.
     status = s.context(expired["conversation_id"])
     assert status["context_tokens"] == 200000 and status["model_activity_at"] and status["compact"]["available"]
-    print("✓ Idle compaction at 50/25 min for large chats; none after the 60/45 min cache life or under 150k", flush=True)
+    print("✓ Idle compaction at 50/25 min for large chats; none after the 60/45 min cache life or under 125k", flush=True)
 
     # 5. A model switch replays history within the fixed 256 KiB budget.
     switch = s.ask("Original requirement: round tax per line. CONTEXT=30000", CLAUDE)
@@ -216,20 +225,20 @@ def check(h, project, fresh, root):
         assert text in moved["answer"], text
     assert REGROUND not in moved["answer"]
     status = s.context(swcid)
-    assert status["provider"] == "codex" and status["limit"] == 250000
+    assert status["provider"] == "codex" and status["limit"] == min(status["context_window"] or 500000, 500000)
     print("✓ Model switch replays earlier exchanges within 256 KiB", flush=True)
 
-    # 6. Session reuse is as before: Ask resumes Ask, a Build moves to the
-    #    chat's worktree (a new scope) and later Builds resume there.
+    # 6. A Build moves to the chat's worktree without losing the session.
     session = s.ask("require fresh", CLAUDE)
     bcid = session["conversation_id"]
     asked = s.ask("require resume. repeat context", CLAUDE, bcid)
     built = s.ask("Fix the sum", CLAUDE, bcid, kind="build", status="verified")
     again = s.ask("require resume. Fix the sum again", CLAUDE, bcid, kind="build", status="verified")
-    assert asked["context_stats"]["resumed"] and not built["context_stats"]["resumed"]
+    assert asked["context_stats"]["resumed"] and built["context_stats"]["resumed"]
+    assert built["context_stats"]["turns"] == 2 and built["context_stats"]["bytes"] == 0
     assert again["context_stats"]["resumed"] and not again["context_stats"]["regrounded"]
     assert REGROUND not in asked["answer"]
-    print("✓ Ask and Build session reuse unchanged", flush=True)
+    print("✓ Ask and Build share one native session", flush=True)
 
     # 7. A restart during a compaction: reported as stopped, and the next turn
     #    re-grounds on the same session.
@@ -283,7 +292,8 @@ def check(h, project, fresh, root):
     # 10. Migration order: a server that already applied a later migration
     #     (0081, exposure) before 0080 still applies 0080.
     h.stop()
-    s.sql("""DROP TABLE chat_compactions, chat_context, context_windows;
+    s.sql("""ALTER TABLE runs DROP CONSTRAINT runs_session_compaction_fkey;
+             DROP TABLE chat_compactions, chat_context, context_windows;
              ALTER TABLE model_usage DROP COLUMN cache_write_input_tokens;
              DELETE FROM _sqlx_migrations WHERE version=80""")
     assert s.sql("SELECT count(*) FROM _sqlx_migrations WHERE version>80") != "0"

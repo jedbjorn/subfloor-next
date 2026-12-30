@@ -493,6 +493,19 @@ async fn stream(
         if tagged.is_some_and(|ids| !ids.iter().any(|id| id == &current)) {
             continue;
         }
+        // A missing resume can fail before init, sometimes with a new
+        // session ID on the error frame. Never infer loss from an API 404.
+        if let Some(id) = job.session
+            && event["type"] == "result"
+            && event["is_error"] == true
+            && event["errors"].as_array().is_some_and(|errors| {
+                errors
+                    .iter()
+                    .any(|e| e == &format!("No conversation found with session ID: {id}"))
+            })
+        {
+            return Err(crate::history::SessionGone.into());
+        }
         if let Some(id) = event
             .get("session_id")
             .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))

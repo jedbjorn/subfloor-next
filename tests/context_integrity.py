@@ -138,3 +138,105 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
         fixture = {"project": pid, "conversation": cid, "review": rid, "outputs": outputs, "feature": fid,
                    "winner": candidates[0], "wrong": wrong}
         subprocess.run(["node", "tests/browser.mjs", str(browser_port), "--context", json.dumps(fixture)], check=True)
+
+
+def stopped_delivery(h, pid):
+    """Stop during independent review: the only editing thread belongs to DEV."""
+    url = f"projects/{pid}/runs"
+    lead = {"provider": "codex", "workload": "big", "model": "standard"}
+    work = h.request(url, {"kind": "build", "prompt": "Fix arithmetic REV_WAIT", "selection": lead,
+                           "reviewer": {"provider": "claude", "workload": "medium", "model": "sonnet"}})
+    h.await_input(work, lambda r: r["delivery"]["stage"] == "review")
+    h.request(f"runs/{work['id']}/cancel", {})
+    h.wait_for(work, "cancelled")
+    dev = h.sql(f"SELECT session_id FROM runs WHERE parent_run='{work['id']}' AND step='develop'")
+    after = h.wait_for(h.request(url, {"kind": "ask", "prompt": "require resume. repeat context",
+                                      "selection": lead, "conversation_id": work["conversation_id"]}), "complete")
+    assert dev and h.sql(f"SELECT session_id FROM runs WHERE id='{after['id']}'") == dev
+    assert "Files may be half edited" in after["answer"]
+    print("✓ Stopped mini-sprint hands its one DEV session to the chat", flush=True)
+
+
+def continuity(h, project):
+    """Observe the actual launch prompts in both native adapters."""
+    from pathlib import Path
+    from resume import CODEX, CLAUDE
+    api, sql = h.request, h.sql
+    pid = project["id"]
+    url = f"projects/{pid}"
+    for selection in (CODEX, CLAUDE):
+        provider = selection["provider"]
+        log = Path(h.env["CODEX_HOME" if provider == "codex" else "CLAUDE_CONFIG_DIR"]) / "posture.log"
+        log.touch()
+        feature = api(url + "/features", {"title": "Notes for " + provider, "status": "next"})["id"]
+        doc = {"feature_id": feature, "title": "Tax", "kind": "spec", "body": "Original spec text."}
+        did = api(url + "/docs", doc)["id"]
+        number = sql(f"SELECT number FROM document_numbers WHERE document_id='{did}'")
+        start = api(url + "/runs", {"kind": "ask", "selection": selection, "feature_id": feature,
+                                   "prompt": "Study the current spec"})
+        h.wait_for(start, "complete")
+        cid = start["conversation_id"]
+
+        def turn(kind="ask", **extra):
+            before = len(log.read_text().splitlines())
+            item = api(url + "/runs", {"kind": kind, "prompt": "Study tax", "selection": selection,
+                                       "conversation_id": cid, **extra})
+            h.wait_for(item, "complete" if kind == "ask" else "verified", timeout=60)
+            launches = [json.loads(line) for line in log.read_text().splitlines()[before:]]
+            sent = next(entry for entry in launches if "Current operator request:\nStudy tax" in entry["prompt"])
+            text = sent["prompt"]
+            assert sent["resumed"] and "Subfloor. Role" not in text and "Current project decisions" not in text
+            assert sql(f"SELECT session_reason FROM runs WHERE id='{item['id']}'") == "continued"
+            return text.split("Study tax")[-1]
+
+        api(url + "/docs", {**doc, "id": did, "revision": 1, "body": "New spec body must not replay."})
+        note = turn()
+        assert len(note.encode()) < 600 and f"Spec #{number} revision 2" in note and "kind document" in note, note
+        assert "spec body" not in note and "Spec #" not in turn()
+        api(url + "/flags", {"feature_id": feature, "title": "Rounding differs", "body": "Check the last cent"})
+        assert "kind feature" in turn() and "kind feature" not in turn()
+        sql(f"INSERT INTO preferences(login,body,impact) VALUES ('local','Keep notes short for {provider}',0.8)")
+        assert "Keep notes short" in turn() and "Keep notes short" not in turn()
+        skill = {"name": "notes-" + provider, "description": "Notes", "trigger": "manual",
+                 "users": [], "everyone": True, "enabled": True, "body": "Check the invoice first."}
+        sid = api(url + "/skills", skill)["id"]
+        assert not turn().strip()
+        api(url + "/skills", {**skill, "id": sid, "revision": 1, "trigger": "ask"})
+        assert "Check the invoice first" in turn() and "Check the invoice first" not in turn()
+        api(url + "/skills", {**skill, "id": sid, "revision": 2, "trigger": "ask", "body": "Check each line."})
+        assert "Check each line." in turn() and "Check each line." not in turn()
+        api(url + "/skills", {**skill, "id": sid, "revision": 3, "enabled": False})
+        assert "No procedures selected" in turn()
+
+        sql(f"UPDATE projects SET dev='Target {provider}',commands='full' WHERE id='{pid}'")
+        note = turn()
+        assert f"Dev target Target {provider}" in note and "Commands: Full access" in note, note
+        sql(f"UPDATE project_environments SET packs=ARRAY['linux'] WHERE project_id='{pid}'")
+        assert "add-ons: linux" in turn() and "add-ons:" not in turn()
+        sql(f"UPDATE project_environments SET packs='{{}}' WHERE project_id='{pid}'; "
+            f"UPDATE projects SET dev='Local',commands=NULL WHERE id='{pid}'")
+        assert "Commands: Approve" in turn()
+        mid = str(uuid.uuid4())
+        sql(f"""INSERT INTO dev_machines(id,name,kind,platform) VALUES ('{mid}','Desktop {provider}','tailscale','windows');
+                INSERT INTO machine_maintenance(machine_id) VALUES ('{mid}');
+                INSERT INTO project_environments(project_id,machine_id) VALUES ('{pid}','{mid}')""")
+        assert "desktop" in turn() and "Tools now:" not in turn()
+        sql(f"DELETE FROM project_environments WHERE machine_id='{mid}'")
+        assert "Tools now:" in turn()
+
+        note = turn("build")
+        assert "Task type build" in note and "You are a builder." in note and "Working folder now:" in note, note
+        assert "Task type ask" in turn() and "Task type" not in turn()
+        head = subprocess.check_output(["git", "-C", project["path"], "rev-parse", "HEAD"], text=True).strip()
+        sql(f"INSERT INTO worktree_states(conversation_id,landed) VALUES ('{cid}','{head}')")
+        turn()
+        assert "This checkout is new" in json.loads(log.read_text().splitlines()[-1])["prompt"]
+        reviewer = CLAUDE if provider == "codex" else CODEX
+        assert "YOLO is on for this work" in turn("build", reviewer=reviewer, yolo=True)
+        assert "YOLO is off" in turn() and "YOLO" not in turn()
+        assert sql(f"SELECT count(DISTINCT session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
+        moved = api(url + "/runs", {"kind": "ask", "selection": reviewer,
+                                   "conversation_id": cid, "prompt": "Switch model"})
+        h.wait_for(moved, "complete")
+        assert sql(f"SELECT session_reason FROM runs WHERE id='{moved['id']}'") == "model_switch"
+        print(f"✓ {provider}: card, preferences, skill, target, tools, access and checkout deltas on one thread", flush=True)

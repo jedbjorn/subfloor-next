@@ -815,6 +815,12 @@ def revoke(url):
     assert turn(active)["status"]==turn(queued)["status"]=="cancelled"
     assert not turn(active)["input_open"] and turn(active)["inputs"][0]["status"] in ("missed","unconfirmed")
     assert turn(parent)["job_wake"]=="skipped" and turn(parent)["jobs"][0]["state"]=="cancelled"
+    restored=submit("require fresh",conversation_id=parent["conversation_id"])
+    for _ in range(150):
+        if turn(restored)["status"] not in ("queued","running"):break
+        time.sleep(.1)
+    assert turn(restored)["status"]=="complete",turn(restored)
+    assert sql(f"SELECT session_reason FROM runs WHERE id='{restored['id']}'")=="membership"
     request(url+"/members",{"login":USER,"role":"remove"})
     request("state",remote=USER,status=403)
     print("✓ Revocation disconnects the live feed, cancels queued and running work and prevents old wakes after rejoining",flush=True)
@@ -2233,6 +2239,8 @@ def exercise(root):
         check_retries()
         return
     if "--context" in sys.argv or "--browser-only" in sys.argv:
+        if "--context" in sys.argv:
+            context_integrity.continuity(sys.modules[__name__], project)
         check_context()
         return
     if "--outputs" in sys.argv:
@@ -2289,6 +2297,7 @@ def exercise(root):
     if '--delivery' in sys.argv:
         import delivery
         delivery.exercise(sys.modules[__name__],project)
+        context_integrity.stopped_delivery(sys.modules[__name__],project["id"])
         return
     if '--delivery-card' in sys.argv:
         import delivery_card

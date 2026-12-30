@@ -147,6 +147,31 @@ def moved_seats(h, project, api):
     assert found == [("DEV 1", 1, 1), ("DEV 2", 121, 121)], found
 
 
+def continuity(h, project, api):
+    cid = chat(h, project, "DEV", "Follow-ups")
+    compact = str(uuid.uuid4())
+    insert(h, "chat_compactions", id=compact, conversation_id=cid, cause="idle", status="done",
+           provider="codex", started_at=at(0, 7), finished_at=at(0, 7, 1))
+    for reason in ("continued", "continued", "compaction", "session_gone", "new", "model_switch",
+                   "limit_continue", "limit_fallback", "unavailable"):
+        run(h, cid, "codex", "gpt-5.2", at(0, 8), at(0, 9), session_reason=reason,
+            session_parts="{}", session_compaction=compact if reason == "compaction" else None)
+    run(h, cid, "claude", "sonnet", at(1, 23), at(1, 23, 1), session_reason="membership", session_parts="{}")
+    rows = api()["continuity"]
+    assert rows == [
+        dict(day=at(0, 0)[:10], harness="codex", follow_ups=4, continued=2, share=.5,
+             reasons={"compaction_idle": 1, "session_gone": 1}),
+        dict(day=at(1, 0)[:10], harness="claude", follow_ups=1, continued=0, share=0,
+             reasons={"membership": 1})], rows
+    assert api("&harness=codex&project=" + project)["continuity"] == rows[:1]
+    assert api("&days=1&model=sonnet")["continuity"] == []
+    h.sql(f"""DO $$ BEGIN
+        UPDATE runs SET session_reason='other' WHERE conversation_id='{cid}';
+        RAISE EXCEPTION 'unlisted reason allowed';
+        EXCEPTION WHEN check_violation THEN NULL; END $$""")
+    print("✓ Continuity by local day and harness excludes switches and counts compactions by cause", flush=True)
+
+
 def exercise(h, project, fresh):
     api = lambda query="", **kw: h.request("server/analytics?tz=" + ZONE + query, **kw)
     fixture = dict(project=project["id"], other=fresh["id"], user=h.USER, host=h.HOST,
@@ -228,5 +253,6 @@ def exercise(h, project, fresh):
 
     browse("full")
     moved_seats(h, a, api)
+    continuity(h, a, api)
     print("✓ Token analytics equals the hand count, for its filters and periods, and only for the owner",
           flush=True)

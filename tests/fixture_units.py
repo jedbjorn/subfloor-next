@@ -38,6 +38,8 @@ def plan(request, result):
         stages=[fix,{**check,"requires":[]}]
     if "UNITS_TRAILING" in request:
         stages=[fix,check,{**report,"requires":[2]}]
+    if "UNITS_BETWEEN" in request:
+        stages=[fix,{**report,"requires":[1]},{**check,"requires":[2],"task":check["task"]+" UNITS_BETWEEN"}]
     if "UNITS_ONE" in request:
         stages=[fix]
     if "UNITS_ZERO" in request:
@@ -84,7 +86,7 @@ def deliver(prompt, item, readonly, resumed):
             time.sleep(1.5)
         if "UNITS_REPORT_QUESTION" in prompt:
             return REPORT+"\nQuestion for you: Which amounts should the calculator support?"
-        if "UNITS_TRAILING" in prompt:
+        if "UNITS_TRAILING" in prompt or "UNITS_BETWEEN" in prompt:
             assert "a + b" in Path("candidate/calculator.py").read_text()
             return "The updated calculator adds its two inputs."
         assert "a - b" in Path("candidate/calculator.py").read_text()
@@ -114,6 +116,8 @@ def deliver(prompt, item, readonly, resumed):
         return f"Added extra check {n}."
     assert item["title"]=="Cover fractional inputs"
     assert "a + b" in source.read_text()
+    if "UNITS_BETWEEN" in item["task"]:
+        assert resumed and "The updated calculator adds its two inputs." in prompt and BUILD not in prompt
     if resumed:
         assert "PLN spec:" not in prompt and "Conversation history" not in prompt
         assert "Current project decisions" not in prompt and "Keep fractional amounts exact." not in prompt

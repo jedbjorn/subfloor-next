@@ -86,7 +86,7 @@ impl Session<'_> {
                 _ = tokio::time::sleep(Duration::from_secs(3)) => {}
             }
             // Cancelled, stopped or access gone.
-            drop(self.begin(None).await?);
+            drop(self.lock(None, false).await?);
         }
     }
 
@@ -104,18 +104,11 @@ impl Session<'_> {
         let name = choice.registration()?.name.clone();
         drop(self.begin(Some(choice)).await?);
         self.progress(&format!("Cleaning {}", json!(name))).await;
-        let mut stop = self.stop.clone();
-        let (app, run) = (self.app, self.run);
-        let ran = tokio::select! {
-            biased;
-            _ = stop.changed() => return Err(stale()),
-            _ = async {
-                while !super::v1::cancelled(app, run).await {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                }
-            } => return Err(stale()),
-            ran = manage::command(app, id, revision, run, &name, command) => ran,
-        };
+        let ran = self
+            .guarded(choice, async {
+                Ok(manage::command(self.app, id, revision, self.run, &name, command).await)
+            })
+            .await?;
         // Whatever came of it, DevOps reads it and goes on.
         let said = match ran {
             Ok(Command {
@@ -132,6 +125,7 @@ impl Session<'_> {
                 }
                 said
             }
+            Err(e) if e.1 == manage::REFUSED => return Err(e),
             Err(e) => e.1.to_string(),
         };
         let shown: String = command.chars().take(400).collect();

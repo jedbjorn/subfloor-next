@@ -163,14 +163,14 @@ async fn tick(app: &App) -> sqlx::Result<()> {
     let now: f64 = sqlx::query_scalar("SELECT extract(epoch FROM clock_timestamp())::float8")
         .fetch_one(&app.db)
         .await?;
-    let leases = sqlx::query_as::<_, (Uuid, String, bool, f64, f64)>(&format!(
-        "SELECT x.machine_id,x.phase,{LIVE} AND p.live AND NOT p.paused,
+    let leases = sqlx::query_as::<_, (Uuid, Uuid, String, bool, f64, f64)>(&format!(
+        "SELECT x.machine_id,x.id,x.phase,{LIVE} AND p.live,
             extract(epoch FROM x.heartbeat_until)::float8,extract(epoch FROM x.until)::float8
          FROM box_leases x JOIN box_pool p USING(machine_id)",
     ))
     .fetch_all(&app.db)
     .await?;
-    for (machine, phase, run_alive, heartbeat_until, until) in leases {
+    for (machine, id, phase, run_alive, heartbeat_until, until) in leases {
         let Some(phase) = Phase::parse(&phase) else {
             continue;
         };
@@ -187,7 +187,8 @@ async fn tick(app: &App) -> sqlx::Result<()> {
                 if let Some(ending) = rules::verdict(&facts, now)
                     && !busy(machine)
                 {
-                    end(app, machine, ending).await?;
+                    let seen = (id, heartbeat_until, until);
+                    end_if(app, machine, ending, None, Some(seen)).await?;
                 }
             }
         }
@@ -195,7 +196,8 @@ async fn tick(app: &App) -> sqlx::Result<()> {
     // The scheduler puts interrupted work back in queued/waiting. Only
     // running work receives a grant; waiting itself needs no heartbeat.
     let invalid = sqlx::query(
-        "UPDATE box_queue x SET status='cancelled',finished_at=now()
+        "UPDATE box_queue x SET status='cancelled',finished_at=now(),
+            end_reason=box_end_reason(project_id,login,grant_id,run_id,release_id,id,NULL,NULL)
          WHERE status IN ('waiting','blocked') AND NOT box_authorized(x.project_id,x.login,x.role,
             x.run_id,x.release_id,x.grant_id,x.environment_revision,true)",
     )
@@ -287,7 +289,7 @@ async fn promote(db: &sqlx::PgPool, queued: Uuid, machine: Uuid) -> sqlx::Result
 /// End a lease for a holder that is gone or out of time. The host releases
 /// it with the full cleanup check; nobody needs to ask.
 pub async fn end(app: &App, machine: Uuid, ending: Ending) -> sqlx::Result<bool> {
-    end_if(app, machine, ending, None).await
+    end_if(app, machine, ending, None, None).await
 }
 
 pub(super) async fn end_if(
@@ -295,21 +297,12 @@ pub(super) async fn end_if(
     machine: Uuid,
     ending: Ending,
     release_id: Option<Uuid>,
+    seen: Option<(Uuid, f64, f64)>,
 ) -> sqlx::Result<bool> {
     let Some(claim) = Claim::take(machine) else {
         return Ok(false);
     };
-    let ended = sqlx::query(
-        "UPDATE box_leases SET phase='releasing',ending=$2 WHERE machine_id=$1
-            AND phase IN ('held','cleanup') AND ($3::uuid IS NULL OR release_id=$3)",
-    )
-    .bind(machine)
-    .bind(ending.as_str())
-    .bind(release_id)
-    .execute(&app.db)
-    .await?
-    .rows_affected()
-        == 1;
+    let ended = mark_end(&app.db, machine, ending, release_id, seen).await?;
     if ended {
         app.changed();
         let app = app.clone();
@@ -320,6 +313,33 @@ pub(super) async fn end_if(
         });
     }
     Ok(ended)
+}
+
+async fn mark_end(
+    db: &sqlx::PgPool,
+    machine: Uuid,
+    ending: Ending,
+    release_id: Option<Uuid>,
+    seen: Option<(Uuid, f64, f64)>,
+) -> sqlx::Result<bool> {
+    // A replacement loan, heartbeat or extension after the scan wins.
+    Ok(sqlx::query(
+        "UPDATE box_leases SET phase='releasing',ending=$2,
+            end_reason=box_end_reason(project_id,login,grant_id,run_id,release_id,request_id,machine_id,$2)
+         WHERE machine_id=$1 AND phase IN ('held','cleanup') AND ($3::uuid IS NULL OR release_id=$3)
+            AND ($4::uuid IS NULL OR (id=$4 AND extract(epoch FROM heartbeat_until)::float8=$5
+                AND extract(epoch FROM until)::float8=$6))",
+    )
+    .bind(machine)
+    .bind(ending.as_str())
+    .bind(release_id)
+    .bind(seen.map(|s| s.0))
+    .bind(seen.map(|s| s.1))
+    .bind(seen.map(|s| s.2))
+    .execute(db)
+    .await?
+    .rows_affected()
+        == 1)
 }
 
 fn spawn_prepare(app: &App, machine: Uuid) {
@@ -613,7 +633,7 @@ pub(super) async fn prepare(
         "UPDATE box_leases x SET phase='held',before=$2,until=now()+(until-taken_at),taken_at=now(),
             heartbeat_until=now()+make_interval(secs=>$3),image=$4,base_gen=$5
          WHERE id=$1 AND phase='preparing' AND ({LIVE} OR ($6 AND x.holder_kind='upkeep'))
-            AND EXISTS (SELECT FROM box_pool b WHERE b.machine_id=x.machine_id AND b.live
+            AND EXISTS (SELECT FROM box_admission b WHERE b.machine_id=x.machine_id AND b.live
                    AND (NOT b.paused OR $7) AND b.state='idle')",
     ))
     .bind(w.lease)
@@ -1246,11 +1266,13 @@ pub(super) async fn finish(app: &App, machine: Uuid, w: &Work, result: &str) -> 
     sqlx::query(
         "WITH ended AS (DELETE FROM box_leases WHERE id=$1 AND machine_id=$5
             RETURNING id,request_id,machine_id,retry_tool,run_id,request_key,project_id,login,ending,
+                coalesce(end_reason,box_end_reason(project_id,login,grant_id,run_id,release_id,
+                    request_id,machine_id,coalesce(ending,$3))) AS reason,
                 retry_tool IS NOT NULL AND $2 AND $3 IN ('clean','reset') AS resume
         ), recorded AS (
             INSERT INTO box_events(machine_id,kind,lease_id,run_id,request_key,project_id,login,detail)
             SELECT e.machine_id,'released',e.id,e.run_id,e.request_key,e.project_id,e.login,
-                jsonb_build_object('result',$3::text,'ending',e.ending,'uncertain',$4::boolean)
+                jsonb_build_object('result',$3::text,'ending',e.ending,'uncertain',$4::boolean,'end_reason',e.reason)
                 || CASE WHEN $3='needs_look' THEN coalesce(b.look - 'note' - 'retry_minutes','{}')
                         ELSE '{}' END
             FROM ended e JOIN test_boxes b USING(machine_id))
@@ -1261,6 +1283,7 @@ pub(super) async fn finish(app: &App, machine: Uuid, w: &Work, result: &str) -> 
           image=CASE WHEN e.resume AND $3='reset' THEN 'fresh' ELSE q.image END,
           capabilities=CASE WHEN e.resume THEN array_append(q.capabilities,e.retry_tool) ELSE q.capabilities END,
           created_at=CASE WHEN e.resume THEN clock_timestamp() ELSE q.created_at END,
+          end_reason=CASE WHEN status<>'preparing' AND NOT e.resume THEN e.reason END,
           finished_at=CASE WHEN status<>'preparing' AND NOT e.resume THEN clock_timestamp() END,problem=$3
         FROM ended e WHERE q.id=e.request_id AND finished_at IS NULL",
     )

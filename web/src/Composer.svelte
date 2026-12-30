@@ -38,7 +38,7 @@
   import { openingOf, starterCard, withSkill, type StarterCard } from './starters'
   import { nextLead } from './nextLead.svelte'
   import { compact, fitChat } from './viewport.svelte'
-  import { initialSelection, models, providers, type Selection } from './models.svelte'
+  import { initialSelection, models, providers, sameLead, type Selection } from './models.svelte'
   import ChatStatus from './ChatStatus.svelte'
   import { Button, Segmented } from './lib/ui'
   import QuestionDock from './QuestionDock.svelte'
@@ -78,14 +78,20 @@
   })
   $effect(() => {
     const last = ws.runs.at(-1)
-    if (last?.id !== draft.last) {
-      helperOptions = false
-      if (!draft.choseLead && !draft.prompt.trim() && !draft.busy && !draft.snapshot) {
-        draft.selection = initialSelection(ws.role, last)
-        if (last?.kind === 'ask') draft.kind = 'ask'
-      }
-      draft.last = last?.id
-    }
+    // Continue changes the model on the same row, without a new turn id.
+    const previous = draft.selection.previous
+    const moved = last && previous?.id === last.id && !sameLead(previous, last)
+    if (last?.id === draft.last && !moved) return
+    helperOptions = false
+    draft.last = last?.id
+    if (draft.choseLead || draft.busy) return
+    const empty = !draft.prompt.trim() && !draft.snapshot
+    if (!empty && !moved) return
+    // Follow the same turn's lead without accepting unrelated settings changes.
+    const current = draft.snapshot && draft.snapshot === assignment.snapshot
+    draft.selection = initialSelection(ws.role, last)
+    if (current) draft.snapshot = assignment.snapshot
+    if (empty && last?.kind === 'ask') draft.kind = 'ask'
   })
   let busy = $derived(!!draft.busy)
   let pending = $derived(ws.pending[key])

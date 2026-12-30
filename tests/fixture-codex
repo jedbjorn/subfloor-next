@@ -236,7 +236,7 @@ try:
 except ImportError:
     # The runner's unit tests copy this file alone.
     class fixture_compaction:
-        codex_launched = codex_turn = staticmethod(lambda *args: None)
+        codex_launched = codex_turn = start_failure = codex_home = staticmethod(lambda *args: None)
 # A chat's hidden closing turn (src/position): a copy of its thread in memory,
 # with its tools, on a read-only host that asks for nothing.
 closing = frame["method"] == "thread/fork"
@@ -271,6 +271,11 @@ if compacting:
 if resumed:
     session = str(uuid.UUID(params["threadId"]))
     assert params["excludeTurns"] and "dynamicTools" not in params
+    fault = fixture_compaction.start_failure(fixture_compaction.codex_home(), session)
+    if fault:
+        message = "no rollout found for thread id " + session if fault != "busy" else "could not read thread"
+        print(json.dumps({"id":frame["id"], "error":{"code":-32600,"message":message}}), flush=True)
+        sys.exit(1)
     if uuid.UUID(session).int == 1:
         session = str(uuid.uuid4())
 else:

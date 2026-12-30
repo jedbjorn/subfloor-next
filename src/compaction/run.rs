@@ -32,17 +32,14 @@ pub(crate) async fn sweep(app: &App) -> sqlx::Result<bool> {
         "INSERT INTO chat_compactions(conversation_id,cause,provider,model,run_id,tokens_before)
          SELECT c.id,'automatic',r.provider,r.model,r.id,x.context_tokens {READY} {LATEST}
          WHERE {READY_WHERE}
-           AND x.context_tokens >= CASE r.provider WHEN 'codex' THEN $1
-               ELSE CASE WHEN x.context_window >= $3 THEN $2 END END
+           AND x.context_tokens >= $1
            AND x.measured_at > coalesce((SELECT max(k.finished_at) FROM chat_compactions k
                WHERE k.conversation_id=c.id AND k.status='done'),'-infinity')
            AND NOT EXISTS(SELECT FROM chat_compactions k WHERE k.conversation_id=c.id
                AND k.run_id=r.id AND k.cause='automatic')
          ON CONFLICT DO NOTHING"
     ))
-    .bind(CODEX_TRIGGER)
-    .bind(CLAUDE_TRIGGER)
-    .bind(CLAUDE_LARGE_WINDOW)
+    .bind(TRIGGER)
     .execute(&app.db)
     .await?
     .rows_affected();
@@ -258,7 +255,7 @@ async fn attempt(app: &App, id: Uuid) -> Result<()> {
             coalesce(x.model_activity_at > now() - make_interval(mins => $2::int * (k.provider='claude')::int
                 + $3::int * (k.provider='codex')::int),false) AS inside_cache,
             r.id AS latest,r.provider AS latest_provider,r.model AS latest_model,coalesce(r.resumable,false) AS resumable,
-            (SELECT session_id FROM runs WHERE id=r.id) AS session_id,p.path AS project_path,
+            r.session_id,p.path AS project_path,
             CASE WHEN x.provider=r.provider AND x.model=coalesce(r.model,'') THEN x.context_tokens END AS context_tokens
          FROM chat_compactions k JOIN conversations c ON c.id=k.conversation_id
          LEFT JOIN projects p ON p.id=c.project_id {LATEST}

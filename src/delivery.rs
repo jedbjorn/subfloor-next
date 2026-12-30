@@ -385,6 +385,8 @@ pub(crate) async fn plan(
 }
 
 pub(crate) struct Sprint<'a> {
+    /// Only the first DEV step can inherit a session from the chat.
+    pub chat: Option<jobs::ChatStart<'a>>,
     pub app: &'a App,
     pub id: Uuid,
     pub login: &'a str,
@@ -650,14 +652,12 @@ impl Sprint<'_> {
             card::settle(&mut tx, self.id, &self.plan).await?;
         }
         // The chat goes on in DEV's conversation where that holds all of the
-        // approved work (`thread`).
-        let resume = status == "verified";
+        // work, even if review stopped or failed (`thread`).
         // The DEV step that made the candidate ended before this one: its
         // session is on its own row.
         let (session, compacted) = match candidate.session {
             Some(session) => (Some(session), candidate.compacted),
-            None if resume => self.dev_session().await?,
-            None => (None, candidate.compacted),
+            None => self.dev_session().await?,
         };
         sqlx::query(
             "UPDATE runs SET delivery=$2, status=$3,progress=$4,finished_at=clock_timestamp(),
@@ -669,7 +669,7 @@ impl Sprint<'_> {
         .bind(Json(&self.plan))
         .bind(status)
         .bind(progress)
-        .bind(if resume { session } else { None })
+        .bind(session)
         .bind(compacted)
         .execute(&mut *tx)
         .await?;
@@ -1054,8 +1054,12 @@ impl Sprint<'_> {
         if crate::decisions::review_enabled(&self.app.db).await {
             job.prompt += ADDITIONS;
         }
-        let mut first =
-            jobs::dispatch(self.app, self.id, self.login, job, Phase::Develop, stop).await?;
+        let mut first = match self.chat.take().filter(|_| job.session.is_some()) {
+            Some(chat) => Box::pin(chat.start(self.app, job, Some(&self.plan), stop)).await?,
+            None => {
+                jobs::dispatch(self.app, self.id, self.login, job, Phase::Develop, stop).await?
+            }
+        };
         // What it asked and still waits for: the answers, or after ten
         // minutes the host's word to decide, in the same session.
         while job.questions.is_some()

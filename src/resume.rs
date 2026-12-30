@@ -7,7 +7,6 @@
 //! (src/conductor, src/delivery/limits.rs).
 use crate::{
     App, connections,
-    history::{self, Handoff},
     models::{Lead, Policy},
     runner::limits::{Limited, clock, now, provider_name},
 };
@@ -162,11 +161,9 @@ pub(crate) struct Resume {
     /// restart, sleep, limit or switch
     pub why: String,
     pub session: Option<Uuid>,
-    access: Option<String>,
     /// The setup operation of this turn already ran: its receipt.
     pub receipt: Option<String>,
     in_flight: Option<String>,
-    pub decisions: Vec<Uuid>,
     last: String,
     /// What the person added while it ran.
     updates: Vec<String>,
@@ -180,9 +177,9 @@ pub(crate) struct Resume {
 /// said anything: that one starts from its original message.
 pub(crate) async fn load(app: &App, id: Uuid) -> sqlx::Result<Option<Resume>> {
     sqlx::query_as(
-        "SELECT r.resume AS why,r.live_session AS session,r.live_access AS access,r.in_flight,
+        "SELECT r.resume AS why,r.live_session AS session,r.in_flight,
             CASE WHEN r.setup_taken THEN r.answer END AS receipt,
-            r.session_decisions AS decisions,r.live_message AS last,r.crashes,r.commands,
+            r.live_message AS last,r.crashes,r.commands,
             ARRAY(SELECT body FROM (
                 SELECT i.body,i.created_at FROM run_inputs i WHERE i.run_id=r.id AND i.status='accepted'
                 UNION ALL
@@ -200,48 +197,9 @@ pub(crate) async fn load(app: &App, id: Uuid) -> sqlx::Result<Option<Resume>> {
 }
 
 impl Resume {
-    /// Never go on in a session opened with other access.
-    pub(crate) fn check(&mut self, access: &str) {
-        if self.access.as_deref() != Some(access) {
-            self.session = None;
-        }
-    }
-
     /// The command access the turn started with.
     pub(crate) fn commands(&self) -> Option<crate::commands::Access> {
         self.commands.as_ref().map(|c| c.0)
-    }
-
-    /// Its own session, which has everything said so far, or the transcript
-    /// for a new one.
-    pub(crate) async fn history(
-        &self,
-        app: &App,
-        run: Uuid,
-        conversation: Uuid,
-    ) -> sqlx::Result<Handoff> {
-        let budget = crate::compaction::HISTORY_BYTES;
-        let (text, stats) = if self.session.is_some() {
-            Default::default()
-        } else {
-            let (text, mut stats) = history::replay(app, run, conversation, budget).await?;
-            for key in ["resumed", "switched", "native_compacted", "regrounded"] {
-                stats[key] = json!(false);
-            }
-            (text, stats)
-        };
-        Ok(Handoff {
-            session: self.session,
-            text,
-            decisions: self
-                .session
-                .map(|_| self.decisions.clone())
-                .unwrap_or_default(),
-            skills_loaded: self.session.is_some(),
-            stats,
-            budget,
-            compacted: false,
-        })
     }
 
     /// The short note the turn goes on with, in its own session or, when
@@ -280,9 +238,8 @@ impl Resume {
     }
 }
 
-/// Whose access a native session is opened with. A changed membership, seat
-/// grant or machine access starts a new one.
-pub(crate) fn access(parts: &[&str]) -> String {
+/// Digest the changing parts without storing private prompt text.
+pub(crate) fn mark(parts: &[&str]) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     for part in parts {
@@ -352,19 +309,25 @@ struct Turn {
     lead: Lead,
     policy: Option<Json<Policy>>,
     until: Option<Json<BTreeMap<String, i64>>>,
+    declined: Json<Vec<Lead>>,
+    personal: bool,
     tries: i32,
     progressed: bool,
 }
 
-/// A running single turn, for a change of its lead.
+/// Only ordinary submissions get job follow-ups (api::enqueue). ADM setup
+/// and DevOps have their own grants. Answer wakes are host-started too.
 const TURN: &str = "SELECT c.owner_login AS login,r.provider,r.model,r.effort,r.lead_policy AS policy,
+            (r.job_follow_up OR (c.role='ADM' AND r.setup_grant IS NOT NULL)
+                OR EXISTS(SELECT FROM ops_requests WHERE run_id=r.id AND started_by='owner'))
+                AND NOT EXISTS(SELECT FROM question_answers WHERE run_id=r.id AND place='woke') AS personal,
+            coalesce(r.limited->'declined','[]') || coalesce(nullif(r.limited->'offer','null'),'[]') AS declined,
             r.limited->'until' AS until,r.limit_tries AS tries,now()-r.started_at>interval '10 minutes' AS progressed
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND r.status='running' AND r.delivery IS NULL AND NOT r.cancel_requested";
 
-/// A single turn met a usage limit. It goes on at once on the preset's
-/// fallback when that is usable, and otherwise waits, holding no seat, for
-/// the first of its leads to come back. False when it already ended.
+/// A person's turn always waits on its own model. Only an explicit Continue
+/// can take the offer. Unattended work still takes the first lead back.
 pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool> {
     let Some(turn) = sqlx::query_as::<_, Turn>(TURN)
         .bind(id)
@@ -403,9 +366,18 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
             best = Some((at, lead));
         }
     }
-    let (at, lead) = best.unwrap_or((again, turn.lead.clone()));
+    let (first, next) = best.unwrap_or((again, turn.lead.clone()));
+    // A previous unanswered offer counts as declined on a reset (TURN).
+    let offer =
+        (turn.personal && first <= now() && next != turn.lead && !turn.declined.contains(&next))
+            .then_some(&next);
+    let (at, lead) = if turn.personal {
+        (known.unwrap_or(again), &turn.lead)
+    } else {
+        (first, &next)
+    };
     let moved = lead.provider != turn.lead.provider || lead.model != turn.lead.model;
-    let go = at <= now();
+    let go = !turn.personal && at <= now();
     let reason = moved.then_some(crate::delivery::limits::AFTER_LIMIT);
     let reset = (lead.provider != limit.provider || known.is_some()).then_some(at);
     let progress = if go {
@@ -435,7 +407,8 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
     .bind(reason)
     .bind(moved)
     .bind(if known.is_some() { 0 } else { tries + 1 })
-    .bind(json!({"provider":lead.provider,"reset_at":reset,"until":until}))
+    .bind(json!({"provider":lead.provider,"reset_at":reset,"until":until,
+                 "offer":offer,"declined":turn.declined}))
     .execute(&app.db)
     .await?;
     Ok(done.rows_affected() == 1)
@@ -503,10 +476,14 @@ pub(crate) async fn answer(
     #[derive(sqlx::FromRow)]
     struct Paused {
         waiting: bool,
+        offer: Option<Json<Lead>>,
+        policy: Option<Json<Policy>>,
         #[sqlx(flatten)]
         lead: Lead,
     }
     const PAUSED: &str = "SELECT r.provider,r.model,r.effort,
+            nullif(r.limited->'offer','null') AS offer,
+            coalesce(r.lead_policy->'original',r.lead_policy) AS policy,
             (r.resume_at IS NOT NULL AND r.status='blocked') AS waiting
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND c.owner_login=$2 AND r.delivery IS NULL AND r.limited IS NOT NULL
@@ -524,17 +501,35 @@ pub(crate) async fn answer(
         return Err(over());
     }
     let done = if let Some(lead) = lead {
-        crate::delivery::limits::listed(app, login, id, lead).await?;
+        let offered = turn.offer.as_deref() == Some(lead);
+        // A preset can name the CLI default or a model absent from its
+        // picker. Only the exact stored offer can bypass the manual picker.
+        if !offered {
+            crate::delivery::limits::listed(app, login, id, lead).await?;
+        }
+        // DevOps and automatic follow-ups inherit the policy verbatim.
+        // Put the accepted model first without losing the way back.
+        let policy = turn.policy.filter(|_| offered).map(|Json(original)| {
+            let mut active = json!(original.clone().prefer(lead.clone()));
+            if original.primary != *lead {
+                active["original"] = json!(original);
+            }
+            active
+        });
         let moved = lead.provider != turn.lead.provider || lead.model != turn.lead.model;
         sqlx::query(
             "UPDATE runs r SET status=CASE WHEN free THEN 'queued' ELSE r.status END,
                 resume_at=CASE WHEN NOT free THEN now() END,finished_at=CASE WHEN NOT free THEN r.finished_at END,
                 resume='switch',provider=$2,model=$3,effort=$4,
-                model_override=true,lead_policy=NULL,route_reason=$5,limit_tries=0,limited=NULL,
+                model_override=CASE WHEN $8 THEN model_override ELSE true END,
+                lead_policy=$9,route_reason=$5,limit_tries=0,
+                limited=CASE WHEN $8 THEN (limited-'offer')||jsonb_build_object('first',$9::jsonb#>'{original,primary}') END,
+                session_reason='limit_continue',
                 live_session=CASE WHEN $6 THEN NULL ELSE live_session END,progress=$7
              FROM (SELECT NOT EXISTS(SELECT FROM runs o JOIN runs mine ON mine.conversation_id=o.conversation_id
                 WHERE mine.id=$1 AND o.parent_run IS NULL AND o.status IN ('queued','running')) AS free) f
-             WHERE r.id=$1 AND r.status='blocked' AND r.resume_at IS NOT NULL AND NOT r.cancel_requested",
+             WHERE r.id=$1 AND r.status='blocked' AND r.resume_at IS NOT NULL AND NOT r.cancel_requested
+               AND (NOT $8 OR r.limited->'offer'=$10)",
         )
         .bind(id)
         .bind(&lead.provider)
@@ -543,11 +538,15 @@ pub(crate) async fn answer(
         .bind(crate::delivery::limits::BY_YOU)
         .bind(moved)
         .bind(format!("Goes on with {}", provider_name(&lead.provider)))
+        .bind(offered)
+        .bind(policy)
+        .bind(Json(lead))
         .execute(&app.db)
         .await?
     } else {
         sqlx::query(
-            "UPDATE runs SET limited=limited||'{\"choice\":\"wait\"}'
+            "UPDATE runs SET limited=(limited-'offer')||jsonb_build_object('choice','wait',
+                'declined',coalesce(limited->'declined','[]') || coalesce(nullif(limited->'offer','null'),'[]'))
              WHERE id=$1 AND status='blocked' AND resume_at IS NOT NULL",
         )
         .bind(id)
@@ -573,10 +572,8 @@ mod tests {
         Resume {
             why: why.into(),
             session: Some(Uuid::nil()),
-            access: Some("a".into()),
             receipt: None,
             in_flight: None,
-            decisions: Vec::new(),
             last: "Halfway there.".into(),
             updates: vec!["use euros".into()],
             asked: false,
@@ -589,13 +586,12 @@ mod tests {
     #[test]
     fn a_native_session_gets_only_the_note_and_a_new_one_what_was_said() {
         let mut r = cut("restart");
-        r.check("a");
         let note = r.note();
         assert!(
             note.starts_with("The server restarted during this turn. Look at what is already done")
         );
         assert!(!note.contains("euros") && !note.contains("Halfway"));
-        r.check("b");
+        r.session = None;
         assert!(r.session.is_none());
         let note = r.note();
         assert!(note.contains("Operator update: use euros") && note.contains("Halfway there."));
@@ -616,6 +612,6 @@ mod tests {
                 .starts_with("Paused: Claude Code usage limit until ")
         );
         assert!(line("codex", None, now() + 900).contains("tries again by itself at"));
-        assert_ne!(access(&["a", "b"]), access(&["ab", ""]));
+        assert_ne!(mark(&["a", "b"]), mark(&["ab", ""]));
     }
 }

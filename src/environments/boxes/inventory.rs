@@ -12,12 +12,25 @@ static SCAN: Mutex<()> = Mutex::const_new(());
 /// tag. No guest operation or first-contact probe is needed to join.
 pub(crate) async fn refresh(app: &App) -> sqlx::Result<()> {
     let _scan = SCAN.lock().await;
-    let status = transport::status().await.unwrap_or_default();
-    if reconcile(&app.db, &status).await? {
+    if observe_status(&app.db, transport::status().await).await? {
         app.changed();
         lease::poke();
     }
     Ok(())
+}
+
+// A failed or incomplete read is not evidence that any tag was withdrawn.
+async fn observe_status(db: &sqlx::PgPool, status: anyhow::Result<Value>) -> sqlx::Result<bool> {
+    let Ok(status) = status else {
+        return Ok(false);
+    };
+    if status["BackendState"] != "Running"
+        || !status["Peer"].is_object()
+        || status["Self"]["ID"].as_str().is_none_or(str::is_empty)
+    {
+        return Ok(false);
+    }
+    reconcile(db, &status).await
 }
 
 #[derive(sqlx::FromRow)]
@@ -394,6 +407,11 @@ mod tests {
                 .await
                 .unwrap()
         };
+        let failed = Err(anyhow::anyhow!("status timed out"));
+        assert!(!observe_status(&db, failed).await.unwrap());
+        assert!(!observe_status(&db, Ok(json!({}))).await.unwrap());
+        assert!(live().await);
+        assert!(!reconcile(&db, &status).await.unwrap());
         status["Peer"]["one"]["Tags"] = json!([]);
         assert!(reconcile(&db, &status).await.unwrap());
         assert!(!live().await);

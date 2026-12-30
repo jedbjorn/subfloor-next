@@ -63,28 +63,166 @@ fn projection(items: &[Exchange], budget: usize) -> (String, Value) {
     (out, stats)
 }
 
-#[derive(FromRow)]
-struct Prior {
-    provider: String,
-    model: Option<String>,
-    session_id: Option<Uuid>,
-    scope_matches: bool,
-    answered: bool,
-    session_decisions: Vec<Uuid>,
-    skills: Vec<String>,
-    native_compacted: bool,
-    setup_receipt: Option<String>,
+/// A cache boundary, not a harness error category. Switches are excluded
+/// from the follow-up rate. Keep in step with 0170 and analytics.sql.
+#[derive(Clone, Copy, PartialEq, Debug, sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub(crate) enum Reason {
+    New,
+    Continued,
+    Membership,
+    ModelSwitch,
+    LimitContinue,
+    LimitFallback,
+    Unavailable,
+    IndependentSteps,
+    Compaction,
+    SessionGone,
+    OpencodeScope,
 }
 
-pub struct Handoff {
+#[derive(Debug)]
+pub(crate) struct SessionGone;
+
+impl std::fmt::Display for SessionGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The harness could not find this session.")
+    }
+}
+impl std::error::Error for SessionGone {}
+
+pub(crate) fn gone(error: &anyhow::Error) -> bool {
+    error.is::<SessionGone>()
+        || error.chain().any(|e| {
+            e.to_string()
+                == "This chat's OpenCode session is gone. Start a new chat or switch models."
+        })
+}
+
+/// The chat's one pointer, shared with the compaction scheduler and status.
+/// A launch without a report cannot displace it. Cancellation can bypass
+/// delivery::finish: recover a single DEV thread from the steps in that case.
+/// Independent steps and a proven missing session are barriers, not holes.
+pub(crate) const fn latest() -> &'static str {
+    "LEFT JOIN LATERAL (
+        SELECT t.id,t.created_at,t.finished_at,t.provider,t.model,t.kind,t.worktree,t.session_parts,
+            coalesce((t.context_stats->>'turns')::bigint,0) AS turns,
+            t.session_decisions,t.native_compacted OR coalesce(dev.compacted,false) AS native_compacted,
+            coalesce(t.session_id,t.live_session,dev.session_id) AS session_id,
+            coalesce(t.session_id,t.live_session,dev.session_id) IS NOT NULL AND access.ok AS resumable,
+            t.session_reason='session_gone' AS gone,
+            CASE WHEN t.setup_grant IS NOT NULL AND (t.setup_taken OR coalesce((t.context_stats->>'receipt')::int,0)>0)
+                THEN t.answer END AS setup_receipt
+        FROM runs t
+        LEFT JOIN LATERAL (
+            SELECT CASE WHEN count(DISTINCT s.session_id)=1 AND bool_or(s.step='develop')
+                    AND NOT bool_or(s.step='unit') THEN (array_agg(s.session_id))[1] END AS session_id,
+                (array_agg(s.native_compacted ORDER BY s.created_at DESC,s.id DESC))[1] AS compacted,
+                count(*)>0 AS reported
+            FROM runs s WHERE t.delivery IS NOT NULL AND t.session_id IS NULL
+              AND s.parent_run=t.id AND s.step IN ('develop','unit','repair') AND s.session_id IS NOT NULL
+        ) dev ON true
+        CROSS JOIN LATERAL (SELECT EXISTS(
+            SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=c.owner_login AND
+            CASE WHEN t.session_scope LIKE 'v2:%' THEN
+                t.session_scope='v2:'||md5(c.owner_login)||'/'||md5(m.grant_id::text)
+            WHEN c.role='ADM' THEN m.grant_id=t.setup_grant OR split_part(t.session_scope,'/',2)=md5(m.grant_id::text)
+            ELSE t.created_at>=m.session_since END
+        ) AS ok) access
+        WHERE t.conversation_id=c.id AND (c.role='OPS' OR t.session_id IS NOT NULL OR t.live_session IS NOT NULL
+            OR (t.status NOT IN ('running','queued') AND (dev.reported OR t.session_reason='session_gone')))
+        ORDER BY t.created_at DESC,t.id DESC LIMIT 1
+    ) r ON true"
+}
+
+#[derive(FromRow, Default)]
+struct Prior {
+    id: Option<Uuid>,
+    provider: Option<String>,
+    model: Option<String>,
+    session_id: Option<Uuid>,
+    resumable: Option<bool>,
+    gone: Option<bool>,
+    kind: Option<String>,
+    moved: Option<bool>,
+    turns: Option<i64>,
+    session_decisions: Option<Vec<Uuid>>,
+    session_parts: Option<Value>,
+    native_compacted: Option<bool>,
+    compaction: Option<Uuid>,
+    setup_receipt: Option<String>,
+    stopped: Vec<String>,
+    resume: Option<String>,
+    route_reason: Option<String>,
+}
+
+pub(crate) struct Identity<'a> {
+    pub provider: &'a str,
+    pub model: Option<&'a str>,
+    pub kind: &'a str,
+    pub folder: &'a str,
+}
+
+impl Prior {
+    fn reason(&self, now: &Identity<'_>, run: Uuid) -> Reason {
+        use Reason::*;
+        if self.id != Some(run) {
+            match (self.resume.as_deref(), self.route_reason.as_deref()) {
+                (Some("switch"), Some(crate::delivery::limits::BY_YOU)) => return LimitContinue,
+                (Some("switch"), _) => return Unavailable,
+                (Some("limit"), Some(crate::delivery::limits::AFTER_LIMIT)) => {
+                    return LimitFallback;
+                }
+                _ => {}
+            }
+        }
+        if self.id.is_none() {
+            return New;
+        }
+        if self.session_id.is_none() {
+            return if self.gone == Some(true) {
+                SessionGone
+            } else {
+                IndependentSteps
+            };
+        }
+        if self.resumable != Some(true) {
+            return Membership;
+        }
+        if self.provider.as_deref() != Some(now.provider) || self.model.as_deref() != now.model {
+            return match self.route_reason.as_deref() {
+                Some(why) if why.contains(" is not available. Using ") => Unavailable,
+                Some(why) if why.contains("% usage or more. Using ") => LimitFallback,
+                _ => ModelSwitch,
+            };
+        }
+        if now.provider == "opencode"
+            && (self.kind.as_deref() != Some(now.kind)
+                || self
+                    .session_parts
+                    .as_ref()
+                    .map_or(self.moved == Some(true), |p| p["folder"] != now.folder))
+        {
+            return OpencodeScope;
+        }
+        if self.compaction.is_some() {
+            Compaction
+        } else {
+            Continued
+        }
+    }
+}
+
+pub(crate) struct Handoff {
     pub session: Option<Uuid>,
     pub text: String,
     pub decisions: Vec<Uuid>,
-    pub skills_loaded: bool,
     pub stats: Value,
     pub budget: i32,
-    /// The resumed session was compacted since its last reply.
     pub compacted: bool,
+    pub parts: Option<Value>,
+    pub reason: Reason,
+    pub compaction: Option<Uuid>,
 }
 
 pub(crate) async fn replay(
@@ -105,46 +243,47 @@ pub(crate) async fn replay(
     Ok(projection(&items, budget as usize))
 }
 
-pub async fn prepare(
+pub(crate) async fn prepare(
     app: &App,
     run: Uuid,
     conversation: Uuid,
-    provider: &str,
-    model: Option<&str>,
-    boot: &str,
-    skills: &[String],
+    now: Identity<'_>,
+    gone: bool,
 ) -> sqlx::Result<Handoff> {
-    // Compare the stable scope: caller, selected skills, approved access
-    // mode and worktree. Decisions belong to the session that read them.
-    // Never implicitly reuse a partially executed native context.
-    let previous = sqlx::query_as::<_, Prior>(
-        "SELECT provider,model,session_id,session_decisions,
-        array_remove(skills,'subfloor-docs') AS skills,native_compacted,
-        CASE WHEN setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0) THEN answer END AS setup_receipt,
-        coalesce(split_part(session_scope,'/',1)=md5($3),false) AS scope_matches,
-        (answer<>'' AND status IN ('complete','verified','blocked','failed')) answered
-        FROM runs WHERE conversation_id=$1 AND id<>$2 ORDER BY created_at DESC,id DESC LIMIT 1",
-    )
-    .bind(conversation)
-    .bind(run)
-    .bind(boot)
-    .fetch_optional(&app.db)
-    .await?;
-    let switched = previous
-        .as_ref()
-        .is_some_and(|p| p.provider != provider || p.model.as_deref() != model);
+    let previous = sqlx::query_as::<_, Prior>(&format!(
+        "SELECT r.*,me.resume,me.route_reason,r.worktree IS DISTINCT FROM me.worktree AS moved,
+            (SELECT k.id FROM chat_compactions k WHERE r.native_compacted AND k.run_id=r.id AND k.status='done'
+                ORDER BY k.created_at DESC LIMIT 1) AS compaction,
+            ARRAY(SELECT CASE WHEN s.began OR s.session_id IS NOT NULL OR s.delivery IS NOT NULL AND s.answer<>''
+                       THEN '' ELSE s.prompt END FROM runs s
+                WHERE s.conversation_id=c.id AND s.id<>me.id AND (s.created_at,s.id)>=(r.created_at,r.id)
+                  AND (s.status IN ('failed','cancelled') OR (s.status='blocked' AND (s.delivery IS NOT NULL OR s.answer='')))
+                  AND (c.role<>'ADM' OR EXISTS(SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=c.owner_login
+                    AND (s.setup_grant=m.grant_id OR split_part(s.session_scope,'/',2)=md5(m.grant_id::text))))
+                ORDER BY s.created_at,s.id) AS stopped
+         FROM conversations c JOIN runs me ON me.id=$2 AND me.conversation_id=c.id {} WHERE c.id=$1",latest()))
+        .bind(conversation).bind(run).fetch_one(&app.db).await?;
+    let reason = if gone {
+        Reason::SessionGone
+    } else {
+        previous.reason(&now, run)
+    };
+    let switched = matches!(
+        reason,
+        Reason::ModelSwitch | Reason::LimitContinue | Reason::LimitFallback | Reason::Unavailable
+    );
     let session = previous
-        .as_ref()
-        .filter(|p| !switched && p.scope_matches && p.answered)
-        .and_then(|p| p.session_id);
+        .session_id
+        .filter(|_| matches!(reason, Reason::Continued | Reason::Compaction));
     // One fixed budget: a stored per-operator choice is no longer read.
     let budget = crate::compaction::HISTORY_BYTES;
     let (mut text, mut stats) = if session.is_some() {
         // The native session remembers its proposal. The host committed
         // the actual outcome after the provider finished.
-        let receipt = previous
-            .as_ref()
-            .and_then(|p| p.setup_receipt.as_deref())
+        let mut receipt = previous
+            .setup_receipt
+            .as_deref()
+            .filter(|_| previous.id != Some(run))
             // Answers saved before 0.4 began with this host stamp.
             .map(|s| {
                 s.strip_prefix("Advice only · no operations ran\n\n")
@@ -157,27 +296,31 @@ pub async fn prepare(
                 )
             })
             .unwrap_or_default();
+        for prompt in &previous.stopped {
+            receipt += "The previous turn was stopped. Files may be half edited. Check before continuing.\n";
+            if !prompt.is_empty() {
+                receipt += &format!("Stopped request (reference only): {prompt}\n");
+            }
+        }
+        // Prior turns travel with the session, not as replay bytes. Carry
+        // their count forward without reading the transcript on a resume.
+        let turns = previous.turns.unwrap_or_default() + i64::from(previous.id != Some(run));
         let bytes = receipt.len();
         (
             receipt,
-            json!({"turns":0,"compacted":0,"omitted":0,"bytes":bytes,"budget":budget}),
+            json!({"turns":turns,"compacted":0,"omitted":0,"bytes":bytes,"budget":budget}),
         )
     } else {
         replay(app, run, conversation, budget).await?
     };
     let decisions = previous
-        .as_ref()
+        .session_decisions
         .filter(|_| session.is_some())
-        .map(|p| p.session_decisions.clone())
         .unwrap_or_default();
-    let skills_loaded = session.is_some()
-        && previous
-            .as_ref()
-            .is_some_and(|p| p.skills == skills && !p.native_compacted);
-    let compacted = session.is_some() && previous.as_ref().is_some_and(|p| p.native_compacted);
-    if let Some(prior) = previous.filter(|_| switched) {
+    let compacted = session.is_some() && previous.native_compacted == Some(true);
+    if switched && let Some(provider) = previous.provider {
         text.push_str(&format!("Model switch from {} ({}) to {} ({}). Continue the same conversation. Only operator messages and final answers carry over from the chat.\n",
-            prior.provider,prior.model.as_deref().unwrap_or("default"),provider,model.unwrap_or("default")));
+            provider,previous.model.as_deref().unwrap_or("default"),now.provider,now.model.unwrap_or("default")));
     }
     stats["resumed"] = json!(session.is_some());
     stats["switched"] = json!(switched);
@@ -187,7 +330,9 @@ pub async fn prepare(
         stats,
         budget,
         compacted,
-        skills_loaded,
+        parts: previous.session_parts.filter(|_| session.is_some()),
+        reason,
+        compaction: previous.compaction.filter(|_| compacted),
         session,
         text,
         decisions,
@@ -197,6 +342,71 @@ pub async fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_native_identity_matters_not_the_opening() {
+        let run = Uuid::new_v4();
+        let mut last = Prior {
+            id: Some(Uuid::new_v4()),
+            provider: Some("codex".into()),
+            kind: Some("ask".into()),
+            resumable: Some(true),
+            session_id: Some(Uuid::new_v4()),
+            session_parts: Some(json!({"opening":"old text","folder":"project"})),
+            ..Default::default()
+        };
+        let mut now = Identity {
+            provider: "codex",
+            model: None,
+            kind: "build",
+            folder: "tree",
+        };
+        assert_eq!(last.reason(&now, run), Reason::Continued);
+        last.session_parts.as_mut().unwrap()["opening"] = json!("new text");
+        assert_eq!(last.reason(&now, run), Reason::Continued);
+        last.provider = Some("opencode".into());
+        now.provider = "opencode";
+        assert_eq!(last.reason(&now, run), Reason::OpencodeScope);
+        now.kind = "ask";
+        assert_eq!(last.reason(&now, run), Reason::OpencodeScope);
+        now.folder = "project";
+        assert_eq!(last.reason(&now, run), Reason::Continued);
+        last.resumable = Some(false);
+        assert_eq!(last.reason(&now, run), Reason::Membership);
+    }
+
+    #[test]
+    fn reasons_are_exactly_the_checked_list() {
+        use Reason::*;
+        let migration = include_str!("../migrations/0170_chat_continuity.sql");
+        let list = migration
+            .split_once("session_reason IN (")
+            .unwrap()
+            .1
+            .split_once("))")
+            .unwrap()
+            .0;
+        let reasons = [
+            New,
+            Continued,
+            Membership,
+            ModelSwitch,
+            LimitContinue,
+            LimitFallback,
+            Unavailable,
+            IndependentSteps,
+            Compaction,
+            SessionGone,
+            OpencodeScope,
+        ];
+        assert_eq!(list.split(',').count(), reasons.len());
+        for reason in reasons {
+            let mut encoded = sqlx::postgres::PgArgumentBuffer::default();
+            let _ = sqlx::Encode::<sqlx::Postgres>::encode_by_ref(&reason, &mut encoded).unwrap();
+            let name = std::str::from_utf8(&encoded).unwrap();
+            assert!(list.contains(&format!("'{name}'")), "{name}");
+        }
+    }
+
     fn exchange(question: &str, answer: &str, total: i64) -> Exchange {
         Exchange {
             prompt: question.into(),
