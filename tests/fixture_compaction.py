@@ -131,7 +131,15 @@ def codex_home():
     return Path(home) if home else Nowhere()
 
 
+def start_failure(home, session):
+    fault = home / "resume-fault"
+    if fault.exists():
+        note(home, "resume-attempts", session)
+        return fault.read_text()
+
+
 def codex_launched(params):
+    assert "model_context_window" not in params.get("config", {})
     note(codex_home(), "fixture-autocompact",
          str(params.get("config", {}).get("model_auto_compact_token_limit", "none")))
 

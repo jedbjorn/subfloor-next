@@ -119,6 +119,52 @@ async fn each_job_gets_exactly_its_tools_on_every_harness() {
     }
 }
 
+#[tokio::test]
+async fn codex_registers_preset_advice_once_but_authorizes_each_turn() {
+    let mut lead = job("ask", "codex", false);
+    lead.mixed = Some(helpers::Grant {
+        app: app(),
+        login: "local".into(),
+        project: Uuid::new_v4(),
+        conversation: Uuid::new_v4(),
+        run: Uuid::new_v4(),
+        choices: vec![],
+        phase: "lead",
+    });
+    let first = helpers::within(&lead, &lead.worktree, async { LeadTools::new(&lead) }).await;
+    assert!(!first.handles(helpers::TOOL));
+    let schema = |tools: &LeadTools| {
+        tools
+            .specs()
+            .into_iter()
+            .find(|s| s.name == helpers::TOOL)
+            .unwrap()
+            .schema
+    };
+    assert_eq!(
+        schema(&first)["properties"]["workload"]["enum"],
+        serde_json::json!(["quick", "medium", "big"])
+    );
+    lead.session = Some(Uuid::new_v4());
+    lead.kind = "build".into();
+    lead.mixed.as_mut().unwrap().choices = serde_json::from_value(serde_json::json!([
+        {"workload":"medium","expected":{"provider":"claude","model":"sonnet"}}
+    ]))
+    .unwrap();
+    let mut next = helpers::within(&lead, &lead.worktree, async { LeadTools::new(&lead) }).await;
+    assert!(next.handles(helpers::TOOL));
+    assert_eq!(schema(&first), schema(&next));
+    let args = serde_json::json!({"workload":"big","question":"Check the total."});
+    let Answer::Pending(call) = next
+        .call(helpers::TOOL, "1", args, true, &Progress::quiet())
+        .unwrap()
+    else {
+        panic!("expected the host to check the selected preset");
+    };
+    let refused = call.await;
+    assert!(!refused.ok && refused.text.contains("Choose one of the listed presets"));
+}
+
 fn asks() -> crate::questions::Grant {
     let id = Uuid::from_u128;
     crate::questions::Grant::new(&app(), "local", Some(id(1)), id(2), id(3), "REV")

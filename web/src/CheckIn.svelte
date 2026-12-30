@@ -435,7 +435,7 @@
               <button class="link aside" title="Hide this question here and keep it in chat" disabled={!!saving}
                 onclick={() => setAside(item.id)}>{saving === item.id ? 'Saving…' : 'Set aside'}</button>
             {:else}
-              <RunStatus status={item.status} label={item.cancel_requested ? 'Stopping…' : undefined}/>
+              <RunStatus status={item.status} paused={item.paused} label={item.cancel_requested ? 'Stopping…' : undefined}/>
               <button class="link open" onclick={() => { if (group.key === 'recent') void dismiss(item); visit(item, review) }}>
                 {review ? 'Review' : 'Open chat'} <ArrowRight size={14}/>
               </button>

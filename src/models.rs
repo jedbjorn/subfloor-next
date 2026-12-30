@@ -45,6 +45,9 @@ pub struct Selection {
     expected: Option<Lead>,
     expected_fallback: Option<Fallback>,
     continue_from: Option<Uuid>,
+    /// The composer offered the original lead of this chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    back_to_first: bool,
     model: Option<String>,
     effort: Option<String>,
     /// What stands behind a lead the host names itself (maintenance). A
@@ -343,6 +346,24 @@ pub(crate) struct Policy {
     pub fallback: Fallback,
 }
 
+impl Policy {
+    /// Start with the chat's current model. All the others stay in preset
+    /// order, including the first one if it is not the current one.
+    pub(crate) fn prefer(mut self, current: Lead) -> Self {
+        if self.primary != current {
+            self.fallback.more = self
+                .fallback
+                .leads()
+                .filter(|l| **l != current)
+                .cloned()
+                .collect();
+            self.fallback.lead = self.primary;
+            self.primary = current;
+        }
+        self
+    }
+}
+
 impl Lead {
     /// The allowance this lead draws on: its CLI's account, or for OpenCode
     /// the one key that serves the model.
@@ -428,7 +449,8 @@ pub async fn select(
         // A preset edit should never silently switch a conversation’s model.
         // submit() holds the conversation lock and has checked its project and owner.
         let last = sqlx::query_as::<_, Previous>(
-            "SELECT id,workload,provider,model,effort,model_override,lead_policy FROM runs
+            "SELECT id,workload,provider,model,effort,model_override,
+                    coalesce(lead_policy->'original',lead_policy) AS lead_policy FROM runs
              WHERE conversation_id=(SELECT conversation_id FROM runs WHERE id=$1) AND id<>$1
              ORDER BY created_at DESC,id DESC LIMIT 1",
         )
@@ -444,7 +466,14 @@ pub async fn select(
             ));
         }
         let (lead, fallback) = match last.lead_policy {
-            Some(DbJson(policy)) => (policy.primary, Some(policy.fallback)),
+            Some(DbJson(policy)) => {
+                let next = if selection.is_some_and(|s| s.back_to_first) {
+                    policy
+                } else {
+                    policy.prefer(last.lead)
+                };
+                (next.primary, Some(next.fallback))
+            }
             None => (last.lead, None),
         };
         if let Some(s) = selection {
@@ -561,7 +590,14 @@ pub async fn assign(
         })
     });
     sqlx::query(
-        "UPDATE runs SET workload=$2,provider=$3,model=$4,effort=$5,model_override=$6,lead_policy=$7 WHERE id=$1",
+        // Keep the launch policy for routing and the original order for a
+        // later switch back, even if the saved preset has since been edited.
+        "UPDATE runs SET workload=$2,provider=$3,model=$4,effort=$5,model_override=$6,
+            lead_policy=$7::jsonb || coalesce((
+                SELECT jsonb_build_object('original',original)
+                FROM (SELECT coalesce(lead_policy->'original',lead_policy) AS original FROM runs WHERE id=$8) prior
+                WHERE original->'primary' <> $7->'primary'
+            ),'{}') WHERE id=$1",
     )
     .bind(run_id)
     .bind(workload)
@@ -570,6 +606,7 @@ pub async fn assign(
     .bind(&lead.effort)
     .bind(custom)
     .bind(policy)
+    .bind(selection.and_then(|s| s.continue_from))
     .execute(&mut **tx)
     .await?;
     Ok((lead, standard))

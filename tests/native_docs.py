@@ -177,7 +177,7 @@ def exercise(h, root):
     assert all(r["context_stats"]["resumed"] for r in (second, last))
     assert h.sql(f"SELECT count(distinct session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
     start, searched, resumed, exact, idle = calls("local-ask")
-    assert {TOOL, "delegate_subagent"} <= tools(start) and "consult_helper" not in tools(start)
+    assert {TOOL, "delegate_subagent", "consult_helper"} <= tools(start)
     assert LIVE not in str(start["input"]) and "SF_PROOF_DIR" not in str(start["input"])
     check(searched, "search", "live drive")
     check(exact, "exact", "models#consult-other-models-during-a-build")

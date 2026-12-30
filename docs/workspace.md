@@ -128,7 +128,7 @@ Only you can open the files you send. **Keep a copy of anything you need later.*
 
 The server removes temporary working copies, including extracted PDF text, when a turn ends, fails or stops. If the server exits unexpectedly, it clears those copies at startup before work resumes.
 
-Closing deletes sent attachments and their previews, except for redlines attached to a spec. The original messages keep each filename marked **Deleted**. Old download links stop working. A closed chat can still be **Current**. Select it in history and write your next message to continue. Closing leaves your draft, compatible session and [worktree retention](delivery.md#worktrees-go-by-themselves) unchanged.
+Closing normally deletes sent attachments and their previews, except for redlines attached to a spec. At a [usage-limit fallback offer](models.md#usage-reserve), **Close** and **Close chat** pause the turn and keep the files instead. The original messages keep each filename marked **Deleted**. Old download links stop working. A closed chat can still be **Current**. Select it in history and write your next message to continue. Closing leaves your draft, compatible session and [worktree retention](delivery.md#worktrees-go-by-themselves) unchanged.
 
 Unsent uploads expire after seven days. Generated outputs keep their [own expiry](delivery.md#keep-a-finished-output). Existing inactive chats keep their files on upgrade until you use or close the chat.
 

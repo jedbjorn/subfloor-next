@@ -372,14 +372,14 @@ def lead_tools(h, api, home, project):
     cid = started["conversation_id"]
     _, again = turn("require resume", conversation_id=cid)
     assert again["context_stats"]["resumed"] and "research" not in again
-    # A chat from before the tools existed hands off once to a fresh session.
+    # An old opening digest is not a reason to start over.
     h.sql(f"UPDATE runs SET session_scope=md5('before research tools') WHERE id='{again['id']}'")
-    _, handoff = turn("require fresh", conversation_id=cid)
-    assert not handoff["context_stats"]["resumed"] and handoff["context_stats"]["turns"] >= 2
+    _, legacy = turn("require resume", conversation_id=cid)
+    assert legacy["context_stats"]["resumed"] and legacy["context_stats"]["turns"] >= 2
     _, after = turn("require resume", conversation_id=cid)
     assert after["context_stats"]["resumed"]
     print("✓ A Codex Ask calls research then research_result: wrapped report with sources, receipt on the turn, "
-          "one clean session handoff", flush=True)
+          "legacy session preserved", flush=True)
 
     # A Build: the same tools with editing work.
     started, row = turn("RESEARCH_LEAD then fix the calculator", kind="build", status="verified")
@@ -457,18 +457,17 @@ def claude_lead_tools(h, api, home, project):
     assert key == f"tool:{started['id']}:toolu_lead_71", key
     [receipt] = row["research"]
     assert receipt["lead"]["id"] == "sol" and receipt["number"] == run["number"], receipt
-    # A later turn resumes the session; a chat from before the tools hands
-    # off once to a fresh session with its history replayed.
+    # A later turn resumes the session, even with an old opening digest.
     cid = started["conversation_id"]
     _, again = turn("require resume", conversation_id=cid)
     assert again["context_stats"]["resumed"] and "research" not in again
     h.sql(f"UPDATE runs SET session_scope=md5('before research tools') WHERE id='{again['id']}'")
-    _, handoff = turn("require fresh", conversation_id=cid)
-    assert not handoff["context_stats"]["resumed"] and handoff["context_stats"]["turns"] >= 2
+    _, legacy = turn("require resume", conversation_id=cid)
+    assert legacy["context_stats"]["resumed"] and legacy["context_stats"]["turns"] >= 2
     _, after = turn("require resume", conversation_id=cid)
     assert after["context_stats"]["resumed"]
     print("✓ A Claude Ask calls research then research_result over SDK MCP: wrapped report with sources, "
-          "receipt on the turn, one clean session handoff", flush=True)
+          "receipt on the turn, legacy session preserved", flush=True)
 
     build = {"provider": "claude", "model": "sonnet", "workload": "medium"}
     started, row = turn("RESEARCH_LEAD then fix the calculator", kind="build", status="verified",
@@ -541,18 +540,17 @@ def opencode_lead_tools(h, api, home, project):
     assert key == f"tool:{started['id']}:rpc:71", key
     [receipt] = row["research"]
     assert receipt["lead"]["id"] == "sol" and receipt["number"] == run["number"], receipt
-    # A later turn resumes the session; a chat from before the tools hands
-    # off once to a fresh session with its history replayed.
+    # A later turn resumes the session, even with an old opening digest.
     cid = started["conversation_id"]
     _, again = turn("require resume", conversation_id=cid)
     assert again["context_stats"]["resumed"] and "research" not in again
     h.sql(f"UPDATE runs SET session_scope=md5('before research tools') WHERE id='{again['id']}'")
-    _, handoff = turn("require fresh", conversation_id=cid)
-    assert not handoff["context_stats"]["resumed"] and handoff["context_stats"]["turns"] >= 2
+    _, legacy = turn("require resume", conversation_id=cid)
+    assert legacy["context_stats"]["resumed"] and legacy["context_stats"]["turns"] >= 2
     _, after = turn("require resume", conversation_id=cid)
     assert after["context_stats"]["resumed"]
     print("✓ An OpenCode Ask calls research then research_result over the key proxy's lead route: wrapped "
-          "report with sources, receipt on the turn, one clean session handoff", flush=True)
+          "report with sources, receipt on the turn, legacy session preserved", flush=True)
 
     started, row = turn("RESEARCH_LEAD then fix the calculator", kind="build", status="verified")
     [run] = mine(started["id"])

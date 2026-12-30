@@ -1026,11 +1026,11 @@ def continuity(h, repo):
     assert other_binding[-1] != original[-1] and initial not in str(requests[0][0]["messages"])
     h.request("server/commands", {"mode": "approve"})
     requests.clear()
-    changed = binding(finish(ask("Scope change. Give one short answer.", cid), False))
-    assert changed[0] != original[0] and changed[1]["session"] != original[1]["session"]
-    assert changed[2] != original[2] and changed[3:] == original[3:]
+    changed = binding(finish(ask("Scope change. Give one short answer.", cid), True))
+    assert changed == original
+    assert "Commands: Approve for me." in str(requests[0][0]["messages"][-1])
     Provider.observed = None
-    print("✓ A different agent's chat and an incompatible command mode each started a separate session.", flush=True)
+    print("✓ Another agent starts a separate session; changing command access keeps this one.", flush=True)
 
 
 def full(h, repo):

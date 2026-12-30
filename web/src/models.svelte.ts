@@ -43,6 +43,7 @@ export interface Selection {
   provider?: Provider
   model?: string
   effort?: string
+  back_to_first?: boolean
   previous?: Lead & { id: string; override: boolean; fallback: Fallback | null }
 }
 /** The person picked the model for this chat or seat, not a preset or the default. */
@@ -105,11 +106,23 @@ export function remember(role: Role, workload: Workload) {
   try { localStorage.setItem(storageKey(role), workload) } catch { /* Storage is optional. */ }
 }
 
-export function initialSelection(role: Role, last?: Run): Selection {
-  if (last?.workload && Object.hasOwn(workloads, last.workload)) {
-    const { provider, model, effort } = last.lead_policy?.primary ?? last
-    return { workload: last.workload as Workload, previous: {
-      id: last.id, provider, model, effort, override: last.model_override, fallback: last.lead_policy?.fallback ?? null,
+export function sameLead(a: Lead, b: Lead) {
+  return a.provider === b.provider && a.model === b.model && a.effort === b.effort
+}
+
+export function initialSelection(role: Role, last?: Run, back = false): Selection {
+  if (last && (!last.workload || Object.hasOwn(workloads, last.workload))) {
+    const policy = last.lead_policy?.original ?? last.lead_policy
+    const { provider, model, effort } = back && policy ? policy.primary : last
+    let fallback = policy?.fallback ?? null
+    // Mirror Policy::prefer: the previous turn's actual model goes first.
+    if (!back && policy && fallback && !sameLead(policy.primary, last)) {
+      const more = [fallback, ...fallback.more ?? []].filter(l => !sameLead(l, last))
+        .map(({ provider, model, effort }) => ({ provider, model, effort }))
+      fallback = { ...policy.primary, allow_unknown: fallback.allow_unknown, standard: fallback.standard, more }
+    }
+    return { workload: (last.workload ?? 'medium') as Workload, back_to_first: back || undefined, previous: {
+      id: last.id, provider, model, effort, override: last.model_override, fallback,
     } }
   }
   let value: string | null = null

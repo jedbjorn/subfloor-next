@@ -108,7 +108,7 @@ export interface Thread extends WorkRefs {
   role: Role
   /** The agent assigned to this chat. Older transcripts may be unnumbered. */
   lane?: number | null
-  /** Its last turn waits on a usage limit and goes on by itself. */
+  /** Its last turn is paused at a usage limit. */
   paused?: true
   /** Its pull requests, and work without one. */
   git?: ChatGit
@@ -124,7 +124,7 @@ export interface Thread extends WorkRefs {
   files?: number
 }
 
-interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 'status' | 'updated_at' | 'question' | 'live_question_id'> {
+interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 'status' | 'paused' | 'updated_at' | 'question' | 'live_question_id'> {
   expires_ms?: number
   id: string
   conversation_id: string
@@ -545,6 +545,8 @@ export interface Delivery {
 }
 
 interface HistoryStats {
+  /** Workloads registered at thread start, not permission to use them. */
+  codex_presets?: string[]
   turns: number
   compacted: number
   omitted: number
@@ -622,12 +624,12 @@ export interface Run extends WorkRefs {
   on_hold?: boolean
   request_id: string | null
   delivery: Delivery | null
-  lead_policy: { primary: Lead; fallback: Fallback } | null
+  lead_policy: { primary: Lead; fallback: Fallback; original?: { primary: Lead; fallback: Fallback } } | null
   route_reason: string | null
   /** Command access the run launched with. Absent on runs before 0076. */
   commands?: RunCommands | null
   /** A single turn that met a usage limit. */
-  limited?: { provider: string; reset_at: number | null; choice?: 'wait' } | null
+  limited?: { provider: string; reset_at: number | null; choice?: 'wait' | 'close'; offer?: Lead | null; first?: Lead } | null
   /** Why the turn went on after a break (src/resume.rs). */
   resume?: 'restart' | 'sleep' | 'limit' | 'switch' | null
   /** Paused at a usage limit: it goes on by itself then. */

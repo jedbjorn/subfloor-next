@@ -236,7 +236,7 @@ try:
 except ImportError:
     # The runner's unit tests copy this file alone.
     class fixture_compaction:
-        codex_launched = codex_turn = staticmethod(lambda *args: None)
+        codex_launched = codex_turn = start_failure = codex_home = staticmethod(lambda *args: None)
 # A chat's hidden closing turn (src/position): a copy of its thread in memory,
 # with its tools, on a read-only host that asks for nothing.
 closing = frame["method"] == "thread/fork"
@@ -271,12 +271,16 @@ if compacting:
 if resumed:
     session = str(uuid.UUID(params["threadId"]))
     assert params["excludeTurns"] and "dynamicTools" not in params
+    fault = fixture_compaction.start_failure(fixture_compaction.codex_home(), session)
+    if fault:
+        message = "no rollout found for thread id " + session if fault != "busy" else "could not read thread"
+        print(json.dumps({"id":frame["id"], "error":{"code":-32600,"message":message}}), flush=True)
+        sys.exit(1)
     if uuid.UUID(session).int == 1:
         session = str(uuid.uuid4())
 else:
     assert frame["method"] == "thread/start" and params["ephemeral"] is fresh
     session = str(uuid.uuid4())
-mixed = HELPER in [t["name"] for t in params.get("dynamicTools", [])]
 thread = {"id":session}
 expected = []
 isolation = {}
@@ -390,7 +394,8 @@ if not resumed:
         assert tool["inputSchema"] == {"type":"object", "properties":{"query":{"type":"string"}},
                                        "required":["query"], "additionalProperties":False}
 if params.get("model") == "spec-review-test":
-    assert readonly and not resumed
+    assert readonly
+    assert not resumed or "Saved spec for review." not in prompt
     (Path(os.environ["CODEX_HOME"]) / "review-input").write_text(prompt)
 def hold_turn(prompt, home):
     """HOLD:name keeps the turn running, with 48 MiB resident, until the test
@@ -587,10 +592,10 @@ if "RELEASE_SC " in request:
 if "BATCH " in request:
     import fixture_helpers
     lead_research += fixture_helpers.batch(request, prompt, machine_call)
-elif mixed or "MIXED-FORGE" in request or resumed and "MIXED-SERIES" in request:
+elif not reviewing and ("MIXED-" in request or request == "Fix the addition bug and run the arithmetic check."):
     sys.dont_write_bytecode = True
     import fixture_helpers
-    fixture_helpers.lead(params, session, turn, prompt, request, mixed, resumed and "MIXED-SERIES" in request)
+    fixture_helpers.lead(params, session, turn, prompt, request, resumed)
 aside = None
 if prompt.startswith("Subfloor. Decision agent."):
     import fixture_decisions

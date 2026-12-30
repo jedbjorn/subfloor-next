@@ -228,6 +228,13 @@ async fn rpc(server: &mut Interactive, id: i64, method: &str, params: Value) -> 
         return Ok(frame["result"].take());
     }
     let message = frame["error"]["message"].as_str().unwrap_or_default();
+    if method == "thread/resume"
+        && let Some(id) = params["threadId"].as_str()
+        && (message == format!("no rollout found for thread id {id}")
+            || message == format!("thread not found: {id}"))
+    {
+        return Err(crate::history::SessionGone.into());
+    }
     // A limit at the start of a turn ends it like one in the middle.
     if usage_limited(message, &frame["error"]["data"]) {
         return Err(super::limits::Limited::error("codex", None));

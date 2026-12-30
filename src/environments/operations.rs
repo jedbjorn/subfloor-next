@@ -15,6 +15,7 @@ mod upkeep;
 mod v1;
 mod work;
 
+use super::boxes::manage;
 use super::{
     HERE, LOCAL, PROBES, Pause, Registration, Tx, attach, lock_admin, pause, requests,
     settings::{self, Settings},
@@ -103,6 +104,9 @@ pub(crate) fn units(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+const SETTINGS_MOVED: &str = "The dev settings changed. Refresh and retry the setup request.";
+const MACHINE_MOVED: &str = "The machine changed. Refresh the server inventory.";
+
 fn stale() -> crate::ApiError {
     conflict("The assignment, access or dev settings changed. Refresh and retry the setup request.")
 }
@@ -121,6 +125,9 @@ struct Session<'a> {
     request: Option<Request>,
     stop: watch::Receiver<bool>,
     taken: bool,
+    // Unlike taken (the entire turn), this covers just this operation.
+    started: bool,
+    retried: bool,
     /// The owner sent this request from the server itself.
     loopback: bool,
     /// Receipts from earlier steps of this request.
@@ -174,6 +181,8 @@ pub(crate) async fn step(
         request: None,
         stop: shutdown,
         taken: ledger.taken,
+        started: false,
+        retried: false,
         loopback,
         earlier: ledger.receipts.clone(),
         answer: String::new(),
@@ -186,7 +195,7 @@ pub(crate) async fn step(
         Ok(Some(action)) => {
             // Said to a turn that goes on after a cut: its result is unknown.
             in_flight(app, run, Some(final_reply)).await;
-            let done = session.perform(action, inventory, requests, handles).await;
+            let done = session.apply(action, inventory, requests, handles).await;
             if done.is_ok() || !crate::resume::stopping() {
                 in_flight(app, run, None).await;
             }
@@ -198,7 +207,11 @@ pub(crate) async fn step(
         if !session.answer.is_empty() {
             session.answer.push('\n');
         }
-        session.answer.push_str(&e.1);
+        session.answer.push_str(if e.1 == manage::REFUSED {
+            manage::STALE
+        } else {
+            &e.1
+        });
     }
     ledger.taken = session.taken;
     ledger.receipts = join(&ledger.receipts, &session.answer);
@@ -241,17 +254,61 @@ impl Session<'_> {
     // The device observations, trusted install and project baseline each run
     // outside this transaction and must pass this boundary again on return.
     async fn begin(&self, choice: Option<&Choice>) -> Api<Tx<'static>> {
+        self.lock(choice, !self.started).await
+    }
+
+    async fn lock(&self, choice: Option<&Choice>, check_settings: bool) -> Api<Tx<'static>> {
         self.running()?;
         let mut tx = self.app.db.begin().await?;
         sqlx::query("SET LOCAL lock_timeout='2s'")
             .execute(&mut *tx)
             .await?;
+        // A reading or rename already holds the machine when it updates
+        // projects. Never wait for that machine with the project locked.
+        let registered = choice.and_then(|c| c.registered.as_ref());
+        if let Some(m) = registered {
+            let (revision, pause) = sqlx::query_as::<_, (i64, i64)>(
+                "SELECT d.revision,s.pause_revision FROM dev_machines d
+                 JOIN machine_maintenance s ON s.machine_id=d.id
+                 LEFT JOIN box_aliases a ON a.machine_id=d.id
+                 LEFT JOIN test_boxes g ON g.machine_id=coalesce(a.box_id,d.id)
+                 WHERE d.id=$1 AND s.paused=$2 AND ($3::jsonb IS NULL OR
+                     (g.live AND jsonb_build_object('id',g.machine_id,'peer',g.peer_id,'account',g.account,'platform',g.platform,'reset',g.reset)=$3))
+                 FOR UPDATE OF d,s",
+            )
+            .bind(m.machine.id)
+            .bind(m.paused)
+            .bind(choice.and_then(|c| c.guest.as_ref()))
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(stale)?;
+            if revision != m.machine.revision || pause != m.pause_revision {
+                return Err(if check_settings {
+                    conflict(MACHINE_MOVED)
+                } else {
+                    stale()
+                });
+            }
+        }
         if let Some(p) = &self.project {
-            sqlx::query("SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
-                WHERE p.id=$1 AND m.login=$2 AND m.role='admin' AND m.grant_id=$3 AND p.machine_id=$4
-                AND p.environment_revision=$5 AND p.path=$6 FOR UPDATE OF p,m")
-                .bind(p.id).bind(&self.login).bind(p.grant).bind(p.active).bind(p.environment_revision)
-                .bind(&p.path).fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
+            let current = sqlx::query_scalar::<_, bool>(
+                "SELECT CASE WHEN $5::bigint IS NULL THEN true ELSE p.environment_revision=$5 END
+                 FROM projects p JOIN members m ON m.project_id=p.id
+                 WHERE p.id=$1 AND m.login=$2 AND m.role='admin' AND m.grant_id=$3
+                   AND ($5 IS NULL OR p.machine_id=$4) AND p.path=$6 FOR UPDATE OF p,m",
+            )
+            .bind(p.id)
+            .bind(&self.login)
+            .bind(p.grant)
+            .bind(p.active)
+            .bind(check_settings.then_some(p.environment_revision))
+            .bind(&p.path)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(stale)?;
+            if !current {
+                return Err(conflict(SETTINGS_MOVED));
+            }
         }
         if let Some(q) = &self.request {
             if self.project.is_none() {
@@ -277,40 +334,30 @@ impl Session<'_> {
             .bind(self.run).bind(&self.login).bind(self.project.as_ref().map(|p|p.id))
             .bind(self.project.as_ref().map(|p|p.grant)).bind(LOCAL).bind(self.taken)
             .fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
-        if let Some(choice) = choice {
-            if let Some(m) = &choice.registered {
-                sqlx::query("SELECT d.id FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
-                    WHERE d.id=$1 AND d.revision=$2 AND s.pause_revision=$3 AND s.paused=$4
-                    FOR UPDATE OF d,s")
-                    .bind(m.machine.id).bind(m.machine.revision).bind(m.pause_revision).bind(m.paused)
-                    .fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
-                if let Some(pid) = self
-                    .project
-                    .as_ref()
-                    .map(|p| p.id)
-                    .or_else(|| self.request.as_ref().map(|q| q.project))
-                {
-                    let assignment = sqlx::query_as::<_, (Uuid, i64)>(
-                        "SELECT assignment_id, revision FROM dev_environments
-                         WHERE project_id=$1 AND machine_id=$2 FOR UPDATE",
-                    )
-                    .bind(pid)
-                    .bind(m.machine.id)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-                    if assignment
-                        != choice
-                            .settings
-                            .as_ref()
-                            .map(|s| (s.assignment_id, s.revision))
-                    {
-                        return Err(stale());
-                    }
-                }
+        let project = self
+            .project
+            .as_ref()
+            .map(|p| p.id)
+            .or_else(|| self.request.as_ref().map(|q| q.project));
+        if let (Some(m), Some(pid)) = (registered, project) {
+            let assignment = sqlx::query_as::<_, (Uuid, i64)>(
+                "SELECT assignment_id, revision FROM dev_environments
+                 WHERE project_id=$1 AND machine_id=$2 FOR UPDATE",
+            )
+            .bind(pid)
+            .bind(m.machine.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let saved = choice.and_then(|c| c.settings.as_ref());
+            if assignment.map(|a| a.0) != saved.map(|s| s.assignment_id) {
+                return Err(stale());
             }
-            if let Some(t) = &choice.trust {
-                t.current(&self.app.cfg.state).map_err(problem)?
+            if check_settings && assignment.map(|a| a.1) != saved.map(|s| s.revision) {
+                return Err(conflict(SETTINGS_MOVED));
             }
+        }
+        if let Some(t) = choice.and_then(|c| c.trust.as_ref()) {
+            t.current(&self.app.cfg.state).map_err(problem)?
         }
         self.running()?;
         Ok(tx)
@@ -336,8 +383,8 @@ impl Session<'_> {
         .execute(&mut *tx)
         .await?;
         if let Some(p) = &self.project {
-            // `begin` locked the project as this turn knew it, so what differs
-            // now is this operation's own work. The next step starts from it.
+            // The next step starts from the current project, including
+            // changes made while this step was running.
             sqlx::query(
                 "UPDATE runs r SET machine_id=p.machine_id,environment_revision=p.environment_revision
                  FROM projects p WHERE r.id=$1 AND p.id=$2",
@@ -350,17 +397,81 @@ impl Session<'_> {
         self.running()?;
         tx.commit().await?;
         self.taken = true;
+        self.started = true;
         self.answer = answer;
         self.app.changed();
         Ok(())
     }
 
-    async fn perform(
+    async fn apply(
         &mut self,
         action: Action,
         inventory: Vec<Choice>,
         requests: Vec<(String, Request)>,
         handles: Handles,
+    ) -> Api<()> {
+        let result = self
+            .perform(action.clone(), &inventory, &requests, &handles)
+            .await;
+        let Err(refusal) = result else { return Ok(()) };
+        let box_refusal = refusal.1 == manage::REFUSED
+            || matches!(action, Action::TestBox { .. })
+                && refusal.1.starts_with("Refresh the test box.");
+        if self.started
+            || !(box_refusal || matches!(refusal.1.as_str(), SETTINGS_MOVED | MACHINE_MOVED))
+        {
+            return Err(refusal);
+        }
+
+        // Resolve the original handle in a new picture, never a new choice
+        // from the model. Request handles still refer to the original grant.
+        let fresh = self.refresh().await?;
+        if let Some(target) = action.target() {
+            let old = inventory
+                .iter()
+                .find(|c| c.handle == target)
+                .ok_or_else(stale)?;
+            let new = old.refreshed(self.app, &fresh.inventory).await?;
+            // Some box predicates also refuse a lease or the wrong state.
+            // A refusal alone isn't proof that the revision moved.
+            if box_refusal && old.box_revision(&handles) == new.box_revision(&fresh.handles) {
+                return Err(refusal);
+            }
+            if refusal.1 == MACHINE_MOVED && old.machine_revision() == new.machine_revision() {
+                return Err(refusal);
+            }
+        }
+        self.request = None;
+        self.perform(action, &fresh.inventory, &requests, &fresh.handles)
+            .await
+    }
+
+    async fn refresh(&mut self) -> Api<Context> {
+        self.retried = true;
+        let fresh = context::load(self.app, self.run, self.taken).await?;
+        if fresh.who != self.who || fresh.login != self.login || fresh.asked != self.asked {
+            return Err(denied());
+        }
+        if let Some(p) = &mut self.project {
+            let current = fresh.project.as_ref().ok_or_else(stale)?;
+            if p.id != current.id
+                || p.grant != current.grant
+                || p.active != current.active
+                || p.path != current.path
+            {
+                return Err(stale());
+            }
+            p.environment_revision = current.environment_revision;
+        }
+        Ok(fresh)
+    }
+
+    async fn perform(
+        &mut self,
+        action: Action,
+        inventory: &[Choice],
+        requests: &[(String, Request)],
+        handles: &Handles,
     ) -> Api<()> {
         if !action.allowed(self.who) {
             return Err(denied());
@@ -379,40 +490,40 @@ impl Session<'_> {
             thread,
         } = action
         {
-            return self.message(to, kind, body, thread, &handles).await;
+            return self.message(to, kind, body, thread, handles).await;
         }
         let action = match self.server(action, &handles.projects).await {
             Ok(done) => return done,
             Err(action) => *action,
         };
-        let action = match self.fleet(action, &inventory, &handles).await {
+        let action = match self.fleet(action, inventory, handles).await {
             Ok(done) => return done,
             Err(action) => *action,
         };
-        let mut requests = requests.into_iter();
+        let mut requests = requests.iter();
         if let Action::Offer { request, .. } | Action::Block { request, .. } = &action {
-            self.request = Some(requests.find(|(id, _)| id == request).ok_or_else(stale)?.1);
+            self.request = Some(
+                requests
+                    .find(|(id, _)| id == request)
+                    .ok_or_else(stale)?
+                    .1
+                    .clone(),
+            );
         }
         if let Action::Merging { deploys } = action {
             return self.merging(deploys).await;
         }
-        let target = match &action {
-            Action::Request { .. } | Action::Cancel {} | Action::Block { .. } => {
-                return self.request_change(action).await;
-            }
-            Action::Setup(p) => &p.target,
-            Action::Wait { target }
-            | Action::Check { target }
-            | Action::Enroll { target }
-            | Action::Attach { target }
-            | Action::Offer { target, .. }
-            | Action::Pause { target, .. }
-            | Action::Resume { target } => target,
-            _ => return Err(denied()),
-        };
+        if matches!(
+            action,
+            Action::Request { .. } | Action::Cancel {} | Action::Block { .. }
+        ) {
+            return self.request_change(action).await;
+        }
+        let target = action.target().ok_or_else(denied)?;
         let mut choice = inventory
-            .into_iter()
-            .find(|c| &c.handle == target)
+            .iter()
+            .find(|c| c.handle == target)
+            .cloned()
             .ok_or_else(|| bad("Choose an available dev target from the current inventory."))?;
         if matches!(action, Action::Wait { .. }) {
             return self.wait(&choice).await;
@@ -450,7 +561,7 @@ impl Session<'_> {
         {
             self.request = requests
                 .find(|(_, q)| choice.kind() != "local" && q.platform == choice.platform())
-                .map(|(_, q)| q);
+                .map(|(_, q)| q.clone());
         }
         let mut proposed = None;
         let mut action = action;
@@ -519,7 +630,7 @@ impl Session<'_> {
             Action::Offer { note, .. } => self.offer(&choice, &note).await,
             Action::Setup(p) => {
                 self.connect(&mut choice).await?;
-                self.configure(&choice, proposed.ok_or_else(stale)?, p, probe)
+                self.configure(&mut choice, proposed.ok_or_else(stale)?, p, probe)
                     .await
             }
             Action::Attach { .. } => self.connect(&mut choice).await,
@@ -607,13 +718,41 @@ impl Session<'_> {
 }
 
 impl Session<'_> {
+    // A save is a separate form submission. Refresh only that form, never
+    // repeat enrollment, installation, or a command to recover a stale write.
+    async fn settings_tx(
+        &mut self,
+        choice: &mut Choice,
+        action: &Proposal,
+        next: &mut Settings,
+    ) -> Api<Tx<'static>> {
+        match self.lock(Some(choice), true).await {
+            Err(e) if e.1 == SETTINGS_MOVED && !self.retried => {}
+            result => return result,
+        }
+        let fresh = self.refresh().await?;
+        let current = choice.refreshed(self.app, &fresh.inventory).await?;
+        choice.settings = current.settings.clone();
+        let mut tx = self.lock(Some(choice), true).await?;
+        let p = self.project.as_ref().ok_or_else(denied)?;
+        let (active, _) = settings::load(&mut tx, p.id, p.active)
+            .await?
+            .ok_or_else(stale)?;
+        *next = action.propose(choice.platform(), choice.settings.as_ref(), &active)?;
+        Ok(tx)
+    }
+
     async fn configure(
         &mut self,
-        choice: &Choice,
-        next: Settings,
+        choice: &mut Choice,
+        mut next: Settings,
         action: Proposal,
         probe: Value,
     ) -> Api<()> {
+        self.settings_tx(choice, &action, &mut next)
+            .await?
+            .commit()
+            .await?;
         let p = self.project.as_ref().ok_or_else(denied)?;
         let r = choice.registration()?;
         let prior = choice.settings.as_ref().ok_or_else(stale)?;
@@ -655,7 +794,20 @@ impl Session<'_> {
             .as_mut()
             .ok_or_else(stale)?
             .environment_revision = proof.environment_revision;
-        let mut tx = self.begin(Some(choice)).await?;
+        let mut tx = self.settings_tx(choice, &action, &mut next).await?;
+        // Never attach an old proof to checks that were not run.
+        if plan.verify != next.verify
+            || plan.named_checks != next.named_checks
+            || plan.packs != next.packs
+            || plan.pack_versions != next.pack_versions
+            || plan.revit_year != next.revit_year
+            || (plan.run_live && plan.live_drive != next.live_drive)
+        {
+            return Err(conflict(
+                "The checks changed after verification. Run setup again to test the new checks.",
+            ));
+        }
+        let prior = choice.settings.as_ref().ok_or_else(stale)?;
         sqlx::query("SELECT d.id FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
             WHERE d.id=$1 AND NOT s.paused AND s.setup_until<=statement_timestamp() AND d.observation=$2")
             .bind(plan.machine).bind(&plan.probe).fetch_optional(&mut *tx).await?.ok_or_else(stale)?;

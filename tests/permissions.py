@@ -379,29 +379,27 @@ def check(h, project, fresh):
     print("✓ A YOLO mini-sprint on an Approve for me project ran DEV with Full access on all three harnesses, "
           "review read-only, mask held; the project's own Build stayed on Approve for me", flush=True)
 
-    # ---- Native sessions: same mode resumes; a mode change hands off once.
+    # ---- Native sessions: command access changes per turn, not per session.
     first = wait(launch("Correct addition", CLAUDE), "verified", timeout=60)
     cid = first["conversation_id"]
     wait(launch("Correct addition require resume", CLAUDE, conversation_id=cid), "verified", timeout=60)
     choose("full")
-    wait(launch("Correct addition require fresh", CLAUDE, conversation_id=cid), "verified", timeout=60)
     wait(launch("Correct addition require resume", CLAUDE, conversation_id=cid), "verified", timeout=60)
-    ask = wait(launch("Ask about sums require fresh", CLAUDE, kind="ask", conversation_id=cid), "complete")
+    wait(launch("Correct addition require resume", CLAUDE, conversation_id=cid), "verified", timeout=60)
+    ask = wait(launch("Ask about sums require resume", CLAUDE, kind="ask", conversation_id=cid), "complete")
     assert ask["commands"]["mode"] == "full"
     choose(None)
-    # On every harness: turns of the same kind resume the chat's native
-    # session though the shell and sandbox are set per turn. Ask and Build
-    # differ in their fixed instructions ("Task type"), so a switch between
-    # them starts a fresh session with the chat's history, as before.
+    # Only OpenCode binds the session to the kind of turn.
     for lead in (CLAUDE, CODEX, OPENCODE):
         first = wait(launch("Correct addition", lead), "verified", timeout=60)
         cid = first["conversation_id"]
         wait(launch("Correct addition require resume", lead, conversation_id=cid), "verified", timeout=60)
-        wait(launch("Ask about sums require fresh", lead, kind="ask", conversation_id=cid), "complete")
+        switch = "fresh" if lead == OPENCODE else "resume"
+        wait(launch(f"Ask about sums require {switch}", lead, kind="ask", conversation_id=cid), "complete")
         wait(launch("Ask about sums require resume", lead, kind="ask", conversation_id=cid), "complete")
-        wait(launch("Correct addition require fresh", lead, conversation_id=cid), "verified", timeout=60)
+        wait(launch(f"Correct addition require {switch}", lead, conversation_id=cid), "verified", timeout=60)
     print("✓ Same-kind turns resume the native session on all three harnesses with the shell set per turn; "
-          "an Ask/Build switch or a mode change starts a fresh one", flush=True)
+          "only OpenCode starts fresh between Ask and Build", flush=True)
 
     # The browser: the Commands control, the server default and the run detail.
     # A command left waiting in Check in for the browser to Deny.

@@ -19,7 +19,61 @@ const shot = async name => {
 }
 const chat = id => page.goto(url + '/?project=' + project + '&conversation=' + id)
 
-try {
+async function send() {
+  const sent = page.waitForResponse(r => r.url().endsWith('/runs') && r.request().method() === 'POST')
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
+  const response = await sent
+  assert(response.ok(), 'Send returned ' + response.status())
+}
+
+async function gate(id, action) {
+  const ops = project === 'ops'
+  if (ops) await page.goto(url + '/?ops=1')
+  else await chat(id)
+  if (action === 'Reopen') {
+    await page.locator('[data-chat="' + id + '"]').getByText('Closed', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Ask', exact: true }).click()
+    await page.getByLabel('Message', { exact: true }).fill('Go on here and repeat context')
+    return send()
+  }
+  if (action === 'Follow' || action === 'Back') {
+    const back = page.getByRole('button', { name: /^Switch back to standard/ })
+    await back.waitFor()
+    const model = page.getByRole('button', { name: 'Choose lead model' })
+    assert.match(await model.innerText(), /Sonnet/)
+    if (action === 'Back') await back.click()
+    await page.getByRole('button', { name: 'Ask', exact: true }).click()
+    await page.getByLabel('Message', { exact: true }).fill('Go on here')
+    return send()
+  }
+  const group = page.getByRole('group', { name: 'Usage limit' })
+  await group.waitFor()
+  const line = ops ? 'Limit reached for Claude Code · chat switched to standard' : 'Limit reached for Codex · chat switched to Sonnet'
+  await group.getByText(line, { exact: true }).waitFor()
+  assert.deepEqual(await group.getByRole('button').allInnerTexts(), ['Continue', 'Close'])
+  const message = page.getByLabel('Message', { exact: true })
+  if (action === 'Draft') await message.fill('Typed before Continue')
+  const sent = page.waitForResponse(r => r.url().endsWith('/limit'))
+  await group.getByRole('button', { name: action === 'Draft' ? 'Continue' : action, exact: true }).click()
+  assert((await sent).ok())
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  await group.waitFor({ state: 'hidden' })
+  if (action === 'Close') {
+    await page.getByText('Paused at a usage limit. Send a message to continue.', { exact: true }).waitFor()
+    if (!ops) {
+      await page.locator('[data-chat="' + id + '"]').getByText('Closed', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Check in', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Check in' }).getByRole('img', { name: 'Paused · usage limit' }).waitFor()
+    }
+  }
+  if (action === 'Draft') {
+    await page.getByRole('button', { name: 'Send message', exact: true }).waitFor()
+    assert.equal(await message.inputValue(), 'Typed before Continue')
+    await send()
+  }
+}
+
+async function manual() {
   for (const theme of ['Light', 'Dark']) {
     const response = await page.request.post(url + '/api/preferences', { data: { theme } })
     assert(response.ok(), await response.text())
@@ -53,9 +107,14 @@ try {
   await page.locator('.picker').getByRole('combobox', { name: 'Model', exact: true }).selectOption('sonnet')
   await page.locator('.picker').getByRole('button', { name: /^Apply|^Use/ }).click()
   await page.getByText('switched by you', { exact: true }).waitFor()
+}
+
+try {
+  if (waiting) await manual()
+  else await gate(build, jobs)
   assert.deepEqual(issues, [])
 } catch (e) {
   await shot('failure')
   throw e
 } finally { await browser.close() }
-console.log('✓ One quiet line after a restart, a calm paused turn in light, dark and on a phone, and a pick in the composer carries it on')
+if (waiting) console.log('✓ One quiet line after a restart, a calm paused turn in light, dark and on a phone, and a pick in the composer carries it on')

@@ -23,15 +23,19 @@ if choices and request.startswith("Check the background job results"):
     jobs = json.loads(subprocess.check_output(["sc", "job", "list", "--json"]))["jobs"]
     job, = jobs
     choices[request] = subprocess.check_output(["sc", "job", "tail", str(job["id"])], text=True).strip()
-# So do the files that came with it.
-if request.split("\n\nFiles the person added")[0] in choices:
-    request = request.split("\n\nFiles the person added")[0]
+# Files and session notes can follow a scripted request. Keep the full
+# prompt for assertions, and prefer an exact match for multiline requests.
+scripted = request.split("\n\nFiles the person added")[0]
+if scripted not in choices:
+    scripted = scripted.partition("\n")[0]
+if scripted in choices:
+    request = scripted
     assert readonly
     response = choices[request]
     handles = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)
     handle = handles[-1] if handles else "no-grant"
     with answers.with_name("ops-inputs.jsonl").open("a") as out:
-        print(json.dumps(dict(prompt=prompt, handle=handle, resumed=resumed, at=time.time())), file=out)
+        print(json.dumps(dict(request=request, prompt=prompt, handle=handle, resumed=resumed, at=time.time())), file=out)
     def envelope(action):
         return json.dumps(dict(version=1, turn=handle, operation=action))
     # Server DevOps hands each receipt back for the next step. These
@@ -40,7 +44,7 @@ if request.split("\n\nFiles the person added")[0] in choices:
     if isinstance(response, list):
         # One per step: this step's own input is already logged.
         seen = answers.with_name("ops-inputs.jsonl").read_text().splitlines()
-        response = response[sum(json.loads(line)["prompt"].endswith(request) for line in seen) - 1]
+        response = response[sum(json.loads(line)["request"] == request for line in seen) - 1]
     elif later:
         response = "Done. The receipts above show what changed."
     if isinstance(response, dict):
@@ -384,11 +388,16 @@ def exercise(h, project, fresh, root):
     assert row["answer"] in next_input["prompt"] and prior["handle"] != next_input["handle"]
     assert '"verification_saved":true' in next_input["prompt"] and h.CHECK not in next_input["prompt"]
     assert "configure-dev" not in next_input["prompt"]
+    note = "Dev verification add-ons: linux."
+    assert next_input["prompt"].split("Current operator request:\n")[-1].startswith(prompt + "\nTask type ask.")
+    assert next_input["prompt"].count(note) == 1
     # Whether merging deploys here is the person's answer, saved for them.
     for deploys, said in ((True, "waits for your own click"), (False, "merge once their checks pass")):
         merging = wait(cli("admin", pid, reply(f"Merging deploys: {deploys}", {"action":"merging", "deploys":deploys}),
                            "--manage", *thread), "complete")
         assert said in merging["answer"], merging
+        follow = log()[-1]
+        assert follow["resumed"] and note not in follow["prompt"]
         assert api(f"projects/{pid}/merge-settings")["merge_deploys"] is deploys
     ask = reply("Private advisory question", "This is only advice.")
     reply_row = wait(cli("admin", pid, ask, *thread), "complete")
