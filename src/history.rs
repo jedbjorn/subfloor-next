@@ -388,7 +388,7 @@ mod tests {
     #[test]
     fn reasons_are_exactly_the_checked_list() {
         use Reason::*;
-        let migration = include_str!("../migrations/0170_chat_continuity.sql");
+        let migration = include_str!("../migrations/0171_chat_continuity.sql");
         let list = migration
             .split_once("session_reason IN (")
             .unwrap()
