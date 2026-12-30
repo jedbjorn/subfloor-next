@@ -4,10 +4,11 @@
   import { directionLabels } from './exposure'
   import { Button, Card } from './lib/ui'
 
-  // Project settings manage rules. History groups the places this person can see.
-  let { project }: { project?: string } = $props()
+  // Settings manage one scope. History groups the places this person can see.
+  let { project, server = false }: { project?: string; server?: boolean } = $props()
+  let settings = $derived(project || server)
   type Rule = {
-    id: string; project: string; pattern: ExposurePattern; builtin: string | null
+    id: string; project: string | null; pattern: ExposurePattern; builtin: string | null
     count: number; enabled: boolean; manage: boolean
   }
   type Match = {
@@ -25,7 +26,7 @@
     error = ''
     try {
       if (rule) await api(path + '/' + rule.id, { enabled: !rule.enabled })
-      rules = await api<Rule[]>(path + (project ? '?project=' + project : ''))
+      rules = await api<Rule[]>(path + (server ? '?server=true' : project ? '?project=' + project : ''))
     } catch (e) { error = message(e) } finally { busy = false }
   }
   onMount(() => { void load() })
@@ -46,10 +47,11 @@
   }
 </script>
 
-{#if project || rules.length || error}
+{#if settings || rules.length || error}
   <Card as="section" pad class="exceptions">
-    {#if project}
+    {#if settings}
       <h2>Secret warning exceptions</h2>
+      {#if server}<p class="small dim">Only for DevOps chats and server text outside projects.</p>{/if}
       <p class="small dim">Choose “Not a secret” on a warning to add a pattern here. Matches go to History instead of Check in. GitHub checks stay on.</p>
     {:else}
       <h4>Exceptions</h4>
@@ -59,10 +61,10 @@
       <div class="rule small">
         <div class="row wrap">
           <strong class="grow">
-            {#if !project}{rule.project} · {/if}
-            {rule.builtin ?? 'Project exception'}{rule.enabled ? '' : ' · Off'}
+            {#if !settings}{rule.project ?? 'Server'} · {/if}
+            {rule.builtin ?? (rule.project === null ? 'Server exception' : 'Project exception')}{rule.enabled ? '' : ' · Off'}
           </strong>
-          {#if project}
+          {#if settings}
             <span>{rule.count} {rule.count === 1 ? 'match' : 'matches'}</span>
             {#if rule.manage}
               <Button size="sm" disabled={busy} onclick={() => load(rule)}>
@@ -75,7 +77,7 @@
           {/if}
         </div>
         <p>{rule.pattern.rule}{#if rule.pattern.key} · <strong>{rule.pattern.key}</strong>{/if}</p>
-        <p class="dim">{rule.pattern.shape}</p>
+        <p class="dim">{rule.pattern.shape ?? 'Exact match only'}</p>
         {#if expanded === rule.id}
           {#each matches as match (match.id)}
             <p><time datetime={match.at}>{timestamp(match.at, true)}</time> · {directionLabels[match.direction]} · {match.surface}

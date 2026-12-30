@@ -1,14 +1,25 @@
--- Only a detector rule, key name and structural labels. Keep disabled rows
--- so past matches still have a name after a project exception is removed.
+-- A rule and key with structural labels, or the finding's salted fingerprint
+-- for exact matches. NULL project is the owner's server scope, not a wildcard.
+-- Keep disabled rows so past matches still have a name after removal.
 CREATE TABLE exposure_exceptions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    project_id uuid NOT NULL REFERENCES projects ON DELETE CASCADE,
+    project_id uuid REFERENCES projects ON DELETE CASCADE,
     pattern jsonb NOT NULL,
     builtin text,
     enabled boolean NOT NULL DEFAULT true,
-    added_by text,
-    UNIQUE (project_id, pattern)
+    added_by text
 );
+CREATE UNIQUE INDEX exposure_one_per_pattern ON exposure_exceptions
+    (coalesce(project_id, '00000000-0000-0000-0000-000000000000'), pattern);
+
+-- A warning without a safe shape must never become a rule for every
+-- private key, for example. Old sightings also lack a key name.
+CREATE FUNCTION exposure_pattern(p jsonb, rule text, fp text) RETURNS jsonb
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE WHEN p ? 'shape' THEN p
+        ELSE coalesce(nullif(p,'null'), jsonb_build_object('rule',rule))
+            || jsonb_build_object('fingerprint',fp) END
+$$;
 
 CREATE TABLE exposure_matches (
     id bigserial PRIMARY KEY,
@@ -35,6 +46,7 @@ CREATE FUNCTION exposure_defaults(project uuid) RETURNS void LANGUAGE sql AS $$
     ) defaults(label,name,shape)
 $$;
 SELECT exposure_defaults(id) FROM projects;
+SELECT exposure_defaults(NULL);
 CREATE FUNCTION seed_exposure_defaults() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM exposure_defaults(NEW.id);

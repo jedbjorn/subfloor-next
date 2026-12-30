@@ -668,8 +668,11 @@ fn pattern(text: &str, hit: &Hit, covered: usize) -> Option<Value> {
     {
         return None;
     }
-    let shape = value_shape(&text[hit.range.clone()])?;
-    Some(json!({"rule": rule, "key": key, "shape": shape}))
+    let mut pattern = json!({"rule": rule, "key": key});
+    if let Some(shape) = value_shape(&text[hit.range.clone()]) {
+        pattern["shape"] = json!(shape);
+    }
+    Some(pattern)
 }
 
 async fn scan(app: &crate::App, item: Item) {
@@ -712,7 +715,16 @@ async fn scan(app: &crate::App, item: Item) {
     };
     // Log every exception before repeated warnings collapse. A logging
     // failure must leave the warnings visible.
-    let patterns: Vec<_> = hits.iter().filter_map(|(p, _)| p.as_ref()).collect();
+    let patterns: Vec<_> = hits
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (pattern, hit))| match hit.kind {
+            Kind::Vault { .. } => None,
+            Kind::Shape(rule) => Some(json!({
+                "idx": i, "pattern": pattern, "rule": rule, "fp": hit.fingerprint
+            })),
+        })
+        .collect();
     let quiet = crate::exposure::log_matches(app, at.scope, &sighting, &patterns)
         .await
         .unwrap_or_else(|e| {
@@ -723,8 +735,8 @@ async fn scan(app: &crate::App, item: Item) {
             HashSet::new()
         });
     let mut once = HashMap::new();
-    for (pattern, hit) in hits {
-        if pattern.as_ref().is_some_and(|p| quiet.contains(p)) {
+    for (i, (pattern, hit)) in hits.into_iter().enumerate() {
+        if quiet.contains(&(i as i64)) {
             continue;
         }
         once.entry(hit.fingerprint).or_insert((hit.kind, pattern));

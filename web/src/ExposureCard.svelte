@@ -22,6 +22,7 @@
   let count = $derived(seenCount(finding))
 
   let place = $derived(finding.places[0])
+  let scope = $derived(finding.project_id ? 'Project' : 'Server')
   async function setHandled(action: 'handle' | 'reopen' | 'except') {
     busy = true
     error = ''
@@ -75,13 +76,13 @@
   {#if error}<p class="alert small" role="alert">{error}</p>{/if}
   {#if place?.pattern}
     <p class="small dim">
-      {place.excepted ? 'Project exception' : 'Match'} · {place.pattern.key || place.pattern.rule} · {place.pattern.shape}
+      {place.excepted ? scope + ' exception' : 'Match'} · {place.pattern.key || place.pattern.rule} · {place.pattern.shape ?? 'Exact match only'}
     </p>
   {/if}
   <div class="row wrap actions">
     {#if place?.pattern && !place.excepted}
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => setHandled('except')}
-        title="Handle this warning and log future matches of this pattern as exceptions for this project">Not a secret</Button>
+        title={finding.project_id ? 'Handle this warning and log future matches only in this project' : 'Handle this warning and log future matches only outside projects'}>Not a secret</Button>
     {/if}
     {#if open}
       {#if rotate}

@@ -104,23 +104,30 @@ pub(crate) async fn log_matches(
     app: &App,
     scope: Scope,
     sighting: &Sighting,
-    patterns: &[&Value],
-) -> sqlx::Result<HashSet<Value>> {
+    patterns: &[Value],
+) -> sqlx::Result<HashSet<i64>> {
     if patterns.is_empty() {
         return Ok(HashSet::new());
     }
     let place = resolve(&app.db, scope).await?;
-    let matched = sqlx::query_scalar(
-        "WITH logged AS (
+    // Prefer a keyed exception. Older sightings with no pattern can only
+    // match by rule and fingerprint. Log once even if both rules apply.
+    let matched = sqlx::query_scalar(&format!(
+        "WITH matched AS (
+            SELECT idx,coalesce(e.id,old.id) AS exception_id
+            FROM jsonb_to_recordset($1) h(idx bigint,pattern jsonb,rule text,fp text)
+            LEFT JOIN exposure_exceptions e ON coalesce(e.project_id,{NIL})=$2 AND e.enabled
+                AND e.pattern=exposure_pattern(h.pattern,h.rule,h.fp)
+            LEFT JOIN exposure_exceptions old ON coalesce(old.project_id,{NIL})=$2 AND old.enabled
+                AND old.pattern=exposure_pattern(NULL,h.rule,h.fp)
+         ), logged AS (
             INSERT INTO exposure_matches(exception_id,surface,direction,chat,run,owner_login)
-            SELECT e.id,$3,$4,$5,$6,$7 FROM jsonb_array_elements($1) p(pattern)
-            JOIN exposure_exceptions e USING(pattern) WHERE e.project_id=$2 AND e.enabled
-            RETURNING exception_id
+            SELECT exception_id,$3,$4,$5,$6,$7 FROM matched WHERE exception_id IS NOT NULL
          )
-         SELECT DISTINCT pattern FROM logged JOIN exposure_exceptions ON id=exception_id",
-    )
+         SELECT idx FROM matched WHERE exception_id IS NOT NULL"
+    ))
     .bind(sqlx::types::Json(patterns))
-    .bind(place.project)
+    .bind(place.project.unwrap_or_default())
     .bind(sighting.surface)
     .bind(json!(sighting.direction).as_str())
     .bind(place.chat)
@@ -309,9 +316,11 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
             'status',f.status,'handled_by',f.handled_by,'handled_at',f.handled_at,
             'places',(SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
                 'at',s->'at','surface',s->'surface','detail',s->'detail','direction',s->'direction',
-                'pattern',CASE WHEN f.project_id IS NOT NULL AND f.entry_id IS NULL THEN s->'pattern' END,
-                'excepted',EXISTS(SELECT FROM exposure_exceptions e
-                    WHERE e.project_id=f.project_id AND e.enabled AND e.pattern=s->'pattern'),
+                'pattern',CASE WHEN f.entry_id IS NULL THEN
+                    coalesce(nullif(s->'pattern','null'),jsonb_build_object('rule',f.rule)) END,
+                'excepted',f.entry_id IS NULL AND EXISTS(SELECT FROM exposure_exceptions e
+                    WHERE coalesce(e.project_id,{NIL})=coalesce(f.project_id,{NIL}) AND e.enabled
+                      AND e.pattern=exposure_pattern(s->'pattern',f.rule,f.fingerprint)),
                 'chat',s->'chat','run',s->'run','role',c.role,'chat_title',left(c.title,200)))
                 ORDER BY i),'[]')
               FROM jsonb_array_elements(f.sightings) WITH ORDINALITY t(s,i)
@@ -465,26 +474,28 @@ async fn except(
         return Err(missing());
     }
     let mut tx = app.db.begin().await?;
-    let (project, fingerprint): (Uuid, String) = sqlx::query_as(
+    let (project, fingerprint): (Option<Uuid>, String) = sqlx::query_as(
         "UPDATE exposure_findings SET status='handled',handled_by=$2,handled_at=now()
-         WHERE id=$1 AND entry_id IS NULL AND project_id IS NOT NULL RETURNING project_id,fingerprint",
+         WHERE id=$1 AND entry_id IS NULL RETURNING project_id,fingerprint",
     )
     .bind(id)
     .bind(&login)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO exposure_exceptions(project_id,pattern,added_by) VALUES($1,$2,$3)
-         ON CONFLICT(project_id,pattern) DO UPDATE SET enabled=true,added_by=$3",
-    )
+    sqlx::query(&format!(
+        "INSERT INTO exposure_exceptions(project_id,pattern,added_by)
+         VALUES($1,exposure_pattern($2,NULL,$4),$3)
+         ON CONFLICT((coalesce(project_id,{NIL})),pattern) DO UPDATE SET enabled=true,added_by=$3"
+    ))
     .bind(project)
     .bind(pattern)
     .bind(&login)
+    .bind(&fingerprint)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     detect::forget(&fingerprint);
-    app.attention_changed(None);
+    app.attention_changed(project.is_none().then_some(&login));
     let saved = visible(&app.db, &login, Some(id))
         .await?
         .pop()
@@ -492,10 +503,12 @@ async fn except(
     Ok(Json(json!({"finding":saved})))
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 struct Listing {
-    /// Settings for one project, or match history across my projects.
+    /// Settings for one scope, or match history when neither is selected.
     project: Option<Uuid>,
+    #[serde(default)]
+    server: bool,
 }
 
 async fn exceptions(
@@ -503,22 +516,24 @@ async fn exceptions(
     Extension(Operator(login)): Extension<Operator>,
     Query(query): Query<Listing>,
 ) -> Api {
-    let rows: Vec<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('id',e.id,'project',p.name,'pattern',e.pattern,
+    let rows: Vec<Value> = sqlx::query_scalar(&format!(
+        "SELECT jsonb_build_object('id',e.id,'project',p.name,'pattern',e.pattern-'fingerprint',
             'builtin',e.builtin,'enabled',e.enabled,'count',n.total,
-            'manage',m.role='admin' OR (e.builtin IS NULL AND e.added_by=$1))
-         FROM exposure_exceptions e JOIN projects p ON p.id=e.project_id
-         JOIN members m ON m.project_id=e.project_id AND m.login=$1
+            'manage',e.project_id IS NULL OR m.role='admin' OR (e.builtin IS NULL AND e.added_by=$1))
+         FROM exposure_exceptions e LEFT JOIN projects p ON p.id=e.project_id
+         LEFT JOIN members m ON m.project_id=e.project_id AND m.login=$1
          CROSS JOIN LATERAL (
             SELECT count(*) total FROM exposure_matches x WHERE x.exception_id=e.id
-                AND (m.role='admin' OR x.owner_login=$1)
+                AND (e.project_id IS NULL OR m.role='admin' OR x.owner_login=$1)
          ) n
-         WHERE CASE WHEN $2::uuid IS NULL THEN n.total>0
-                    ELSE e.project_id=$2 AND (e.enabled OR e.builtin IS NOT NULL) END
-         ORDER BY p.name,e.builtin,e.pattern",
-    )
-    .bind(login)
-    .bind(query.project)
+         WHERE (m.login IS NOT NULL OR (e.project_id IS NULL AND $3))
+           AND CASE WHEN $2::uuid IS NULL THEN n.total>0
+                    ELSE coalesce(e.project_id,{NIL})=$2 AND (e.enabled OR e.builtin IS NOT NULL) END
+         ORDER BY p.name,e.builtin,e.pattern"
+    ))
+    .bind(&login)
+    .bind(if query.server { Some(Uuid::nil()) } else { query.project })
+    .bind(login == LOCAL)
     .fetch_all(&app.db)
     .await?;
     Ok(Json(json!(rows)))
@@ -536,16 +551,18 @@ async fn change_exception(
     Path(id): Path<Uuid>,
     Json(change): Json<Change>,
 ) -> Api {
-    // Removed project rules can only be added back from a warning.
+    // Removed custom rules can only be added back from a warning.
     sqlx::query_scalar::<_, Uuid>(
-        "UPDATE exposure_exceptions e SET enabled=$3 FROM members m
-         WHERE e.id=$1 AND m.project_id=e.project_id AND m.login=$2
-           AND (m.role='admin' OR (e.builtin IS NULL AND e.added_by=$2))
+        "UPDATE exposure_exceptions e SET enabled=$3
+         WHERE e.id=$1 AND ((e.project_id IS NULL AND $4) OR EXISTS (
+             SELECT FROM members m WHERE m.project_id=e.project_id AND m.login=$2
+               AND (m.role='admin' OR (e.builtin IS NULL AND e.added_by=$2))))
            AND (NOT $3 OR e.builtin IS NOT NULL) RETURNING e.id",
     )
     .bind(id)
-    .bind(login)
+    .bind(&login)
     .bind(change.enabled)
+    .bind(login == LOCAL)
     .fetch_one(&app.db)
     .await?;
     Ok(Json(json!({})))
@@ -566,13 +583,15 @@ async fn matches(
         "SELECT jsonb_build_object('id',x.id,'at',x.at,'surface',x.surface,
             'direction',x.direction,'chat',x.chat,'run',x.run)
          FROM exposure_matches x JOIN exposure_exceptions e ON e.id=x.exception_id
-         JOIN members m ON m.project_id=e.project_id AND m.login=$1
-         WHERE e.id=$2 AND (m.role='admin' OR x.owner_login=$1)
+         LEFT JOIN members m ON m.project_id=e.project_id AND m.login=$1
+         WHERE e.id=$2 AND CASE WHEN e.project_id IS NULL THEN $4
+             ELSE m.login IS NOT NULL AND (m.role='admin' OR x.owner_login=$1) END
            AND ($3::bigint IS NULL OR x.id<$3) ORDER BY x.id DESC LIMIT 50",
     )
-    .bind(login)
+    .bind(&login)
     .bind(id)
     .bind(page.before)
+    .bind(login == LOCAL)
     .fetch_all(&app.db)
     .await?;
     Ok(Json(json!(rows)))

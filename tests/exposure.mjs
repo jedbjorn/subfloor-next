@@ -125,6 +125,12 @@ try {
     await board.getByRole('button', { name: 'Turn off' }).click()
     await board.getByRole('button', { name: 'Turn on' }).click()
     await board.getByRole('button', { name: 'Turn off' }).waitFor()
+    await page.goto(local + '/?global=server')
+    await settings.getByText(/Only for DevOps chats/).waitFor()
+    const serverBoard = settings.locator('.rule', { hasText: 'Board marker' }).first()
+    await serverBoard.getByRole('button', { name: 'Turn off' }).click()
+    await serverBoard.getByRole('button', { name: 'Turn on' }).click()
+    await serverBoard.getByRole('button', { name: 'Turn off' }).waitFor()
   }
   assert.deepEqual(issues, [])
   console.log('✓ Exposure notices in the browser: ' + phase)

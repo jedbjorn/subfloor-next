@@ -191,6 +191,7 @@
       <ServerTurns/>
       <ServerLimits/>
       <DecisionSettings addKey={() => { vaultAdd = 'typesafe'; show('vault') }}/>
+      <ExposureExceptions server/>
     {:else if section === 'releases' && ws.project}
       {#await import('./ReleaseSettings.svelte')}
         <p class="dim" role="status">Opening releases…</p>

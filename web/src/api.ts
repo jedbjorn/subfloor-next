@@ -194,7 +194,8 @@ export interface AskedGroup {
 export type ExposureDirection = 'file' | 'command' | 'person' | 'model' | 'host'
 /** Where a person makes, replaces and deletes a provider's key. Null without one. */
 export type KeyPage = { at: string; url: string }
-export type ExposurePattern = { rule: string; key: string; shape: string }
+/** No safe shape: only the same value matches. The fingerprint stays on the server. */
+export type ExposurePattern = { rule: string; key?: string; shape?: string }
 /** One place a secret was seen. Never the value. */
 export type ExposurePlace = {
   pattern?: ExposurePattern; excepted?: boolean
