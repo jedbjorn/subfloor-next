@@ -1013,6 +1013,8 @@ if "ROLE_MSG" in prompt:
     import fixture_messages
     answer = fixture_messages.final(prompt, request, Path(os.environ["CODEX_HOME"]))
 answer = fixture_questions.put(answer, prompt, can_ask, machine_call)
+if "BOARD_ANSWER" in request:
+    answer = f"token={uuid.uuid4()}/failed/1234567890"
 emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
 if updates:
     emit("item/completed",turnId=None,item={"type":"agentMessage","phase":"final_answer","text":"unrelated answer"})

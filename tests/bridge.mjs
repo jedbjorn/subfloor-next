@@ -176,8 +176,10 @@ try {
   assert.equal(await owner.getByText(/Recommended at last refresh/).count(), 0)
   await owner.clock.setFixedTime(new Date())
   await button(recommended, 'Offer machine').click()
-  await api('machines/' + spare, { revision: 1, registration: {
-    name: 'New lab', kind: 'tailscale', platform: 'linux', address: 'build-lab', runner: 'build-lab' } })
+  // A rename keeps revision 1. Changing the runner invalidates the open offer.
+  const registration = { name: 'New lab', kind: 'tailscale', platform: 'linux', address: 'build-lab', runner: 'build-lab' }
+  await api('machines/' + spare, { revision: 1, registration })
+  await api('machines/' + spare, { revision: 1, registration: { ...registration, runner: 'new-runner' } })
   await stale(owner, 'Offer machine')
   await card(owner, 'New lab').getByText(/Check needed/).waitFor()
   assert.equal((await api(env)).environments.length, 1)

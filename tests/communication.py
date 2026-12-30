@@ -185,8 +185,15 @@ def exercise(h, project, fresh):
     for text, role in ((plan, "PLN"), (report, "DEV"), (edit, "DEV"), (review1, "REV"),
                        (repair, "DEV"), (review2, "REV"), (conclusion, "PLN")):
         fresh_prompt(text, role, chat=role == "DEV")
-        assert all(term in text for term in (*scope_labels, feature_link, spec_link, decision_label))
+        assert all(term in text for term in (*scope_labels, feature_link, spec_link))
         assert text.count(docs_url("help/delivery.html#split-a-larger-build-into-work-units")) == 1
+    # Both edits and the repair share the DEV session that got the decision at startup.
+    assert h.sql(f"""SELECT count(r.session_id)=3 AND count(DISTINCT r.session_id)=1
+                     FROM runs r LEFT JOIN work_items w ON w.id=r.item_id
+                     WHERE r.parent_run='{full['id']}' AND (w.kind='build' OR r.step='repair')""") == "t"
+    for text in (plan, report, edit, review1, review2, conclusion):
+        assert decision_label in text, text.splitlines()[0]
+    assert decision_label not in delta and decision_label not in repair
     assert "Subfloor. Role" not in delta and "lead with the answer" not in delta
     assert "Read-only report" in report and "One authorized repair" in repair
     # Sprint steps, spec reviews and stream splits answer the host, not another role.

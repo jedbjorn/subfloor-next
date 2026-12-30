@@ -716,10 +716,12 @@ async fn listen(
                     {
                         continue;
                     }
+                    let text = item["text"].as_str().unwrap_or_default();
                     if item["phase"] == "commentary" && !job.isolated() {
-                        progress.message(item["text"].as_str().unwrap_or_default());
+                        progress.answer(text);
+                        progress.preview(text);
                     } else if item["phase"].is_null() || item["phase"] == "final_answer" {
-                        let text = item["text"].as_str().unwrap_or_default();
+                        progress.answer(text);
                         answer = text.to_string();
                     }
                 }
