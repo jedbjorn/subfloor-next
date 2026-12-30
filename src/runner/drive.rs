@@ -200,7 +200,7 @@ pub(super) async fn observe(
         // A drive here that is stopped sends nothing back: read its copy.
         let _left =
             measured.and_then(|bench| Some(bench.reading(crate::benchmarks::folder(&dir)?)));
-        let mut cmd = sandbox(&dir, &scratch, false)?;
+        let mut cmd = sandbox(&dir, &scratch, super::Sandbox::Offline)?;
         cmd.args(crate::components::browser::sandbox_args(packs, browser)?);
         if let Some(tests) = &tests {
             cmd.args(tests.sandbox_args());
