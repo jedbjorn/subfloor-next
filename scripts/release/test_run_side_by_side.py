@@ -1,10 +1,12 @@
 """Exercise the release runner with short commands that fail on cue."""
 from contextlib import redirect_stdout
 from io import StringIO
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from run_side_by_side import ROOT, finish, run
 
@@ -38,6 +40,16 @@ class RetryTest(unittest.TestCase):
             failed = run(parallel, self.logs, 2) + run(serial, self.logs, 1)
             code = finish(failed, parallel | serial, self.logs)
         return code, output.getvalue()
+
+    def test_no_session_bus_on_first_pass_or_retry(self):
+        key = "DBUS_SESSION_BUS_ADDRESS"
+        command = [sys.executable, "-c", f"import os; assert '{key}' not in os.environ"]
+        with patch.dict(os.environ, {key: "unix:path=/run/user/fixture/bus"}):
+            for env in (None, os.environ.copy()):
+                tests = {"bus": command}
+                self.assertEqual(run(tests, self.logs, 1, env), [])
+                self.assertEqual(finish(["bus"], tests, self.logs, env), 0)
+                self.assertIn(key, os.environ if env is None else env)
 
     def test_passes_without_a_retry(self):
         self.logs.mkdir()
