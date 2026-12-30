@@ -116,6 +116,7 @@ def deliver(prompt, item, readonly, resumed):
     assert "a + b" in source.read_text()
     if resumed:
         assert "PLN spec:" not in prompt and "Conversation history" not in prompt
+        assert "Current project decisions" not in prompt and "Keep fractional amounts exact." not in prompt
     else:
         assert BUILD in prompt and "Model switch from codex" in prompt
         assert "private tool" not in prompt and "private reasoning" not in prompt

@@ -1313,16 +1313,18 @@ async fn before(
     Some((was, note))
 }
 
-// Both a user-supplied check and an explicit background command may execute
-// project code. Give each a private home, PID tree and loopback. Keep the
-// host's Git administration directory and runtime state outside the sandbox.
-///
-/// With `online` it reaches the network as an agent's own shell does, without
-/// SSH. Otherwise it has a private loopback only.
+enum Sandbox {
+    Tests,
+    Release,
+    Offline,
+}
+
+/// Private home, PID tree and checkout. The host's Git administration
+/// directory and runtime state stay outside, even for nested test runners.
 fn sandbox(
     cwd: &Path,
     scratch: &scratch::Scratch,
-    online: bool,
+    mode: Sandbox,
 ) -> Result<tokio::process::Command> {
     let mut cmd = process::command(Path::new("/usr/bin/bwrap"), cwd);
     let passwd = scratch.path().join("passwd");
@@ -1343,11 +1345,24 @@ fn sandbox(
     cmd.args([
         "--unshare-all",
         "--unshare-user",
-        "--disable-userns",
         "--die-with-parent",
         "--new-session",
     ]);
-    if online {
+    if matches!(mode, Sandbox::Tests) {
+        // On Debian, even shared libraries under /usr (e.g. FFmpeg's
+        // libblas) link through the system alternatives directory.
+        cmd.args(["--ro-bind-try", "/etc/alternatives", "/etc/alternatives"]);
+        // Suites start their own sandboxes and parallel databases. Use
+        // disposable disk space rather than sizing a tmpfs for the whole run.
+        for path in ["tmp", "var/tmp"] {
+            let dir = scratch.path().join(path);
+            std::fs::create_dir_all(&dir)?;
+            cmd.arg("--bind").arg(dir).arg(format!("/{path}"));
+        }
+    } else {
+        cmd.args(["--disable-userns", "--size", "268435456", "--tmpfs", "/tmp"]);
+    }
+    if !matches!(mode, Sandbox::Offline) {
         cmd.arg("--share-net");
         // How a program finds a host and trusts its certificate.
         for path in [
@@ -1375,7 +1390,6 @@ fn sandbox(
         .arg(&passwd)
         .arg("/etc/passwd")
         .args(["--proc", "/proc", "--dev", "/dev"])
-        .args(["--size", "268435456", "--tmpfs", "/tmp"])
         .arg("--dir")
         .arg(&home)
         .args(["--setenv", "HOME"])
@@ -1410,7 +1424,7 @@ pub async fn background_command(
         .as_ref()
         .map_or((repo, tree), |f| (f.checkout.path.as_path(), &f.tree));
     git::task_copy(repo, tree, &dir).await?;
-    let mut cmd = sandbox(&dir, scratch, true)?;
+    let mut cmd = sandbox(&dir, scratch, Sandbox::Tests)?;
     if let Some(tests) = tests.all().await? {
         cmd.args(tests.sandbox_args());
     }
@@ -1615,7 +1629,12 @@ async fn check_dev_mode(
     tests: Option<crate::test_files::Set>,
 ) -> Result<checks::Execution> {
     let scratch = process::scratch()?;
-    let mut cmd = sandbox(cwd, &scratch, keep.online)?;
+    let mode = if keep.online {
+        Sandbox::Tests
+    } else {
+        Sandbox::Offline
+    };
+    let mut cmd = sandbox(cwd, &scratch, mode)?;
     cmd.args(crate::components::browser::sandbox_args(packs, browser)?);
     if let Some(tests) = &tests {
         cmd.args(tests.sandbox_args());

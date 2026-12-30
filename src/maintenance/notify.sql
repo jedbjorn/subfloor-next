@@ -20,7 +20,6 @@ WHERE a.run_id=$1 AND a.notify_revision=s.notify_revision AND s.notify_pin=$2
         AND EXISTS (SELECT FROM current_maintenance e WHERE e.run_id=r.id)
         AND p.machine_id=r.machine_id AND p.dev=r.dev AND p.verify=r.verify
         AND p.environment_revision=r.environment_revision
-        AND NOT EXISTS (SELECT FROM decisions d WHERE d.id=ANY(r.session_decisions) AND d.status<>'active')
         AND (r.status IN ('blocked','failed') OR (r.status='verified' AND git_handoff(r,p.id,true))))
     OR
     ($3 IS NOT NULL AND r.status='verified' AND git_handoff(r,p.id,true)

@@ -1012,6 +1012,10 @@ impl Sprint<'_> {
         if self.carry.is_some() {
             let note = self.carry_note(&lead, true);
             job.prompt += &note;
+            // Like a unit or repair, leave the routing checkpoint before
+            // opening the inbox. Steering belongs to this same DEV round.
+            self.save("development", "DEV is continuing the build", None)
+                .await?;
         }
         if self.plan.part.is_some() {
             let said = self.updates().await?;

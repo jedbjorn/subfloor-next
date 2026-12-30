@@ -230,6 +230,15 @@ export async function launchForm(page, url, data, shot) {
   await page.keyboard.press('Escape')
   const proposed = log.locator('article').filter({ has: card })
   await proposed.getByRole('button', { name: 'Open' }).click()
+  const project = url + '/api/projects/' + data.project
+  const spec = await page.request.post(project + '/docs', {
+    data: { kind: 'spec', feature_id: data.tax,
+      title: 'Tax rule', body: 'List tax under the subtotal.' },
+  })
+  assert(spec.ok(), await spec.text())
+  await sprint.getByText('Linked scope changed.', { exact: false }).waitFor()
+  assert(await sprint.getByRole('button', { name: 'Start sprint' }).isDisabled())
+  await sprint.getByText('Use current scope').click()
   // A refused submit leaves the proposal available on its source reply.
   await page.route('**/api/projects/*/runs', route => route.fulfill({ status: 409, json: { error: 'Check the latest plan.' } }), { times: 1 })
   await sprint.getByRole('button', { name: 'Start sprint' }).click()
@@ -237,6 +246,12 @@ export async function launchForm(page, url, data, shot) {
   await page.keyboard.press('Escape')
   await page.reload()
   await proposed.getByRole('button', { name: 'Open' }).click()
+  const refresh = page.waitForResponse(async response => response.url() === project + '/plan' &&
+    (await response.json()).flags.some(f => f.title === 'Unrelated issue'))
+  const flag = await page.request.post(project + '/flags', { data: { title: 'Unrelated issue', body: '' } })
+  assert(flag.ok(), await flag.text())
+  await refresh
+  assert(await sprint.getByRole('button', { name: 'Start sprint' }).isEnabled())
   await sprint.getByRole('button', { name: 'Start sprint' }).click()
   await sprint.waitFor({ state: 'hidden' })
   // A started sprint shows on the board.

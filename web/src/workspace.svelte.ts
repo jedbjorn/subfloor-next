@@ -90,6 +90,7 @@ export type Assignment = {
   /** The stopped sprint whose finished units this one keeps. */
   continues?: string
   expected_environment_revision?: number; expected_plan_revision?: number
+  expected_scope?: { title: string; summary: string; criteria: string; specs: Record<string, number>; blockers: Record<string, string> }
   /** The turn whose launch proposal the person confirmed. */
   proposal?: string
   plan_reply?: string

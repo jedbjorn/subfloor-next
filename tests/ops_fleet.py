@@ -219,7 +219,7 @@ def exercise(h, root):
     plan(tidy, [{"action": "rename_machine", "target": "@Private", "name": "Spare box"},
                 {"action": "forget_machine", "target": "@Spare box"}, "Renamed and forgot Private."])
     answer = ask(tidy)["answer"]
-    assert 'Renamed "Private" to "Spare box". Check it before its next use.' in answer, answer
+    assert 'Renamed "Private" to "Spare box".' in answer, answer
     assert 'Forgot the machine "Spare box". The device itself is unchanged.' in answer, answer
     assert sql("SELECT count(*) FROM dev_machines WHERE name IN ('Private','Spare box')") == "0"
     assert "made-up" not in (h.state.parent / "testbox" / "libvirt" / "calls.log").read_text()

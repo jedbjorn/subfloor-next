@@ -123,7 +123,6 @@ impl Sprint<'_> {
         }
         let size = runner::change_size(job, &candidate.base, &candidate.tree).await?;
         let mut scope = self.requirements(None).await?;
-        scope.as_object_mut().unwrap().remove("project_decisions");
         scope["spec_files"] = job
             .scope
             .iter()

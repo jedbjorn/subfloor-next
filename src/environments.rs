@@ -373,6 +373,21 @@ struct EditMachine {
     remove: bool,
 }
 
+// A label is not a new dev connection. Keep the machine's observation,
+// add-on checks and active projects' settings revisions.
+async fn rename_machine(tx: &mut Tx<'_>, id: Uuid, name: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "WITH renamed AS (
+            UPDATE dev_machines SET name=$2 WHERE id=$1 AND name<>$2 RETURNING id
+        ) UPDATE projects SET dev=$2 WHERE machine_id IN (SELECT id FROM renamed)",
+    )
+    .bind(id)
+    .bind(name)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 async fn edit_machine(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
@@ -447,21 +462,21 @@ async fn edit_machine(
             ));
         }
         let changed = sqlx::query(
-            "UPDATE dev_machines SET name=$2,kind=$3,address=$4,platform=$5,runner=$6,
+            "UPDATE dev_machines SET kind=$2,address=$3,platform=$4,runner=$5,
              revision=revision+1,observation=NULL,checked_at=NULL WHERE id=$1 AND
-             (name,kind,address,platform,runner) IS DISTINCT FROM ($2,$3,$4,$5,$6)",
+             (kind,address,platform,runner) IS DISTINCT FROM ($2,$3,$4,$5)",
         )
         .bind(id)
-        .bind(reg.name.trim())
         .bind(reg.kind)
         .bind(reg.address)
         .bind(reg.platform)
         .bind(reg.runner)
         .execute(&mut *tx)
         .await?;
+        rename_machine(&mut tx, id, reg.name.trim()).await?;
         if changed.rows_affected() > 0 {
-            sqlx::query("UPDATE projects SET dev=$2,environment_revision=environment_revision+1 WHERE machine_id=$1")
-                .bind(id).bind(reg.name.trim()).execute(&mut *tx).await?;
+            sqlx::query("UPDATE projects SET environment_revision=environment_revision+1 WHERE machine_id=$1")
+                .bind(id).execute(&mut *tx).await?;
         }
     }
     tx.commit().await?;
