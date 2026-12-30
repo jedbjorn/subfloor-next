@@ -202,8 +202,7 @@ pub(super) const OPEN: &str = "FROM runs r
                AND (l.created_at,l.id)>(r.created_at,r.id))
            AND NOT EXISTS(SELECT FROM runs s WHERE r.kind='sprint' AND s.kind='sprint'
                AND s.feature_id=r.feature_id AND s.id<>r.id AND s.status IN ('queued','running'))
-           AND NOT EXISTS(SELECT FROM decisions d WHERE d.id=ANY(r.session_decisions) AND d.status<>'active')
-           AND p.machine_id=r.machine_id AND p.dev=r.dev AND p.verify=r.verify
+           AND p.machine_id=r.machine_id AND p.verify=r.verify
            AND p.environment_revision=r.environment_revision AND e.named_checks=r.named_checks
            AND (r.delivery->>'live_drive' IS NULL OR r.delivery->>'live_drive'=p.live_drive)";
 

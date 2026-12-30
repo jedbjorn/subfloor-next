@@ -145,26 +145,10 @@ impl Session<'_> {
         if taken {
             return Err(conflict("Another machine already has that name."));
         }
-        // As the owner's edit: a changed machine is checked again before use.
-        let changed = sqlx::query(
-            "UPDATE dev_machines SET name=$2,revision=revision+1,observation=NULL,checked_at=NULL
-             WHERE id=$1 AND name IS DISTINCT FROM $2",
-        )
-        .bind(m.machine.id)
-        .bind(name.trim())
-        .execute(&mut *tx)
-        .await?;
-        if changed.rows_affected() > 0 {
-            sqlx::query("UPDATE projects SET dev=$2,environment_revision=environment_revision+1 WHERE machine_id=$1")
-                .bind(m.machine.id).bind(name.trim()).execute(&mut *tx).await?;
-        }
+        crate::environments::rename_machine(&mut tx, m.machine.id, name).await?;
         self.commit(
             tx,
-            &format!(
-                "Renamed {} to {}. Check it before its next use.",
-                json!(m.name),
-                json!(name.trim())
-            ),
+            &format!("Renamed {} to {}.", json!(m.name), json!(name.trim())),
         )
         .await
     }

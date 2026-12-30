@@ -42,6 +42,7 @@ def exercise(h, project):
     # PLN array order differs from execution. The only editing session
     # resumes with the previous edit still on disk, in the same checkout.
     key = str(uuid.uuid4())
+    request(url+"/decisions",{"body":"Keep fractional amounts exact."})
     prompt = "UNITS_CHAIN PLN_ESTIMATE"
     row = verify(prompt,request_id=key,max_units=5)
     d = row["delivery"]

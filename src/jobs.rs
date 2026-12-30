@@ -348,25 +348,17 @@ pub(crate) type Decision = (
 );
 /// Beside a decision a person put off or intends for a later version.
 pub(crate) const LATER: &str = "Later: plan for it, do not build it now";
-macro_rules! decided {
-    ($rest:literal) => {
-        concat!(
-            "SELECT d.id,n.number,decision_title(d.body),d.body,d.later,
-                decision_by(d,(SELECT sole_member($1)),'local'),d.memory,
-                (SELECT number FROM feature_numbers WHERE feature_id=d.memory_feature)
-             FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id ",
-            $rest
-        )
-    };
-}
-pub(crate) const DECISIONS: &str = decided!(
-    "WHERE d.project_id=$1 AND d.status='active'
+pub(crate) const DECISIONS: &str =
+    "SELECT d.id,n.number,decision_title(d.body),d.body,d.later,
+            decision_by(d,(SELECT sole_member($1)),'local'),d.memory,
+            (SELECT number FROM feature_numbers WHERE feature_id=d.memory_feature)
+     FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
+     WHERE d.project_id=$1 AND d.status='active'
         AND (NOT d.memory OR d.memory_feature IS NULL OR d.memory_feature=$3)
         ORDER BY d.memory DESC, EXISTS(SELECT FROM feature_decisions WHERE feature_id=$3 AND decision_id=d.id) DESC,
             coalesce(d.stream_id=(SELECT stream_id FROM features WHERE id=$3),false) DESC, ts_rank(to_tsvector('english',body),
             replace(plainto_tsquery('english',left($2,1000))::text,' & ',' | ')::tsquery)
-            DESC,created_at DESC,d.id LIMIT 40"
-);
+            DESC,created_at DESC,d.id LIMIT 40";
 
 pub(crate) fn add_decisions(
     app: &App,
@@ -469,32 +461,6 @@ async fn context(
         setup,
         docs,
     } = *given;
-    let decisions = if let Some(plan) = plan {
-        let ids = plan.decision_ids.as_deref().ok_or_else(||anyhow::anyhow!(
-            "This queued assignment has no saved decisions. Check the current plan and launch again."
-        ))?;
-        let rows = sqlx::query_as::<_, Decision>(
-            decided!("WHERE d.project_id=$1 AND d.id=ANY($2) AND status='active' ORDER BY array_position($2,d.id)"),
-        )
-        .bind(a.project_id)
-        .bind(ids)
-        .fetch_all(&app.db)
-        .await?;
-        ensure!(
-            rows.len() == ids.len(),
-            "A project decision changed while queued. Review the saved requirements and launch again."
-        );
-        rows
-    } else {
-        // Rank approved decisions against the actual scope of a spec
-        // review. Its short, fixed request carries no domain terms.
-        sqlx::query_as::<_, Decision>(DECISIONS)
-            .bind(a.project_id)
-            .bind(a.spec_review.as_deref().unwrap_or(&a.prompt))
-            .bind(a.feature_id)
-            .fetch_all(&app.db)
-            .await?
-    };
     let (mut skills, mut procedures, grants) = crate::skills::context(
         app,
         a.project_id,
@@ -838,13 +804,19 @@ async fn context(
     }
     // A compatible native thread receives just its delta. A later route
     // change needs a full DEV startup even when this lead resumed.
-    let render = |mut instructions: String,
-                  rows: Vec<Decision>,
-                  mut seen: Vec<Uuid>,
-                  loaded: bool,
-                  text: &str| {
+    let mut seen = history.decisions;
+    if history.session.is_none() || plan.is_some() {
+        // Rank current decisions against the actual scope of a spec review.
+        // Its short, fixed request carries no domain terms.
+        let rows = sqlx::query_as::<_, Decision>(DECISIONS)
+            .bind(a.project_id)
+            .bind(a.spec_review.as_deref().unwrap_or(&a.prompt))
+            .bind(a.feature_id)
+            .fetch_all(&app.db)
+            .await?;
+        let mut ids = Vec::new();
         let credited = rows.iter().any(|row| row.5.is_some());
-        let additional = add_decisions(app, &a.owner_login, rows, &mut seen);
+        let additional = add_decisions(app, &a.owner_login, rows, &mut ids);
         if !additional.is_empty() {
             instructions.push_str("\nCurrent project decisions");
             if credited {
@@ -854,6 +826,11 @@ async fn context(
             instructions.push_str(":\n");
             instructions.push_str(&additional);
         }
+        if history.session.is_none() {
+            seen = ids;
+        }
+    }
+    let render = |mut instructions: String, loaded: bool, text: &str| {
         if !loaded && !procedures.is_empty() {
             instructions.push_str("\nProcedures for this turn within existing permissions:\n");
             instructions.push_str(&procedures);
@@ -882,7 +859,7 @@ async fn context(
                 instructions += &a.attached.earlier;
             }
         }
-        (instructions, seen)
+        instructions
     };
     // Reviewed work can move DEV to another model mid-sprint. That model
     // starts fresh from this handoff instead of the native session.
@@ -892,30 +869,14 @@ async fn context(
         if multi {
             let (text, _) =
                 crate::history::replay(app, a.id, a.conversation_id, history.budget).await?;
-            handoff = Some(
-                render(
-                    std::mem::take(&mut instructions),
-                    decisions.clone(),
-                    Vec::new(),
-                    false,
-                    &text,
-                )
-                .0,
-            );
+            handoff = Some(render(std::mem::take(&mut instructions), false, &text));
         }
         instructions.clear();
     }
-    let (prompt, seen) = render(
-        instructions,
-        decisions,
-        history.decisions,
-        history.skills_loaded,
-        &history.text,
-    );
+    let prompt = render(instructions, history.skills_loaded, &history.text);
     if multi && handoff.is_none() {
         handoff = Some(prompt.clone());
     }
-    // Supersession invalidates the append-only set of native decisions.
     let mut stats = history.stats;
     if let Some(holds) = position {
         stats["position"] = holds.into();
@@ -988,7 +949,7 @@ async fn execute(
         coalesce(r.resume IN ('limit','switch'),false) AS settled,
         (SELECT m.grant_id FROM members m WHERE m.login=c.owner_login AND m.project_id=p.id
             AND (r.setup_grant IS NULL OR (m.role='admin' AND m.grant_id=r.setup_grant))) AS grant_id,
-        (p.verify=r.verify AND p.dev=r.dev AND p.machine_id IS NOT DISTINCT FROM r.machine_id AND p.environment_revision=r.environment_revision) AS settings_current
+        (p.verify=r.verify AND p.machine_id IS NOT DISTINCT FROM r.machine_id AND p.environment_revision=r.environment_revision) AS settings_current
         FROM runs r JOIN conversations c ON r.conversation_id=c.id JOIN projects p ON p.id=c.project_id
         LEFT JOIN work_labels w ON w.run_id=coalesce(r.job_parent,r.id) AND w.conversation_id=c.id
             AND w.owner_login=c.owner_login AND w.project_id=c.project_id WHERE r.id=$1")
@@ -1230,8 +1191,20 @@ async fn execute(
         });
         a.questions = job.questions.clone();
     }
+    let mut decisions = String::new();
     if a.delivery.is_some() {
-        job.scope = crate::planning::scope::files(&app.db, id).await?;
+        let mut db = app.db.acquire().await?;
+        (decisions, _) = crate::delivery::decisions(
+            app,
+            &mut db,
+            a.project_id,
+            &a.owner_login,
+            a.feature_id,
+            &a.prompt,
+            "Current project decisions",
+        )
+        .await?;
+        job.scope = crate::planning::scope::files(&mut db, id, &decisions).await?;
     }
     if split.is_none() && !bot_pr {
         a.attached = crate::files::given(app, id, None, a.aside(app)).await?;
@@ -1242,6 +1215,7 @@ async fn execute(
         id,
         login: &a.owner_login,
         request: &request,
+        decisions,
         work_label: a.work_label.as_deref(),
         docs: docs.as_ref().map(|guide| guide.text.as_str()),
         scope: a.feature_context.as_deref(),
@@ -1722,8 +1696,8 @@ async fn execute(
     let save = sqlx::query("WITH draft AS (
         UPDATE stream_splits SET children=$10 WHERE run_id=$1 AND $10::jsonb IS NOT NULL
     ) UPDATE runs SET finished_at=now(),
-        status=CASE WHEN cancel_requested THEN 'cancelled' WHEN $2='verified' AND (p.dev<>runs.dev OR p.verify<>runs.verify OR p.environment_revision<>runs.environment_revision OR p.machine_id IS DISTINCT FROM runs.machine_id) THEN 'blocked' ELSE $2 END,
-        progress=CASE WHEN cancel_requested THEN 'Cancelled' WHEN $2='verified' AND (p.dev<>runs.dev OR p.verify<>runs.verify OR p.environment_revision<>runs.environment_revision OR p.machine_id IS DISTINCT FROM runs.machine_id)
+        status=CASE WHEN cancel_requested THEN 'cancelled' WHEN $2='verified' AND (p.verify<>runs.verify OR p.environment_revision<>runs.environment_revision OR p.machine_id IS DISTINCT FROM runs.machine_id) THEN 'blocked' ELSE $2 END,
+        progress=CASE WHEN cancel_requested THEN 'Cancelled' WHEN $2='verified' AND (p.verify<>runs.verify OR p.environment_revision<>runs.environment_revision OR p.machine_id IS DISTINCT FROM runs.machine_id)
         THEN 'Dev settings changed. Verify again.' ELSE $3 END,answer=$4,diff=$5,verification=$6,checks=$11
         ,session_id=CASE WHEN cancel_requested THEN NULL ELSE $7 END,native_compacted=$8,
         context_stats=context_stats || jsonb_build_object('native_compacted',$8::boolean)

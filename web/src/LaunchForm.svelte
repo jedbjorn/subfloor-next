@@ -54,14 +54,20 @@
   })
   const linked = target.feature
   const key = untrack(() => [ws.data!.user, project.id, ws.data!.delivery_defaults!.grant, 'launch', target.conversation, linked, lane, plannerLane, from?.run ?? fromPlan].join('/'))
-  const feature = ws.plan.features.find(f => f.id === linked)
-  const specs = ws.plan.docs.filter(d => linked && d.feature_id === linked && d.kind === 'spec' && activeDocument(d))
+  let feature = $derived(ws.plan.features.find(f => f.id === linked))
+  let specs = $derived(ws.plan.docs.filter(d => linked && d.feature_id === linked && d.kind === 'spec' && activeDocument(d)))
+  let scope = $derived(feature && {
+    title: feature.title, summary: feature.summary, criteria: feature.criteria,
+    specs: Object.fromEntries(specs.map(d => [d.id, d.revision]).sort()),
+    blockers: Object.fromEntries(ws.plan.features.filter(b => feature?.blockers.includes(b.id) && b.status !== 'shipped')
+      .map(b => [b.id, b.title]).sort()),
+  })
   const hasCheck = !!project.verify.trim()
   const hasDrive = !!project.live_drive?.trim()
   const previous = untrack(() => target.conversation ? ws.runs.at(-1)?.id : undefined)
   const originalScope = untrack(() => initialScope)
-  const defaults = untrack(() => ws.data!.delivery_defaults!)
-  const rounds = defaults.review_rounds ?? 5
+  let defaults = $derived(ws.data!.delivery_defaults!)
+  let rounds = $derived(defaults.review_rounds ?? 5)
 
   // The preset a role saved for work of this size, or the nearest one it has.
   function usual(seat: 'DEV' | 'REV' | 'PLN', kind: LaunchKind): Selection {
@@ -143,15 +149,30 @@
   }
 
   function settings() {
-    const { user, delivery_defaults, model, effort, presets } = ws.data!
-    // Enrollment alone leaves the reviewed models and fallback policy intact.
-    const routes = presets.filter(p => p.role !== 'ADM').map(({ follow_latest, ...choice }) => choice)
-    return JSON.stringify([user, delivery_defaults, model, effort, routes, ws.project!.environment_revision,
-      linked && ws.project!.plan_revision, target.conversation && ws.runs.at(-1)?.id])
+    const { user, model, effort, presets } = ws.data!
+    return {
+      settings: JSON.stringify([user, defaults.grant, model, effort, ws.project!.environment_revision,
+        target.conversation && ws.runs.at(-1)?.id]),
+      scope: JSON.stringify(scope), defaults, presets,
+    }
+  }
+  function policy(d: typeof defaults) {
+    const { workload } = v.selection
+    return sprint ? d.sprint : workload === 'question' ? null : d[workload]
+  }
+  // Compare the person's current choices against both sets of presets.
+  // Changing a selection here is not itself a change from another window.
+  function preview({ settings, defaults, presets }: LaunchDraft['snapshot']) {
+    return JSON.stringify([settings, policy(defaults), review && defaults.review_rounds,
+      models.request('DEV', v.selection, presets),
+      review && models.request('REV', v.reviewer, presets),
+      planning && models.request('PLN', v.planner, presets)])
   }
   let pending = $derived(ws.pending[key])
-  let snapshot = $state(untrack(() => resume?.snapshot ?? settings()))
-  let changed = $derived(!pending && snapshot !== settings())
+  let snapshot = $state.raw(untrack(() => resume?.snapshot ?? settings()))
+  let current = $derived(settings())
+  let scopeChanged = $derived(!pending && snapshot.scope !== current.scope)
+  let changed = $derived(!pending && (scopeChanged || preview(snapshot) !== preview(current)))
   function pause() {
     return { launch: { values: $state.snapshot(v) as LaunchValues, conversation: target.conversation, featureId: linked,
       fromPlan, snapshot, submitted, proposal: from, lane, plannerLane } }
@@ -167,10 +188,10 @@
     if (project.environment_revision !== ws.project!.environment_revision || project.machine_id !== ws.project!.machine_id)
       return 'The dev target changed. Reopen this form to confirm the check.'
     if (ws.project!.dev_paused) return project.dev + ' is paused for maintenance. New ' + (sprint ? 'sprints' : 'builds') + ' cannot start here until it resumes.'
-    if (linked && (!feature || project.plan_revision !== ws.project!.plan_revision))
-      return 'Project planning changed. Reopen this form to check the linked requirements.'
+    if (linked && !feature) return 'The linked feature is no longer available.'
     if (target.conversation && (previous !== ws.runs.at(-1)?.id || active(ws.runs.at(-1)?.status)))
       return 'This chat has a newer turn. Review it before starting.'
+    if (scopeChanged) return 'Linked scope changed. Check the current requirements before starting.'
     if (changed) return 'Settings changed. Check the current choices.'
     if (setup) return hasCheck ? 'Live drive needs a saved scenario.' : 'Review needs a saved dev check.'
     const route = lead.issue ?? (review ? models.resolve('REV', v.reviewer).issue : undefined) ??
@@ -204,10 +225,8 @@
   })
   function request(): Assignment {
     const run = launchKinds[v.kind].run
-    const { workload } = v.selection
-    const expected = sprint ? defaults.sprint : workload === 'question' ? null : defaults[workload]
     return {
-      launch: ws.launch(expected, true, previous),
+      launch: ws.launch(policy(defaults), true, previous),
       prompt, kind: run, role: 'DEV', conversation_id: target.conversation ?? null,
       lane, planner_lane: planning ? plannerLane : undefined,
       selection: models.request('DEV', v.selection), feature_id: linked,
@@ -219,7 +238,7 @@
       // Left alone, it follows what the project says about its merges.
       merge_approved: review ? v.merge ?? null : undefined,
       expected_environment_revision: project.environment_revision,
-      expected_plan_revision: linked ? project.plan_revision : undefined,
+      expected_scope: scope,
       proposal: from?.run,
       plan_reply: sprint ? fromPlan : undefined,
       continues: goesOn?.id,
@@ -375,10 +394,10 @@
     {#if pending && !busy}
       <RetrySubmission request={pending} {disabled} changed={prompt !== pending.prompt}
         retry={submit} discard={() => { delete ws.pending[key]; error = '' }}/>
-    {:else if error}<p class="alert" role="alert">{error}</p>{/if}
+    {:else if error && error !== issue}<p class="alert" role="alert">{error}</p>{/if}
     {#if issue}<p class="warn small" role="status">{issue}</p>{/if}
-    {#if changed && project.environment_revision === ws.project!.environment_revision && (!linked || project.plan_revision === ws.project!.plan_revision)}
-      <button type="button" class="link" onclick={() => snapshot = settings()}>Use current settings</button>
+    {#if changed && project.environment_revision === ws.project!.environment_revision && (!linked || feature)}
+      <button type="button" class="link" onclick={() => { snapshot = current; error = '' }}>{scopeChanged ? 'Use current scope' : 'Use current settings'}</button>
     {/if}
   </form>
   {#snippet footer()}
