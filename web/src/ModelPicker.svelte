@@ -8,7 +8,7 @@
   import type { Role, Run } from './api'
   import { nextLead } from './nextLead.svelte'
   import { modelName, whyPassed } from './nextModel'
-  import { behind, configured, describeLead, models, providers, workloads, type Lead, type Provider, type Selection, type Workload } from './models.svelte'
+  import { behind, configured, describeLead, initialSelection, models, providers, sameLead, workloads, type Lead, type Provider, type Selection, type Workload } from './models.svelte'
   import { Button } from './lib/ui'
 
   // One button names what is chosen. It opens the four presets, one click each, and below them a specific model.
@@ -41,6 +41,9 @@
     (!current.issue && !current.alternate && next?.passed[0] && whyPassed(next.passed[0])))
   let note = $derived(!inline && current.issue || problem)
   let switching = $derived(previous && next && (previous.provider !== runs.provider || previous.model !== runs.model))
+  let original = $derived(previous?.lead_policy?.original ?? previous?.lead_policy)
+  const first = nextLead(() => previous && !previous.resume_ms && selection.previous?.id === previous.id &&
+    original && !sameLead(original.primary, current.expected) ? original : undefined)
   function close() {
     editing = false
     picked?.()
@@ -77,6 +80,8 @@
   </button>
   {#if note}
     <p class="switch small" role="status">{note}</p>
+  {:else if first.value?.lead && !first.value.passed.length}
+    <button class="link small" onclick={() => choose(initialSelection(role, previous, true))}>Switch back to {short(first.value.lead)}</button>
   {:else if switching && !current.issue}
     <p class="switch small">{current.alternate ? 'A new lead gets recent chat history.' :
       'Next turn starts fresh with ' + providers[runs.provider] + ' and recent chat history.'}</p>

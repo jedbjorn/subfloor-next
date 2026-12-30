@@ -14,6 +14,9 @@ use crate::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+// Only the initial revision check may be repeated by operations. In
+// particular, losing the final write after cleanup is NOT a refusal.
+pub(crate) const REFUSED: &str = "The test box revision changed before the operation started.";
 pub(crate) const STALE: &str = "The test box changed. Refresh the server inventory.";
 pub(crate) const BUSY: &str = "The host is already checking this box.";
 pub(crate) const ROLLING: &str =
@@ -306,7 +309,7 @@ pub(super) async fn accept_review(app: &App, id: Uuid, revision: i64, owner: boo
     .bind(revision)
     .fetch_optional(&app.db)
     .await?
-    .ok_or_else(|| conflict(STALE))?;
+    .ok_or_else(|| conflict(if owner { STALE } else { REFUSED }))?;
     if reset == "snapshots" {
         return Err(conflict("Use Reset now for a snapshot box."));
     }
@@ -372,18 +375,21 @@ pub(crate) fn working(id: Uuid) -> bool {
 
 /// A rolling box that needs a look, with no lease, and how it was before.
 async fn left(app: &App, id: Uuid, revision: i64) -> Api<(Target, Option<Value>)> {
-    let (reset, credentials, reference, leased) =
-        sqlx::query_as::<_, (String, bool, Option<Value>, bool)>(
+    let (reset, credentials, reference, leased, current) =
+        sqlx::query_as::<_, (String, bool, Option<Value>, bool, bool)>(
             "SELECT b.reset,jsonb_array_length(coalesce(b.look->'credentials','[]'))>0,b.reference,
-                EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
+                EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id), b.revision=$2
              FROM test_boxes b
-             WHERE b.machine_id=$1 AND b.revision=$2 AND b.state='needs_look'",
+             WHERE b.machine_id=$1 AND b.state='needs_look'",
         )
         .bind(id)
         .bind(revision)
         .fetch_optional(&app.db)
         .await?
         .ok_or_else(|| conflict(STALE))?;
+    if !current {
+        return Err(conflict(REFUSED));
+    }
     if reset == "snapshots" {
         return Err(conflict("Reset a snapshot box to its Fresh image instead."));
     }
@@ -478,11 +484,19 @@ pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<Strin
 }
 
 pub(crate) async fn recheck_for_admin(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
-    recheck_guest(app, &reserve(app, id).await?, revision, true, true).await
+    check_guest(app, &reserve(app, id).await?, revision, true, true, REFUSED).await
 }
 
 pub(crate) async fn recheck_for_ops(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
-    recheck_guest(app, &reserve(app, id).await?, revision, false, true).await
+    check_guest(
+        app,
+        &reserve(app, id).await?,
+        revision,
+        false,
+        true,
+        REFUSED,
+    )
+    .await
 }
 
 pub(super) async fn recheck_guest(
@@ -491,6 +505,25 @@ pub(super) async fn recheck_guest(
     revision: i64,
     require_reference: bool,
     require_quiescence: bool,
+) -> Api<Vec<String>> {
+    check_guest(
+        app,
+        claim,
+        revision,
+        require_reference,
+        require_quiescence,
+        STALE,
+    )
+    .await
+}
+
+async fn check_guest(
+    app: &App,
+    claim: &lease::Claim,
+    revision: i64,
+    require_reference: bool,
+    require_quiescence: bool,
+    refused: &str,
 ) -> Api<Vec<String>> {
     let id = claim.0;
     let (reset, reference, initial, tools, uncertain, repair) =
@@ -518,7 +551,7 @@ pub(super) async fn recheck_guest(
     .bind(lease::UNKNOWN)
     .fetch_optional(&app.db)
     .await?
-    .ok_or_else(|| conflict(STALE))?;
+    .ok_or_else(|| conflict(refused))?;
     if reset == "snapshots" {
         return Err(conflict("Reset a snapshot box to its Fresh image instead."));
     }
@@ -748,7 +781,9 @@ pub(crate) async fn power(app: &App, id: Uuid, revision: i64, want: Power) -> Ap
 
 async fn switch(app: &App, id: Uuid, revision: i64, want: Power) -> Api<&'static str> {
     let _claim = reserve(app, id).await?;
-    unheld(app, id, revision, &["idle", "needs_look"]).await?;
+    unheld(app, id, revision, &["idle", "needs_look"])
+        .await
+        .map_err(|e| if e.1 == STALE { conflict(REFUSED) } else { e })?;
     let vm = snapshot::Vm::load(app, id)
         .await?
         .ok_or_else(|| conflict(snapshot::NO_VMS))?;

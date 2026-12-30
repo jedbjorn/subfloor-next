@@ -311,8 +311,8 @@ pub async fn context(
             body.push_str(&format!("\n{name}\n{instructions}\n"));
         }
     }
-    let local = sqlx::query_as::<_, (String, String, String)>(
-        "SELECT name,description,body FROM project_skills s WHERE project_id=$1 AND enabled AND name<>'subfloor-docs'
+    let local = sqlx::query_as::<_, (String, String, String, i32)>(
+        "SELECT name,description,body,revision FROM project_skills s WHERE project_id=$1 AND enabled AND name<>'subfloor-docs'
         AND (everyone OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2))
         AND (name=ANY($4) OR (trigger IN ('always',$3) AND (roles='{}' OR $5=ANY(roles)))) ORDER BY name",
     )
@@ -336,7 +336,9 @@ pub async fn context(
     // needs, so many or long skills never stop a turn.
     let mut named = String::new();
     let mut room = TOGETHER;
-    for (name, description, instructions) in local {
+    let mut grants = String::new();
+    for (name, description, instructions, revision) in local {
+        grants += &format!("{name}:{revision},");
         if instructions.len() <= WHOLE.min(room) {
             room -= instructions.len();
             body.push_str(&format!("\n{name}\n{instructions}\n"));
@@ -350,15 +352,6 @@ pub async fn context(
             "\nThese skills apply to this turn too. Open each one the task needs with project_records (kind skill, name) and follow it:\n{named}"
         ));
     }
-    let grants = sqlx::query_scalar::<_, String>(
-        "SELECT coalesce(string_agg(s.id::text || ':' || s.revision,',' ORDER BY s.id),'')
-        FROM project_skills s WHERE project_id=$1 AND enabled AND (everyone
-        OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2))",
-    )
-    .bind(pid)
-    .bind(login)
-    .fetch_one(&app.db)
-    .await?;
     Ok((selected, body, grants))
 }
 

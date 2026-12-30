@@ -205,8 +205,6 @@ pub(super) fn describe(machines: &mut Value) {
 }
 
 // Once lost, a prerequisite cannot silently regain a previous green test.
-// A changed capability invalidates scheduled work and integrated evidence for
-// affected active projects, without touching saved commands or pack settings.
 fn signature(p: &Pack, v: &Value) -> Value {
     json!([
         v["runner"],
@@ -260,18 +258,14 @@ pub(crate) async fn save(
         })
         .map(|p| p.id)
         .collect();
-    let mut refresh = false;
     if !changed.is_empty() {
         sqlx::query("UPDATE pack_tests SET invalidated=true WHERE machine_id=$1 AND pack=ANY($2)")
             .bind(machine.id)
             .bind(&changed)
             .execute(&mut **tx)
             .await?;
-        refresh = sqlx::query("UPDATE projects p SET environment_revision=environment_revision+1 FROM dev_environments e
-            WHERE p.id=e.project_id AND p.machine_id=e.machine_id AND p.machine_id=$1 AND e.packs && $2")
-            .bind(machine.id).bind(&changed).execute(&mut **tx).await?.rows_affected()>0;
     }
-    Ok((result, refresh))
+    Ok((result, !changed.is_empty()))
 }
 
 #[derive(Deserialize)]
@@ -478,24 +472,6 @@ pub(crate) async fn save_test(
     year: &str,
     receipt: &Value,
 ) -> sqlx::Result<Value> {
-    let prior = sqlx::query_scalar::<_, Value>(
-        "SELECT receipt FROM pack_tests WHERE machine_id=$1 AND pack=$2 AND revit_year=$3",
-    )
-    .bind(machine.id)
-    .bind(pack.id)
-    .bind(year)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if prior
-        .as_ref()
-        .is_some_and(|v| v["status"] != receipt["status"] || v["observed"] != receipt["observed"])
-        || (prior.is_none() && receipt["status"] == "failed")
-    {
-        sqlx::query("UPDATE projects p SET environment_revision=environment_revision+1 FROM dev_environments e
-                WHERE p.id=e.project_id AND p.machine_id=e.machine_id AND p.machine_id=$1
-                AND $2=ANY(e.packs) AND ($2<>'revit' OR e.revit_year=$3)")
-                .bind(machine.id).bind(pack.id).bind(year).execute(&mut **tx).await?;
-    }
     let saved = sqlx::query_scalar::<_, Value>(
         "INSERT INTO pack_tests(machine_id,pack,revit_year,receipt) VALUES($1,$2,$3,$4)
              ON CONFLICT(machine_id,pack,revit_year) DO UPDATE SET receipt=excluded.receipt,

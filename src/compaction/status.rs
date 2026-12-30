@@ -31,14 +31,7 @@ pub(crate) async fn admissions(app: &App) -> sqlx::Result<Vec<Admission>> {
     .await
 }
 
-/// The latest turn of a chat and whether its native session can be resumed:
-/// the same test `history::prepare` applies before it resumes one.
-pub(super) const LATEST: &str = "LEFT JOIN LATERAL (
-        SELECT r.id,r.provider,r.model,r.created_at,r.finished_at,
-            r.session_id IS NOT NULL AND r.answer<>'' AND r.status IN ('complete','verified','blocked','failed')
-                AND r.kind IN ('ask','build','sprint') AS resumable
-        FROM runs r WHERE r.conversation_id=c.id ORDER BY r.created_at DESC,r.id DESC LIMIT 1
-    ) r ON true";
+pub(super) const LATEST: &str = crate::history::latest();
 
 #[derive(sqlx::FromRow)]
 struct Chat {
@@ -114,7 +107,7 @@ pub(super) async fn read(app: &App, conversation: Uuid) -> sqlx::Result<Value> {
         "cached_tokens": chat.cached_tokens.filter(|_| current),
         "cache_write_tokens": chat.cache_write_tokens.filter(|_| current),
         "context_window": window,
-        "limit": limit(&provider, window),
+        "limit": manual(&provider).then(|| window.unwrap_or(TRIGGER).min(TRIGGER)),
         "measured_at": chat.measured_at.filter(|_| current),
         "model_activity_at": chat.model_activity_at.filter(|_| session),
         "burn": chat.burn,

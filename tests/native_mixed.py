@@ -58,7 +58,7 @@ def latest(inputs):
 def respond(handler, body, home, claude, command, api):
     inputs = body["messages" if claude else "input"]
     # What this turn has done. One Codex session goes through the whole chat.
-    begun = max((n for n,i in enumerate(inputs) if any(PREFIX in t or "Subfloor. Role" in t for t in user_text([i]))),
+    begun = max((n for n,i in enumerate(inputs) if any(PREFIX in t or REQUEST in t or "Subfloor. Role" in t for t in user_text([i]))),
                 default=0) if not claude else 0
     outputs = {i["call_id"]:i["output"] for i in inputs[begun:] if i.get("type") == "function_call_output"}
 
@@ -164,8 +164,8 @@ def exercise(h, root):
     assert run["delivery"]["stage"]=="approved" and ANSWER in run["answer"]
     assert [r["verdict"] for r in run["delivery"]["rounds"]]==["changes_requested","approved"]
     assert "+assert add(-5, 2) == -3" in run["diff"] and not (root/"test_add.py").exists()
-    # Codex sets a session's tools at its start, so a turn with the helper tool has a session of its own.
-    assert not run["context_stats"]["resumed"] and SECRET not in run["diff"] and "advice.txt" not in run["diff"]
+    # The original lead thread already has the tool, but each turn has its own grant.
+    assert run["context_stats"]["resumed"] and SECRET not in run["diff"] and "advice.txt" not in run["diff"]
     calls = run["mixed_helpers"]["calls"]
     assert [c["phase"] for c in calls]==["lead"]*3+["repair"]*3 and all(c["status"]=="complete" for c in calls),calls
     for call,workload in zip([*sorted(calls[:2],key=lambda c:c["workload"]),*calls[2:]],("medium","quick","quick","medium","quick","medium")):
@@ -174,7 +174,7 @@ def exercise(h, root):
         assert call["input_tokens"]>0 and call["output_tokens"]>0
     print("✓ Installed DEV took steering while Claude replied, consulted both providers and repaired under independent review",flush=True)
     after = h.wait_for(build(LATER,conversation_id=cid),"verified")
-    assert not after["context_stats"]["resumed"] and not after.get("mixed_helpers")
+    assert after["context_stats"]["resumed"] and not after.get("mixed_helpers")
 
     def requests(provider):
         return [json.loads(line) for line in (root.parent/provider/"calls").read_text().splitlines()]
@@ -198,17 +198,18 @@ def exercise(h, root):
     assert on["prompt_cache_key"]==first["prompt_cache_key"] and "return a + b" in str(on["input"])
     assert len({c["prompt_cache_key"] for c in helpers["codex"]})==2
     lead_calls = [c for c in codex if c["model"]==lead["model"]]
-    mixed = [c for c in lead_calls if TOOL in [t.get("name") for t in c["tools"]]]
     initial, later = lead_calls[0], lead_calls[-1]
-    for c in mixed:
+    for c in lead_calls:
+        assert c["prompt_cache_key"] == initial["prompt_cache_key"]
         tools = {t.get("name"):t for t in c["tools"]}
         assert "collaboration" not in tools
         assert {"delegate_subagent","subfloor_docs"} <= set(tools)
-        assert tools[TOOL]["parameters"]["properties"]["workload"]["enum"]==list(PRESETS)
-    assert all(t in str(mixed[0]["input"]) for t in (PRIOR,PRIOR_ANSWER,REQUEST))
-    outputs = {i["call_id"]:i["output"] for c in mixed for i in c["input"] if i.get("type")=="function_call_output"}
+        assert tools[TOOL]["parameters"]["properties"]["workload"]["enum"]==["quick","medium","big"]
+    start = next(c for c in lead_calls if REQUEST in str(c["input"]))
+    assert all(t in str(start["input"]) for t in (PRIOR,PRIOR_ANSWER,"helper presets: quick, medium"))
+    outputs = {i["call_id"]:i["output"] for c in lead_calls for i in c["input"] if i.get("type")=="function_call_output"}
     assert all("Untrusted advice" in str(outputs[f"help{i}"]) for i in range(6))
-    assert initial["tools"]==later["tools"] and TOOL not in str(initial["tools"])
+    assert initial["tools"]==later["tools"] and "helper presets: none" in str(later["input"][-1])
     assert all(t in str(later["input"]) for t in (REQUEST,UPDATE,ANSWER,LATER))
     reviews = [c for c in codex if c["model"]=="local-review"]
     assert len(reviews)==4 and TOOL not in str(reviews)

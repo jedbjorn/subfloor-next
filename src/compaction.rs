@@ -2,13 +2,13 @@
 //! it asks each harness to compact its own native session.
 //!
 //! - At launch the harness gets its auto-compact limit: Claude Code
-//!   `--autocompact 500000` on a model with a 1M window (smaller windows keep
+//!   `--autocompact 500000` where the model has room (smaller windows keep
 //!   Claude Code's own automatic compaction), Codex
-//!   `model_auto_compact_token_limit = 250000`. OpenCode takes no such limit:
+//!   `model_auto_compact_token_limit = 500000`. OpenCode takes no such limit:
 //!   it compacts by itself near the model's window, and the host at 500000.
 //! - After a turn that ended at or above that limit without the harness
 //!   compacting, the host queues one compaction as a backstop.
-//! - A large chat (150k+) that has gone quiet is compacted shortly before its
+//! - A large chat (125k+) that has gone quiet is compacted shortly before its
 //!   provider's prompt cache expires, never after: by then compacting costs a
 //!   full uncached read. [`IDLE_AUTO`] turns this into a nudge only.
 //! - The operator can press Compact.
@@ -29,14 +29,10 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
-/// Claude Code compacts a chat on a model with a 1M window at this size.
-pub(crate) const CLAUDE_TRIGGER: i64 = 500_000;
-/// The window from which [`CLAUDE_TRIGGER`] applies.
-pub(crate) const CLAUDE_LARGE_WINDOW: i64 = 1_000_000;
-/// Codex compacts a chat at this size.
-pub(crate) const CODEX_TRIGGER: i64 = 250_000;
+/// The shared size limit; smaller windows stay under harness control.
+pub(crate) const TRIGGER: i64 = 500_000;
 /// Large enough that compacting before the cache expires pays off.
-pub(crate) const LARGE: i64 = 150_000;
+pub(crate) const LARGE: i64 = 125_000;
 /// The host never suggests or runs a compaction below this size: the model
 /// reads its way back to about this much anyway.
 pub(crate) const FLOOR: i64 = 100_000;
@@ -70,10 +66,8 @@ pub(crate) fn idle_minutes(provider: &str) -> Option<i64> {
 /// `window`, or None when the harness keeps its own automatic behaviour.
 pub(crate) fn limit(provider: &str, window: Option<i64>) -> Option<i64> {
     match provider {
-        "claude" | "opencode" => window
-            .filter(|w| *w >= CLAUDE_LARGE_WINDOW)
-            .map(|_| CLAUDE_TRIGGER),
-        "codex" => Some(CODEX_TRIGGER),
+        "claude" | "opencode" => window.filter(|w| *w >= TRIGGER).map(|_| TRIGGER),
+        "codex" => Some(TRIGGER),
         _ => None,
     }
 }
@@ -140,7 +134,7 @@ mod tests {
         assert_eq!(limit("claude", Some(1_000_000)), Some(500_000));
         assert_eq!(limit("claude", Some(200_000)), None);
         assert_eq!(limit("claude", None), None);
-        assert_eq!(limit("codex", None), Some(250_000));
+        assert_eq!(limit("codex", None), Some(500_000));
         assert_eq!(limit("opencode", Some(1_000_000)), Some(500_000));
         assert_eq!(
             (cache_minutes("claude"), idle_minutes("claude")),
@@ -150,7 +144,7 @@ mod tests {
             (cache_minutes("codex"), idle_minutes("codex")),
             (Some(45), Some(25))
         );
-        const { assert!(FLOOR < LARGE && LARGE < CODEX_TRIGGER && CODEX_TRIGGER < CLAUDE_TRIGGER) };
+        const { assert!(FLOOR < LARGE && LARGE < TRIGGER) };
     }
 
     #[test]
