@@ -41,6 +41,26 @@ def archived(h, pid):
     print("✓ 32 closures in the 501-chat history produced one private refresh", flush=True)
 
 
+def standstill(h, pid):
+    """The host card needs no live model or seat."""
+    sql = h.sql
+    run, chat = sql(f"""WITH chat AS (
+            INSERT INTO conversations(project_id,owner_login,title,role)
+            VALUES ('{pid}','local','Check invoice totals','DEV') RETURNING id)
+        INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,finished_at)
+            SELECT id,'sprint','Check invoice totals','Local','','blocked',now() FROM chat
+            RETURNING id,conversation_id""").splitlines()[0].split('|')
+    sql(f"""INSERT INTO standstills(subject,run_id,kind,project_id,owner_login,audience,href,
+                what,why,meanwhile,go_label,skip_label,stop_label)
+            VALUES ('{run}','{run}','stopped_unit','{pid}','local','personal',
+                '?project={pid}&review={run}', 'Sprint #1 · unit 2 stopped',
+                'The invoice check ran out of disk space.', 'Unit 1 landed. Unit 3 waits for unit 2.',
+                'Go on with unit 2','Leave it out','Stop the sprint')""")
+    subprocess.run(["node", "tests/checkin.mjs", str(h.port),
+                    json.dumps(dict(project=pid, standstill=run))], check=True)
+    sql(f"DELETE FROM runs WHERE id='{run}'; DELETE FROM conversations WHERE id='{chat}'")
+
+
 def check(h, project, fresh, root):
     api, wait, sql = h.request, h.wait_for, h.sql
     pid, other = project["id"], fresh["id"]
@@ -56,6 +76,7 @@ def check(h, project, fresh, root):
     def start(prompt, project_id=pid, **options):
         return api(f"projects/{project_id}/runs", {"kind": "ask", "prompt": prompt, **options})
 
+    standstill(h, pid)
     archived(h, pid)
     lead = {"provider": "codex", "workload": "medium"}
     stalled = wait(start("Handle discounts on imported invoices\nPLN_ESTIMATE REV_STALL",

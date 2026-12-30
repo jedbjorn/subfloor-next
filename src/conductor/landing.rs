@@ -39,26 +39,18 @@ pub(super) async fn tend(app: &App, id: Uuid, due: Due) -> Result<()> {
     let mut tip = tip(app, id, &repo, &base).await?;
     let mut landed = false;
     for unit in &due.land {
-        match land(app, id, unit, &repo, &tip).await {
-            Ok(Some(next)) => {
-                tip = next;
-                landed = true;
-            }
-            Ok(None) => {}
-            // The other units go on. The next look tries this one again.
-            Err(error) => {
-                eprintln!("Unit {} of {id} did not land: {error:#}", unit.unit);
-                let line = format!("Unit {} cannot join: {error:#}", unit.unit);
-                let line: String = line.chars().take(240).collect();
-                parallel::say(app, id, &line).await?;
-            }
+        let result = land(app, id, unit, &repo, &tip).await;
+        if let Some(Some(next)) = parallel::attempted(app, id, unit.unit, "join", result).await? {
+            tip = next;
+            landed = true;
         }
     }
     let seen: String = sqlx::query_scalar("SELECT clock_timestamp()::text")
         .fetch_one(&app.db)
         .await?;
     for unit in &due.start {
-        parallel::start(app, id, *unit, project.id, &repo, &tip, &seen).await?;
+        let result = parallel::start(app, id, *unit, project.id, &repo, &tip, &seen).await;
+        parallel::attempted(app, id, *unit, "start", result).await?;
     }
     if landed {
         // Their rows say so now: what waited for them is due next.
