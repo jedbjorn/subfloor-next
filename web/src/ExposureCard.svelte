@@ -4,7 +4,7 @@
   import Server from '@lucide/svelte/icons/server'
   import { message, timestamp, type Exposure } from './api'
   import KeyLink from './KeyLink.svelte'
-  import { Card, Status } from './lib/ui'
+  import { Button, Card, Status } from './lib/ui'
   import { attention } from './attention.svelte'
   import { exposures } from './exposure.svelte'
   import { directionLabels, handledLine, headline, placeName, rotateRoute, seenCount } from './exposure'
@@ -21,11 +21,12 @@
   let open = $derived(finding.status === 'open')
   let count = $derived(seenCount(finding))
 
-  async function setHandled() {
+  let place = $derived(finding.places[0])
+  async function setHandled(action: 'handle' | 'reopen' | 'except') {
     busy = true
     error = ''
     try {
-      const saved = await exposures.setHandled(finding.id, open)
+      const saved = await exposures.setHandled(finding.id, action)
       onchange?.(saved)
       attention.refresh(true)
       await ws.refresh()
@@ -72,18 +73,27 @@
     <p class="small dim">Delete the old key at <KeyLink page={finding.key_page} inline>{finding.key_page.at}</KeyLink> too.</p>
   {/if}
   {#if error}<p class="alert small" role="alert">{error}</p>{/if}
-  <div class="row actions">
+  {#if place?.pattern}
+    <p class="small dim">
+      {place.excepted ? 'Project exception' : 'Match'} · {place.pattern.key || place.pattern.rule} · {place.pattern.shape}
+    </p>
+  {/if}
+  <div class="row wrap actions">
+    {#if place?.pattern && !place.excepted}
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => setHandled('except')}
+        title="Handle this warning and log future matches of this pattern as exceptions for this project">Not a secret</Button>
+    {/if}
     {#if open}
       {#if rotate}
         <button class="link open" onclick={goRotate}>Rotate <ArrowRight size={14}/></button>
       {/if}
-      <button class="link aside" disabled={busy} onclick={setHandled}>{busy ? 'Saving…' : 'Mark handled'}</button>
+      <button class="link aside" disabled={busy} onclick={() => setHandled('handle')}>{busy ? 'Saving…' : 'Mark handled'}</button>
     {:else}
       <span class="small dim">{handledLine(finding)}{#if finding.handled_at}
         · <time datetime={finding.handled_at}>{timestamp(finding.handled_at, true)}</time>
       {/if}</span>
       {#if finding.handled_by !== 'rotation'}
-        <button class="link" disabled={busy} onclick={setHandled}>{busy ? 'Saving…' : 'Reopen'}</button>
+        <button class="link" disabled={busy} onclick={() => setHandled('reopen')}>{busy ? 'Saving…' : 'Reopen'}</button>
       {/if}
     {/if}
   </div>

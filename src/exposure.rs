@@ -20,11 +20,12 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Extension, Path, State},
+    extract::{Extension, Path, Query, State},
     routing::{get, post},
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 pub fn routes() -> Router<App> {
@@ -32,6 +33,10 @@ pub fn routes() -> Router<App> {
         .route("/api/exposure", get(list))
         .route("/api/exposure/{id}/handle", post(handle))
         .route("/api/exposure/{id}/reopen", post(reopen))
+        .route("/api/exposure/{id}/except", post(except))
+        .route("/api/exposure/exceptions", get(exceptions))
+        .route("/api/exposure/exceptions/{id}", post(change_exception))
+        .route("/api/exposure/exceptions/{id}/matches", get(matches))
 }
 
 /// A database error for the server log. Values are never bound to a query,
@@ -93,6 +98,39 @@ async fn resolve(db: &PgPool, scope: Scope) -> sqlx::Result<Place> {
 
 const NIL: &str = "'00000000-0000-0000-0000-000000000000'::uuid";
 
+/// One row per occurrence, even if the same marker appeared twice in one
+/// command. No fingerprint, command text, path or title in the log.
+pub(crate) async fn log_matches(
+    app: &App,
+    scope: Scope,
+    sighting: &Sighting,
+    patterns: &[&Value],
+) -> sqlx::Result<HashSet<Value>> {
+    if patterns.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let place = resolve(&app.db, scope).await?;
+    let matched = sqlx::query_scalar(
+        "WITH logged AS (
+            INSERT INTO exposure_matches(exception_id,surface,direction,chat,run,owner_login)
+            SELECT e.id,$3,$4,$5,$6,$7 FROM jsonb_array_elements($1) p(pattern)
+            JOIN exposure_exceptions e USING(pattern) WHERE e.project_id=$2 AND e.enabled
+            RETURNING exception_id
+         )
+         SELECT DISTINCT pattern FROM logged JOIN exposure_exceptions ON id=exception_id",
+    )
+    .bind(sqlx::types::Json(patterns))
+    .bind(place.project)
+    .bind(sighting.surface)
+    .bind(json!(sighting.direction).as_str())
+    .bind(place.chat)
+    .bind(place.run)
+    .bind(place.owner)
+    .fetch_all(&app.db)
+    .await?;
+    Ok(matched.into_iter().collect())
+}
+
 /// Record one sighting.
 async fn store(
     db: &PgPool,
@@ -107,6 +145,7 @@ async fn store(
     };
     let at = json!({
         "at": crate::attention::now(),
+        "pattern": sighting.pattern,
         "surface": sighting.surface,
         "detail": sighting.detail,
         "direction": sighting.direction,
@@ -270,6 +309,9 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
             'status',f.status,'handled_by',f.handled_by,'handled_at',f.handled_at,
             'places',(SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
                 'at',s->'at','surface',s->'surface','detail',s->'detail','direction',s->'direction',
+                'pattern',CASE WHEN f.project_id IS NOT NULL AND f.entry_id IS NULL THEN s->'pattern' END,
+                'excepted',EXISTS(SELECT FROM exposure_exceptions e
+                    WHERE e.project_id=f.project_id AND e.enabled AND e.pattern=s->'pattern'),
                 'chat',s->'chat','run',s->'run','role',c.role,'chat_title',left(c.title,200)))
                 ORDER BY i),'[]')
               FROM jsonb_array_elements(f.sightings) WITH ORDINALITY t(s,i)
@@ -404,6 +446,136 @@ async fn set_handled(app: &App, login: &str, id: Uuid, handled: bool) -> Api {
         return Err(conflict("Closed by rotation."));
     }
     Ok(Json(json!({"finding": finding})))
+}
+
+/// The operator chooses a visible warning, never a client-supplied pattern.
+/// Use the same filtered places as the card, including for a member who saw
+/// a shared finding under a different key from the most recent sighting.
+async fn except(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+) -> Api {
+    let finding = visible(&app.db, &login, Some(id))
+        .await?
+        .pop()
+        .ok_or_else(missing)?;
+    let pattern = &finding["places"][0]["pattern"];
+    if pattern.is_null() {
+        return Err(missing());
+    }
+    let mut tx = app.db.begin().await?;
+    let (project, fingerprint): (Uuid, String) = sqlx::query_as(
+        "UPDATE exposure_findings SET status='handled',handled_by=$2,handled_at=now()
+         WHERE id=$1 AND entry_id IS NULL AND project_id IS NOT NULL RETURNING project_id,fingerprint",
+    )
+    .bind(id)
+    .bind(&login)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO exposure_exceptions(project_id,pattern,added_by) VALUES($1,$2,$3)
+         ON CONFLICT(project_id,pattern) DO UPDATE SET enabled=true,added_by=$3",
+    )
+    .bind(project)
+    .bind(pattern)
+    .bind(&login)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    detect::forget(&fingerprint);
+    app.attention_changed(None);
+    let saved = visible(&app.db, &login, Some(id))
+        .await?
+        .pop()
+        .ok_or_else(missing)?;
+    Ok(Json(json!({"finding":saved})))
+}
+
+#[derive(serde::Deserialize)]
+struct Listing {
+    /// Settings for one project, or match history across my projects.
+    project: Option<Uuid>,
+}
+
+async fn exceptions(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Query(query): Query<Listing>,
+) -> Api {
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('id',e.id,'project',p.name,'pattern',e.pattern,
+            'builtin',e.builtin,'enabled',e.enabled,'count',n.total,
+            'manage',m.role='admin' OR (e.builtin IS NULL AND e.added_by=$1))
+         FROM exposure_exceptions e JOIN projects p ON p.id=e.project_id
+         JOIN members m ON m.project_id=e.project_id AND m.login=$1
+         CROSS JOIN LATERAL (
+            SELECT count(*) total FROM exposure_matches x WHERE x.exception_id=e.id
+                AND (m.role='admin' OR x.owner_login=$1)
+         ) n
+         WHERE CASE WHEN $2::uuid IS NULL THEN n.total>0
+                    ELSE e.project_id=$2 AND (e.enabled OR e.builtin IS NOT NULL) END
+         ORDER BY p.name,e.builtin,e.pattern",
+    )
+    .bind(login)
+    .bind(query.project)
+    .fetch_all(&app.db)
+    .await?;
+    Ok(Json(json!(rows)))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    enabled: bool,
+}
+
+async fn change_exception(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Json(change): Json<Change>,
+) -> Api {
+    // Removed project rules can only be added back from a warning.
+    sqlx::query_scalar::<_, Uuid>(
+        "UPDATE exposure_exceptions e SET enabled=$3 FROM members m
+         WHERE e.id=$1 AND m.project_id=e.project_id AND m.login=$2
+           AND (m.role='admin' OR (e.builtin IS NULL AND e.added_by=$2))
+           AND (NOT $3 OR e.builtin IS NOT NULL) RETURNING e.id",
+    )
+    .bind(id)
+    .bind(login)
+    .bind(change.enabled)
+    .fetch_one(&app.db)
+    .await?;
+    Ok(Json(json!({})))
+}
+
+#[derive(serde::Deserialize)]
+struct Page {
+    before: Option<i64>,
+}
+
+async fn matches(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Query(page): Query<Page>,
+) -> Api {
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('id',x.id,'at',x.at,'surface',x.surface,
+            'direction',x.direction,'chat',x.chat,'run',x.run)
+         FROM exposure_matches x JOIN exposure_exceptions e ON e.id=x.exception_id
+         JOIN members m ON m.project_id=e.project_id AND m.login=$1
+         WHERE e.id=$2 AND (m.role='admin' OR x.owner_login=$1)
+           AND ($3::bigint IS NULL OR x.id<$3) ORDER BY x.id DESC LIMIT 50",
+    )
+    .bind(login)
+    .bind(id)
+    .bind(page.before)
+    .fetch_all(&app.db)
+    .await?;
+    Ok(Json(json!(rows)))
 }
 
 #[cfg(test)]

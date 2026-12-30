@@ -58,6 +58,7 @@ impl Case {
 
     async fn see(&self, run: Uuid, kind: Kind, fingerprint: &str, surface: &'static str) {
         let sighting = Sighting {
+            pattern: None,
             surface,
             detail: format!("{surface} detail"),
             direction: Direction::Command,
@@ -167,6 +168,7 @@ fn findings_store() {
             case
         };
         repeats_collapse_with_the_last_ten_places(case().await).await;
+        exceptions_quiet_only_matching_warnings(case().await).await;
         rotation_closes_and_handled_reopens(case().await).await;
         who_sees_and_handles(case().await).await;
         steps_mark_their_envelope_and_titles_are_cleaned(case().await).await;
@@ -459,6 +461,7 @@ async fn steps_mark_their_envelope_and_titles_are_cleaned(c: Case) {
         GITHUB,
         "666666666666",
         &Sighting {
+            pattern: None,
             surface: "error",
             detail: String::new(),
             direction: Direction::Host,
@@ -481,4 +484,125 @@ async fn steps_mark_their_envelope_and_titles_are_cleaned(c: Case) {
         .await
         .unwrap();
     assert_eq!(skipped, 3);
+}
+
+async fn exceptions_quiet_only_matching_warnings(c: Case) {
+    let run = c.run(ALICE, Some(c.project), "test").await;
+    let elsewhere = c.run(OUTSIDER, Some(c.other), "other").await;
+    let actor = |name: &str| Extension(Operator(name.into()));
+    let state = State(c.app.clone());
+    let history = async |login: &str| {
+        exceptions(
+            state.clone(),
+            actor(login),
+            Query(Listing { project: None }),
+        )
+        .await
+        .unwrap()
+        .0
+    };
+    let change = async |login: &str, id, enabled| {
+        change_exception(
+            state.clone(),
+            actor(login),
+            Path(id),
+            Json(Change { enabled }),
+        )
+        .await
+    };
+    let scan = async |text: String| detect::scan_command(&c.app, run, text).await;
+    let marker = format!("{}/failed/1234567890.123456", Uuid::new_v4());
+    let board = format!("AssertionError: {{'board': {{'history': False, 'token': '{marker}'}}}}");
+    scan(format!("{board}\n{board}")).await;
+    assert!(c.list(ADMIN).await.is_empty());
+    assert!(attention(&c.app.db, ADMIN).await.unwrap().is_empty());
+    let log = history(ALICE).await;
+    assert_eq!(log[0]["builtin"], "Board marker");
+    assert_eq!(log[0]["count"], 2);
+    assert_eq!(history(BOB).await, json!([]));
+    let id = log[0]["id"].as_str().unwrap().parse().unwrap();
+    let places = matches(
+        state.clone(),
+        actor(ADMIN),
+        Path(id),
+        Query(Page { before: None }),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(places[0]["run"], json!(run));
+    assert_eq!(places[0]["direction"], "command");
+    assert!(places[0]["at"].is_string());
+    assert!(change(OUTSIDER, id, false).await.is_err());
+    let _ = change(ADMIN, id, false).await.unwrap();
+    scan(board.clone()).await;
+    let warning = c.list(ALICE).await.pop().unwrap();
+    let wid = warning["id"].as_str().unwrap();
+    c.handle(ALICE, wid).await.unwrap();
+    let _ = change(ADMIN, id, true).await.unwrap();
+    scan(board).await;
+    assert_eq!(history(ALICE).await[0]["count"], 3);
+    scan(format!("token={}/blocked/42", Uuid::new_v4())).await;
+    scan("token = str(uuid.uuid4())".into()).await;
+    scan("secret: secrets.token_hex(24)".into()).await;
+    assert_eq!(history(ADMIN).await.as_array().unwrap().len(), 4);
+    assert!(attention(&c.app.db, ADMIN).await.unwrap().is_empty());
+
+    let first = format!("build/{}/15", Uuid::new_v4());
+    let next = format!("retry/{}/16", Uuid::new_v4());
+    scan(format!("job_token={first}")).await;
+    let warning = &c.list(ALICE).await[0];
+    assert_eq!(warning["places"][0]["pattern"]["key"], "job_token");
+    let id = warning["id"].as_str().unwrap().parse().unwrap();
+    assert!(except(state.clone(), actor(BOB), Path(id)).await.is_err());
+    let saved = except(state.clone(), actor(ALICE), Path(id))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(saved["finding"]["status"], "handled");
+    assert_eq!(saved["finding"]["places"][0]["excepted"], true);
+    scan(format!("job_token={next}")).await;
+    assert!(attention(&c.app.db, ADMIN).await.unwrap().is_empty());
+    detect::scan_command(&c.app, elsewhere, format!("job_token={next}")).await;
+    assert_eq!(c.list(OUTSIDER).await.len(), 1);
+    scan(format!("other_token={next} job_token={next}/more")).await;
+    assert_eq!(attention(&c.app.db, ADMIN).await.unwrap().len(), 2);
+
+    let log = history(ALICE).await;
+    let custom = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["builtin"].is_null())
+        .unwrap();
+    let rule = custom["id"].as_str().unwrap().parse().unwrap();
+    assert!(change(BOB, rule, false).await.is_err());
+    let _ = change(ALICE, rule, false).await.unwrap();
+    scan(format!("job_token={first}")).await;
+    assert_eq!(attention(&c.app.db, ADMIN).await.unwrap().len(), 3);
+    // A handled warning can create the same exception from History.
+    c.handle(ALICE, warning["id"].as_str().unwrap())
+        .await
+        .unwrap();
+    let _ = except(state.clone(), actor(ALICE), Path(id)).await.unwrap();
+    scan(format!("job_token={first}")).await;
+    assert_eq!(attention(&c.app.db, ADMIN).await.unwrap().len(), 2);
+
+    let rows: String = sqlx::query_scalar(
+        "SELECT string_agg(row::text,' ') FROM (
+            SELECT to_jsonb(f) AS row FROM exposure_findings f UNION ALL
+            SELECT to_jsonb(e) FROM exposure_exceptions e UNION ALL
+            SELECT to_jsonb(x) FROM exposure_matches x) t",
+    )
+    .fetch_one(&c.app.db)
+    .await
+    .unwrap();
+    for value in [marker, first, next] {
+        assert!(!rows.contains(&value));
+        assert!(
+            !json!([log, places, saved, c.list(ADMIN).await])
+                .to_string()
+                .contains(&value)
+        );
+    }
 }

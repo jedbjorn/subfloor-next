@@ -25,6 +25,7 @@
   import CardOutcome from './CardOutcome.svelte'
   import Telescope from '@lucide/svelte/icons/telescope'
   import { counts, researchTitle, researchLabel, type ResearchRun } from './research'
+  import ExposureExceptions from './ExposureExceptions.svelte'
   import ExposureCard from './ExposureCard.svelte'
   import { handledHistory } from './exposure'
   import RefusalDetail from './RefusalDetail.svelte'
@@ -207,6 +208,7 @@
   {#if showHistory}
     <section aria-label="Secret warning history">
       <h3>Secret warning history</h3>
+      <ExposureExceptions/>
       {#each history as finding (finding.id)}
         <ExposureCard {finding} onchange={updateExposure}/>
       {:else}

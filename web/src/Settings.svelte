@@ -11,6 +11,7 @@
   import Connections from './Connections.svelte'
   import Vault from './Vault.svelte'
   import Research from './Research.svelte'
+  import ExposureExceptions from './ExposureExceptions.svelte'
   import ChatHistorySettings from './ChatHistorySettings.svelte'
   import ServerUpdate from './ServerUpdate.svelte'
   import ServerLimits from './ServerLimits.svelte'
@@ -282,6 +283,9 @@
               </div>
             </form>
           </Card>
+          {#if !global && ws.project}
+            {#key ws.project.id}<ExposureExceptions project={ws.project.id}/>{/key}
+          {/if}
           <ChatHistorySettings/>
         </div>
       </div>

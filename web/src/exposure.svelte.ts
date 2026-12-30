@@ -16,8 +16,7 @@ class Findings {
   }
 
   /** Change a finding's status and return the server's view. */
-  async setHandled(id: string, handled: boolean) {
-    const action = handled ? 'handle' : 'reopen'
+  async setHandled(id: string, action: 'handle' | 'reopen' | 'except') {
     const { finding } = await api<{ finding: Exposure }>('/exposure/' + id + '/' + action, {}, AbortSignal.timeout(15000))
     this.items = this.items.map(f => f.id === id ? finding : f)
     return finding

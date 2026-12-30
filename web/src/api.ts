@@ -194,8 +194,10 @@ export interface AskedGroup {
 export type ExposureDirection = 'file' | 'command' | 'person' | 'model' | 'host'
 /** Where a person makes, replaces and deletes a provider's key. Null without one. */
 export type KeyPage = { at: string; url: string }
+export type ExposurePattern = { rule: string; key: string; shape: string }
 /** One place a secret was seen. Never the value. */
 export type ExposurePlace = {
+  pattern?: ExposurePattern; excepted?: boolean
   at: number; surface: string; detail?: string; direction: ExposureDirection
   chat?: string; run?: string; role?: string; chat_title?: string
 }
