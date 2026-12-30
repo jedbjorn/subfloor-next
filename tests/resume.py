@@ -415,7 +415,12 @@ def limits(h, submit, row, until, ended, holds, told, url, pages):
     wait = paused(closed)
     cid, rid = closed["conversation_id"], closed["id"]
     session = sql(f"SELECT live_session FROM runs WHERE id='{rid}'")
+    failures = api("attention")["activity"][pages[0]].get("failed")
     click(closed, "Close")
+    activity = api("attention")["activity"][pages[0]]
+    assert activity.get("failed") == failures
+    assert any(item["detail"] == "build" and item["role"] == "DEV" for item in activity["paused"]["items"])
+    assert next(item for item in api("check-in")["recent"] if item["id"] == rid)["paused"]
     api(f"runs/{rid}/limit", {"choice": "continue", "pick": wait["limited"]["offer"]}, status=409)
     sql(past)
     quiet = submit("ask", "LIMIT_ONCE", big)

@@ -60,7 +60,11 @@ async function gate(id, action) {
   await group.waitFor({ state: 'hidden' })
   if (action === 'Close') {
     await page.getByText('Paused at a usage limit. Send a message to continue.', { exact: true }).waitFor()
-    if (!ops) await page.locator('[data-chat="' + id + '"]').getByText('Closed', { exact: true }).waitFor()
+    if (!ops) {
+      await page.locator('[data-chat="' + id + '"]').getByText('Closed', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Check in', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Check in' }).getByRole('img', { name: 'Paused · usage limit' }).waitFor()
+    }
   }
   if (action === 'Draft') {
     await page.getByRole('button', { name: 'Send message', exact: true }).waitFor()

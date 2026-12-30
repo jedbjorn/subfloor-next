@@ -108,7 +108,7 @@ export interface Thread extends WorkRefs {
   role: Role
   /** The agent assigned to this chat. Older transcripts may be unnumbered. */
   lane?: number | null
-  /** Its last turn waits on a usage limit and goes on by itself. */
+  /** Its last turn is paused at a usage limit. */
   paused?: true
   /** Its pull requests, and work without one. */
   git?: ChatGit
@@ -124,7 +124,7 @@ export interface Thread extends WorkRefs {
   files?: number
 }
 
-interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 'status' | 'updated_at' | 'question' | 'live_question_id'> {
+interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 'status' | 'paused' | 'updated_at' | 'question' | 'live_question_id'> {
   expires_ms?: number
   id: string
   conversation_id: string
