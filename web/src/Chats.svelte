@@ -378,7 +378,7 @@
             {#if ws.thread && !ws.thread.closed_at && !current && !active(ws.thread.status)}
               {const added = $derived(counted(ws.thread.pictures, ws.thread.files))}
               <Button variant="quiet" size="sm" class="close-chat" disabled={closing || ws.stale} onclick={closeChat}
-                title={added ? 'Closing deletes ' + added : 'Close this chat'}>Close chat</Button>
+                title={ws.runs.at(-1)?.limited?.offer ? 'Pause this turn and keep its files' : added ? 'Closing deletes ' + added : 'Close this chat'}>Close chat</Button>
             {/if}
           </div>
           {#if compact.current && selected.role !== 'ADM'}

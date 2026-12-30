@@ -113,14 +113,17 @@ try {
       await page.waitForTimeout(200)
     }
     assert.deepEqual([run.status, run.provider, run.model, run.effort], ['complete', 'claude', 'opus', 'high'])
-    // The running chat follows too, and by itself when the limit is over.
+    // When the first model returns the chat offers it, without switching.
     await shows('Ask a question · Opus high')
     writeFileSync(meter, '10')
     assert((await page.request.post(origin + '/api/models/refresh', { data: {} })).ok())
-    await shows('Ask a question · Sol high')
+    const back = page.getByRole('button', { name: /^Switch back to Sol/ })
+    await back.waitFor()
+    await shows('Ask a question · Opus high')
     writeFileSync(meter, '100')
     assert((await page.request.post(origin + '/api/models/refresh', { data: {} })).ok())
     await shows('Ask a question · Opus high')
+    await back.waitFor({ state: 'hidden' })
     // The seats of a sprint. Settings keeps the order.
     await page.goto(url + '&tab=sprints')
     await button('Start sprint').first().click()

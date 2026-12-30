@@ -198,6 +198,7 @@ def check(h, project, fresh):
     standard = {"kind": "ask", "role": "REV", "prompt": result["prompt"]}
     for message in (standard, {**standard, "conversation_id": cid, "prompt": "What about cents?"}):
         reply = wait(request(runs, message), "complete")
+        assert reply["context_stats"]["resumed"] == ("conversation_id" in message)
         assert "spec_review" not in reply and "review-change" in reply["skills"]
         request(url + "/spec-reviews/" + reply["id"], status=404)
     assert [r["id"] for r in request(review_list)["reviews"]] == [rid]

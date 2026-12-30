@@ -550,8 +550,13 @@ def routing(url,pid):
         body={"kind":"ask","prompt":prompt}
         if previous:
             body["conversation_id"]=previous["conversation_id"]
-            selection.update(continue_from=previous["id"],expected=primary,
-                             expected_fallback=previous["lead_policy"]["fallback"])
+            policy=previous["lead_policy"]
+            original=policy.get("original",policy)
+            current=original["primary"] if extra.get("back_to_first") else {k:previous[k] for k in primary}
+            alternate=original["fallback"]
+            if current!=original["primary"]:
+                alternate={**alternate,**original["primary"]}
+            selection.update(continue_from=previous["id"],expected=current,expected_fallback=alternate)
         return wait_for(request(url+"/runs",{**body,"selection":{**selection,**extra}}),expected)
 
     first=ask("require fresh",expected_fallback=fallback)
@@ -574,7 +579,9 @@ def routing(url,pid):
     same=ask("require resume",switched)
     assert same["context_stats"]["resumed"]
     meter.write_text("20")
-    restored=ask("require fresh",same)
+    stayed=ask("require resume",same)
+    assert stayed["provider"]=="claude" and stayed["context_stats"]["resumed"]
+    restored=ask("require fresh",stayed,back_to_first=True)
     assert restored["provider"]=="codex" and restored["context_stats"]["switched"]
     observed=ask("second meter",restored)
     assert observed["context_stats"]["resumed"]
@@ -815,6 +822,12 @@ def revoke(url):
     assert turn(active)["status"]==turn(queued)["status"]=="cancelled"
     assert not turn(active)["input_open"] and turn(active)["inputs"][0]["status"] in ("missed","unconfirmed")
     assert turn(parent)["job_wake"]=="skipped" and turn(parent)["jobs"][0]["state"]=="cancelled"
+    restored=submit("require fresh",conversation_id=parent["conversation_id"])
+    for _ in range(150):
+        if turn(restored)["status"] not in ("queued","running"):break
+        time.sleep(.1)
+    assert turn(restored)["status"]=="complete",turn(restored)
+    assert sql(f"SELECT session_reason FROM runs WHERE id='{restored['id']}'")=="membership"
     request(url+"/members",{"login":USER,"role":"remove"})
     request("state",remote=USER,status=403)
     print("✓ Revocation disconnects the live feed, cancels queued and running work and prevents old wakes after rejoining",flush=True)
@@ -2233,6 +2246,8 @@ def exercise(root):
         check_retries()
         return
     if "--context" in sys.argv or "--browser-only" in sys.argv:
+        if "--context" in sys.argv:
+            context_integrity.continuity(sys.modules[__name__], project)
         check_context()
         return
     if "--outputs" in sys.argv:
@@ -2289,6 +2304,7 @@ def exercise(root):
     if '--delivery' in sys.argv:
         import delivery
         delivery.exercise(sys.modules[__name__],project)
+        context_integrity.stopped_delivery(sys.modules[__name__],project["id"])
         return
     if '--delivery-card' in sys.argv:
         import delivery_card

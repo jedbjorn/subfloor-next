@@ -200,7 +200,7 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
     assert [u["id"] for u in ordered]==[3,4,1,2,5]
     assert [u["requires"] for u in ordered]==[[],[3],[4],[4],[1,2]]
     assert [u["developer"]["provider"] for u in ordered]==["codex"]*3+["claude"]*2
-    assert [u["resumed"] for u in ordered]==[False,False,True,False,True]
+    assert [u["resumed"] for u in ordered]==[False,True,True,False,True]
     assert all("90%" in u["route_reason"] for u in ordered[3:])
     assert all(u["state"]=="done" and u["summary"]==RESULTS[u["id"]] for u in ordered)
     assert ordered[0]["before"]==ordered[0]["after"]==delivery["plan"]["tree"]
@@ -251,7 +251,8 @@ def verify_calls(root, receipt):
     assert report["prompt_cache_key"]!=edit["prompt_cache_key"]==resume["prompt_cache_key"]
     assert all(s in str(inspected["input"][-1]) for s in ("return a - b","WRITE_DENIED","READ_DENIED"))
     assert CONTROL not in str(inspected) and PRIOR not in str(report)
-    assert REPORT in assignment(edit)[1] and PRIOR in assignment(edit)[1]
+    assert REPORT in assignment(edit)[1] and PRIOR not in assignment(edit)[1]
+    assert str(edit["input"]).count(PRIOR) == 1
     assert TOOL in str(edited["input"][-1]) and "return a + b" in str(tested["input"][-1])
     assert edit["tools"]==resume["tools"] and resume["input"][:len(edit["input"])]==edit["input"]
     assert RESULTS[4] in str(resume["input"]) and "PLN spec:" not in assignment(resume)[1]

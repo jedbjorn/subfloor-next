@@ -32,6 +32,8 @@ if not windows and not fault:
     os.execv(fixture, [fixture] + sys.argv[1:])
 request = json.loads(sys.stdin.buffer.readline())
 op = request["operation"]
+if op == "status" and fault == "miss":
+    sys.exit(1)
 tools = ["windows","revit"] if windows else ["linux","postgres","pm2"]
 result = dict(protocol=1, machine=request["machine"], ready=True, platform="windows" if windows else "linux",
               tools=tools, runner_version="1.3.0", setup_test=True, test_packs=tools,
@@ -95,6 +97,50 @@ def pair(h, project, fresh):
 
 def windows(h, project):
     return register(h, project, "Windows dev", "windows", "win-dev", "windows-fixture")
+
+
+def readings(h, pid, win):
+    """Lose one answer, recover, and upgrade the runner while work is in flight."""
+    path = f"projects/{pid}/environments/{win}/check"
+    revision = f"SELECT environment_revision FROM projects WHERE id='{pid}' AND machine_id='{win}'"
+    before = h.sql(revision)
+    assert before
+    fault = h.state / "setup-fault"
+    for mode, version in (("miss", None), ("normal", "1.3.0"), ("changed", "9.0.0")):
+        fault.write_text(mode)
+        probe = h.request(path, {})["observation"]
+        assert probe["runner"] == bool(version) and probe.get("runner_version") == version, probe
+        assert h.sql(revision) == before
+        assert h.sql(f"SELECT invalidated FROM pack_tests WHERE machine_id='{win}' AND pack='windows'") == "t"
+    fault.unlink()
+
+
+def running_work(h, pid, win):
+    url = f"projects/{pid}"
+    codex = {"provider": "codex", "workload": "medium"}
+    codex_holds = Path(h.env["CODEX_HOME"]) / "holds"
+    claude_holds = Path(h.env["CLAUDE_CONFIG_DIR"]) / "holds"
+    for folder in (codex_holds, claude_holds):
+        folder.mkdir(exist_ok=True)
+
+    def check(name, prompt, **extra):
+        run = h.request(url + "/runs", {"selection": codex, "kind": name, "prompt": prompt, **extra})
+        h.await_input(run, lambda _: (codex_holds / (name + ".started")).exists(), timeout=60)
+        readings(h, pid, win)
+        # The reviewer gets the same unit task, including its HOLD marker.
+        for folder in (codex_holds, claude_holds):
+            (folder / name).touch()
+        return h.wait_for(run, "verified", pid, timeout=90)
+
+    check("build", "Correct addition HOLD:build")
+    h.request(url + "/team", {"mode": "small"})
+    units = [{"title": "First", "kind": "build", "task": 'HOLD~:sprint DO {"write":{"one.txt":"one"}}'},
+             {"title": "Next", "kind": "build", "requires": [1],
+              "task": 'DO {"needs":["one.txt"],"write":{"two.txt":"two"}}'}]
+    sprint = check("sprint", "Keep notes.\nPARALLEL " + json.dumps(units), planner=codex, max_units=2,
+                   reviewer={"provider": "claude", "model": "sonnet", "workload": "medium"})
+    assert "two.txt" in sprint["delivery"]["conclusion"]["summary"]
+    print("✓ A build and dependent sprint units finish across a missed check, recovery and runner upgrade", flush=True)
 
 
 def exercise(h, project, fresh):
@@ -167,6 +213,8 @@ def exercise(h, project, fresh):
     call(url + "/members", {"login": h.USER, "role": "admin"})
     assert other not in json.dumps(call(endpoint, remote=h.USER))
     call("machines", remote=h.USER, status=403)
+    revisions = f"SELECT environment_revision FROM projects WHERE machine_id='{vm}' ORDER BY id"
+    before_checks = sql(revisions)
     initial = call(check, {}, remote=h.USER)["observation"]
     assert initial["runner_version"] and initial["pack_versions"]["postgres"] == 1, initial
     assert readiness(vm, "postgres", "available") is None
@@ -210,6 +258,7 @@ def exercise(h, project, fresh):
     fault.unlink()
     call(check, {})
     readiness(vm, "postgres", "stale")
+    assert sql(revisions) == before_checks
     cli("machine", "edit", vm, "--revision", "1", "--name", "Renamed Linux")
     assert readiness(vm, "postgres", "stale")["machine_revision"] == 1
     assert test(vm, "postgres")["machine_revision"] == 1
@@ -307,11 +356,13 @@ def exercise(h, project, fresh):
     assert current["target"]["pack_versions"] == {"revit":1,"windows":2}
     fault.write_text("changed")
     call(endpoint + "/" + win + "/check", {})
-    assert call(integrated)["checks"][0]["stale"]
+    assert call(integrated)["checks"][0]["current"]
+    assert env(win)["readiness"]["revit"]["state"] == "stale"
     fault.unlink()
     call(endpoint + "/" + win + "/check", {})
-    assert call(integrated)["checks"][0]["stale"]
-    print("✓ Setup and integrated checks exclude each other. A runner change invalidates prior evidence. Legacy verification still works.", flush=True)
+    assert call(integrated)["checks"][0]["current"]
+    assert env(win)["readiness"]["revit"]["state"] == "stale"
+    print("✓ Setup and integrated checks exclude each other. A runner change invalidates setup evidence, not the integrated check. Legacy verification still works.", flush=True)
 
     for year, samples in (("2024",0), ("2025",0), ("2024",1)):
         cli("env", "configure", pid, win, "--revision", str(env(win)["settings_revision"]), "--revit-year", year)
@@ -326,6 +377,9 @@ def exercise(h, project, fresh):
         assert build["pack_versions"] == {"revit":1,"windows":2}
         assert build["timing"]["samples"] == samples, build["timing"]
     print("✓ Saved verification uses each selected year, shares only matching timing history and excludes concurrent setup tests", flush=True)
+
+    assert test(win, "windows")["status"] == "passed"
+    running_work(h, pid, win)
 
     import packs_runner
     packs_runner.exercise()

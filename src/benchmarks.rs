@@ -175,13 +175,13 @@ impl Drop for Open {
     }
 }
 
-/// Whether `session` of this turn's chat or sprint was compacted since it last
-/// ran, and may have dropped what it was told.
-async fn compacted(db: &PgPool, run: Uuid, session: Uuid) -> bool {
+/// Compaction can drop the instructions. Moving from an Ask's private
+/// folder into a worktree changes where the host looks for results.
+async fn remind(db: &PgPool, run: Uuid, session: Uuid) -> bool {
     sqlx::query_scalar::<_, bool>(
-        "SELECT r.native_compacted FROM runs me
+        "SELECT r.native_compacted OR r.worktree IS DISTINCT FROM me.worktree FROM runs me
          JOIN runs r ON r.conversation_id=me.conversation_id OR r.parent_run=me.id
-         WHERE me.id=$1 AND r.id<>me.id AND r.session_id=$2
+         WHERE me.id=$1 AND r.id<>me.id AND coalesce(r.session_id,r.live_session)=$2
          ORDER BY r.created_at DESC,r.id DESC LIMIT 1",
     )
     .bind(run)
@@ -190,7 +190,7 @@ async fn compacted(db: &PgPool, run: Uuid, session: Uuid) -> bool {
     .await
     .ok()
     .flatten()
-    .unwrap_or(false)
+    .unwrap_or(true)
 }
 
 /// Set up a turn that starts in `workspaces`, the first of which is where the
@@ -213,13 +213,11 @@ pub(crate) async fn open(
             Some(name) => name.to_string_lossy(),
             None => FOLDER.into(),
         };
-        // A session that goes on has read this, and a follow-up is only what
-        // was typed. Another model or working folder starts a new session.
-        let new = match session {
+        let tell = match session {
             None => true,
-            Some(session) => compacted(db, run, session).await,
+            Some(session) => remind(db, run, session).await,
         };
-        if new {
+        if tell {
             line = told(&at);
         }
         // What was wrong last time is said once.

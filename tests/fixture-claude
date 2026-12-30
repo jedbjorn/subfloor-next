@@ -774,6 +774,11 @@ if "require resume" in request:
 if "require fresh" in request:
     assert not resumed
 session = str(uuid.UUID(option("--resume")) if resumed else uuid.uuid4())
+fault = fixture_compaction.start_failure(_config, session) if resumed else None
+if fault:
+    message = "No conversation found with session ID: " + session if fault == "gone" else "could not read session"
+    emit("result", subtype="error_during_execution", is_error=True, errors=[message])
+    sys.exit(1)
 # Claude Code lists its Agent tool under its older name.
 permissions = dict(cwd=str(Path.cwd()), tools=([] if snapshot else [
                        "Task" if t == "Agent" else t for t in option("--tools").split(",")]) + lead_names,

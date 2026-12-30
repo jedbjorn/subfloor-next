@@ -8,7 +8,7 @@ FROM (
     SELECT c.owner_login,r.feature_id,coalesce(r.started_at,r.created_at) AS started_at,
         CASE WHEN r.kind='sprint' THEN 'sprint' WHEN l.label='Mini-sprint' THEN 'mini-sprint' ELSE 'build' END AS kind,
         CASE WHEN r.status='blocked' THEN CASE
-                 WHEN s.at='limited' OR r.resume_at IS NOT NULL THEN 'paused'
+                 WHEN s.at='limited' OR r.resume_at IS NOT NULL OR r.limited->>'choice'='close' THEN 'paused'
                  WHEN s.at='escalated' OR r.reserve_held
                      OR (r.question IS NOT NULL AND NOT r.question_set_aside) THEN 'waiting' END
              WHEN r.status='queued' THEN 'queued'

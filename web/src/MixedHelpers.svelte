@@ -7,14 +7,14 @@
   import { helperChoices, helperLabel, fallbackLabel, sameChoice, stillSaved, type HelperChoice } from './mixed'
   import { Button, Checkbox } from './lib/ui'
 
-  let { role, ask, current, apply, close }: {
-    role: Role; ask: boolean; current?: HelperChoice[]
+  let { role, ask, current, registered, apply, close }: {
+    role: Role; ask: boolean; current?: HelperChoice[]; registered?: string[]
     apply: (choices?: HelperChoice[]) => void; close: () => void
   } = $props()
 
   const initial = helperChoices()
   let selected = $state<HelperChoice['workload'][]>(untrack(() => initial
-    .filter(option => current?.some(choice => sameChoice(choice, option))).map(option => option.workload)))
+    .filter(option => (!registered || registered.includes(option.workload)) && current?.some(choice => sameChoice(choice, option))).map(option => option.workload)))
   let changed = $derived(!stillSaved(initial))
   let disabled = $derived(!selected.length || changed || ws.stale)
 
@@ -29,10 +29,12 @@
     <p>Tell {role} which models to use in chat. These presets are for read-only advice.</p>
     <div class="choices" role="group" aria-label="Allowed DEV presets">
       {#each initial as choice}
+        {const unavailable = $derived(registered && !registered.includes(choice.workload))}
         <label class={{ selected: selected.includes(choice.workload) }}>
-          <Checkbox bind:group={selected} value={choice.workload}/>
+          <Checkbox bind:group={selected} value={choice.workload} disabled={unavailable}/>
           <span>
             <strong>{workloads[choice.workload]}</strong>
+            {#if unavailable}<small>This preset needs a new Codex chat.</small>{/if}
             <span>{helperLabel(choice.expected)}</span>
             {#if choice.expected_fallback}<small>{fallbackLabel(choice.expected_fallback)}</small>{/if}
           </span>

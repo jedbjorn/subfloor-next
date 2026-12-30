@@ -409,7 +409,8 @@ async fn chat_index(
                  ELSE answer END AS preview
             FROM (SELECT id,job_parent,status,kind,(setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0)) AS setup,
                          question_set_aside,question,input_open,live_message,progress,answer,
-                         CASE WHEN status='blocked' AND delivery IS NULL AND resume_at IS NOT NULL THEN true END AS paused
+                         CASE WHEN status='blocked' AND delivery IS NULL
+                              AND (resume_at IS NOT NULL OR limited->>'choice'='close') THEN true END AS paused
                   FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) r
             LEFT JOIN LATERAL (
                 SELECT * FROM work_references WHERE run_id=coalesce(r.job_parent,r.id) LIMIT 1

@@ -19,6 +19,7 @@ def exercise(h, root):
     # Their own model account, connected.
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
 
+    ops_limits.fallback(h, ops, browser=True)
     ops.ask("Set up Bench for checks", {"action": "trust_device", "device": "#bench", "account": "sfdev"},
             "Approve the connection to bench here and I go on.")
     ops.plan(ops_limits.APPROVED, {"action": "enroll", "target": "@bench"}, "bench is ready.")

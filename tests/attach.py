@@ -397,6 +397,20 @@ def exercise(h, project, fresh):
     # Roll back fixture rows before a provider could be dispatched.
     check_blockers(sql, pid, chat, again["id"], built)
 
+    # Close chat at a fallback offer is a pause, even on a repeated close.
+    api(path + "/presets", {"role": "DEV", "workload": "big", "provider": "claude", "model": "sonnet",
+                            "fallback": {"provider": "codex", "model": "standard", "allow_unknown": True}})
+    kept = add("paused.txt", b"Keep until the next turn")
+    paused = ask([kept], "LIMIT_TURN", {"workload": "big"}, "blocked")
+    assert paused["limited"]["offer"]["provider"] == "codex"
+    cid = paused["conversation_id"]
+    for _ in range(2):
+        api(f"conversations/{cid}/close", {})
+        assert api("files/" + kept["id"], raw=True)[1] == b"Keep until the next turn"
+    assert sql(f"SELECT closed_at IS NOT NULL AND NOT auto_close FROM conversations WHERE id='{cid}'") == "t"
+    assert sql(f"SELECT resume_at IS NULL FROM runs WHERE id='{paused['id']}'") == "t"
+    print("✓ Close chat at a limit keeps sent files without scheduling a retry", flush=True)
+
     # ---- What nobody sent goes by itself, and so does what no chat has.
     old = add("draft.txt", b"draft")
     sql(f"UPDATE chat_files SET created_at=now()-interval '8 days' WHERE id='{old['id']}'")
