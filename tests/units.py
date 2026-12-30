@@ -307,6 +307,20 @@ def exercise(h, project):
     assert sql(f"SELECT delivery#>>'{{units,1,state}}' FROM runs WHERE id='{guest['id']}'")=="stopped"
     print("✓ Access revocation while editing a private candidate closes the unit and stops the sprint",flush=True)
 
+    # Only the repair resumes. A missing session gets one attempt, then a
+    # fresh repair with the finding, not a second try at the lost session.
+    for lead,config in ((claude,"CLAUDE_CONFIG_DIR"),(codex,"CODEX_HOME")):
+        home=Path(h.env[config])
+        fault=home/"resume-fault"
+        fault.write_text("gone")
+        done=verify("REV_REPAIR",kind="build",selection=lead,planner=None,max_units=1)
+        fault.unlink()
+        original,=sessions(done,"develop")
+        fresh,=sessions(done,"repair")
+        assert (home/"resume-attempts").read_text().splitlines()==[original]
+        assert fresh and fresh!=original
+    print("✓ Claude Code and Codex each tried a lost DEV session once and verified the fresh repair",flush=True)
+
     # Hold REV between the build and its repair. The disposable ACP child
     # counts resume requests in that session, including a rejected request.
     import opencode

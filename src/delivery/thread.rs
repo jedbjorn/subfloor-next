@@ -80,9 +80,7 @@ impl Sprint<'_> {
             return result;
         }
         // Only the harness's explicit loss notice, not a refusal to reopen.
-        let provider = runner::limits::provider_name(&job.provider);
-        let gone = format!("This chat's {provider} session is gone.");
-        if error.root_cause().to_string().starts_with(&gone) {
+        if crate::history::gone(error) {
             job.prompt = prompt + BROKE_OFF + &self.decisions;
             job.session = None;
         } else {
