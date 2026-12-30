@@ -1,5 +1,5 @@
-//! What a release runs and reads: the project's own steps in the sandbox of a
-//! background job, on a copy of one recorded commit, and that commit itself.
+//! What a release runs and reads: the project's own steps on a sandboxed
+//! copy of one recorded commit, and that commit itself.
 use super::{git, process, scratch::Scratch};
 use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
@@ -41,7 +41,7 @@ impl Copy {
         files: Option<&Path>,
         tests: Option<&crate::test_files::Set>,
     ) -> Result<Command> {
-        let mut cmd = super::sandbox(&self.dir, &self.scratch, true)?;
+        let mut cmd = super::sandbox(&self.dir, &self.scratch, super::Sandbox::Release)?;
         for (name, value) in env {
             cmd.args(["--setenv", name, value]);
         }

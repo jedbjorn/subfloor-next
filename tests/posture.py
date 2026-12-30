@@ -154,7 +154,8 @@ def exercise(h, project, fresh):
     print("✓ Design advice reaches PLN and REV, the launch form every role but REV, and a skill only its roles", flush=True)
 
     # ---- ADM acts from an ordinary turn, for an admin only
-    goal, setup = "Save our usual check.", {"action": "setup", "target": "local", "verify": "test -f calculator.py"}
+    goal = "Save our usual check."
+    setup = {"action": "setup", "target": "local", "verify": "bwrap --dev-bind / / test -f calculator.py"}
     question = "Do we have a check?"
     ops_admin.answer(h, {goal: setup, question: "Not yet."})
 

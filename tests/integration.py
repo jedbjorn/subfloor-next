@@ -1572,6 +1572,15 @@ def background(project):
     request("jobs/"+str(first["id"]),remote=USER,status=404)
     request(f"jobs/{first['id']}/kill",{},remote=USER,status=404)
     assert not request(url+"/jobs",remote=USER)["jobs"]
+    # The suite's private network and its fixture agent's sandbox see only
+    # the job's filesystem, not the running server or the other project.
+    other=repo.parent/"fresh"
+    assert state.is_dir() and other.is_dir()
+    nested=start("unshare","-rn","bwrap","--dev-bind","/","/","sh","-ec",
+                 'test -f calculator.py; test ! -e "$1"; test ! -e "$2"; test ! -e "$3"',
+                 "sh",state,other,ROOT/"target/debug/subfloord")
+    check(nested,"succeeded")
+    print("✓ A job starts a nested sandbox without exposing the server, state or another project",flush=True)
     i=start("sh","-ec","test -z \"$SF_STATE$SF_DATABASE_URL\"; test ! -f /etc/shadow; head -c 90000 /dev/zero; echo last-line; exit 7")
     assert sc("wait",i,"--for",8,status=1)["exit_code"]==7
     tail=sc("tail",i,"--lines",1)
