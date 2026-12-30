@@ -457,23 +457,27 @@ struct Context {
     handoff: Option<String>,
 }
 
-fn tools_now(a: &Assignment) -> String {
+fn tools_now(a: &Assignment, codex_presets: &Value) -> String {
     let machines = a.machines.as_ref().map_or("none", |m| m.marker().trim());
     let browser = if a.browser.is_some() {
         "available"
     } else {
         "unavailable"
     };
-    let helpers = a
-        .helpers
-        .as_ref()
-        .map(|list| {
-            list.iter()
-                .map(|h| h.workload.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_else(|| "none".into());
+    let registered = codex_presets.as_array();
+    let choices = a.helpers.as_ref().map_or(&[][..], |list| list.as_slice());
+    let available: Vec<_> = choices
+        .iter()
+        .map(|h| h.workload.as_str())
+        .filter(|name| registered.is_none_or(|names| names.iter().any(|n| n == *name)))
+        .collect();
+    let mut helpers = available.join(", ");
+    if helpers.is_empty() {
+        helpers = "none".into();
+    }
+    if available.len() < choices.len() {
+        helpers += " (unavailable presets need a new Codex chat)";
+    }
     format!(
         "Tools now: {machines}; {}: {browser}; helper presets: {helpers}. The host checks every call; new tools may need a new chat.",
         crate::operator_browser::MARKER.trim()
@@ -679,8 +683,8 @@ async fn context(
     instructions += crate::helpers::DIRECTION;
     instructions += " ";
     instructions += crate::helpers::GUIDANCE;
-    if a.helpers.is_some() {
-        instructions += crate::helpers::CONSULT;
+    if let Some(choices) = &a.helpers {
+        instructions += &crate::helpers::consult_guidance(choices);
     }
     if a.job_follow_up {
         dynamic += "If you leave any background job results unread, Subfloor can continue this chat once after this turn and all its jobs finish. Read each finished result with sc job status, wait or tail if you handle it in this turn.\n";
@@ -820,7 +824,7 @@ async fn context(
         notes += &format!("Working folder now: {folder}\n");
     }
     if changed("tools") {
-        notes += &format!("{}\n", tools_now(a));
+        notes += &format!("{}\n", tools_now(a, &history.stats["codex_presets"]));
     }
     if changed("preferences") {
         notes += &defaults;
@@ -1002,6 +1006,10 @@ async fn context(
         handoff = Some(prompt.clone());
     }
     let mut stats = history.stats;
+    if history.session.is_none() && a.provider == "codex" {
+        let choices = a.helpers.as_ref().map_or(&[][..], |list| list.as_slice());
+        stats["codex_presets"] = json!(crate::helpers::codex_presets(choices));
+    }
     if let Some(holds) = position {
         stats["position"] = holds.into();
     }

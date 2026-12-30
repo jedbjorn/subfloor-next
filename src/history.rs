@@ -106,6 +106,8 @@ pub(crate) fn gone(error: &anyhow::Error) -> bool {
 pub(crate) const fn latest() -> &'static str {
     "LEFT JOIN LATERAL (
         SELECT t.id,t.created_at,t.finished_at,t.provider,t.model,t.kind,t.worktree,t.session_parts,
+            coalesce(t.context_stats->'codex_presets',
+                jsonb_path_query_array(t.mixed_helpers,'$.choices[*].workload'),'[]') AS codex_presets,
             coalesce((t.context_stats->>'turns')::bigint,0) AS turns,
             t.session_decisions,t.native_compacted OR coalesce(dev.compacted,false) AS native_compacted,
             coalesce(t.session_id,t.live_session,dev.session_id) AS session_id,
@@ -148,6 +150,7 @@ struct Prior {
     turns: Option<i64>,
     session_decisions: Option<Vec<Uuid>>,
     session_parts: Option<Value>,
+    codex_presets: Option<Value>,
     native_compacted: Option<bool>,
     compaction: Option<Uuid>,
     setup_receipt: Option<String>,
@@ -326,6 +329,11 @@ pub(crate) async fn prepare(
     stats["switched"] = json!(switched);
     stats["native_compacted"] = json!(false);
     stats["regrounded"] = json!(compacted);
+    // Older threads registered just their selected workloads. Compaction
+    // clears the marks for notes but cannot change a Codex thread's tools.
+    if session.is_some() && now.provider == "codex" {
+        stats["codex_presets"] = json!(previous.codex_presets);
+    }
     Ok(Handoff {
         stats,
         budget,

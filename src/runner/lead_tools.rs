@@ -204,7 +204,7 @@ impl LeadTools {
                 schema: helpers::Turn::assignment(),
             });
         }
-        if let Some(helpers) = self.helpers.as_ref().filter(|h| h.presets()) {
+        if let Some(helpers) = self.helpers.as_ref().filter(|h| h.registers_presets()) {
             specs.push(Spec {
                 name: helpers::TOOL,
                 description: helpers.description(),

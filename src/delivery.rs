@@ -1235,7 +1235,7 @@ Major findings: {findings}
             job.prompt += " ";
             job.prompt += crate::helpers::GUIDANCE;
             if !grant.choices.is_empty() {
-                job.prompt += crate::helpers::CONSULT;
+                job.prompt += &crate::helpers::consult_guidance(&grant.choices);
             }
         }
         self.begin(job, "DEV", None, "repair", attempt, reason.as_deref())

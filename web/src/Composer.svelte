@@ -6,7 +6,7 @@
   import Play from '@lucide/svelte/icons/play'
   import Shield from '@lucide/svelte/icons/shield'
   import Radio from '@lucide/svelte/icons/radio'
-  import { active, api, ApiError, message, type Run } from './api'
+  import { active, api, ApiError, historyStats, message, type Run } from './api'
   import AttachLine from './AttachLine.svelte'
   import AttachTiles from './AttachTiles.svelte'
   import { attachments, intake, queued } from './attach.svelte'
@@ -135,7 +135,13 @@
   let unset = $derived(canBuild && ws.project!.role === 'admin' && !ws.project!.verify)
   let canChoose = $derived(!running && !preview && !pending)
   let mixed = $derived(canChoose ? assignment.mixed : undefined)
-  let helpersChanged = $derived(mixed && assignment.helpersChanged)
+  // Before Codex registered all presets, the tool knew only the original selection.
+  let prior = $derived(ws.runs.filter(run => historyStats(run.context_stats)).at(-1))
+  let registered = $derived(prior?.provider === 'codex' && lead.provider === 'codex' && prior.model === lead.expected.model
+    ? historyStats(prior.context_stats)?.codex_presets ?? prior.mixed_helpers?.choices.map(c => c.workload) ?? []
+    : undefined)
+  let needsChat = $derived(mixed?.some(c => registered && !registered.includes(c.workload)))
+  let helpersChanged = $derived(needsChat || (mixed && assignment.helpersChanged))
   let disabled = $derived((!running && !ws.available) || busy || ws.stale || paused || retarget || !filled || !!blocked || changedDraft ||
     !!helpersChanged || (pending ? running || draft.prompt.trim() !== original :
       preview ? !preview.request || changed : !running && !!lead.issue))
@@ -578,7 +584,7 @@
     {/if}
     {#if helpersChanged}
       <div class="row wrap notice small" role="status">
-        <span class="grow">Models changed. Check Subagents before sending.</span>
+        <span class="grow">{needsChat ? 'These presets need a new Codex chat.' : 'Models changed. Check Subagents before sending.'}</span>
         <button class="link" onclick={() => change(() => draft.helpers = null)}>Remove presets</button>
       </div>
     {/if}
@@ -722,7 +728,7 @@
 {#if helperOptions && canChoose}
   <Deferred label="Subagents" load={() => import('./MixedHelpers.svelte')} close={() => helperOptions = false}>
     {#snippet children(MixedHelpers)}
-      <MixedHelpers role={ws.role} ask={!build} current={mixed} close={() => helperOptions = false}
+      <MixedHelpers role={ws.role} ask={!build} current={mixed} {registered} close={() => helperOptions = false}
         apply={choices => { change(() => draft.helpers = choices ?? null); helperOptions = false }}/>
     {/snippet}
   </Deferred>

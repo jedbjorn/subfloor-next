@@ -550,8 +550,13 @@ def routing(url,pid):
         body={"kind":"ask","prompt":prompt}
         if previous:
             body["conversation_id"]=previous["conversation_id"]
-            selection.update(continue_from=previous["id"],expected=primary,
-                             expected_fallback=previous["lead_policy"]["fallback"])
+            policy=previous["lead_policy"]
+            original=policy.get("original",policy)
+            current=original["primary"] if extra.get("back_to_first") else {k:previous[k] for k in primary}
+            alternate=original["fallback"]
+            if current!=original["primary"]:
+                alternate={**alternate,**original["primary"]}
+            selection.update(continue_from=previous["id"],expected=current,expected_fallback=alternate)
         return wait_for(request(url+"/runs",{**body,"selection":{**selection,**extra}}),expected)
 
     first=ask("require fresh",expected_fallback=fallback)
@@ -574,7 +579,9 @@ def routing(url,pid):
     same=ask("require resume",switched)
     assert same["context_stats"]["resumed"]
     meter.write_text("20")
-    restored=ask("require fresh",same)
+    stayed=ask("require resume",same)
+    assert stayed["provider"]=="claude" and stayed["context_stats"]["resumed"]
+    restored=ask("require fresh",stayed,back_to_first=True)
     assert restored["provider"]=="codex" and restored["context_stats"]["switched"]
     observed=ask("second meter",restored)
     assert observed["context_stats"]["resumed"]

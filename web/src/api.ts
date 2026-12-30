@@ -542,6 +542,8 @@ export interface Delivery {
 }
 
 interface HistoryStats {
+  /** Workloads registered at thread start, not permission to use them. */
+  codex_presets?: string[]
   turns: number
   compacted: number
   omitted: number
