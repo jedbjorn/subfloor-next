@@ -526,9 +526,13 @@ impl Progress {
         let _ = self.channel.try_send(Activity::Stage(message));
     }
 
-    // Providers distinguish public assistant messages from tool events and
-    // private reasoning. Show a bounded excerpt only during the active turn.
-    fn message(&self, text: &str) {
+    // Scan a public message at its provider boundary, not its growing preview
+    // or the copies returned by later phases of the same run.
+    fn answer(&self, text: &str) {
+        self.exposure("answer", Direction::Model, "", text);
+    }
+
+    fn preview(&self, text: &str) {
         self.touch();
         let text = text.trim();
         if text.is_empty() {
@@ -536,7 +540,6 @@ impl Progress {
         }
         // Redact the whole message first so a value cut by the excerpt limit
         // cannot survive as an unmatched prefix.
-        self.exposure("answer", Direction::Model, "", text);
         let text = scrub(text);
         let mut line = text[..text.floor_char_boundary(2048)].replace('\0', "");
         if text.len() > 2048 {
@@ -656,10 +659,7 @@ pub async fn run(
     // reaches the database with a vault value in it. The diff is blocked, not
     // rewritten, in `deliver`. Local and remote check output was scanned
     // before redaction in full::Log. Don't count it again in the report.
-    progress.exposure("answer", Direction::Model, "", &out.answer);
-    if let Some(question) = &out.question {
-        progress.exposure("question", Direction::Model, "", question);
-    }
+    // A question comes from the answer or from fields already scanned by held.
     out.answer = scrub::scrub_owned(out.answer);
     out.verification = scrub::scrub_owned(out.verification);
     out.question = out.question.map(scrub::scrub_owned);
@@ -749,7 +749,10 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     if let Some(window) = reply.telemetry.context.window {
         crate::compaction::learn(&job.provider, job.model.as_deref(), window);
     }
-    progress.exposure("answer", Direction::Model, "", &reply.answer);
+    // Research has separate adapters that return only the finished text.
+    if job.research.is_some() {
+        progress.answer(&reply.answer);
+    }
     Ok(Outcome {
         review_read: reply.review_read,
         readings_saved: true,

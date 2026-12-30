@@ -20,8 +20,17 @@ ENTRY = "Demo OpenCode"
 NO_KEY = "Add a key with its models in Settings → Vault to use OpenCode."
 
 
-def file_exposure(h, launch):
-    """A key in a file OpenCode read is a finding, beside the message that named it."""
+def exposure(h, launch):
+    """One match per answer, whether streamed, echoed or only returned at the end."""
+    claude = {"provider": "claude", "workload": "medium"}
+    answers = []
+    for selection, prompt in [(CODEX, "BOARD_ANSWER"), (claude, "BOARD_ANSWER"),
+                              (claude, "BOARD_ANSWER result only"), (DEV, "BOARD_ANSWER")]:
+        run = h.wait_for(launch(prompt, selection=selection), "complete")
+        assert run["answer"].count("/failed/1234567890") == 1
+        answers.append(run["id"])
+
+    # A later file finding also tells us the scanner has passed those answers.
     token = "ghp" + "_" + uuid.uuid4().hex + uuid.uuid4().hex[:12]
     run = h.wait_for(launch("TOOL_LEAK " + token), "complete")
     until = time.monotonic() + 15
@@ -30,6 +39,9 @@ def file_exposure(h, launch):
         places = [(p["surface"], p["detail"], p["run"]) for f in h.request("exposure")["findings"] for p in f["places"]]
         time.sleep(.1)
     assert ("file", ".env", run["id"]) in places, places
+    matches = [m["run"] for rule in h.request("exposure/exceptions") if rule["builtin"] == "Board marker"
+               for m in h.request(f"exposure/exceptions/{rule['id']}/matches") if m["surface"] == "answer"]
+    assert [matches.count(run_id) for run_id in answers] == [1, 1, 1, 1], matches
     for f in h.request("exposure")["findings"]:
         h.request("exposure/" + f["id"] + "/handle", {})
 
@@ -336,7 +348,7 @@ def check(h, project, fresh):
     h.await_input(cancelled)
     request("runs/" + cancelled["id"] + "/cancel", {})
     assert not wait(cancelled, "cancelled")["answer"]
-    file_exposure(h, launch)
+    exposure(h, launch)
     print("✓ Typed steering, private cancellation, retry and cross-provider history without partial text", flush=True)
 
     # Its own question tool is off; a form that comes anyway is refused.
