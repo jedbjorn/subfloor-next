@@ -285,8 +285,8 @@ pub(crate) async fn accept(app: &App, id: Uuid, revision: i64) -> Api<()> {
     accept_review(app, id, revision, false).await
 }
 
-/// Only the direct owner route can confirm reviewed temporary removals.
-/// DevOps and automatic return continue to require the original workspace.
+/// Only the direct owner route can accept system drift or confirm reviewed
+/// temporary removals. DevOps still needs proof of a system update.
 pub(super) async fn accept_review(app: &App, id: Uuid, revision: i64, owner: bool) -> Api<()> {
     let _claim = reserve(app, id).await?;
     type Row = (
@@ -333,10 +333,11 @@ pub(super) async fn accept_review(app: &App, id: Uuid, revision: i64, owner: boo
             // The owner inventory alone exposes cleanup details. Use the
             // validated server observations, never a list from the client.
             receipt = json!({"temporary_removals":seen,"reviewed_revision":revision});
-        } else if !transport::workspace_unchanged(&baseline, &fingerprint)
-            && transport::Update::prove(&target, &baseline, &fingerprint)
-                .await
-                .is_none()
+        } else if !transport::workspace_unchanged(&baseline, &fingerprint, owner)
+            && (owner
+                || transport::Update::prove(&target, &baseline, &fingerprint)
+                    .await
+                    .is_none())
         {
             return Err(refuse());
         }
@@ -473,25 +474,25 @@ impl Drop for Open {
 /// Compare a rolling box that needs a look with how it was before its last
 /// run. With nothing left it is idle again; otherwise say what is.
 pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
-    recheck_guest(app, id, revision, false, false).await
+    recheck_guest(app, &reserve(app, id).await?, revision, false, false).await
 }
 
 pub(crate) async fn recheck_for_admin(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
-    recheck_guest(app, id, revision, true, true).await
+    recheck_guest(app, &reserve(app, id).await?, revision, true, true).await
 }
 
 pub(crate) async fn recheck_for_ops(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
-    recheck_guest(app, id, revision, false, true).await
+    recheck_guest(app, &reserve(app, id).await?, revision, false, true).await
 }
 
-async fn recheck_guest(
+pub(super) async fn recheck_guest(
     app: &App,
-    id: Uuid,
+    claim: &lease::Claim,
     revision: i64,
     require_reference: bool,
     require_quiescence: bool,
 ) -> Api<Vec<String>> {
-    let _claim = reserve(app, id).await?;
+    let id = claim.0;
     let (reset, reference, initial, tools, uncertain, repair) =
         sqlx::query_as::<_, (String, Option<Value>, bool, Vec<String>, bool, Option<Vec<String>>)>(
         "SELECT b.reset,b.reference,
@@ -601,22 +602,24 @@ async fn recheck_guest(
             && before
                 .as_ref()
                 .is_some_and(|b| transport::temporary_removals(b, &after, &residue));
-        sqlx::query(
-            "UPDATE test_boxes SET revision=revision+($7 AND look->>'ending' IS NOT NULL)::int,
-                look=(look-'temporary_removals')||jsonb_build_object('reason',$3::text,'residue',$4::jsonb,'more',$5::int,'credentials',$6::jsonb)
-                    ||CASE WHEN $7 AND look->>'ending' IS NOT NULL THEN jsonb_build_object('temporary_removals',true) ELSE '{}'::jsonb END
+        let detail = lease::findings(reason, &residue, &credentials);
+        let saved = sqlx::query(
+            "UPDATE test_boxes SET revision=revision+($4 AND look->>'ending' IS NOT NULL)::int,
+                look=(look-'temporary_removals') || $3::jsonb
+                    ||CASE WHEN $4 AND look->>'ending' IS NOT NULL THEN jsonb_build_object('temporary_removals',true) ELSE '{}'::jsonb END
              WHERE machine_id=$1 AND revision=$2 AND state='needs_look' AND live AND operation IS NULL
                AND NOT EXISTS(SELECT FROM box_leases WHERE machine_id=$1)",
         )
         .bind(id)
         .bind(revision)
-        .bind(reason)
-        .bind(json!(residue.iter().take(100).collect::<Vec<_>>()))
-        .bind(residue.len().saturating_sub(100) as i32)
-        .bind(json!(credentials.iter().take(20).collect::<Vec<_>>()))
+        .bind(&detail)
         .bind(removed)
         .execute(&app.db)
-        .await?
+        .await?;
+        if saved.rows_affected() == 1 {
+            lease::event(app, id, "rechecked", None, None, detail).await;
+        }
+        saved
     };
     if updated.rows_affected() != 1 {
         return Err(conflict(STALE));

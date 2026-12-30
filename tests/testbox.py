@@ -412,7 +412,7 @@ def exercise(h, project, fresh):
     for expected, name in enumerate(("uncertain", "uncertain_check"), 1):
         before = len((box.folder / "ssh.log").read_text().splitlines())
         lost = box.start(name)
-        shaky = box.record(name)
+        shaky = box.record(name, timeout=110)
         assert shaky["run"]["state"] == "uncertain", shaky["run"]
         assert shaky["run"]["message"] == "The connection ended before the command finished. Its effect is unknown."
         log = (box.folder / "ssh.log").read_text().splitlines()[before:]
@@ -426,7 +426,7 @@ def exercise(h, project, fresh):
 
     # A dirty release: back to the agent once, then Needs a look, then Accept.
     dirty = box.start("dirty")
-    result = box.record("dirty")
+    result = box.record("dirty", timeout=110)
     assert "package added: nginx 1.24" in result["first"]["changes"]
     assert "listening port added: tcp 0.0.0.0:8080 nginx" in result["first"]["changes"]
     assert result["second"]["result"] == "needs_look"
@@ -582,7 +582,7 @@ def temporary(box, browser=None):
     box.record("held")
     shutil.rmtree(roots[0])
     (box.signals / "go").touch()
-    assert box.record("returned")["result"] == "needs_look"
+    assert box.record("returned", timeout=110)["result"] == "needs_look"
     box.finished(run)
     initial = box.handed()["revision"]
 

@@ -64,6 +64,7 @@ position
 position-ui
 redline
 sprint-branch
+stopped-unit
 worktrees
 private-details
 launch-form

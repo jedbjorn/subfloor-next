@@ -830,14 +830,35 @@ fn home(fingerprint: &Fingerprint) -> Option<&str> {
         .find_map(|item| item.strip_prefix("home="))
 }
 
-/// Changed filesystem roots, including caches and application data. An
-/// owner can accept system drift, never an unexplained private workspace.
-pub fn workspace_unchanged(before: &Fingerprint, after: &Fingerprint) -> bool {
-    let (Some(old), Some(new)) = (before.get("path"), after.get("path")) else {
+/// Only the owner can accept system drift. Homes, temporary files and
+/// project data outside the system roots still need cleanup.
+pub fn workspace_unchanged(before: &Fingerprint, after: &Fingerprint, owner: bool) -> bool {
+    let (Some(old), Some(new), Some(account)) =
+        (before.get("path"), after.get("path"), home(before))
+    else {
         return false;
     };
-    !old.symmetric_difference(new)
-        .any(|s| !churn("path", key("path", s), home(before)))
+    let workspace = Path::new(account);
+    if !workspace.is_absolute() || home(after) != Some(account) {
+        return false;
+    }
+    let system = [
+        "/etc",
+        "/opt",
+        "/usr/local",
+        "/var/cache",
+        "/var/lib",
+        "/var/local",
+    ];
+    old.symmetric_difference(new).all(|item| {
+        let name = key("path", item);
+        let path = Path::new(name);
+        churn("path", name, Some(account))
+            || (owner
+                && !path.starts_with(workspace)
+                && !workspace.starts_with(path)
+                && system.iter().any(|root| path.starts_with(root)))
+    })
 }
 
 /// A short, complete list of vanished temporary roots. Compare raw records
@@ -970,6 +991,34 @@ mod tests {
     }
 
     #[test]
+    fn only_the_owner_can_accept_system_paths_outside_the_workspace() {
+        let before = print(&["os\thome=/var/lib/test/user", "path\t/etc/hosts 1 4 5.0"]);
+        let mut after = before.clone();
+        after
+            .get_mut("path")
+            .unwrap()
+            .insert("/var/lib/systemd 2 0 1.0".into());
+        assert!(workspace_unchanged(&before, &after, true));
+        assert!(!workspace_unchanged(&before, &after, false));
+        for path in [
+            "/var/lib/test/user/work",
+            "/var/lib/test",
+            "/root/.cache",
+            "/var/tmp/work",
+            "/opt-other",
+        ] {
+            let mut dirty = after.clone();
+            dirty
+                .get_mut("path")
+                .unwrap()
+                .insert(format!("{path} 2 1 1.0"));
+            assert!(!workspace_unchanged(&before, &dirty, true), "{path}");
+        }
+        after.remove("os");
+        assert!(!workspace_unchanged(&before, &after, true));
+    }
+
+    #[test]
     fn owner_review_requires_complete_disappeared_temporary_roots() {
         let after = print(&["os\thome=/home/test", "path\t/etc/os-release 1 4 5.0"]);
         let removed = |name: &str, size: &str| {
@@ -983,7 +1032,7 @@ mod tests {
         let old = removed("/tmp/tmpabc0_123", "2 30 55.0");
         let seen = diff(&old, &after);
         assert!(temporary_removals(&old, &after, &seen));
-        assert!(!workspace_unchanged(&old, &after));
+        assert!(!workspace_unchanged(&old, &after, true));
         assert!(!temporary_removals(&old, &after, &[]));
         for path in [
             "/tmp/worktree",

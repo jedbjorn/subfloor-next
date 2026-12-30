@@ -309,6 +309,7 @@ pub async fn state(
         "SELECT run_ms(clock_timestamp()),count(*)+(SELECT count(*) FROM pending_questions WHERE owner_login=$1)
              +(SELECT count(*) FROM waiting_questions WHERE owner_login=$1)
              +(SELECT count(*) FROM waiting_cards WHERE login=$1)
+             +(SELECT count(*) FROM standstill_readers WHERE login=$1 AND state='open')
              +(SELECT count(*) FROM waiting_launches WHERE login=$1),
              -- Changes with any of their questions, so a client reads those only then.
              concat((SELECT max(changed_at) FROM questions WHERE owner_login=$1),' ',

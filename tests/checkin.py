@@ -56,6 +56,28 @@ def check(h, project, fresh, root):
         raise AssertionError("an answer did not arrive")
 
     assert counts(0) == empty
+    # Personal decisions follow current membership, not the membership at creation.
+    def standstill(login):
+        return sql(f"""INSERT INTO standstills(subject,kind,project_id,owner_login,audience,href,
+                       what,why,meanwhile,go_label,stop_label)
+                    VALUES(gen_random_uuid(),'host_failure','{pid}','{login}','personal','?project={pid}',
+                       'Step stopped','The disk is full.','Other work continues.','Try again','Stop')
+                    RETURNING id""").splitlines()[0]
+
+    card = standstill("local")
+    path = f"standstills/{card}/answer"
+    assert api("check-in")["standstills"][0]["id"] == card
+    assert api("state")["questions"] == 1
+    assert api("check-in", remote=h.USER) == empty
+    assert api("state", remote=h.USER)["questions"] == 0
+    api(path, {"choice": "go"}, remote=h.USER, status=404)
+    api(path, {"choice": "skip"}, status=400)
+    api(path, {"choice": "go"})
+    assert "already settled" in api(path, {"choice": "stop"}, status=409)["error"]
+    assert sql(f"SELECT answer,answered_by,answered_at IS NOT NULL FROM standstills WHERE id='{card}'") == "go|local|t"
+    assert counts(0) == empty
+    print("✓ Only the recipient can answer; the first answer is final", flush=True)
+
     # The prompt and commentary carry a marker. The successful final answer
     # has no signal and the operator should never see a question here.
     chat = launch("hold for steering CHECK_IN_CHATTER\nQuestion for you: User input?")
@@ -131,16 +153,22 @@ def check(h, project, fresh, root):
     private = view["asked"]
     assert private[0]["questions"] == ["Guest choice?"]
     assert counts(0) == empty
+    card = standstill(h.USER)
+    path = f"standstills/{card}/answer"
+    assert api("check-in", remote=h.USER)["standstills"][0]["id"] == card
     api(url + "/members", {"login": h.USER, "role": "remove"})
     api("check-in", remote=h.USER, status=403)
+    api(path, {"choice": "go"}, remote=h.USER, status=403)
     api(url + "/members", {"login": h.USER, "role": "user"})
     assert api("check-in", remote=h.USER) == empty
     assert api("state", remote=h.USER)["questions"] == 0
+    api(path, {"choice": "go"}, remote=h.USER, status=404)
     api("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": private[0]["ids"][0], "version": 1, "choice": 0}]},
         remote=h.USER, status=404)
     invitation, = api("state", remote=h.USER)["invitations"]
     api("invitations/" + invitation["id"], {"action": "join"}, remote=h.USER)
     assert api("check-in", remote=h.USER)["asked"] == private
+    api(path, {"choice": "stop"}, remote=h.USER)
     print("✓ Login, membership, invitation and project isolation, and all roles", flush=True)
 
     # A question holds nothing back: the Build is checked and its jobs wake it.
