@@ -60,7 +60,7 @@ def exercise(h, project, fresh):
             **tax_sprint, feature=2, units=3, options={"merge": {"said": "Merge the units when their checks pass"}}),
         say["again"]: "Two units then: the rate table and the line.\n\n" + block(**tax_sprint, feature=2, units=2),
         # The role writes the grant itself. The person said nothing about merging.
-        say["forged"]: "Starting it with merging on.\n\n" + block(**tax_sprint, units=3, options={"merge": True}),
+        say["forged"]: "Starting it with merging on.\n\n" + block(**tax_sprint, feature=2, units=3, options={"merge": True}),
         say["hold"]: "Yes, half up.\n\n" + block(kind="sprint", request="Round half up in add.",
                                                   criteria="2.5 rounds to 3."),
     }
@@ -72,7 +72,7 @@ def exercise(h, project, fresh):
 
     chats = dict(quick=chat("DEV"), mini=chat("PLN"), forged=chat("PLN"), pln=chat("PLN"))
     before = int(sql("SELECT count(*) FROM runs"))
-    data = dict(project=pid, say=say, chats=chats, release=str(h.fixture_home / "ops-release"))
+    data = dict(project=pid, tax=tax, say=say, chats=chats, release=str(h.fixture_home / "ops-release"))
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--launch-form-ui", json.dumps(data)], check=True)
 
     # Eight replies proposed; the person started four of them and nothing else ran.
@@ -86,7 +86,7 @@ def exercise(h, project, fresh):
         ("sprint", "Add a tax line to each invoice.\n\nAcceptance criteria\nEach invoice lists tax under the subtotal.", True),
     ], started
     assert [r["agreed"] for r in started] == [None, True, True, None], started
-    assert started[3]["units"] == 3 and started[3]["feature"] is None, started[3]
+    assert started[3]["units"] == 3 and started[3]["feature"] == tax, started[3]
     assert sql("SELECT count(*) FROM launch_proposals") == "8"
     assert sql("SELECT count(*) FROM launch_proposals WHERE launched_run IS NOT NULL") == "4"
     # Each mini-sprint and the sprint may merge what is approved. The quick fix may not.

@@ -2,7 +2,7 @@ import { setupDraft } from './drafts'
 import { workspace as ws } from './workspace.svelte'
 import type { ReviewChoice } from './DeliveryFields.svelte'
 import type { DeliveryDefaults } from './deliveryDefaults'
-import type { Selection } from './models.svelte'
+import type { Preset, Selection } from './models.svelte'
 import type { Mode } from './maintenance'
 import type { LaunchKind, LaunchProposal } from './launchOptions'
 import type { RepairLimit, UnitLimit } from './api'
@@ -22,7 +22,8 @@ export type LaunchValues = {
 export type LaunchDraft = {
   values: LaunchValues
   lane?: number; plannerLane?: number
-  conversation?: string; featureId?: string | null; fromPlan?: string; snapshot: string
+  conversation?: string; featureId?: string | null; fromPlan?: string
+  snapshot: { settings: string; scope?: string; defaults: DeliveryDefaults; presets: Preset[] }
   submitted?: () => void
   proposal?: { run: string; value: LaunchProposal }
 }

@@ -77,7 +77,7 @@ impl Sprint<'_> {
                     && current(self.app, self.id).await.is_ok() =>
             {
                 eprintln!("DEV of {} starts a fresh conversation: {error:#}", self.id);
-                job.prompt = prompt + BROKE_OFF;
+                job.prompt = prompt + BROKE_OFF + &self.decisions;
                 job.session = None;
                 self.develop(job, stop).await
             }

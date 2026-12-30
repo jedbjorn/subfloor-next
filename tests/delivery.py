@@ -204,17 +204,20 @@ def exercise(h, project):
     last = unresolved["delivery"]["rounds"][-1]
     assert last["verdict"]=="changes_requested" and "negative" in last["gaps"]
 
-    occupied = request(runs,{"kind":"ask","prompt":"Long running","selection":codex})
-    h.await_input(occupied)
+    busy = [request(runs,{"kind":"ask","prompt":"Long running","selection":codex}) for _ in range(2)]
+    for occupied in busy:
+        h.await_input(occupied)
     queued = launch("Fix arithmetic",feature_id=feature)
     decision = request(url+"/decisions",{"body":"New rule while queued","supersedes":decision})["id"]
-    request("runs/"+occupied["id"]+"/cancel",{})
-    wait(occupied,"cancelled")
-    stopped = wait(queued,"blocked")
-    assert not usage(stopped) and "decision" in stopped["progress"]
-    assert "Use exact decimals" in stopped["delivery"]["scope"] and "New rule while queued" not in stopped["delivery"]["scope"]
+    for occupied in busy:
+        request("runs/"+occupied["id"]+"/cancel",{})
+        wait(occupied,"cancelled")
+    done = wait(queued,"verified")
+    assert usage(done)=="lead,review"
+    assert sql(f"SELECT '{decision}'=ANY(session_decisions) FROM runs WHERE id='{done['id']}'")=="t"
+    assert "Use exact decimals" in done["delivery"]["scope"] and "New rule while queued" not in done["delivery"]["scope"]
     h.ask_after(pid,5)
-    print("✓ Material repair update stays blocking and queued scope cannot adopt a changed decision",flush=True)
+    print("✓ Material repair update stays blocking and queued DEV takes current decisions without rewriting the launch receipt",flush=True)
 
     def preset(role):
         return {"role":role,**codex,"fallback":{"provider":"claude","model":"sonnet","allow_unknown":True}}
@@ -255,11 +258,37 @@ def exercise(h, project):
     request(url+"/presets",{"role":"REV","workload":"medium","provider":"codex"})
     print("✓ Reserve decisions re-evaluated for REV and DEV, including the final re-review",flush=True)
 
-    for case in ("cancel", "restart", "target", "candidate", "decisions"):
+    script = h.CHECK+"\ntouch checking\nsleep 3\nrm checking"
+    request(url,{**team,"verify":script})
+    # Approval at capacity displaces a decision without naming it as a predecessor.
+    proposal = uuid.uuid4()
+    sql(f"""INSERT INTO decisions(project_id,author,body,status,accepted_by,memory,impact)
+            SELECT '{pid}','local','Receipt policy '||n||'.','active','local',true,n/25.0
+            FROM generate_series(1,20) n;
+            INSERT INTO decisions(id,project_id,author,body,status,memory,impact)
+            VALUES('{proposal}','{pid}','local','Use cents on receipts','proposed',true,.95)""")
+    active = launch("REV_CURRENT_DECISIONS",kind="build",selection=claude)
+    scratch = h.state / "runner-scratch"
+    h.await_input(active, lambda r:r["delivery"]["stage"]=="checking" and any(scratch.glob("work-*/checkout/checking")))
+    assert sql(f"SELECT '{decision}'=ANY(session_decisions) FROM runs WHERE id='{active['id']}'")=="t"
+    request(url+"/decisions",{"body":"Updated decimal handling","supersedes":decision})
+    request(f"decisions/{proposal}/accept",{})
+    assert sql(f"""SELECT d.status FROM decisions d JOIN runs r ON d.id=ANY(r.session_decisions)
+                   WHERE r.id='{active['id']}' AND d.body='Receipt policy 1.'""")=="superseded"
+    env = next(e for e in request(url+"/environments")["environments"] if e["active"])
+    request(url+"/environments",{"action":"configure","id":env["id"],"revision":env["settings_revision"],
+                                "verify":script,"packs":env["packs"],"live_drive":"echo unused","activate":True})
+    checked = wait(active,"verified")
+    assert usage(checked)=="lead,review" and checked["delivery"]["rounds"][0]["check"]=="passed"
+    request(url,team)
+    print("✓ Replacing and adding decisions during the saved check passes current decisions on to REV",flush=True)
+
+    for case in ("cancel", "restart", "target", "candidate"):
         delayed = launch("REV_DELAY" if case == "candidate" else "REV_WAIT",selection=claude)
         run = during(delayed,"review")
         assert run["diff"] and run["verification"] and not run["input_open"]
-        request("runs/"+delayed["id"]+"/steer",h.update("Too late"),status=409)
+        closed = request("runs/"+delayed["id"]+"/steer",h.update("Too late"),status=409)
+        assert "cannot take live updates" in closed["error"]
         if case == "cancel":
             request("runs/"+delayed["id"]+"/cancel",{},remote=h.USER,status=409)
             request("runs/"+delayed["id"]+"/cancel",{})
@@ -279,12 +308,10 @@ def exercise(h, project):
             path = Path(run["worktree"])
             assert path.parent == h.state/"worktrees"
             (path/"calculator.py").write_text("changed after capture")
-        if case == "decisions":
-            request(url+"/decisions",{"body":"Updated decimal handling","supersedes":decision})
         stale = wait(delayed,"cancelled" if case in ("cancel","restart") else "blocked")
         assert stale["diff"]==run["diff"] and stale["verification"]==run["verification"]
         assert stale["delivery"]["stage"]!="approved"
-    print("✓ Saved evidence after cancellation, a review resumed after restart, candidate drift, target revision and decision changes",flush=True)
+    print("✓ Saved evidence after cancellation, a review resumed after restart, candidate drift and target revision changes",flush=True)
 
     # A paired dev runner, invoked by the local fixture only. Changing its
     # registration during REV must invalidate the result even under the same ID.
@@ -304,14 +331,17 @@ def exercise(h, project):
     assert testbox.designate(h, "devbox") == remote
     reviewed = verify("REV_REPAIR",selection=claude,reviewer=codex)
     assert all("fixture-remote" in r["verification"] for r in reviewed["delivery"]["rounds"])
-    active = launch("REV_WAIT",selection=claude)
+    active = launch("REV_DELAY",selection=claude)
     assert during(active,"review")["machine_id"]==remote
     request("machines/"+remote,{"revision":1,"registration":{**registration,"address":"offline"}},status=409)
     request("machines/"+remote,{"revision":1,"registration":{**registration,"name":"Renamed guest"}})
-    blocked = wait(active,"blocked")
-    assert "fixture-remote" in blocked["verification"] and blocked["delivery"]["stage"]!="approved"
+    assert "fixture-remote" in wait(active,"verified")["verification"]
+    active = launch("REV_WAIT",selection=claude)
+    during(active,"review")
+    request("machines/"+remote,{"revision":1,"registration":{**registration,"runner":"another-runner"}})
+    assert wait(active,"blocked")["delivery"]["stage"]!="approved"
     request(url,team)
-    print("✓ Both rounds verified on paired fixture runner and stale registration rejected",flush=True)
+    print("✓ A rename leaves the run alone; a changed runner still invalidates it",flush=True)
 
     # No clock ends a step. One that shows nothing for a while says so in its
     # chat and goes on; a person can stop it, keeping what came before.
