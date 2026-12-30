@@ -222,11 +222,7 @@ pub(crate) async fn run<F: Future<Output = Result<(bool, String)>> + Send>(
             };
             passed &= ok;
             running = ok || (!blocked && go_on(n + 1));
-            crate::vault::detect::seen(
-                crate::vault::detect::At::new("check", crate::vault::detect::Direction::Command)
-                    .detail(label.as_str()),
-                &output,
-            );
+            // full::Log already scanned each command before making this excerpt.
             let output = crate::vault::scrub::scrub_owned(output.replace('\0', "�"));
             log.push_str(&format!("\n{label}\n"));
             log.push_str(&output[..output.floor_char_boundary(limit.min(output.len()))]);

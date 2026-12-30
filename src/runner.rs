@@ -654,10 +654,9 @@ pub async fn run(
     let mut out = done?;
     // Whatever a provider, check or remote runner returned, nothing readable
     // reaches the database with a vault value in it. The diff is blocked, not
-    // rewritten, in `deliver`. Each text is also handed, unchanged, to the
-    // exposure scanner first.
+    // rewritten, in `deliver`. Local and remote check output was scanned
+    // before redaction in full::Log. Don't count it again in the report.
     progress.exposure("answer", Direction::Model, "", &out.answer);
-    progress.exposure("check", Direction::Command, "", &out.verification);
     if let Some(question) = &out.question {
         progress.exposure("question", Direction::Model, "", question);
     }

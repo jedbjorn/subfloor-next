@@ -110,11 +110,11 @@ def check(h, project, fresh):
     absent(rows(built), vault_values, "check row")
     f = finding(entry("Check key"))
     assert any(p["direction"] == "command" and p["surface"] == "check" for p in f["places"]), f["places"]
-    finding(lambda x: x["places"][0].get("pattern", {}).get("key") == "job_token")
+    job_warning = finding(lambda x: x["places"][0].get("pattern", {}).get("key") == "job_token")
     assert len([x for x in findings() if x.get("rule") == "password or token assignment"]) == 1
     log = api("exposure/exceptions")
     absent(json.dumps(log), every, "exceptions API")
-    assert len(log) == 1 and log[0]["builtin"] == "Board marker" and log[0]["count"] >= 1
+    assert len(log) == 1 and log[0]["builtin"] == "Board marker" and log[0]["count"] == 1
     current = next(p for p in api("state?project=" + pid)["projects"] if p["id"] == pid)
     api(url, {**current, "verify": h.CHECK})
     print("✓ A vault value in a check log is removed as before and is a command output finding", flush=True)
@@ -219,6 +219,25 @@ def check(h, project, fresh):
     assert not any(i["area"] == "exposure" for i in api("attention")["items"])
     subprocess.run(["node", "tests/exposure.mjs", str(h.port), "handled",
                     json.dumps({"project": pid})], check=True, timeout=180)
+
+    # The browser removed the custom exception. Add it back and print both
+    # matches once in a failing named check. Its reports aren't new sightings.
+    api(f"exposure/{job_warning['id']}/except", {})
+    env = url + "/environments"
+    target = next(e for e in api(env)["environments"] if e["id"] == project["machine_id"])
+    api(env, {"action": "configure", "id": target["id"], "revision": target["settings_revision"],
+              "verify": h.CHECK, "packs": target["packs"], "activate": True,
+              "named_checks": [{"label": "Fail", "script": "cat secret.txt; exit 1"}]})
+    failed = h.wait_for(api(url + "/runs", {"kind": "build", "prompt": "Fix arithmetic"}), "failed", timeout=60)
+    assert [step["status"] for step in failed["checks"]] == ["passed", "failed"]
+    assert finding(entry("Check key"), 2)["places"][0]["run"] == failed["id"]
+    log = api("exposure/exceptions")
+    assert len(log) == 2
+    for rule in log:
+        matches = api(f"exposure/exceptions/{rule['id']}/matches")
+        expected = [failed["id"], built["id"]] if rule["builtin"] else [failed["id"]]
+        assert rule["count"] == len(expected) and [m["run"] for m in matches] == expected
+    print("✓ History counts each printed match once, not its copies in check reports", flush=True)
 
     # No stored row, log line or response carries a value. The person's own
     # message is kept as sent (as before), so it and the shapes the agent wrote
