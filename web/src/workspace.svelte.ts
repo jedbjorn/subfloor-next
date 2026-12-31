@@ -93,6 +93,7 @@ export type Assignment = {
   expected_scope?: { title: string; summary: string; criteria: string; specs: Record<string, number>; blockers: Record<string, string> }
   /** The turn whose launch proposal the person confirmed. */
   proposal?: string
+  spec?: number
   plan_reply?: string
 }
 export type Submission = Assignment & { request_id: string; labels: string[] }

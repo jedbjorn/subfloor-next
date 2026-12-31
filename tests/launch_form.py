@@ -29,7 +29,7 @@ def exercise(h, project, fresh):
     totals = api(path + "/features", {"title": "Line totals", "status": "next",
                                       "criteria": "Two and three total five."})["id"]
     api(path + "/features", {"title": "Old tax rates", "status": "shipped", "criteria": "Done."})
-    api(path + "/features", {"title": "Show tax", "status": "near_term", "criteria": "Tax is listed."})
+    tax = api(path + "/features", {"title": "Show tax", "status": "near_term", "criteria": "Tax is listed."})["id"]
     api(path + "/presets", {"role": "PLN", "provider": "claude", "model": "sonnet", "workload": "big"})
 
     def opening(proposal):
@@ -342,9 +342,30 @@ def exercise(h, project, fresh):
     assert "launch" not in held and sql(f"SELECT bool_or(unspoken) FROM run_inputs WHERE run_id='{run['id']}'") == "t", held["answer"]
     print("✓ A go that PLN passed on to DEV starts nothing; the person's own does", flush=True)
 
+    # A separate turn saved two specs on one feature. The feature header
+    # isn't a build target, even when the quick fix passes its check.
+    def save(title):
+        doc = api(path + "/docs", dict(kind="spec", title=title, feature_id=tax, body=title))
+        sql(f"""INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,title)
+                VALUES ('{talk['id']}','{pid}','PLN','document','{doc["id"]}','saved','{title}')""")
+        return int(sql(f"SELECT number FROM document_numbers WHERE document_id='{doc['id']}'"))
+
+    def notices():
+        return sql(f"""SELECT count(*),count(*) FILTER (WHERE NOT built) FROM unseen_results
+                       WHERE run_id='{talk['id']}' AND kind='spec'""")
+
+    first = save("Invoice total")
+    assert sql(f"SELECT cardinality(launch_specs('{pid}','{tax}','Totals',NULL,'{talk['id']}',false))") == "1"
+    second = save("Subtotal")
+    for scope in ("Totals", f"Build Spec #{first} and Spec #{second}", f"Compare with Spec #{first}"):
+        assert sql(f"SELECT launch_specs('{pid}','{tax}','{scope}',NULL,'{talk['id']}',false)") == "{}"
+    fix = api(path + "/runs", dict(kind="build", role="DEV", feature_id=tax, prompt="Fix the heading."))
+    h.wait_for(fix, "verified", timeout=60)
+    assert notices() == "2|2"
+
     # PLN's: DEV, REV, then PLN concludes and saves the spec and the docs. No card.
     started = turn("PLN", "Yes, start it, with REV on sonnet.\n" + unseen(
-        {**mini, "go": "yes, start it", "feature": 1, "seats": {"REV": "sonnet"}}))
+        {**mini, "go": "yes, start it", "spec": first, "feature": 1, "seats": {"REV": "sonnet"}}))
     assert started["answer"] == "The mini-sprint has started.", started["answer"]
     shown = started["launch"]
     assert shown["said"] == "yes, start it" and "feature" not in shown, shown
@@ -352,6 +373,9 @@ def exercise(h, project, fresh):
     assert [s["role"] for s in shown["launched"]["seats"]] == ["DEV", "REV", "PLN"], shown
     assert shown["launched"]["seats"][1]["provider"] == "claude", shown
     done = h.wait_for(shown["launched"], "verified", timeout=90)
+    assert notices() == "2|1"
+    assert sql(f"""SELECT n.number FROM unseen_results u JOIN document_numbers n ON n.document_id=u.source_id
+                   WHERE u.run_id='{talk['id']}' AND NOT u.built""") == str(second)
     assert done["conversation_id"] != started["conversation_id"] and done["feature_id"] is None, done
     assert done["prompt"] == "Correct the invoice total.\n\nAcceptance criteria\nTwo and three total five."
     delivery = done["delivery"]
@@ -375,7 +399,7 @@ def exercise(h, project, fresh):
     keep = {r["id"] for r in busy}
     histories = [a for a in original["agent_history"] if a["role"] in ("DEV", "REV")]
     inside = turn("PLN", "Go ahead. Use the usual models, including fixes.\n" + unseen(
-        {**mini, "go": "Go ahead", "request": "Correct the total. REV_REPAIR REV_SLOW HOLD:minicheck",
+        {**mini, "go": "Go ahead", "request": f"Build Spec #{second}. Correct the total. REV_REPAIR REV_SLOW HOLD:minicheck",
          "options": {"repair": True}}))
     linked = inside["launch"]["launched"]
 
@@ -397,11 +421,19 @@ def exercise(h, project, fresh):
         assert chat(linked["conversation_id"])[-1]["subagents"] == 1
 
     observe("develop")
+    assert notices() == "2|1"
+    sql(f"""INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,title)
+            SELECT '{talk['id']}','{pid}','PLN','document',document_id,'revised','More rules'
+            FROM document_numbers WHERE project_id='{pid}' AND number={second}""")
     for home in (h.fixture_home, Path(h.env["CLAUDE_CONFIG_DIR"])):
         (home / "holds").mkdir(exist_ok=True)
         (home / "holds" / "minicheck").touch()
     observe("review")
     done = h.wait_for(linked, "verified", timeout=70)
+    assert notices() == "3|1"
+    assert sql(f"""SELECT w.action FROM unseen_results u JOIN run_record_writes w ON w.id=u.receipt
+                   WHERE u.run_id='{talk['id']}' AND NOT u.built""") == "revised"
+    print("✓ Only the proposed or numbered spec clears on verification; later saves and unread receipts stay", flush=True)
     assert not done.get("subagents") and done["delivery"]["stage"] == "concluded"
     assert [r["verdict"] for r in done["delivery"]["rounds"]] == ["changes_requested", "approved"]
     assert "test_add.py" in done["diff"]
@@ -544,3 +576,42 @@ def exercise(h, project, fresh):
     done = h.wait_for(whole, "verified", timeout=120)
     assert done["delivery"]["stage"] == "concluded" and done["delivery"]["max_units"] == 3, done["delivery"]
     print("✓ PLN's sprint, started from its form, runs through review to the end", flush=True)
+
+    # The same two active specs belong to the sprint whether the proposing
+    # turn saved both or just the second, and even if the scope cites them.
+    def feature_sprint(prompt, separate=False, remaining=""):
+        earlier = turn("PLN", "LAUNCH_FORM say First revision.") if separate else None
+        proposal = turn("PLN", opening({**SPRINT, "feature": 3, "request": prompt}),
+                        cid=earlier["conversation_id"] if earlier else None)
+        writers = [(earlier or proposal)["id"], proposal["id"]]
+        for writer, number in zip(writers, (first, second)):
+            sql(f"""INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,title)
+                    SELECT '{writer}','{pid}','PLN','document',document_id,'revised','Tax rules'
+                    FROM document_numbers WHERE project_id='{pid}' AND number={number}""")
+        receipts = f"""FROM unseen_results u JOIN document_numbers n ON n.document_id=u.source_id
+                       WHERE u.run_id IN ('{writers[0]}','{writers[1]}') AND u.kind='spec'"""
+        assert sql("SELECT count(*) " + receipts + " AND NOT u.built") == "2"
+        sprint = start(proposal, kind="sprint", role="DEV", conversation_id=None, feature_id=tax, prompt=prompt)
+        h.wait_for(sprint, "verified", timeout=60)
+        assert sql("SELECT count(*) " + receipts) == "2"
+        assert sql("SELECT n.number " + receipts + " AND NOT u.built") == remaining, prompt
+
+    feature_sprint("Show tax.")
+    feature_sprint("Show tax.", separate=True)
+    feature_sprint(f"Show tax as described in Spec #{first} and Spec #{second}.")
+    feature_sprint(f"Build Spec #{first}.", remaining=str(second))
+    print("✓ Whole-feature sprints clear both saves, but a numbered heading narrows the sprint to one", flush=True)
+
+    # PLN revises the first spec and launches the mini in the very same reply.
+    # The second spec is still waiting, even when cited for its rounding rule.
+    requests = (f"Correct the invoice total as described in Spec #{first}.",
+                f"Build Spec #{first}. Keep the rounding of Spec #{second}.")
+    for revision, request in enumerate(requests, 1):
+        reply = turn("PLN", f"Go ahead. RECORDS_LAUNCH spec={first} revision={revision}\n" +
+                     unseen({**mini, "go": "Go ahead", "request": request}),
+                     selection={"provider": "codex", "workload": "medium"})
+        h.wait_for(reply["launch"]["launched"], "verified", timeout=90)
+        assert sql(f"SELECT built FROM unseen_results WHERE run_id='{reply['id']}' AND kind='spec'") == "t", request
+        assert sql(f"""SELECT count(*) FROM unseen_results u JOIN document_numbers n ON n.document_id=u.source_id
+                       WHERE n.project_id='{pid}' AND n.number={second} AND u.kind='spec' AND NOT u.built""") == "1"
+    print("✓ Mini-sprints keep the saving turn's link despite prose references to the same or another spec", flush=True)

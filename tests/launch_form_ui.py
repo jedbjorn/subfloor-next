@@ -32,6 +32,8 @@ def exercise(h, project, fresh):
     api(path + "/features", {"title": "Line totals", "status": "shipped", "criteria": "Two and three total five."})
     tax = api(path + "/features", {"title": "Tax line", "status": "next", "summary": "List tax under the subtotal.",
                                    "criteria": "Each invoice lists tax under the subtotal."})["id"]
+    spec = api(path + "/docs", dict(kind="spec", title="Tax line", feature_id=tax, body="Show tax."))["id"]
+    number = int(sql(f"SELECT number FROM document_numbers WHERE document_id='{spec}'"))
     sql(f"INSERT INTO github_projects(project_id,revision,repository,ci,required) "
         f"VALUES('{pid}',1,'example/calculator','off','[]')")
     say = {
@@ -44,12 +46,12 @@ def exercise(h, project, fresh):
         "forged": "Run the tax line as a sprint.",
         "hold": "Hold on, is the rounding rule half up?",
     }
-    tax_sprint = dict(kind="sprint", request="Add a tax line to each invoice.",
+    tax_sprint = dict(kind="sprint", spec=number, request="Add a tax line to each invoice.",
                       criteria="Each invoice lists tax under the subtotal.", presets={"DEV": "medium"})
     answers = {
         say["hello"]: "In `add`, in `calculator.py`.",
         say["quick"]: "`add` subtracts where it should sum. One line in `calculator.py`.\n\n" + block(
-            kind="quick-fix", request="Make add return the sum of both amounts in calculator.py.",
+            kind="quick-fix", spec=number, request="Make add return the sum of both amounts in calculator.py.",
             presets={"DEV": "quick"}),
         say["mini"]: "Rounding touches every total, so REV should check it against the dev target.\n\n" + block(
             kind="mini-sprint", request="Round invoice totals to cents.", criteria="2.005 + 1 shows 3.01.",
@@ -87,6 +89,10 @@ def exercise(h, project, fresh):
     ], started
     assert [r["agreed"] for r in started] == [None, True, True, None], started
     assert started[3]["units"] == 3 and started[3]["feature"] == tax, started[3]
+    # The edited fix dropped the proposal's spec. The unchanged sprint
+    # kept just that one, even after a second spec joined the feature.
+    assert sql("SELECT build_specs FROM runs WHERE prompt='Make add return the sum.'") == "{}"
+    assert sql("SELECT build_specs FROM runs WHERE kind='sprint' AND parent_run IS NULL") == "{" + spec + "}"
     assert sql("SELECT count(*) FROM launch_proposals") == "8"
     assert sql("SELECT count(*) FROM launch_proposals WHERE launched_run IS NOT NULL") == "4"
     # Each mini-sprint and the sprint may merge what is approved. The quick fix may not.

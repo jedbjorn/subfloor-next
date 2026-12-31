@@ -93,6 +93,8 @@ type Run = {
 
 Stopped work can include `board`. A linked successor and the operator's own filing count before the 50-row limit. Only a stopped failure or blocker eligible to move includes a `token`. New activity or an unanswered request takes precedence. A work link can still open the private run outside the board page. For a sprint that lacked a dev check at launch, display `check_advice` when present. Keep the original `progress` in the historical receipt.
 
+A Build or sprint can send `spec` (the project document number) for the one saved spec it builds. A launch proposal can supply it while the scope is unchanged. The host records the target at launch for [notice cleanup](workspace.md#switch-projects); this does not change the linked context.
+
 A plain sprint form can include `plan_reply`, the run UUID of the operator's completed PLN answer in this project, with its normal request ID and launch settings. A prepared form uses `proposal` instead. A successful start records the source in the launch transaction. To open the sprint, use the answer's `plan_sprint` or `launch.launched` with `kind:"sprint"`. A duplicate start under a new request ID returns 409.
 
 | Method and path | Request and result |

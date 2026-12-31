@@ -45,6 +45,11 @@ def lead(session, turn, request, prompt):
         assert ok is expect, (args, text)
         return text
 
+    if "RECORDS_LAUNCH" in request:
+        revision = int(numbers["revision"])
+        change(action="save_document", number=int(numbers["spec"]), revision=revision,
+               body=f"Correct invoice totals, draft {revision + 1}.")
+        return " Spec revised."
     if "RECORDS_REDLINE" in request:
         # tests/redline.py: the planner saves a spec with this chat's redline.
         name = re.search(r"name=(\S+)", request)[1]

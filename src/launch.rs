@@ -174,7 +174,7 @@ pub(crate) fn guidance(role: &str) -> String {
         ""
     };
     format!(
-        "Starting work. End your final reply with this block.\n```{FENCE}\n{{\"kind\":\"{}\",\"request\":\"{EXAMPLE}\"}}\n```\n{rule}{mini} Any other kind opens the launch form filled in, and the person starts it there; do not tell them which buttons to press. Optional: \"criteria\" (how to tell it works), \"feature\" (a roadmap number, for the form), \"units\" (1 to 10, for a sprint), {continues}\"seats\" such as {{\"DEV\":\"quick\",\"REV\":\"opus high\"}} (a preset or a model for each seat, when the person names one), \"options\" such as {{\"live_drive\":true}}. Leave out what was not discussed: the person's defaults fill it. An option that grants something counts only with the person's own words, copied exactly: {{\"yolo\":{{\"said\":\"<their words>\"}}}}. A sprint or mini-sprint ends in one pull request. Verified, it merges by itself once its checks pass; when the person wants to merge it, set merge to false. The latest \"You can start\" line in this chat says what works here now.\n",
+        "Starting work. End your final reply with this block.\n```{FENCE}\n{{\"kind\":\"{}\",\"request\":\"{EXAMPLE}\"}}\n```\n{rule}{mini} Any other kind opens the launch form filled in, and the person starts it there; do not tell them which buttons to press. Optional: \"criteria\" (how to tell it works), \"feature\" (a roadmap number, for the form), \"spec\" (the number of the one saved spec this builds, not a reference), \"units\" (1 to 10, for a sprint), {continues}\"seats\" such as {{\"DEV\":\"quick\",\"REV\":\"opus high\"}} (a preset or a model for each seat, when the person names one), \"options\" such as {{\"live_drive\":true}}. Leave out what was not discussed: the person's defaults fill it. An option that grants something counts only with the person's own words, copied exactly: {{\"yolo\":{{\"said\":\"<their words>\"}}}}. A sprint or mini-sprint ends in one pull request. Verified, it merges by itself once its checks pass; when the person wants to merge it, set merge to false. The latest \"You can start\" line in this chat says what works here now.\n",
         kind.key()
     )
 }
@@ -518,6 +518,11 @@ fn check(
     if request.is_empty() && !(attached && kind == Kind::Sprint) {
         return Err("say what to do in \"request\".".into());
     }
+    if let Some(spec) = draft.get("spec").and_then(Value::as_i64)
+        && (1..=i64::from(i32::MAX)).contains(&spec)
+    {
+        proposal.insert("spec".into(), spec.into());
+    }
     proposal.insert("request".into(), request.into());
     if !criteria.is_empty() {
         proposal.insert("criteria".into(), criteria.into());
@@ -842,6 +847,7 @@ async fn start(
     }
     let turn = api::Turn::mini_sprint(api::Mini {
         from: run,
+        spec: proposal["spec"].as_i64().and_then(|n| n.try_into().ok()),
         prompt,
         dev,
         reviewer,
