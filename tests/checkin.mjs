@@ -551,8 +551,9 @@ async function checkActivity({ question, pause, file, work, holds }) {
   const row = projectRow('Receipts').locator('..')
   const results = n => row.getByRole('button', { name:'New result' + (n > 1 ? ' · ' + n : ''), exact:true })
 
-  // A verified build has no receipt left for the foreground observer.
-  await page.goto(chat(work.chat))
+  // A verified build still has a foreground receipt, but no notice.
+  await count(1)
+  await Promise.all([observed(work.chat), page.goto(chat(work.chat))])
   await count(1)
   await agent('needs')
   await page.goto(local + '/?project=' + other + '&tab=settings')
@@ -641,23 +642,33 @@ async function checkActivity({ question, pause, file, work, holds }) {
     assert.equal(await page.locator('.rail .striped').count(), 0)
   }
   const reviewer = {provider:'claude', workload:'medium', model:'sonnet'}
+  const finished = (turn, status) => page.waitForFunction(async ([chat, status]) => {
+    const data = await (await fetch('/api/state?conversation=' + chat)).json()
+    return data.runs[0].status === status
+  }, [turn.conversation_id, status], {polling:500, timeout:25_000})
   for (const [kind, name] of [['sprint', 'Sprint'], ['build', 'Mini-sprint']]) {
     const feature = await api('projects/' + project + '/features', {title:'Totals ' + kind, status:'next'})
-    await spec('Amounts ' + kind, feature.id)
+    const plan = await spec('Amounts ' + kind, feature.id)
+    // The receipt arrives during the turn. Let PLN finish before counting active seats.
+    await finished(plan, 'complete')
     await openNavigation()
     await results(1).waitFor()
     await closeNavigation()
-    await api('projects/' + project + '/runs', {
+    const turn = await api('projects/' + project + '/runs', {
       kind, feature_id:feature.id, prompt:'Add the two invoice amounts REV_SLOW HOLD:activity-' + kind, lane:1, selection, planner:reviewer, reviewer,
     })
     await stage('DEV 1', name + ' · Development')
     await shot('activity-' + kind)
     writeFileSync(holds + '/activity-' + kind, 'finish')
     await stage('REV 1', name + ' · Review')
+    // Both receive the feature's specs, but only the sprint builds them.
     await openNavigation()
-    await row.locator('.signal.result').waitFor({state:'detached', timeout:25_000})
+    await finished(turn, 'verified')
+    if (kind === 'sprint') await row.locator('.signal.result').waitFor({state:'detached'})
+    else await results(1).waitFor()
     await closeNavigation()
-    await count(0)
+    await count(kind === 'sprint' ? 0 : 1)
+    if (kind === 'build') await Promise.all([observed(plan.conversation_id), page.goto(chat(plan.conversation_id))])
     await page.goto(projectURL + '&draft=ADM')
   }
   assert.deepEqual(issues, [])

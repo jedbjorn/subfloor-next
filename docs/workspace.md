@@ -55,7 +55,7 @@ The signs beneath the project name summarize your own work. A number means two o
 | Clock | A turn is queued. |
 | File, key and access reminders | Check [files about to expire](delivery.md#evidence-of-a-feature), **Settings → Tokens** or **Settings → GitHub**. Red needs attention now. |
 
-Verification clears the work’s notices, including files from earlier attempts. Each sprint unit clears as soon as it passes. A saved spec and files delivered on the turn that saved it clear when the build or sprint that used it passes, not when one unit passes. A failed check drops off when its next round starts. You can still find the results in chat and Review.
+Verification clears the work’s notices, including files from earlier attempts. Each sprint unit clears as soon as it passes. A saved spec and files delivered on the turn that saved it clear when the sprint for that feature passes, not when one unit passes. A quick fix or mini-sprint clears them only if launched from that turn. A failed check drops off when its next round starts. You can still find the results in chat and Review. Clearing a notice this way doesn’t mark the result as read or close the chat.
 
 Bringing a result into view in the foreground chat still clears just that notice. For example, seeing one of two files from an Ask leaves the other waiting. A plain reply, a file you uploaded and a successful background command alone never count. The dot on the logo continues to summarize recent activity and reminders across the server.
 

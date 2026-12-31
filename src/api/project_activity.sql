@@ -1,7 +1,7 @@
 -- The switcher is private to the person. The header's existing roll-up is
 -- independent. A reply, successful command or check is never a delivery here.
 WITH facts AS MATERIALIZED (
-    SELECT * FROM chat_activity WHERE owner_login=$1 AND ($2::uuid IS NULL OR project_id=$2)
+    SELECT * FROM visible_activity WHERE owner_login=$1 AND ($2::uuid IS NULL OR project_id=$2)
 ), signals AS (
     SELECT project_id,state,role,lane,detail,stage,created_at,source_id::text AS source
     FROM facts

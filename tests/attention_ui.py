@@ -212,10 +212,17 @@ def built_results(h, pid):
                 FROM runs WHERE conversation_id IN (plan,first_chat,chat,unit_chat);
             ASSERT (SELECT count(*) FROM unseen_results WHERE conversation_id=unit_chat)=5;
             PERFORM clear_built_results(NULL);
-            ASSERT NOT EXISTS(SELECT FROM unseen_results WHERE conversation_id=unit_chat);
-            ASSERT (SELECT count(*) FROM unseen_results WHERE conversation_id IN (plan,first_chat,chat))=4;
+            ASSERT NOT EXISTS(SELECT FROM visible_activity WHERE conversation_id=unit_chat AND state='result');
+            ASSERT NOT chat_ready_to_close(unit_chat);
+            ASSERT (SELECT count(*) FROM visible_activity WHERE state='result' AND conversation_id IN (plan,first_chat,chat))=4;
             ALTER TABLE unseen_results ENABLE TRIGGER already_built;
             ALTER TABLE runs ENABLE TRIGGER verified_results;
+
+            -- A quick fix receives the feature header too. Only a launch
+            -- from the saving turn itself connects a build to this spec.
+            INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,feature_context)
+                VALUES (first_chat,'build','Fix spacing','verified','Local','true',scope);
+            ASSERT (SELECT count(*) FROM visible_activity WHERE conversation_id=plan AND state='result')=2;
 
             -- A late unit file must not re-light the icon. A revision
             -- written during the sprint isn't part of its snapshot.
@@ -224,9 +231,11 @@ def built_results(h, pid):
             INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,title,created_at)
                 VALUES (writer,'{pid}','PLN','document',spec,'revised','More',now()+interval '1 second');
             UPDATE runs SET status='verified',on_hold=false WHERE id=sprint;
-            ASSERT (SELECT count(*) FROM unseen_results WHERE conversation_id IN (plan,first_chat,chat,unit_chat))=1;
+            ASSERT (SELECT count(*) FROM visible_activity WHERE state='result'
+                AND conversation_id IN (plan,first_chat,chat,unit_chat))=1;
             ASSERT EXISTS (SELECT FROM unseen_results u JOIN run_record_writes w ON u.receipt=w.id
-                WHERE u.run_id=writer AND w.action='revised');
+                WHERE u.run_id=writer AND w.action='revised' AND NOT u.built);
+            ASSERT NOT chat_ready_to_close(chat);
             ASSERT (SELECT count(*) FROM outputs o JOIN runs r ON r.id=o.run_id
                 WHERE r.conversation_id IN (plan,first_chat,chat,unit_chat) AND o.bytes IS NOT NULL)=8;
         END $$;
