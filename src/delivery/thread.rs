@@ -1,7 +1,7 @@
 //! DEV's own conversation across a repair. DEV fixes what REV or a check
 //! found in the conversation that built it, while the same model works on;
-//! a switch, a conversation that is gone and joined units start fresh from
-//! the agreed requirements. REV and PLN always start fresh.
+//! a switch, a lost session and the first repair of joined units start
+//! fresh from the agreed requirements. REV and PLN always start fresh.
 use super::*;
 
 const GO_ON: &str = "\nContinue this conversation: you built this candidate here.\n";
@@ -10,24 +10,24 @@ const BROKE_OFF: &str = "\nAn earlier turn on this repair broke off. Its edits m
 impl Sprint<'_> {
     /// The conversation DEV can go on in with this lead.
     pub(super) async fn dev_thread(&self, lead: &Lead) -> Result<Option<Uuid>> {
-        // Each unit was built in a conversation of its own.
-        if self.plan.joined() || self.plan.bot_pr.is_some() {
+        if self.plan.bot_pr.is_some() {
             return Ok(None);
         }
-        let last = sqlx::query_as::<_, (Uuid, String, Option<String>, Option<String>)>(
-            "SELECT s.session_id,s.provider,s.model,s.effort FROM runs s
+        // Only a repair has seen all the independently built units together.
+        let last = sqlx::query_as::<_, (Uuid, String, Option<String>)>(
+            "SELECT s.session_id,s.provider,s.model FROM runs s
              LEFT JOIN work_items w ON w.id=s.item_id
              WHERE s.parent_run=$1 AND s.step IN ('develop','unit','repair') AND s.session_id IS NOT NULL
+               AND (NOT $2 OR s.step='repair')
                AND w.kind IS DISTINCT FROM 'report'
              ORDER BY s.created_at DESC,s.id DESC LIMIT 1",
         )
         .bind(self.id)
+        .bind(self.plan.joined())
         .fetch_optional(&self.app.db)
         .await?;
         Ok(last
-            .filter(|(_, provider, model, effort)| {
-                (provider, model, effort) == (&lead.provider, &lead.model, &lead.effort)
-            })
+            .filter(|(_, provider, model)| provider == &lead.provider && model == &lead.model)
             .map(|(session, ..)| session))
     }
 
@@ -57,8 +57,7 @@ impl Sprint<'_> {
         })
     }
 
-    /// One repair turn, in DEV's conversation where `job` names it. When the
-    /// harness cannot open that, once more in a fresh one.
+    /// Retry an unopened repair once. Only a missing session warrants replay.
     pub(super) async fn develop_on(
         &mut self,
         job: &mut Job,
@@ -69,19 +68,25 @@ impl Sprint<'_> {
         }
         let prompt = job.prompt.clone();
         job.prompt += GO_ON;
-        match self.develop(job, stop).await {
-            Err(error)
-                if !error.is::<runner::limits::Limited>()
-                    && !*stop.borrow()
-                    && job.inbox.as_ref().is_none_or(|i| !i.said())
-                    && current(self.app, self.id).await.is_ok() =>
-            {
-                eprintln!("DEV of {} starts a fresh conversation: {error:#}", self.id);
-                job.prompt = prompt + BROKE_OFF + &self.decisions;
-                job.session = None;
-                self.develop(job, stop).await
-            }
-            result => result,
+        let result = self.develop(job, stop).await;
+        let Err(error) = &result else {
+            return result;
+        };
+        if runner::limits::interruption(error).is_some()
+            || *stop.borrow()
+            || job.inbox.as_ref().is_some_and(|i| i.said())
+            || current(self.app, self.id).await.is_err()
+        {
+            return result;
         }
+        // Only the harness's explicit loss notice, not a refusal to reopen.
+        if crate::history::gone(error) {
+            job.prompt = prompt + BROKE_OFF + &self.decisions;
+            job.session = None;
+        } else {
+            // develop may have appended instructions. Restore the original.
+            job.prompt = prompt + GO_ON;
+        }
+        self.develop(job, stop).await
     }
 }

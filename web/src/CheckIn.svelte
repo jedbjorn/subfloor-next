@@ -9,7 +9,7 @@
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import Server from '@lucide/svelte/icons/server'
   import MessagesSquare from '@lucide/svelte/icons/messages-square'
-  import { api, message, timestamp, type AskedGroup, type CheckGroup, type CheckIn, type CheckItem, type Exposure, type MessageWait } from './api'
+  import { api, message, timestamp, type AskedGroup, type CheckGroup, type CheckIn, type CheckItem, type Exposure, type MessageWait, type StandstillItem } from './api'
   import { roleName, stalledLine } from './roleMessages'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
@@ -17,6 +17,7 @@
   import { Button, Card, Checkbox, RoleCode, Status } from './lib/ui'
   import { cardLine, launchKinds } from './launchOptions'
   import QuestionTime from './QuestionTime.svelte'
+  import Standstill from './Standstill.svelte'
   import Escalation from './Escalation.svelte'
   import LimitPause from './LimitPause.svelte'
   import { now } from './clock.svelte'
@@ -25,6 +26,7 @@
   import CardOutcome from './CardOutcome.svelte'
   import Telescope from '@lucide/svelte/icons/telescope'
   import { counts, researchTitle, researchLabel, type ResearchRun } from './research'
+  import ExposureExceptions from './ExposureExceptions.svelte'
   import ExposureCard from './ExposureCard.svelte'
   import { handledHistory } from './exposure'
   import RefusalDetail from './RefusalDetail.svelte'
@@ -56,6 +58,9 @@
   let checkRequest: AbortController | undefined
   let running = $state.raw<ResearchRun[]>([])
   let error = $state('')
+  let extraQuestions = $derived(items ? (items.standstills?.length ?? 0) + (items.merges?.length ?? 0)
+    + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) + (items.cards?.length ?? 0)
+    + (items.launches?.length ?? 0) + (items.asked?.reduce((n, a) => n + a.count, 0) ?? 0) : 0)
   let saving = $state('')
   let failure = $state('')
   // Feature files three days or less from deletion: the reminders.
@@ -92,6 +97,14 @@
     })
     return () => controller.abort()
   })
+
+  function choices(stop: StandstillItem) {
+    return (['go', 'skip', 'stop'] as const).flatMap(choice => {
+      const label = stop.buttons[choice]
+      const choose = () => api<void>('/standstills/' + stop.id + '/answer', { choice }, AbortSignal.timeout(15000))
+      return label ? [{ label, choose }] : []
+    })
+  }
 
   function updateExposure(finding: Exposure) {
     if (!items) return
@@ -207,6 +220,7 @@
   {#if showHistory}
     <section aria-label="Secret warning history">
       <h3>Secret warning history</h3>
+      <ExposureExceptions/>
       {#each history as finding (finding.id)}
         <ExposureCard {finding} onchange={updateExposure}/>
       {:else}
@@ -248,13 +262,18 @@
     <section aria-label={group.title}>
       <h3 class="row">
         {#if group.key === 'questions'}<Status state="you" size="heading" decorative written label=""/>{/if}
-        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) + (items.cards?.length ?? 0) + (items.launches?.length ?? 0) + (items.asked?.reduce((n, a) => n + a.count, 0) ?? 0) : 0)}</span>
+        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? extraQuestions : 0)}</span>
         {#if group.key === 'recent'}<small class="dim">Last 24 hours</small>{/if}
       </h3>
       {#if rows.length < total}
         <p class="dim small">Showing the latest {rows.length} of {total}</p>
       {/if}
       {#if group.key === 'questions'}
+        {#each items.standstills ?? [] as stop (stop.id)}
+          <Card as="article" class="item question">
+            <Standstill {...stop} report={text => failure = text} actions={choices(stop)}/>
+          </Card>
+        {/each}
         {#each items.asked ?? [] as wait (wait.ids[0])}
           {const unsent = $derived(unsentAmong(wait.ids))}
           {const more = $derived([wait.count > 3 && 'and ' + (wait.count - 3) + ' more', unsent && unsent + (unsent === 1 ? ' answer' : ' answers') + ' not sent'].filter(Boolean))}
@@ -381,14 +400,17 @@
               <time datetime={item.updated_at} title={timestamp(item.updated_at, true)}>{timestamp(item.updated_at)}</time>
             </span>
           </div>
-          <h4>{item.kind === 'ask' ? item.title : workLabel(item)}</h4>
+          {#if !item.escalation}<h4>{item.kind === 'ask' ? item.title : workLabel(item)}</h4>{/if}
           {#if item.feature_ref}<div class="small dim">{featureLabel(item.feature_ref)}</div>{/if}
           {#if item.question}
             {#if item.role_message}
               <p class="small dim">{roleName(item.role_message.from_role)} {item.role_message.kind === 'escalation' ? 'escalated' : 'asked'}: {item.role_message.subject}</p>
             {/if}
-            <p>{item.question}</p>
-            {#if item.escalation}<Escalation run={item.id} escalation={item.escalation}/>{/if}
+            {#if item.escalation}
+              <Escalation run={item.id} escalation={item.escalation} {item} report={text => failure = text}/>
+            {:else}
+              <p>{item.question}</p>
+            {/if}
             {#if item.limit}<LimitPause run={item.id} pause={item.limit} compact/>{/if}
           {:else if item.progress && item.progress.toLowerCase() !== item.status}
             <p class="small dim">{item.progress}</p>
@@ -413,7 +435,7 @@
               <button class="link aside" title="Hide this question here and keep it in chat" disabled={!!saving}
                 onclick={() => setAside(item.id)}>{saving === item.id ? 'Saving…' : 'Set aside'}</button>
             {:else}
-              <RunStatus status={item.status} label={item.cancel_requested ? 'Stopping…' : undefined}/>
+              <RunStatus status={item.status} paused={item.paused} label={item.cancel_requested ? 'Stopping…' : undefined}/>
               <button class="link open" onclick={() => { if (group.key === 'recent') void dismiss(item); visit(item, review) }}>
                 {review ? 'Review' : 'Open chat'} <ArrowRight size={14}/>
               </button>
@@ -421,7 +443,7 @@
           </div>
         </Card>
       {:else}
-        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length || items.cards?.length || items.launches?.length || items.asked?.length)}<p class="dim small">{group.empty}</p>{/if}
+        {#if group.key !== 'questions' || !extraQuestions}<p class="dim small">{group.empty}</p>{/if}
       {/each}
     </section>
   {/each}

@@ -211,12 +211,16 @@ impl Session<'_> {
 
     // Stop waiting and drop a running child if the current operator loses
     // access. Each later effect must independently acquire the same locks.
-    async fn guarded<T>(&self, choice: &Choice, f: impl Future<Output = Api<T>>) -> Api<T> {
+    pub(super) async fn guarded<T>(
+        &self,
+        choice: &Choice,
+        f: impl Future<Output = Api<T>>,
+    ) -> Api<T> {
         let mut stop = self.stop.clone();
         let authority = async {
             loop {
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                self.begin(Some(choice)).await?.commit().await?;
+                self.lock(Some(choice), false).await?.commit().await?;
             }
         };
         self.running()?;

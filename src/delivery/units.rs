@@ -432,35 +432,33 @@ impl Sprint<'_> {
         } else {
             startup.unwrap_or_else(|| "Continue the same sprint in this checkout.".to_owned())
         };
-        if !delta {
-            if unit.task.kind == Kind::Build {
-                let updates: Vec<_> = self
-                    .updates()
-                    .await?
-                    .into_iter()
-                    .map(|(body, _)| body)
-                    .collect();
-                if !updates.is_empty() {
-                    prompt.push_str(&format!(
-                        "\nAccepted operator updates in order: {}",
-                        json!(updates)
-                    ));
-                }
-            }
-            let mut completed: Vec<_> = self
-                .plan
-                .units
-                .iter()
-                .filter(|u| u.state == State::Done)
-                .collect();
-            completed.sort_by_key(|u| u.order);
-            let results: Vec<_> = completed
+        if !delta && unit.builds() {
+            let updates: Vec<_> = self
+                .updates()
+                .await?
                 .into_iter()
-                .map(|u| {
-                    json!({"id":u.id,"title":u.task.title,
-                "kind":u.task.kind,"summary":u.said()})
-                })
+                .map(|(body, _)| body)
                 .collect();
+            if !updates.is_empty() {
+                prompt.push_str(&format!(
+                    "\nAccepted operator updates in order: {}",
+                    json!(updates)
+                ));
+            }
+        }
+        let mut completed: Vec<_> = self
+            .plan
+            .units
+            .iter()
+            .filter(|u| u.state == State::Done)
+            .collect();
+        completed.sort_by_key(|u| u.order);
+        // A resumed editor has seen every result except intervening reports.
+        if delta && let Some(last) = completed.iter().rposition(|u| u.builds()) {
+            completed.drain(..=last);
+        }
+        if !delta || !completed.is_empty() {
+            let results: Vec<_> = completed.into_iter().map(Unit::result).collect();
             prompt.push_str(&format!(
                 "\nPrior unit results: {}",
                 crate::full::lean(job.full.as_ref(), json!(results))
@@ -559,21 +557,15 @@ impl Sprint<'_> {
             .filter(|&i| !split && self.plan.units[i].task.kind == Kind::Build)
             .collect();
         ensure!(!split || report, INVALID);
-        // A different provider or role never receives a native thread from
-        // another seat. Keep only the adjacent compatible editing session, and
-        // whether it can stand in for the owning conversation after the sprint.
+        // Reports have their own sessions and never replace the editor.
         let last_build = builds.last().map(|&i| &self.plan.units[i]);
         let (previous, editor_session) = match &self.carry {
             // After a limit or a switch, finished units stand and the stopped
             // one starts again on the routed model with its edits on disk.
-            Some(pause) => (Some((pause.at.lead.clone(), None)), None),
+            Some(pause) => (Some(&pause.at.lead), None),
             None => (
-                last_build.and_then(|u| u.developer.clone().map(|d| (d, u.route_reason.clone()))),
-                earlier
-                    .last()
-                    .map(|&i| &self.plan.units[i])
-                    .filter(|u| u.task.kind == Kind::Build)
-                    .and_then(|u| u.session),
+                last_build.and_then(|u| u.developer.as_ref()),
+                last_build.and_then(|u| u.session),
             ),
         };
         let initial = builds.is_empty() && !(self.carry.is_some() && !earlier.is_empty());
@@ -599,7 +591,9 @@ impl Sprint<'_> {
             lead.clone(),
         )
         .await?;
-        let first = if report || !initial || lead != primary {
+        let same_model =
+            |before: &Lead| before.provider == lead.provider && before.model == lead.model;
+        let first = if report || !initial || !same_model(&primary) {
             None
         } else {
             Some((context.prompt, context.session))
@@ -608,7 +602,7 @@ impl Sprint<'_> {
             None
         } else if let Some((_, session)) = &first {
             *session
-        } else if previous.as_ref().is_some_and(|(before, _)| before == &lead) {
+        } else if previous.is_some_and(same_model) {
             editor_session
         } else {
             None
@@ -627,8 +621,8 @@ impl Sprint<'_> {
                 .as_deref()
                 .context("Missing DEV work unit context")?;
             let mut prompt = handoff.to_owned();
-            let before = previous.as_ref().map_or(&primary, |(lead, _)| lead);
-            if before != &lead {
+            let before = previous.unwrap_or(&primary);
+            if !same_model(before) {
                 prompt.push_str(&format!("\nModel switch from {} ({}) to {} ({}). Continue the same conversation from operator messages and final answers.",
                     before.provider,before.model.as_deref().unwrap_or("default"),lead.provider,lead.model.as_deref().unwrap_or("default")));
             }

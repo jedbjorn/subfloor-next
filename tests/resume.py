@@ -113,9 +113,11 @@ def exercise(h, project, fresh):
     lost = submit("build", "Fix it. CUT:lost")
     halfway(lost)
     crash()
-    sql(f"UPDATE runs SET live_session='00000000-0000-0000-0000-000000000001' WHERE id='{lost['id']}'")
+    (homes["codex"] / "resume-fault").write_text("gone")
     h.launch()
     ended(lost, "verified")
+    (homes["codex"] / "resume-fault").unlink()
+    (homes["codex"] / "resume-attempts").unlink()
     again = told("codex")[-1]
     assert again["note"] and not again["resumed"], again["resumed"]
     assert again["prompt"].index("Look at what is already done") < again["prompt"].rindex("Fix it. CUT:lost")
@@ -138,6 +140,104 @@ def exercise(h, project, fresh):
     until(lambda: sql(f"SELECT status FROM runs WHERE id='{theirs['id']}'") == "failed", "still going")
     assert sql(f"SELECT progress FROM runs WHERE id='{theirs['id']}'") == "Project access removed"
     print("✓ Cancelled work stays cancelled, queued work starts and a removed member's turn ends", flush=True)
+
+    def reason(turn):
+        return sql(f"SELECT session_reason FROM runs WHERE id='{turn['id']}'")
+
+    assert reason(lost) == "session_gone"
+    for pick in (CODEX, CLAUDE):
+        provider = pick["provider"]
+        home = homes[provider]
+        first = submit("ask", "Remember the amber invoice.", pick)
+        ended(first, "complete")
+        cid = first["conversation_id"]
+        saved = sql(f"SELECT session_id FROM runs WHERE id='{first['id']}'")
+        assert saved and reason(first) == "new"
+
+        def follow(prompt="repeat context", status="complete"):
+            turn = submit("ask", prompt, pick, conversation_id=cid)
+            return h.wait_for(turn, status)
+
+        # The upgrade records the grant in force; the old session has
+        # only an opaque opening digest and no part marks or reason.
+        sql(f"""UPDATE runs SET session_parts=NULL,session_reason=NULL,session_scope=md5('old prefix')
+                WHERE id='{first['id']}'""")
+        adopted = follow()
+        assert adopted["context_stats"]["resumed"] and reason(adopted) == "continued"
+        assert not any(word in adopted["answer"] for word in ("Subfloor. Role", "Task type", "Tools now:", "Working folder now:"))
+
+        fault, attempts = home / "resume-fault", home / "resume-attempts"
+        fault.write_text("busy")
+        failed = follow("Keep this stopped request", "failed")
+        assert attempts.read_text().splitlines() == [saved, saved]
+        assert "Send again" in failed["progress"] and "start a new chat" in failed["progress"]
+        fault.unlink()
+        after = follow()
+        assert after["context_stats"]["resumed"] and "Keep this stopped request" in after["answer"]
+        assert "Files may be half edited" in after["answer"] and reason(after) == "continued"
+
+        name = "cancel-" + provider
+        active = submit("ask", "CUT:" + name, pick, conversation_id=cid)
+        halfway(active)
+        api("runs/" + active["id"] + "/cancel", {})
+        ended(active, "cancelled")
+        assert sql(f"SELECT live_session FROM runs WHERE id='{active['id']}'") == saved
+        after = follow()
+        assert "Files may be half edited" in after["answer"] and "CUT:" not in after["answer"]
+        assert reason(after) == "continued"
+        (holds[provider] / name).touch()
+
+        early = submit("ask", "HOLD:early-" + name, pick, conversation_id=cid)
+        # Cancel before the model speaks. The host must supply its request.
+        until(lambda: sql(f"SELECT status FROM runs WHERE id='{early['id']}'") in ("queued","running"), "not active")
+        api("runs/" + early["id"] + "/cancel", {})
+        ended(early, "cancelled")
+        assert reason(early) == "continued"
+        (holds[provider] / ("early-" + name)).touch()
+        after = follow()
+        assert "HOLD:early-" + name in after["answer"] and reason(after) == "continued"
+
+        fault.write_text("gone")
+        fresh = follow()
+        fault.unlink()
+        assert attempts.read_text().splitlines() == [saved] * 3
+        assert reason(fresh) == "session_gone" and not fresh["context_stats"]["resumed"]
+        assert "amber invoice" in fresh["answer"] and "[Stopped;" in fresh["answer"]
+        assert reason(follow()) == "continued"
+
+        # A reviewed Build's first DEV launch is a turn of this same chat.
+        reviewer = CLAUDE if pick == CODEX else CODEX
+        start = submit("ask", "Remember the violet invoice.", pick)
+        ended(start, "complete")
+        cid = start["conversation_id"]
+        saved = sql(f"SELECT session_id FROM runs WHERE id='{start['id']}'")
+        attempts.unlink()
+        log = home / "posture.log"
+        log.touch()
+        fault.write_text("busy")
+        blocked = ended(submit("build", "Check the invoice", pick, reviewer=reviewer,
+                               conversation_id=cid), "blocked")
+        fault.unlink()
+        assert attempts.read_text().splitlines() == [saved, saved]
+        assert "Send again" in blocked["progress"] and "start a new chat" in blocked["progress"], blocked["progress"]
+        assert reason(blocked) == "continued"
+        fault.write_text("gone")
+        built = h.wait_for(submit("build", "Fix the invoice total", pick, reviewer=reviewer,
+                                  conversation_id=cid), "verified", timeout=60)
+        fault.unlink()
+        assert attempts.read_text().splitlines() == [saved] * 3
+        # Claude logs the failed resume prompt too; Codex refuses the
+        # thread before it reads a prompt. Count fresh launches on both.
+        fresh_prompts = [entry["prompt"] for entry in map(json.loads, log.read_text().splitlines())
+                         if not entry["resumed"] and "Current operator request:\nFix the invoice total" in entry["prompt"]]
+        assert len(fresh_prompts) == 1
+        assert "violet invoice" in fresh_prompts[0] and "[Stopped;" in fresh_prompts[0]
+        assert reason(built) == "session_gone" and not built["context_stats"]["resumed"]
+        dev = sql(f"SELECT session_id FROM runs WHERE parent_run='{built['id']}' AND step='develop'")
+        after = follow("require resume")
+        assert dev and dev != saved and sql(f"SELECT session_id FROM runs WHERE id='{after['id']}'") == dev
+        print(f"✓ {provider}: reviewed Build retries in place, replays once on loss and hands back DEV's session", flush=True)
+    print("✓ Legacy adoption, failed and cancelled turns, one retry in place, transcript only on confirmed loss", flush=True)
 
     # 5. Background jobs run again from the start and wake their chat once.
     asked = submit("build", "queue background slowly", {"provider": "codex", "workload": "big"})
@@ -203,7 +303,7 @@ def exercise(h, project, fresh):
     print("✓ A turn whose connection died while the computer slept goes on", flush=True)
 
     power_cut(h)
-    limits(h, submit, row, until, ended, holds, url, (pid, build["conversation_id"], asked["conversation_id"]))
+    limits(h, submit, row, until, ended, holds, told, url, (pid, build["conversation_id"], asked["conversation_id"]))
 
 
 def power_cut(h):
@@ -254,7 +354,7 @@ def power_cut(h):
     print("✓ After a power cut the server and its database start again, also when their process numbers were reused", flush=True)
 
 
-def limits(h, submit, row, until, ended, holds, url, pages):
+def limits(h, submit, row, until, ended, holds, told, url, pages):
     api, sql = h.request, h.sql
     past = "UPDATE rate_windows SET reset_at=1 WHERE login='local'"
 
@@ -272,15 +372,121 @@ def limits(h, submit, row, until, ended, holds, url, pages):
     def limit(provider, on=True):
         (holds[provider] / "limited").touch() if on else (holds[provider] / "limited").unlink()
 
-    # 9. The preset's fallback carries on at once, in the same checkout.
+    def click(turn, action):
+        subprocess.run(["node", "tests/resume.mjs", str(h.port), pages[0], turn["conversation_id"], action], check=True)
+
+    # 9. The offer itself starts nothing. A click keeps the preset, the
+    # checkout and the reason for the new session. The next send stays there.
     api(url + "/presets", {"role": "DEV", "provider": "codex", "workload": "big", "model": "standard",
                            "fallback": {"provider": "claude", "model": "sonnet", "allow_unknown": True}})
+    big = {"workload": "big"}
+    before = len(told("claude"))
     limit("codex")
-    fell = ended(submit("build", "Fix addition. LIMIT_ONCE", {"workload": "big"}), "verified")
-    assert fell["provider"] == "claude" and fell["route_reason"] == "fallback after limit", fell
-    assert "before the limit" in fell["diff"] and fell["resume"] == "limit", fell["diff"]
+    turn = submit("build", "Fix addition. LIMIT_ONCE", big)
+    wait = paused(turn)
+    assert wait["provider"] == "codex" and wait["limited"]["offer"]["model"] == "sonnet"
+    assert len(told("claude")) == before
+    click(turn, "Continue")
+    fell = ended(turn, "verified")
+    assert fell["provider"] == "claude" and fell["route_reason"] == "switched by you", fell
+    assert "before the limit" in fell["diff"] and fell["resume"] == "switch"
+    assert len(told("claude")) == before + 1 and not told("claude")[-1]["resumed"]
+    assert sql(f"SELECT session_reason FROM runs WHERE id='{turn['id']}'") == "limit_continue"
+    limit("codex", False)
+    sql(past)
+    cid = turn["conversation_id"]
+    click(turn, "Follow")
+    follow = until(lambda: len(rs := api("state?conversation=" + cid)["runs"]) > 1 and rs[-1], "no follow-up")
+    follow = ended(follow, "complete")
+    assert follow["provider"] == "claude" and follow["context_stats"]["resumed"]
+    assert sql(f"SELECT count(DISTINCT session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
+    click(turn, "Back")
+    back = until(lambda: len(rs := api("state?conversation=" + cid)["runs"]) > 2 and rs[-1], "no switch back")
+    back = ended(back, "complete")
+    assert back["provider"] == "codex" and not back["context_stats"]["resumed"]
+    print("✓ Continue sends once; the next message stays in the fallback session until switched back", flush=True)
+
+    # Close and no click across the same reset. Only the unanswered
+    # turn has a timer. The closed one keeps the file and unfinished edit.
+    import attach
+    limit("codex")
+    sent = attach.put(h, url + "/files?name=plan.txt", b"Keep this plan.")
+    closed = submit("build", "Fix addition. LIMIT_ONCE", big, files=[sent["id"]])
+    wait = paused(closed)
+    cid, rid = closed["conversation_id"], closed["id"]
+    session = sql(f"SELECT live_session FROM runs WHERE id='{rid}'")
+    failures = api("attention")["activity"][pages[0]].get("failed")
+    click(closed, "Close")
+    activity = api("attention")["activity"][pages[0]]
+    assert activity.get("failed") == failures
+    assert any(item["detail"] == "build" and item["role"] == "DEV" for item in activity["paused"]["items"])
+    assert next(item for item in api("check-in")["recent"] if item["id"] == rid)["paused"]
+    api(f"runs/{rid}/limit", {"choice": "continue", "pick": wait["limited"]["offer"]}, status=409)
+    sql(past)
+    quiet = submit("ask", "LIMIT_ONCE", big)
+    assert paused(quiet)["limited"]["offer"]["provider"] == "claude"
+    original = sql(f"SELECT live_session FROM runs WHERE id='{quiet['id']}'")
+    limit("codex", False)
+    reset(quiet)
+    done = ended(quiet, "complete")
+    assert done["provider"] == "codex" and original and sql(f"SELECT session_id FROM runs WHERE id='{quiet['id']}'") == original
+    left = row(closed)
+    assert left["status"] == "blocked" and not left["resume_ms"] and left["limited"]["choice"] == "close"
+    assert left["prompt"] == wait["prompt"] and not left["cancel_requested"]
+    assert (Path(wait["worktree"]) / "partial.txt").read_text() == "before the limit\n"
+    assert api("files/" + sent["id"], raw=True)[1] == b"Keep this plan."
+    assert len(told("claude")) == before + 1
+    click(closed, "Reopen")
+    follow = until(lambda: len(rs := api("state?conversation=" + cid)["runs"]) > 1 and rs[-1], "not reopened")
+    done = ended(follow, "complete")
+    assert done["provider"] == "codex" and done["context_stats"]["resumed"]
+    assert "previous turn was paused at a usage limit" in done["answer"]
+    assert session and sql(f"SELECT session_id||':'||session_reason FROM runs WHERE id='{follow['id']}'") == session + ":continued"
+    print("✓ Only no click retries. Close keeps the request, edit and file; writing resumes the same session", flush=True)
+
+    limit("codex")
+    turn = submit("ask", "LIMIT_ONCE", big)
+    paused(turn)
+    click(turn, "Draft")
+    cid = turn["conversation_id"]
+    follow = ended(api("state?conversation=" + cid)["runs"][-1], "complete")
+    assert follow["prompt"] == "Typed before Continue" and follow["provider"] == "claude"
+    assert follow["context_stats"]["resumed"]
+    print("✓ A message typed before Continue sends in the same fallback session", flush=True)
+    limit("codex", False)
+    sql(past)
+
+    # Only the automatic follow-up reads this job label, triggering the
+    # fake provider's limit after the job has finished.
+    parent = ended(submit("build", "queue background slowly", big), "verified")
+    sql(f"UPDATE background_jobs SET label='LIMIT_DEV_CODEX_MID' WHERE source_run='{parent['id']}'")
+    child = until(lambda: sql(f"SELECT id FROM runs WHERE job_parent='{parent['id']}'"), "no job follow-up")
+    done = ended({"id": child, "conversation_id": parent["conversation_id"]}, "verified")
+    assert done["provider"] == "claude" and done["route_reason"] == "fallback after limit"
+    assert sql(f"SELECT session_reason FROM runs WHERE id='{child}'") == "limit_fallback"
+    print("✓ A background job's follow-up takes the fallback without a click", flush=True)
+
+    # Picking the same model while the offer is open is not a switch.
+    sql(past)
+    original = {"provider": "codex", "model": "owner-model"}
+    api(url + "/presets", {"role": "DEV", "workload": "big", **original,
+                           "fallback": {"provider": "claude", "model": "sonnet", "allow_unknown": True}})
+    first = submit("ask", "Remember this chat", big)
+    ended(first, "complete")
+    session = sql(f"SELECT session_id FROM runs WHERE id='{first['id']}'")
+    limit("codex")
+    same = submit("ask", "LIMIT_ONCE", big, conversation_id=first["conversation_id"])
+    assert paused(same)["limited"]["offer"]["provider"] == "claude"
+    limit("codex", False)
+    api(f"runs/{same['id']}/limit", {"choice": "continue", "pick": original})
+    done = ended(same, "complete")
+    assert done["resume"] == "limit" and not done.get("route_reason")
+    assert session and sql(f"SELECT session_id||':'||session_reason FROM runs WHERE id='{same['id']}'") == session + ":continued"
+    print("✓ Picking the original model keeps the session and counts as continued", flush=True)
+
     api(url + "/presets", {"role": "DEV", "provider": "codex", "workload": "big"})
-    print("✓ A single turn at a limit goes on on its preset's fallback in the same checkout", flush=True)
+    sql(past)
+    limit("codex")
 
     # 10. A model the person picked stays: the turn pauses and goes on in its
     # own session after the reset, also across a restart.

@@ -222,6 +222,40 @@ macro_rules! delivered {
     };
 }
 
+/// What a decision `d` is for the work now, in a few words: in force and
+/// where, how it was read, a long record's pass, or why it is out of force.
+macro_rules! state {
+    () => {
+        "CASE WHEN d.status='active' THEN CASE WHEN d.later THEN 'for later, not to build now'
+                WHEN d.read_as='one_case' THEN 'for one case, it changes nothing else'
+                WHEN d.read_as='taken_back' THEN 'taken back, not applied' ELSE 'in force' END
+                ||coalesce((SELECT ' for Stream #'||number FROM stream_numbers WHERE stream_id=d.stream_id),
+                    ' for the whole project')
+                ||CASE d.distil WHEN 'waits' THEN ' · long, not distilled yet'
+                    WHEN 'rests' THEN ' · long, left as it is' ELSE '' END
+            WHEN d.status='proposed' THEN 'proposed by an import, not in force'
+            WHEN d.retired_why='distilled' THEN 'distilled into lines, no longer in force'
+            WHEN d.status='superseded' THEN 'superseded, no longer in force'
+            WHEN d.retired_why IS NULL THEN 'obsolete proposal, never in force'
+            ELSE 'retired, no longer in force' END"
+    };
+}
+
+/// Whose decision `d` is, for a reader it is not: who decided and when, or
+/// for an import, which does not say when, the name alone. $1 the project,
+/// `$owner` the server owner's name.
+macro_rules! theirs {
+    ($owner:literal) => {
+        concat!(
+            "coalesce(decision_by(d,(SELECT sole_member($1)),",
+            $owner,
+            "),credit(coalesce(d.accepted_by,d.author),NULL,(SELECT sole_member($1)),",
+            $owner,
+            "),'a teammate')"
+        )
+    };
+}
+
 /// One line per item and the count of all matches. $1 project, $2 words,
 /// $3 status, $4 limit, $5 the reader's login, $6 the server owner's name,
 /// $7 only these numbers.
@@ -297,16 +331,16 @@ const LISTS: [(&str, &str, &str); 8] = [
         "decision",
         "Decisions",
         concat!(
-            "SELECT 'Decision #'||n.number||' · '||decision_title(d.body)||' · '||CASE d.status
-                WHEN 'active' THEN CASE WHEN d.later THEN 'for later, not to build now' ELSE 'active rule' END
-                    ||coalesce((SELECT ' for Feature #'||number||' only' FROM feature_numbers WHERE feature_id=d.memory_feature),'') WHEN 'proposed' THEN 'proposed, not a rule yet'
-                WHEN 'superseded' THEN 'superseded, no longer a rule' ELSE coalesce((SELECT CASE s.ended
-                    WHEN 'undone' THEN 'undone by the person, not a rule' WHEN 'refused' THEN 'turned down by the person, not a rule' END
-                    FROM decision_submissions s WHERE s.decision_id=d.id),'obsolete proposal, never a rule') END
-                ||coalesce(' · '||decision_by(d,(SELECT sole_member($1)),$6),''),
+            "SELECT 'Decision #'||n.number||' · '||decision_title(d.body)||' · '||",
+            state!(),
+            "||CASE WHEN coalesce(d.accepted_by,d.author)<>$5 THEN ' · '||",
+            theirs!("$6"),
+            "||' · not your person''s'
+                    ELSE coalesce(' · '||decision_by(d,(SELECT sole_member($1)),$6),'') END,
                 count(*) OVER()
              FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
-             WHERE d.project_id=$1 AND (NOT d.memory OR d.status='active') AND ($3::text IS NULL OR d.status=$3 OR ($3='later' AND d.later AND d.status='active'))
+             WHERE d.project_id=$1 AND entry_read_by($5,coalesce(d.accepted_by,d.author),'decision',d.project_id)
+                AND ($3::text IS NULL OR d.status=$3 OR ($3='later' AND d.later AND d.status='active'))
                 AND $5::text IS NOT NULL AND ($7::int[] IS NULL OR n.number=ANY($7)) AND ",
             matching!("d.body"),
             " ORDER BY array_position(ARRAY['active','proposed','superseded','obsolete'],d.status),
@@ -628,16 +662,44 @@ async fn stream(g: &Grant, n: i32, page: usize) -> Found {
     if !flags.is_empty() {
         out.push_str(&format!("Open flags:\n{flags}"));
     }
-    let decisions = related(
-        g,
-        "SELECT 'Decision #'||n.number||' · '||decision_title(d.body)||' ('||CASE WHEN d.status='active' AND d.later
-            THEN 'for later' ELSE d.status END||')' FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
-         WHERE d.project_id=$1 AND d.stream_id=$2 AND d.status IN ('active','proposed') ORDER BY n.number",
-        id,
-    )
+    // The lists work in this stream is given, for the reader's own person:
+    // the stream's decisions, then those related to it. Then what teammates
+    // decided here, to read.
+    let decisions: Vec<(String, String)> = sqlx::query_as(concat!(
+        "SELECT CASE WHEN coalesce(d.accepted_by,d.author)<>$4 THEN 'theirs' ELSE held.list END,
+            'Decision #'||n.number||' · '||decision_title(d.body)||' · '||",
+        state!(),
+        "||CASE WHEN coalesce(d.accepted_by,d.author)<>$4 THEN ' · '||",
+        theirs!("$3"),
+        " ELSE '' END
+         FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
+         LEFT JOIN decisions_for($4,$1,$2) held ON held.id=d.id
+         WHERE d.project_id=$1 AND d.status='active' AND (held.list IN ('stream','related')
+            OR (coalesce(d.accepted_by,d.author)<>$4 AND d.stream_id=$2
+                AND entry_read_by($4,coalesce(d.accepted_by,d.author),'decision',d.project_id)))
+         ORDER BY n.number DESC"
+    ))
+    .bind(g.project)
+    .bind(id)
+    .bind(teammates::owner(&g.app))
+    .bind(&g.login)
+    .fetch_all(&g.app.db)
     .await?;
-    if !decisions.is_empty() {
-        out.push_str(&format!("Decisions:\n{decisions}"));
+    for (list, heading) in [
+        ("stream", "Stream decisions:\n"),
+        ("related", "Related decisions, from other streams:\n"),
+        (
+            "theirs",
+            "Teammates' decisions here, not your person's. Reference only:\n",
+        ),
+    ] {
+        let mut lines = decisions.iter().filter(|(l, _)| l == list).peekable();
+        if lines.peek().is_some() {
+            out.push_str(heading);
+        }
+        for (_, line) in lines {
+            out.push_str(&format!("- {line}\n"));
+        }
     }
     whole(&out, page)
 }
@@ -756,66 +818,72 @@ async fn document(g: &Grant, n: i32, page: usize) -> Found {
     whole(&out, page)
 }
 
-/// What a decision's status means for the work.
-fn ruling(status: &str, ended: Option<&str>, later: bool) -> &'static str {
-    match status {
-        "active" if later => "for later: plan for it, do not build it now",
-        "obsolete" if ended == Some("undone") => "undone by the person: not a rule",
-        "obsolete" if ended == Some("refused") => "turned down by the person: not a rule",
-        "active" => "active: a project rule",
-        "proposed" => "proposed: not a rule until an admin accepts it",
-        "superseded" => "superseded: no longer a rule",
-        _ => "obsolete proposal: never a rule",
-    }
-}
+/// Said of a teammate's decision, with the name.
+const THEIRS: &str = "It is reference: this work follows its own person's decisions. This one binds only where the request or the spec cites it.";
 
 async fn decision(g: &Grant, n: i32, page: usize) -> Found {
     type Row = (
         Uuid,
         String,
-        Option<String>,
         String,
         String,
-        bool,
         Option<String>,
         Option<String>,
-        Option<i32>,
+        Option<String>,
     );
-    let Some((id, status, ended, title, body, later, by, accepted, feature)) = sqlx::query_as::<_, Row>(
-        "SELECT d.id,d.status,(SELECT s.ended FROM decision_submissions s WHERE s.decision_id=d.id),
-            decision_title(d.body),d.body,d.later,decision_by(d,(SELECT sole_member($1)),$3),
-            credit(nullif(d.accepted_by,d.author),NULL,(SELECT sole_member($1)),$3),
-            (SELECT number FROM feature_numbers WHERE feature_id=d.memory_feature)
+    let Some((id, state, title, body, by, theirs, left)) = sqlx::query_as::<_, Row>(concat!(
+        "SELECT d.id,",
+        state!(),
+        ",decision_title(d.body),d.body,decision_by(d,(SELECT sole_member($1)),$3),
+            CASE WHEN coalesce(d.accepted_by,d.author)<>$4 THEN ",
+        theirs!("$3"),
+        " END,CASE WHEN d.status='active' AND d.distil='rests' THEN coalesce(d.distil_why::text,'undone') END
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
-         WHERE d.project_id=$1 AND n.number=$2 AND (NOT d.memory OR d.status='active')",
-    )
+         WHERE d.project_id=$1 AND n.number=$2
+           AND entry_read_by($4,coalesce(d.accepted_by,d.author),'decision',d.project_id)"
+    ))
     .bind(g.project)
     .bind(n)
     .bind(teammates::owner(&g.app))
+    .bind(&g.login)
     .fetch_optional(&g.app.db)
     .await?
     else {
         return Ok(None);
     };
-    let state = match feature {
-        Some(number) => format!(
-            "Feature #{number} only · {}",
-            if later { "for later" } else { "active" }
-        ),
-        None => ruling(&status, ended.as_deref(), later).to_owned(),
-    };
     let mut out = format!("Decision #{n} · {title} · {state}\n");
-    if let Some(by) = by {
-        out.push_str(&match accepted {
-            Some(accepted) => format!("By {by}, accepted by {accepted}.\n"),
-            None => format!("By {by}.\n"),
-        });
+    match (theirs, by) {
+        (Some(theirs), _) => out.push_str(&format!(
+            "Not your person's decision: by {theirs}. {THEIRS}\n"
+        )),
+        (None, Some(by)) => out.push_str(&format!("By {by}.\n")),
+        (None, None) => {}
+    }
+    if let Some(why) = left {
+        out.push_str(&format!(
+            "A pass left this long record as it is ({why}). It stays in force as written.\n"
+        ));
     }
     out.push_str(
         &related(
             g,
             "SELECT * FROM (
-                SELECT 'Replaces Decision #'||n.number||' · '||decision_title(p.body)||' ('||p.status||')'
+                SELECT 'Made on Feature #'||n.number||' · '||f.title FROM decisions d
+                JOIN features f ON f.id=d.made_on AND f.project_id=$1
+                JOIN feature_numbers n ON n.feature_id=f.id WHERE d.id=$2
+                UNION ALL SELECT 'Holds for Stream #'||n.number||' · '||s.name||' as well' FROM decision_related r
+                JOIN decisions d ON d.id=r.decision_id AND d.status='active' AND d.stream_id IS NOT NULL
+                JOIN streams s ON s.id=r.stream_id AND s.project_id=$1 JOIN stream_numbers n ON n.stream_id=s.id
+                WHERE r.decision_id=$2 AND r.removed_by IS NULL
+                UNION ALL SELECT 'Distilled from Decision #'||n.number||' · '||decision_title(o.body)
+                FROM decisions d JOIN decisions o ON o.id=d.distilled_from AND o.project_id=$1
+                JOIN decision_numbers n ON n.decision_id=o.id WHERE d.id=$2
+                UNION ALL SELECT * FROM (SELECT 'Distilled into Decision #'||n.number||' · '||decision_title(l.body)
+                    ||CASE WHEN l.status<>'active' THEN ' (no longer in force)' ELSE '' END
+                FROM decisions d JOIN decisions l ON l.distilled_from=d.id AND l.project_id=$1
+                JOIN decision_numbers n ON n.decision_id=l.id
+                WHERE d.id=$2 AND d.retired_why='distilled' ORDER BY n.number) lines
+                UNION ALL SELECT 'Replaces Decision #'||n.number||' · '||decision_title(p.body)||' ('||p.status||')'
                     ||coalesce(' · '||decision_by(p,(SELECT sole_member($1)),$3),'')
                 FROM decision_replaces r JOIN decisions p ON p.id=r.replaces AND p.project_id=$1
                 JOIN decision_numbers n ON n.decision_id=p.id WHERE r.decision_id=$2 AND NOT p.memory
@@ -823,10 +891,9 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
                     ||coalesce(' · '||decision_by(q,(SELECT sole_member($1)),$3),'')
                 FROM decision_replaces r JOIN decisions q ON q.id=r.decision_id AND q.project_id=$1
                 JOIN decision_numbers n ON n.decision_id=q.id WHERE r.replaces=$2 AND NOT q.memory
-                UNION ALL SELECT 'Rewords proposal #'||n.number FROM decision_consolidations c
-                JOIN decision_numbers n ON n.decision_id=c.proposal_id AND n.project_id=$1 WHERE c.decision_id=$2
-                UNION ALL SELECT 'Reworded as Decision #'||n.number FROM decision_consolidations c
-                JOIN decision_numbers n ON n.decision_id=c.decision_id AND n.project_id=$1 WHERE c.proposal_id=$2
+                UNION ALL SELECT 'Replaced by Decision #'||n.number||' · '||decision_title(q.body)||' ('||q.status||')'
+                FROM decisions old JOIN decisions q ON q.id=old.replaced_by AND q.project_id=$1
+                JOIN decision_numbers n ON n.decision_id=q.id WHERE old.id=$2 AND old.retired_why IS NOT NULL
                 UNION ALL SELECT 'Linked to Feature #'||n.number||' · '||f.title FROM feature_decisions fd
                 JOIN features f ON f.id=fd.feature_id AND f.project_id=$1
                 JOIN feature_numbers n ON n.feature_id=f.id WHERE fd.decision_id=$2

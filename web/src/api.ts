@@ -108,7 +108,7 @@ export interface Thread extends WorkRefs {
   role: Role
   /** The agent assigned to this chat. Older transcripts may be unnumbered. */
   lane?: number | null
-  /** Its last turn waits on a usage limit and goes on by itself. */
+  /** Its last turn is paused at a usage limit. */
   paused?: true
   /** Its pull requests, and work without one. */
   git?: ChatGit
@@ -124,7 +124,7 @@ export interface Thread extends WorkRefs {
   files?: number
 }
 
-interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 'status' | 'updated_at' | 'question' | 'live_question_id'> {
+interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 'status' | 'paused' | 'updated_at' | 'question' | 'live_question_id'> {
   expires_ms?: number
   id: string
   conversation_id: string
@@ -171,7 +171,14 @@ export type CheckItem = CheckTurn & (
 )
 
 export type CheckGroup = 'questions' | 'active' | 'recent'
+export interface StandstillItem {
+  id: string; kind: string; since: string; href: string
+  what: string; why: string; meanwhile: string; passes_at?: string
+  buttons: Partial<Record<'go' | 'skip' | 'stop', string>>
+}
+
 export type CheckIn = Record<CheckGroup, CheckItem[]> & {
+  standstills?: StandstillItem[]
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
   exposures?: Exposure[]; refusals?: Refusal[]; cards?: WaitingCard[]
   /** Open questions, by the chat that asked. */
@@ -194,8 +201,11 @@ export interface AskedGroup {
 export type ExposureDirection = 'file' | 'command' | 'person' | 'model' | 'host'
 /** Where a person makes, replaces and deletes a provider's key. Null without one. */
 export type KeyPage = { at: string; url: string }
+/** No safe shape: only the same value matches. The fingerprint stays on the server. */
+export type ExposurePattern = { rule: string; key?: string; shape?: string }
 /** One place a secret was seen. Never the value. */
 export type ExposurePlace = {
+  pattern?: ExposurePattern; excepted?: boolean
   at: number; surface: string; detail?: string; direction: ExposureDirection
   chat?: string; run?: string; role?: string; chat_title?: string
 }
@@ -535,6 +545,8 @@ export interface Delivery {
 }
 
 interface HistoryStats {
+  /** Workloads registered at thread start, not permission to use them. */
+  codex_presets?: string[]
   turns: number
   compacted: number
   omitted: number
@@ -612,12 +624,12 @@ export interface Run extends WorkRefs {
   on_hold?: boolean
   request_id: string | null
   delivery: Delivery | null
-  lead_policy: { primary: Lead; fallback: Fallback } | null
+  lead_policy: { primary: Lead; fallback: Fallback; original?: { primary: Lead; fallback: Fallback } } | null
   route_reason: string | null
   /** Command access the run launched with. Absent on runs before 0076. */
   commands?: RunCommands | null
   /** A single turn that met a usage limit. */
-  limited?: { provider: string; reset_at: number | null; choice?: 'wait' } | null
+  limited?: { provider: string; reset_at: number | null; choice?: 'wait' | 'close'; offer?: Lead | null; first?: Lead } | null
   /** Why the turn went on after a break (src/resume.rs). */
   resume?: 'restart' | 'sleep' | 'limit' | 'switch' | null
   /** Paused at a usage limit: it goes on by itself then. */
@@ -679,31 +691,124 @@ export interface Run extends WorkRefs {
   outputs: Output[]
 }
 
+/** How the engine read an entry. A marked entry is not applied. */
+export type EntryMark = 'later' | 'one_case' | 'taken_back'
+
+/** Why an entry is out of force. */
+export type RetiredWhy = 'edited' | 'retired' | 'reworded' | 'combined' | 'replaced' | 'repeat' | 'distilled' | 'limit' |
+  'now_global' | 'undone'
+
 export interface Preference {
   id: string
+  kind: 'preference'
   body: string
-  positive: boolean
+  /** This project, or with `global` all of the person's projects. */
+  project_id: string | null
+  global: boolean
+  status: 'active' | 'retired'
+  mark: EntryMark | null
+  by_hand: boolean
+  /** The revision to send with an edit. */
+  revision: number
+  created_at: string
+  retired_why: RetiredWhy | null
+  retired_at: string | null
+  /** The entry that took its place, of either kind. */
+  replaced_by: string | null
+}
+
+/** One entry as `/entries/{id}` reads it: as it was recorded, the entry that stands for it now,
+    what that one was reworded or combined from, and for its owner what they said. */
+export interface EntryView {
+  entry: Decision | Preference
+  now?: Decision | Preference
+  from: { id: string; kind: 'decision' | 'preference'; body: string; why: RetiredWhy | null; number: number | null }[]
+  evidence?: string[]
+}
+
+/** The counts of a person's own log of the last 30 days, as `/entries/log?counts=true` reads them. Codes and numbers only.
+    Without `counts` the answer also holds the rows with their scores, for an audit. */
+export interface EntryLog {
+  counts: { event: string; action: EntryReceipt['action'] | null; reason: string | null; within: 'day' | 'week' | null; count: number }[]
+  /** Their long records that have not had their pass, and the date of the oldest. */
+  long_waiting: { count: number; since: string | null }
+}
+
+/** What the engine did to a person's entries, with the current text of each. */
+export interface EntryReceipt {
+  id: string
+  action: 'reworded' | 'combined' | 'replaced' | 'repeat' | 'widened' | 'placed' | 'related' | 'distilled' | 'left' | 'mark'
+  at: string
+  undone: boolean
+  held: boolean
+  project_id: string | null
+  conversation_id: string | null
+  /** The reply it shows under, once there is one. */
+  run_id: string | null
+  entry: EntryBrief | null
+  others: EntryBrief[]
+  /** The stream it was widened from, placed in, or is or was related to. */
+  streams: (StreamRef | null)[]
+  mark: EntryMark | null
+  limit: number | null
+}
+export interface StreamRef {
+  id: string
+  number: number
+  name: string
+}
+export interface EntryBrief {
+  id: string
+  kind: 'decision' | 'preference'
+  body: string
+  current: boolean
+  revision: number
+  number: number | null
+  /** The stream of a decision. None: the whole project, or a preference. */
+  stream: StreamRef | null
 }
 
 export interface Decision extends ItemRef {
-  /** Agent submissions are concise plain text. Imports can contain long Markdown. */
+  kind: 'decision'
+  project_id: string
+  /** One line from chat. A longer record can contain Markdown. */
   memory: boolean
-  deferred: boolean
-  positive: boolean
+  /** The reader's own. Only the owner edits or retires it. */
+  mine: boolean
+  mark: EntryMark | null
+  by_hand: boolean
+  revision: number
+  /** The stream it belongs to. None: the whole project. */
+  stream: StreamRef | null
+  /** The feature it was made on. It is where it came from and decides nothing. */
+  made_on: ItemRef | null
+  /** The other streams it holds for, and who set each. */
+  related: (StreamRef & { by: 'engine' | 'person' })[]
+  /** A long record in force: it waits for its pass, or a pass left it as it is. */
+  distil: 'waits' | 'rests' | null
+  /** Why a pass left it as it is: a code such as separate, too_long, timeout or undone. */
+  distil_why: string | null
+  /** The long record this line was distilled from. */
+  distilled_from: { id: string; number: number } | null
+  /** The lines a retired long record was distilled into. */
+  distilled_into: { id: string; number: number }[]
   replaces: ItemRef[]
   features: ItemRef[]
   later: boolean
   body: string
   created_at: string
-  /** Who decided. Null for a project's sole member. */
+  /** Whose decision it is. Null for a project's sole member. */
   author: string | null
-  /** The admin who accepted it, when that is someone else. */
-  accepted_by: string | null
   supersedes: string | null
-  status: 'active' | 'proposed'
+  /** In force, proposed by a v1 import, or out of force. */
+  status: 'active' | 'proposed' | 'superseded' | 'obsolete'
+  retired_why: RetiredWhy | null
+  retired_at: string | null
+  /** The entry that took its place, of either kind. */
+  replaced_by: string | null
   /** From a v1 import that has not been undone. */
   imported?: boolean
-  /** The stream it was filed under. Without one its features say. */
+  /** The stream it belongs to. A longer record without one goes by its features. */
   stream_id?: string | null
 }
 
@@ -789,6 +894,8 @@ export interface State {
   sprints: Run[]
   decisions: Decision[]
   personal_preferences: Preference[]
+  /** The owner's receipts of the last 30 days, the newest first. */
+  entry_receipts: EntryReceipt[]
   /** Teammates' open Builds and Sprints. */
   team_work: TeamWork[]
   /** The project's release that is under way or did not finish. */

@@ -185,8 +185,15 @@ def exercise(h, project, fresh):
     for text, role in ((plan, "PLN"), (report, "DEV"), (edit, "DEV"), (review1, "REV"),
                        (repair, "DEV"), (review2, "REV"), (conclusion, "PLN")):
         fresh_prompt(text, role, chat=role == "DEV")
-        assert all(term in text for term in (*scope_labels, feature_link, spec_link, decision_label))
+        assert all(term in text for term in (*scope_labels, feature_link, spec_link))
         assert text.count(docs_url("help/delivery.html#split-a-larger-build-into-work-units")) == 1
+    # Both edits and the repair share the DEV session that got the decision at startup.
+    assert h.sql(f"""SELECT count(r.session_id)=3 AND count(DISTINCT r.session_id)=1
+                     FROM runs r LEFT JOIN work_items w ON w.id=r.item_id
+                     WHERE r.parent_run='{full['id']}' AND (w.kind='build' OR r.step='repair')""") == "t"
+    for text in (plan, report, edit, review1, review2, conclusion):
+        assert decision_label in text, text.splitlines()[0]
+    assert decision_label not in delta and decision_label not in repair
     assert "Subfloor. Role" not in delta and "lead with the answer" not in delta
     assert "Read-only report" in report and "One authorized repair" in repair
     # Sprint steps, spec reviews and stream splits answer the host, not another role.
@@ -209,10 +216,12 @@ def exercise(h, project, fresh):
     # identical syntax. The UI projection must keep every line.
     legacy = f"Feature: {title}\n{summary}\n"
     h.sql(f"UPDATE runs SET feature_context='{legacy}' WHERE id='{full['id']}'")
-    # The project has two members, so a decision says who made it and when.
-    credit = f" · {h.OWNER.split('@')[0]} " + h.sql(f"SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD') "
-                                                  f"FROM decisions WHERE id='{ruling['id']}'")
-    assert wait(full, "verified")["delivery"]["scope"] == legacy + "\nProject decisions at submission:\n- " + decision_label + credit + "\n"
+    # The person's own decisions, in their lists, with the order they hold in.
+    order = ("Within a list the newest is first, and a newer entry holds over an older one. A stream's own decision "
+             "holds over a related one, a related one over a whole-project one, a project preference over a global one. "
+             "An entry marked Later, One case or Taken back is not applied.\n")
+    assert wait(full, "verified")["delivery"]["scope"] == (
+        legacy + "\nProject decisions at submission:\nWhole-project decisions:\n- " + decision_label + "\n" + order)
     print("✓ Structured PLN and REV handoffs, report, resumed DEV edits, repair and frozen spec", flush=True)
 
     # Advice is distinct from a host operation, even with a guide link. The

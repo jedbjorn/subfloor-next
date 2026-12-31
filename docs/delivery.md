@@ -124,7 +124,7 @@ To restore a revision, open that version, choose **Restore** and inspect the dra
 
 Give each stream a purpose that tells someone which work belongs there. For example, a card about switching models at the usage reserve is easier to find under **Model routing** than under **Core Platform**. While the card is unassigned, type its title to see up to two matches. Whole words in the title and first 512 summary characters are compared with stream names, purposes and up to two examples per stream. Use **Compare streams** for each purpose and examples. Choose a match or keep the card unassigned. This works without a model call.
 
-Each Roadmap column lists its cards by stream, in stream number order, with unassigned cards last. **Flags**, **Decisions** and **Docs** read the same way: a flag or a document sits with its feature's stream, a flag without a feature with its own, and a feature decision with its feature’s stream. A decision linked from more than one stream is listed once, under **Several streams**. Inside a stream, a feature's documents stay together: features in number order, specs before docs. Choose one stream in the filter to see it alone. The filter lists streams in number order too.
+Each Roadmap column lists its cards by stream, in stream number order, with unassigned cards last. **Flags**, **Decisions** and **Docs** read the same way: a flag or a document sits with its feature's stream, a flag without a feature with its own, and a decision with its stream. A decision linked from more than one stream is listed once, under **Several streams**. Inside a stream, a feature's documents stay together: features in number order, specs before docs. Choose one stream in the filter to see it alone. The filter lists streams in number order too.
 
 For a stream that now spans several independent capabilities, use **Roadmap → Split stream**. You can group cards yourself in Solo or Team. In Team you can also choose **Ask PLN to suggest a split**. The request starts one private planning conversation and uses the selected model. It includes a snapshot of the chosen stream, feature IDs, titles and short excerpts. The current limit is 2–80 features in a leaf stream and a 32 KiB snapshot.
 
@@ -250,7 +250,21 @@ Open **Check in** from the app header or the Linux tray. The drawer covers the p
 - **Recent issues** shows blocked and failed turns from the last 24 hours. Open the chat or review to check the reason, evidence and next step. Opening it, or checking the box beside its name, dismisses it on all your devices. Background commands have their own **Jobs** view.
 - **Pull requests** comes last and lists every open one of the project's repository, also those nobody opened through Subfloor. **All projects** groups them by project. Finished work of yours without a pull request stands first. An entry leads to GitHub; one from your own chat also opens the chat. The list is at most about a minute old when you open the drawer. When GitHub doesn't answer, the last list stays, with the time it was read.
 
-Reviewed work stops only for a sign-in from you. Its last reply then ends with a line beginning `Question for you:`. Stopping preserves any partial candidate. The host skips further handoffs and records no successful timing outcome for the blocked turn. Once you queue another turn in that chat, the question leaves the drawer. **Set aside** hides one question while keeping the original answer in chat. Opening the drawer, setting a question aside or walking away starts no work.
+When reviewed work needs a sign-in from you, its last reply ends with a line beginning `Question for you:`. Stopping preserves any partial candidate. The host skips further handoffs and records no successful timing outcome for the blocked turn. Once you queue another turn in that chat, the question leaves the drawer. **Set aside** hides one question while keeping the original answer in chat. Opening the drawer, setting a question aside or walking away starts no work.
+
+### When work stands still
+
+Look in **Check in → Questions for you**. The number in the header includes these cards. The first line tells you what stopped and when, just as on the work itself. Next comes the reason in the words of the reviewer or the server. Last, see what can continue and what must wait. Follow the link to inspect the work.
+
+A standstill offers up to three choices: go on, go on without the blocked part, or stop. Only the choices that apply are shown. Nothing is selected for you. If the wait ends by itself instead, the card says when. A standstill holds no model turn or seat, and YOLO never answers one.
+
+| What stopped | What you can do |
+| --- | --- |
+| Review after a stretch of rounds | The existing review question keeps its order: **Keep going**, **Stop here**, then **Cancel and rewrite the spec** when offered. [Review and YOLO](#yolo-deliver-without-stopping-to-ask) still work as before. |
+| A sprint unit, once independent work has finished | Go on with that unit, leave it and the named units that need it out when allowed, or stop the sprint. |
+| A server step after ten failures in a row | **Try again** or **Stop**. If the step belongs to a unit, the sprint asks about that unit instead. No retry count approves work. |
+
+The person running the work sees the card while they belong to the project. Where project admins can also act, they share the same decision. Only the owner sees a server decision. The first answer counts, even across tabs. If the cause goes away, the card disappears without an answer. **Keep waiting**, when offered, hides it for the same interval before asking again.
 
 ## Answer questions
 

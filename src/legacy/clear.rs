@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 // Still as an import or a later update left it. One that was accepted, retired
 // or filed here stays, and so does one that something else refers to: a
-// decision that replaces it, or a submission, which Jev's history is made of.
+// decision that replaces it.
 // The link an update adds to a replacement is the import's own.
 const UNTOUCHED: &str =
     "SELECT d.id,l.source_id,d.status='superseded',l.details->>'linked_feature_id' IS NOT NULL
@@ -25,7 +25,7 @@ const UNTOUCHED: &str =
        AND NOT EXISTS(SELECT FROM feature_decisions f WHERE f.decision_id=d.id)
        AND NOT EXISTS(SELECT FROM decisions o WHERE o.supersedes=d.id)
        AND NOT EXISTS(SELECT FROM decision_retires r WHERE d.id IN (r.decision_id,r.retires))
-       AND NOT EXISTS(SELECT FROM decision_submissions s WHERE d.id IN (s.decision_id,s.refers_to))
+       AND d.retired_why IS NULL AND NOT EXISTS(SELECT FROM entries o WHERE o.replaced_by=d.id)
        AND NOT EXISTS(SELECT FROM decision_links k WHERE k.decision_id=d.id AND NOT (k.linked
            AND EXISTS(SELECT FROM legacy_items f WHERE f.import_id=l.import_id AND f.kind='feature' AND f.id=k.feature_id
                AND f.source_id=(l.details->>'linked_feature_id')::bigint)))

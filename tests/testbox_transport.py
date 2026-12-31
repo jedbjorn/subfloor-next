@@ -72,6 +72,8 @@ if missing.exists() and command.endswith(" tagged"):
     print(json.dumps(dict(probe, live_drive=0, setup_test=False, test_packs=[])))
     sys.exit(0)
 drop = root / (".drop-check" if "echo once" in command else ".drop")
+if "; sh -s;" in command:
+    drop = root / ".drop-inventory"
 if drop.exists():
     # The connection dies while the command runs: it ran once, the host
     # never sees it finish.

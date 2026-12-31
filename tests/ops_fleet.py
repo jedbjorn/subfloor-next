@@ -158,6 +158,34 @@ def exercise(h, root):
     print("✓ No registration needed: DevOps lists VMs, adopts testbox1's clean snapshot, starts, checks and resets it",
           flush=True)
 
+    # Move the box after the host has the second operation, just before
+    # reset takes its claim. Count host attempts separately from model calls.
+    for changes in (1, 2):
+        retry = f"List VMs and reset box2 while the inventory moves {changes} time(s)"
+        plan(retry, [{"action": "list_vms"}, {"action": "test_box", "target": "@box2", "do": "reset"},
+                     "Reset done."])
+        sql(f"""CREATE SEQUENCE reset_attempts;
+                CREATE FUNCTION move_box() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF nextval('reset_attempts') <= {changes} THEN
+                        UPDATE test_boxes SET revision=revision+1 WHERE machine_id='{machine}';
+                    END IF;
+                    RETURN NEW;
+                END $$;
+                CREATE TRIGGER move_box AFTER UPDATE OF progress ON runs
+                    FOR EACH ROW WHEN (NEW.progress='Working on "box2"') EXECUTE FUNCTION move_box()""")
+        before = sql("SELECT count(*) FROM box_events WHERE kind='owner_reset'")
+        result = ask(retry, "complete" if changes == 1 else "blocked")
+        assert operations(retry) == ["list_vms", "test_box"]
+        assert sql("SELECT last_value FROM reset_attempts") == "2"
+        sql("DROP TRIGGER move_box ON runs; DROP FUNCTION move_box(); DROP SEQUENCE reset_attempts")
+        after = sql("SELECT count(*) FROM box_events WHERE kind='owner_reset'")
+        assert int(after) - int(before) == (changes == 1)
+        assert "This server has 2 VMs." in result["answer"]
+        assert result["answer"].endswith("Reset done." if changes == 1 else
+                                         "The test box changed. Refresh the server inventory."), result["answer"]
+    print("✓ One stale reset runs once in the same turn; two refusals stop without resetting", flush=True)
+
     # --- Refusals: production, names the host did not list, a box that isn't one.
     refusals = {
         "Add the production box": ([{"action": "add_device", "device": "#prodbox"}],
@@ -184,9 +212,37 @@ def exercise(h, root):
             assert refused["answer"].endswith(("Pick a VM from the list.", "Pick a snapshot from the list.")), \
                 refused["answer"]
     assert sql("SELECT count(*) FROM test_boxes") == "2"
+    # ADM needs the harness marker from the start. Keep the two-commit history checked below.
+    alpha = ops_onboard.repository(repos / "alpha")
+    (alpha / ".test-repository").write_text("Subfloor integration test")
+    ops_onboard.git(alpha, "add", ".test-repository")
+    ops_onboard.git(alpha, "commit", "-q", "--amend", "--no-edit")
+    pid = api("projects", {"name": "alpha", "path": str(alpha), "verify": h.CHECK})["id"]
+    # Save another field after ADM saw the settings but before its proposal.
+    check = "Change the Local verification check"
+    plan(check, [{"action": "setup", "target": "local", "verify": "test -f README.md"}, "Checked."], hold=True)
+    run = api(f"projects/{pid}/runs", dict(role="ADM", kind="ask", prompt=check, setup=True,
+              selection={"provider": "codex", "workload": "question"}, request_id=str(uuid.uuid4())))
+    held, release = (h.fixture_home / name for name in ("fleet-held", "fleet-release"))
+    for _ in range(500):
+        if held.exists():
+            break
+        time.sleep(.025)
+    assert held.exists()
+    held.unlink()
+    sql(f"""UPDATE project_environments SET revision=revision+1, live_drive='test -s README.md'
+            WHERE project_id='{pid}';
+            UPDATE projects SET environment_revision=environment_revision+1, live_drive='test -s README.md'
+            WHERE id='{pid}'""")
+    release.touch()
+    checked = h.wait_for(run, "complete", pid)
+    release.unlink()
+    assert "Saved the tested configuration" in checked["answer"], checked["answer"]
+    assert sql(f"SELECT live_drive FROM projects WHERE id='{pid}'") == "test -s README.md"
+    assert operations(check) == ["setup"]
+    print("✓ ADM tests and saves its setup on top of the intervening edit", flush=True)
+
     # A production device registered by hand is never made a test box.
-    pid = api("projects", {"name": "alpha", "path": str(ops_onboard.repository(repos / "alpha")),
-                           "verify": h.CHECK})["id"]
     api(f"projects/{pid}/environments", {"action": "register", "machine": {
         "name": "Release box", "kind": "tailscale", "address": testbox.PROD, "platform": "linux"}})
     plan("Make the release box a test box", [{"action": "register_box", "target": "@Release box"}, "unreachable"])
@@ -228,7 +284,6 @@ def exercise(h, root):
           flush=True)
 
     # --- Two projects with work stopped or waiting, and a flag.
-    alpha = repos / "alpha"
     ops_onboard.git(alpha, "commit", "-q", "--allow-empty", "-m", "Add the parser")
     (alpha / "README.md").write_text("# alpha\n\nchanged\n")
     (alpha / "scratch.txt").write_text("untracked\n")
@@ -385,8 +440,6 @@ def exercise(h, root):
         raise AssertionError(row)
 
     url = f"projects/{pid}"
-    marker = repos / "alpha" / ".test-repository"
-    marker.write_text("Subfloor integration test")
     h.membership(url, pid)
     api(url + "/members", {"login": h.USER, "role": "admin"})
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
@@ -418,6 +471,5 @@ def exercise(h, root):
     assert sql(f"SELECT verify FROM project_environments WHERE project_id='{pid}' AND machine_id='{rolling}'") \
         == "make saved-check"
     sql(f"DELETE FROM project_environments WHERE project_id='{pid}' AND machine_id='{rolling}'")
-    marker.unlink()
     print("✓ ADM rechecks rolling guests with scoped access and keeps owner findings private",
           flush=True)

@@ -421,13 +421,13 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
         }
     }
     if !f.decisions.is_empty() {
-        // Feature editors cannot move or erase an approved chat decision.
+        // A card links longer records only. A line holds for its stream and is on no card.
         let valid: i64 = sqlx::query_scalar(
             "WITH selected AS (
-                SELECT id,memory FROM decisions WHERE project_id=$2 AND id=ANY($3)
-                    AND status='active' AND (NOT memory OR memory_feature=$1)
+                SELECT id FROM decisions WHERE project_id=$2 AND id=ANY($3)
+                    AND status='active' AND NOT memory
              ), linked AS (
-                INSERT INTO feature_decisions SELECT $1,id FROM selected WHERE NOT memory
+                INSERT INTO feature_decisions SELECT $1,id FROM selected
              ) SELECT count(*) FROM selected",
         )
         .bind(id)

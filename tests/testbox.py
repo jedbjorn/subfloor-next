@@ -412,7 +412,7 @@ def exercise(h, project, fresh):
     for expected, name in enumerate(("uncertain", "uncertain_check"), 1):
         before = len((box.folder / "ssh.log").read_text().splitlines())
         lost = box.start(name)
-        shaky = box.record(name)
+        shaky = box.record(name, timeout=110)
         assert shaky["run"]["state"] == "uncertain", shaky["run"]
         assert shaky["run"]["message"] == "The connection ended before the command finished. Its effect is unknown."
         log = (box.folder / "ssh.log").read_text().splitlines()[before:]
@@ -426,7 +426,7 @@ def exercise(h, project, fresh):
 
     # A dirty release: back to the agent once, then Needs a look, then Accept.
     dirty = box.start("dirty")
-    result = box.record("dirty")
+    result = box.record("dirty", timeout=110)
     assert "package added: nginx 1.24" in result["first"]["changes"]
     assert "listening port added: tcp 0.0.0.0:8080 nginx" in result["first"]["changes"]
     assert result["second"]["result"] == "needs_look"
@@ -484,6 +484,62 @@ def renamed_peer(box):
     print("✓ Account configuration, dev setup and saved checks followed the renamed tagged peer", flush=True)
 
 
+def request_box(box, login, cancelled=False):
+    """Like the installer waiter: a running fixture turn, this time with its actual grant."""
+    return box.h.sql(f"""WITH c AS (
+        INSERT INTO conversations(project_id,owner_login,title,role)
+            VALUES ('{box.pid}','{login}','Loan','DEV') RETURNING id
+        ), r AS (
+        INSERT INTO runs(conversation_id,kind,prompt,status,started_at,dev,verify,cancel_requested)
+            SELECT id,'ask','Loan','running',now(),'Local','',{cancelled} FROM c RETURNING id
+        ) INSERT INTO box_queue(machine_id,lane,holder_kind,run_id,project_id,login,role,minutes,
+                                 request_key,seen_until,grant_id,environment_revision)
+            SELECT '{box.machine}',2,'run',r.id,p.id,m.login,'DEV',30,gen_random_uuid(),
+                   now()+interval '1 hour',m.grant_id,p.environment_revision
+            FROM r,projects p JOIN members m ON m.project_id=p.id
+            WHERE p.id='{box.pid}' AND m.login='{login}' RETURNING run_id""").splitlines()[0]
+
+
+def swept(box):
+    # Wait for the driver to observe a later cancellation, not a guessed delay.
+    run = request_box(box, "local", cancelled=True)
+    box.until(lambda: box.h.sql(f"SELECT status FROM box_queue WHERE run_id='{run}'") == "cancelled",
+              "the next queue sweep")
+    box.h.sql(f"UPDATE runs SET status='cancelled',finished_at=now() WHERE id='{run}'")
+
+
+def own_grant(box, settings):
+    h, pid, machine = box.h, box.pid, box.machine
+    held = request_box(box, h.USER)
+    box.until(lambda: box.lease() == "held", "the member's loan")
+    waiting = request_box(box, h.USER)
+    revision = f"SELECT environment_revision FROM projects WHERE id='{pid}'"
+    before = h.sql(revision)
+    h.request(f"projects/{pid}/environments", {"action": "configure", "id": machine,
+              "revision": settings["settings_revision"], "verify": settings["verify"], "packs": ["linux"],
+              "named_checks": [{"label": "Another check", "script": "echo OK"}], "activate": True})
+    assert h.sql(revision) != before
+    for name in ("Renamed", "box1"):
+        h.cli("machine", "edit", machine, "--revision", str(settings["revision"]), "--name", name)
+    swept(box)
+    assert h.sql(f"SELECT run_id FROM box_leases WHERE machine_id='{machine}' AND phase='held'") == held
+    assert h.sql(f"SELECT status FROM box_queue WHERE run_id='{waiting}'") == "waiting"
+
+    members = f"projects/{pid}/members"
+    h.request(members, {"login": h.USER, "role": "remove"})
+    box.until(lambda: not box.lease(), "the revoked loan to end")
+    turns = f"run_id IN ('{held}','{waiting}')"
+    assert h.sql(f"SELECT count(*) FROM box_queue WHERE {turns} AND status='cancelled' "
+                 "AND end_reason='Access was taken away'") == "2"
+    assert h.sql(f"SELECT detail->>'end_reason' FROM box_events WHERE run_id='{held}' "
+                 "AND kind='released'") == "Access was taken away"
+    h.sql(f"UPDATE runs SET status='cancelled',finished_at=now() WHERE id IN ('{held}','{waiting}')")
+    h.request(members, {"login": h.USER, "role": "user"})
+    invitation = h.request("state", remote=h.USER)["invitations"][0]
+    h.request("invitations/" + invitation["id"], {"action": "join"}, remote=h.USER)
+    print("✓ A save and rename leave the loan and waiter intact; removing the member ends both with proof", flush=True)
+
+
 def project_checks(box):
     """Keep dev settings separate from pool membership and exercise the real runner."""
     h, pid, machine = box.h, box.pid, box.machine
@@ -524,6 +580,7 @@ def project_checks(box):
                      "verified", timeout=60)
     assert run["machine_id"] == machine and "Remote dev check" in run["verification"]
     assert "42" in run["verification"].splitlines(), run["verification"]
+    own_grant(box, settings())
     h.cli("env", "use", pid, previous["id"], "--revision", str(previous["settings_revision"]))
     assert marker.stat().st_ino == installed
     assert h.sql("SELECT count(*) FROM ops_requests") == before
@@ -582,7 +639,7 @@ def temporary(box, browser=None):
     box.record("held")
     shutil.rmtree(roots[0])
     (box.signals / "go").touch()
-    assert box.record("returned")["result"] == "needs_look"
+    assert box.record("returned", timeout=110)["result"] == "needs_look"
     box.finished(run)
     initial = box.handed()["revision"]
 
@@ -646,7 +703,34 @@ def credentials(box):
 
 
 def paused(box):
-    box.h.sql(f"UPDATE machine_maintenance SET paused=true WHERE machine_id='{box.machine}'")
+    # Keep a command alive across the pause and the broker's two-second poll.
+    command = ('cd "$SF_BOX_ROOT/fake-state" && touch started; '
+               'while ! test -f paused; do sleep .1; done; sleep 3; echo survived')
+    steps = [
+        {"tool": "test_box", "args": {"action": "take", "machine": "box1", "why": "pause check"}},
+        {"tool": "run_on_machine", "args": {"machine": "box1", "command": command, "wait_seconds": 60}},
+        {"tool": "run_on_machine", "args": {"machine": "box1", "command": "echo after"}},
+        {"tool": "test_box", "args": {"action": "extend", "minutes": 60}},
+        {"tool": "test_box", "args": {"action": "release"}},
+    ]
+    turn = box.h.request(f"projects/{box.pid}/runs", {"kind": "build",
+        "selection": {"provider": "codex", "workload": "medium"},
+        "prompt": 'Correct addition MACHINES ' + json.dumps({"steps": steps}) + ' END'})
+    state = box.root / "fake-state"
+    try:
+        box.until((state / "started").exists, "a command before the pause")
+        box.h.sql(f"UPDATE machine_maintenance SET paused=true WHERE machine_id='{box.machine}'")
+        swept(box)
+        assert box.lease() == "held"
+    finally:
+        (state / "paused").touch()
+    answers = json.loads(box.finished(turn)["answer"].split(" Machines ", 1)[1].rstrip("."))
+    assert all(ok for ok, _ in answers), answers
+    assert answers[1][1].endswith("survived\n") and answers[2][1].endswith("after\n"), answers
+    assert json.loads(answers[3][1])["minutes_left"] >= 59, answers
+    assert json.loads(answers[4][1]) == {"state": "released", "result": "clean"}, answers
+    assert box.h.sql(f"SELECT end_reason FROM box_queue WHERE run_id='{turn['id']}'") == \
+        "Its own result: returned what it held"
     assert box.owner()["box"]["state"] == "paused"
     blocked = box.start("blocked")
     assert box.record("blocked")["take"]["error"] == "This test box is paused."

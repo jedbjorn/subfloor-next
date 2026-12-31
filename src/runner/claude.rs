@@ -13,6 +13,7 @@ use super::{Job, Progress, Reply, approval, process, reading::Reading, session_i
 use crate::{commands::Mode, held, models::Telemetry, steering};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 use uuid::Uuid;
@@ -215,6 +216,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     let work = stream(&mut session, job, cwd, progress, &tools, mode, &mut daemon);
     let Ended {
         event,
+        echoed,
         compacted,
         review_read,
         fault,
@@ -258,6 +260,9 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         .as_str()
         .filter(|s| !s.trim().is_empty())
         .context("Claude Code completed without a final answer")?;
+    if !echoed {
+        progress.answer(answer);
+    }
     let mut telemetry = Telemetry::default();
     telemetry.observe_claude(&event, before.as_ref(), model.as_deref());
     Ok(Reply {
@@ -359,6 +364,7 @@ const CLOSING_TURNS: &str = "4";
 /// How a turn ended.
 struct Ended {
     event: Value,
+    echoed: bool,
     compacted: bool,
     review_read: bool,
     fault: Value,
@@ -395,6 +401,9 @@ async fn stream(
 ) -> Result<Ended> {
     let mut seen = job.session;
     let mut fault = Value::Null;
+    // The result can repeat the last assistant text. Compare only within
+    // this prompt, without keeping an extra copy of the unredacted message.
+    let mut last_text = None;
     let mut compacted = false;
     let mut review_read = false;
     let reading = (job.kind == "review" && job.shell()).then(|| Reading::new(cwd));
@@ -493,6 +502,19 @@ async fn stream(
         if tagged.is_some_and(|ids| !ids.iter().any(|id| id == &current)) {
             continue;
         }
+        // A missing resume can fail before init, sometimes with a new
+        // session ID on the error frame. Never infer loss from an API 404.
+        if let Some(id) = job.session
+            && event["type"] == "result"
+            && event["is_error"] == true
+            && event["errors"].as_array().is_some_and(|errors| {
+                errors
+                    .iter()
+                    .any(|e| e == &format!("No conversation found with session ID: {id}"))
+            })
+        {
+            return Err(crate::history::SessionGone.into());
+        }
         if let Some(id) = event
             .get("session_id")
             .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
@@ -563,7 +585,10 @@ async fn stream(
                     for part in parts {
                         match part["type"].as_str() {
                             Some("text") if !job.isolated() => {
-                                progress.message(part["text"].as_str().unwrap_or_default())
+                                let text = part["text"].as_str().unwrap_or_default();
+                                progress.answer(text);
+                                last_text = Some(Sha256::digest(text.trim()));
+                                progress.preview(text);
                             }
                             Some("tool_use") => {
                                 stopped.observe(part);
@@ -607,6 +632,11 @@ async fn stream(
                     !job.isolated() || open,
                     "Claude did not confirm its permissions"
                 );
+                let echoed = last_text.take().is_some_and(|last| {
+                    event["result"]
+                        .as_str()
+                        .is_some_and(|s| Sha256::digest(s.trim()) == last)
+                });
                 if let Some(update) = interrupt.take() {
                     // A normal result can win the race with interrupt. In
                     // either case send the correction exactly once in this
@@ -640,6 +670,7 @@ async fn stream(
                 }
                 return Ok(Ended {
                     event,
+                    echoed,
                     compacted,
                     review_read,
                     fault,

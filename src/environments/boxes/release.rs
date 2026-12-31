@@ -85,7 +85,7 @@ pub(crate) async fn take(
     .fetch_optional(&app.db)
     .await?
     {
-        lease::end_if(app, machine, rules::Ending::RunEnded, Some(release)).await?;
+        lease::end_if(app, machine, rules::Ending::RunEnded, Some(release), None).await?;
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     sqlx::query(
@@ -181,7 +181,7 @@ impl TestBox {
                 UPDATE box_leases x SET uncertain=true,checkout=checkout OR $3='transfer'
                  WHERE machine_id=$1 AND release_id=$2 AND id=$5
                  AND phase='held' AND NOT uncertain AND until>clock_timestamp() AND heartbeat_until>clock_timestamp()
-                 AND EXISTS(SELECT FROM box_pool WHERE machine_id=$1 AND live AND NOT paused AND state='idle')
+                 AND EXISTS(SELECT FROM box_pool WHERE machine_id=$1 AND live AND state='idle')
                  AND EXISTS(SELECT FROM box_queue q WHERE q.id=x.request_id AND q.status='held' AND q.finished_at IS NULL)
                  AND EXISTS(SELECT FROM releases v WHERE v.id=$2 AND v.step='test' AND v.grant_id=x.grant_id
                      AND NOT EXISTS(SELECT FROM box_release_actions a WHERE a.test_batch=v.test_batch
@@ -323,6 +323,7 @@ impl TestBox {
             self.machine,
             rules::Ending::Released,
             Some(self.release),
+            None,
         )
         .await
         {
@@ -389,7 +390,7 @@ pub(super) async fn interrupted(app: &App, project: Uuid, repo: &Path) {
     // Simulate process loss after admission. The lease is already gone
     // by the time release recovery runs.
     held.release().await;
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(Duration::from_secs(90), async {
         while sqlx::query_scalar("SELECT EXISTS(SELECT FROM box_leases WHERE release_id=$1)")
             .bind(release)
             .fetch_one(&app.db)

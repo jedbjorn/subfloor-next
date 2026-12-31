@@ -7,7 +7,7 @@ import { pickModel, modelValue, pickPreset } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, data] = process.argv.slice(2)
-const { project, other, source, holds } = JSON.parse(data)
+const { project, other, source, legacy, holds } = JSON.parse(data)
 const origin = 'http://127.0.0.1:' + port
 const endpoint = origin + '/api/projects/' + project
 const fresh = id => origin + '/?project=' + id + '&draft=DEV'
@@ -73,6 +73,12 @@ async function authorize(...names) {
 }
 
 try {
+  await page.goto(origin + '/?project=' + project + '&conversation=' + legacy)
+  await mixed.click()
+  await dialog.getByText('This preset needs a new Codex chat.').first().waitFor()
+  assert(await check(/Quick fix/).isDisabled())
+  assert(await button('Allow for this Ask', dialog).isDisabled())
+  await button('Cancel', dialog).click()
   await page.goto(fresh(other))
   await button('Build').click()
   await mixed.click()
@@ -188,7 +194,7 @@ try {
   await usage.getByText(/Input 61 · Output 21/).waitFor()
   await size(320,680)
   await button('Close',usage).click()
-  await message.fill('Confirm the check again. MIXED-FORGE require fresh')
+  await message.fill('Confirm the check again. MIXED-FORGE require resume')
   await send.click()
   await transcript.getByLabel('Check passed', { exact: true }).nth(1).waitFor({timeout:20000})
   assert.equal(posts.at(-1).mixed_helpers, undefined)
@@ -202,7 +208,7 @@ try {
   await usage.getByText('Selected Build · Subagent usage').waitFor()
   await usage.getByText(/Input 61 · Output 21/).waitFor()
   await button('Close',usage).click()
-  console.log('✓ Identical retries, active steering, visible mobile controls, private usage and a fresh native turn')
+  console.log('✓ Identical retries, active steering, visible mobile controls, private usage and a resumed native turn')
 
   await size(1366,920)
   await page.goto(fresh(project))

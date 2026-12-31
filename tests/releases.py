@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import git_push
+import packs
 import pr_watch
 import testbox
 
@@ -46,6 +47,7 @@ def install(h):
     (root / "releases.json").write_text(json.dumps({"releases": [], "assets": [], "faults": {}}))
     pr_watch.install(h)
     testbox.install(h)
+    packs.install(h)
 
 
 def exercise(h, project, fresh):
@@ -353,12 +355,33 @@ def exercise(h, project, fresh):
 
     # Tests on a machine of their own, in the queue every agent uses.
     machine = testbox.discovered(h, testbox.BOX)
-    onbox = {**PLAN, "test": [*PLAN["test"], {"name": "Install", "on": "test box", "run":
+    previous = next(e for e in api(path + "/environments")["environments"] if e["active"])
+    win = packs.windows(h, project)
+    h.cli("env", "configure", project["id"], win, "--revision", "1", "--activate", "--pack", "windows",
+          "--verify", "echo check")
+    assert testbox.designate(h, "win-dev", "windows") == win
+    setup = api(f"{path}/environments/{win}/test", {"revision": 2, "machine_revision": 1, "pack": "windows"})
+    assert setup["status"] == "passed", setup
+    gate = root / "testbox/boxes" / testbox.BOX / "wait-for-check"
+    gate.touch()
+    onbox = {**PLAN, "test": [*PLAN["test"], {"name": "Wait", "on": "test box",
+             "run": 'while test -e "$SF_BOX_ROOT/wait-for-check"; do sleep .1; done'},
+             {"name": "Install", "on": "test box", "run":
              "git log -1 --format=%H; sh release/test.sh; test \"$(git rev-parse HEAD)\" = \"$RELEASE_COMMIT\"; echo on $USER"}]}
     # A real box has its files to itself. This one's are the test's own, so they can be written.
     tip = commit({".subfloor/release.json": json.dumps(onbox), "release/test.sh": TEST.replace("exit 9", "true")}, "Test on a box")
-    agent(["start", "1.6.0", "--notes", "Seventh."], ["wait", "--for", "90"])
+    agent(["start", "1.6.0", "--notes", "Seventh."])
+    until(lambda: sql(f"SELECT 1 FROM box_release_actions WHERE machine_id='{machine}' "
+                      "AND action='test' AND state='started'"), "a held release box")
+    import acceptance
+    try:
+        acceptance.pause(h, {"machine_id": machine}, True)
+        packs.readings(h, project["id"], win)
+    finally:
+        gate.unlink()
     row = reaches("published")
+    acceptance.pause(h, {"machine_id": machine}, False)
+    h.cli("env", "use", project["id"], previous["id"], "--revision", str(previous["settings_revision"]))
     assert tip in api("releases/" + row["id"])["log"] and "on sf-test" in api("releases/" + row["id"])["log"]
     until(lambda: sql("SELECT count(*) FROM box_leases") == "0", "the box to be handed back")
     box = next(m for m in api("machines")["machines"] if m["id"] == machine)["box"]
@@ -432,6 +455,7 @@ def exercise(h, project, fresh):
     api(f"releases/{rid}/stop", {})
     reaches("cancelled")
     until(lambda: sql(f"SELECT status FROM box_queue WHERE id='{queued}'") == "cancelled", "withdrawn request")
+    assert sql(f"SELECT end_reason FROM box_queue WHERE id='{queued}'") == "The person stopped or cancelled it"
 
     # A removed and immediately re-invited person has a different grant.
     rid, queued = waiting("1.6.2")
@@ -439,6 +463,7 @@ def exercise(h, project, fresh):
         f"AND login=(SELECT login FROM releases WHERE id='{rid}')")
     reaches("cancelled")
     until(lambda: sql(f"SELECT status FROM box_queue WHERE id='{queued}'") == "cancelled", "revoked grant")
+    assert sql(f"SELECT end_reason FROM box_queue WHERE id='{queued}'") == "Access was taken away"
     assert sql("SELECT count(*) FROM box_release_actions a JOIN releases v ON a.release_id=v.id "
                "WHERE version IN ('1.6.1','1.6.2')") == "0"
     print("✓ An incompatible free guest received no release. Restart retained the wait, and stop or lost membership ended it.", flush=True)

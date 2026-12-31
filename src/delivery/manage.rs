@@ -2,7 +2,7 @@
 //! what starts first, go on without a unit, cancel it, tell DEV something. The person does it on its
 //! card; the planner on the person's word in its chat (`routes`). A pause
 //! never cuts a turn off, and nothing here changes the spec or allows a merge.
-use super::Plan;
+use super::{Escalation, Next, Plan, Verdict, limits, sync};
 use crate::{Api, App, api::Turn, auth::Operator, bad, conflict, models::Selection, questions};
 use axum::{
     Extension, Json,
@@ -161,13 +161,32 @@ pub(super) async fn skip(app: &App, login: &str, id: Uuid, unit: i32) -> Api<Vec
             "Only a sprint whose units run side by side can go on without one.",
         ));
     }
+    let (out, stopping) = leave_out(&mut tx, id, unit).await?;
+    crate::standstill::close(&mut tx, id, &crate::standstill::STOPPED_UNIT).await?;
+    tx.commit().await?;
+    for run in stopping {
+        crate::scheduler::interrupt(run);
+    }
+    app.changed();
+    app.private_changed(login);
+    crate::conductor::parallel::wake();
+    crate::scheduler::wake();
+    Ok(out)
+}
+
+/// The same operation from a standstill, committed with its answer.
+pub(crate) async fn leave_out(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    unit: i32,
+) -> Api<(Vec<i32>, Vec<Uuid>)> {
     let rows = sqlx::query_as::<_, (i32, Vec<i32>, bool, bool, Option<Uuid>, bool)>(
-        "SELECT w.unit,w.requires,w.state='done' OR w.landed IS NOT NULL,w.kind='build',w.unit_run,
+        "SELECT w.unit,w.requires,w.state='done' OR w.landed IS NOT NULL,w.kind='build' AND NOT w.skipped,w.unit_run,
             coalesce(s.delivery->>'flow','')='2'
          FROM work_items w JOIN runs s ON s.id=w.run_id WHERE w.run_id=$1 ORDER BY w.unit FOR UPDATE OF w",
     )
     .bind(id)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
     if !rows.iter().any(|r| r.0 == unit && !r.2) {
         return Err(conflict("That unit is done or not in this sprint."));
@@ -190,7 +209,7 @@ pub(super) async fn skip(app: &App, login: &str, id: Uuid, unit: i32) -> Api<Vec
     )
     .bind(id)
     .bind(&out)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     let runs: Vec<Uuid> = rows
         .iter()
@@ -206,21 +225,73 @@ pub(super) async fn skip(app: &App, login: &str, id: Uuid, unit: i32) -> Api<Vec
          RETURNING id",
     )
     .bind(&runs)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
-    tx.commit().await?;
-    for run in stopping {
-        crate::scheduler::interrupt(run);
+    Ok((out, stopping))
+}
+
+/// Resume this run, not a new build in the same chat. A terminal verdict
+/// would otherwise just queue Settle again. A person's go authorizes one
+/// repair, not a change to the automatic repair setting.
+pub(crate) async fn go_on(tx: &mut Transaction<'_, Postgres>, run: Uuid) -> anyhow::Result<()> {
+    let sqlx::types::Json(mut plan) = sqlx::query_scalar::<_, sqlx::types::Json<Plan>>(
+        "SELECT delivery FROM runs WHERE id=$1 AND status IN ('blocked','failed','cancelled')
+           AND question IS NULL FOR UPDATE",
+    )
+    .bind(run)
+    .fetch_one(&mut **tx)
+    .await?;
+    // A check the runner could not perform is not evidence for REV.
+    if let Some(last) = plan.rounds.last_mut()
+        && last.check == "blocked"
+        && last.assessment.is_none()
+    {
+        last.check = "pending".into();
+    } else if plan.next() == Some(Next::Settle)
+        && plan.ending.is_none()
+        && let Some(last) = plan.rounds.last()
+        && let Some(review) = &last.assessment
+    {
+        let round = plan.rounds.len();
+        if plan.stage == "changes_requested" || review.verdict == Verdict::ChangesRequested {
+            plan.escalations.push(Escalation {
+                round,
+                objections: review.objections(),
+                rewrite: false,
+                choice: Some("go".into()),
+                auto: false,
+                corrected: false,
+            });
+            plan.continued_after = plan.counted(round - 1);
+            plan.stage = "resuming".into();
+        } else if review.verdict != Verdict::Approved {
+            // Have REV look again at the saved tree, with its check intact.
+            plan.paused = Some(limits::Pause {
+                at: limits::Step {
+                    seat: "REV".into(),
+                    unit: None,
+                    step: "review".into(),
+                    round: round - 1,
+                    lead: plan.reviewer.clone(),
+                },
+                provider: None,
+                reset_at: None,
+                choice: Some("continue".into()),
+            });
+            plan.stage = "continuing".into();
+        }
     }
-    app.changed();
-    app.private_changed(login);
-    crate::conductor::parallel::wake();
-    crate::scheduler::wake();
-    Ok(out)
+    sqlx::query(
+        "UPDATE runs SET cancel_requested=false,on_hold=false,interrupted=false WHERE id=$1",
+    )
+    .bind(run)
+    .execute(&mut **tx)
+    .await?;
+    sync::requeue(tx, run, &plan, "Queued to continue the stopped unit").await
 }
 
 /// A unit with every unit that builds on it, directly or not.
-fn with_what_needs(units: &[(i32, &[i32])], unit: i32) -> Vec<i32> {
+pub(crate) fn with_what_needs(units: &[(i32, &[i32])], unit: i32) -> Vec<i32> {
     let mut out = vec![unit];
     while let Some((next, _)) = units
         .iter()

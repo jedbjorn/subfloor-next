@@ -185,7 +185,11 @@ async fn fingerprint(
         // them can still be undone.
         let row = if t.name == "decisions" {
             "CASE WHEN stream_id IS NULL AND NOT later AND later_changed IS NULL AND NOT memory AND NOT positive AND NOT rejected
-                THEN to_jsonb(t)-ARRAY['stream_id','later','later_changed','memory','memory_feature','impact','deferred','feedback_at','sources','positive','rejected'] ELSE to_jsonb(t) END"
+                    AND read_as IS NULL AND NOT by_hand AND revision=1 AND retired_why IS NULL AND replaced_by IS NULL
+                    AND made_on IS NULL AND distil IS NULL AND distilled_from IS NULL
+                THEN to_jsonb(t)-ARRAY['stream_id','later','later_changed','memory','memory_feature','impact','deferred','feedback_at','sources','positive','rejected',
+                    'read_as','by_hand','revision','retired_why','replaced_by','retired_at','made_on',
+                    'distil','distil_from','distil_why','distilled_from'] ELSE to_jsonb(t) END"
         } else if t.name == "flags" {
             // The same for a flag of ordinary priority, and for one nobody filed.
             "to_jsonb(t)-CASE WHEN priority='medium' THEN ARRAY['priority'] ELSE '{}' END

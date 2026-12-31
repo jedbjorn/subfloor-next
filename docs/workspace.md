@@ -128,7 +128,7 @@ Only you can open the files you send. **Keep a copy of anything you need later.*
 
 The server removes temporary working copies, including extracted PDF text, when a turn ends, fails or stops. If the server exits unexpectedly, it clears those copies at startup before work resumes.
 
-Closing deletes sent attachments and their previews, except for redlines attached to a spec. The original messages keep each filename marked **Deleted**. Old download links stop working. A closed chat can still be **Current**. Select it in history and write your next message to continue. Closing leaves your draft, compatible session and [worktree retention](delivery.md#worktrees-go-by-themselves) unchanged.
+Closing normally deletes sent attachments and their previews, except for redlines attached to a spec. At a [usage-limit fallback offer](models.md#usage-reserve), **Close** and **Close chat** pause the turn and keep the files instead. The original messages keep each filename marked **Deleted**. Old download links stop working. A closed chat can still be **Current**. Select it in history and write your next message to continue. Closing leaves your draft, compatible session and [worktree retention](delivery.md#worktrees-go-by-themselves) unchanged.
 
 Unsent uploads expire after seven days. Generated outputs keep their [own expiry](delivery.md#keep-a-finished-output). Existing inactive chats keep their files on upgrade until you use or close the chat.
 
@@ -164,15 +164,15 @@ Choose **Local** to check work on the server, or use an assigned dev machine. A 
 
 A project is personal until you add another member. A project admin can invite a specific account in **Settings → Members**. The invited person joins through **Project invitations**. Follow the [connection steps](tailscale.md#2-connect-people-to-the-server) if they cannot reach the server.
 
-Members share project knowledge and can run work with their own account. Chat history, personal preferences, model choices and personal output links stay private. A project admin manages membership, decisions, skills and assigned dev targets. The server owner manages the machines used across projects. Repository permissions still determine who can merge releases.
+Members share project knowledge and can run work with their own account. Chat history, preferences, model choices and personal output links stay private. Each member's [decisions](#decisions-and-documents) are their own. A project admin manages membership, project rules, skills and assigned dev targets. The server owner manages the machines used across projects. Repository permissions still determine who can merge releases.
 
 ### What teammates see
 
-- **Who decided.** Each decision names the person and the date, and the admin who accepted it when that was someone else. Decisions from a v1 import say **From v1**.
+- **Who decided.** You read a teammate's decision lines on **Decisions** and on a feature's card, each with its owner's name and the date, read-only. What they said behind a line, and their preferences, you never see. Decisions from a v1 import say **From v1**. See [who reads what](#who-reads-what).
 - **Who changed a record last.** Features, specs, docs and flags show the person and the time, streams who added them, and a document's **History** names each revision. A change an agent made in someone's chat is theirs, such as **ana@example.com via PLN**. Records last changed before this was kept name nobody.
 - **What is in progress.** **Roadmap** lists teammates' open Builds, mini-sprints and sprints: the person, the linked feature, the stage and when it started. The feature shows them too. Work without a feature says only its kind.
 
-Agents read the same: who decided and when on every turn, who changed a record when they look it up, and teammates' open work when PLN or ADM starts to plan.
+Agents read who changed a record when they look it up, and teammates' open work when PLN or ADM starts to plan. An agent is given its own person's decisions only. It can look up a teammate's lines by name.
 
 Nobody sees a teammate's prompts, answers, chat titles or progress messages, and neither do their agents. A project with one member shows no names. Someone removed from the project sees none of this any more, and what they recorded keeps their name.
 
@@ -186,32 +186,126 @@ An agent can propose a rule. It counts once an admin saves it. A new rule says n
 
 ## Decisions and documents
 
-Tell the agent what you’ve settled in chat. With Jev enabled, the agent looks for choices that would change how someone works a month from now. A new approach, requirement, prohibition, constraint or strong preference can qualify. Tasks, tentative ideas, bugs and one-off instructions stay out. Keep implementation details and acceptance checks in the spec.
+Tell the agent what you’ve settled in chat. It records a choice that would change how someone works a month from now: a new approach, a requirement, a prohibition, a constraint or a strong stance. The entry is in force at once and it is yours. Nobody approves it, nothing scores it before it counts and nothing drops it. Tasks, tentative ideas, bugs and one-off instructions stay out. Keep implementation details and acceptance checks in the spec.
 
-| What you say | Where it applies |
+| What you say | What is recorded |
 |---|---|
-| “All exports must work offline.” | The project |
-| “For the invoice export, always round only the final total.” | That feature |
-| “I prefer short answers unless I ask for details.” | Your login across projects on this server |
-| “Give me a short answer this time.” | This reply only |
+| “All exports must work offline.” | A decision for the whole project |
+| “For the invoice export, always round only the final total.” | A decision in the stream of this chat's feature |
+| “I prefer short answers unless I ask for details.” | A preference for this project. Say “everywhere” and it is global |
+| “Give me a short answer this time.” | Nothing. It is for this reply only |
 
-The server owner can enable **Global settings → Server → Decisions → Use Jev for decisions and preferences** and add a global TypeSafe key in the [Vault](#token-vault). TypeSafe receives the proposed statement, your words and nearby chat context, its scope including the feature name when relevant, current items and recent feedback in that scope. Subfloor checks the source against your messages and screens for secrets before sending. Model calls can incur charges. If scoring is off or unavailable, chat continues without saving the new item.
+One line appears under the reply: **Decision recorded**, **Project preference recorded** or **Global preference recorded**. For a project preference the agent says in one sentence that it can hold in all your projects if you say so. It never asks for a confirmation.
 
-### Review and combine decisions
+Open the line to see the entry as it is now: its text, where it holds, **from Feature #N** when it was made on a card, its related streams, its mark if it has one, and **What you said**. You can [change it in place](#change-or-retire-an-entry).
 
-- **Shared decisions** need a project admin’s approval. A member sees **Decision submitted**. An admin can **Approve**, **Reject** or **Defer** a proposal in their own chat. **Defer** leaves it under **Decisions → Proposed** with other members’ proposals. You can keep working either way. Approval puts the decision into effect and the chat shows **Decision logged**.
-- **Private preferences** take effect automatically. Chat shows **Preference logged**. Open **Decisions → My preferences** to see yours. Your preferences leave project rules and settings unchanged.
-- **Feedback is optional.** On **Decisions**, admins can mark an active shared decision **Useful** or **Reject** it. You can do the same for your own preferences. Rejecting a current item retires it immediately. Jev uses recent feedback to judge future submissions. To change the wording, tell the agent what changed in chat.
+An entry has two parts. The line is what the agent understood, at most 280 characters, in its words or yours. The evidence is your own messages of that turn, which the app attaches by itself. The agent picks no words of yours and nothing compares wording. A chat where you have said nothing records nothing. In a sprint or mini-sprint your live updates and answers to questions count as what you said. The request that launched the work does not.
 
-The same setting lets Jev question new additions from the first review. TypeSafe receives DEV’s reasons, paths and first comments from similar files, and project and feature decisions with your available source messages. For additions Jev questions, it also receives REV’s case and replies once. REV decides. The host discards the candidate list.
+### Kinds and places
 
-From review round 3, Jev can also advise REV on timing. TypeSafe receives the findings, requirements, spec, project and feature decisions, your own available source messages and earlier accepted steers in this project, check and Live drive results, DEV’s report and review history. It also learns which files a finding names outside the change. The host checks for secrets first. Only REV decides what to fix.
+| Kind | Place | Reaches |
+|---|---|---|
+| Decision | One stream | Your work on every feature of that stream, also after the feature it was made on has shipped |
+| Decision | Related to another stream | Your work in that stream too, listed there as **from Stream #N** |
+| Decision | Whole project | All your work in that project |
+| Preference | This project | Your chats and work in this project |
+| Preference | Global | Your chats and work in all your projects on this server |
 
-Jev checks each submission against the current items in its scope. It skips choices that add nothing or have low scores for lasting impact or accuracy. At 60% confidence or higher that a new choice changes an earlier one, the research model writes a single updated statement in one pass. It receives the affected statements and, where available, your own source messages with one message on either side. Other members’ private chats stay private.
+A decision takes the stream of the chat's card. The feature is kept as where it was made and decides nothing: move the card to another stream and the decision stays. In a chat with no card, or on a card without a stream, a decision holds for the whole project at once. Jev then places it in the stream it is about, or leaves it for the whole project.
 
-For example, “Archive finished chats” followed by “Keep unread results visible” could become “Archive finished chats only after all results have been read.” The originals stay current until the replacement takes effect. If the rewrite fails, they stay in place. A **Later** decision guides planning for future work.
+A decision never goes global. To have one hold in all your projects, turn it into a global preference. After a [stream is split](delivery.md#keep-roadmap-streams-specific), its decisions hold in each of its substreams.
 
-Each statement is at most 280 characters. Chat memory keeps up to 20 current decisions per project, 20 per feature and 20 private preferences per login. At capacity, a new independent item must outrank the lowest-impact item to displace it.
+Where entries differ, a stream's own decision holds over a related one, a related one over a whole-project one, and a project preference over a global one. Within a list the newer holds. For an agent, [project rules](#project-rules) come first, then the request and the spec, then decisions, then preferences as defaults.
+
+### What happens after an entry is recorded
+
+The entry is in force from the moment it is recorded. Only the background work on it waits: until three more of your turns have finished in that chat, or five minutes after the last turn when none follows. In a sprint your live updates and answers count as the turns. Entries recorded while the first one waits are worked on together, in order.
+
+Then Jev reads what you said before and after, and judges by intent, never by wording:
+
+- **Does the line say what you mean?** If not, the research model rewords it once and Jev checks it once more. A second miss leaves the entry as first recorded.
+- **How did you mean it?** Put off, for the case at hand only, or taken back in what followed. The entry stays on your list with the mark **Later**, **One case** or **Taken back**. It replaces nothing, and agents are told not to apply it.
+- **What does it do to your earlier entries in the same list?** A repeat goes and the earlier entry keeps its number. One that the new entry replaces whole is retired. Entries that belong together become one line. That line is checked against all of them. If the check fails twice, they stay separate.
+- **Where else does it hold?** A stream decision about the whole product becomes a whole-project one. Other streams it affects get it as a related decision.
+
+For example, “Prices in euros, without decimals” followed by “Show prices with two decimals” becomes one line that keeps the euros.
+
+A failure changes nothing: no key, no answer in time, an invalid answer or a line that does not fit leaves every entry as it was and in force. Nothing is retried by itself and nothing waits. If you edit an entry while the work on it runs, your edit stands and the result is dropped.
+
+Recording, changing or retiring an entry never stops a job, a build or a review and never ends a chat's session. A running chat is told only what changed for it, once, at the end of your next message.
+
+### The receipt
+
+When the engine changed something or set a mark, one line appears under a reply: **Decision updated** or **Preference updated**, with a count when there are several. Ignore it, open it or edit from it. Opened, it names each thing that was done, with the current text, **Edit** and **Undo**:
+
+| It reads | Undo |
+|---|---|
+| Reworded | The first line is back in force |
+| Combined | The originals are back and the combined line is retired |
+| Replaced | The old entry is back in force beside the new one |
+| Already recorded | The new entry is back in force |
+| Holds for the whole project | Back in its stream |
+| Placed in Stream #N | Back for the whole project, and it is not placed again |
+| Holds for Stream #N as well | The related marks are removed |
+| Distilled Decision #N into lines | The [long record](#long-records) is back as it was and its lines are retired |
+| Left the list | It is back and is not the next to leave |
+| Read as put off, for one case or taken back | **It stands** lifts the mark |
+
+Undo is your own edit in one click, not an approval. What it restores counts as written by hand, so the engine does not do the same again.
+
+After three more turns the receipt is under the newest reply of that chat. After the five minutes it is under the reply of your next turn in that project, in whichever chat that is; for a global preference, in any project. **Decisions → Recent changes** lists the receipts of the last 30 days, so none is lost when no turn follows. No receipt appears when nothing changed, and no model is ever sent one.
+
+### The limit
+
+Each list holds 20 entries: your decisions in one stream, the related decisions of one stream, your whole-project decisions, your project preferences and your global preferences. It is one number for all five. The server owner [sets it](admin.md#decisions-and-preferences-on-this-server) between 5 and 50.
+
+A new entry over the limit always stays. Another one leaves: an entry with a mark first, then the one that matters least by Jev's score, the oldest on a tie. From a related list only the related mark goes, and the decision stays in force in its own stream. Each one that leaves is named on a receipt and stays readable under **Retired**. **Undo** brings it back.
+
+The limit holds without Jev. With Jev off or without a key a new entry gets no score, and where nothing has a score the oldest entry leaves.
+
+### Change or retire an entry
+
+Only you change your entries. Open one under a reply or on **Decisions**. Each change is saved as made and in force at once:
+
+- **Text.** A decision gets a new number, and the earlier one stays readable as replaced.
+- **Kind and place.** One control offers a decision in a stream, a decision for the whole project, a preference for this project and a preference for all your projects.
+- **Related streams.** Add or remove one. Your choice stays and is not judged again.
+- **Mark.** Lift Later, One case or Taken back.
+- **Retire.** Out of force at once. It stays readable.
+
+An edit gets one pass of the engine, five minutes after your last edit of that entry, then it rests. What you wrote by hand is never reworded. A later statement can still replace it whole. A change of kind or place is never refused for lack of room.
+
+**Decisions** lists your decisions by whole project and by stream, and your preferences by this project and global. **Current**, **Retired** and **Imported from v1** filter the list. A retired entry says why it went and what replaced it. **How it is going** counts what the engine did and what you undid or corrected.
+
+### Long records
+
+A decision written directly with the [API or CLI](API.md#shared-project-records-and-environment), an accepted [v1 import](admin.md#transfer-v1-project-knowledge) and decisions from earlier releases can be longer than one line of 280 characters. A long record is in force as it is. The engine then distils it once: the research model writes what it rules as up to eight short lines, Jev checks each line against the record and that nothing it rules is missing, and the lines take its place. The record is retired and stays readable under its number as **Distilled into**, so specs and flags that cite it still resolve. Its lines show **Distilled from Decision #N** and are entries like any other from then on.
+
+Until then **Decisions** shows **Long, not distilled yet**. A record whose pass failed twice, or could not run, shows **Left as it is** with the reason: it needs more than eight lines, it is over 16,000 bytes, a line did not fit, a secret was found, there was no usable answer in time, or you edited it meanwhile. It stays in force. **Try again** starts one more pass, and so does an edit. **Undo** on a **Distilled** receipt brings the record back as it was and retires its lines.
+
+With Jev off, long records simply stay in force. Switching it on starts the oldest first, one at a time, after anything you just said. Your backlog in one project gives one receipt, when the last record there has had its pass.
+
+### Who reads what
+
+- **Your preferences** are read by you and by your agents. Nobody else reads them, ever.
+- **Your decision lines** are read by every member of the project, with your name, read-only, on **Decisions** and on a feature's card.
+- **What you said** behind an entry is shown to you only.
+- **Only you** edit, retire or move your entries.
+- **Agents follow their own person's entries.** A chat, a Build, a sprint step, a review and a live check are given the entries of the person they run for, and nobody else's. An agent can look up a teammate's decision lines. They carry the owner's name and are marked as not its own person's: reference, unless the request or the spec cites them.
+
+**In a team, what must bind everyone is a [project rule](#project-rules).** A decision that every member's agents followed in an earlier release is now its owner's: the person who accepted it, else who wrote it. Teammates read it by name and their agents are no longer given it. An agent can propose a rule and an admin saves it. In a project with one person nothing changes.
+
+If you leave a project you keep your entries. They are given to nobody while you have no access.
+
+### Jev and TypeSafe
+
+The server owner enables **Global settings → Server → Decisions → Use Jev for decisions and preferences** and adds a global TypeSafe key in the [Vault](#token-vault). With the switch off or no key, entries are recorded and in force all the same, and the limit holds. Nothing is reworded, combined, marked, placed or distilled.
+
+For an entry TypeSafe receives its line, kind and place, the title of the feature it was made on, your own messages of that turn, up to three turns before and after it with the start or end of the agent's replies, your current entries in the same list each with your own messages behind it, and the names, purposes and card titles of the project's streams. For a long record it receives the record. Requests hold nothing of a teammate's. The host screens each one for secrets before sending. Rewording, combining and distilling run on your research model. Model calls can incur charges.
+
+The same setting lets Jev question new additions from the first review. TypeSafe receives DEV’s reasons, paths and first comments from similar files, and the decisions of the person the review runs for with their available source messages. For additions Jev questions, it also receives REV’s case and replies once. REV decides. The host discards the candidate list.
+
+From review round 3, Jev can also advise REV on timing. TypeSafe receives the findings, requirements, spec, that person's decisions, their own available source messages and earlier accepted steers in this project, check and Live drive results, DEV’s report and review history. It also learns which files a finding names outside the change. The host checks for secrets first. Only REV decides what to fix.
 
 ### Share a document
 
@@ -219,9 +313,11 @@ Use **Save to Docs** to share a selected answer or Markdown output. Read the tex
 
 ## What agents read and change
 
-Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions with their status, flags and concluded sprint reports. A proposed decision reads as a proposal, never as a rule. They read who decided or changed a record, and never another member's chat. Other projects stay out of reach.
+Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions, flags and concluded sprint reports. It reads its own person's decisions and preferences in every state, and teammates' decision lines with the owner's name, [marked as not its person's](#who-reads-what). A proposal from a v1 import reads as a proposal, never as in force. They read who decided or changed a record, and never another member's chat or preferences. Other projects stay out of reach.
 
-In an Ask, Build or Sprint the agent can update project records with your permissions. It can open and update [flags](#flags), move the card it is working on, add a card, save a document you requested and capture [decisions and preferences](#decisions-and-documents). Changes appear under the turn. No agent can approve a shared decision. In an Ask, changes beyond flags and memory require your request. Frozen specs stay read-only. In a reviewed Build or Team sprint, agents only read records and the host records findings.
+A fresh session starts with the project rules, then its person's decisions for the stream of its feature, the related ones, the whole-project ones, and their project and global preferences. A chat with no card gets no stream lists and looks them up.
+
+In an Ask, Build or Sprint the agent can update project records with your permissions. It can open and update [flags](#flags), move the card it is working on, add a card, save a document you requested and capture [decisions and preferences](#decisions-and-documents). Changes appear under the turn. In an Ask, changes beyond flags, decisions and preferences require your request. Frozen specs stay read-only. In a reviewed Build or Team sprint, agents only read records and the host records findings. One exception: a step records a decision or preference when you settle it in a live update or an answer.
 
 ### Flags
 

@@ -113,12 +113,15 @@ static SLOTS: LazyLock<Semaphore> =
     LazyLock::new(|| Semaphore::new(crate::scheduler::settings().checks));
 
 pub(super) async fn poll(app: &App) -> sqlx::Result<()> {
-    let due = sqlx::query_as::<_, (Uuid, i64, bool)>(
-        "SELECT b.machine_id,b.revision,b.state='idle' FROM test_boxes b JOIN box_pool p USING(machine_id)
+    let due = sqlx::query_as::<_, (Uuid, i64, bool, Option<i32>)>(
+        "SELECT b.machine_id,b.revision,b.state='idle',(b.look->>'retry_minutes')::int FROM test_boxes b JOIN box_pool p USING(machine_id)
          LEFT JOIN box_repairs r ON r.machine_id=b.machine_id AND r.revision=b.revision
          WHERE b.live AND NOT p.paused AND b.operation IS NULL
            AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
            AND ((b.state='idle' AND b.upkeep IS NOT NULL) OR
+             (b.state='needs_look' AND b.reset='rolling' AND NOT b.look ? 'devops'
+               AND b.look->>'reason' IN ('changes','unreachable')
+               AND (b.look->>'at')::bigint + 60*(b.look->>'retry_minutes')::int <= extract(epoch FROM now())) OR
              (b.state='needs_look' AND b.look->>'reason' IN ('access','setup','capability')
                AND NOT b.look ? 'devops' AND b.look->>'ending' IS NULL
                AND (r.machine_id IS NULL OR r.observed_at IS NULL OR r.next_probe<=now() AND b.online)))
@@ -126,7 +129,7 @@ pub(super) async fn poll(app: &App) -> sqlx::Result<()> {
     )
     .fetch_all(&app.db)
     .await?;
-    for (machine, revision, scheduled) in due {
+    for (machine, revision, scheduled, retry) in due {
         let Ok(slot) = SLOTS.try_acquire() else { break };
         let reserved = if scheduled {
             manage::reserve(app, machine).await
@@ -140,10 +143,45 @@ pub(super) async fn poll(app: &App) -> sqlx::Result<()> {
         let app = app.clone();
         tokio::spawn(async move {
             let _slot = slot;
+            if let Some(minutes) = retry {
+                if let Err(e) = recheck_return(&app, &claim, revision, minutes).await {
+                    eprintln!("Could not recheck returned test box: {}", e.1);
+                }
+                return;
+            }
             if let Err(e) = recover(&app, &claim).await {
                 eprintln!("Could not finish test box setup: {e}");
             }
         });
+    }
+    Ok(())
+}
+
+/// Consume a scheduled observation before connecting. A lost connection
+/// or a restart must not loop on the same slot. Never run setup on residue.
+async fn recheck_return(
+    app: &App,
+    claim: &lease::Claim,
+    revision: i64,
+    minutes: i32,
+) -> crate::Api<()> {
+    let stopped = sqlx::query_scalar::<_, bool>(
+        "UPDATE test_boxes SET look=CASE $3::int
+             WHEN 1 THEN look || jsonb_build_object('retry_minutes',5)
+             WHEN 5 THEN look || jsonb_build_object('retry_minutes',15)
+             ELSE look - 'retry_minutes' END
+         WHERE machine_id=$1 AND revision=$2 AND live AND state='needs_look' AND reset='rolling'
+           AND NOT look ? 'devops' AND look->>'reason' IN ('changes','unreachable')
+           AND (look->>'retry_minutes')::int=$3
+         RETURNING look->>'ending'='run_ended'",
+    )
+    .bind(claim.0)
+    .bind(revision)
+    .bind(minutes)
+    .fetch_optional(&app.db)
+    .await?;
+    if let Some(stopped) = stopped {
+        manage::recheck_guest(app, claim, revision, true, !stopped).await?;
     }
     Ok(())
 }

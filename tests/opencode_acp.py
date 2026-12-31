@@ -1112,6 +1112,10 @@ while True:
     if "NOTE {" in request:
         fixture_position.remember(request, DATA, session)
     answer = fixture_position.goes_on(whole, request, lead_call) or fixture_position.late(request, lead_call) or answer
+    if "BOARD_ANSWER" in request:
+        message(f"token={uuid.uuid4()}/failed/1234567890\n")
+        for _ in range(39):
+            message("more ")
     message(answer)
     usage = {"inputTokens": 125, "outputTokens": 9, "totalTokens": 134, "other": key}
     if "cached usage" in request:

@@ -245,6 +245,10 @@ def exercise(h, project, fresh):
     assert count("kind<>'ask'") == 1
     assert "launch form" in start(two, kind="ask", status=400)["error"]
     assert "replaced" in start(two, status=409, proposal=str(uuid.uuid4()))["error"]
+    # Entries the person records, replaces and retires while the form is open leave it as it is: it starts.
+    rounding = api(path + "/decisions", {"body": "Totals round half up."})
+    api(path + "/decisions", {"body": "Totals round half even.", "supersedes": rounding["id"]})
+    api(f"entries/{api(path + '/decisions', {'body': 'Invoices show the tax line.'})['id']}/retire", {"revision": 1})
     built = start(two)
     row = next(r for r in chat(two["conversation_id"]) if r["id"] == two["id"])
     launched = row["launch"]["launched"]

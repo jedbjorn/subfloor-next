@@ -43,7 +43,7 @@ def check(host, root):
     def everything(pid):
         ledger = sql(f"""SELECT md5(string_agg(l::text||coalesce(n::text,''),'' ORDER BY l.kind,l.source_id)) FROM legacy_items l
             JOIN legacy_imports i ON i.id=l.import_id LEFT JOIN legacy_numbers n USING(import_id,kind,source_id) WHERE i.project_id='{pid}'""")
-        return [ledger, *(rows(t, pid) for t in (*TABLES, "decisions", "decision_submissions", "legacy_imports"))]
+        return [ledger, *(rows(t, pid) for t in (*TABLES, "decisions", "entry_jobs", "legacy_imports"))]
 
     def left(pid):
         found = sql(f"""SELECT coalesce(string_agg(l.source_id::text,',' ORDER BY l.source_id),'') FROM decisions d
@@ -71,11 +71,11 @@ def check(host, root):
     sql(f"UPDATE decisions SET status='obsolete' WHERE id='{ruling(7)}'")
     own = call(url + "/decisions", {"body": "Our own rule."})["id"]
     replacement = call(url + "/decisions", {"body": "Our own replacement.", "supersedes": ruling(2)})["id"]
-    # Jev's history: one turned down, and one that repeated an imported ruling.
-    refused = sql(f"INSERT INTO decisions(project_id,author,body,status) VALUES('{pid}','local','Our own, refused.','obsolete') RETURNING id").split()[0]
-    sql(f"""INSERT INTO decision_submissions(project_id,login,body,decision_id,relation,refers_to,unjudged,outcome,ended) VALUES
-        ('{pid}','local','Our own, refused.','{refused}','new',NULL,'off','asked','refused'),
-        ('{pid}','local','Made-up rule 8.',NULL,'same','{ruling(8)}',NULL,'same',NULL)""")
+    # What the engine left: one of ours that left its list, and one that repeated an imported ruling.
+    refused = sql(f"""INSERT INTO decisions(project_id,author,body,status,memory,retired_why)
+                      VALUES('{pid}','local','Our own, refused.','obsolete',true,'limit') RETURNING id""").split()[0]
+    repeated = sql(f"""INSERT INTO decisions(project_id,author,body,status,memory,retired_why,replaced_by)
+                       VALUES('{pid}','local','Made-up rule 8.','superseded',true,'repeat','{ruling(8)}') RETURNING id""").split()[0]
     sql(f"INSERT INTO conversations(project_id,owner_login,title,role) VALUES('{pid}','local','Build it','DEV')")
     call(url + "/members", {"login": host.USER, "role": "admin"})
     invitation = call("state", remote=host.USER)["invitations"][0]
@@ -91,7 +91,7 @@ def check(host, root):
     assert agent.returncode == 1 and "403" in agent.stderr, agent.stderr
     shown = cli("clear-v1-decisions", pid)
     assert "19 untouched decisions from v1 would go, 18 proposed and 1 superseded." in shown, shown
-    assert "Kept: 5 from v1" in shown and "and 3 made in Next" in shown, shown
+    assert "Kept: 5 from v1" in shown and "and 4 made in Next" in shown, shown
     assert "feature link of 19 decisions" in shown and '"V1 decision #25"' in shown, shown
     token = re.search(r"--confirm ([0-9a-f]{64})", shown).group(1)
     preview = call(path, {})
@@ -113,20 +113,20 @@ def check(host, root):
     done = cli("clear-v1-decisions", pid, "--confirm", token)
     assert "18 untouched decisions from v1 removed, 17 proposed and 1 superseded." in done and "Kept: 6 from v1" in done, done
     assert left(pid) == [2, 5, 6, 7, 8, 10]
-    assert {own, replacement, refused} <= set(sql(f"SELECT id FROM decisions WHERE project_id='{pid}'").split())
+    assert {own, replacement, refused, repeated} <= set(sql(f"SELECT id FROM decisions WHERE project_id='{pid}'").split())
     after = everything(pid)
     assert after[1:len(TABLES) + 1] == before[1:len(TABLES) + 1], "everything else from the import stays"
-    assert rows("decision_submissions", pid) == before[-2]
+    assert after[-2] == before[-2]
     assert call(url + "/plan") == plan
     assert everything(other) == beside
-    assert sql(f"SELECT count(*) FROM decision_numbers WHERE project_id='{pid}'") == "9"
+    assert sql(f"SELECT count(*) FROM decision_numbers WHERE project_id='{pid}'") == "10"
     receipt = call(f"{url}/legacy/report")["receipt"]
     gone = next(i for i in receipt["items"] if i["kind"] == "decision" and i["source_id"] == 9)
     assert gone["title"] == "Removed in Next" and "next" not in gone
     assert "no untouched decisions" in cli("clear-v1-decisions", pid) and call(path, {})["token"] is None
     call(path, {"confirm": token}, status=409)
     call(f"decisions/{ruling(8)}/accept", {})
-    print("✓ Clean slate: preview, exactly the untouched imported decisions, touched, own and other projects' stay, Jev's history, owner only", flush=True)
+    print("✓ Clean slate: preview, exactly the untouched imported decisions, touched, own and other projects' stay, what a repeat was retired into, owner only", flush=True)
 
     # ---- A newer export brings what is new, and none of them back
     shown = cli("import-v1", pid, files / "newer.json")

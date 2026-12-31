@@ -344,3 +344,157 @@ fn fleet_operations_take_only_handles_listed_names_and_fixed_words() {
         assert!(parse(malformed).is_err(), "{malformed}");
     }
 }
+
+#[tokio::test]
+async fn project_ops_waits_for_the_machine_without_holding_the_project() {
+    use crate::{Config, connections::Access, test_db::Cluster};
+    use clap::Parser;
+    use std::sync::Arc;
+    use tokio::time::{Duration, sleep, timeout};
+
+    let Some(cluster) = Cluster::start() else {
+        eprintln!("operation test skipped: PostgreSQL server tools are not installed");
+        return;
+    };
+    let app = App {
+        cfg: Arc::new(Config::parse_from(["subfloord", "--state", "/nonexistent"])),
+        db: cluster.pool("postgres").await,
+        events: tokio::sync::broadcast::channel(4).0,
+        input: Arc::default(),
+        permissions: watch::channel(()).0,
+        markdown: Arc::default(),
+        access: Arc::new(std::sync::RwLock::new(Access {
+            owner: LOCAL.into(),
+            host: None,
+            port: None,
+            operators: false,
+        })),
+        harness: Arc::default(),
+    };
+    sqlx::migrate!().run(&app.db).await.unwrap();
+    sqlx::raw_sql("INSERT INTO operators(login) VALUES('admin@example.test') ON CONFLICT DO NOTHING;
+        INSERT INTO projects(path,name,mode,dev,verify) VALUES('/nonexistent','one','small','Local','');
+        INSERT INTO project_environments(project_id,machine_id) SELECT id,machine_id FROM projects;
+        INSERT INTO members(project_id,login,role) SELECT id,'admin@example.test','admin' FROM projects;
+        INSERT INTO conversations(project_id,owner_login,title,role) SELECT id,'admin@example.test','Check','OPS' FROM projects")
+        .execute(&app.db).await.unwrap();
+    let run = sqlx::query_scalar("INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,setup_grant,machine_id,environment_revision)
+        SELECT c.id,'ask','Check','running','Local','',m.grant_id,p.machine_id,p.environment_revision
+        FROM conversations c JOIN members m USING(project_id) JOIN projects p ON p.id=c.project_id RETURNING id")
+        .fetch_one(&app.db).await.unwrap();
+    let view = snapshot(&app, run, false).await.unwrap();
+    assert!(view.inventory.iter().any(|c| c.handle == "local"));
+    let reply =
+        json!({"version":1,"turn":view.turn,"operation":{"action":"wait","target":"local"}})
+            .to_string();
+    let mut reading = app.db.begin().await.unwrap();
+    sqlx::query("SELECT id FROM dev_machines WHERE kind='local' FOR UPDATE")
+        .execute(&mut *reading)
+        .await
+        .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *reading)
+        .await
+        .unwrap();
+    let finish_reading = async {
+        // setup::save already holds the machine when it updates projects.
+        timeout(Duration::from_secs(2), async {
+            while !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM pg_stat_activity
+                WHERE $1=ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(pid)
+            .fetch_one(&app.db)
+            .await
+            .unwrap()
+            {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        sqlx::query("SELECT id FROM projects FOR UPDATE NOWAIT")
+            .execute(&mut *reading)
+            .await
+            .expect("DevOps locked the project before the machine");
+        sqlx::query("UPDATE projects SET environment_revision=environment_revision+1")
+            .execute(&mut *reading)
+            .await
+            .unwrap();
+        reading.commit().await.unwrap();
+    };
+    let mut ledger = Ledger::default();
+    let (_stop, rx) = watch::channel(false);
+    let (result, ()) = tokio::join!(step(&app, view, &reply, rx, &mut ledger), finish_reading);
+    assert!(
+        matches!(result.unwrap(), Next::Applied),
+        "{}",
+        ledger.receipts()
+    );
+
+    let view = snapshot(&app, run, true).await.unwrap();
+    let mut local = view
+        .inventory
+        .into_iter()
+        .find(|c| c.handle == "local")
+        .unwrap();
+    let mut session = Session {
+        app: &app,
+        run,
+        login: view.login,
+        who: view.who,
+        asked: view.asked,
+        project: view.project,
+        request: None,
+        stop: _stop.subscribe(),
+        taken: true,
+        started: true,
+        retried: false,
+        loopback: false,
+        earlier: ledger.receipts,
+        answer: String::new(),
+    };
+    // A command still owns this assignment, but not the old settings.
+    let edit = "UPDATE projects SET environment_revision=environment_revision+1;
+        UPDATE project_environments SET revision=revision+1,verify='make edited'";
+    sqlx::raw_sql(edit).execute(&app.db).await.unwrap();
+    session
+        .guarded(&local, async {
+            sleep(Duration::from_millis(450)).await;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut next = saved();
+    let change = proposal(json!({"live_drive":"make smoke"}));
+    session
+        .settings_tx(&mut local, &change, &mut next)
+        .await
+        .unwrap()
+        .commit()
+        .await
+        .unwrap();
+    assert_eq!(next.verify, "make edited");
+    assert_eq!(next.live_drive, "make smoke");
+    sqlx::raw_sql(edit).execute(&app.db).await.unwrap();
+    assert_eq!(
+        session
+            .settings_tx(&mut local, &change, &mut next)
+            .await
+            .unwrap_err()
+            .1,
+        SETTINGS_MOVED
+    );
+
+    sqlx::query("UPDATE members SET role='user'")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let stopped = session.guarded(&local, std::future::pending::<Api<()>>());
+    assert!(
+        timeout(Duration::from_secs(2), stopped)
+            .await
+            .unwrap()
+            .is_err()
+    );
+}

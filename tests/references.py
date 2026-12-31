@@ -94,7 +94,10 @@ def exercise(h, project, fresh):
     assert "deliver-sprint" not in prompt["skills"]
     assert not any(term in prompt["answer"] for term in ("PRIVATE_OTHER_", "RETIRED_"))
     cid = prompt["conversation_id"]
-    proposal = api(decisions, {"body": "Use cents", "supersedes": first["id"]}, remote=user)
+    # A proposal to replace it, as a v1 import leaves one. Nothing else waits for an approval.
+    seeded = sql(f"""INSERT INTO decisions(project_id,author,body,status,supersedes)
+                     VALUES('{pid}','{user}','Use cents','proposed','{first['id']}') RETURNING id""").split()[0]
+    proposal = {"ok": True, "id": seeded, "number": 2, "title": "Use cents"}
     pending, = [v for v in active() if v["id"] == proposal["id"]]
     assert pending["replaces"] == [summary(first)] and pending["number"] == 2
     resumed = turn(conversation_id=cid)
@@ -104,16 +107,26 @@ def exercise(h, project, fresh):
     accepted = api("decisions/" + proposal["id"] + "/accept", {})
     assert accepted == proposal
     assert current("features", feature)["decision_refs"] == [summary(accepted)]
+    # The chat keeps its session and is told the difference, once, at the
+    # end. Nothing it was sent before comes again.
     updated = turn(conversation_id=cid)
-    assert updated["context_stats"]["resumed"] and "Use cents" not in updated["answer"]
-    assert sql(f"SELECT count(DISTINCT session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
+    assert updated["context_stats"]["resumed"], updated["context_stats"]
+    assert "In place of Decision #1, whole-project decision: Decision #2 · Use cents" in updated["answer"], updated["answer"]
+    assert all(term not in updated["answer"] for term in ("Subfloor. Role", "Use the configured precision.",
+                                                          "Current project decisions"))
+    again = turn(conversation_id=cid)
+    assert again["context_stats"]["resumed"] and "Use cents" not in again["answer"]
     once = api(decisions, {"body": "Use cents"})
     extra = turn(conversation_id=cid)
-    assert extra["context_stats"]["resumed"] and "Use cents" not in extra["answer"]
+    assert extra["context_stats"]["resumed"]
+    assert f"- New whole-project decision: Decision #{once['number']} · Use cents" in extra["answer"], extra["answer"]
+    assert "Decision #2" not in extra["answer"] and "Use cents" not in turn(conversation_id=cid)["answer"]
+    assert sql(f"SELECT count(DISTINCT session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
     fresh = turn(**link)["answer"]
     assert "Decision #2 · Use cents" in fresh and f"Decision #{once['number']} · Use cents" in fresh
     assert "Keep fractions" not in fresh
-    print("✓ Replacing and adding decisions preserve the native chat. A new chat gets both current decisions.", flush=True)
+    print("✓ Replacing and adding decisions preserve the native chat, which is told each difference once. "
+          "A new chat gets both current decisions.", flush=True)
 
     ruling = "### \u202eTax\u2069\tthreshold " + "😀" * 100 + "\r\nUse gross sales"
     long = api(decisions, {"body": ruling})

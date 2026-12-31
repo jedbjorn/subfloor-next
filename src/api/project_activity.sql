@@ -6,8 +6,11 @@ WITH facts AS MATERIALIZED (
     SELECT project_id,state,role,lane,detail,stage,created_at,source_id::text AS source
     FROM facts
     UNION ALL
-    -- Keep Check in's latest-turn rule and its per-failure dismissal.
-    SELECT i.project_id,'failed',i.role,coalesce(r.lane,c.lane),i.status,NULL,i.updated_at,i.id::text
+    -- Close clears the timer, so work_activity no longer supplies the pause.
+    -- Keep Check in's latest-turn and dismissal rules.
+    SELECT i.project_id,CASE WHEN r.limited->>'choice'='close' THEN 'paused' ELSE 'failed' END,
+           i.role,coalesce(r.lane,c.lane),CASE WHEN r.limited->>'choice'='close' THEN i.kind ELSE i.status END,
+           NULL,i.updated_at,i.id::text
     FROM check_in i JOIN runs r ON r.id=i.id JOIN conversations c ON c.id=i.conversation_id
     WHERE i.owner_login=$1 AND i.project_id IS NOT NULL AND i.role<>'OPS'
       AND i.status IN ('failed','blocked') AND i.question IS NULL

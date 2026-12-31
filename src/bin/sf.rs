@@ -348,12 +348,20 @@ enum Action {
         #[arg(long,value_parser=clap::value_parser!(u8).range(1..=10))]
         unit: Option<u8>,
     },
-    /// Publish or propose a project decision
+    /// Record a project decision of your own, in force at once
     Decide {
         project: Uuid,
         body: String,
         #[arg(long)]
         supersedes: Option<Uuid>,
+    },
+    /// Send the fixture cases for decisions and preferences to Jev with the
+    /// key this server holds, and print how each answer is read (server owner).
+    /// Without --yes it only says how many requests that is
+    JevCases {
+        /// Send the requests
+        #[arg(long)]
+        yes: bool,
     },
     /// Invite a trusted operator, change their project role or revoke access
     Member {
@@ -1031,6 +1039,23 @@ async fn main() -> Result<()> {
         } => client
             .post(format!("{base}/projects/{project}/decisions"))
             .json(&json!({"body":body,"supersedes":supersedes})),
+        Action::JevCases { yes } => {
+            let asked = client
+                .post(format!("{base}/server/decisions/cases"))
+                .timeout(Duration::from_secs(900))
+                .json(&json!({"yes":yes}));
+            let answer = request(asked).await?.json::<Value>().await?;
+            let requests = &answer["requests"];
+            if answer["sent"] != true {
+                println!(
+                    "This sends {requests} requests to Jev with the key this server holds. They hold fixture text only. Nothing was sent. Run it again with --yes to send them."
+                );
+                return Ok(());
+            }
+            print!("{}", answer["table"].as_str().unwrap_or_default());
+            println!("\n{} of {requests} requests read as expected.", answer["as_expected"]);
+            return Ok(());
+        }
         Action::Member {
             project,
             login,

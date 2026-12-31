@@ -19,14 +19,6 @@ pub(crate) fn owner(app: &App) -> String {
     }
 }
 
-pub(crate) fn name(app: &App, login: &str) -> String {
-    if login == LOCAL {
-        owner(app)
-    } else {
-        login.to_owned()
-    }
-}
-
 /// Name whose change this transaction makes, and the role whose chat it
 /// came from. Every planning record it writes keeps both.
 pub(crate) async fn acting(
@@ -150,30 +142,10 @@ pub(crate) async fn on_feature(
     })
 }
 
-/// `alice` for alice@example.com, unless another listed name starts so too.
-/// Decisions are read on every turn, so their names stay short.
-pub(crate) fn short<'a>(name: &'a str, all: &[&str]) -> &'a str {
-    let Some((lead, _)) = name.split_once('@') else {
-        return name;
-    };
-    let shared = all
-        .iter()
-        .any(|other| *other != name && other.split('@').next() == Some(lead));
-    if shared { name } else { lead }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn names_shorten_only_while_they_stay_apart() {
-        let all = ["ana@example.com", "ben@example.com", "ana@example.org"];
-        assert_eq!(short(all[0], &all), "ana@example.com");
-        assert_eq!(short(all[1], &all), "ben");
-        assert_eq!(short("Server owner", &all), "Server owner");
-    }
 
     #[test]
     fn work_says_who_what_and_the_stage() {

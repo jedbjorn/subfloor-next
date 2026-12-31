@@ -138,6 +138,7 @@ def notes(h):
 def exercise(h, root):
     api, sql = h.request, h.sql
     ops = Ops(h)
+    fallback(h, ops)
     trust(h, ops)
     project = api("projects", {"name": "Calculator", "path": str(root), "verify": h.CHECK})
     path = root.parent / "fresh"
@@ -148,6 +149,44 @@ def exercise(h, root):
     box = boxes(h, ops, project, fresh)
     asked(h, ops, project, fresh, box)
     admins(h, ops, project, fresh, box)
+
+
+def fallback(h, ops, browser=False):
+    # This suite uses the host default. Give one existing chat the pair
+    # a DevOps role default would supply, without changing the others.
+    seed = ops.ask("Check the lead", "Ready.")
+    primary = {"provider": "claude", "model": "sonnet", "effort": "high"}
+    other = {"provider": "codex", "model": "standard", "effort": None}
+    policy = json.dumps({"primary": primary, "fallback": {**other, "allow_unknown": True}})
+    h.sql(f"UPDATE runs SET lead_policy='{policy}' WHERE id='{seed['id']}'")
+    prompt = "LIMIT_TURN What is running?"
+    ops.plan(prompt, "Nothing is running.")
+    cid = seed["conversation_id"]
+    closed = ops.send("LIMIT_TURN Pause this request", conversation_id=cid)
+    assert ops.wait(closed, "blocked")["limited"]["offer"] == other
+    if browser:
+        subprocess.run(["node", "tests/resume.mjs", str(h.port), "ops", cid, "Close"], check=True)
+    else:
+        h.request(f"runs/{closed['id']}/limit", {"choice": "close"})
+    left = ops.wait(closed, "blocked")
+    assert not left["resume_ms"] and left["limited"]["choice"] == "close"
+    assert h.sql(f"SELECT closed_at IS NULL FROM conversations WHERE id='{cid}'") == "t"
+    assert next(c for c in ops.page(cid)["conversations"] if c["id"] == cid)["paused"]
+    assert not ops.calls("LIMIT_TURN Pause this request")
+    # Still limited: sending again asks again.
+    run = ops.send(prompt, conversation_id=cid)
+    paused = ops.wait(run, "blocked")
+    assert paused["resume_ms"] and paused["limited"]["offer"] == other and not ops.calls(prompt)
+    if browser:
+        subprocess.run(["node", "tests/resume.mjs", str(h.port), "ops", cid, "Continue"], check=True)
+    else:
+        h.request(f"runs/{run['id']}/limit", {"choice": "continue", "pick": other})
+    done = ops.wait(run)
+    assert done["lead"] == other and done["route_reason"] == "switched by you" and len(ops.calls(prompt)) == 1
+    h.sql("UPDATE rate_windows SET reset_at=1 WHERE login='local'")
+    after = ops.ask("Keep going", "Still here.", conversation_id=cid)
+    assert after["model"] == "standard" and after["provider"] == "codex"
+    print("✓ DevOps sends nothing before Continue and stays on the chosen fallback after reset", flush=True)
 
 
 def trust(h, ops):
