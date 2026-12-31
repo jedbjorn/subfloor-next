@@ -166,6 +166,13 @@ const STARTS: &[Start] = &[
         "$ram-audit Start the audit now.",
     ),
     talk(
+        "test-audit",
+        "REV",
+        "Test Audit",
+        "$test-audit Start the audit now.",
+        "$test-audit Start the audit now.",
+    ),
+    talk(
         "flag-sweep",
         "ADM",
         "Flag sweep",
@@ -308,7 +315,10 @@ mod tests {
         // Each procedure has its card, and an audit names its skill.
         assert!((STARTERS.iter()).all(|s| available(s.key, s.role, true)));
         assert!(available("flag-sweep", "ADM", false) && !available("admin-work", "ADM", false));
-        assert!(!available("ram-audit", "ADM", true));
+        for key in ["data-leak-audit", "ram-audit", "test-audit"] {
+            assert!(available(key, "REV", false));
+            assert!(!available(key, "ADM", true));
+        }
         assert_eq!(start("ui-fix").map(|s| s.kind), Some("build"));
     }
 }

@@ -478,7 +478,7 @@ def browse(h, project, fresh):
         if spec:
             api(path + "/docs", {"title": title + " spec", "body": "Seven days.", "kind": "spec", "feature_id": feature})
     installed = {s["name"] for s in api(path + "/skills")["skills"]}
-    for name in ("data-leak-audit", "ram-audit", "flag-sweep"):
+    for name in ("data-leak-audit", "ram-audit", "test-audit", "flag-sweep"):
         if name not in installed:
             # Only here: the real ones ship with the binary.
             api(path + "/skills", {"name": name, "description": "Placeholder for the test.", "body": "PLACEHOLDER " + name,
@@ -498,7 +498,7 @@ def browse(h, project, fresh):
         'unspoken',r.unspoken,'feature',f.title,'title',c.title) ORDER BY r.created_at)
         FROM runs r JOIN conversations c ON c.id=r.conversation_id LEFT JOIN features f ON f.id=r.feature_id WHERE c.starter IS NOT NULL"""))
     found = {r["starter"]: r for r in rows}
-    for name, role in (("data-leak-audit", "REV"), ("ram-audit", "REV"), ("flag-sweep", "ADM")):
+    for name, role in (("data-leak-audit", "REV"), ("ram-audit", "REV"), ("test-audit", "REV"), ("flag-sweep", "ADM")):
         assert found[name]["role"] == role and name in found[name]["skills"] and found[name]["unspoken"], found[name]
     assert found["ui-fix"]["kind"] == "build" and found["start-sprint"]["feature"] == "Waitlist for full classes", found
     assert found["start-spec"]["skills"][-1] == "start-spec", found

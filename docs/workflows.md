@@ -261,7 +261,7 @@ Checks V11 V23 P09 P10
 2. PLN asks what would change the result, drafts a short spec and goes through it with you.
 3. Once you agree, say **go**. It starts from that message, and the reply shows what started, on which models, with **Cancel**. Nothing runs before that.
 4. DEV builds it in a new chat, REV reviews it, and PLN sums up the result and saves the spec and docs.
-5. Try the other cards: PLN writes a spec or starts a sprint on one that is ready. DEV fixes what you show it. REV audits data leaks or memory. ADM sweeps the flags, adds a machine or sets up the project.
+5. Try the other cards: PLN writes a spec or starts a sprint on one that is ready. DEV fixes what you show it. REV audits data leaks, memory or tests. ADM sweeps the flags, adds a machine or sets up the project.
 
 You can also ignore the cards and write. Drop, choose or paste a file. Chats can close automatically after work and outstanding actions finish. Save a copy first because closing deletes ordinary attachments and keeps their names. On a computer you can also open a picture an agent made, mark it up and choose **Add to chat**; open that redline to **Attach to spec**, and it stays until that work is done: the spec frozen or retired, or the feature shipped.
 

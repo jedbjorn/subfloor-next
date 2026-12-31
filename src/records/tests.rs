@@ -1186,10 +1186,29 @@ async fn bounded_and_paged(c: Case) {
     let r = read(&g, json!({"kind": "skill", "name": "configure-dev"})).await;
     assert!(!r.ok, "{r:?}");
     // The audits are for a person's own chat. A reviewed step has none of it.
-    for name in ["data-leak-audit", "ram-audit"] {
+    for name in ["data-leak-audit", "ram-audit", "test-audit"] {
         let args = json!({"kind": "skill", "name": name});
         assert!(read(&g, args.clone()).await.ok);
         assert!(!Turn::new(&g, false).call(READ, name, args).await.ok);
+    }
+    let opening = crate::starters::start("test-audit").unwrap().opening;
+    for (role, kind, prompt, expected) in [
+        ("REV", "ask", opening, true),
+        ("REV", "ask", "Review the change.", false),
+        ("REV", "sprint", opening, false),
+    ] {
+        let (skills, _, _) = crate::skills::context(
+            &c.app,
+            p,
+            ADMIN,
+            role,
+            kind,
+            prompt,
+            crate::skills::Purpose::Ordinary,
+        )
+        .await
+        .unwrap();
+        assert_eq!(skills.iter().any(|s| s == "test-audit"), expected);
     }
     let r = Turn::new(&g, false)
         .call(READ, "list", json!({"kind": "skill"}))

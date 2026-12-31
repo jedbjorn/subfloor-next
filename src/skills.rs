@@ -43,6 +43,7 @@ const BUILTINS: &[&str] = &[
     include_str!("../skills/triage-issue/SKILL.md"),
     include_str!("../skills/data-leak-audit/SKILL.md"),
     include_str!("../skills/ram-audit/SKILL.md"),
+    include_str!("../skills/test-audit/SKILL.md"),
     include_str!("../skills/flag-sweep/SKILL.md"),
     include_str!("../skills/make-presentation/SKILL.md"),
     include_str!("../skills/make-video/SKILL.md"),
@@ -58,7 +59,7 @@ fn roles(name: &str) -> &'static [&'static str] {
     match name {
         "plan-feature" => &["PLN"],
         "deliver-sprint" | "delegate-work" | "make-presentation" | "make-video" => &["DEV"],
-        "review-change" | "data-leak-audit" | "ram-audit" => &["REV"],
+        "review-change" | "data-leak-audit" | "ram-audit" | "test-audit" => &["REV"],
         "configure-dev" | "flag-sweep" => &["ADM"],
         "write-project-doc" => &["PLN", "ADM"],
         "inspect-candidate" => &["REV", "ADM"],
@@ -70,7 +71,10 @@ fn roles(name: &str) -> &'static [&'static str] {
 /// Work of its own that only a person starts, in a chat: never a step of a
 /// sprint, and never offered in one.
 pub(crate) fn on_request(name: &str) -> bool {
-    matches!(name, "data-leak-audit" | "ram-audit" | "flag-sweep")
+    matches!(
+        name,
+        "data-leak-audit" | "ram-audit" | "test-audit" | "flag-sweep"
+    )
 }
 
 fn builtin(source: &str) -> (&str, &str, &str) {

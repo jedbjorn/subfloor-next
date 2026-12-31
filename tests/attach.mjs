@@ -326,7 +326,10 @@ export async function attach(page, url, data, shot) {
   console.log('✓ The dialogs keep their drafts, take files and words or nothing, and start the task')
 
   // ---- An audit and the sweep start with the click.
-  for (const [role, name, label] of [['REV', 'ram-audit', 'RAM Audit'], ['REV', 'data-leak-audit', 'Data Leak Audit'], ['ADM', 'flag-sweep', 'Flag sweep']]) {
+  for (const [role, name, label] of [
+    ['REV', 'ram-audit', 'RAM Audit'], ['REV', 'data-leak-audit', 'Data Leak Audit'],
+    ['REV', 'test-audit', 'Test Audit'], ['ADM', 'flag-sweep', 'Flag sweep'],
+  ]) {
     await open(role)
     if (name === 'data-leak-audit') await looks('cards-rev')
     if (name === 'flag-sweep') await looks('cards-adm')
