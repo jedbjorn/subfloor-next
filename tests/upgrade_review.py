@@ -34,6 +34,15 @@ def previous_tools(folder, release):
     for module in tools.glob("fixture_*.py"):
         shutil.copy2(module, folder)
     alpha = re.search(r"-0\.4\.0-alpha\.(\d+)-", release)
+    if "-0.3.0-" in release or (alpha and int(alpha[1]) < 36):
+        # Before alpha.36 a review was a closing JSON object for the tree the prompt ended with, not `sc` commands.
+        # Remove this when alpha.36 is the oldest release tested.
+        with (folder / "fixture_delivery.py").open("a") as delivery:
+            delivery.write("""
+
+def review(prompt):
+    return json.dumps({**json.loads(decided(prompt)), "tree": json.loads(prompt.splitlines()[-1])["tree"]})
+""")
     # Preserve the old fixture expectations for the separate 0.3.0 trial.
     native = "-0.3.0-" in release or (alpha and int(alpha[1]) < 29)
     codex = "upgrade-native-codex" if native else "fixture-codex"
