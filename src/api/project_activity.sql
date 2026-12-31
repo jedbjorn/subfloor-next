@@ -32,9 +32,11 @@ WITH facts AS MATERIALIZED (
     WHERE j.owner_login=$1 AND (j.state IN ('queued','running')
         OR (j.finished_at>now()-interval '24 hours' AND j.state IN ('failed','timed_out','lost')
             AND coalesce(r.job_wake,'off') IN ('off','skipped')
-            -- A retry of this command, not another parallel job on the turn.
-            AND NOT EXISTS (SELECT FROM background_jobs n WHERE n.source_run=j.source_run
-                AND n.label=j.label AND n.id>j.id AND n.created_at>=j.finished_at)
+            -- An Ask can retry on a later turn. A parallel job isn't a retry.
+            AND NOT EXISTS (SELECT FROM background_jobs n JOIN runs t ON t.id=n.source_run
+                WHERE n.project_id=j.project_id AND n.owner_login=j.owner_login
+                  AND n.label=j.label AND n.id>j.id AND n.created_at>=j.finished_at
+                  AND t.conversation_id=r.conversation_id AND (r.kind='ask' OR t.id=r.id))
             AND NOT EXISTS (SELECT FROM runs n WHERE r.kind IN ('build','sprint') AND n.kind=r.kind
                 AND n.conversation_id=r.conversation_id AND n.sprint_item IS NOT DISTINCT FROM r.sprint_item
                 AND n.id<>r.id AND n.created_at>=j.finished_at)

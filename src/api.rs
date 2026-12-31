@@ -774,6 +774,9 @@ pub struct Turn {
     /// Added to this message (src/files.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     files: Vec<Uuid>,
+    /// One saved spec to build, not the list of specs supplied as context.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spec: Option<i32>,
     /// The turn whose launch proposal the person confirmed (src/launch.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     proposal: Option<Uuid>,
@@ -825,6 +828,7 @@ fn present<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Option<b
 pub(crate) struct Mini {
     /// The turn whose reply started it: it starts one.
     pub from: Uuid,
+    pub spec: Option<i32>,
     pub prompt: String,
     pub dev: crate::models::Selection,
     pub reviewer: crate::models::Selection,
@@ -1005,6 +1009,7 @@ impl Turn {
         Self {
             request_id: Some(mini.from),
             proposal: Some(mini.from),
+            spec: mini.spec,
             role: Some("DEV".into()),
             selection: Some(mini.dev),
             reviewer: Some(mini.reviewer),
@@ -1081,6 +1086,7 @@ impl Turn {
             feature_id: None,
             starter: None,
             files: Vec::new(),
+            spec: None,
             proposal: None,
             plan_reply: None,
             spec_review: None,
@@ -1413,12 +1419,14 @@ pub(crate) async fn enqueue(
         .and_then(|plan| plan.decision_ids.as_deref())
         .unwrap_or_default();
     sqlx::query("INSERT INTO runs
-        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane,temporary_mini,mini_return)
+        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane,temporary_mini,mini_return,build_specs)
         SELECT $1,$2,$3,$4,$5,$6,$7,p.machine_id,p.environment_revision,e.packs,e.pack_versions,e.revit_year,$9,$10,$11,
-               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16,$17,$18,$19
+               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16,$17,$18,$19,
+               CASE WHEN $3<>'ask' AND $13::uuid IS NULL THEN launch_specs(p.id,$6,$2,$20,$21,$3='sprint') END
         FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
         WHERE p.id=$8 RETURNING id")
         .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken).bind(job_follow_up).bind(t.planner_lane).bind(t.mini).bind(t.mini_return)
+        .bind(t.spec).bind(t.proposal.or(t.plan_reply))
         .fetch_one(&mut **tx).await?;
     let to = crate::files::Message {
         project: id,

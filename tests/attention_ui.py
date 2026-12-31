@@ -261,13 +261,34 @@ def failed_checks(h, pid):
     checked = work("verified")
     check = f"""INSERT INTO acceptance_checks(run_id,project_id,login,machine_id,request_id,revision,source,commit_id,status,finished_at)
         VALUES ('{checked}','{pid}','local',gen_random_uuid(),gen_random_uuid(),'1','{{}}','fixture',"""
-    job = f"""INSERT INTO background_jobs(project_id,owner_login,source_run,request_key,label,tree,timeout_seconds,state,finished_at)
-        VALUES ('{pid}','local','{stopped}',gen_random_uuid(),'Totals','work',90,"""
-    h.sql(check + "'failed',now());" + job + "'failed',now())")
+
+    def job(turn, label="Totals"):
+        return f"""INSERT INTO background_jobs(project_id,owner_login,source_run,request_key,label,tree,timeout_seconds,state,finished_at)
+            VALUES ('{pid}','local','{turn}',gen_random_uuid(),'{label}','work',90,"""
+
+    h.sql(check + "'failed',now());" + job(stopped) + "'failed',now())")
     assert failed() == ["blocked", "check", "failed", "job"]
-    h.sql(check + "'running',NULL);" + job + "'running',NULL)")
+    h.sql(check + "'running',NULL);" + job(stopped) + "'running',NULL)")
     assert failed() == ["blocked", "failed"]
     h.sql(f"""INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,started_at)
         SELECT conversation_id,kind,'Retry',dev,verify,'running',now() FROM runs WHERE id='{stopped}'""")
     assert failed() == ["blocked"]
     print("✓ Only the unrelated block remains when checks, jobs and work restart", flush=True)
+
+    def ask(chat=None):
+        if not chat:
+            chat = h.sql(f"""INSERT INTO conversations(project_id,owner_login,title,role)
+                VALUES ('{pid}','local','Invoices','DEV') RETURNING id""").splitlines()[0]
+        turn = h.sql(f"""INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status)
+            VALUES ('{chat}','ask','Check totals','Local','','complete') RETURNING id""").splitlines()[0]
+        return chat, turn
+
+    chat, original = ask()
+    h.sql(job(original) + "'failed',now())")
+    _, other = ask()
+    _, again = ask(chat)
+    h.sql(job(other) + "'running',NULL);" + job(again, "Lint") + "'running',NULL)")
+    assert failed() == ["blocked", "job"]
+    h.sql(job(again) + "'running',NULL)")
+    assert failed() == ["blocked"]
+    print("✓ An Ask job failure clears on the same label in the next turn, not another chat or label", flush=True)
