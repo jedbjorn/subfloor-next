@@ -1,6 +1,8 @@
 WITH conversation AS (
     -- Answers saved before 0.4 began with a host stamp. Replay only the answer.
-    SELECT id,created_at,regexp_replace(answer,'^Advice only · no operations ran\n\n','') AS answer,
+    SELECT id,created_at,regexp_replace(answer,'^Advice only · no operations ran\n\n','')
+        -- What reviewed work stopped to ask is no part of its answer.
+        ||CASE WHEN status='blocked' AND delivery IS NOT NULL AND question<>'' THEN E'\n\nStopped to ask: '||question ELSE '' END AS answer,
         CASE WHEN limited->>'choice'='close' THEN '[Paused at a usage limit] '
              WHEN status IN ('failed','cancelled') OR (status='blocked' AND (delivery IS NOT NULL OR answer=''))
             THEN '[Stopped; files may be half edited] ' ELSE '' END||prompt||coalesce((

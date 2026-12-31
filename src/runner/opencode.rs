@@ -15,7 +15,7 @@ mod sandbox;
 mod sight;
 
 use super::{Job, Progress, Reply, process};
-use crate::models::Telemetry;
+use crate::{background::Mailbox, models::Telemetry};
 use anyhow::{Context, Result, bail, ensure};
 pub(super) use compact::compact;
 pub(crate) use levels::levels;
@@ -170,14 +170,13 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         data: &data,
     };
     let mut command = launch.command(&room, job, &account, &daemon)?;
-    let mailbox = job
-        .background
-        .as_ref()
-        .map(|agent| agent.install(&mut command, &room.temp(), &room.runtime()))
+    let mail = Mailbox::of(job);
+    let mailbox = (mail.as_ref())
+        .map(|mail| mail.install(&mut command, &room.temp(), &room.runtime()))
         .transpose()?;
     let serve = async {
-        match (&job.background, mailbox) {
-            (Some(agent), Some(dir)) => agent.serve(dir).await,
+        match (&mail, mailbox) {
+            (Some(mail), Some(dir)) => mail.serve(dir).await,
             _ => std::future::pending().await,
         }
     };

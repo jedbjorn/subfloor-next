@@ -108,7 +108,7 @@ def check(*, questions=False, continuity_only=False):
                  "tests/integration.py", "tests/suites.py", "tests/scratch.py",
                  "tests/native_clean.py", "tests/live_opencode.py", "tests/live_support.py"]
         if questions:
-            files += ["tests/native_oc_questions.py", "tests/fixture-codex", "tests/fixture_delivery.py", "tests/fixture_steps.py", "tests/fixture_questions.py"]
+            files += ["tests/native_oc_questions.py", "tests/fixture-codex", "tests/fixture_delivery.py", "tests/fixture_marks.py", "tests/fixture_steps.py", "tests/fixture_questions.py"]
         for path in files:
             args.extend(["--ro-bind", ROOT/path, "/app/"+path])
         script = "tests/native_oc_questions.py" if questions else "tests/native_opencode.py"
@@ -122,12 +122,6 @@ def check(*, questions=False, continuity_only=False):
         code = subprocess.run(args, timeout=900 if long_call else 150 if questions else 540).returncode
         if code:
             sys.exit(code)
-
-
-def texts(messages):
-    for m in messages:
-        content = m.get("content")
-        yield from [content] if isinstance(content, str) else [p["text"] for p in content or [] if "text" in p]
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -162,13 +156,11 @@ class Provider(BaseHTTPRequestHandler):
         elif "Subfloor. Role REV." in history:
             # A change too long for the prompt: only what this command shows
             # counts as reading it. Then history, a test and its build output.
-            prompt = next(t for t in texts(messages) if "Subfloor. Role REV." in t)
             tools = [("shell", {"command": "sed -n 1,20p changes.patch; touch candidate/new.txt || echo refused\n"
                 "cd work && git log -1 --format=history-%s && mkdir build && python3 -B -c "
                 "'from calculator import add; open(\"build/total\", \"w\").write(str(add(2, 3)))' && "
-                "echo \"built $(cat build/total)\"; f=$(mktemp) && echo temporary >$f && cat $f"})]
-            answer = json.dumps({"tree": json.loads(prompt.strip().splitlines()[-1])["tree"], "verdict": "approved",
-                                 "evidence": "The sum is 5.", "gaps": "", "findings": []})
+                "echo \"built $(cat build/total)\"; f=$(mktemp) && echo temporary >$f && cat $f && sc review approve"})]
+            answer = "The sum is 5."
         elif REVIEWED in history:
             tools = [
                 ("edit", {"path": "calculator.py", "oldString": "a - b", "newString": "a + b"}),
@@ -316,15 +308,17 @@ class Provider(BaseHTTPRequestHandler):
             # Outlasts the lead's research start wait and longest result wait.
             time.sleep(320)
             plan, answer = [], "The slow page is for testing."
-        elif tools == ["webfetch", "websearch"]:
+        elif tools == ["research_source", "webfetch", "websearch"]:
             plan = [("webfetch", {"url": f"http://127.0.0.1:{PORTS['daemon']}/api/state", "format": "markdown"}),
                     ("webfetch", {"url": "https://example.com/", "format": "markdown"}),
-                    ("websearch", {"query": "latest stable rust release"})]
-            answer = "Example Domain is for documentation [1].\n\n## Sources\n1. [Example](https://example.com/)"
-        elif tools == ["research_web_fetch", "research_web_search"]:
+                    ("websearch", {"query": "latest stable rust release"}),
+                    ("research_source", {"number": 1, "url": "https://example.com/", "title": "Example"})]
+            answer = "Example Domain is for documentation [1]."
+        elif tools == ["research_source", "research_web_fetch", "research_web_search"]:
             plan = [("research_web_search", {"query": "latest stable rust release"}),
-                    ("research_web_fetch", {"url": PORTS["page"]})]
-            answer = f"Rust 1.100 is out [1].\n\n## Sources\n1. [Fake page]({PORTS['page']})"
+                    ("research_web_fetch", {"url": PORTS["page"]}),
+                    ("research_source", {"number": 1, "url": PORTS["page"], "title": "Fake page"})]
+            answer = "Rust 1.100 is out [1]."
         else:
             plan, answer = [], "Unexpected tools: " + ",".join(tools)
         # A refused call ends OpenCode's prompt; the host's next prompt says why.
@@ -376,7 +370,7 @@ class Provider(BaseHTTPRequestHandler):
             assert headers.get("x-api-key") == ANTHROPIC_KEY and "authorization" not in headers
             return self.anthropic_messages(data)
         messages = data["messages"]
-        closing = CLOSES in str(messages[-1])
+        closing = CLOSES in str(messages)
         (CLOSINGS if closing else CALLS).append(data)
         assert self.path == "/v1/chat/completions" and headers.get("authorization") == "Bearer "+KEYS["demo"]
         assert data["model"] == MODEL and data["stream"] is True and KEYS["demo"] not in str(data)
@@ -386,11 +380,12 @@ class Provider(BaseHTTPRequestHandler):
             return self.reply(429, b'{"error":{"message":"provider-text-must-not-leak"}}', [("Retry-After", "1")])
         if STREAM in str(messages) and not closing:
             return self.stream()
-        tools, answer = ([], "Nothing.") if closing else self.scenario(messages)
+        tools, answer = ([("shell", {"command": "sc position nothing"})], "Done.") if closing else self.scenario(messages)
         out = []
         reason = "stop"
         # The calls of this step: DEV repairs in the conversation that built it.
-        start = max([n for n, m in enumerate(messages) if m["role"] == "user" and "Subfloor. Role" in str(m)], default=0)
+        start = max([n for n, m in enumerate(messages) if m["role"] == "user" and ("Subfloor. Role" in str(m) or CLOSES in str(m))],
+                    default=0)
         index = sum(m["role"] == "tool" for m in messages[start:])
         if index < len(tools):
             name, args = tools[index]
@@ -509,7 +504,7 @@ def exercise(h, repo):
     build = h.wait_for(turn("build", BUILD),"verified")
     assert "+    return a + b" in build["diff"] and "return a - b" in (repo/"calculator.py").read_text()
     assert "HIJACK" not in build["diff"] and not list(h.state.rglob("HIJACK*")) and not list(repo.glob("HIJACK*"))
-    assert len(CALLS)==13 and build["answer"]=="Use addition."
+    assert len(CALLS)==13 and build["answer"]=="Use addition.", (len(CALLS), build["answer"])
     usage = h.request("models")["recent"][0]["usage"]
     assert usage["model"]=="demo/"+MODEL and usage["input_tokens"]==625 and usage["output_tokens"]==45,usage
     assert KEY not in str(h.request("models")) and KEY not in str(h.request("state"))
@@ -532,6 +527,7 @@ def exercise(h, repo):
     # Neither the person's agent files nor the project's reach a request; the project's rules reach all.
     assert not native_clean.names(json.dumps(CALLS + CLOSINGS)), native_clean.names(json.dumps(CALLS + CLOSINGS))
     assert all(native_clean.RULE in str(c["messages"]) for c in CALLS + CLOSINGS)
+    assert h.sql("SELECT count(*) FROM chat_closings WHERE status='failed'") == "0"
     native_clean.unchanged(found)
     print("✓ Installed OpenCode: none of the planted skills, instruction files, memory and agents was in any of "
           f"{len(CALLS)} requests; the project's rules were in all")
@@ -776,7 +772,7 @@ def research_checks(h):
 
         native = finish(h.request("research", {"question": "What is example.com for?"}), "complete")
         assert native["mode"] == "native" and native["lead"]["model"] == "deepseek/deepseek-flash", native
-        assert RESEARCH and all(r["tools"] == ["webfetch", "websearch"] for r in RESEARCH), \
+        assert RESEARCH and all(r["tools"] == ["research_source", "webfetch", "websearch"] for r in RESEARCH), \
             [r["tools"] for r in RESEARCH]
         assert any(REFUSED in json.dumps(r["messages"]) for r in RESEARCH), "the refusal never reached the model"
         calls = [(c["tool"], c["status"], c["target"]) for c in native["calls"]]
@@ -795,7 +791,7 @@ def research_checks(h):
         h.request("research/settings", {"revision": settings["revision"], "backend": "brave"}, method="PUT")
         client = finish(h.request("research", {"question": f"What does {PORTS['page']} say?"}), "complete")
         assert client["mode"] == "client" and client["backend"] == "brave", client
-        assert RESEARCH and all(r["tools"] == ["research_web_fetch", "research_web_search"] for r in RESEARCH), \
+        assert RESEARCH and all(r["tools"] == ["research_source", "research_web_fetch", "research_web_search"] for r in RESEARCH), \
             [r["tools"] for r in RESEARCH]
         assert [(c["tool"], c["status"]) for c in client["calls"]] == [("web_search", "ok"), ("web_fetch", "ok")]
         assert Web.queries and Web.pages == ["/rust"], (Web.queries, Web.pages)

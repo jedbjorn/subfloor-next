@@ -102,12 +102,11 @@ def respond(handler, body, home, claude, command, api):
     if "Subfloor. Role REV." in text:
         if not outputs:
             return api["codex_reply"](handler,command(body,"cat candidate/test_add.py"))
-        prompt = next(t for t in user_text(inputs) if REQUEST in t)
-        tree = json.loads(prompt.splitlines()[-1])["tree"]
-        if "assert add(-5, 2)" in str(outputs):
-            return finish(json.dumps(dict(tree=tree,verdict="approved",evidence="Both signed cases pass.")))
-        return finish(json.dumps(dict(tree=tree,verdict="changes_requested",evidence="Missing refund case.",
-            findings=[dict(severity="medium",title="Test a refund",body="Cover a negative operand.")])))
+        tested = "assert add(-5, 2)" in str(outputs)
+        steps = [["review","approve"]] if tested else [["review","finding","medium","Test a refund","Cover a negative operand."],["review","changes"]]
+        if api["marked"](handler,body,claude,command,*steps):
+            return
+        return finish("Both signed cases pass." if tested else "Missing refund case.")
     repair = "One authorized repair." in text
     # The repair goes on in its own turn: count this turn's calls only.
     mine = range(3,6) if repair else range(3)
@@ -212,7 +211,7 @@ def exercise(h, root):
     assert initial["tools"]==later["tools"] and "helper presets: none" in str(later["input"][-1])
     assert all(t in str(later["input"]) for t in (REQUEST,UPDATE,ANSWER,LATER))
     reviews = [c for c in codex if c["model"]=="local-review"]
-    assert len(reviews)==4 and TOOL not in str(reviews)
+    assert len(reviews)==6 and TOOL not in str(reviews)
     private = [PRIVATE,*[t for _,question,answer in TASKS for t in (question,answer)]]
     assert all(t not in str([after,run,reviews]) for t in private)
     print("✓ Six consultations across DEV and repair, two side by side and one asked on in its own session. Helpers read "

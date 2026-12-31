@@ -13,7 +13,7 @@
 use super::{Job, Progress, documentation};
 use crate::{
     environments::broker,
-    helpers, operator_browser, questions, records,
+    helpers, marks, operator_browser, questions, records,
     research::tool::{self, Pending, Reply, Turn},
 };
 use anyhow::{Result, ensure};
@@ -127,6 +127,7 @@ pub(crate) struct LeadTools {
     /// Where the last chat stopped, when it was still being written down.
     late: Option<crate::position::Late>,
     questions: Option<questions::Turn>,
+    marks: Option<marks::Turn>,
     docs_requests: usize,
     requests: usize,
 }
@@ -150,6 +151,7 @@ impl LeadTools {
                 .filter(|(_, write)| *write)
                 .map(|(grant, _)| grant.late()),
             questions: questions::offered(job).map(questions::Turn::new),
+            marks: marks::Turn::of(job),
             docs_requests: 0,
             requests: 0,
         }
@@ -163,6 +165,7 @@ impl LeadTools {
             || self.helpers.is_some()
             || self.browser.is_some()
             || self.questions.is_some()
+            || self.marks.is_some()
     }
 
     /// The offered tools in a fixed order: the manual, research, records,
@@ -225,6 +228,13 @@ impl LeadTools {
                 schema: questions::schema(),
             });
         }
+        if self.marks.is_some() {
+            specs.push(Spec {
+                name: marks::TOOL,
+                description: marks::DESCRIPTION.to_owned(),
+                schema: marks::schema(),
+            });
+        }
         specs
     }
 
@@ -242,6 +252,7 @@ impl LeadTools {
             || (self.helpers.as_ref().is_some_and(|h| h.presets()) && tool == helpers::TOOL)
             || (self.browser.is_some() && tool == operator_browser::NAME)
             || (self.questions.is_some() && tool == questions::TOOL)
+            || (self.marks.is_some() && tool == marks::TOOL)
     }
 
     /// Answer one call of an offered tool. `fresh` is false for a call id
@@ -345,6 +356,13 @@ impl LeadTools {
             }
             progress.note("Asking you a question");
             return Answer::Pending(questions.call(call, args));
+        }
+        if let Some(marks) = self.marks.as_ref().filter(|_| name == marks::TOOL) {
+            if !fresh {
+                return Answer::Ready(marks.replay(call));
+            }
+            progress.note("Marking the result");
+            return Answer::Pending(marks.call(call, args));
         }
         let tool = Value::from(name);
         if let Some(turn) = self.research.as_ref().filter(|_| Turn::handles(&tool)) {

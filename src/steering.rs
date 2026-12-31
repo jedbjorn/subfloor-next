@@ -207,31 +207,6 @@ fn receipt(id: Uuid, status: &str, unit: Option<i32>, titles: Option<Value>) -> 
     item
 }
 
-/// What a turn may answer with instead of words.
-#[derive(Clone)]
-pub(crate) enum Offered {
-    Nothing,
-    /// A setup operation with this handle.
-    Setup(String),
-    /// ADM without a setup turn: an operation is refused, never shown.
-    NoSetup,
-    /// An instruction for active work.
-    Routes,
-}
-
-impl Offered {
-    /// Whether the host takes the whole answer as such an instruction.
-    pub(crate) fn takes(&self, answer: &str) -> bool {
-        use crate::{delivery::routes, environments::operations};
-        match self {
-            Self::Nothing => false,
-            Self::Setup(handle) => operations::proposes(answer, handle),
-            Self::NoSetup => operations::proposal(answer),
-            Self::Routes => routes::instruction(answer).is_some(),
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct Inbox {
     pub app: App,
@@ -245,8 +220,6 @@ pub struct Inbox {
     pub spoke: Arc<std::sync::atomic::AtomicBool>,
     /// The update this turn opens with, until the model answers something.
     pub(crate) opening: Arc<Mutex<Option<Uuid>>>,
-    /// What the host would carry out instead of showing it.
-    pub(crate) offered: Offered,
     /// The folder this turn finds the chat's files in, and whether it lies
     /// beside the project instead of in a checkout.
     pub(crate) place: Arc<Mutex<Option<(crate::full::Stage, bool)>>>,
@@ -484,21 +457,6 @@ pub async fn notified(inbox: Option<&Inbox>) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn json_is_an_instruction_only_where_the_turn_was_offered_one() {
-        let router = r#"{"route":"/api","operation":"proxy"}"#;
-        let fenced = format!("```json\n{router}\n```");
-        for answer in [router, &fenced] {
-            assert!(!Offered::Nothing.takes(answer));
-            assert!(Offered::Routes.takes(answer));
-        }
-        let setup = Offered::Setup("1a-2b".into());
-        assert!(setup.takes(router) && Offered::NoSetup.takes(router));
-        assert!(setup.takes(r#"Now: {"turn":"1a-2b"}"#));
-        for offered in [setup, Offered::NoSetup, Offered::Routes] {
-            assert!(!offered.takes("All is well."));
-        }
-    }
     use std::time::Duration;
     use tokio::time::timeout;
 
@@ -566,7 +524,6 @@ mod tests {
             rules: None,
             spoke: Default::default(),
             opening: Default::default(),
-            offered: Offered::Nothing,
             place: Default::default(),
         };
         let status = async || {

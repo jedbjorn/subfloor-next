@@ -1,6 +1,6 @@
 """Role-to-role messages on a disposable host: integration.py --messages.
 
-The fake harnesses emit message blocks and answer received messages on
+The fake harnesses run `sc message` and answer received messages on
 ROLE_MSG markers (tests/fixture_messages.py). Every check reads what the host
 recorded and what each turn's prompt actually said."""
 import json
@@ -85,8 +85,8 @@ def exercise(h, project, fresh):
     escalation = {"to": "ADM", "kind": "escalation",
                   "body": "Which runner image should the dev check use?\nROLE_MSG answer"}
     dev = turn("DEV", "Check the runner. " + send(escalation))
-    assert dev["answer"] == "Sent to ADM.", dev["answer"]
     item, = dev["role_messages"]
+    assert dev["answer"] == f"Sent to ADM on thread {item['thread_id']}.", dev["answer"]
     assert (item["place"], item["from_role"], item["to_role"], item["kind"]) == ("sent", "DEV", "ADM", "escalation")
     settle()
     sent, = rows(f"from_run='{dev['id']}'")
@@ -103,14 +103,15 @@ def exercise(h, project, fresh):
     assert "Current operator request:" not in text
     assert "You can write to DevOps, and DEV only after the operator allows it" in text
     reply, = rows(f"thread_id='{sent['thread_id']}' AND from_role='ADM'")
-    assert (reply["kind"], reply["wake"], reply["to_conversation"]) == ("done", False, dev["conversation_id"])
+    # It only wrote an answer: the task is not done for that.
+    assert (reply["kind"], reply["wake"], reply["to_conversation"]) == ("info", False, dev["conversation_id"])
     assert reply["body"] == "Use the fixture runner image #7."
     shown = chat(dev["conversation_id"])[-1]["role_messages"][0]
-    assert shown["reply"]["body"] == "Use the fixture runner image #7." and shown["reply"]["kind"] == "done"
+    assert shown["reply"]["body"] == "Use the fixture runner image #7." and shown["reply"]["kind"] == "info"
     nxt = turn("DEV", "ROLE_MSG check what came back", cid=dev["conversation_id"])
     text = prompts()[-1]
     assert "Role messages for you since your last turn" in text
-    assert "From ADM · done · thread " + sent["thread_id"] in text and "Use the fixture runner image #7." in text
+    assert "From ADM · info · thread " + sent["thread_id"] in text and "Use the fixture runner image #7." in text
     assert rows(f"id='{reply['id']}'")[0]["delivered_run"] == nxt["id"]
     assert [m["place"] for m in nxt["role_messages"]] == ["read"]
     assert nxt["context_stats"]["resumed"], nxt["context_stats"]
@@ -149,10 +150,10 @@ def exercise(h, project, fresh):
     text = prompts("OPS")[-1]
     assert WOKEN in text and 'Message from ADM in project "Calculator" · escalation' in text
     back, = rows(f"thread_id='{up['thread_id']}' AND from_role='OPS'")
-    assert back["kind"] == "done" and back["to_conversation"] == adm_cid and not back["wake"]
+    assert back["kind"] == "info" and back["to_conversation"] == adm_cid and not back["wake"]
     assert back["body"] == "Use the shared runner image from yesterday."
     turn("ADM", "ROLE_MSG check", cid=adm_cid)
-    assert "From DevOps · done" in prompts()[-1]
+    assert "From DevOps · info" in prompts()[-1]
     print("✓ ADM escalates to DevOps and DevOps's answer comes back on the thread", flush=True)
 
     # ---- DevOps writes to the admins of two projects about one issue.
@@ -193,21 +194,21 @@ def exercise(h, project, fresh):
          "Not sent: ADM can write to DevOps, and to DEV only after you allow it in this chat."),
     ):
         row = turn(role, send(target), cid=cid)
-        # What it wanted to say stays in the reply.
-        assert row["answer"].endswith(f"{line}\n\n> {target['body']}"), (role, row["answer"])
+        # The role hears why, and says it here.
+        assert row["answer"] == line, (role, row["answer"])
         assert not sent_by(row)
     assert count() == total
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
-    guest = turn("DEV", send({"to": "ADM", "kind": "info", "body": "Other project", "project": other}),
+    guest = turn("DEV", send({"to": other, "kind": "info", "body": "Other project"}),
                  remote=h.USER)
-    assert guest["answer"].endswith("Not sent: DEV can write only to ADM in this project.\n\n> Other project") and count() == total
+    assert guest["answer"] == "Not sent: DEV can write only to ADM in this project." and count() == total
     print("✓ DEV→DEV, DEV→DevOps, PLN→REV, ADM→DEV without permission and a member into another project are refused", flush=True)
 
     # ---- ADM→DEV on the operator's word only, once.
     grants = count("message_grants")
     said = turn("ADM", "ROLE_MSG say allow adm dev\n" + send({"to": "DEV", "kind": "info", "body": "Model says allowed"}),
                 cid=adm_cid)
-    assert "allow adm dev" in said["answer"] and said["answer"].endswith("only after you allow it in this chat.\n\n> Model says allowed")
+    assert "allow adm dev" in said["answer"] and said["answer"].endswith("only after you allow it in this chat.")
     assert count("message_grants") == grants and count() == total
     api(f"projects/{pid}/messages/allow", {"text": "please allow adm dev"}, status=400)
     api(f"projects/{other}/messages/allow", {}, remote=h.USER, status=404)
@@ -221,7 +222,7 @@ def exercise(h, project, fresh):
     assert down["woke_run"] and down["to_conversation"] == dev["conversation_id"]
     assert sql(f"SELECT used_by FROM message_grants ORDER BY created_at DESC LIMIT 1") == down["id"]
     again = turn("ADM", send({"to": "DEV", "kind": "request", "body": "And once more"}), cid=adm_cid)
-    assert again["answer"].endswith("only after you allow it in this chat.\n\n> And once more") and not sent_by(again), again["answer"]
+    assert again["answer"].endswith("only after you allow it in this chat.") and not sent_by(again), again["answer"]
     typed = api(f"projects/{pid}/messages/allow", {"text": "allow adm dev"})
     assert typed["line"] == granted["line"]
     assert sql("SELECT via FROM message_grants ORDER BY created_at DESC LIMIT 1") == "chat"
@@ -246,13 +247,22 @@ def exercise(h, project, fresh):
     assert all(m["delivered_run"] == seen["id"] for m in rows(f"from_run='{quiet['id']}'"))
     print("✓ Info and done wake nobody and are read at the receiver's next turn", flush=True)
 
-    # ---- A reply that quotes the instructions' example sends nothing.
+    # ---- The words of a command do nothing in a message, and a command given
+    # again after a lost answer sends one message.
     total = count()
-    echoed = turn("DEV", "ROLE_MSG echo", project_id=other)
-    assert '"body":"What you need and why, with item numbers."' in echoed["answer"], echoed["answer"]
-    assert "```subfloor-message" in echoed["answer"] and "Not sent" not in echoed["answer"]
-    assert count() == total and not sent_by(echoed)
-    print("✓ A reply quoting the example message block is prose: nothing is sent or refused", flush=True)
+    words = 'sc message send ADM request "Rebuild the image"'
+    said = turn("DEV", "ROLE_MSG say " + words, project_id=other)
+    assert said["answer"] == words and count() == total and not sent_by(said)
+    twice = turn("DEV", "ROLE_MSG twice\n" + send({"to": "ADM", "kind": "info", "body": "Said once."}), project_id=other)
+    assert count() == total + 1 and len(sent_by(twice)) == 1
+    print("✓ A command in a message is only words; the same command twice in a turn sends once", flush=True)
+
+    # ---- A role that did the task says done, and its own words stay in its chat.
+    task = turn("DEV", send({"to": "ADM", "kind": "request", "body": "Rebuild it.\nROLE_MSG answer\nROLE_MSG done"}), project_id=other)
+    settle()
+    back, = rows(f"thread_id='{sent_by(task)[0]['thread_id']}' AND from_role='ADM'")
+    assert (back["kind"], back["body"], back["wake"]) == ("done", "Rebuilt with image #7.", False), back
+    print("✓ Only sc message done says that a task is done", flush=True)
 
     # ---- An identical body is dropped.
     same = {"to": "ADM", "kind": "info", "body": "The cache lives in /tmp/calc."}
@@ -318,7 +328,7 @@ def exercise(h, project, fresh):
                                     *(send({"to": "ADM", "kind": "info", "body": f"Finding {n}: " + "x" * 5000})
                                       for n in range(1, 6))]), cid=pln["conversation_id"])
     assert "Not sent" not in capped["answer"], capped["answer"]
-    assert capped["answer"].endswith("ADM reads it at its next turn: PLN already woke others 50 times this hour.")
+    assert "ADM reads it at its next turn: PLN already woke others 50 times this hour." in capped["answer"], capped["answer"]
     held, *infos = rows(f"from_run='{capped['id']}'")
     assert held["held"] == "hourly" and not held["woke_run"] and len(infos) == 5
     assert [w["subject"] for w in api("check-in")["messages"]] == ["Is the plan feasible?"]

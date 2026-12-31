@@ -64,7 +64,7 @@ def exercise(h, project, fake, key, submit):
     last, stored = review("REV_HIGH REV_LOW")
     assert len(fake.seen) == 10 and len(stored) == 2, (fake.seen, stored, fake.problems)
     assert [s["before"] for s in stored] == [s["after"] for s in stored] == ["medium", "high"]
-    assert last["verdict"] == "changes_requested" and last["evidence"] == "Final review of addition."
+    assert last["verdict"] == "changes_requested" and last["evidence"].endswith("\n\nFinal review of addition."), last
     evidence = {r["state"]["section"]: r["state"]["evidence"] for r in fake.seen}
     assert evidence["requirements and spec"]["assignment"].startswith("Cover additions")
     assert "PRIVATE_SOURCE" in str(evidence["decisions"]) and "CLIPPED_SOURCE" not in str(evidence["decisions"])
@@ -175,7 +175,7 @@ def exercise(h, project, fake, key, submit):
 
     row = build("Change the sum. CHECK_REUSE KEEP_NEW")
     first, = row["delivery"]["rounds"]
-    assert first["verdict"] == "approved" and first["evidence"].startswith("Final review")
+    assert first["verdict"] == "approved" and first["evidence"].startswith("Compared both") and "Final review" in first["evidence"]
     assert len(fake.seen) == 4 and "Keep invoice rounding separate." in first["evidence"]
     assert not row["delivery_flags"]
     row = build(no_pointer)
@@ -194,7 +194,7 @@ def exercise(h, project, fake, key, submit):
         expected = "Compared both helpers." if verdict == "approved" else "Final review of addition."
         assert result["evidence"].startswith(expected)
         assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{row['id']}' AND step='review'") == "2"
-    print("✓ REV could reject or call an approved draft inconclusive. Only an unusable reply kept approval.", flush=True)
+    print("✓ REV could reject or call an approved draft inconclusive. A final turn that marked nothing kept approval.", flush=True)
 
     fake.seen.clear()
     fake.delay = 25
@@ -256,7 +256,7 @@ def exercise(h, project, fake, key, submit):
     fake.overlap = threading.Event()
     row = build("Change the sum. CHECK_REUSE KEEP_NEW")
     assert fake.overlap.is_set() and not fake.problems, fake.problems
-    assert row["delivery"]["rounds"][0]["evidence"].startswith("Final review")
+    assert row["delivery"]["rounds"][0]["evidence"].count("Final review") == 1
     for path in ("calculator.py", "new total.py"):
         pages = [r for r in fake.seen if r["state"]["addition"]["path"] == path]
         rules = [r for r in pages if "basis" in r["questions"]]

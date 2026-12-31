@@ -887,10 +887,16 @@ pub(super) async fn prompt<'a>(
             continue;
         }
         approvals.refused = None;
+        // The same session is asked for a mark it forgot.
+        if let Some(text) = crate::marks::ask(job, &answer.text).await? {
+            follow = Some(text);
+            id += 1;
+            continue;
+        }
         // A completed answer can win the race with cancellation. The update
         // is still queued then and opens the next turn.
         ensure!(
-            !answer.text.trim().is_empty(),
+            !answer.text.trim().is_empty() || crate::marks::done(job).await,
             "OpenCode finished without an answer. Try again"
         );
         return Ok((answer.finish(), usage, compacted));

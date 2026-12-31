@@ -6,7 +6,7 @@
 //! the person sees one "Liberties taken" section. A sprint with one branch
 //! checks what its units declared together with its own, once.
 //!
-//! Reviewed work without YOLO uses the same block for the choices a step made
+//! Reviewed work without YOLO marks the same way the choices a step made
 //! after the person missed its question (`questions::after_step`). No check runs
 //! for those: the section says so.
 //!
@@ -20,16 +20,16 @@
 //! the spec is the likely problem (`escalation::SPEC_ROUNDS`) PLN corrects the
 //! spec and the work goes on (`respec`).
 use super::*;
+use crate::marks::{Args, Grant, Mark};
 
 /// Every model step of YOLO work starts with this.
-pub(crate) const GUIDANCE: &str = "YOLO is on for this work: the person asked the team to deliver without stopping to discuss. Commands are not held for approval. When something is unclear, blocked or missing, decide the way the person has decided before and continue. Note each such choice as a liberty: what you assumed or changed beyond the request, where, why, the decision you leaned on if any, and how far it varies from the spec (none, small or large, and how). These limits do not move: never ask for, read or handle a credential, key or token; frozen specs, published decisions and merge approval stay as they are. End your reply with a fenced block tagged liberties holding a JSON array, before any question line, for example:\n```liberties\n[{\"what\":\"Rounded totals to cents\",\"where\":\"calculator.py\",\"why\":\"The request did not say\",\"decision\":\"\",\"variance\":\"small: rounding is open in the spec\"}]\n```\nUse [] when you took none.\n";
+pub(crate) const GUIDANCE: &str = "YOLO is on for this work: the person asked the team to deliver without stopping to discuss. Commands are not held for approval. When something is unclear, blocked or missing, decide the way the person has decided before and continue. Mark each such choice as a liberty: sc liberty took \"WHAT YOU ASSUMED OR CHANGED BEYOND THE REQUEST\" --where FILE --why \"WHY\" --decision \"THE DECISION YOU LEANED ON\" --variance \"none, small or large, and how it varies from the spec\". These limits do not move: never ask for, read or handle a credential, key or token; frozen specs, published decisions and merge approval stay as they are.\n";
 
-/// The question convention of YOLO work: only a credential the person must
-/// enter stops it.
-pub(crate) const QUESTION: &str = "Do not stop to ask the person. Only if the work truly needs a sign-in, key or other credential that only the person can enter, finish everything else first, then end the final reply with one standalone line starting \"Question for you:\" that asks them to enter it. Never ask them to paste it to you.\n";
+/// The one thing YOLO work stops for: a credential the person must enter.
+const STOP: &str = "Do not stop to ask the person. Only if the work truly needs a sign-in, key or other credential that only the person can enter, finish everything else first, then run sc work stop \"WHAT THEY MUST ENTER\". Never ask them to paste it to you.\n";
 
 /// The same for work that can ask (`questions`).
-const SIGN_IN: &str = "If the work truly needs a sign-in, key or other credential that only the person can enter, finish everything else first, then end the final reply with one standalone line starting \"Question for you:\" that asks them to enter it. Use that line for nothing else, and never ask them to paste it to you.\n";
+const SIGN_IN: &str = "If the work truly needs a sign-in, key or other credential that only the person can enter, finish everything else first, then run sc work stop \"WHAT THEY MUST ENTER\". Use it for nothing else, and never ask them to paste it to you.\n";
 
 /// REV's note: YOLO removes the stopping, not the bar.
 pub(crate) const REVIEW: &str = "YOLO is on for this work: the team decides open points itself and lists the liberties it took. That does not lower your bar.\n";
@@ -92,54 +92,51 @@ fn clip(text: &str) -> String {
     out
 }
 
-/// Take every ```liberties block out of a final reply. None when the reply
-/// has none; a block that does not parse counts as none declared.
-pub(crate) fn take(answer: &mut String) -> Option<Vec<Liberty>> {
-    let mut kept = Vec::new();
-    let mut found = None::<Vec<Liberty>>;
-    let mut block: Option<Vec<&str>> = None;
-    for line in answer.lines() {
-        let trimmed = line.trim();
-        if let Some(lines) = block.as_mut() {
-            if trimmed == "```" {
-                let items =
-                    serde_json::from_str::<Vec<Value>>(&lines.join("\n")).unwrap_or_default();
-                let list = found.get_or_insert_with(Vec::new);
-                for item in items {
-                    if let Ok(l) = serde_json::from_value::<Liberty>(item)
-                        && !l.what.trim().is_empty()
-                        && list.len() < PER_STEP
-                    {
-                        list.push(Liberty {
-                            what: clip(&l.what),
-                            place: clip(&l.place),
-                            why: clip(&l.why),
-                            decision: clip(&l.decision),
-                            variance: clip(&l.variance),
-                        });
-                    }
+/// The liberties of one step, marked with `sc liberty`.
+#[derive(Serialize, Deserialize, Default)]
+pub(super) struct Took(Vec<Liberty>);
+
+impl Mark for Took {
+    const WORD: &'static str = "liberty";
+    const HELP: &'static str = r#"sc liberty took "WHAT YOU CHOSE"
+  --where FILE --why "WHY"
+  --decision "THE PERSON'S DECISION YOU LEANED ON"
+  --variance "none, small or large, and how it varies from the spec"
+sc liberty drop NUMBER"#;
+    const BESIDE: bool = true;
+
+    fn take(&mut self, args: &mut Args) -> Result<String, String> {
+        match args.text("what to mark")?.as_str() {
+            "took" => {
+                let mut option = |name| {
+                    args.option(name)
+                        .map(|text| clip(&text.unwrap_or_default()))
+                };
+                let mut liberty = Liberty {
+                    what: String::new(),
+                    place: option("where")?,
+                    why: option("why")?,
+                    decision: option("decision")?,
+                    variance: option("variance")?,
+                };
+                liberty.what = clip(&args.text("what you chose")?);
+                self.0.retain(|l| l.what != liberty.what);
+                if self.0.len() == PER_STEP {
+                    return Err(format!(
+                        "{PER_STEP} is the most. Drop one that matters less."
+                    ));
                 }
-                block = None;
-            } else {
-                lines.push(line);
+                self.0.push(liberty);
+                Ok(format!("Liberty {} saved.", self.0.len()))
             }
-            continue;
+            "drop" => {
+                let at = args.number("the liberty’s number", self.0.len())?;
+                self.0.remove(at - 1);
+                Ok("Dropped.".into())
+            }
+            other => Err(format!("sc liberty has no “{other}”.")),
         }
-        if trimmed == "```liberties" {
-            block = Some(Vec::new());
-            continue;
-        }
-        kept.push(line);
     }
-    // An unfinished block is prose, not a declaration.
-    if let Some(lines) = block {
-        kept.push("```liberties");
-        kept.extend(lines);
-    }
-    if found.is_some() {
-        *answer = kept.join("\n").trim_end().to_owned();
-    }
-    found
 }
 
 /// One line of the "Liberties taken" section.
@@ -175,28 +172,86 @@ pub(crate) struct Report {
     pub(crate) items: Vec<Item>,
 }
 
-/// What the check step answers.
-#[derive(Deserialize)]
+/// What the check step marks with `sc liberties`.
+#[derive(Serialize, Deserialize)]
 struct Verdicts {
-    #[serde(default)]
-    items: Vec<Verdict>,
-    #[serde(default)]
+    /// One for each declared liberty, by number.
+    items: Vec<Option<Verdict>>,
     undeclared: Vec<Liberty>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Verdict {
-    id: usize,
     /// confirmed or not_found
     mark: String,
-    #[serde(default)]
     note: String,
 }
 
+impl Mark for Verdicts {
+    const WORD: &'static str = "liberties";
+    const HELP: &'static str = r#"sc liberties confirmed NUMBER "NOTE"   the final change shows it
+sc liberties missing NUMBER "NOTE"     it does not
+sc liberties undeclared "WHAT" --where FILE --why "WHY"
+Mark every declared liberty. Marking one again replaces it."#;
+
+    fn take(&mut self, args: &mut Args) -> Result<String, String> {
+        match args.text("what to mark")?.as_str() {
+            word @ ("confirmed" | "missing") => {
+                let at = args.number("the liberty’s number", self.items.len())?;
+                self.items[at - 1] = Some(Verdict {
+                    mark: if word == "missing" { "not_found" } else { word }.into(),
+                    note: clip(&args.next().unwrap_or_default()),
+                });
+                Ok(self.missing().unwrap_or("All are marked.".into()))
+            }
+            "undeclared" => {
+                let place = clip(&args.option("where")?.unwrap_or_default());
+                let why = clip(&args.option("why")?.unwrap_or_default());
+                let what = clip(&args.text("what was not declared")?);
+                self.undeclared.retain(|l| l.what != what);
+                if self.undeclared.len() == UNDECLARED {
+                    return Err(format!("{UNDECLARED} is the most."));
+                }
+                self.undeclared.push(Liberty {
+                    what,
+                    place,
+                    why,
+                    decision: String::new(),
+                    variance: String::new(),
+                });
+                Ok("Saved.".into())
+            }
+            other => Err(format!("sc liberties has no “{other}”.")),
+        }
+    }
+
+    fn missing(&self) -> Option<String> {
+        let items = self.items.iter().enumerate();
+        let open: Vec<_> = items
+            .filter(|(_, v)| v.is_none())
+            .map(|(i, _)| (i + 1).to_string())
+            .collect();
+        (!open.is_empty()).then(|| {
+            format!(
+                "Not marked yet: liberty {}. Use sc liberties confirmed or missing.",
+                open.join(", ")
+            )
+        })
+    }
+
+    fn whole(&self) -> bool {
+        !self.items.is_empty() && self.missing().is_none()
+    }
+}
+
 impl Plan {
-    /// The one thing a step of this work still stops for.
-    pub(crate) fn question(&self) -> &'static str {
-        if self.yolo { QUESTION } else { SIGN_IN }
+    /// What a DEV step marks beside its message, and the one thing this
+    /// work still stops for. Nothing on a Dependabot PR (`work_marks`).
+    pub(crate) fn marking(&self) -> String {
+        match self.bot_pr {
+            Some(_) => String::new(),
+            None => format!("{}{}", work::TESTED, if self.yolo { STOP } else { SIGN_IN }),
+        }
     }
 
     /// The YOLO instructions a model step adds, if any.
@@ -329,15 +384,13 @@ fn step_label(step: &str, round: Option<i32>, unit: Option<i32>) -> String {
 }
 
 impl Sprint<'_> {
-    /// Keep the liberties a step's final reply declared, on its own row.
-    pub(super) async fn keep_liberties(&self, answer: &mut String) -> Result<()> {
-        let Some(list) = take(answer) else {
-            return Ok(());
-        };
-        if let Some(step) = self.step {
-            sqlx::query("UPDATE runs SET liberties=$2 WHERE id=$1")
+    /// Keep the liberties this step marked, on its own row.
+    pub(super) async fn keep_liberties(&self, marks: &Grant) -> Result<()> {
+        if let Some(step) = self.step.filter(|_| marks.marks::<Took>()) {
+            let took: Took = marks.read().await?;
+            sqlx::query("UPDATE runs SET liberties=$2 WHERE id=$1 AND $2<>'[]'")
                 .bind(step)
-                .bind(Json(&list))
+                .bind(Json(&took.0))
                 .execute(&self.app.db)
                 .await?;
         }
@@ -475,13 +528,12 @@ impl Sprint<'_> {
         job.prompt = format!(
             r#"Subfloor. Role REV. Liberty check.
 {bounds}
-{records}{research}The team delivered this work without stopping to ask and declared the liberties it took: choices beyond the request. Mark each one confirmed when the final change shows it, or not_found, with a short note. Then list anything material in the change that goes beyond the request and was not declared, with where it is. Routine implementation detail, tests and formatting do not count. One pass is enough.
+{records}{research}The team delivered this work without stopping to ask and declared the liberties it took: choices beyond the request. Mark each one by its id: sc liberties confirmed 1 "NOTE" when the final change shows it, else sc liberties missing 1 "NOTE". Then mark with sc liberties undeclared "WHAT" --where FILE --why "WHY" anything material in the change that goes beyond the request and was not declared. Routine implementation detail, tests and formatting do not count. One pass is enough.
 Request: {request}
 Declared liberties: {claimed}
 Final change from base {base} (complete in changes.patch, code in candidate/):
 {diff}
-Return one JSON object:
-{{"items":[{{"id":1,"mark":"confirmed","note":"…"}}],"undeclared":[{{"what":"…","where":"…","why":"…"}}]}}"#,
+End your turn with a line on what you found."#,
             bounds = bounds(job),
             // The project records tool comes with the step: say how to use it.
             records = if self.records {
@@ -496,43 +548,39 @@ Return one JSON object:
         );
         self.begin(job, "REV", None, "liberties", last, None)
             .await?;
-        let phase = Phase::Review {
+        let turn = marked::Turn {
+            seat: "REV",
+            usage: "liberties",
+            again: 0,
             candidate: &candidate,
             repair: None,
-            proofs: None,
+            round: None,
+            reason: None,
+            accept: None,
         };
-        let result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
-        self.record(job, "liberties", &result, None).await?;
-        let verdicts = decode::<Verdicts>(&result.answer)
-            .context("The checker did not return a usable answer.")?;
+        let mark = Verdicts {
+            items: vec![None; claimed.len()],
+            undeclared: Vec::new(),
+        };
+        let done = Box::pin(self.marked(job, &turn, mark, stop)).await?;
+        let (_, verdicts, lead) = done
+            .filter(|(_, v, _)| v.missing().is_none())
+            .context("REV did not mark every liberty.")?;
         let mut items: Vec<Item> = declared.to_vec();
-        for v in verdicts.items {
-            if v.id == 0 || v.id > CHECKED || !matches!(v.mark.as_str(), "confirmed" | "not_found")
-            {
-                continue;
-            }
-            if let Some(item) = items.get_mut(v.id - 1) {
-                item.mark = v.mark;
-                item.note = clip(&v.note);
-            }
+        for (item, v) in items.iter_mut().zip(verdicts.items.into_iter().flatten()) {
+            item.mark = v.mark;
+            item.note = v.note;
         }
-        items.extend(
-            verdicts
-                .undeclared
-                .into_iter()
-                .filter(|l| !l.what.trim().is_empty())
-                .take(UNDECLARED)
-                .map(|l| Item {
-                    what: clip(&l.what),
-                    place: clip(&l.place),
-                    why: clip(&l.why),
-                    decision: String::new(),
-                    variance: String::new(),
-                    by: "Found in the code".into(),
-                    mark: "undeclared".into(),
-                    note: String::new(),
-                }),
-        );
+        items.extend(verdicts.undeclared.into_iter().map(|l| Item {
+            what: l.what,
+            place: l.place,
+            why: l.why,
+            decision: String::new(),
+            variance: String::new(),
+            by: "Found in the code".into(),
+            mark: "undeclared".into(),
+            note: String::new(),
+        }));
         items.extend(self.plan.host_items());
         Ok(Report {
             checked: true,
@@ -547,24 +595,35 @@ Return one JSON object:
 mod tests {
     use super::*;
 
+    fn mark(on: &mut impl Mark, words: &[&str]) -> Result<String, String> {
+        on.take(&mut Args::new(words.iter().map(|w| w.to_string())))
+    }
+
     #[test]
-    fn a_block_leaves_the_reply_and_becomes_liberties() {
-        let mut answer = "Fixed it.\n```liberties\n[{\"what\":\"Rounded to cents\",\"where\":\"calc.py\",\"why\":\"unsaid\"},{\"what\":\" \"},7]\n```\nQuestion for you: enter the key".to_owned();
-        let list = take(&mut answer).unwrap();
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].place, "calc.py");
-        assert_eq!(answer, "Fixed it.\nQuestion for you: enter the key");
-        assert_eq!(
-            crate::checkin::question(&answer).as_deref(),
-            Some("enter the key")
+    fn liberties_are_marked_one_by_one_and_each_is_checked() {
+        let mut took = Took::default();
+        mark(
+            &mut took,
+            &["took", "Rounded  to cents", "--where", "calc.py"],
+        )
+        .unwrap();
+        mark(&mut took, &["took", &"a".repeat(900)]).unwrap();
+        mark(&mut took, &["took", "Rounded to cents", "--why", "unsaid"]).unwrap();
+        assert!(took.0.len() == 2 && took.0[1].why == "unsaid" && took.0[1].place.is_empty());
+        assert_eq!(took.0[0].what.chars().count(), FIELD);
+
+        let mut check = Verdicts {
+            items: vec![None; 2],
+            undeclared: Vec::new(),
+        };
+        assert!(mark(&mut check, &["confirmed", "3"]).is_err());
+        assert!(
+            mark(&mut check, &["confirmed", "1"])
+                .unwrap()
+                .contains("liberty 2")
         );
-        let mut plain = "No block here.\n```json\n{}\n```".to_owned();
-        assert!(take(&mut plain).is_none() && plain.ends_with("```"));
-        let mut broken = "x\n```liberties\nnot json\n```".to_owned();
-        assert_eq!(take(&mut broken), Some(Vec::new()));
-        let mut open = "x\n```liberties\n[".to_owned();
-        assert!(take(&mut open).is_none());
-        let mut long = format!("```liberties\n[{{\"what\":\"{}\"}}]\n```", "a".repeat(900));
-        assert_eq!(take(&mut long).unwrap()[0].what.chars().count(), FIELD);
+        mark(&mut check, &["missing", "2", "No such file"]).unwrap();
+        assert!(check.missing().is_none());
+        assert_eq!(check.items[1].as_ref().unwrap().mark, "not_found");
     }
 }

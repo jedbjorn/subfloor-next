@@ -65,9 +65,9 @@ A card grants nothing. The role reads its procedure once, with the records you c
 
 1. Settle the work with PLN, or tell DEV about a bug or some UI polish.
 2. Agree on the subagent models at the same time. You can name them, use your presets or leave the choice to the agent. Give your go in the same message that starts the work, for example **Go ahead, DEV on Opus high and REV on my usual model.** A model preference alone leaves the work unstarted.
-3. It starts at once. The reply shows what started, the words of yours it rests on, the model for each role, **View** and **Cancel**.
+3. It starts at once. The reply shows what started, the model for each role, **View** and **Cancel**.
 
-Only your own message starts it. The server looks for the quoted words in what you typed in that turn. An earlier message, a quoted line, a file, a web page or another role's text does not count. If you name a model that does not exist, nothing starts and the reply says so. Without a named model, your presets decide.
+The role starts it with a command when you give your go, never on its own account. Only a turn that began with your own message can start one, so another role's message cannot, nor can a turn that still has a question open for you. If you name a model that does not exist, nothing starts and the reply says so. Without a named model, your presets decide.
 
 PLN coordinates two to four temporary, unnamed subagents for the agreed change. DEV builds one candidate, the host runs the saved check and an independent REV reviews it. A repair returns to the same candidate for another check and review. PLN concludes and saves the spec and docs. DEV can start its own reviewed mini for a small fix without those PLN stages. REV cannot launch work.
 
@@ -77,11 +77,27 @@ A new mini can run while the numbered developers and reviewers are busy, subject
 
 For a quick fix or a sprint you do not need the button. Describe the work in a chat and settle it with the role. Its reply opens the same form over the chat, filled in with the kind, scope, presets and options you discussed, and one line on what will happen. Press **Enter** to start, change anything first, or press **Escape**: the proposal stays on that reply as a card with **Open** until a later one replaces it. A role can propose from any turn, also from a Build or when another role woke it. If you were not there, the form waits in **Check in** until you look.
 
-The server checks every value a role proposes. A preset that does not exist, a feature that is shipped or unknown, a sprint in a Solo project and an option that is not set up are dropped or corrected, each with a short note in the form. A proposal starts nothing. Your Start is the launch. Models or presets you named for a role are filled in.
+The server checks every value a role proposes. A preset that does not exist, a feature that is shipped or unknown, a sprint in a Solo project and an option that is not set up are refused with the reason, and the role corrects it in the same turn. A proposal starts nothing. Your Start is the launch. Models or presets you named for a role are filled in.
 
-A role cannot grant what only you can grant. **YOLO** arrives on only when you said so in your own message in that chat; the form quotes your words. Otherwise it arrives off, whatever the role wrote. Where [merging deploys to a server](#merge-a-pull-request-subfloor-opened) no launch allows the merge: the pull request waits for your click. What PLN passes on to DEV never counts as your words.
+A role cannot grant what only you can grant. **YOLO** arrives on only when you told the role so; the form says who set it, and you can turn it off before Start. Where [merging deploys to a server](#merge-a-pull-request-subfloor-opened) no launch allows the merge: the pull request waits for your click. What PLN passes on to DEV never counts as your words.
 
 PLN starts mini-sprints and sprints, DEV quick fixes and small mini-sprints, ADM quick fixes. REV judges work and starts none. DEV's own quick fix continues its chat; everything else starts in a new DEV chat.
+
+## How a role acts
+
+A role acts with a command that Subfloor answers at once. Its message is only words for you: nothing in it starts, sends or approves anything, not even the text of a command.
+
+| Command | What it does |
+| --- | --- |
+| `sc launch` | Opens the launch form filled in, or starts a mini-sprint on your go |
+| `sc handoff` | Offers to take work to another role; you choose the button |
+| `sc message` | Writes to another role, replies on a thread or says that a task is done |
+| `sc sprint` | Pauses, resumes, orders, skips, cancels or steers running work, or sets a seat's model, when you ask PLN |
+| `sc stream` | Proposes how to split a stream, as a draft for you to edit |
+| `sc ops` | Runs a setup, machine or server operation for ADM and DevOps |
+| `sc position` | Saves where a chat stands for the next one |
+
+Each says more with `help`, for example `sc launch help`. A turn gets only the commands its role and your rights allow. The same command twice in one turn runs once. A subagent has none of them.
 
 ## Start a sprint from chat
 
@@ -137,11 +153,30 @@ The original stream becomes a summary. Cards keep their ordering, IDs, history, 
 The launch record keeps the original scope. Adding, replacing or retiring a decision does not interrupt a job, a dev check, review or the wait for a merge. A fresh session, including each review, reads current decisions. DEV continuing in the same session keeps its context without another decision list. To change the work in progress, use **Steer** while DEV accepts input.
 
 1. **PLN** examines the relevant repository and safe readiness evidence. It defines a concise implementation spec and assesses whether the agreed work and proof are feasible on the selected dev environment. An infeasible plan stops before DEV, with a reason to address. PLN may estimate remaining AI wall-clock minutes to help you plan your next check-in. Existing linked active specs and decisions inform this work.
-2. **DEV** implements the agreed scope in its local conversation worktree. It runs the tests that cover the change, not whole suites, and names them in its report. The host captures the exact candidate tree, patch and checks. At your direction DEV can delegate edits to subagents in the same candidate or [consult other models](models.md#consult-other-models-during-a-build) for read-only advice. If you have enabled independent review, DEV hands off the candidate without issuing the verdict.
-3. **REV** independently inspects the actual candidate, patch, spec, relevant active decisions, accepted steering updates and verification receipts. It starts fresh, without DEV's tool history or private provider session. Of DEV's answer it gets the tests DEV says it ran and, when a repair changed nothing, DEV's reply to the findings. It judges by reading, does not build the app or repeat tests, and runs one narrow test in [a copy of its own](models.md#command-access) only to settle a specific doubt. The size of the review follows the size of the change. It cannot change the candidate. The host runs the saved check and, if selected, Live drive on the recorded dev target before REV judges the result.
+2. **DEV** implements the agreed scope in its local conversation worktree. It runs the tests that cover the change, not whole suites, and marks them with `sc work tested`. The host captures the exact candidate tree, patch and checks. At your direction DEV can delegate edits to subagents in the same candidate or [consult other models](models.md#consult-other-models-during-a-build) for read-only advice. If you have enabled independent review, DEV hands off the candidate without issuing the verdict.
+3. **REV** independently inspects the actual candidate, patch, spec, relevant active decisions, accepted steering updates and verification receipts. It starts fresh, without DEV's tool history or private provider session. Of DEV's work it gets the tests DEV marked and, when a repair changed nothing, DEV's reply to the findings. It judges by reading, does not build the app or repeat tests, and runs one narrow test in [a copy of its own](models.md#command-access) only to settle a specific doubt. The size of the review follows the size of the change. It cannot change the candidate. The host runs the saved check and, if selected, Live drive on the recorded dev target before REV judges the result.
 4. **PLN conclusion** follows REV approval on a full sprint or a mini-sprint agreed with PLN. A DEV-led mini-sprint can finish after review without a PLN conclusion, frozen spec or private report. PLN examines the approved code and behavioral evidence, describes what was delivered, creates project documentation and freezes the exact governing spec. A failed conclusion preserves the candidate and approval evidence for inspection. It does not repeat the build. A conclusion interrupted by a server restart runs again.
 
 PLN avoids acceptance points the work cannot meet and exact figures the build cannot guarantee. For anything that repeats, retries or waits, PLN specifies and DEV builds a way out when progress stops: explain the problem, flag it where you can see it and continue with the rest. REV checks that way out.
+
+#### How a role marks its result
+
+What a role decides, it marks with a command. Its message is words for people, and the app reads no decision in it: “approved” in a message approves nothing.
+
+| Turn | Command |
+| --- | --- |
+| Review | `sc review approve`, or `sc review finding` for each point and then `sc review changes`. Also `inconclusive`, `stalled` and `failed` with a reason. |
+| Live check | `sc check seen`, `failed`, `flagged`, `noted` or `production` for each thing tried |
+| Plan | `sc plan spec`, `criteria`, `unit`, then `sc plan ready`, or `sc plan blocked` with the reason |
+| Conclusion | `sc conclude summary`, `guide`, `built` or `left` |
+| Corrected spec | `sc spec correct`, or `sc spec ask` when no spec can help |
+| DEV | `sc work tested`, `added`, `keep` and `stop`; under YOLO `sc liberty took` |
+| YOLO check | `sc liberties confirmed`, `missing` or `undeclared` |
+| Live drive of a release | `sc drive go`, or `sc drive fix` for each point and then `sc drive fixes` |
+
+Long text comes from a file (`--file PATH`) or standard input (`-`). The command answers at once and says what is wrong, so the agent corrects it in the same turn. Marking again replaces the earlier mark. The app knows the turn: only the role whose turn it is can mark, only its own work and only until the turn ends. Subagents cannot mark.
+
+If a turn ends without its mark, the app asks once in the same session. Then the next model of the role’s row takes the step once. If nothing is marked after that, the work waits in **Check in**: do the step again, accept it as it is where that is possible, or stop. None of this counts as a review round, and nothing finished runs again.
 
 The role instructions adapt the tuned original Subfloor posture, preserving the distinction between planning, implementation and independent judgment. See [the role posture](research/role-posture.md) for the reasoning and examples.
 
@@ -193,7 +228,7 @@ Say so to PLN and agree on the corrected spec. Its launch form then goes on from
 
 REV looks for services that already do the work under review. It names the overlap and explains what reuse, consolidation or optimization would save. For example, two polling loops may be worth combining later. If they send the same customer two invoices, REV can request an immediate fix for that behavior.
 
-DEV lists what it added and why existing code would not do. With Jev configured, the host checks these additions and new files against similar files in the project. On a repair it checks only what the repair added.
+DEV marks what it added and why existing code would not do. With Jev configured, the host checks these additions and new files against similar files in the project. On a repair it checks only what the repair added.
 
 REV sees only the additions Jev questions, with DEV’s reasons. REV opens the code and makes the case for keeping each addition or consolidating it into existing code. Jev replies once. REV can keep the addition and approve even if Jev still doubts it. If consolidation fixes a defect that meets the repair rule, DEV does it in this loop.
 
@@ -201,7 +236,7 @@ REV judges materiality and progress using its findings, code and actual proof. A
 
 On a request for changes, the host groups observed, repairable high and medium findings into one DEV repair and checks the new candidate independently. REV examines the original repair findings, changes since its last review, accepted operator updates and credible regressions introduced by the repair. REV uses low findings for project flags, including findings the work cannot clear. They are deduplicated and shown with the result. The flags can contain explicitly shareable issue text, with the feature linkage when applicable. Chat history, raw logs and proof files stay private. Review Ask still works as a read-only conversation with recommendations.
 
-From round 3, if REV asks for changes, Jev can advise which high and medium findings to fix now and which can wait. REV weighs timing and reuse together in one final turn in the same round. If Jev has no advice or the final turn fails to produce a valid review, the first review stands.
+From round 3, if REV asks for changes, Jev can advise which high and medium findings to fix now and which can wait. REV weighs timing and reuse together in one final turn in the same round. If Jev has no advice or REV marks nothing new in the final turn, the first review stands.
 
 REV can approve, request grouped changes, reject the delivery or call a stall on the first or any later round. Judgment about likely progress, evidence and severity comes from the model. The host enforces authorization and evidence integrity. A broken runner, unavailable provider, uncertain assessment or exhausted budget is displayed as its own blocker. **REV stalled** records an actual reviewer judgment. **Changes requested** means a repair is needed but automatic repair is off. Open the saved candidate, findings and checks, correct the blocker or narrow the request, then deliberately launch the next assignment when ready.
 
@@ -256,7 +291,7 @@ Open **Check in** from the app header or the Linux tray. The drawer covers the p
 - **Recent issues** shows blocked and failed turns from the last 24 hours. Open the chat or review to check the reason, evidence and next step. Opening it, or checking the box beside its name, dismisses it on all your devices. Background commands have their own **Jobs** view.
 - **Pull requests** comes last and lists every open one of the project's repository, also those nobody opened through Subfloor. **All projects** groups them by project. Finished work of yours without a pull request stands first. An entry leads to GitHub; one from your own chat also opens the chat. The list is at most about a minute old when you open the drawer. When GitHub doesn't answer, the last list stays, with the time it was read.
 
-When reviewed work needs a sign-in from you, its last reply ends with a line beginning `Question for you:`. Stopping preserves any partial candidate. The host skips further handoffs and records no successful timing outcome for the blocked turn. Once you queue another turn in that chat, the question leaves the drawer. **Set aside** hides one question while keeping the original answer in chat. Opening the drawer, setting a question aside or walking away starts no work.
+When reviewed work needs a sign-in from you, DEV stops it with `sc work stop` and the question appears in this drawer. Stopping preserves any partial candidate. The host skips further handoffs and records no successful timing outcome for the blocked turn. Once you queue another turn in that chat, the question leaves the drawer. **Set aside** hides one question while keeping the original answer in chat. Opening the drawer, setting a question aside or walking away starts no work.
 
 ### When work stands still
 
@@ -267,6 +302,7 @@ A standstill offers up to three choices: go on, go on without the blocked part, 
 | What stopped | What you can do |
 | --- | --- |
 | Review after a stretch of rounds | The existing review question keeps its order: **Keep going**, **Stop here**, then **Cancel and rewrite the spec** when offered. [Review and YOLO](#yolo-deliver-without-stopping-to-ask) still work as before. |
+| A step its role ended twice without a mark | Do it again, **Accept as it is** when offered, or **Stop here**. |
 | A sprint unit, once independent work has finished | Go on with that unit, leave it and the named units that need it out when allowed, or stop the sprint. |
 | A server step after ten failures in a row | **Try again** or **Stop**. If the step belongs to a unit, the sprint asks about that unit instead. No retry count approves work. |
 
@@ -468,7 +504,7 @@ After the last test comes the **Live drive**: one turn of REV in the chat that s
 - **Go**: the release is signed and published.
 - **Fixes**: the release ends and nothing is published. Each point is a flag with what REV saw. Merge the fixes and start the same version again: the tests run on the new commit, except [what still counts](#tests-that-need-not-run-again), and the live drive covers the fixes and what they touch.
 
-What need not hold the release up becomes a flag too and does not stop it. Without a clear answer, the app asks REV once more in the same session. If it is still unclear, or the turn was stopped or failed, the release waits with **Publish**, for a project admin, and **Stop**. No test runs again for that. Where no machine fits the release or a person has nothing to drive, REV says so and gives its go.
+What need not hold the release up becomes a flag too and does not stop it. If REV marks neither, the app asks once in the same session and then starts one more turn, on the next model of the REV row when there is one. If that marks nothing either, or the turn was stopped or failed, the release waits with **Publish**, for a project admin, and **Stop**. No test runs again for that. Where no machine fits the release or a person has nothing to drive, REV says so and gives its go.
 
 The server does what no agent may do. It checks that the commit is on the default branch and the version is new, looks for secrets and private details in the notes, the files and the archives in them, writes `SHA256SUMS`, signs it with a key only the server has, uploads everything as a draft, makes the tag, publishes, downloads every file again and compares it. Nobody sees half a release, and an existing tag never moves.
 

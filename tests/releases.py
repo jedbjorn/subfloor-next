@@ -699,20 +699,21 @@ def live_drives(h, project, agent, last, until, reaches, commit, github, api, lo
     assert "Print the sum" in turn["prompt"] and api("releases/" + last()["id"])["log"].count("tested 1.4.1") == 1
     print("✓ What a live drive finds to fix is flagged and stops the release; the next one covers the fix and publishes.", flush=True)
 
-    # No clear answer: one question in the same session, and never the tests again.
+    # No mark: one question in the same session, then another turn, and never the tests again.
     drives({"text": "Looks good to me."}, {})
     waited, why = start("1.4.2")
     assert waited == 0, why
     first, second = told()
-    assert not first["resumed"] and second["resumed"] and "Test nothing again" in second["prompt"], second
-    assert "What is new" not in second["prompt"] and api("releases/" + last()["id"])["log"].count("tested 1.4.2") == 1
+    assert not first["resumed"] and not second["resumed"], second
+    assert "ended without marking an answer" in second["prompt"] and "Looks good to me." in second["prompt"], second
+    assert api("releases/" + last()["id"])["log"].count("tested 1.4.2") == 1
     drives({"text": "Looks good to me."}, {"text": "Still good."})
     waited, why = start("1.4.3")
     assert waited == 3 and "no clear answer" in why and hidden("1.4.3") and len(told()) == 2, why
     look("unclear", "1.4.3", "no clear answer", ["Publish", "Stop"], ["REV installs and uses it"], press="Publish")
     reaches("published")
     assert api("releases/" + last()["id"])["log"].count("tested 1.4.3") == 1 and len(told()) == 2
-    print("✓ An unclear live drive is asked once in its own session; then the person publishes or stops it.", flush=True)
+    print("✓ A live drive without a mark is asked once in its own session and done once more; then the person publishes or stops it.", flush=True)
 
     # Stopped during it, and the server goes away during it.
     for version, end in (("1.4.4", "stop"), ("1.4.5", "crash")):
@@ -819,7 +820,7 @@ def live_drives(h, project, agent, last, until, reaches, commit, github, api, lo
     h.await_input(drove, lambda r: r["inputs"][0]["status"] == "sending")
     (home / "drive-late").touch()
     drove = h.wait_for(drove, "blocked")
-    assert drove["answer"].startswith("I installed it and added two numbers.\n\nNothing this answer asked")
+    assert drove["answer"].startswith("I installed it and added two numbers.\n\nThe verdict of this live drive was not used")
     assert "live-drive" not in drove["answer"] and drove["progress"].startswith("The live drive gave no verdict"), drove
     reaches("held")
     assert hidden("1.4.10")

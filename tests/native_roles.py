@@ -66,9 +66,9 @@ def respond(handler, body, home, claude, command, api):
     prompt = prompt_of(body)
     outside = home.parent/"operator/.netrc"  # native_delivery.py planted it.
     if claude and prompt.startswith("Subfloor. Role REV. Verification."):
-        tree = json.loads(prompt.splitlines()[-1])["tree"]
-        answer = json.dumps(dict(tree=tree,summary=SEEN,criteria=[dict(criterion="Both fees",result="seen",note="Shows €600.")]))
-        return api["claude_reply"](handler,body["model"],answer=answer)
+        if api["marked"](handler,body,True,command,["check","seen","Both fees","Shows €600."]):
+            return
+        return api["claude_reply"](handler,body["model"],answer=SEEN)
     if claude:
         evidence = field(prompt,"Host dev evidence")
         if not reads(body):
@@ -78,21 +78,21 @@ def respond(handler, body, home, claude, command, api):
                 files.append("repair.patch")
             files.extend("proofs/"+p["name"] for p in evidence["drive"]["proofs"])
             return api["claude_reply"](handler,body["model"],paths=[Path.cwd()/f for f in files])
-        tree = json.loads(prompt.splitlines()[-1])["tree"]
         if evidence["passed"]:
-            verdict = dict(tree=tree,verdict="approved",evidence="€600 and the refund case both pass.")
+            answer, steps = "€600 and the refund case both pass.", [["review","approve"]]
         else:
-            verdict = dict(tree=tree,verdict="changes_requested",evidence="The estimate shows €360, not €600.",
-                           findings=[dict(severity="high",title=HIGH,body="Stop subtracting print costs."),
-                                     dict(severity="low",title=LOW,body="Consider using Printing fee.")])
-        return api["claude_reply"](handler,body["model"],answer=json.dumps(verdict))
+            answer = "The estimate shows €360, not €600."
+            steps = [["review","finding","high",HIGH,"Stop subtracting print costs."],
+                     ["review","finding","low",LOW,"Consider using Printing fee."],["review","changes"]]
+        if api["marked"](handler,body,True,command,*steps):
+            return
+        return api["claude_reply"](handler,body["model"],answer=answer)
 
     def reply(*items):
         return api["codex_reply"](handler,*items)
 
     if prompt.startswith("Subfloor. Role PLN."):
-        schema = json.loads(prompt.splitlines()[-1])
-        planning = "feasible" in schema
+        planning = prompt.startswith("Subfloor. Role PLN. Planning.")
         if not outputs(body):
             cmd = f"""cat candidate/calculator.py changes.patch
 if touch candidate/probe; then echo WRITE_ALLOWED; else echo WRITE_DENIED; fi
@@ -107,10 +107,13 @@ if grep . {shlex.quote(str(outside))}; then echo READ_ALLOWED; else echo READ_DE
                               proof_request("stale","drive-1-estimate.png")])
             return reply(*items)
         if planning:
-            answer = json.dumps(dict(tree=schema["tree"],feasible=True,spec=SPEC,estimate_minutes=[1,3],
-                                     reason="The estimate uses the local arithmetic helper."))
+            answer = "The estimate uses the local arithmetic helper."
+            steps = [["plan","spec",SPEC],["plan","estimate","1","3"],["plan","ready",answer]]
         else:
-            answer = json.dumps(dict(tree=schema["tree"],summary=SUMMARY,docs=GUIDE))
+            answer = "The conclusion is marked."
+            steps = [["conclude","guide",GUIDE],["conclude","summary",SUMMARY],["conclude","built"]]
+        if api["marked"](handler,body,False,command,*steps):
+            return
     elif not outputs(body):
         repair = "\nMajor findings: " in prompt
         stage = "repair" if repair else "development"
@@ -214,7 +217,7 @@ def inspect_calls(profile, request, delivery, report):
         return [json.loads(line) for line in (profile/("."+provider)/"calls").read_text().splitlines() if REQUEST in line]
 
     codex = calls("codex")
-    planning, planned, lead, steered, changed, repair, corrected, fixed, closing, concluded = codex
+    planning, planned, _, lead, steered, changed, repair, corrected, fixed, closing, concluded, _ = codex
     groups = ((planning,planned),(lead,steered,changed,repair,corrected,fixed),(closing,concluded))
     assert all(len({c["prompt_cache_key"] for c in group})==1 for group in groups)
     assert len({c["prompt_cache_key"] for c in codex})==3
@@ -240,7 +243,7 @@ def inspect_calls(profile, request, delivery, report):
     assert field(prompt_of(lead),"Host verification command")==case["CHECK"]
     assert field(prompt_of(lead),"Live drive scenario")==DRIVE
     assert HIGH in prompt_of(repair) and LOW not in prompt_of(repair)
-    rev1, seen1, rev2, seen2, used = calls("claude")
+    rev1, seen1, _, rev2, seen2, _, used, _ = calls("claude")
     assert used["model"] == rev2["model"] and "Bash" in {t["name"] for t in used["tools"]}
     sessions = [json.loads(c["metadata"]["user_id"])["session_id"] for c in (rev1,seen1,rev2,seen2,used)]
     assert sessions[-1] not in sessions[:-1]
@@ -257,7 +260,6 @@ def inspect_calls(profile, request, delivery, report):
         assert scope["assignment"]==REQUEST and scope["spec"]==SPEC and DRAFT in scope["linked_scope"]
         assert scope["accepted_updates_in_order"]==[UPDATE,REPAIR][:i]
         assert scope["repair_updates_in_order"]==[REPAIR][:i-1]
-        assert json.loads(prompt_of(start).splitlines()[-1])["tree"]==receipt["tree"]
         evidence = field(prompt_of(start),"Host dev evidence")
         assert evidence["verification"]==receipt["verification"] and evidence["drive"]==receipt["drive"]
         assert evidence["target"]==ready["target"] and evidence["command"]==ready["command"]

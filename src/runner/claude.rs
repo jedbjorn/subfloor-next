@@ -10,7 +10,7 @@
 //! file tools and snapshots have none.
 
 use super::{Job, Progress, Reply, approval, process, session_id};
-use crate::{commands::Mode, held, models::Telemetry, steering};
+use crate::{background::Mailbox, commands::Mode, held, marks, models::Telemetry, steering};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -118,14 +118,18 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     // Rules allow what runs without asking in every mode. Restricted mode
     // refuses bypassPermissions, so Full access allows the shell and edits
     // the same way.
+    let marks = (job.marks.iter().filter(|_| job.shell()))
+        .flat_map(marks::Grant::rules)
+        .collect::<Vec<_>>();
     let allow: Vec<&str> = (tools.iter().copied())
-        // A closing turn has the chat's tools in sight and may use none.
+        // A closing turn has the chat's tools in sight and may only mark.
         .filter(|_| !job.closing)
         .filter(|tool| match *tool {
             "Bash" | "Edit" | "Write" => job.shell() && job.commands == Mode::Full,
             "WebSearch" | "WebFetch" => true,
             _ => false,
         })
+        .chain(marks.iter().map(String::as_str))
         .collect();
     let mode = match () {
         () if job.closing => "dontAsk",
@@ -177,6 +181,15 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         };
         cmd.args(["--no-session-persistence", "--max-turns", turns]);
     }
+    if let Some(schema) = &job.schema {
+        ensure!(
+            help.contains("--json-schema"),
+            "Update Claude Code to a version with --json-schema support"
+        );
+        cmd.arg("--json-schema").arg(schema.to_string());
+        // Claude Code adds the tool the answer is given with.
+        tools.push("StructuredOutput");
+    }
     if let Some(model) = &job.model {
         cmd.arg(format!("--model={model}"));
     }
@@ -197,8 +210,9 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     if let Some(id) = job.session {
         cmd.arg("--resume").arg(id.to_string());
     }
-    let mailbox = (job.background.as_ref())
-        .map(|agent| agent.install(&mut cmd, scratch.path(), runtime.path()))
+    let host = Mailbox::of(job);
+    let mailbox = (host.as_ref())
+        .map(|host| host.install(&mut cmd, scratch.path(), runtime.path()))
         .transpose()?;
     let mut session = process::Interactive::spawn(&mut cmd)?;
     if daemon.offered() {
@@ -221,10 +235,10 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         fault,
         before,
         model,
-    } = if let (Some(agent), Some(dir)) = (&job.background, mailbox) {
+    } = if let (Some(host), Some(dir)) = (&host, mailbox) {
         tokio::select! {
             ended = work => ended?,
-            _ = agent.serve(dir) => bail!("Job service stopped"),
+            _ = host.serve(dir) => bail!("Job service stopped"),
         }
     } else {
         work.await?
@@ -252,10 +266,11 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     } else {
         session.finish().await
     };
-    let answer = event["result"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .context("Claude Code completed without a final answer")?;
+    let answer = event["result"].as_str().unwrap_or_default();
+    ensure!(
+        !answer.trim().is_empty() || marks::done(job).await,
+        "Claude Code completed without a final answer"
+    );
     if !echoed {
         progress.answer(answer);
     }
@@ -356,7 +371,7 @@ fn message(text: &str, pictures: &[String]) -> Value {
 }
 
 /// A closing turn answers at once; one that tries a tool gets to try again.
-const CLOSING_TURNS: &str = "4";
+const CLOSING_TURNS: &str = "6";
 
 /// How a turn ended.
 struct Ended {
@@ -658,6 +673,18 @@ async fn stream(
                 // The run keeps its place until the person answers a
                 // stopped command, then continues in this same session.
                 if let Some(id) = stopped.settle(job, server).await? {
+                    fault = Value::Null;
+                    current = id.to_string();
+                    continue;
+                }
+                // The same session is asked for a mark it forgot.
+                if event["subtype"] == "success"
+                    && event["is_error"] == false
+                    && let Some(text) =
+                        marks::ask(job, event["result"].as_str().unwrap_or_default()).await?
+                {
+                    let id = Uuid::new_v4();
+                    user(server, id, message(&text, &[])).await?;
                     fault = Value::Null;
                     current = id.to_string();
                     continue;

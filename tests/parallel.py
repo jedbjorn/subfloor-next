@@ -427,9 +427,10 @@ def exercise(h, project, fresh):
 
     # ---- The planner runs it on the person's word
     def pln(*acts):
+        """What the host says of each: done above PLN's words, refused in them."""
         said = request(path + "/runs", {"kind": "ask", "role": "PLN", "selection": claude,
                                         "prompt": "MANAGE_DIRECTIVE " + json.dumps(acts)})
-        return h.wait_for(said, "complete")["answer"]
+        return h.wait_for(said, "complete")["answer"].removesuffix("\n\nDone.")
 
     run = sprint(*(unit(f"Task {n}", f"HOLD:p{n}", write={f"p{n}.txt": "p\n"}) for n in range(1, 5)), merge_approved=True)
     until(lambda: started("p1") and started("p2"), what="two running")
@@ -438,7 +439,7 @@ def exercise(h, project, fresh):
     assert pln({"do": "order", "sprint": no, "units": [4]}) == f"Next in Sprint #{no}: unit 4, then 3."
     assert pln({"do": "order", "sprint": no, "units": [1]}) == \
         "Nothing changed. Only units that have not started can change places."
-    assert pln({"do": "merge", "sprint": no}) == "Nothing changed. Ask again with one piece of work and what to do."
+    assert "Nothing was done. See sc sprint help." in pln({"do": "merge", "sprint": no})
     assert pln({"do": "pause", "sprint": 999}) == \
         "Nothing changed. #999 is not active work of yours in this project."
     let("p1")

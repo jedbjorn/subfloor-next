@@ -194,7 +194,12 @@ impl Sprint<'_> {
             .collect())
     }
 
-    async fn connected(&self, job: &Job, lead: &Lead) -> bool {
+    /// Whether a model was picked for this seat by hand.
+    pub(super) async fn picked(&self, seat: &str) -> Result<bool> {
+        Ok(!self.pinned(seat, None).await?.is_empty())
+    }
+
+    pub(super) async fn connected(&self, job: &Job, lead: &Lead) -> bool {
         models::defaults::reachable(self.app, self.login, job.profile.as_deref(), lead).await
     }
 

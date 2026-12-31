@@ -432,6 +432,7 @@ fn job(root: &Path) -> Job {
         mixed: None,
         inbox: None,
         background: None,
+        marks: None,
         profile: None,
         kind: "build".into(),
         prompt: String::new(),
@@ -461,6 +462,7 @@ fn job(root: &Path) -> Job {
         effort: None,
         timeout: Some(Duration::from_secs(10)),
         test_files: None,
+        schema: None,
     }
 }
 

@@ -82,7 +82,7 @@ def run():
     assert params["config"]["permissions"][policy] == {"filesystem": {":root": "none"},
                                                       "network": {"enabled": False}}
     names = [t["name"] for t in params["dynamicTools"]]
-    assert names == ([] if native else ["web_search", "web_fetch"]), names
+    assert names == [*([] if native else ["web_search", "web_fetch"]), "source"], names
     for tool in params["dynamicTools"]:
         assert tool["type"] == "function" and tool["deferLoading"] is False
     session = str(uuid.uuid4())
@@ -169,9 +169,15 @@ def run():
         body = "Building on earlier research. " + body
     if "ECHO_KEY" in question:
         body += " Key " + (home / "vault-echo").read_text().strip()
-    sources = "\n".join(f"{n}. [{title}]({url}) - fixture" for n, (url, title) in enumerate(cited, 1))
-    emit("item/completed", item={"type": "agentMessage", "phase": "final_answer",
-                                 "text": f"{body}\n\n## Sources\n{sources}\n"})
+    for n, (url, title) in enumerate(cited, 1):
+        print(json.dumps({"id": 70 + n, "method": "item/tool/call", "params": {
+            "threadId": session, "turnId": turn, "callId": f"source-{n}", "namespace": None,
+            "tool": "source", "arguments": {"number": n, "url": url, "title": title}}}), flush=True)
+        listed = read()
+        assert listed["id"] == 70 + n and listed["result"]["success"] is True, listed
+        said = listed["result"]["contentItems"][0]["text"]
+        assert ("not seen in this run" in said) == (url == INVENTED), said
+    emit("item/completed", item={"type": "agentMessage", "phase": "final_answer", "text": body})
     emit("turn/completed", turn={"id": turn, "status": "completed"})
 
 

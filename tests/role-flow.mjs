@@ -265,17 +265,17 @@ export async function roleFlow(page, browser, shot) {
     assert.equal(await review.getByRole('link', { name: 'Open report' }).count(), 0)
     console.log('✓ Explicit DEV → REV sprint with two authorized repairs, safe phone retargeting and attributed updates')
 
-    for (const [name, marker, label] of [
+    for (const [name, marker, label, inRun = label] of [
       ['Check the testing environment', 'PLN_IMPOSSIBLE', 'PLN found a blocker'],
       ['Investigate missing evidence', 'REV_STALL', 'REV stalled'],
       ['Reject a material regression', 'REV_FAIL', 'REV rejected'],
-      ['Document the calculator', 'PLN_BAD_DOCS', 'Conclusion blocked'],
+      ['Document the calculator', 'PLN_BAD_DOCS', 'Question for you', 'Waiting for you'],
     ]) {
       await button('Sprints').click()
       const stopped = await start(name, marker)
       await stopped.locator('.status').and(page.getByLabel(label)).waitFor({ timeout: 20000 })
       await stopped.getByRole('button', { name: 'Review run' }).click()
-      await review.locator('.status').filter({ hasText: label }).waitFor()
+      await review.locator('.status').filter({ hasText: inRun }).waitFor()
       assert.equal(await review.getByRole('link', { name: 'Open report' }).count(), 0)
       assert.equal(await review.locator('article').count(), marker === 'PLN_IMPOSSIBLE' ? 0 : 1)
       if (marker === 'PLN_BAD_DOCS') await review.getByText('REV evidence · Approved').waitFor()

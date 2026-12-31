@@ -17,7 +17,7 @@ import time
 TOOL = "sf_question"
 CHAT = "ask with sf_question and go on: it returns at once"
 STEP = "You can ask the person with sf_question when a choice is theirs."
-SIGN_IN = "then end the final reply with one standalone line starting"
+SIGN_IN = "then run sc work stop"
 
 
 def without(names, prompt, fresh, prefix=""):
@@ -60,11 +60,17 @@ def lead(request, prompt, call):
 
 
 def put(answer, prompt, offered, call):
-    """Asks the marked line with the tool, and leaves it out of the reply."""
+    """Asks the marked line with the tool, and leaves it out of the reply. DEV
+    in reviewed work marks it with sc instead."""
     found = re.search(r"\n*^Question for you: (.+)$", answer, re.M)
     reviewed = any(t in prompt for t in (STEP, SIGN_IN, "Task type sprint.", "\nAssigned unit: ", "\nSprint unit: {", "One authorized repair."))
     # "repeat context" gives the prompt back: a question in it is an old one.
-    if not found or not offered or reviewed or answer.startswith(prompt[:200]):
+    if answer.startswith(prompt[:200]):
+        return answer
+    if reviewed and SIGN_IN in prompt:
+        import fixture_marks
+        return fixture_marks.work(answer)
+    if not found or not offered or reviewed:
         return answer
     ok, text = call(TOOL, {"questions": [{"question": found[1], "options": [
         {"label": "Yes", "recommended": True}, {"label": "No"}]}]})

@@ -43,6 +43,7 @@ fn job(kind: &str, provider: &str, grant: Option<Grant>) -> Job {
         mixed: None,
         inbox: None,
         background: None,
+        marks: None,
         profile: None,
         repo: Default::default(),
         worktree: Default::default(),
@@ -74,6 +75,7 @@ fn job(kind: &str, provider: &str, grant: Option<Grant>) -> Job {
         rules: None,
         author: None,
         test_files: None,
+        schema: None,
     }
 }
 

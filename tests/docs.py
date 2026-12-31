@@ -131,14 +131,14 @@ def before_project(h):
     second = ops("Continue", conversation_id=first["conversation_id"],
                  choice={"provider": "claude", "model": "sonnet", "effort": "high"})
     assert second["provider"] == "claude"
-    # The Claude fixture checks Local, so that request takes a second step.
-    initial, follow, after = prompts(h)
-    assert "Done so far for this request" in after and second["answer"].startswith("Local · ")
+    # The Claude fixture checks Local in the same turn.
+    initial, follow = prompts(h)
+    assert second["answer"].startswith("Local · ")
     for text in (initial, follow):
         assert text.startswith("Subfloor. Role OPS.") and text.count(MARKER) == 1
         assert SHARED in text and "tag:sf-test" in text and "Prepare guest" in text
         assert "Let the server connect to Builder?" not in text and VM not in text
-        assert "Current inventory" in text and "one whole JSON object" in text
+        assert "Current inventory" in text and "Run operations with sc ops" in text
     assert first["answer"] in follow and not h.request("state")["projects"]
     assert not list((h.state / "worktrees").iterdir())
     print("✓ First DevOps request and Claude continuation use fresh public instructions", flush=True)
@@ -247,7 +247,7 @@ def exercise(h, project, fresh):
     result = turn(goal, role="ADM", setup=True, request_id=str(uuid.uuid4()))
     check(result, "admin#give-adm-a-setup-goal")
     text = prompts(h)[-1]
-    assert "Current inventory" in text and "exactly one JSON object" in text
+    assert "Current inventory" in text and "with sc ops (sc ops help lists the operations)" in text
     assert result["answer"] == "Check the test dependencies." and result["context_stats"].get("receipt", 0) == 0
     spec = api(path + "/docs", {"kind": "spec", "title": "$subfloor-docs admin#live-drive",
                                 "body": "Help me enable mixed helpers in Subfloor."})["id"]

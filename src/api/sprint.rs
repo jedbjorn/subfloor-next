@@ -125,10 +125,8 @@ impl Command {
         }
         turn.prompt = format!("{title}\n{summary}").trim().to_owned();
         // Without any, PLN writes them with the spec (`delivery::planning`).
-        if !criteria.trim().is_empty() {
-            turn.prompt += &format!("\n\nAcceptance criteria\n{}", criteria.trim());
-        }
-        if turn.prompt.len() > 32768 {
+        turn.criteria = criteria.trim().to_owned();
+        if turn.prompt.len() + turn.criteria.len() > 32_700 {
             return Err(bad(
                 "Shorten the feature scope and acceptance criteria to 32 KiB combined.",
             ));

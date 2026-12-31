@@ -147,12 +147,7 @@ impl Session<'_> {
         account: &str,
         handles: &Handles,
     ) -> Api<()> {
-        let device = handles
-            .devices
-            .iter()
-            .find(|(h, _)| h == handle)
-            .map(|(_, d)| d)
-            .ok_or_else(|| bad("Choose a device from the current server picture."))?;
+        let device = super::server::named(&handles.devices, handle)?;
         if device.production {
             return Err(conflict("Production devices stay outside Subfloor."));
         }

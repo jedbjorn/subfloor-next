@@ -508,9 +508,7 @@ pub async fn finish(job: &Job) -> Result<Option<String>> {
     Ok(records
         .into_iter()
         .find(|(state, _, header)| state == "expired" && header.as_deref() == Some(COMMAND))
-        .and_then(|(_, prompt, _)| {
-            crate::checkin::question(&format!("Question for you: {prompt}"))
-        }))
+        .and_then(|(_, prompt, _)| crate::checkin::line(&prompt)))
 }
 
 #[cfg(test)]

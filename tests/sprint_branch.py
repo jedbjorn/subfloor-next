@@ -254,8 +254,8 @@ def exercise(h, project, fresh):
     title = "Search returns no results"
     assert first["findings"][1]["title"] == first["verified"]["criteria"][1]["criterion"] == title
     assert [c["result"] for c in first["verified"]["criteria"]] == ["seen", "failed", "flagged", "flagged", "noted"], first["verified"]
-    assert second["verdict"] == "changes_requested" and second["gaps"] == title
-    assert second["findings"][0]["severity"] == "medium"
+    assert second["verdict"] == "changes_requested"
+    assert (second["findings"][0]["severity"], second["findings"][0]["title"]) == ("medium", title)
     assert [c["result"] for c in last["verified"]["criteria"]] == ["seen", "flagged"], last["verified"]
     assert last["verdict"] == "approved" and "search.txt" in notes()
     assert sql(f"SELECT count(*) FROM delivery_flags WHERE run_id='{run['id']}'") == "2"
@@ -307,11 +307,16 @@ def exercise(h, project, fresh):
     assert [r["round"] for r in record["respecs"]] == [8] and steps(run).count("respec") == 1
     print("✓ Eight live-check failures reach PLN under YOLO even though REV approved every round.", flush=True)
 
-    # ---- No usable verification: named, never a stop
+    # ---- REV marks nothing it saw, twice: one card, and the person goes on without it
     run = sprint(unit("Mute note", write={"mute.txt": "m\n"}), unit("Mute other", write={"mute2.txt": "m\n"}), says="VERIFY_MUTE")
+    waits = until(lambda: (r := current(run))["status"] == "blocked" and r, what="the card")
+    last = waits["delivery"]["escalations"][-1]
+    assert (last["step"], last["accept"]) == ("verify", True) and "It looks fine" not in waits["question"], waits["question"]
+    request("runs/" + run["id"] + "/escalation", {"choice": "accept", "round": last["round"]})
     done = finished(run)
-    assert [c["result"] for c in done["delivery"]["rounds"][0]["verified"]["criteria"]] == ["flagged"]
-    assert [f["title"] for f in done["delivery_flags"]] == ["The live check returned no usable result"]
+    seen = done["delivery"]["rounds"][0]["verified"]
+    assert not seen["criteria"] and seen["summary"] == "You went on without a finished live check."
+    assert steps(run).count("review") == 1 and len(done["delivery"]["rounds"]) == 1
     assert "mute.txt" in notes()
 
     # ---- Merging deploys to a server: it waits for the click, through a restart and a moved default branch

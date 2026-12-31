@@ -62,7 +62,7 @@ def exercise(h, project):
     # same step in the same checkout, and the record says why.
     request(url + "/presets", {"role": "DEV", **codex,
             "fallback": {"provider": "claude", "model": "sonnet", "allow_unknown": True}})
-    fell = wait(launch("Fix addition. LIMIT_DEV_CODEX_MID", selection={"workload": "big"}, reviewer=claude),
+    fell = wait(launch("Fix addition. LIMIT_DEV_CODEX_MID LIMIT_MARKED", selection={"workload": "big"}, reviewer=claude),
                 "verified", timeout=120)
     d = fell["delivery"]
     assert len(d["rounds"]) == 1 and d["rounds"][0]["verdict"] == "approved", d
@@ -71,6 +71,9 @@ def exercise(h, project):
     assert d["limits"][0]["provider"] == "codex" and d["limits"][0]["reset_at"] > time.time()
     assert "partial.txt" in fell["diff"] and "continued on claude" in fell["diff"]
     assert fell["provider"] == "claude" and not fell.get("question")
+    # What DEV marked before the limit moved with it, once.
+    assert sql(f"""SELECT count(*),min(provider),min(marks#>>'{{work,mark,tested,0,name}}'),min(liberties->0->>'what')
+        FROM runs WHERE parent_run='{fell['id']}' AND liberties<>'[]'""") == "1|claude|early.py|Kept a partial file"
     assert not any(i["id"] == fell["id"] for i in request("check-in")["questions"])
     request(url + "/presets", {"role": "DEV", "provider": "codex", "workload": "big"})
     reset_windows()
@@ -154,6 +157,14 @@ def exercise(h, project):
     assert len(rounds) == 1 and rounds[0]["verdict"] == "approved", rounds
     assert rounds[0]["reviewer"]["model"] == "sonnet" and rounds[0]["route_reason"] == "switched by you"
     assert not done["delivery"].get("escalations")
+    # A verdict marked before the limit counts: nobody reviews it again.
+    row = paused(launch("Fix addition. LIMIT_REV_CODEX_MID LIMIT_MARKED"), "REV", "codex")
+    answer(row, {"choice": "continue", "pick": {"provider": "claude", "model": "sonnet", "effort": "medium"}})
+    done = wait(row, "verified", timeout=120)
+    only, = done["delivery"]["rounds"]
+    assert only["verdict"] == "approved" and only["evidence"] == "REV marked this without a message.", only
+    assert done["git_handoff"] and only["reviewer"]["provider"] == "codex" and not only.get("route_reason"), only
+    assert sql(f"SELECT string_agg(route->>'provider',',') FROM model_usage WHERE run_id='{row['id']}' AND step='review'") == "codex"
     # The same at the start of Codex's turn.
     start = paused(launch("Fix addition. LIMIT_REV_CODEX_START"), "REV", "codex")
     answer(start, {"choice": "continue", "pick": {"provider": "claude", "model": "haiku", "effort": "low"}})
@@ -242,15 +253,13 @@ def exercise(h, project):
     m = number(second)
     refused = {
         f"ROUTE_DIRECTIVE sprint={m} role=REV provider=claude model=not-listed":
-            "No model changed. That model is not in the current list. Refresh the list and pick again.",
-        f"ROUTE_DIRECTIVE sprint={m} role=REV provider=claude model=sonnet turn={first['id']}":
-            "Nothing changed. That instruction was not for this turn.",
+            "Nothing changed. That model is not in the current list. Refresh the list and pick again.",
         "ROUTE_DIRECTIVE sprint=999 role=REV provider=claude model=sonnet":
-            "No model changed. #999 is not active work of yours in this project with a seat to set.",
+            "Nothing changed. #999 is not active work of yours in this project with a seat to set.",
         f"ROUTE_DIRECTIVE sprint={m} role=OPS provider=claude model=sonnet":
-            "No model changed. Pick PLN, DEV or REV, and a unit only for DEV.",
+            "Nothing changed. Pick PLN, DEV or REV, and a unit only for DEV.",
         f"ROUTE_DIRECTIVE sprint={m} role=REV provider=opencode model=demo/not-listed":
-            "No model changed. That model is not in the current list. Refresh the list and pick again.",
+            "Nothing changed. That model is not in the current list. Refresh the list and pick again.",
     }
     for text, expected in refused.items():
         assert plan(text)["answer"] == expected, text
@@ -262,7 +271,7 @@ def exercise(h, project):
     (Path(h.env["CLAUDE_CONFIG_DIR"]) / "posture.log").touch()
     said = plan(f"ROUTE_DIRECTIVE sprint={m} role=REV provider=claude model=sonnet effort=medium")
     assert said["answer"] == (f"REV of Sprint #{m} runs on Claude Code · sonnet · medium and goes on now. "
-                              "Your own picks still come first."), said["answer"]
+                              "Your own picks still come first.\n\nDone."), said["answer"]
     told = (Path(h.env["CLAUDE_CONFIG_DIR"]) / "posture.log").read_text()
     assert "waits on a usage limit" in told and r'\"paused_at_limit\":[{\"provider\":\"codex\",\"seat\":\"REV\"' in told, told[-3000:]
     by_planner = woken(second)["delivery"]["rounds"]
@@ -276,7 +285,7 @@ def exercise(h, project):
     assert not resumed["delivery"]["rounds"][0].get("route_reason")
     # With no active sprint nothing is offered, so nothing can be set.
     quiet = plan(f"ROUTE_DIRECTIVE sprint={n} role=REV provider=claude model=sonnet")
-    assert quiet["answer"] == "No sprint seats were offered in this turn.", quiet["answer"]
+    assert "This turn has no sc sprint." in quiet["answer"], quiet["answer"]
     assert sql("SELECT count(*) FROM route_overrides WHERE set_by='planner'") == "2"
     reset_windows()
     print("✓ PLN sets a seat only from the live list for an active sprint of this project in the operator's turn; "
@@ -289,7 +298,7 @@ def exercise(h, project):
     k = number(busy)
     said = plan(f"ROUTE_DIRECTIVE sprint={k} role=REV provider=claude model=sonnet effort=medium")
     assert said["answer"] == (f"REV of Sprint #{k} runs on Claude Code · sonnet · medium from its next step. "
-                              "Your own picks still come first."), said["answer"]
+                              "Your own picks still come first.\n\nDone."), said["answer"]
     route(busy, {"role": "REV", "provider": "claude", "model": "haiku", "effort": "low"})
     row = current(busy)
     assert row["status"] == "running" and row["delivery"]["stage"] == "development", row["delivery"]["stage"]

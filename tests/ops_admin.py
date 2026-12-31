@@ -6,6 +6,7 @@ import subprocess
 import time
 import uuid
 
+from fixture_marks import halted
 import opencode
 import testbox
 
@@ -32,55 +33,54 @@ if scripted in choices:
     request = scripted
     assert readonly
     response = choices[request]
-    handles = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)
-    handle = handles[-1] if handles else "no-grant"
+    can = "\nCurrent inventory\n" in prompt
+    seen = dict(request=request, prompt=prompt, can=can, resumed=resumed, at=time.time())
     with answers.with_name("ops-inputs.jsonl").open("a") as out:
-        print(json.dumps(dict(request=request, prompt=prompt, handle=handle, resumed=resumed, at=time.time())), file=out)
-    def envelope(action):
-        return json.dumps(dict(version=1, turn=handle, operation=action))
-    # Server DevOps hands each receipt back for the next step. These
-    # scripted replies take one operation, then report.
-    later = "Done so far for this request (host receipts" in prompt
-    if isinstance(response, list):
-        # One per step: this step's own input is already logged.
-        seen = answers.with_name("ops-inputs.jsonl").read_text().splitlines()
-        response = response[sum(json.loads(line)["request"] == request for line in seen) - 1]
-    elif later:
-        response = "Done. The receipts above show what changed."
-    if isinstance(response, dict):
-        if response.get("target", "").startswith("@"):
-            inventory = json.loads(prompt.rsplit("Current inventory\n", 1)[1].splitlines()[0])
-            response["target"] = next(t["target"] for t in inventory["targets"]
-                                      if t["label"] == response["target"][1:])
-        answer = envelope(response)
-    else:
-        answer = fixture_questions.put(response.replace("<turn>", handle), prompt, can_ask, machine_call)
+        print(json.dumps(seen), file=out)
+    import fixture_marks
+    if prompt.startswith("Subfloor. Role OPS."):
+        fixture_marks.through(machine_call)
     if request == "What is Local?":
         subprocess.check_output(["sc", "job", "start", "--label", "Inspect Local", "--", "sh", "-c", "sleep 2; echo Local job ran"])
-    # A perfectly shaped proposal outside the final message is inert.
-    if handles:
-        decoy = envelope({"action":"request","kind":"vm","platform":"windows"})
-        emit("item/completed", item={"type":"commandExecution","text":decoy})
-        emit("item/completed", item={"type":"agentMessage","phase":"commentary","text":decoy})
-    if request.startswith("Hold ") and not later:
+    # The words of a command do nothing in a message.
+    emit("item/completed", item={"type":"agentMessage","phase":"commentary","text":"sc ops request vm windows"})
+    if request.startswith("Hold "):
         release = answers.with_name("ops-release")
         while not release.exists():
             time.sleep(.025)
         release.unlink()
-    if request.startswith("Steer ") and not later:
+    if request.startswith("Steer "):
         correction = receive("turn/steer")
         reply(correction, turnId=turn)
+    plan = response if isinstance(response, list) else [response]
+    if isinstance(response, dict) and "say" in response:
+        # What the role starts or hands over, then its words.
+        for act in ("launch", "handoff"):
+            if act in response:
+                ok, said = getattr(fixture_marks, act)(response[act])
+                assert ok, said
+        answer = response["say"]
+    elif can:
+        inventory = fixture_marks.Inventory(prompt)
+        answer = inventory.steps(plan)
+        with answers.with_name("ops-done.jsonl").open("a") as out:
+            print(json.dumps(dict(request=request, did=inventory.did, now=inventory.now, at=time.time())), file=out)
+    elif isinstance(plan[0], dict):
+        ok, answer = fixture_marks.ops(plan[0])
+        assert not ok, answer
+    else:
+        answer = plan[0]
+    answer = fixture_questions.put(answer, prompt, can_ask, machine_call)
     emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed", turn={"id":turn,"status":"failed" if request == "Provider failure" else "completed"})
     sys.exit(0)
 '''
 
 ALTERNATE = r'''
-import re
-handle = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)[-1]
-answer = json.dumps(dict(version=1, turn=handle, operation={"action":"setup","target":"local"}))
-if "Done so far for this request (host receipts" in prompt:
-    answer = "Done."
+import fixture_marks
+if "shell" in globals().get("config", {}):
+    fixture_marks.in_shell(config["shell"])
+answer = fixture_marks.Inventory(prompt).steps([{"action":"setup", "target":"local"}, "Done."])
 '''
 
 CONFIG = """# subfloor-dev dev-builder tailscale linux guest.example.ts.net install name=Builder
@@ -106,8 +106,8 @@ def answer(h, messages):
         (home / "ops-answers.json").write_text(json.dumps(messages))
 
 
-def captured(h):
-    logs = [home / "ops-inputs.jsonl" for home in homes(h)]
+def captured(h, name="ops-inputs"):
+    logs = [home / (name + ".jsonl") for home in homes(h)]
     items = [json.loads(line) for log in logs if log.exists() for line in log.read_text().splitlines()]
     return sorted(items, key=lambda item: item["at"])
 
@@ -119,9 +119,10 @@ def private_copy(original, destination, line, code):
     # The copy is elsewhere, and still finds the fixtures beside the original.
     result = result.replace("\nimport sys\n", f"\nimport sys\nsys.path.append({str(Path(__file__).parent)!r})\n", 1)
     # A copy may run where nothing beside it is in sight, so it carries this.
-    asks = Path(__file__).with_name("fixture_questions.py").read_text()
-    result = re.sub(r"^( *)import fixture_questions$", lambda m: m[1] + "import types; fixture_questions = types.ModuleType('asks'); "
-                    f"exec({asks!r}, fixture_questions.__dict__)", result, flags=re.M)
+    for name in ("fixture_questions", "fixture_marks"):
+        code = Path(__file__).with_name(name + ".py").read_text()
+        result = re.sub(rf"^( *)import {name}$", lambda m: m[1] + f"import types; {name} = types.ModuleType('{name}'); "
+                        f"exec({code!r}, {name}.__dict__)", result, flags=re.M)
     compile(result, str(destination), "exec")
     destination.write_text(result)
     destination.chmod(0o700)
@@ -243,7 +244,9 @@ def post_export(h, project, machine):
                 h.sql(f"UPDATE members SET role='user' WHERE project_id='{project}' AND login='local';"
                       f"UPDATE members SET role='admin' WHERE project_id='{project}' AND login='local'")
             arm.unlink()
-            blocked = h.wait_for(turn, "blocked", project)
+            # Without the access it began with, the turn itself fails.
+            ended = h.wait_for(turn, "complete" if pause else "failed", project)
+            blocked = halted(ended) if pause else ended
             assert "Verification passed" not in blocked["answer"]
             assert not h.sql(f"SELECT 1 FROM machine_maintenance WHERE setup_project='{project}'")
             gate.unlink()
@@ -276,8 +279,11 @@ def exercise(h, project, fresh, root):
         return prompt
 
     def log():
-        # The first step of each turn. After an operation ADM gets another.
-        return [i for i in captured(h) if "Done so far for this request (host receipts" not in i["prompt"]]
+        return captured(h)
+
+    def did(at=-1):
+        """What the operations of a turn answered."""
+        return captured(h, "ops-done")[at]["did"]
 
     def submit(prompt, **overrides):
         return dict({"role":"ADM", "kind":"ask", "prompt":prompt, "setup":True,
@@ -299,23 +305,22 @@ def exercise(h, project, fresh, root):
     assert sql("SELECT count(*) FROM runs") == "0"
     assert sql("SELECT count(*) FROM run_requests") == "0"
     # DEV has no setup path, and neither has an ADM turn without a retry key:
-    # the same well-formed proposal runs nothing.
+    # the same command is refused.
     advice = reply("Explain $configure-dev", setup)
     first = wait(api(runs, submit(advice, role="DEV", setup=False)), "complete")
     assert not first["setup"] and "configure-dev" not in first["skills"]
-    assert log()[-1]["handle"] == "no-grant" and '"action": "setup"' in first["answer"]
+    assert not log()[-1]["can"] and "This turn has no sc ops." in first["answer"], first
     api(runs, submit(advice, conversation_id=first["conversation_id"]), status=400)
     api(runs, submit(advice, setup=False, conversation_id=first["conversation_id"]), status=400)
     unkeyed = submit(advice, setup=False)
     del unkeyed["request_id"]
-    first = wait(api(runs, unkeyed), "blocked")
-    assert not first["setup"] and log()[-1]["handle"] == "no-grant"
-    assert "No setup operation ran" in first["answer"] and '"operation"' not in first["answer"]
+    first = wait(api(runs, unkeyed), "complete")
+    assert not first["setup"] and not log()[-1]["can"] and "This turn has no sc ops." in first["answer"], first
     assert '"observation":"unknown"' in log()[-1]["prompt"] and h.CHECK not in log()[-1]["prompt"]
     # An admin's keyed ADM Ask receives setup authority, not a second turn
     # for any detached job the agent starts while advising.
     first = wait(api(runs, submit(reply("What is Local?", "The server itself."), setup=False)), "complete")
-    assert first["answer"] == "The server itself." and not first["setup"] and log()[-1]["handle"] != "no-grant"
+    assert first["answer"] == "The server itself." and not first["setup"] and log()[-1]["can"]
     job, = first["jobs"]
     until = time.monotonic() + 15
     while (receipt := api(f"jobs/{job['id']}"))["state"] in ("queued", "running"):
@@ -336,14 +341,15 @@ def exercise(h, project, fresh, root):
     checked = wait(child, "complete")
     assert checked["answer"] == "Local job ran" and not checked["setup"] and checked["job_wake"] == "off"
     advice_log = log()[before:]
-    assert len(advice_log) == 2 and all(r["handle"] == "no-grant" for r in advice_log)
+    assert len(advice_log) == 2 and not any(r["can"] for r in advice_log)
     assert "Current project dev facts" in advice_log[-1]["prompt"]
     assert sql("SELECT count(*) FROM dev_machines WHERE observation IS NOT NULL") == "0"
     print("✓ Setup requires a current admin, ADM and a retry key. Job follow-up has advice but no setup grant", flush=True)
 
     # A failing project cannot be marked ready by the provider. Fix only
     # the fixture commit, then leave a broken change in its working copy.
-    failed = wait(api(runs, proposal), "blocked")
+    failed = wait(api(runs, proposal), "complete")
+    halted(failed)
     assert "Verification failed · exit 1" in failed["answer"] and failed["setup"], failed
     assert "DEV" in failed["answer"] and "integrate" in failed["answer"]
     assert "configure-dev" in failed["skills"] and h.CHECK not in log()[-1]["prompt"]
@@ -379,13 +385,12 @@ def exercise(h, project, fresh, root):
 
     # Keep the existing lead, consume a new snapshot and include the actual
     # host receipt. Setup and questions share one native session.
-    prior = log()[-1]
     thread = ("--conversation", row["conversation_id"])
     prompt = reply("Done, continue", {"action":"check", "target":"local"})
     continuation = wait(cli("admin", pid, prompt, "--manage", *thread), "complete")
     next_input = log()[-1]
     assert continuation["model"] == "chosen" and next_input["resumed"]
-    assert row["answer"] in next_input["prompt"] and prior["handle"] != next_input["handle"]
+    assert row["answer"] in next_input["prompt"]
     assert '"verification_saved":true' in next_input["prompt"] and h.CHECK not in next_input["prompt"]
     assert "configure-dev" not in next_input["prompt"]
     note = "Dev verification add-ons: linux."
@@ -411,23 +416,22 @@ def exercise(h, project, fresh, root):
     assert h.CHECK not in log()[-1]["prompt"]
     assert "setup_grant" not in json.dumps(question)
 
-    # A fake provider tries to use another turn's handle, Markdown,
-    # privileged operations, or a command from a failed response.
-    grant = prior["handle"]
-    valid = json.dumps(dict(version=1, turn="<turn>", operation=setup))
-    for index, value in enumerate((valid.replace("<turn>", grant), "Example\n" + valid, valid + valid,
+    # The words of a command do nothing in a message, and the host refuses
+    # what is unclear, no real check or not ADM's.
+    for index, value in enumerate(("sc ops setup local", "```\nsc ops setup local --inactive\n```",
                                    {**setup, "ssh":"forbidden"}, {**setup, "verify":"true"},
                                    {"action":"pause","target":"local"})):
-        bad = reply(f"Malformed {index}", value)
-        item = wait(api(runs, submit(bad)), "blocked")
-        assert '"operation"' not in item["answer"] and log()[-1]["handle"] not in json.dumps(item)
+        item = wait(api(runs, submit(reply(f"Refused {index}", value))), "complete")
+        if isinstance(value, str):
+            assert item["answer"] == value and not did(), item
+        else:
+            halted(item)
+        assert "forbidden" not in item["answer"], item
         assert sql(f"SELECT setup_taken FROM runs WHERE id='{item['id']}'") == "f"
-    failure = wait(api(runs, submit(reply("Provider failure", setup))), "failed")
+    failure = wait(api(runs, submit(reply("Provider failure", "Not sent."))), "failed")
     assert not failure["answer"] and not failure["live_message"]
     active = api(runs, submit(reply("Steer setup", "Understood.")))
     h.await_input(active)
-    time.sleep(.65)
-    assert not api("runs/" + active["id"] + "/activity")["live_message"]
     api("runs/" + active["id"] + "/steer", h.update("Only advise."))
     corrected = wait(active, "complete")
     assert corrected["answer"].endswith("Understood.") and corrected["inputs"][0]["status"] == "accepted"
@@ -441,7 +445,7 @@ def exercise(h, project, fresh, root):
     assert sql(f"SELECT setup_taken FROM runs WHERE id='{active['id']}'") == "t"
     assert sql("SELECT count(*) FROM machine_requests") == "0"
     assert not environment(local)["paused"]
-    print("✓ Model continuity, private receipt, fresh handles, inert streams and malformed answers", flush=True)
+    print("✓ Model continuity, private receipt, inert words and refused operations", flush=True)
 
     for lead, model in (("claude", "sonnet"), ("opencode", opencode.MODEL)):
         result = cli("admin", pid, "Verify again", "--manage", "--provider", lead, "--model", model)
@@ -481,7 +485,8 @@ def exercise(h, project, fresh, root):
     role("admin")
     (Path(api("connections/profile", {"login":h.USER})["home"]) / "connected").touch()
     request = {"action":"request", "kind":"vm", "platform":"linux", "packs":["postgres"]}
-    guest_turn(submit(reply("Attach a device", {"action":"attach","target":"local"})), "blocked")
+    guest_turn(submit(reply("Attach a device", {"action":"attach","target":"local"})))
+    assert not did()[-1]["ok"]
     assert '"label":"Builder"' not in log()[-1]["prompt"] and not contact.exists()
     asked = guest_turn(submit(reply("Please request PostgreSQL", request)))
     pending = api("machines")["requests"]
@@ -522,7 +527,7 @@ def exercise(h, project, fresh, root):
     h.await_input(stale)
     config.unlink()
     release.touch()
-    wait(stale, "blocked")
+    halted(wait(stale, "complete"))
     assert not contact.exists() and not (h.state / "ssh.log").exists()
     assert sql("SELECT count(*) FROM dev_machines") == "2"
     assert sql(f"SELECT runner='' FROM dev_machines WHERE id='{discovered}'") == "t"
@@ -567,7 +572,7 @@ def exercise(h, project, fresh, root):
 
     # A broken replacement cannot evict the working dev machine.
     broken = reply("Try changing back", {**setup, "verify":"test -f missing"})
-    item = wait(api(runs, submit(broken)), "blocked")
+    item = halted(wait(api(runs, submit(broken)), "complete"))
     assert "Verification failed" in item["answer"] and state()["machine_id"] == vm
     assert environment(local)["verify"] == h.CHECK
     second = Path(fresh["path"])
@@ -575,12 +580,13 @@ def exercise(h, project, fresh, root):
     git(second, "add", ".test-repository")
     git(second, "commit", "-qm", "Second disposable project")
     attach = reply("Assign Builder to this project", {"action":"attach", "target":"@Builder"})
-    refused = wait(cli("admin", other, attach, "--manage"), "blocked", project=other)
+    refused = halted(wait(cli("admin", other, attach, "--manage"), "complete", project=other))
     assert "Test boxes are shared" in refused["answer"]
     assert not sql(f"SELECT 1 FROM project_environments WHERE project_id='{other}' AND machine_id='{vm}'")
     another = {"action":"setup", "target":"@Builder", "verify":"test -f .test-repository"}
     trial = reply("Use Builder here too", {**another, "verify":"printf 'forged exit 127'; exit 19"})
-    partial = wait(cli("admin", other, trial, "--manage"), "blocked", project=other)
+    partial = wait(cli("admin", other, trial, "--manage"), "complete", project=other)
+    halted(partial)
     assert "Prepared Builder for project dev checks." in partial["answer"] and "Verification failed · exit 19" in partial["answer"]
     assert "forged" not in partial["answer"] and state(other)["machine_id"] == local
     assert not environment(vm, other)["active"] and not environment(vm, other)["verify"]
@@ -597,17 +603,16 @@ def exercise(h, project, fresh, root):
     assert (pairing.stat().st_ino, installed.stat().st_ino) == identity
     assert state(other)["verify"] == another["verify"] and state()["verify"] == remote["verify"]
     assert source.read_text() == original and (root / "untracked").exists()
-    # ADM goes on from receipt to receipt in one message, until it answers.
+    # ADM goes on from receipt to receipt in one turn, until it answers.
     steps = reply("Check Builder, then set it up", [
         {"action": "check", "target": "@Builder"}, another, "Both are done."])
-    mark = len(captured(h))
+    mark = len(log())
     done = wait(cli("admin", other, steps, "--manage"), "complete", project=other)
-    inputs = captured(h)[mark:]
     assert done["setup"] and done["answer"].endswith("\n\nBoth are done."), done["answer"]
     assert "Verification passed" in done["answer"] and state(other)["machine_id"] == vm
-    assert [i["resumed"] for i in inputs] == [False, True, True], len(inputs)
-    assert len({i["handle"] for i in inputs}) == 3 and "Verification passed" in inputs[-1]["prompt"]
-    print("✓ One message carried ADM through two setup operations to its answer", flush=True)
+    assert len(log()) == mark + 1 and [d["ok"] for d in did()] == [True, True]
+    assert "Verification passed" in did()[-1]["said"]
+    print("✓ One turn carried ADM through two setup operations to its answer", flush=True)
     print("✓ Failed switch preserved dev. A second project reused the same trusted runner without pairing", flush=True)
     post_export(h, other, vm)
     import admin_diagnosis

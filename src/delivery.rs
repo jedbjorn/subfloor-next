@@ -11,6 +11,7 @@ pub(crate) mod flags;
 pub(crate) mod limits;
 pub(crate) mod linked;
 pub(crate) mod manage;
+mod marked;
 mod merge;
 pub(crate) mod parallel;
 mod planning;
@@ -23,6 +24,7 @@ mod thread;
 mod units;
 mod verify;
 mod waiting;
+mod work;
 pub(crate) mod yolo;
 use escalation::{Escalation, review_rounds};
 use planning::{Conclusion, Specification};
@@ -185,7 +187,6 @@ struct Round {
 pub(crate) const MAX_UNITS: u8 = 10;
 
 const REPAIR: &str = "\n\n### DEV repair\n\n";
-const ADDITIONS: &str = "\nIn your hand-in list each new service, module, screen element, animation, table, route, setting or dependency from this turn on its own line. Write ‘Added: path — what it is and why existing code could not be changed instead’. Keep it public.\n";
 
 fn one() -> u8 {
     1
@@ -1040,8 +1041,8 @@ impl Sprint<'_> {
     ) -> Result<Outcome> {
         self.check_lead(job).await?;
         self.confirm_source().await?;
-        let mut outcome = self.edit(job, stop).await?;
-        self.keep_liberties(&mut outcome.answer).await?;
+        let outcome = self.edit(job, stop).await?;
+        self.work_ended(job).await?;
         Ok(outcome)
     }
 
@@ -1056,8 +1057,9 @@ impl Sprint<'_> {
         if let Some(questions) = &job.questions {
             questions.waits(true);
         }
-        if crate::decisions::review_enabled(&self.app.db).await {
-            job.prompt += ADDITIONS;
+        self.work_marks(job).await?;
+        if job.marks.is_some() && crate::decisions::review_enabled(&self.app.db).await {
+            job.prompt += work::ADDED;
         }
         let mut first = self.open(job, stop).await?;
         // What it asked and still waits for: the answers, or after ten
@@ -1076,8 +1078,8 @@ impl Sprint<'_> {
         self.wait_for_jobs(job, &first).await?;
         let blocked = || anyhow::anyhow!(crate::vault::scrub::BLOCKED);
         let mut last = first;
-        // What DEV answered to the last time it was told, and how often it was.
-        let (mut said, mut told) = (None::<String>, 0);
+        // How often DEV was told.
+        let mut told = 0;
         // Replaced once is enough, unless one finding hid another.
         for _ in 0..8 {
             let asks = last.question.is_some() || self.plan.bot_pr.is_some();
@@ -1097,8 +1099,9 @@ impl Sprint<'_> {
                 if last.held.is_some() {
                     break;
                 }
-                if let Some(said) = said.take_if(|_| told > 1) {
-                    boundary::answer(db, run, &found, &said).await?;
+                if let Some(marks) = job.marks.as_ref().filter(|_| told > 1) {
+                    let why = marks.read::<work::Work>().await?.keeps;
+                    boundary::answer(db, run, &found, &why.unwrap_or_default()).await?;
                 }
                 if !boundary::tidy(db, run, &job.worktree, found).await? {
                     break;
@@ -1112,9 +1115,7 @@ impl Sprint<'_> {
                 0 => boundary::receipt(&left),
                 _ => boundary::reminder(&left),
             };
-            let before = last.answer.len();
             last = self.again(job, last, text, stop).await?;
-            said = last.answer.get(before..).map(str::to_owned);
             told += 1;
         }
         if last.held.is_some() {
@@ -1212,7 +1213,7 @@ Major findings: {findings}
             } else {
                 ""
             },
-            question = self.plan.question(),
+            question = self.plan.marking(),
             findings = crate::full::lean(
                 job.full.as_ref(),
                 round
@@ -1332,20 +1333,4 @@ fn bounds(job: &Job) -> &'static str {
 }
 fn valid(text: &str) -> bool {
     !text.trim().is_empty() && !text.contains('\0')
-}
-
-fn decode<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
-    let text = text.trim();
-    let raw = if let Some(inner) = text
-        .strip_prefix("```json")
-        .or_else(|| text.strip_prefix("```"))
-    {
-        inner.strip_suffix("```")?.trim()
-    } else {
-        text
-    };
-    if !raw.starts_with('{') {
-        return None;
-    }
-    serde_json::from_str(raw).ok()
 }

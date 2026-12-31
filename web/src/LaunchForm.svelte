@@ -97,7 +97,7 @@
       drive: proposed(offer, 'live_drive') ?? initialDrive ?? (kind === 'sprint' || policy?.review ? policy?.live_drive ?? false : false),
       repairs: proposed(offer, 'repair') === undefined ? (kind === 'sprint' || policy?.review ? policy?.repairs ?? 1 : 1) : proposed(offer, 'repair') ? 1 : 0,
       maxUnits: (offer?.units ?? defaults.sprint?.max_units ?? 1) as LaunchValues['maxUnits'],
-      // Set only by the person, in their words or here, or turned off by the role.
+      // Set by the person here, or by the role on their word.
       merge: proposed(offer, 'merge'),
       // A switch a proposal carries starts as the host left it; the rest start off.
       more: Object.fromEntries((Object.keys(launchKinds) as LaunchKind[]).flatMap(k => otherSwitches(k, offer))
@@ -180,7 +180,8 @@
     return { launch: { values: $state.snapshot(v) as LaunchValues, conversation: target.conversation, featureId: linked,
       fromPlan, snapshot, submitted, proposal: from, lane, plannerLane } }
   }
-  let prompt = $derived(v.criteria.trim() ? v.scope.trim() + '\n\nAcceptance criteria\n' + v.criteria.trim() : v.scope.trim())
+  let sent = $derived({ prompt: v.scope.trim(), criteria: v.criteria.trim() })
+  const same = (request: Assignment) => sent.prompt === request.prompt && sent.criteria === (request.criteria ?? '')
   let busy = $state(false)
   let error = $state('')
   let setup = $derived(review && needsSetup(project, v.drive))
@@ -200,7 +201,7 @@
     const route = lead.issue ?? (review ? models.resolve('REV', v.reviewer).issue : undefined) ??
       (planning ? models.resolve('PLN', v.planner).issue : undefined)
     if (route) return route
-    if (new TextEncoder().encode(prompt).length > 32768) return 'Shorten the scope and acceptance criteria to 32 KiB combined.'
+    if (new TextEncoder().encode(sent.prompt + '\n\nAcceptance criteria\n' + sent.criteria).length > 32768) return 'Shorten the scope and acceptance criteria to 32 KiB combined.'
   })
   let disabled = $derived(!v.scope.trim() || busy || !!issue)
   let line = $derived(summary({ kind: v.kind, review, plan: planning, units, drive: review && v.drive, here: !!target.conversation }))
@@ -223,14 +224,14 @@
     if (!busy && request && ws.receipt(request)) {
       delete ws.pending[key]
       error = ''
-      if (prompt === request.prompt) finish()
+      if (same(request)) finish()
     }
   })
   function request(): Assignment {
     const run = launchKinds[v.kind].run
     return {
       launch: ws.launch(policy(defaults), true, previous),
-      prompt, kind: run, role: 'DEV', conversation_id: target.conversation ?? null,
+      ...sent, kind: run, role: 'DEV', conversation_id: target.conversation ?? null,
       lane, planner_lane: planning ? plannerLane : undefined,
       selection: models.request('DEV', v.selection), feature_id: linked,
       reviewer: review ? models.request('REV', v.reviewer) : undefined,
@@ -297,8 +298,8 @@
           options={choices.map(value => ({ value, label: launchKinds[value].label }))}/>
       {/if}
       <p class="summary" id="launch-summary">{line}</p>
-      {#each granted as grant (grant.key)}
-        <p class="granted small">{grant.label} is on: you said “{grant.said}”.</p>
+      {#each granted as label (label)}
+        <p class="granted small">{label} is on: {role} set it on your word.</p>
       {/each}
       {#if goesOn}
         <p class="small">{#if goesOn.stops}Stops Sprint #{goesOn.number} and keeps{:else}Goes on from Sprint #{goesOn.number}. Keeps{/if} its finished {goesOn.units.length === 1 ? 'unit' : 'units'}: {goesOn.units.join(', ')}.</p>
@@ -397,7 +398,8 @@
     </details>
 
     {#if pending && !busy}
-      <RetrySubmission request={pending} {disabled} changed={prompt !== pending.prompt}
+      <RetrySubmission request={pending} {disabled} changed={!same(pending)}
+        original={[pending.prompt, pending.criteria].filter(Boolean).join('\n\n')}
         retry={submit} discard={() => { delete ws.pending[key]; error = '' }}/>
     {:else if error && error !== issue}<p class="alert" role="alert">{error}</p>{/if}
     {#if issue}<p class="warn small" role="status">{issue}</p>{/if}

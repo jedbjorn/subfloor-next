@@ -19,7 +19,9 @@
   let started = $derived(proposal.launched)
   let work = $derived(started && [...ws.data!.sprints, ...ws.data!.mini_sprints, ...ws.runs].find(run => run.id === started.id))
   let status = $derived(work?.status ?? started?.status)
-  let waits = $derived(!started && !proposal.replaced && proposal.kind !== 'mini-sprint')
+  // The role started it in the chat, so this card is all there is to see it by.
+  let mini = $derived(proposal.kind === 'mini-sprint')
+  let waits = $derived(!started && !proposal.replaced && !mini)
 
   // On screen in a visible tab counts as looked at: it leaves Check in.
   $effect(() => {
@@ -32,22 +34,22 @@
 </script>
 
 {#if started}
-  <div class={['proposal', { card: proposal.said }]} role="group" aria-label="Started from this reply">
+  <div class={['proposal', { card: mini }]} role="group" aria-label="Started from this reply">
     <div class="row wrap">
       <span class="grow"><span class="dim">Started ·</span> {work ? workLabel(work)
         : started.number ? `${started.label} #${started.number}` : launchKinds[proposal.kind].label}</span>
       {#if work?.subagents}<span class="small">{subagentCount(work.subagents)}</span>{/if}
-      {#if proposal.said && status}<RunStatus {status} embedded/>{/if}
+      {#if mini && status}<RunStatus {status} embedded/>{/if}
       <button class="link" onclick={() => ws.openThread(started.conversation_id, started.id)}>{started.kind === 'sprint' ? 'Go to sprint' : 'View'}</button>
-      {#if proposal.said && active(status) && !disabled}
+      {#if mini && active(status) && !disabled}
         <Cancel run={{ id: started.id, progress: started.stopping ? 'Stopping…' : '' }}/>
       {/if}
     </div>
-    {#if proposal.said}
+    {#if mini}
       <ul class="seats small">
         {#each started.seats ?? [] as { role, ...lead } (role)}<li><RoleCode code={role}/> {describeLead(lead)}</li>{/each}
       </ul>
-      <p class="small dim">You said “{proposal.said}”.{#each proposal.notes ?? [] as note}{' ' + note}{/each}</p>
+      {#if proposal.notes?.length}<p class="small dim">{proposal.notes.join(' ')}</p>{/if}
       {#if active(status) || pullRequests.byRun[started.id]?.state === 'open'}<MergeQuestion/>{/if}
     {/if}
   </div>

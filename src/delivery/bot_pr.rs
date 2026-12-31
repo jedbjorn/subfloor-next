@@ -3,13 +3,6 @@
 use super::*;
 use crate::github::{Boundary, observe};
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Reading {
-    tree: String,
-    summary: String,
-}
-
 impl Sprint<'_> {
     pub(super) async fn confirm_source(&self) -> Result<()> {
         if let Some(source) = &self.plan.bot_pr {
@@ -54,12 +47,10 @@ impl Sprint<'_> {
 Inspect candidate/ and changes.patch for the proposed change from base {base}. Give a short factual assessment of the change, outstanding risks and limitations. The host will run the saved checks and REV will give an independent judgment. Do not claim that a lockfile establishes package safety.
 Agreed requirements: {scope}
 Candidate patches: {changes}
-Return one JSON object for the supplied tree.
-{{"tree":"{tree}","summary":"…"}}"#,
+Your answer is the assessment."#,
             bounds = bounds(job),
             communication = self.communication(),
             base = source.base,
-            tree = source.tree,
             scope = self.scope(job).await?
         );
         self.check_lead(job).await?;
@@ -79,10 +70,7 @@ Return one JSON object for the supplied tree.
         let role = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
         self.record(job, "lead", &role, reason.as_deref()).await?;
         runner::confirm_delivery(job, &candidate).await?;
-        let assessment = decode::<Reading>(&role.answer)
-            .filter(|reply| reply.tree == candidate.tree && valid(&reply.summary))
-            .context("DEV did not return an assessment for the exact PR tree.")?;
-        candidate.answer = assessment.summary;
+        candidate.answer = role.answer;
         // Never resume the isolated assessment as an editing session.
         Ok(candidate)
     }

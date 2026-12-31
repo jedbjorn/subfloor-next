@@ -31,7 +31,7 @@ def exercise(h, project):
     sprint = {"kind":"sprint", "feature_id":feature, "selection":dev, "planner":dev, "reviewer":rev}
     before = revision()
     launch = {**sprint, "request_id":str(uuid.uuid4()), "expected_plan_revision":before,
-              "prompt":"Private brief REV_REPAIR_STEER REV_HIGH REV_LOW VERIFY_MUTE. Do a live check."}
+              "prompt":"Private brief REV_REPAIR_STEER REV_HIGH REV_LOW VERIFY_BLIND. Do a live check."}
     turn = request(runs, launch)
     active = h.await_input(turn, lambda r:r["delivery"]["stage"] == "repair" and r["input_open"])
     assert request(runs, launch) == turn
@@ -68,7 +68,7 @@ def exercise(h, project):
     # Approved, but nothing was seen working: the card waits for the person.
     assert shared["features"][0]["status"] == "next" and shared["features"][0]["delivered"] == {}
     resolved, unavailable = sorted(shared["flags"], key=lambda f: f["number"])
-    assert unavailable["title"] == "The live check returned no usable result" and not unavailable["resolved"]
+    assert unavailable["title"] == "The live check cannot run here" and not unavailable["resolved"]
     assert unavailable["feature_id"] == feature and last["flags"] == [flag["id"], unavailable["id"]]
     assert resolved["id"] == flag["id"] and resolved["resolved"] and resolved["title"] == "Human resolution"
     assert flag["number"] == resolved["number"] == 1

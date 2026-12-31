@@ -109,7 +109,7 @@ def exercise(h, project, fresh):
     build = submit(prompt, "verified", kind="build", feature_id=feature)
     assert build["answer"] == result and build["outputs"][0]["name"] == "totals.md"
     guide = submit(advice, role="ADM", setup=True)
-    failed = submit(receipt, "blocked", role="ADM", setup=True)
+    failed = submit(receipt, role="ADM", setup=True)
     assert "www.example.invalid failed" in failed["answer"], failed
     hostile = submit(literal, role="PLN")
     live = api(path + "/runs", dict(kind="ask", prompt="Check the reversed pair.",

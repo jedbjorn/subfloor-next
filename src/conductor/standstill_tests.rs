@@ -337,7 +337,8 @@ async fn stopped_unit(app: &App, action: &str, blocked_check: bool) -> Result<()
         unit["rounds"] = json!([{
             "developer":{"provider":"codex"},"base":"original","tree":"saved",
             "has_patch":true,"binary_omitted":false,"check":"passed","verification":"ok",
-            "verdict":"changes_requested","gaps":"Add the missing note.","findings":[],"evidence":"No note."
+            "verdict":"changes_requested","gaps":"","evidence":"No note.",
+            "findings":[{"severity":"medium","title":"Add the missing note.","body":"It is not there."}]
         }]);
     }
     let run: Uuid = sqlx::query_scalar(
@@ -374,7 +375,7 @@ async fn stopped_unit(app: &App, action: &str, blocked_check: bool) -> Result<()
     assert_eq!(card["what"], progress);
     assert!(same_time);
     if !blocked_check {
-        assert_eq!(card["why"], "Add the missing note.");
+        assert_eq!(card["why"], "Add the missing note. It is not there.");
     }
     assert!(
         card["meanwhile"]

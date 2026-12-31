@@ -73,30 +73,30 @@ grep -q '<output>€600</output>' "$TMPDIR/page"
 '''
 
 
-def review(prompt, scope, tree):
+def review(prompt, scope):
     if prompt.startswith("Subfloor. Role PLN. Planning."):
         assert "a - b" in Path("candidate/calculator.py").read_text()
-        return json.dumps(dict(tree=tree, feasible=True, spec=SPEC, estimate_minutes=[1, 3],
+        return json.dumps(dict(feasible=True, spec=SPEC, estimate_minutes=[1, 3],
                                reason="The estimate form and the direct check both use the same local arithmetic helper."))
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
     fixed = "a + b" in Path("candidate/calculator.py").read_text()
     assert scope["spec"] == SPEC and evidence["passed"] == fixed
     drive = evidence["drive"]
-    assert drive["passed"] == fixed and tree in drive["log"]
+    assert drive["passed"] == fixed
     assert ("Estimate total · €600" if fixed else "Estimate total · €360") in drive["log"]
     for proof in drive["proofs"]:
         assert Path("proofs", proof["name"]).read_bytes().startswith(b"\x89PNG")
     if prompt.startswith("Subfloor. Role PLN. Conclusion."):
         assert fixed and '"verdict":"approved"' in prompt
-        return json.dumps(dict(tree=tree,
+        return json.dumps(dict(({"left": ""} if "sc conclude built" in prompt else {}),
             summary="The estimate now adds print costs to the design fee. The same two items that came to €360 on the first attempt now total €600. Both the arithmetic test and the local estimate form confirmed the correction.",
             docs="# Calculating an estimate\nEnter the design and print fees in euros, then select Recalculate. Both fees count toward the total. For example, €480 for design plus €120 for print gives €600."))
     assert prompt.startswith("Subfloor. Role REV.")
     if fixed:
         assert Path("repair.patch").is_file()
-        return json.dumps(dict(tree=tree, verdict="approved",
+        return json.dumps(dict(verdict="approved",
             evidence="The repair changes subtraction to addition. I checked the €600 result against the two amounts and confirmed the regression test still covers the original mistake."))
-    return json.dumps(dict(tree=tree, verdict="changes_requested",
+    return json.dumps(dict(verdict="changes_requested",
         evidence="The form and direct check agree on €360. The helper subtracts the €120 print fee, so the estimate understates the cost by €240.",
         findings=[dict(severity="high", title="Add the second fee",
                        body="Correct the arithmetic in add(a, b) and rerun the same estimate."),

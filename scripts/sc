@@ -19,11 +19,15 @@ BOX_WAIT = 7 * 24 * 3600
 
 
 def agent(action, body, wait=40):
+    return send({"action":action, **body}, wait)
+
+
+def send(request, wait=40):
     key = str(uuid.uuid4())
     tmp = QUEUE / (key + ".tmp")
     result = QUEUE / (key + ".reply")
     with tmp.open("x", encoding="utf-8") as f:
-        json.dump({"action":action, **body}, f)
+        json.dump(request, f)
     tmp.rename(QUEUE / (key + ".request"))
     until = time.monotonic() + wait
     while time.monotonic() < until:
@@ -335,6 +339,26 @@ def question(args):
     return 0
 
 
+def mark(words):
+    """What this turn decides, in the words the host knows: it answers at once."""
+    texts = []
+    while words:
+        word = words.pop(0)
+        if word == "-":
+            word = sys.stdin.read()
+        elif word == "--file":
+            if not words:
+                raise SystemExit("Name the file after --file.")
+            word = Path(words.pop(0)).read_text(encoding="utf-8")
+        texts.append(word)
+    # What it does can take a while. The same command again waits for the same result.
+    result = send({"mark":texts}, BOX_WAIT)
+    if "error" in result:
+        raise SystemExit(result["error"])
+    print(clean(result["text"]))
+    return 0
+
+
 def programs(args):
     """Names only: the host reads its process list, this sandbox cannot."""
     if not AGENT:
@@ -404,7 +428,8 @@ def operator(action, body, project):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="sc", description="Subfloor Next local tools")
+    parser = argparse.ArgumentParser(prog="sc", description="Subfloor Next local tools",
+        epilog="You mark what you decide with the command your assignment names, such as sc review help." if AGENT else None)
     tools = parser.add_subparsers(dest="tool", required=True)
     media = tools.add_parser("media", help="prepare a standalone deck or video locally")
     actions = media.add_subparsers(dest="action", required=True)
@@ -522,6 +547,9 @@ def main():
     used = tools.add_parser("programs", help="name the programs that use this computer's memory or a port (agent turns only)")
     used.add_argument("--port", type=int, help="only what uses this port")
     used.add_argument("--json", action="store_true", help="machine-readable output")
+    # Every other word is something this turn may mark: the host knows which.
+    if AGENT and len(sys.argv) > 1 and not sys.argv[1].startswith("-") and sys.argv[1] not in tools.choices:
+        return mark(sys.argv[1:])
     args = parser.parse_args()
     if args.tool == "programs":
         return programs(args)

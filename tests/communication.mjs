@@ -191,7 +191,7 @@ export async function communication(page, url, data, shot) {
   const check = await openHelp(page, link(/Read a check/), 'delivery.html#read-the-result-of-each-dev-check')
   await check.close()
   await page.goto(url + '/?conversation=' + data.receipt)
-  await log.locator('.status.blocked').waitFor()
+  await log.locator('.receipt').waitFor()
   assert.equal(await log.locator('.receipt a').count(), 0)
   assert.match(await log.locator('.receipt').innerText(), /www.example.invalid failed/)
   await log.getByLabel('Model, history and skills').click()

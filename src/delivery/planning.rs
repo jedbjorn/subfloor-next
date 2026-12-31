@@ -2,6 +2,10 @@
 //! Publishing the second response is part of the final guarded transaction,
 //! never a separate retryable step: a conclusion cut off before it runs again.
 use super::*;
+mod closing;
+mod draft;
+pub(super) use closing::Closing;
+use draft::Draft;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Specification {
@@ -12,7 +16,6 @@ pub(super) struct Specification {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Feasibility {
     tree: String,
     feasible: bool,
@@ -22,23 +25,9 @@ struct Feasibility {
     /// What PLN wrote where the work had none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     criteria: String,
-    #[serde(default, skip_serializing)]
-    units: units::Proposal,
-    #[serde(
-        default,
-        deserialize_with = "estimate",
-        skip_serializing_if = "Option::is_none"
-    )]
+    /// A rough timing hint: never a condition for DEV to start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     estimate_minutes: Option<[u32; 2]>,
-}
-
-// A rough timing hint is never a condition for dispatch or an authority
-// to extend the assignment budget.
-fn estimate<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[u32; 2]>, D::Error> {
-    let value = Value::deserialize(d)?;
-    Ok(serde_json::from_value::<[u32; 2]>(value)
-        .ok()
-        .filter(|[low, high]| *low > 0 && low <= high && *high <= 1440))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -56,23 +45,10 @@ pub(super) struct Conclusion {
     doc_id: Option<Uuid>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Narrative {
-    tree: String,
-    summary: String,
-    #[serde(default)]
-    docs: String,
-    #[serde(default)]
-    left: Option<String>,
-    /// What PLN settles of the open flags it was shown (`flags`).
-    #[serde(default)]
-    flags: Value,
-}
 pub(super) struct Publication {
     planner: Lead,
     route_reason: Option<String>,
-    narrative: Narrative,
+    closing: Closing,
 }
 
 impl Publication {
@@ -95,13 +71,13 @@ impl Publication {
         } else {
             plan.spec().context("Missing approved spec")?
         };
-        let ids = planner_records::conclude(tx, id, spec, &self.narrative.docs).await?;
-        flags::settle(tx, id, &self.narrative.flags).await?;
+        let ids = planner_records::conclude(tx, id, spec, &self.closing.guide).await?;
+        flags::settle(tx, id, &self.closing.flags).await?;
         Ok(Conclusion {
             planner: self.planner,
             route_reason: self.route_reason,
-            summary: self.narrative.summary,
-            left: self.narrative.left.as_deref().and_then(card::left),
+            summary: self.closing.summary,
+            left: self.closing.left.as_deref().and_then(card::left),
             spec_id: serde_json::from_value(ids["spec_id"].clone())?,
             doc_id: serde_json::from_value(ids["doc_id"].clone())?,
         })
@@ -170,16 +146,15 @@ impl Sprint<'_> {
         Ok((lead, reason))
     }
 
-    /// Whether neither the assignment nor its card says how to tell it works.
+    /// Whether the card, if there is one, does not say how to tell it works.
     async fn no_criteria(&self) -> Result<bool> {
-        Ok(!self.request.contains("\n\nAcceptance criteria\n")
-            && !sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT FROM runs r JOIN features f ON f.id=r.feature_id
-                 WHERE r.id=$1 AND btrim(f.criteria)<>'')",
-            )
-            .bind(self.id)
-            .fetch_one(&self.app.db)
-            .await?)
+        Ok(!sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM runs r JOIN features f ON f.id=r.feature_id
+             WHERE r.id=$1 AND btrim(f.criteria)<>'')",
+        )
+        .bind(self.id)
+        .fetch_one(&self.app.db)
+        .await?)
     }
 
     /// PLN checks the scope and the test environment and writes the spec.
@@ -197,7 +172,7 @@ impl Sprint<'_> {
         self.begin_linked(job).await?;
         let initial = runner::planned_checkout(job).await?;
         let split = self.can_split(&initial).await?;
-        let (planner, route_reason) = self.planner(job).await?;
+        let (_, route_reason) = self.planner(job).await?;
         self.save(
             "planning",
             "PLN is checking the scope and test environment",
@@ -216,7 +191,7 @@ impl Sprint<'_> {
         round.push("REV");
         let unproven = self.no_criteria().await?;
         let criteria = if unproven {
-            "Nobody has written acceptance criteria yet. Write them in criteria as a short Markdown list: what a person can see working when this is done. They become part of the spec and are saved on the Roadmap card.\n"
+            "If the assignment has no acceptance criteria either, write them with sc plan criteria as a short Markdown list: what a person can see working when this is done. They become part of the spec and are saved on the Roadmap card.\n"
         } else {
             ""
         };
@@ -230,14 +205,12 @@ impl Sprint<'_> {
 {guidance}
 {yolo}{communication}
 {bounds}
-Inspect candidate/ at base {base} and the dev readiness below. Promise no proof it cannot give. The spec is shared with the project and frozen on success: start it with a concise descriptive Markdown heading and write only project-safe behavior, requirements and test guidance. Omit private requests, secrets, paths to operator files, chat and raw logs. Private considerations and next steps go in reason.
+Inspect candidate/ at base {base} and the dev readiness below. Promise no proof it cannot give. The spec is shared with the project and frozen on success: start it with a concise descriptive Markdown heading and write only project-safe behavior, requirements and test guidance. Omit private requests, secrets, paths to operator files, chat and raw logs. Private considerations and next steps go with sc plan ready.
 {linked}Agreed requirements: {scope}
 Dev readiness: {setup}
 After planning: {work}
 While automatic repair is on, each REV request for changes repeats the round. There is no fixed number of rounds: a typical run takes about typical_review_rounds, so judge how many this scope needs. comparable_runs, if given, is the seconds earlier runs took from DEV through conclusion: private context for your own estimate.
-{units}{criteria}Return one JSON object. Copy the tree. Always fill reason; when feasible is false it gives the blocker and a useful next step. When you have the evidence, add estimate_minutes [low,high]: positive whole wall-clock MINUTES of AI agent execution after this plan, including plausible repair and conclusion, without queue waits, human schedules or manual deployment.
-{{"tree":"{tree}","feasible":true,"spec":"…","reason":"…"{field}}}"#,
-            field = if unproven { r#","criteria":"…""# } else { "" },
+{units}{criteria}Mark the plan with sc: sc plan spec --file PATH, then sc plan ready, or sc plan blocked "THE BLOCKER AND A USEFUL NEXT STEP". When you have the evidence, add sc plan estimate LOW HIGH: positive whole wall-clock MINUTES of AI agent execution after this plan, including plausible repair and conclusion, without queue waits, human schedules or manual deployment. sc plan help has the rest. Then end your turn with a few plain sentences for people."#,
             guidance = concat!(
                 include_str!("planner.md"),
                 "\n",
@@ -249,42 +222,56 @@ While automatic repair is on, each REV request for changes repeats the round. Th
             linked = self.plan.linked_note(),
             bounds = bounds(job),
             base = initial.base,
-            tree = initial.tree,
             scope = self.scope(job).await?
         );
-        let role = Phase::Review {
-            candidate: &initial,
-            repair: None,
-            proofs: None,
-        };
         self.begin(job, "PLN", None, "plan", 0, route_reason.as_deref())
             .await?;
-        let mut result = jobs::dispatch(self.app, self.id, self.login, job, role, stop).await?;
-        self.keep_liberties(&mut result.answer).await?;
-        self.record(job, "plan", &result, route_reason.as_deref())
-            .await?;
-        runner::confirm_delivery(job, &initial).await?;
-        let mut decision=decode::<Feasibility>(&result.answer)
-            .filter(|f| f.tree==initial.tree && valid(&f.reason) && (!f.feasible || valid(&f.spec)) && !f.spec.contains('\0'))
-            .context("PLN did not supply a valid feasibility decision for this checkout. No implementation started.")?;
-        decision.criteria = if unproven && decision.feasible && valid(&decision.criteria) {
-            decision.criteria.trim().to_owned()
-        } else {
-            String::new()
+        let turn = marked::Turn {
+            seat: "PLN",
+            usage: "plan",
+            again: 0,
+            candidate: &initial,
+            repair: None,
+            round: None,
+            reason: route_reason.as_deref(),
+            accept: Some(|draft: &Draft| !draft.spec.is_empty()),
         };
-        if !decision.criteria.is_empty() {
-            decision.spec = format!(
-                "{}\n\n## Acceptance criteria\n\n{}\n",
-                decision.spec.trim_end(),
-                decision.criteria
-            );
-            planner_records::criteria(self.app, self.id, &decision.criteria).await?;
+        let draft = Draft::new(self.plan.max_units);
+        let Some((_, mut draft, planner)) = self.marked(job, &turn, draft, stop).await? else {
+            return Ok(());
+        };
+        runner::confirm_delivery(job, &initial).await?;
+        if draft.feasible.is_none() {
+            // The person took the spec as it is: one DEV turn.
+            draft.feasible = Some(true);
+            draft.reason = "You accepted the plan as it was.".into();
+            draft.units.clear();
         }
-        if decision.feasible {
-            self.plan.units = std::mem::take(&mut decision.units)
-                .schedule(&result.answer, self.plan.max_units)?;
+        let feasible = draft.feasible == Some(true);
+        if !feasible || !unproven {
+            draft.criteria.clear();
+        }
+        if !draft.criteria.is_empty() {
+            draft.spec = format!(
+                "{}\n\n## Acceptance criteria\n\n{}\n",
+                draft.spec.trim_end(),
+                draft.criteria
+            );
+            planner_records::criteria(self.app, self.id, &draft.criteria).await?;
+        }
+        if feasible {
+            self.plan.units =
+                units::schedule(&draft.units, self.plan.max_units).map_err(anyhow::Error::msg)?;
             self.plan.parallel = split && self.plan.units.iter().filter(|u| u.builds()).count() > 1;
         }
+        let decision = Feasibility {
+            tree: initial.tree.clone(),
+            feasible,
+            spec: draft.spec,
+            reason: draft.reason,
+            criteria: draft.criteria,
+            estimate_minutes: draft.estimate,
+        };
         self.plan.plan = Some(Specification {
             planner,
             route_reason,
@@ -312,9 +299,9 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         candidate: &Outcome,
         stop: &mut watch::Receiver<bool>,
     ) -> Result<()> {
-        self.save("concluding", "REV approved. Preparing PLN closeout.", None)
-            .await?;
-        let (planner, route_reason) = self.planner(job).await?;
+        let line = format!("{}. Preparing PLN closeout.", self.plan.approval());
+        self.save("concluding", &line, None).await?;
+        let (_, route_reason) = self.planner(job).await?;
         let merged = self.merged_note().await?;
         let round = self.plan.rounds.last().context("Missing approved round")?;
         let history: Vec<_> = self
@@ -327,10 +314,9 @@ While automatic repair is on, each REV request for changes repeats the round. Th
                 })
             })
             .collect();
-        job.prompt = self
+        let closing = self
             .conclusion_prompt(
                 job,
-                candidate,
                 &format!(
                     "REV has approved this exact candidate. Inspect candidate/ and changes.patch for the result from base {}.{merged} {}",
                     candidate.base,
@@ -352,22 +338,17 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         let last = self.plan.rounds.len() - 1;
         self.begin(job, "PLN", None, "conclude", last, route_reason.as_deref())
             .await?;
-        let round = &self.plan.rounds[last];
-        let phase = self.independent(candidate, None, round);
-        let mut result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
-        self.keep_liberties(&mut result.answer).await?;
-        self.record(job, "conclusion", &result, route_reason.as_deref())
-            .await?;
         self.publish_conclusion(
             job,
             candidate,
-            &result.answer,
-            planner,
+            Some(last),
+            closing,
             route_reason,
+            stop,
             if self.plan.agreed {
-                "REV approved. PLN concluded the mini-sprint and saved the spec and documentation."
+                "PLN concluded the mini-sprint and saved the spec and documentation."
             } else {
-                "REV approved. PLN concluded the sprint and saved the spec and documentation."
+                "PLN concluded the sprint and saved the spec and documentation."
             },
         )
         .await
@@ -375,64 +356,83 @@ While automatic repair is on, each REV request for changes repeats the round. Th
 
     pub(super) async fn conclusion_prompt(
         &self,
-        job: &Job,
-        candidate: &Outcome,
+        job: &mut Job,
         source: &str,
         unit_guidance: &str,
         evidence: &str,
-    ) -> Result<String> {
-        let card = self.card_note().await?;
-        let left = card.as_ref().map_or("", |_| r#","left":"""#);
+    ) -> Result<Closing> {
+        let card = self
+            .card_note(
+                "Say so: sc conclude built, or sc conclude left with one line for the shared card.",
+            )
+            .await?;
+        let speaks = card.is_some();
         let card = card.unwrap_or_default();
-        let (flags, settled) = flags::to_settle(self.app, self.id).await?;
+        let (flags, open) = flags::to_settle(self.app, self.id).await?;
         let of = if self.plan.agreed {
             " of a mini-sprint. Its size is small: keep the guide as short as the change"
         } else {
             ""
         };
-        Ok(format!(
+        job.prompt = format!(
             r#"Subfloor. Role PLN. Conclusion{of}.
 {guidance}
 {yolo}{communication}
 {bounds}
 {source}
-Write the operator narrative as plain text in summary, and the standalone Markdown guide in docs, beginning with a concise descriptive heading and covering behavior changed by accepted steering. The host freezes the governing spec alongside it.
+Write the operator narrative as plain text, and a standalone Markdown guide that begins with a concise descriptive heading and covers behavior changed by accepted steering. Mark them with sc conclude summary "TEXT" and sc conclude guide --file PATH. The host freezes the governing spec alongside the guide.
 {unit_guidance}Agreed requirements: {scope}
 {evidence}
-{card}{flags}Return one JSON object for the exact tree.
-{{"tree":"{tree}","summary":"…","docs":"…"{left}{settled}}}"#,
+{card}{flags}sc conclude help lists the commands. Then end your turn with a sentence for people."#,
             guidance = include_str!("conclusion.md"),
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(),
             bounds = bounds(job),
-            tree = candidate.tree,
             scope = self.scope(job).await?,
-        ))
+        );
+        Ok(Closing::new(speaks, open))
     }
 
-    /// Check what PLN returned for this tree and publish it with the ending.
+    /// Run PLN's conclusion and publish what it marked with the ending. It
+    /// may wait for the person instead.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn publish_conclusion(
         &mut self,
-        job: &Job,
+        job: &mut Job,
         candidate: &Outcome,
-        answer: &str,
-        planner: Lead,
+        round: Option<usize>,
+        closing: Closing,
         route_reason: Option<String>,
+        stop: &mut watch::Receiver<bool>,
         message: &str,
     ) -> Result<()> {
-        let narrative=decode::<Narrative>(answer)
-            .filter(|n|n.tree==candidate.tree && valid(&n.summary) && valid(&n.docs))
-            .context("PLN did not supply a valid conclusion and documentation for the approved candidate. Nothing published.")?;
+        let turn = marked::Turn {
+            seat: "PLN",
+            usage: "conclusion",
+            again: 0,
+            candidate,
+            repair: None,
+            round,
+            reason: route_reason.as_deref(),
+            accept: Some(Closing::acceptable),
+        };
+        let Some((_, closing, planner)) = self.marked(job, &turn, closing, stop).await? else {
+            return Ok(());
+        };
+        let message = match round {
+            Some(_) => format!("{}. {message}", self.plan.approval()),
+            None => message.to_owned(),
+        };
         self.finish(
             job,
             candidate,
             "concluded",
             "verified",
-            message,
+            &message,
             Some(Publication {
                 planner,
                 route_reason,
-                narrative,
+                closing: closing.accepted(),
             }),
         )
         .await

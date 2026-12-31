@@ -10,6 +10,7 @@ import subprocess
 import time
 import uuid
 
+from fixture_marks import halted
 import ops_admin
 import ops_fleet
 import testbox
@@ -109,6 +110,8 @@ class Ops:
         for _ in range(1500):
             row = next(t for t in self.page(run["conversation_id"], remote, project)["turns"] if t["id"] == run["id"])
             if row["status"] not in ("queued", "running"):
+                if expected == "refused":
+                    return halted(row)
                 assert row["status"] == expected, row
                 return row
             time.sleep(.04)
@@ -198,8 +201,8 @@ def trust(h, ops):
 
     propose = {"action": "trust_device", "device": "#bench", "account": "sfdev"}
     for account in ("root", "Administrator", "sfdev\n    ProxyCommand x", "-oX"):
-        ops.ask("Set up Bench as " + json.dumps(account), {**propose, "account": account}, expected="blocked")
-    ops.ask("Set up the release box", {**propose, "device": "#prodbox"}, expected="blocked")
+        ops.ask("Set up Bench as " + json.dumps(account), {**propose, "account": account}, expected="refused")
+    ops.ask("Set up the release box", {**propose, "device": "#prodbox"}, expected="refused")
     assert not api("trust")["devices"]
     done = ops.ask("Set up Bench for checks", propose, "Approve the connection to bench here and I go on.")
     assert shown in done["answer"] and "Asked the owner to approve" in done["answer"], done
@@ -211,12 +214,12 @@ def trust(h, ops):
 
     # A proposal gives access to nothing: no entry, no connection, no target.
     assert not list(entries.iterdir()) and not (folder / "ssh.log").exists()
-    early = ops.ask("Enroll bench before anyone approved", {"action": "enroll", "target": "@bench"}, expected="blocked")
+    early = ops.ask("Enroll bench before anyone approved", {"action": "enroll", "target": "@bench"}, expected="refused")
     assert not list(entries.iterdir()) and not (folder / "ssh.log").exists(), early
     # Nor can an operation approve it.
     for op in ({"action": "approve_device", "device": "#bench"}, {**propose, "approved": True},
                {**propose, "host_key": KEYS[0]}):
-        ops.ask("Approve it yourself " + json.dumps(op), op, expected="blocked")
+        ops.ask("Approve it yourself " + json.dumps(op), op, expected="refused")
     one = "trust/" + device["id"]
     approve = {"action": "approve", "fingerprint": shown}
     for remote in (h.USER, THIRD):
@@ -263,7 +266,7 @@ def trust(h, ops):
             assert secret not in call["prompt"], secret
     # A machine that shows another key later is refused by the SSH client.
     (folder / "hostkey").write_text(KEYS[1])
-    other = ops.ask("Check bench with its new key", {"action": "check", "target": "@bench"}, expected="blocked")
+    other = ops.ask("Check bench with its new key", {"action": "check", "target": "@bench"}, expected="refused")
     assert "host key" in other["answer"] and "authorized_keys" in other["answer"], other
     (folder / "hostkey").write_text(KEYS[0])
     # It holds across a restart, and the owner can take it back.
@@ -275,7 +278,7 @@ def trust(h, ops):
     api(one, {"action": "remove"}, remote=h.USER, status=403)
     api(one, {"action": "remove"})
     assert not list(entries.iterdir()) and not api("trust")["devices"]
-    untrusted = ops.ask("Check bench once more", {"action": "check", "target": "@bench"}, expected="blocked")
+    untrusted = ops.ask("Check bench once more", {"action": "check", "target": "@bench"}, expected="refused")
     assert "paired runner" in untrusted["answer"] and "approve" not in untrusted["answer"]
     assert not next(t for t in ops.picture("Check bench once more")["targets"] if t.get("name") == "bench")["trusted"]
     assert len((folder / "ssh.log").read_text().splitlines()) == calls, "no connection without the entry"
@@ -448,8 +451,8 @@ def asked(h, ops, project, fresh, box):
     assert blocked_boxes() == before + 1
     sql(f"UPDATE test_boxes SET state='idle',look=NULL WHERE machine_id='{broken}'")
     assert blocked_boxes() == before
-    turn = ops.ask("Offer the shared machine", {"action": "offer", "request": "r1", "target": "@Test box"},
-                   expected="blocked")
+    turn = ops.ask("Offer the shared machine", {"action": "offer", "request": "%", "target": "@Test box"},
+                   expected="refused")
     assert "Test boxes are shared" in turn["answer"], turn
     pending = api(env, remote=h.USER)
     assert pending["request"]["status"] == "pending"
@@ -459,7 +462,7 @@ def asked(h, ops, project, fresh, box):
     # The owner's ADM asks for two things. One can be undone, the other needs
     # the owner's own word; the turn goes on after the refusal.
     message = "~Please pause Test box and forget bench"
-    ops.plan(message, {"action": "pause", "target": "@Test box"}, {"action": "forget_machine", "target": "@bench"},
+    ops.plan(message, {"action": "pause", "target": "@Test box"}, {"action": "forget_machine", "target": "@bench", "anyway": True},
              {"action": "resume", "target": "@Test box"}, "Paused and resumed it. Forgetting bench needs the owner.")
     grant = sql(f"SELECT grant_id FROM members WHERE project_id='{pid}' AND login='local'")
     assert grant
@@ -470,7 +473,7 @@ def asked(h, ops, project, fresh, box):
     assert "Not done: this cannot be undone" in turn["answer"], turn
     assert sql("SELECT count(*) FROM dev_machines WHERE lower(address)='%s'" % BENCH) == "1"
     # The owner cannot forget a live tagged device, even after explicit dev pairing.
-    gone = ops.ask("Forget bench", {"action": "forget_machine", "target": "@bench"}, expected="blocked")
+    gone = ops.ask("Forget bench", {"action": "forget_machine", "target": "@bench"}, expected="refused")
     assert "A shared test box cannot be forgotten." in gone["answer"]
     assert sql("SELECT count(*) FROM dev_machines WHERE lower(address)='%s'" % BENCH) == "1"
 
@@ -558,7 +561,7 @@ def admins(h, ops, project, fresh, box):
     before = sql("SELECT md5(string_agg(m::text,'' ORDER BY m.id)) FROM (SELECT id,name,paused,pause_revision FROM dev_machines "
                  "JOIN machine_maintenance ON machine_id=id) m")
     for i, op in enumerate(refused):
-        row = ops.ask(f"Forbidden {i}", op, expected="blocked", remote=h.USER, **mine)
+        row = ops.ask(f"Forbidden {i}", op, expected="refused", remote=h.USER, **mine)
         assert "Hidden" not in row["answer"].replace(op.get("target", ""), "") and BENCH not in json.dumps(row), row
     after = sql("SELECT md5(string_agg(m::text,'' ORDER BY m.id)) FROM (SELECT id,name,paused,pause_revision FROM dev_machines "
                 "JOIN machine_maintenance ON machine_id=id) m")
@@ -606,7 +609,8 @@ def admins(h, ops, project, fresh, box):
         if status.split(":")[0] not in ("queued", "running"):
             break
         time.sleep(.04)
-    assert status in ("blocked:false", "failed:false", "cancelled:false"), status
+    # The command is refused in a turn that is already ending, so that turn can end by itself.
+    assert status in ("blocked:false", "failed:false", "cancelled:false", "complete:false"), status
     ops.page(remote=h.USER, project=pid, status=403)
     ops.page(cid, remote=h.USER, project=pid, status=403)
     ops.send("Still there?", remote=h.USER, status=403, **mine)

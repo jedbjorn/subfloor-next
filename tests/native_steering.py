@@ -261,7 +261,16 @@ def wrapper(provider, executable, home, *args):
                 assert claude and self.headers.get("x-api-key")=="disposable-test-only"
                 return claude_questions["respond"](self,data,home,delivery)
             if (home.parent/"split-reply").exists() and "Subfloor. Role PLN. Stream split." in str(inputs):
-                answer = (home.parent/"split-reply").read_text()
+                # A turn without a shell marks with the daemon's tool, one stream at a time.
+                answer, _, block = (home.parent/"split-reply").read_text().partition("\n```json\n")
+                children = json.loads(block.removesuffix("\n```"))["children"]
+                done = str(inputs).count("tool_result" if claude else "'function_call_output'")
+                if done < len(children):
+                    child = children[done]
+                    words = ["stream","split",child["name"],child["purpose"],*map(str,child["features"])]
+                    return delivery["claude_reply"](self, data["model"], tool=("mcp__subfloor__sc",{"words":words},str(done))) if claude \
+                        else delivery["codex_reply"](self, {"type":"function_call","name":"sc","id":f"fc_split{done}",
+                            "call_id":f"split{done}","arguments":json.dumps({"words":words})})
                 if claude:
                     return delivery["claude_reply"](self, data["model"], answer=answer)
                 return delivery["codex_reply"](self, {"type":"message","id":"msg_split","role":"assistant",

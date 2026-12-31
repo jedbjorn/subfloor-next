@@ -175,7 +175,8 @@ test -e test_add.py"""
     labels = ["Lint", "Types", "Build"]
     # Types is red on the base too, so what comes after it still runs.
     receipts(first, labels, "passed passed failed passed")
-    assert first["check"] == "failed" and first["verdict"] == "approved" and not bad["git_handoff"]
+    # REV cannot approve a red check without saying what else broke it.
+    assert first["check"] == "failed" and "verdict" not in first and not bad["git_handoff"]
     assert first["before"] == [{"label": "Types", "red": True}]
     assert '"passed":true' in bad["verification"] and "ran-last" in bad["verification"]
     assert "The same check fails on the base too, without this change." in bad["verification"]
@@ -230,12 +231,12 @@ python3 -c 'import socket; socket.create_connection(("127.0.0.1", 22), 2)' && ex
         UPDATE runs r SET review_fingerprint=reviewed_version(r) WHERE id='{again['id']}';
         SELECT git_handoff(r,c.project_id) FROM runs r JOIN conversations c ON r.conversation_id=c.id WHERE r.id='{again['id']}';
         ROLLBACK;""").splitlines()[-2] == "f"
-    # The change broke this one: it passes on the base. An approval that says nothing about it does not count.
+    # The change broke this one: it passes on the base. An approval that says nothing about it is refused.
     configure([step("Kept", "grep -Fq 'a - b' calculator.py"), step("Lint")])
     broke = run("blocked", reviewer=reviewer, repairs=0)
     only, = broke["delivery"]["rounds"]
     receipts(only, ["Kept", "Lint"], "passed failed skipped")
-    assert only["before"] == [{"label": "Kept", "red": False}] and only["verdict"] == "approved" and not broke["git_handoff"]
+    assert only["before"] == [{"label": "Kept", "red": False}] and "verdict" not in only and not broke["git_handoff"]
     assert "The same check passes on the base, without this change." in broke["verification"]
     # The one verification command is judged the same way.
     configure([], verify="exit 1")

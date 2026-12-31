@@ -1201,7 +1201,7 @@ async fn research_route_takes_only_its_own_lease_kind() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["web_search", "web_fetch"]);
+    assert_eq!(names, ["web_search", "web_fetch", "source"]);
     assert!(research.listed());
     let call = json(mcp(Some(&token), r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"web_search","arguments":{"query":"rust"}}}"#).await.unwrap()).await;
     assert_eq!(call["result"]["content"][0]["text"], web::NO_CLIENT);

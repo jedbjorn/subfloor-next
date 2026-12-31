@@ -16,8 +16,9 @@
 //! A request or an escalation queues an Ask in the receiver's chat (opened
 //! when there is none) as soon as that chat is free; the scheduler ranks it
 //! with sprint steps, below a person's own turns. Info and done never wake
-//! anyone: the receiver reads them at its next turn. A woken turn's answer
-//! goes back on the thread as done unless it wrote on the thread itself.
+//! anyone: the receiver reads them at its next turn. An agent writes with
+//! `sc message` ([`Post`]). A woken turn that wrote nothing on its thread
+//! gives its answer there as a reply; only the agent says that a task is done.
 //!
 //! Whether a message is worth sending is the model's judgment, and the
 //! guidance here says when it is. The backstop for guidance that fails: done
@@ -32,8 +33,8 @@
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
-    bad, blocks,
-    blocks::Block,
+    bad,
+    marks::{self, Acting, Args},
     missing,
 };
 use anyhow::Result;
@@ -58,11 +59,6 @@ const BODY: usize = 16 * 1024;
 const INBOX: i64 = 64 * 1024;
 /// How long the operator's ADM→DEV grant lasts, for one message.
 const GRANT_MINUTES: i32 = 30;
-pub(crate) const FENCE: &str = "subfloor-message";
-/// The body the guidance shows as its example. A reply that only repeats the
-/// instructions must not send it.
-const EXAMPLE: &str = "What you need and why, with item numbers.";
-
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/messages/{thread}", get(read))
@@ -132,62 +128,123 @@ pub(crate) fn allow_command(text: &str) -> bool {
 
 // ---------- What a model writes ----------
 
-/// One message block in a project role's final reply.
-#[derive(Deserialize, Debug, PartialEq)]
-pub(crate) struct Directive {
-    #[serde(default)]
+/// One message as an agent gives it: to a role, or on a thread.
+pub(crate) struct Letter {
     pub to: Option<String>,
-    #[serde(default)]
     pub seat: Option<i32>,
-    /// Without one it wakes nobody.
-    #[serde(default = "info")]
     pub kind: String,
     pub body: String,
-    #[serde(default)]
     pub thread: Option<Uuid>,
-    /// Only to refuse a message into another project.
-    #[serde(default)]
-    pub project: Option<String>,
 }
 
-fn info() -> String {
-    "info".into()
+impl Letter {
+    pub(crate) fn read(args: &mut Args) -> Result<Self, String> {
+        let thread = args.option("thread")?;
+        let thread = thread
+            .map(|t| Uuid::parse_str(&t).map_err(|_| format!("“{t}” is no thread.")))
+            .transpose()?;
+        let seat = args.count("seat")?;
+        let kind = args.option("kind")?;
+        let (to, kind) = match args.text("send, reply or done")?.as_str() {
+            "send" if thread.is_some() || kind.is_some() => {
+                return Err("Answer on a thread with sc message reply.".into());
+            }
+            "send" => {
+                let to = args.text("who gets it")?;
+                (Some(to), args.text("request, escalation or info")?)
+            }
+            "reply" => (None, kind.unwrap_or_else(|| "info".into())),
+            "done" if kind.is_none() => (None, "done".into()),
+            word => return Err(format!("sc message has no “{word}” like this.")),
+        };
+        let body = args.text("what to say")?;
+        args.end()?;
+        Ok(Self {
+            to,
+            seat,
+            kind,
+            body,
+            thread,
+        })
+    }
 }
 
-/// The reply without its message blocks, and each block.
-pub(crate) fn extract(answer: &str) -> (String, Vec<Option<Directive>>) {
-    blocks::take(answer, FENCE, |json| {
-        match blocks::json::<Directive>(json) {
-            // A reply that quotes the instructions' example is prose about
-            // the format, not a message.
-            Some(d) if d.body == EXAMPLE => Block::Example,
-            parsed => Block::Read(parsed),
-        }
-    })
+/// `sc message` of one turn of a project role.
+pub(crate) struct Post {
+    pub app: App,
+    pub run: Uuid,
 }
 
+/// The rest of `sc message help`; who it goes to is the role's own line.
+pub(crate) const HELP: &str = "\
+  request and escalation wake it now; info waits for its next turn.
+sc message reply \"TEXT\" [--thread ID] [--kind request|escalation|info]
+  Answer on a thread: the one that woke you, unless you name another. Wakes nobody by itself.
+sc message done \"TEXT\" [--thread ID]
+  The same, and the task you were sent is done.";
+
+impl marks::Act for Post {
+    fn word(&self) -> &'static str {
+        "message"
+    }
+
+    fn help(&self) -> String {
+        format!("sc message send ROLE request|escalation|info \"TEXT\" [--seat N]\n{HELP}")
+    }
+
+    fn act(&self, mut args: Args) -> Acting<'_> {
+        Box::pin(async move {
+            let letter = Letter::read(&mut args).map_err(|e| marks::unclear(e, "message"))?;
+            let sender = Sender::load(&self.app.db, self.run)
+                .await
+                .map_err(|_| UNSAVED)?;
+            let thread = match letter.thread {
+                None if letter.to.is_none() => woken_on(&self.app, self.run).await,
+                thread => thread,
+            };
+            let to = letter.to.map(|to| to.to_ascii_uppercase());
+            let message = Message {
+                to_role: to.map(|to| if to == "DEVOPS" { "OPS".into() } else { to }),
+                to_project: None,
+                seat: letter.seat,
+                kind: letter.kind,
+                body: letter.body,
+                thread,
+            };
+            let sent = transact(&self.app, &sender, message).await?;
+            wake_soon(&self.app);
+            Ok(sent.receipt(name(&sent.to_role)))
+        })
+    }
+}
+
+const UNSAVED: &str = "Not sent: the server could not save it. Try again.";
 const DUPLICATE: &str = "Not sent again: the same message is already open.";
 
 /// When a message is worth its cost. Every role that can send reads this.
-pub(crate) const WHEN: &str = "Send a message only when it moves work forward. Check the records first. Never relay a shared test VM request, wait, repair or return. ADM and DevOps: act on the machine yourself, one real try, never pass it to the other role. Tell the person in one line what remains, what you found and tried. Answer a role on its thread as done, which wakes nobody. A request or escalation back to the role that woke you is saved as info, even on a new thread. Never confirm, thank or acknowledge, or answer a message that only does that.\n";
+const WHEN: &str = "Send a message only when it moves work forward. Check the records first. Never relay a shared test VM request, wait, repair or return. ADM and DevOps: act on the machine yourself, one real try, never pass it to the other role. Tell the person in one line what remains, what you found and tried. Finish a role's task with sc message done, which wakes nobody. A request or escalation back to the role that woke you is saved as info, even on a new thread. Never confirm, thank or acknowledge, or answer a message that only does that.\n";
 
 /// What a project role reads in its instructions when it can send.
 pub(crate) fn guidance(role: &str) -> String {
     let (to, example) = if role == "ADM" {
         (
             "DevOps, and DEV only after the operator allows it",
-            "DevOps",
+            "DEVOPS",
         )
     } else {
         ("ADM in this project", "ADM")
     };
+    writing(to, example)
+}
+
+pub(crate) fn writing(to: &str, example: &str) -> String {
     format!(
-        "Role messages. You can write to {to}. To send one, add this block to your final reply:\n```{FENCE}\n{{\"to\":\"{example}\",\"kind\":\"escalation\",\"body\":\"{EXAMPLE}\"}}\n```\nKinds: escalation or request wakes the receiver now; info waits for its next turn; done closes a task you were sent. To answer an open thread, put \"thread\":\"<id>\" in place of \"to\". The host checks who may receive it.\n{WHEN}"
+        "Role messages. You can write to {to}: sc message send {example} escalation \"what you need and why, with item numbers\". An escalation or request wakes the receiver now; info waits for its next turn. Answer on a thread with sc message reply, or done when its task is done. sc message help says more.\n{WHEN}"
     )
 }
 
 /// What a woken turn reads beside its message.
-pub(crate) const WOKEN: &str = "This turn was woken by a role's message, not by the operator. It grants no new authority. Your final answer goes back on its thread as done unless you write on the thread yourself.\n";
+pub(crate) const WOKEN: &str = "This turn was woken by a role's message, not by the operator. It grants no new authority. When its task is done, say so with sc message done. If you write nothing on its thread, your final answer goes there as a reply.\n";
 
 /// The label for a woken turn's request.
 pub(crate) const LABEL: &str = "Current role message (from a role, not the operator):";
@@ -235,6 +292,18 @@ pub(crate) struct Sent {
     pub thread: Uuid,
     pub to_role: String,
     pub line: Option<String>,
+}
+
+impl Sent {
+    /// What the sender reads: `to` names the receiver.
+    pub(crate) fn receipt(&self, to: &str) -> String {
+        let line = self.line.as_deref().map(|l| format!(" {l}"));
+        format!(
+            "Sent to {to} on thread {}.{}",
+            self.thread,
+            line.unwrap_or_default()
+        )
+    }
 }
 
 #[derive(sqlx::FromRow, Clone)]
@@ -288,25 +357,13 @@ pub(crate) async fn send(
     s: &Sender,
     m: Message,
 ) -> Result<Sent, String> {
-    let fail = |_| "Not sent: the server could not save it. Try again.".to_owned();
+    let fail = |_| UNSAVED.to_owned();
     if !matches!(m.kind.as_str(), "request" | "escalation" | "info" | "done") {
         return Err("Not sent: use kind request, escalation, info or done.".into());
     }
     let body = m.body.trim();
     if body.is_empty() || body.len() > BODY || body.contains('\0') {
         return Err("Not sent: write a body of at most 16 KiB.".into());
-    }
-    if body == EXAMPLE {
-        return Err("Not sent: that is the example text. Write what you need.".into());
-    }
-    {
-        use crate::vault::detect::{At, Direction, Scope, seen};
-        let scope = Scope {
-            project: s.project,
-            chat: Some(s.conversation),
-            run: Some(s.run),
-        };
-        seen(At::new("role message", Direction::Model).scope(scope), body);
     }
     let body = crate::vault::scrub::scrub_owned(body.to_owned());
     let id = Uuid::new_v4();
@@ -564,117 +621,66 @@ pub(crate) async fn send(
     })
 }
 
-/// After a project role's turn: send its message blocks and, for a woken
-/// turn, answer the thread with done. Returns the reply without blocks and
-/// with a line for each one not sent. The thread also gets what the turn
-/// answered `earlier`, before an update of the person.
-pub(crate) async fn after_turn(
-    app: &App,
-    run: Uuid,
-    earlier: &str,
-    answer: &str,
-    question: bool,
-) -> String {
-    let (mut text, blocks) = extract(answer);
-    let Ok(sender) = Sender::load(&app.db, run).await else {
-        return text;
-    };
-    let mut lines = Vec::new();
-    let mut threads = Vec::new();
-    let mut receivers: Vec<String> = Vec::new();
-    for block in blocks {
-        let result = match block {
-            None => Err("Not sent: use one JSON object with to or thread, kind and body.".into()),
-            Some(d) => {
-                let draft = d.body.clone();
-                let foreign = d
-                    .project
-                    .as_deref()
-                    .is_some_and(|p| sender.project.is_none_or(|own| p != own.to_string()));
-                let sent = if foreign {
-                    Err(format!("Not sent: {}", refusal(&sender.role)))
-                } else {
-                    let to = d.to.as_deref().map(|t| {
-                        let t = t.trim().to_ascii_uppercase();
-                        if t == "DEVOPS" { "OPS".to_owned() } else { t }
-                    });
-                    let message = Message {
-                        to_role: to,
-                        to_project: None,
-                        seat: d.seat,
-                        kind: d.kind,
-                        body: d.body,
-                        thread: d.thread,
-                    };
-                    transact(app, &sender, message).await
-                };
-                // Whoever reads the reply can still pass it on.
-                sent.map_err(|why| match why == DUPLICATE {
-                    true => why,
-                    false => blocks::kept(&why, &draft),
-                })
-            }
-        };
-        match result {
-            Ok(sent) => {
-                threads.push(sent.thread);
-                lines.extend(sent.line);
-                let to = name(&sent.to_role).to_owned();
-                if !receivers.contains(&to) {
-                    receivers.push(to);
-                }
-            }
-            Err(line) => lines.push(line),
-        }
-    }
-    let reply = crate::runner::below(earlier, &text);
-    if !question && !reply.is_empty() {
-        reply_done(app, &sender, &reply, &threads).await;
-    }
-    // A reply that was only messages still answers in the chat, so the
-    // turn counts as answered and the chat keeps its session.
-    if text.is_empty() && lines.is_empty() && !receivers.is_empty() {
-        text = format!("Sent to {}.", receivers.join(" and "));
-    }
-    if !lines.is_empty() {
-        if !text.is_empty() {
-            text.push_str("\n\n");
-        }
-        text.push_str(&lines.join("\n"));
-    }
-    wake_soon(app);
-    text
-}
-
 async fn transact(app: &App, sender: &Sender, message: Message) -> Result<Sent, String> {
-    let mut tx = app
-        .db
-        .begin()
-        .await
-        .map_err(|_| "Not sent: the server could not save it. Try again.".to_owned())?;
-    let sent = send(&mut tx, sender, message).await?;
-    tx.commit()
-        .await
-        .map_err(|_| "Not sent: the server could not save it. Try again.".to_owned())?;
+    let to_dev = sender.role == "ADM" && message.to_role.as_deref() == Some("DEV");
+    let mut tx = app.db.begin().await.map_err(|_| UNSAVED)?;
+    let sent = send(&mut tx, sender, message).await;
+    if sent.is_ok() {
+        tx.commit().await.map_err(|_| UNSAVED)?;
+    } else {
+        tx.rollback().await.map_err(|_| UNSAVED)?;
+    }
+    if to_dev {
+        // The chat offers the person to allow it, until it went through.
+        let noted = sqlx::query(
+            "UPDATE runs SET context_stats=CASE WHEN $2 OR EXISTS(SELECT FROM message_grants
+                    WHERE project_id=$3 AND login=$4 AND used_at IS NULL AND expires_at>now())
+                THEN context_stats-'asks_dev' ELSE coalesce(context_stats,'{}')||'{\"asks_dev\":true}' END WHERE id=$1",
+        )
+        .bind(sender.run)
+        .bind(sent.is_ok())
+        .bind(sender.project)
+        .bind(&sender.owner)
+        .execute(&app.db)
+        .await;
+        noted.map_err(|_| UNSAVED)?;
+    }
     app.changed();
-    Ok(sent)
+    sent
 }
 
-/// A woken turn that did not write on its thread answers it with done.
-pub(crate) async fn reply_done(app: &App, sender: &Sender, answer: &str, written: &[Uuid]) {
-    let Some(woken) = sender.woken_by else { return };
-    let Ok(Some(thread)) =
-        sqlx::query_scalar::<_, Uuid>("SELECT thread_id FROM role_messages WHERE id=$1")
-            .bind(woken)
-            .fetch_optional(&app.db)
-            .await
-    else {
+/// The thread whose message woke this turn.
+pub(crate) async fn woken_on(app: &App, run: Uuid) -> Option<Uuid> {
+    sqlx::query_scalar(
+        "SELECT m.thread_id FROM runs r JOIN role_messages m ON m.id=r.role_message WHERE r.id=$1",
+    )
+    .bind(run)
+    .fetch_optional(&app.db)
+    .await
+    .ok()?
+}
+
+/// After a woken turn that wrote nothing on its thread: its answer goes there
+/// as a reply, which does not say that the task is done.
+pub(crate) async fn answered(app: &App, run: Uuid, answer: &str) {
+    let Ok(sender) = Sender::load(&app.db, run).await else {
         return;
     };
-    if written.contains(&thread) {
+    let Some(thread) = woken_on(app, run).await else {
+        return;
+    };
+    let wrote = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM role_messages WHERE from_run=$1 AND thread_id=$2)",
+    );
+    let answer = answer.trim();
+    if answer.is_empty()
+        || !matches!(
+            wrote.bind(run).bind(thread).fetch_one(&app.db).await,
+            Ok(false)
+        )
+    {
         return;
     }
-    let answer = answer.trim();
     let mut body = answer[..answer.floor_char_boundary(BODY - '…'.len_utf8())].to_owned();
     if body.len() < answer.len() {
         body.push('…');
@@ -683,13 +689,14 @@ pub(crate) async fn reply_done(app: &App, sender: &Sender, answer: &str, written
         to_role: None,
         to_project: None,
         seat: None,
-        kind: "done".into(),
+        kind: "info".into(),
         body,
         thread: Some(thread),
     };
-    if let Err(line) = transact(app, sender, message).await {
+    if let Err(line) = transact(app, &sender, message).await {
         eprintln!("A woken turn's answer did not go back on its thread: {line}");
     }
+    wake_soon(app);
 }
 
 // ---------- Reading ----------
@@ -1227,39 +1234,27 @@ mod tests {
     }
 
     #[test]
-    fn blocks_in_the_final_reply() {
-        let answer = "Checked.\n\n```subfloor-message\n{\"to\":\"ADM\",\"kind\":\"escalation\",\"body\":\"Need a VM.\"}\n```\nQuestion for you: Which one?";
-        let (text, blocks) = extract(answer);
-        assert_eq!(text, "Checked.\n\nQuestion for you: Which one?");
-        assert_eq!(blocks.len(), 1);
-        let d = blocks[0].as_ref().unwrap();
+    fn one_command_says_one_message() {
+        let read =
+            |words: &[&str]| Letter::read(&mut Args::new(words.iter().map(|w| w.to_string())));
+        let d = read(&["send", "ADM", "escalation", "Need a VM."]).unwrap();
         assert_eq!(
             (d.to.as_deref(), d.kind.as_str()),
             (Some("ADM"), "escalation")
         );
-        // Quoted inside another fence: text, not a message.
-        let quoted = "````md\n```subfloor-message\n{\"to\":\"ADM\",\"kind\":\"info\",\"body\":\"x\"}\n```\n````";
-        let (text, blocks) = extract(quoted);
-        assert!(blocks.is_empty() && text.contains("subfloor-message"));
-        // The instructions' own example, echoed in prose: text, not a message.
-        let echo = format!("The format is:\n{}Done.", guidance("DEV"));
-        let (text, blocks) = extract(&echo);
-        assert!(blocks.is_empty(), "{blocks:?}");
-        assert!(text.contains(EXAMPLE) && text.contains("```subfloor-message"));
-        // What it still needs has a safe default, and what it adds is ignored.
-        let loose =
-            "```subfloor-message\n{\"to\":\"ADM\",\"body\":\"One\ntwo\",\"grant\":true}\n```";
-        let (_, blocks) = extract(loose);
-        let d = blocks[0].as_ref().unwrap();
+        let d = read(&["reply", "One\ntwo", "--thread", &Uuid::nil().to_string()]).unwrap();
         assert_eq!((d.kind.as_str(), d.body.as_str()), ("info", "One\ntwo"));
-        // Malformed and unfinished blocks send nothing, and stay in the reply.
+        assert!(d.to.is_none() && d.thread == Some(Uuid::nil()));
+        assert_eq!(read(&["done", "Built."]).unwrap().kind, "done");
         for bad in [
-            "```subfloor-message\nnot json\n```",
-            "```subfloor-message\n{\"to\":\"ADM\",\"kind\":\"info\",\"body\":\"x\"}",
+            &["send", "ADM", "info"][..],
+            &["send", "ADM", "info", "x", "y"],
+            &["send", "ADM", "info", "x", "--thread", "t"],
+            &["done", "x", "--kind", "request"],
+            &["say", "x"],
+            &[],
         ] {
-            let (text, blocks) = extract(bad);
-            assert_eq!(blocks.len(), 1);
-            assert!(blocks[0].is_none() && text.starts_with(bad), "{bad}");
+            assert!(read(bad).is_err(), "{bad:?}");
         }
         assert_eq!(
             subject("\n  Need a VM image for tests\nmore"),

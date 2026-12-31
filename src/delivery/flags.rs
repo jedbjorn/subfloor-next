@@ -1,5 +1,5 @@
 //! The end of a sprint settles its flags. PLN is shown what its reviews
-//! raised and what is open on the feature and in its stream, and answers
+//! raised and what is open on the feature and in its stream, and marks
 //! which are done or belong elsewhere. What it leaves out stays open. Written
 //! with the conclusion, in one transaction, and shown on the turn.
 use super::*;
@@ -10,27 +10,27 @@ const LINES: i64 = 40;
 /// Characters kept of one proof.
 const PROOF: usize = 2000;
 
-const ASK: &str = r#"This is the one look at them before the work ends. A flag is a claim: check it in the delivered code. In flags, close what is done with {"number":12,"closed":"the proof, fit for the whole project to read"} and move what belongs elsewhere with {"number":12,"feature":4} or {"number":12,"stream":2}. Leave out what is still real. If the stream is left with many, offer in summary to clear them in mini-sprints.
+const ASK: &str = r#"This is the one look at them before the work ends. A flag is a claim: check it in the delivered code. Close what is done with sc conclude flag 12 --closed "THE PROOF, FIT FOR THE WHOLE PROJECT TO READ" and move what belongs elsewhere with --feature 4 or --stream 2 instead. Leave out what is still real. If the stream is left with many, offer in summary to clear them in mini-sprints.
 "#;
 
-#[derive(Deserialize)]
-struct Settled {
-    number: i32,
-    closed: Option<String>,
-    feature: Option<i32>,
-    stream: Option<i32>,
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Settled {
+    pub(crate) number: i32,
+    pub(crate) closed: Option<String>,
+    pub(crate) feature: Option<i32>,
+    pub(crate) stream: Option<i32>,
 }
 
 /// The flags PLN looks at when this run concludes, with what to do about
-/// them, and the answer's field for it. Both are empty without flags.
-pub(crate) async fn to_settle(app: &App, run: Uuid) -> Result<(String, &'static str)> {
-    let rows = sqlx::query_as::<_, (String, bool, i64)>(
+/// them, and their numbers. Both are empty without flags.
+pub(crate) async fn to_settle(app: &App, run: Uuid) -> Result<(String, Vec<i32>)> {
+    let rows = sqlx::query_as::<_, (String, bool, i64, i32)>(
         "SELECT '- Flag #'||n.number||' · '||t.title||flag_marks(t)
                 ||coalesce(' · Feature #'||fn.number||' · '||f.title,'')
                 ||CASE WHEN d.raised THEN ' · from this review' ELSE '' END
                 ||CASE WHEN s.stream_id IS NULL THEN ' · no stream' ELSE '' END
                 ||coalesce(E'\n  '||nullif(left(regexp_replace(btrim(t.body),'\\s+',' ','g'),300),''),''),
-            s.stream_id IS NULL,count(*) OVER()
+            s.stream_id IS NULL,count(*) OVER(),n.number
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN flags t ON t.project_id=c.project_id AND NOT t.resolved
          JOIN flag_numbers n ON n.flag_id=t.id JOIN flag_streams s ON s.flag_id=t.id
@@ -47,11 +47,12 @@ pub(crate) async fn to_settle(app: &App, run: Uuid) -> Result<(String, &'static 
     .fetch_all(&app.db)
     .await?;
     let Some(total) = rows.first().map(|r| r.2) else {
-        return Ok((String::new(), ""));
+        return Ok((String::new(), Vec::new()));
     };
     let mut out = String::from("Open flags here:\n");
     let left = total - rows.len() as i64;
     let unfiled = rows.iter().any(|r| r.1);
+    let numbers = rows.iter().map(|r| r.3).collect();
     for (line, ..) in rows {
         out += &format!("{line}\n");
     }
@@ -74,25 +75,22 @@ pub(crate) async fn to_settle(app: &App, run: Uuid) -> Result<(String, &'static 
             );
         }
     }
-    Ok((out + ASK, r#","flags":[]"#))
+    Ok((out + ASK, numbers))
 }
 
-/// Write what PLN settled. An entry that does not read, or names a flag that
-/// is closed or not in this project, changes nothing: the rest still counts.
+/// Write what PLN settled. One that names a flag closed meanwhile changes
+/// nothing: the rest still counts.
 pub(crate) async fn settle(
     tx: &mut Transaction<'_, Postgres>,
     run: Uuid,
-    settled: &Value,
+    settled: &[Settled],
 ) -> Result<()> {
-    let Some(settled) = settled.as_array().filter(|s| !s.is_empty()) else {
+    if settled.is_empty() {
         return Ok(());
-    };
+    }
     let (project, _) = planner_records::scope(tx, run, "PLN").await?;
     let mut any = false;
     for item in settled {
-        let Ok(item) = serde_json::from_value::<Settled>(item.clone()) else {
-            continue;
-        };
         let proof = item.closed.as_deref().map(str::trim).unwrap_or_default();
         let (action, detail) = if proof.is_empty() {
             ("edited", String::from("moved"))

@@ -116,8 +116,7 @@ def research(raw):
     opened = {(r["action"], r["effect"]) for r in rules if r["effect"] != "deny"}
     proxy = os.environ.get("HTTPS_PROXY")
     if native:
-        assert opened == {("webfetch", "ask"), ("websearch", "ask")}, opened
-        assert "mcp" not in config and "SF_RESEARCH_TOKEN" not in os.environ
+        assert opened == {("webfetch", "ask"), ("websearch", "ask"), ("research_source", "allow")}, opened
         assert proxy and re.fullmatch(r"http://sf:sfe_[A-Za-z0-9_-]{43}@127\.0\.0\.1:4320", proxy), proxy
         assert os.environ["HTTP_PROXY"] == proxy and os.environ["NO_PROXY"] == "127.0.0.1,localhost"
         # Bun never proxies loopback; this stand-in reaches the hooked page
@@ -128,16 +127,17 @@ def research(raw):
         assert os.listdir(Path(__file__).parent) == [Path(__file__).name]
         assert {"action": "websearch.use", "resource": "exa", "effect": "allow"} in config["policies"]
     else:
-        assert opened == {("research_web_search", "allow"), ("research_web_fetch", "allow")}, opened
+        assert opened == {("research_web_search", "allow"), ("research_web_fetch", "allow"),
+                          ("research_source", "allow")}, opened
         assert config["websearch"] is False and proxy is None and "HTTP_PROXY" not in os.environ
         assert {"action": "execute", "resource": "*", "effect": "deny"} in rules
-        server = config["mcp"]["servers"]["research"]
-        assert list(config["mcp"]["servers"]) == ["research"] and server["codemode"] is False
-        assert server["type"] == "remote" and server["url"] == "http://127.0.0.1:4319/research/mcp"
-        lease = os.environ["SF_RESEARCH_TOKEN"]
-        assert lease.startswith("sfr_") and len(lease) == 47 and lease not in raw
-        bearer = server["headers"]["Authorization"].replace("{env:SF_RESEARCH_TOKEN}", lease)
         assert Path(__file__) == Path("/h/opencode")
+    server = config["mcp"]["servers"]["research"]
+    assert list(config["mcp"]["servers"]) == ["research"] and server["codemode"] is False
+    assert server["type"] == "remote" and server["url"] == "http://127.0.0.1:4319/research/mcp"
+    lease = os.environ["SF_RESEARCH_TOKEN"]
+    assert lease.startswith("sfr_") and len(lease) == 47 and lease not in raw
+    bearer = server["headers"]["Authorization"].replace("{env:SF_RESEARCH_TOKEN}", lease)
 
     def http(method, path, body=None, auth=None, port=4319):
         conn = http_client(port)
@@ -173,17 +173,17 @@ def research(raw):
           agentCapabilities={"sessionCapabilities": {"resume": {}}})
     start = receive("session/new")
     assert start["params"] == {"cwd": "/workspace", "mcpServers": []}
-    if not native:
-        # OpenCode 2.6.3 connects the config's server while the session opens.
-        status, found = mcp("server/discover", {}, "server-discover-probe-1")
-        assert status == 200 and found["error"]["code"] == -32601, found
-        status, hello = mcp("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
-                                           "clientInfo": {"name": "opencode", "version": "2.6.3"}}, 0)
-        assert hello["result"]["serverInfo"]["name"] == "subfloor-research", hello
-        assert mcp("notifications/initialized") == (202, None)
-        assert http("GET", "/research/mcp", auth=bearer)[0] == 405
-        status, listed = mcp("tools/list", rid=1)
-        assert [t["name"] for t in listed["result"]["tools"]] == ["web_search", "web_fetch"], listed
+    # OpenCode 2.6.3 connects the config's server while the session opens.
+    status, found = mcp("server/discover", {}, "server-discover-probe-1")
+    assert status == 200 and found["error"]["code"] == -32601, found
+    status, hello = mcp("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                       "clientInfo": {"name": "opencode", "version": "2.6.3"}}, 0)
+    assert hello["result"]["serverInfo"]["name"] == "subfloor-research", hello
+    assert mcp("notifications/initialized") == (202, None)
+    assert http("GET", "/research/mcp", auth=bearer)[0] == 405
+    status, listed = mcp("tools/list", rid=1)
+    assert [t["name"] for t in listed["result"]["tools"]] == [
+        *([] if native else ["web_search", "web_fetch"]), "source"], listed
     session = "ses_" + uuid.uuid4().hex
     options = [{"id": "model", "currentValue": model, "options": [{"value": model, "name": model}]}]
     reply(start, sessionId=session, configOptions=options)
@@ -322,6 +322,15 @@ def research(raw):
             lead = http("POST", "/subfloor/mcp", {"jsonrpc": "2.0", "id": 9, "method": "tools/list"},
                         auth="Bearer " + lease)
             probes["lead route research token"] = lead[0]
+
+    def client_tool(name, arguments):
+        tid = call(f"research_{name}", "other", arguments)
+        status, answer = mcp("tools/call", {"name": name, "arguments": arguments}, 10 + calls[0])
+        assert status == 200, answer
+        text = answer["result"]["content"][0]["text"]
+        done(tid, text, {"truncated": False})
+        return text
+
     if native:
         if "BUDGET" in question:
             searches = 0
@@ -350,14 +359,6 @@ def research(raw):
                 done(tid, "# Rust 1.100\n\nRust 1.100 is out.", {"contentType": "text/html", "truncated": False})
                 cited.insert(0, (page, "Fake Rust page"))
     else:
-        def client_tool(name, arguments):
-            tid = call(f"research_{name}", "other", arguments)
-            status, answer = mcp("tools/call", {"name": name, "arguments": arguments}, 10 + calls[0])
-            assert status == 200, answer
-            text = answer["result"]["content"][0]["text"]
-            done(tid, text, {"truncated": False})
-            return text
-
         if "VAULT_QUERY" in question:
             assert client_tool("web_search", {"query": f"lookup {BRAVE}"}) == SECRET
         text = client_tool("web_search", {"query": "latest stable rust release"})
@@ -379,10 +380,12 @@ def research(raw):
         body += " Described by " + read.split("another model, ", 1)[1].split(". ", 1)[0] + "."
     if probes:
         body += "\n\nProbes: " + json.dumps(probes, sort_keys=True)
-    sources = "\n".join(f"{n}. [{title}]({url}) - fixture" for n, (url, title) in enumerate(cited, 1))
+    for n, (url, title) in enumerate(cited, 1):
+        said = client_tool("source", {"number": n, "url": url, "title": title})
+        assert said.startswith(f"Listed as [{n}]"), said
     send(method="session/update", params={"sessionId": session, "update": {
         "sessionUpdate": "agent_message_chunk", "messageId": "msg_report",
-        "content": {"type": "text", "text": f"{body}\n\n## Sources\n{sources}\n"}}})
+        "content": {"type": "text", "text": body}}})
     reply(frame, stopReason="end_turn", usage=usage, _meta={})
     sys.exit(0)
 
@@ -669,8 +672,10 @@ RECORD_NAMES = ["subfloor_project_records", "subfloor_update_project_record"]
 # The machine tools come last and explain themselves, so nothing in the prompt says so.
 MACHINE_NAMES = ["subfloor_run_on_machine", "subfloor_machine_output", "subfloor_test_box"]
 # Questions to the person come last, exactly with their guidance.
-plain_names = lead_names[:-1] if lead_names[-1:] == ["subfloor_sf_question"] else lead_names
-can_ask = plain_names != lead_names
+# Only a turn without a shell marks with a tool, after them.
+marked_names = lead_names[:-1] if lead_names[-1:] == ["subfloor_sc"] else lead_names
+plain_names = marked_names[:-1] if marked_names[-1:] == ["subfloor_sf_question"] else marked_names
+can_ask = plain_names != marked_names
 if plain_names[-1:] == ["subfloor_operator_browser"]:
     plain_names = plain_names[:-1]
 if plain_names[-1:] == ["subfloor_consult_helper"]:
@@ -847,13 +852,15 @@ while True:
         if resumed:
             assert "Conversation history (reference only)" not in prompt
         else:
-            fixture_questions.without(lead_names, prompt, True, "subfloor_")
+            fixture_questions.without(marked_names, prompt, True, "subfloor_")
     else:
         assert text.startswith("Operator update:\n")
         updates.append(text.split("\n", 1)[1])
     message(key, "agent_thought_chunk")
     if prompt.startswith(fixture_position.TASK):
         assert closing and resumed, DATA
+        import fixture_marks
+        fixture_marks.in_shell(config["shell"])
         answer = fixture_position.closing("opencode", DATA, session, prompt, lead_call,
                                           [n.removeprefix("subfloor_") for n in lead_names], "".join(given))
         if answer is None:
@@ -1041,18 +1048,23 @@ while True:
         if "\nAssigned unit: " in prompt:
             import fixture_units
             assigned = fixture_units.assignment(prompt)
+        import fixture_marks
+        if "shell" in config:
+            fixture_marks.in_shell(config["shell"])
+        else:
+            fixture_marks.through(lead_call)
         answer = fixture_units.deliver(prompt, assigned, True, False) if assigned else fixture_delivery.review(prompt)
     elif snapshot:
         if prompt.startswith("Subfloor. Role OPS."):
-            import re
             if "limit DevOps" in prompt.rsplit("Current operator request:\n", 1)[-1]:
                 send(id=frame["id"], error={"code": -32603, "message": key, "data": {
                     "service": "session", "errorName": "provider.rate-limit", "status": 429, "retryAfterMs": 3600000}})
                 sys.exit(0)
-            handle, = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)
-            answer = json.dumps(dict(version=1, turn=handle, operation={"action": "check", "target": "local"}))
-            if "Done so far for this request (host receipts" in prompt:
-                answer = "OpenCode checked Local."
+            import fixture_marks
+            fixture_marks.through(lead_call)
+            ok, said = fixture_marks.ops({"action": "check", "target": "local"})
+            assert ok and said.startswith("Local"), said
+            answer = "OpenCode checked Local."
         else:
             answer = "OpenCode answered from its prompt."
     elif "edit" in allowed and "\nAssigned unit: " in prompt:
@@ -1072,7 +1084,7 @@ while True:
             assert "missing addition regression test" in prompt
             Path("test_add.py").write_text("# missing addition regression test\n"
                                           "from calculator import add\nassert add(1,2)==3\n")
-            answer = "Added a regression test.\nChecked: test_add.py — passed"
+            answer = "Added a regression test.\nChecked: test_add.py"
         else:
             if "stopped at a usage limit" in prompt and "LIMIT_DEV_" in prompt:
                 # Took over a step another lead began: its edits are on disk.
@@ -1107,6 +1119,9 @@ while True:
         answer = "OpenCode used the Subfloor tools."
     else:
         answer = "OpenCode checked the calculator."
+    if "edit" in allowed and "shell" in config:
+        import fixture_marks
+        fixture_marks.in_shell(config["shell"])
     answer = fixture_questions.put(answer + lead_extra + perm_note, prompt, can_ask, lead_call)
     import fixture_files
     answer = fixture_files.final(prompt, request, blocks, updates, answer)
@@ -1122,6 +1137,12 @@ while True:
     if "cached usage" in request:
         usage = {"inputTokens": 857, "outputTokens": 716, "totalTokens": 10021, "cachedReadTokens": 8448}
     reply(frame, stopReason="end_turn", usage=usage if "missing usage" not in request else None)
+    if reviewing and not assigned and fixture_marks.unmarked:
+        # The host asks once in the same session, and hears the same words.
+        frame = receive("session/prompt")
+        assert fixture_marks.ASKED in frame["params"]["prompt"][0]["text"], frame
+        message(answer)
+        reply(frame, stopReason="end_turn", usage=usage)
     if "close badly" in request:
         sys.exit(3)
     if "never close" in request:

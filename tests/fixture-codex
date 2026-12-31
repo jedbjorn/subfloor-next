@@ -242,9 +242,11 @@ except ImportError:
 closing = frame["method"] == "thread/fork"
 if closing:
     assert params["ephemeral"] is True and params["excludeTurns"] and "dynamicTools" not in params
-    assert params["sandbox"] == "read-only" and params["approvalPolicy"] == "never"
+    # It reads, and reaches the daemon for sc.
+    assert "sandbox" not in params and params["approvalPolicy"] == "never"
     chat, session = str(uuid.UUID(params["threadId"])), str(uuid.uuid4())
     reply(frame, thread={"id": session, "ephemeral": True}, approvalPolicy="never", cwd=str(Path.cwd()),
+          activePermissionProfile={"id": params["permissions"], "extends": None},
           model=params.get("model"), sandbox={"type": "readOnly", "networkAccess": False})
     frame = receive("turn/start")
     assert frame["params"]["threadId"] == session
@@ -367,6 +369,10 @@ if not resumed:
     # Build and Sprint work, reading only for the independent delivery roles.
     records = (["project_records", "update_project_record"] if RECORDS_WRITE in prompt
                else ["project_records"] if RECORDS_READ in prompt else [])
+    # Only a turn without a shell marks with a tool, the very last.
+    if tools[-1:] and tools[-1]["name"] == "sc":
+        assert isolated and tools[-1]["inputSchema"]["required"] == ["words"]
+        tools = tools[:-1]
     names = [t["name"] for t in tools]
     can_ask = not previous and fixture_questions.without(names, prompt, True) != names
     if can_ask:
@@ -595,7 +601,7 @@ aside = None
 if prompt.startswith("Subfloor. Decision agent."):
     import fixture_decisions
     assert snapshot and not resumed and not names and not list(Path.cwd().iterdir())
-    aside = fixture_decisions.compile_memory(home_dir, params["model"], prompt)
+    aside = fixture_decisions.compile_memory(home_dir, params["model"], prompt, frame["params"].get("outputSchema"))
 elif prompt.startswith("Subfloor. You are a read-only subagent."):
     import fixture_helpers
     aside = fixture_helpers.worker(readonly, names)
@@ -690,6 +696,7 @@ if not readonly and ("JOB_WAIT:" in prompt or resumed and "Background jobs you s
         emit("turn/completed",turn={"id":turn,"status":"completed"})
         sys.exit(0)
 if "\nAssigned unit: " in prompt:
+    import fixture_marks
     import fixture_units
     item=fixture_units.assignment(prompt)
     if fixture_units.WAIT in item["task"]:
@@ -707,12 +714,14 @@ if "\nAssigned unit: " in prompt:
     answer=fixture_units.deliver(prompt,item,readonly,resumed)
     if not readonly and "JOB_WAIT:" in prompt:
         answer=fixture_job_wait.start(prompt,answer)
+    answer=fixture_marks.work(answer)
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
 
 if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
     import fixture_delivery
+    import fixture_marks
     # DEV repairs in its own conversation; REV and PLN always start fresh.
     assert readonly == reviewing and resumed == ("\nContinue this conversation: " in prompt)
     if pr_repair or ("Dependabot PR #" in prompt and Path("changes.patch").stat().st_size <= 65536):
@@ -741,21 +750,35 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
         sys.exit(1)
     if reviewing and "LIMIT_REV_CODEX_MID" in prompt:
         emit("item/completed",item={"type":"agentMessage","phase":"commentary","text":"Reading the patch."})
+        if "LIMIT_MARKED" in prompt:
+            fixture_marks.sc("review", "approve")
         usage_limit()
+    if "Dependabot PR #" in prompt:
+        fixture_marks.through(machine_call)
     answer = fixture_delivery.review(prompt) if reviewing else fixture_delivery.repair(prompt)
     if not reviewing and "JOB_REPAIR" in prompt:
         answer = fixture_job_wait.start(prompt, answer)
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
+    if reviewing and fixture_marks.unmarked:
+        # The host asks once in the same thread, and hears the same words.
+        frame = receive("turn/start")
+        assert fixture_marks.ASKED in frame["params"]["input"][0]["text"], frame
+        turn = str(uuid.uuid4())
+        reply(frame, turn={"id": turn})
+        emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
+        emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
 
 if not isolated and not readonly and "\nSprint unit: {" in prompt and ("DO {" in request or " in Sprint #" in request):
     sys.dont_write_bytecode = True
+    import fixture_marks
     import fixture_parallel
     answer = fixture_parallel.build(prompt, request, resumed)
     if "YOLO_" in prompt:
         import fixture_yolo
         answer = fixture_yolo.dev(prompt, answer)
+    answer = fixture_marks.work(answer)
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
@@ -835,8 +858,9 @@ while early or select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))
         emit("turn/completed", turn={"id":turn,"status":"completed"})
         sys.exit(0)
     elif message.startswith("receipt after completion") and not resumed:
-        emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":"Original answer" + (
-            "\n```subfloor-message\n" + json.dumps({"to":"ADM","kind":"info","body":"Taken back"}) + "\n```" if "with a message" in message else "")})
+        if "with a message" in message:
+            subprocess.run(["sc", "message", "send", "ADM", "info", "Sent once"], check=True, capture_output=True)
+        emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":"Original answer"})
         emit("turn/completed", turn={"id":turn,"status":"completed"})
         if "rejected" in message:
             print(json.dumps({"id":frame["id"],"error":{"code":-32000,"message":"already finished"}}),flush=True)
@@ -866,7 +890,9 @@ if readonly:
         home = Path(os.environ["CODEX_HOME"])
         (home / "split-input").write_text(prompt)
         path = home / "split-reply"
-        answer = path.read_text() if path.exists() else "Keep this stream together."
+        import fixture_marks
+        fixture_marks.through(machine_call)
+        answer = fixture_marks.split(path.read_text() if path.exists() else "Keep this stream together.")
     elif "repeat context" in request:
         # A full 256 KiB handoff is too long for one reply: fold the filler.
         answer = re.sub("é{2,}", "é…", whole)
@@ -1003,7 +1029,7 @@ else:
     answer = ("Fixed the arithmetic in `calculator.py`. The original checkout is untouched.\n\n"
               "[Read the notes](notes.md) · [Watch the clip](clip.webm) · [Inspect proof](proof.png) · [Open slides](slides.html)")
 if "CHECK_REUSE" in request:
-    assert "Added: path" in prompt
+    assert "sc work added PATH" in prompt
     Path("new total.py").write_text("# Add totals.\ndef total(a, b): return a + b\n")
     answer += "\nAdded: calculator.py — public sum route because the helper is internal."
     answer += "\nAdded: new total.py - invoices have separate rounding."
@@ -1016,6 +1042,10 @@ if "LIMIT_DEV_" in prompt and not readonly:
         Path("continued.txt").write_text("continued on codex\n")
     elif "LIMIT_DEV_CODEX_MID" in prompt:
         Path("partial.txt").write_text("before the limit\n")
+        if "LIMIT_MARKED" in prompt:
+            import fixture_marks
+            fixture_marks.sc("work", "tested", "early.py")
+            fixture_marks.sc("liberty", "took", "Kept a partial file", "--where", "partial.txt", "--why", "It was asked")
         usage_limit(0 if "LIMIT_RESET_UNKNOWN" in prompt else 3600)
 if updates:
     answer += " Applied " + " / ".join(updates)
@@ -1034,7 +1064,8 @@ if "CHECK_IN_QUESTION" in request:
 if "LAUNCH_FORM" in request and (readonly or "Task type build." in prompt[:80]):
     sys.dont_write_bytecode = True
     import fixture_launch
-    answer = fixture_launch.final(whole, request, Path(os.environ["CODEX_HOME"]), resumed)
+    answer = fixture_launch.final(whole, request, Path(os.environ["CODEX_HOME"]), resumed,
+                                  lambda text: fixture_questions.put(text, prompt, can_ask, machine_call))
 if "YOLO_" in request and not readonly:
     import fixture_yolo
     answer = fixture_yolo.dev(prompt, answer)
@@ -1044,7 +1075,10 @@ if "SHOW FILES" in prompt or "show-files" in prompt or any("SHOW FILES" in u or 
     answer = fixture_files.final(prompt, request, blocks, updates, answer)
 if "ROLE_MSG" in prompt:
     sys.dont_write_bytecode = True
+    import fixture_marks
     import fixture_messages
+    if whole.startswith("Subfloor. Role OPS."):
+        fixture_marks.through(machine_call)
     answer = fixture_messages.final(prompt, request, Path(os.environ["CODEX_HOME"]))
 answer = fixture_questions.put(answer, prompt, can_ask, machine_call)
 if prompt.startswith("Subfloor. Role REV. Live drive"):
@@ -1058,6 +1092,14 @@ emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":
 if updates:
     emit("item/completed",turnId=None,item={"type":"agentMessage","phase":"final_answer","text":"unrelated answer"})
 emit("turn/completed",turn={"id":turn,"status":"completed"})
+if (prompt.startswith("Subfloor. Role REV. Live drive") and fixture_jobs.unmarked
+        or prompt.startswith("Subfloor. Role PLN. Stream split.") and fixture_marks.unmarked):
+    # The host asks once in the same thread.
+    frame = receive("turn/start")
+    turn = str(uuid.uuid4())
+    reply(frame, turn={"id": turn})
+    emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
+    emit("turn/completed",turn={"id":turn,"status":"completed"})
 if "close badly" in request:
     sys.exit(3)
 if "never close" in request:

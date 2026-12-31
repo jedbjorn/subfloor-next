@@ -48,14 +48,8 @@ def plan(request, result):
         stages=[{**fix,"requires":[2]},check]
     if "UNITS_MISSING" in request:
         stages=[fix,{**check,"requires":[3]}]
-    if "UNITS_DUPLICATE" in request:
-        stages=[fix,fix]
     if "UNITS_REPORT_ONLY" in request:
         stages=[report]
-    if "UNITS_UNKNOWN" in request:
-        stages=[fix,{**check,"kind":"production"}]
-    if "UNITS_MALFORMED" in request:
-        stages=[fix,"not a work unit"]
     if "UNITS_TEN" in request:
         stages=[fix,{**check,"requires":[1]}]+[
             {"title":f"Extra check {n}","task":f"Add extra check {n} in test_extra_{n}.py.","requires":[1]} for n in range(3,11)]

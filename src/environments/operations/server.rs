@@ -3,6 +3,8 @@
 //! and updates. States, counts and the host's own words: no other member's
 //! chat text or prompts, no secret values and no connection details.
 use super::*;
+use crate::{ApiError, bad};
+use sha2::{Digest, Sha256};
 use sqlx::FromRow;
 
 /// A project DevOps may name by its handle this step.
@@ -55,13 +57,40 @@ pub(super) struct Handles {
     pub cli: Vec<(String, String)>,
 }
 
+/// A handle for each item, from its record's id and not from its place, so it
+/// names the same item while the list around it changes during a turn.
+pub(super) fn handles(letter: char, ids: &[String]) -> Vec<String> {
+    let keys: Vec<_> = (ids.iter())
+        .map(|id| format!("{:x}", Sha256::digest(id)))
+        .collect();
+    (keys.iter().enumerate())
+        .map(|(i, key)| {
+            let others = || keys.iter().enumerate().filter(|(j, _)| *j != i);
+            let taken = |n: &usize| others().any(|(_, other)| other.starts_with(&key[..*n]));
+            let long = (SHORT..key.len()).find(|n| !taken(n));
+            format!("{letter}{}", &key[..long.unwrap_or(key.len())])
+        })
+        .collect()
+}
+
+const SHORT: usize = 6;
+
+/// The item a handle names, or that it is no longer there.
+pub(super) fn named<'a, T>(list: &'a [(String, T)], handle: &str) -> Api<&'a T> {
+    let found = list.iter().find(|(h, _)| h == handle);
+    found.map(|(_, item)| item).ok_or_else(|| gone(handle))
+}
+
+pub(super) fn gone(handle: &str) -> ApiError {
+    bad(&format!(
+        "Nothing was done: {} is not in the inventory, it is gone. sc ops inventory shows what is there now.",
+        json!(handle)
+    ))
+}
+
 impl Handles {
     pub fn project(&self, handle: &str) -> Api<Known> {
-        self.projects
-            .iter()
-            .find(|(h, _)| h == handle)
-            .map(|(_, k)| k.clone())
-            .ok_or_else(|| bad("Choose a project from the current server picture."))
+        named(&self.projects, handle).cloned()
     }
     pub fn project_handle(&self, id: Uuid) -> Option<&str> {
         self.projects
@@ -113,8 +142,8 @@ pub(super) async fn projects(tx: &mut Tx<'_>) -> Api<(Value, Vec<(String, Known)
     .await?;
     let mut known = Vec::new();
     let mut list = Vec::new();
-    for (i, row) in rows.into_iter().enumerate() {
-        let handle = format!("p{}", i + 1);
+    let ids: Vec<_> = rows.iter().map(|r| r.id.to_string()).collect();
+    for (row, handle) in rows.into_iter().zip(handles('p', &ids)) {
         let mut data = json!({"project":handle,"name":row.name,"path":v1::shown(std::path::Path::new(&row.path)),
             "mode":row.mode,"machine":row.machine,"work":row.work});
         if row.paused {
@@ -203,9 +232,9 @@ pub(super) async fn work(
     .fetch_all(&mut **tx)
     .await?;
     let mut list = Vec::new();
-    let mut handles = Vec::new();
-    for (i, row) in rows.into_iter().enumerate() {
-        let handle = format!("w{}", i + 1);
+    let ids: Vec<_> = rows.iter().map(|r| r.id.to_string()).collect();
+    let mut known = Vec::new();
+    for (row, handle) in rows.into_iter().zip(handles('w', &ids)) {
         let own = row.owner == LOCAL;
         let project = projects
             .iter()
@@ -239,7 +268,7 @@ pub(super) async fn work(
             data["waiting_for"] = json!(held);
         }
         list.push(data);
-        handles.push((
+        known.push((
             handle,
             Work {
                 run: row.id,
@@ -248,7 +277,7 @@ pub(super) async fn work(
             },
         ));
     }
-    Ok((json!(list), handles))
+    Ok((json!(list), known))
 }
 
 /// Each test box, named by its machine's target handle.
@@ -401,12 +430,10 @@ pub(super) async fn outside(
     picture["devices"] = match crate::runner::boxes::status().await {
         Ok(status) if status["BackendState"] == "Running" => {
             let mut list = Vec::new();
-            for (i, d) in crate::runner::dev::tagged_devices(&status)
-                .into_iter()
-                .take(32)
-                .enumerate()
-            {
-                let handle = format!("d{}", i + 1);
+            let mut devices = crate::runner::dev::tagged_devices(&status);
+            devices.truncate(32);
+            let ids: Vec<_> = devices.iter().map(|d| d["address"].to_string()).collect();
+            for (d, handle) in devices.into_iter().zip(self::handles('d', &ids)) {
                 let address = d["address"].as_str().unwrap_or_default().to_owned();
                 let device = Device {
                     name: d["name"]
@@ -433,8 +460,11 @@ pub(super) async fn outside(
     };
     if let Ok(pins) = crate::components::pins(app).await {
         let mut list = Vec::new();
-        for (i, pin) in pins.into_iter().enumerate() {
-            let handle = format!("a{}", i + 1);
+        let ids: Vec<_> = pins
+            .iter()
+            .map(|p| format!("{} {}", p["id"], p["platform"]))
+            .collect();
+        for (pin, handle) in pins.into_iter().zip(self::handles('a', &ids)) {
             let mut data = json!({"addon":handle,"name":pin["name"],"platform":pin["platform"],
                 "pinned":pin["pinned"]});
             if !pin["newer"].is_null() {

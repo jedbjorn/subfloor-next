@@ -1,7 +1,7 @@
 //! How a new chat starts: the last chat's note and the live facts, before
 //! the person's first message. It is reference data for one turn, outside
 //! the session's fixed prefix, and a resumed turn never gets it again.
-use super::{closing, look};
+use super::{closing, closing::Note, look};
 use crate::{App, records, research::tool::Pending};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -87,7 +87,7 @@ async fn written(app: &App, new: &Opening<'_>) -> sqlx::Result<(String, &'static
 
 /// The last chat's note, waiting for it while it is being written. A chat
 /// still at work closes out when it is done, so nothing waits for that.
-async fn note(app: &App, last: Uuid) -> sqlx::Result<Option<(String, String)>> {
+async fn note(app: &App, last: Uuid) -> sqlx::Result<Option<Note>> {
     let until = Instant::now() + PATIENCE;
     closing::request(app, last).await?;
     loop {
@@ -102,17 +102,17 @@ async fn note(app: &App, last: Uuid) -> sqlx::Result<Option<(String, String)>> {
                 Some(found) => Ok(Some(found)),
                 None => closing::current(app, last).await,
             }
-            .map(|found| found.filter(|(body, _)| !body.is_empty()));
+            .map(|found| found.filter(|note| !note.body.is_empty()));
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
 
 /// The note, then what its records are now.
-async fn told(grant: &records::Grant, note: &(String, String)) -> sqlx::Result<String> {
-    let (body, at) = note;
+async fn told(grant: &records::Grant, note: &Note) -> sqlx::Result<String> {
+    let Note { body, at, records } = note;
     let mut out = format!("Your last chat with this person stopped here ({at} UTC):\n{body}\n");
-    let records = look::pointed(grant, body).await?;
+    let records = look::pointed(grant, records).await?;
     if !records.is_empty() {
         out += &format!("What those records are now:\n{records}");
     }
@@ -131,7 +131,7 @@ pub(crate) async fn late(app: &App, run: Uuid) -> String {
 }
 
 async fn owed(app: &App, run: Uuid) -> sqlx::Result<Option<String>> {
-    let given = sqlx::query_as::<_, (Uuid, String, String, String)>(
+    let given = sqlx::query_as::<_, (Uuid, String, String, String, sqlx::types::Json<Vec<super::Pointer>>)>(
         "WITH given AS (
             DELETE FROM chat_openings o USING runs r
             WHERE r.id=$1 AND o.conversation_id=r.conversation_id
@@ -143,7 +143,7 @@ async fn owed(app: &App, run: Uuid) -> sqlx::Result<Option<String>> {
                   AND k.status IN ('queued','running'))
             RETURNING o.previous
          )
-         SELECT c.project_id,c.owner_login,c.role,s.body
+         SELECT c.project_id,c.owner_login,c.role,s.body,s.records
          FROM given g JOIN conversations c ON c.id=g.previous JOIN current_states s ON s.conversation_id=c.id
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login AND m.grant_id=s.grant_id
          WHERE s.body<>''",
@@ -151,11 +151,11 @@ async fn owed(app: &App, run: Uuid) -> sqlx::Result<Option<String>> {
     .bind(run)
     .fetch_optional(&app.db)
     .await?;
-    let Some((project, login, role, body)) = given else {
+    let Some((project, login, role, body, pointers)) = given else {
         return Ok(None);
     };
     let grant = records::Grant::new(app, &login, project, run, &role, None);
-    let records = look::pointed(&grant, &body).await?;
+    let records = look::pointed(&grant, &pointers).await?;
     let text = format!(
         "\nNow written down: where your last chat with this person stopped ({DATA}).\n{body}\n{}{records}",
         if records.is_empty() {

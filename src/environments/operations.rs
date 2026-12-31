@@ -1,13 +1,14 @@
-//! The model can select a single operation. Only the worker holding the
-//! original turn and a current grant can apply it. Effects and partial
-//! receipts commit together so a lost provider response cannot repeat them.
+//! An agent runs one operation at a time with `sc ops` ([`Desk`]), and
+//! DevOps writes to a project's ADM with `sc message`. Only the original turn
+//! with a current grant can apply one. Effects and partial receipts commit
+//! together, so a lost answer cannot repeat them.
 mod audit;
+mod command;
 mod context;
 mod fleet;
 mod machines;
 mod message;
 mod pool;
-mod reply;
 mod server;
 #[cfg(test)]
 mod tests;
@@ -23,17 +24,19 @@ use super::{
 };
 use crate::{
     Api, App, bad, conflict, denied,
+    marks::{self, Acting, Args},
     runner::{
         self, baseline,
         dev::{self, Machine, Target},
     },
 };
+use command::{Action, Proposal, Who};
 use context::{Choice, Project, Registered, Request};
-pub(crate) use context::{Context, proposal, proposes, reference, snapshot};
-use reply::{Action, Proposal, Who};
+pub(crate) use context::{Context, reference, snapshot};
 use serde_json::{Value, json};
 use server::{Handles, Known};
-use tokio::sync::watch;
+use std::sync::Arc;
+use tokio::sync::{Mutex, watch};
 use uuid::Uuid;
 
 pub(crate) struct Receipt {
@@ -49,17 +52,7 @@ pub(crate) struct Receipt {
 pub(crate) struct Ledger {
     pub taken: bool,
     receipts: String,
-    answer: String,
     blocked: bool,
-}
-
-pub(crate) enum Next {
-    /// The model answered in prose. Nothing ran in this step.
-    Answered,
-    /// The operation ran and its receipt is saved.
-    Applied,
-    /// The step failed. Its reason is the last receipt.
-    Stopped,
 }
 
 impl Ledger {
@@ -71,21 +64,18 @@ impl Ledger {
             ..Self::default()
         }
     }
-    /// Whether the last step failed.
-    pub fn blocked(&self) -> bool {
-        self.blocked
-    }
     pub fn receipts(&self) -> &str {
         &self.receipts
     }
-    /// A host-side stop, such as the step ceiling.
+    /// A host-side stop, such as a model that cannot be reached.
     pub fn stop(&mut self, reason: &str) {
         self.receipts = join(&self.receipts, reason);
         self.blocked = true;
     }
-    pub fn receipt(&self) -> Receipt {
+    /// The receipts above the model's own `answer`.
+    pub fn receipt(&self, answer: &str) -> Receipt {
         Receipt {
-            answer: join(&self.receipts, &self.answer),
+            answer: join(&self.receipts, answer),
             blocked: self.blocked,
             receipts: units(&self.receipts),
         }
@@ -135,10 +125,6 @@ struct Session<'a> {
     answer: String,
 }
 
-/// The most operations one request runs, so a model that goes in circles
-/// comes to an end.
-pub(crate) const MAX_STEPS: usize = 200;
-
 /// The latest receipts of a long request, within a bounded prompt.
 pub(crate) fn recent(receipts: &str) -> String {
     const KEEP: usize = 48 * 1024;
@@ -149,20 +135,197 @@ pub(crate) fn recent(receipts: &str) -> String {
     format!("[Earlier receipts omitted]\n{}", &receipts[start..])
 }
 
-/// Apply one step of a request. ADM and DevOps call this again with the
-/// same ledger after each applied operation.
-pub(crate) async fn step(
+/// The word that only shows the inventory.
+const INVENTORY: &str = "inventory";
+
+/// `sc ops` of one turn, and the `sc message` of DevOps: the inventory the
+/// agent saw last and what the turn did so far.
+#[derive(Clone)]
+pub(crate) struct Desk {
+    app: App,
+    run: Uuid,
+    who: Who,
+    word: &'static str,
+    stop: watch::Receiver<bool>,
+    state: Arc<Mutex<State>>,
+}
+
+struct State {
+    /// None when it could not be read again after the last operation.
+    context: Option<Context>,
+    ledger: Ledger,
+}
+
+impl Desk {
+    pub(crate) fn new(
+        app: &App,
+        context: Context,
+        ledger: Ledger,
+        stop: watch::Receiver<bool>,
+    ) -> Self {
+        Self {
+            app: app.clone(),
+            run: context.run,
+            who: context.who,
+            word: "ops",
+            stop,
+            state: Arc::new(Mutex::new(State {
+                context: Some(context),
+                ledger,
+            })),
+        }
+    }
+
+    /// The same turn's messages to a project's ADM.
+    pub(crate) fn messages(&self) -> Self {
+        Self {
+            word: "message",
+            ..self.clone()
+        }
+    }
+
+    /// What the turn did, once it is over.
+    pub(crate) async fn ledger(&self) -> Ledger {
+        std::mem::take(&mut self.state.lock().await.ledger)
+    }
+
+    async fn run(&self, mut args: Args, words: String) -> Result<String, String> {
+        let unclear = |why| marks::unclear(why, self.word);
+        let mut state = self.state.lock().await;
+        let action = if self.word == "message" {
+            let letter = crate::messages::Letter::read(&mut args).map_err(unclear)?;
+            Some(Action::Message {
+                thread: match letter.thread {
+                    None if letter.to.is_none() => {
+                        crate::messages::woken_on(&self.app, self.run).await
+                    }
+                    thread => thread,
+                },
+                to: letter.to,
+                kind: letter.kind,
+                body: letter.body,
+            })
+        } else if words == INVENTORY {
+            None
+        } else {
+            Some(Action::read(&mut args).map_err(unclear)?)
+        };
+        let before = state.context.take();
+        let Some(action) = action else {
+            self.look(&mut state).await?;
+            let now = state.context.as_ref().map(|c| c.data.to_string());
+            return Ok(now.unwrap_or_default());
+        };
+        let context = match before {
+            Some(context) => context,
+            None => {
+                self.look(&mut state).await?;
+                state.context.take().ok_or(marks::ENDED)?
+            }
+        };
+        let seen = context.data.clone();
+        let done = step(
+            &self.app,
+            context,
+            action,
+            &format!("sc {} {words}", self.word),
+            &self.stop,
+            &mut state.ledger,
+        )
+        .await;
+        // Whether it worked is not known: the turn goes on after the restart.
+        if done.is_err() && crate::resume::stopping() {
+            return done;
+        }
+        // A failure is an answer too: whoever asks again wants to read it.
+        let said = done.unwrap_or_else(|why| format!("This did not work. {why}"));
+        Ok(match self.look(&mut state).await {
+            Ok(()) => match state.context.as_ref().and_then(|c| news(&seen, &c.data)) {
+                Some(news) => format!("{said}\n\nChanged in the inventory\n{news}"),
+                None => said,
+            },
+            Err(why) => format!("{said}\n\nThe inventory could not be read again. {why}"),
+        })
+    }
+
+    async fn look(&self, state: &mut State) -> Result<(), String> {
+        // A project's machine can change during the turn, also by this turn.
+        let synced = sqlx::query(
+            "UPDATE runs r SET machine_id=p.machine_id,environment_revision=p.environment_revision
+             FROM conversations c JOIN projects p ON p.id=c.project_id
+             WHERE r.id=$1 AND c.id=r.conversation_id AND r.status='running'",
+        )
+        .bind(self.run)
+        .execute(&self.app.db)
+        .await;
+        synced.map_err(|e| crate::ApiError::from(e).1)?;
+        let context = context::load(&self.app, self.run, state.ledger.taken).await;
+        state.context = Some(context.map_err(|e| e.1)?);
+        Ok(())
+    }
+}
+
+/// The parts of the inventory that are different now.
+fn news(before: &Value, now: &Value) -> Option<Value> {
+    let mut parts = serde_json::Map::new();
+    for (key, value) in now.as_object()? {
+        let old = &before[key];
+        if old == value {
+            continue;
+        }
+        // The server picture is large, so its parts count on their own.
+        let part = (key == "server").then(|| news(old, value)).flatten();
+        parts.insert(key.clone(), part.unwrap_or_else(|| value.clone()));
+    }
+    (!parts.is_empty()).then(|| parts.into())
+}
+
+impl marks::Act for Desk {
+    fn word(&self) -> &'static str {
+        self.word
+    }
+
+    fn help(&self) -> String {
+        match (self.word, self.who) {
+            ("ops", who) => command::help(who),
+            (_, Who::Project) => format!(
+                "sc message send ADM request|escalation|info \"TEXT\"\n{}",
+                crate::messages::HELP
+            ),
+            _ => format!(
+                "sc message send PROJECT request|escalation|info \"TEXT\"\n  To its ADM. PROJECT is its handle in the inventory.\n{}",
+                crate::messages::HELP
+            ),
+        }
+    }
+
+    fn reads(&self, words: &[String]) -> bool {
+        self.word == "ops" && command::reads(words)
+    }
+
+    fn place(&self) -> marks::Place {
+        marks::Place::Receipts
+    }
+
+    fn act(&self, args: Args) -> Acting<'_> {
+        let words = args.line();
+        Box::pin(self.run(args, words))
+    }
+}
+
+/// Apply one operation. `words` is how the agent gave it.
+async fn step(
     app: &App,
     context: Context,
-    final_reply: &str,
-    shutdown: watch::Receiver<bool>,
+    action: Action,
+    words: &str,
+    stop: &watch::Receiver<bool>,
     ledger: &mut Ledger,
-) -> anyhow::Result<Next> {
+) -> Result<String, String> {
     let Context {
         run,
         login,
         project,
-        turn,
         inventory,
         requests,
         handles,
@@ -179,7 +342,7 @@ pub(crate) async fn step(
         asked,
         project,
         request: None,
-        stop: shutdown,
+        stop: stop.clone(),
         taken: ledger.taken,
         started: false,
         retried: false,
@@ -187,23 +350,13 @@ pub(crate) async fn step(
         earlier: ledger.receipts.clone(),
         answer: String::new(),
     };
-    let result = match reply::parse(final_reply, &turn) {
-        Ok(None) => {
-            ledger.answer = final_reply.trim().to_owned();
-            return Ok(Next::Answered);
-        }
-        Ok(Some(action)) => {
-            // Said to a turn that goes on after a cut: its result is unknown.
-            in_flight(app, run, Some(final_reply)).await;
-            let done = session.apply(action, inventory, requests, handles).await;
-            if done.is_ok() || !crate::resume::stopping() {
-                in_flight(app, run, None).await;
-            }
-            done
-        }
-        Err(e) => Err(e),
-    };
-    if let Err(e) = &result {
+    // Said to a turn that goes on after a cut: its result is unknown.
+    in_flight(app, run, Some(words)).await;
+    let done = session.apply(action, inventory, requests, handles).await;
+    if done.is_ok() || !crate::resume::stopping() {
+        in_flight(app, run, None).await;
+    }
+    if let Err(e) = &done {
         if !session.answer.is_empty() {
             session.answer.push('\n');
         }
@@ -215,12 +368,10 @@ pub(crate) async fn step(
     }
     ledger.taken = session.taken;
     ledger.receipts = join(&ledger.receipts, &session.answer);
-    Ok(if result.is_ok() {
-        Next::Applied
-    } else {
-        ledger.blocked = true;
-        Next::Stopped
-    })
+    match done {
+        Ok(()) => Ok(session.answer),
+        Err(_) => Err(session.answer),
+    }
 }
 
 async fn in_flight(app: &App, run: Uuid, operation: Option<&str>) {
@@ -513,22 +664,15 @@ impl Session<'_> {
             Ok(done) => return done,
             Err(action) => *action,
         };
-        let mut requests = requests.iter();
         if let Action::Offer { request, .. } | Action::Block { request, .. } = &action {
-            self.request = Some(
-                requests
-                    .find(|(id, _)| id == request)
-                    .ok_or_else(stale)?
-                    .1
-                    .clone(),
-            );
+            self.request = Some(server::named(requests, request)?.clone());
         }
         if let Action::Merging { deploys } = action {
             return self.merging(deploys).await;
         }
         if matches!(
             action,
-            Action::Request { .. } | Action::Cancel {} | Action::Block { .. }
+            Action::Request { .. } | Action::Cancel | Action::Block { .. }
         ) {
             return self.request_change(action).await;
         }
@@ -537,7 +681,7 @@ impl Session<'_> {
             .iter()
             .find(|c| c.handle == target)
             .cloned()
-            .ok_or_else(|| bad("Choose an available dev target from the current inventory."))?;
+            .ok_or_else(|| server::gone(target))?;
         // Visibility for repairs is not a grant to configure a dev target.
         if self.who == (Who::Adm { owner: false }) && choice.pooled && choice.settings.is_none() {
             return Err(conflict(
@@ -579,6 +723,7 @@ impl Session<'_> {
             && matches!(action, Action::Setup(_) | Action::Attach { .. })
         {
             self.request = requests
+                .iter()
                 .find(|(_, q)| choice.kind() != "local" && q.platform == choice.platform())
                 .map(|(_, q)| q.clone());
         }
@@ -691,7 +836,7 @@ impl Session<'_> {
                 note,
                 "Recorded the setup blocker for the project admins.".into(),
             ),
-            Action::Cancel {} => (
+            Action::Cancel => (
                 requests::Action::Cancel {},
                 String::new(),
                 "Cancelled this project's machine request.".into(),

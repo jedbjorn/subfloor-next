@@ -759,6 +759,9 @@ pub struct Turn {
     /// Added to this message (src/files.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     files: Vec<Uuid>,
+    /// How to tell that it works. The assignment shows it below its scope.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    criteria: String,
     /// One saved spec to build, not the list of specs supplied as context.
     #[serde(skip_serializing_if = "Option::is_none")]
     spec: Option<i32>,
@@ -815,6 +818,7 @@ pub(crate) struct Mini {
     pub from: Uuid,
     pub spec: Option<i32>,
     pub prompt: String,
+    pub criteria: String,
     pub dev: crate::models::Selection,
     pub reviewer: crate::models::Selection,
     /// PLN's own mini-sprint, which it concludes with a spec and docs.
@@ -893,7 +897,7 @@ pub async fn submit(
     // Read any model list now: it can start a CLI.
     crate::models::defaults::warm(&app, &login).await;
     let mut tx = app.db.begin().await?;
-    let sent = t.prompt.clone();
+    let sent = with_criteria(&t.prompt, &t.criteria);
     let before = t.continues;
     let mut receipt = enqueue(&app, &mut tx, id, &login, t, Uuid::new_v4()).await?;
     // Keep the original two-field receipt by default. A caller can request
@@ -930,6 +934,14 @@ pub async fn submit(
     // Queue membership affects the visible position of other operators' turns.
     app.changed();
     Ok(receipt)
+}
+
+/// An assignment as everyone reads it: how to tell that it works comes last.
+pub(crate) fn with_criteria(scope: &str, criteria: &str) -> String {
+    match criteria.trim() {
+        "" => scope.to_owned(),
+        criteria => format!("{}\n\nAcceptance criteria\n{criteria}", scope.trim()),
+    }
 }
 
 impl Turn {
@@ -995,6 +1007,7 @@ impl Turn {
             request_id: Some(mini.from),
             proposal: Some(mini.from),
             spec: mini.spec,
+            criteria: mini.criteria,
             role: Some("DEV".into()),
             selection: Some(mini.dev),
             reviewer: Some(mini.reviewer),
@@ -1027,17 +1040,6 @@ impl Turn {
         self
     }
 
-    /// Whether a launch request reads an on/off field of this name, so a
-    /// role's proposal can carry a switch only if a launch would take it.
-    /// Setup is not a switch on a Build or a Sprint.
-    pub(crate) fn has_switch(key: &str) -> bool {
-        !matches!(key, "setup" | "wake_on_jobs")
-            && serde_json::from_value::<Self>(json!({"prompt":"","kind":"build",key:true}))
-                .ok()
-                .and_then(|turn| serde_json::to_value(turn).ok())
-                .is_some_and(|turn| turn[key] == true)
-    }
-
     pub(crate) fn maintenance(
         prompt: String,
         lead: crate::models::Selection,
@@ -1054,6 +1056,7 @@ impl Turn {
             legacy_wake_on_jobs: false,
             conversation_id: None,
             prompt,
+            criteria: String::new(),
             kind: "build".into(),
             role: None,
             lane: None,
@@ -1138,6 +1141,8 @@ pub(crate) async fn enqueue(
     if let Some(launch) = &launch {
         launch.prepare(app, tx, id, login, &mut t).await?;
     }
+    let scope_only = t.prompt.trim().to_owned();
+    t.prompt = with_criteria(&t.prompt, &t.criteria);
     let new_ask = t.kind == "ask"
         && t.request_id.is_some()
         && t.conversation_id.is_none()
@@ -1406,14 +1411,14 @@ pub(crate) async fn enqueue(
         .and_then(|plan| plan.decision_ids.as_deref())
         .unwrap_or_default();
     sqlx::query("INSERT INTO runs
-        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane,temporary_mini,mini_return,build_specs)
+        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane,temporary_mini,mini_return,build_specs,criteria)
         SELECT $1,$2,$3,$4,$5,$6,$7,p.machine_id,p.environment_revision,e.packs,e.pack_versions,e.revit_year,$9,$10,$11,
                CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16,$17,$18,$19,
-               CASE WHEN $3<>'ask' AND $13::uuid IS NULL THEN launch_specs(p.id,$6,$2,$20,$21,$3='sprint') END
+               CASE WHEN $3<>'ask' AND $13::uuid IS NULL THEN launch_specs(p.id,$6,$22,$20,$21,$3='sprint') END,nullif(btrim($23),'')
         FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
         WHERE p.id=$8 RETURNING id")
         .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken).bind(job_follow_up).bind(t.planner_lane).bind(t.mini).bind(t.mini_return)
-        .bind(t.spec).bind(t.proposal.or(t.plan_reply))
+        .bind(t.spec).bind(t.proposal.or(t.plan_reply)).bind(scope_only).bind(&t.criteria)
         .fetch_one(&mut **tx).await?;
     let to = crate::files::Message {
         project: id,
@@ -1832,27 +1837,6 @@ pub async fn older(
 #[cfg(test)]
 mod batch_tests {
     use super::*;
-
-    /// A proposal may carry a switch the launch form does not list only when
-    /// the launch request has an on/off field by that name.
-    #[test]
-    fn a_launch_switch_is_a_boolean_field_of_the_request() {
-        for key in ["live_drive", "merge_approved", "yolo"] {
-            assert!(Turn::has_switch(key), "{key}");
-        }
-        for key in [
-            "setup",
-            "wake_on_jobs",
-            "prompt",
-            "max_units",
-            "repairs",
-            "proposal",
-            "turbo",
-            "",
-        ] {
-            assert!(!Turn::has_switch(key), "{key}");
-        }
-    }
 
     /// A page from before alpha.15 leaves the field out for an unticked box.
     #[test]

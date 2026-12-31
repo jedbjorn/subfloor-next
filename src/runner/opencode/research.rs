@@ -22,6 +22,9 @@
 //! tools are plain tools. The prompt is withheld until OpenCode has read
 //! that server's tool list through the lease.
 //!
+//! In both that server also has `source`, which lists what the report cites;
+//! native, it is its only tool.
+//!
 //! Any tool outside the posture, an unexpected permission request or a
 //! search-provider form stops the run as a posture failure.
 use super::{
@@ -52,6 +55,7 @@ use uuid::Uuid;
 const NATIVE_TOOLS: [&str; 2] = ["webfetch", "websearch"];
 /// The daemon's tools as OpenCode names a config MCP server's tools.
 const CLIENT_TOOLS: [&str; 2] = ["research_web_search", "research_web_fetch"];
+const SOURCE_TOOL: &str = "research_source";
 /// OpenCode's stand-in for a call to a tool it does not have; it runs
 /// nothing.
 const INVALID_TOOL: &str = "invalid";
@@ -81,16 +85,15 @@ fn config(account: &Account, model: &str, native: bool) -> Result<Value> {
     let policies = cfg["policies"]
         .as_array_mut()
         .context("Choose an OpenCode provider/model")?;
-    if native {
+    let websearch = if native {
         for tool in NATIVE_TOOLS {
             permissions.push(rule(tool, "*", "ask"));
         }
         policies.extend([
             rule("websearch.use", "*", "deny"),
             rule("websearch.use", SEARCH_SERVICE, "allow"),
-            rule("mcp.use", "*", "deny"),
         ]);
-        cfg["websearch"] = json!({"provider": SEARCH_SERVICE});
+        json!({"provider": SEARCH_SERVICE})
     } else {
         for tool in CLIENT_TOOLS {
             permissions.push(rule(tool, "*", "allow"));
@@ -98,26 +101,28 @@ fn config(account: &Account, model: &str, native: bool) -> Result<Value> {
         for tool in ["webfetch", "websearch", "execute"] {
             permissions.push(rule(tool, "*", "deny"));
         }
-        policies.extend([
-            rule("websearch.use", "*", "deny"),
-            rule("mcp.use", "*", "deny"),
-            rule("mcp.use", SERVER, "allow"),
-        ]);
-        cfg["websearch"] = json!(false);
-        cfg["mcp"] = json!({"servers": {SERVER: {
-            "type": "remote",
-            "url": format!("http://{}{}", proxy::AUTHORITY, proxy::RESEARCH_PATH),
-            "headers": {"Authorization": format!("Bearer {{env:{TOKEN_ENV}}}")},
-            "codemode": false,
-            "timeout": {"execution": MCP_TIMEOUT_MS},
-        }}});
-    }
+        policies.push(rule("websearch.use", "*", "deny"));
+        json!(false)
+    };
+    permissions.push(rule(SOURCE_TOOL, "*", "allow"));
+    policies.extend([
+        rule("mcp.use", "*", "deny"),
+        rule("mcp.use", SERVER, "allow"),
+    ]);
+    cfg["websearch"] = websearch;
+    cfg["mcp"] = json!({"servers": {SERVER: {
+        "type": "remote",
+        "url": format!("http://{}{}", proxy::AUTHORITY, proxy::RESEARCH_PATH),
+        "headers": {"Authorization": format!("Bearer {{env:{TOKEN_ENV}}}")},
+        "codemode": false,
+        "timeout": {"execution": MCP_TIMEOUT_MS},
+    }}});
     cfg["permissions"] = json!(permissions);
     Ok(cfg)
 }
 
 /// The config read back must hold exactly the research posture: no rule
-/// allows or asks for anything but the mode's web tools, search is pinned
+/// allows or asks for anything but `source` and the mode's web tools, search is pinned
 /// (native) or off (client), and the only MCP server is the daemon's route
 /// with Code Mode off.
 fn confirm_config(cfg: &Value, native: bool) -> bool {
@@ -132,21 +137,23 @@ fn confirm_config(cfg: &Value, native: bool) -> bool {
     let first_denies_all = rules
         .first()
         .is_some_and(|r| r["action"] == "*" && r["resource"] == "*" && r["effect"] == "deny");
-    let expected: HashSet<(&str, &str)> = if native {
+    let mut expected: HashSet<(&str, &str)> = if native {
         NATIVE_TOOLS.iter().map(|t| (*t, "ask")).collect()
     } else {
         CLIENT_TOOLS.iter().map(|t| (*t, "allow")).collect()
     };
+    expected.insert((SOURCE_TOOL, "allow"));
     let mcp = &cfg["mcp"]["servers"];
-    let posture = if native {
-        cfg["websearch"] == json!({"provider": SEARCH_SERVICE}) && cfg.get("mcp").is_none()
+    let search = if native {
+        json!({"provider": SEARCH_SERVICE})
     } else {
-        cfg["websearch"] == false
-            && mcp.as_object().is_some_and(|m| m.len() == 1)
-            && mcp[SERVER]["type"] == "remote"
-            && mcp[SERVER]["codemode"] == false
-            && mcp[SERVER]["url"] == format!("http://{}{}", proxy::AUTHORITY, proxy::RESEARCH_PATH)
+        json!(false)
     };
+    let posture = cfg["websearch"] == search
+        && mcp.as_object().is_some_and(|m| m.len() == 1)
+        && mcp[SERVER]["type"] == "remote"
+        && mcp[SERVER]["codemode"] == false
+        && mcp[SERVER]["url"] == format!("http://{}{}", proxy::AUTHORITY, proxy::RESEARCH_PATH);
     first_denies_all && open == expected && posture
 }
 
@@ -308,7 +315,10 @@ impl Session<'_> {
             Some("config_option_update") => acp::selected(&update["configOptions"], model)?,
             Some("tool_call") => {
                 let name = update["name"].as_str().unwrap_or_default();
-                ensure!(allowed.contains(&name) || name == INVALID_TOOL, Posture);
+                ensure!(
+                    allowed.contains(&name) || matches!(name, SOURCE_TOOL | INVALID_TOOL),
+                    Posture
+                );
                 let id = update["toolCallId"].as_str().unwrap_or_default();
                 ensure!(
                     self.names.len() < 4 * MAX_PENDING,
@@ -484,19 +494,13 @@ pub(super) async fn invoke(
     ];
     env.extend(QUIET);
     let args = ["acp", "--log-level", "error"];
-    // Client mode: the daemon's tools for this run only, revoked with the lease.
-    let research = if native {
-        None
-    } else {
-        Some(
-            proxy::research_lease(
-                &launch.login,
-                Arc::downgrade(child),
-                crate::runner::lease_time(job.timeout),
-            )
-            .ok_or(Posture)?,
-        )
-    };
+    // The daemon's tools for this run only, revoked with the lease.
+    let research = proxy::research_lease(
+        &launch.login,
+        Arc::downgrade(child),
+        crate::runner::lease_time(job.timeout),
+    )
+    .ok_or(Posture)?;
     let mut cmd = if native {
         ensure!(sandbox::available().await, Posture);
         let lease = child.egress_token().ok_or(Posture)?;
@@ -505,6 +509,7 @@ pub(super) async fn invoke(
         env.extend([
             ("NO_PROXY", "127.0.0.1,localhost"),
             ("no_proxy", "127.0.0.1,localhost"),
+            (TOKEN_ENV, research.token().expose()),
         ]);
         let launch_box = sandbox::Sandbox {
             forwarder: &launch.forwarder,
@@ -526,7 +531,6 @@ pub(super) async fn invoke(
         };
         launch_box.command_with(&args, lease.as_str(), &extra)?
     } else {
-        let lease = research.as_ref().ok_or(Posture)?;
         let mut cmd = offline();
         cmd.args(["--tmpfs", HOME, "--ro-bind"])
             .arg(&launch.binary)
@@ -551,7 +555,7 @@ pub(super) async fn invoke(
             .env("HOME", HOME)
             .env("PATH", "/usr/bin:/bin")
             .env("XDG_RUNTIME_DIR", "/run")
-            .env(TOKEN_ENV, lease.token().expose());
+            .env(TOKEN_ENV, research.token().expose());
         for (key, value) in &env {
             cmd.env(key, value);
         }
@@ -571,9 +575,7 @@ pub(super) async fn invoke(
         progress,
     )
     .await?;
-    if let Some(lease) = &research {
-        ensure!(super::lead::connected(lease).await, Posture);
-    }
+    ensure!(super::lead::connected(&research).await, Posture);
     progress.stage("Researching");
     let host = acp::host(&account.upstream);
     let mut session = Session {

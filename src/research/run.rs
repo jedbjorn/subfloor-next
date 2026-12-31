@@ -373,6 +373,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         worktree: Default::default(),
         inbox: None,
         background: None,
+        marks: None,
         session: None,
         mixed: None,
         named_checks: None,
@@ -394,6 +395,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         rules: None,
         author: None,
         test_files: None,
+        schema: None,
     };
     let awake = resume::Awake::now();
     let (progress, _) = mpsc::channel(1);
@@ -490,7 +492,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
             {
                 lead.resolved = Some(model.to_owned());
             }
-            let built = report::build(&out.answer, &summary.seen);
+            let built = report::build(&out.answer, &summary.listed, &summary.seen);
             let tokens = out.telemetry.token_counts();
             if out.answer.trim().is_empty() {
                 ("failed", Some(Failure::Empty), None, tokens)
@@ -547,22 +549,24 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
 type Note<'a> = std::pin::Pin<Box<dyn Future<Output = Option<(String, String)>> + Send + 'a>>;
 
 /// One short text by the lead research would use now, without tools or web:
-/// its name and what it wrote. None when no lead can run or it fails.
+/// its name and what it wrote, as JSON of `schema` if there is one. None when no lead can run or it fails.
 ///
 /// Boxed: a check inside a turn asks for one, which is itself a small turn.
 pub(crate) fn note<'a>(
     app: &'a App,
     login: &'a str,
     prompt: String,
+    schema: Option<serde_json::Value>,
     patience: std::time::Duration,
 ) -> Note<'a> {
-    Box::pin(written(app, login, prompt, patience))
+    Box::pin(written(app, login, prompt, schema, patience))
 }
 
 async fn written(
     app: &App,
     login: &str,
     prompt: String,
+    schema: Option<serde_json::Value>,
     patience: std::time::Duration,
 ) -> Option<(String, String)> {
     let lead = lead::dispatch(app, login).await.ok()?.ok()?;
@@ -571,7 +575,7 @@ async fn written(
         model: lead.model,
         effort: lead.effort,
     };
-    small(app, login, &lead, prompt, Vec::new(), patience).await
+    small(app, login, &lead, prompt, Vec::new(), schema, patience).await
 }
 
 /// One text by `lead` from a prompt and pictures alone, without tools or web.
@@ -581,6 +585,7 @@ pub(super) async fn small(
     lead: &Lead,
     prompt: String,
     pictures: Vec<String>,
+    schema: Option<serde_json::Value>,
     patience: std::time::Duration,
 ) -> Option<(String, String)> {
     let opencode = match lead.provider.as_str() {
@@ -608,6 +613,7 @@ pub(super) async fn small(
         worktree: Default::default(),
         inbox: None,
         background: None,
+        marks: None,
         session: None,
         mixed: None,
         named_checks: None,
@@ -629,6 +635,7 @@ pub(super) async fn small(
         rules: None,
         author: None,
         test_files: None,
+        schema,
     };
     let (progress, _) = mpsc::channel(1);
     let (_running, stop) = watch::channel(false);

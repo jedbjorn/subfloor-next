@@ -4,6 +4,7 @@
 //! is asked only when PLN says no spec can help. Without YOLO nothing here
 //! runs: the work stops and asks.
 use super::*;
+use crate::marks::{Args, Mark};
 
 /// One correction. Its spec replaces the one before.
 #[derive(Serialize, Deserialize, Clone)]
@@ -15,13 +16,45 @@ pub(super) struct Respec {
     pub(super) changes: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Reply {
-    tree: String,
-    #[serde(default)]
-    spec: String,
-    changes: String,
+/// What PLN marks about it: `sc spec`.
+#[derive(Serialize, Deserialize)]
+enum Correction {
+    Open,
+    Made {
+        spec: String,
+        changes: String,
+    },
+    /// What a person has to decide or supply.
+    Asked(String),
+}
+
+impl Mark for Correction {
+    const WORD: &'static str = "spec";
+    const HELP: &'static str = r#"sc spec correct "WHAT CHANGED AND WHY" --file PATH   the whole corrected spec in Markdown (or - for standard input)
+sc spec ask "WHAT IS NEEDED"                         no spec can help: a person has to decide or supply something
+Marking again replaces what you marked before."#;
+
+    fn take(&mut self, args: &mut Args) -> Result<String, String> {
+        match args.text("what to mark")?.as_str() {
+            "correct" => {
+                let changes = args.text("what changed and why")?;
+                let spec = args.document("spec")?;
+                *self = Self::Made { spec, changes };
+                Ok("Marked: the spec is corrected. DEV goes on with it.".into())
+            }
+            "ask" => {
+                *self = Self::Asked(args.text("what is needed")?);
+                Ok("Marked: the person is asked.".into())
+            }
+            other => Err(format!("sc spec has no “{other}”.")),
+        }
+    }
+
+    fn missing(&self) -> Option<String> {
+        matches!(self, Self::Open).then(|| {
+            "You have not marked the correction: sc spec correct, or sc spec ask when a person has to decide.".into()
+        })
+    }
 }
 
 /// The stage of work whose next step is PLN's correction.
@@ -66,7 +99,7 @@ impl Sprint<'_> {
         let candidate = self.saved_candidate(attempt).await?;
         let seen = self.plan.counted(attempt);
         let Ok((primary, policy)) = self.corrector().await else {
-            return self.ask_person(attempt).await;
+            return self.ask_person(attempt, None).await;
         };
         let (lead, reason) = self.route(job, "PLN", None, &primary, policy).await?;
         select(self, job, "review", lead).await?;
@@ -93,8 +126,7 @@ The work is still being sent back after {seen} rounds. {returned} That many roun
 {unit}Agreed requirements: {scope}
 Review history: {history}
 Host dev evidence: {evidence}
-Return one JSON object. Copy the tree. spec is the whole corrected spec in Markdown. It is shared with the project: only behavior, requirements and test guidance, no private requests, secrets, operator paths, chat or logs. changes says in a few plain sentences what you changed and why, as public as the spec. Only when no spec can help, because a person has to decide or supply something, leave spec empty and say in changes what is needed.
-{{"tree":"{tree}","spec":"…","changes":"…"}}"#,
+Mark it with sc spec correct "WHAT CHANGED AND WHY" --file PATH, where the file is the whole corrected spec in Markdown. Both are shared with the project: only behavior, requirements and test guidance, no private requests, secrets, operator paths, chat or logs. Only when no spec can help, because a person has to decide or supply something, mark sc spec ask "WHAT IS NEEDED" instead."#,
             guidance = include_str!("planner.md"),
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(),
@@ -112,22 +144,28 @@ Return one JSON object. Copy the tree. spec is the whole corrected spec in Markd
             scope = self.scope(job).await?,
             history = crate::full::lean(job.full.as_ref(), json!(history)),
             evidence = self.evidence(job, round),
-            tree = candidate.tree,
         );
         self.begin(job, "PLN", None, "respec", attempt, reason.as_deref())
             .await?;
-        let phase = self.independent(&candidate, None, &self.plan.rounds[attempt]);
-        let mut result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
-        self.keep_liberties(&mut result.answer).await?;
-        self.record(job, "plan", &result, reason.as_deref()).await?;
+        let turn = marked::Turn {
+            seat: "PLN",
+            usage: "plan",
+            again: 0,
+            candidate: &candidate,
+            repair: None,
+            round: Some(attempt),
+            reason: reason.as_deref(),
+            accept: None,
+        };
+        let done = self.marked(job, &turn, Correction::Open, stop).await?;
         runner::confirm_delivery(job, &candidate).await?;
-        let reply = decode::<Reply>(&result.answer)
-            .filter(|r| r.tree == candidate.tree && valid(&r.spec) && valid(&r.changes));
-        let Some(reply) = reply else {
-            return self.ask_person(attempt).await;
+        let (spec, changes) = match done.map(|(_, mark, _)| mark) {
+            Some(Correction::Made { spec, changes }) => (spec, changes),
+            Some(Correction::Asked(need)) => return self.ask_person(attempt, Some(need)).await,
+            _ => return self.ask_person(attempt, None).await,
         };
         let objections = self.plan.open_points(attempt);
-        self.plan.correct(attempt + 1, reply.spec, reply.changes);
+        self.plan.correct(attempt + 1, spec, changes);
         self.plan
             .escalations
             .push(Escalation::corrected(attempt + 1, objections));

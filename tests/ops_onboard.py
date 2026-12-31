@@ -7,58 +7,38 @@ import subprocess
 import time
 import uuid
 
+from fixture_marks import halted
 import legacy_export
 import ops_admin
 
 # A scripted lead in the disposable Codex copy. It reads only what the host
-# gives it: the receipts so far and the current server picture.
+# gives it: the answers to its commands and the current server picture.
 PLANNER = r'''
 plans = Path(__file__).with_name("onboard-plans.json")
 if plans.exists() and request in json.loads(plans.read_text()):
+    import fixture_marks
+    fixture_marks.through(machine_call)
     plan = json.loads(plans.read_text())[request]
-    marker = "Done so far for this request (host receipts"
-    receipts = prompt.split(marker, 1)[1].split("\nCurrent operator request:\n")[0] if marker in prompt else ""
-    handle = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)[-1]
-    inventory = json.loads(prompt.rsplit("Current inventory\n", 1)[1].splitlines()[0])
-    projects = {p["name"]: p["project"] for p in inventory.get("server", {}).get("projects", [])}
-    def act(**op):
-        return json.dumps(dict(version=1, turn=handle, operation=op))
+    inventory = fixture_marks.Inventory(prompt)
     kind = plan.get("kind")
     if kind == "onboard":
-        if not receipts:
-            answer = act(action="find_v1", folder=plan["folder"])
-        else:
-            found = [line[2:].split(": ", 1) for line in receipts.splitlines() if line.startswith("- ~/")]
-            v1 = [folder for folder, facts in found if "v1 data" in facts.split(", ")]
-            done = set(re.findall(r'Imported "([^"]+)"', receipts))
-            pending = [folder for folder in v1 if Path(folder).name not in done]
-            if pending:
-                answer = act(action="onboard_v1", folder=pending[0])
-            else:
-                answer = ("Onboarded " + ", ".join(sorted(done)) + " from v1. Their decisions are waiting "
-                          "for you as proposed decisions in each project.")
-    elif kind == "repeat":
-        answer = act(action="find_v1", folder=plan["folder"])
+        inventory.run({"action": "find_v1", "folder": plan["folder"]})
+        found = [line[2:].split(": ", 1) for line in inventory.did[-1]["said"].splitlines() if line.startswith("- ~/")]
+        v1 = [folder for folder, facts in found if "v1 data" in facts.split(", ")]
+        answer = inventory.steps([*[{"action": "onboard_v1", "folder": folder} for folder in v1],
+            "Onboarded " + ", ".join(sorted(Path(folder).name for folder in v1)) + " from v1. Their decisions are "
+            "waiting for you as proposed decisions in each project."])
     elif kind == "slow":
-        if receipts:
-            release = Path(__file__).with_name("onboard-release")
-            while not release.exists():
-                time.sleep(.025)
-        answer = act(action="find_v1", folder=plan["folder"])
-    elif kind == "reexport":
-        if not receipts:
-            answer = act(action="export_v1", project=projects[plan["name"]])
-        else:
-            answer = act(action="import_v1", project=projects[plan["name"]], accept_flagged=True)
-    elif kind == "import":
-        if not receipts:
-            answer = act(action="import_v1", project=projects[plan["name"]], accept_flagged=True)
-        else:
-            answer = "Imported " + plan["name"] + " as you asked, flags included."
+        inventory.run({"action": "find_v1", "folder": plan["folder"]})
+        Path(__file__).with_name("onboard-looked").touch()
+        release = Path(__file__).with_name("onboard-release")
+        while not release.exists():
+            time.sleep(.025)
+        answer = inventory.steps([{"action": "add_project", "folder": plan["folder"] + "/alpha-wt"}])
     else:
-        answer = act(**plan["op"]) if not receipts else "Done."
+        answer = inventory.steps([*plan["steps"], "Done."])
     with Path(__file__).with_name("onboard-calls.jsonl").open("a") as out:
-        print(json.dumps(dict(request=request, prompt=prompt, answer=answer)), file=out)
+        print(json.dumps(dict(request=request, prompt=prompt, answer=answer, did=inventory.did, now=inventory.now)), file=out)
     emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed", turn={"id":turn,"status":"completed"})
     sys.exit(0)
@@ -117,18 +97,20 @@ def exercise(h, root):
         "Onboard my v1 projects in ~/Repos": {"kind": "onboard", "folder": "~/Repos"},
         "Onboard ~/Repos/gamma": {"kind": "onboard", "folder": "~/Repos/gamma"},
         "Onboard ~/Repos/delta": {"kind": "onboard", "folder": "~/Repos/delta"},
-        "Export gamma again": {"op": {"action": "export_v1", "project": "p3"}},
-        "Bring in gamma's newer v1 records": {"op": {"action": "import_v1", "project": "p3"}},
-        "Export delta again and import it anyway": {"kind": "reexport", "name": "delta"},
-        "Import delta anyway": {"kind": "import", "name": "delta"},
-        "Keep looking in plain": {"kind": "repeat", "folder": "~/Repos/plain"},
+        "Export gamma again": {"steps": [{"action": "export_v1", "project": "$gamma"}]},
+        "Bring in gamma's newer v1 records": {"steps": [{"action": "import_v1", "project": "$gamma"}]},
+        "Export delta again and import it anyway": {"steps": [
+            {"action": "export_v1", "project": "$delta"},
+            {"action": "import_v1", "project": "$delta", "accept_flagged": True}]},
+        "Import delta anyway": {"steps": [
+            {"action": "import_v1", "project": "$delta", "accept_flagged": True}]},
         "Slow onboarding": {"kind": "slow", "folder": "~/Repos"},
-        "Look in the state folder": {"op": {"action": "find_v1", "folder": str(h.state)}},
-        "Look in the Codex home": {"op": {"action": "find_v1", "folder": str(h.fixture_home)}},
-        "Look in the Claude config": {"op": {"action": "find_v1", "folder": "~/claude-config"}},
-        "Look in /usr": {"op": {"action": "find_v1", "folder": "/usr"}},
-        "Onboard the escape link": {"op": {"action": "onboard_v1", "folder": "~/Repos/escape"}},
-        "Add the hidden repo": {"op": {"action": "add_project", "folder": "~/.hidden-repo"}},
+        "Look in the state folder": {"steps": [{"action": "find_v1", "folder": str(h.state)}]},
+        "Look in the Codex home": {"steps": [{"action": "find_v1", "folder": str(h.fixture_home)}]},
+        "Look in the Claude config": {"steps": [{"action": "find_v1", "folder": "~/claude-config"}]},
+        "Look in /usr": {"steps": [{"action": "find_v1", "folder": "/usr"}]},
+        "Onboard the escape link": {"steps": [{"action": "onboard_v1", "folder": "~/Repos/escape"}]},
+        "Add the hidden repo": {"steps": [{"action": "add_project", "folder": "~/.hidden-repo"}]},
     }
     (h.fixture_home / "onboard-plans.json").write_text(json.dumps(plans))
     calls_file = h.fixture_home / "onboard-calls.jsonl"
@@ -148,6 +130,8 @@ def exercise(h, root):
             turns = api("ops?conversation_id=" + run["conversation_id"])["turns"]
             row = next(t for t in turns if t["id"] == run["id"])
             if row["status"] not in ("queued", "running"):
+                if expected == "refused":
+                    return halted(row)
                 assert row["status"] == expected, row
                 return row
             time.sleep(.04)
@@ -165,7 +149,7 @@ def exercise(h, root):
     # One request: find, then add, export, check and import each v1 folder
     # in turn, stopping at the first failure.
     goal = "Onboard my v1 projects in ~/Repos"
-    result = ask(goal, "blocked")
+    result = ask(goal, "refused")
     answer = result["answer"]
     print("--- Onboarding transcript ---\nOwner: " + goal + "\nDevOps:\n" + answer + "\n---", flush=True)
     lines = answer.splitlines()
@@ -183,24 +167,20 @@ def exercise(h, root):
     assert not re.search(r'(Added project|Exported|Imported) "(gamma|delta)', answer)
     assert set(projects()) == {"alpha", "beta"}, projects()
     assert result["context_stats"]["receipt"] == len(answer.encode("utf-16-le")) // 2
-    assert result["progress"] == "Check the DevOps result before continuing."
-    made = calls(goal)
-    assert [json.loads(c["answer"])["operation"] for c in made] == [
+    made, = calls(goal)
+    assert [d["operation"] for d in made["did"]] == [
         {"action": "find_v1", "folder": "~/Repos"},
         {"action": "onboard_v1", "folder": "~/Repos/alpha"},
         {"action": "onboard_v1", "folder": "~/Repos/beta"},
     ]
-    # Every step after the first carries the receipts so far and a fresh picture.
-    assert "Done so far for this request" not in made[0]["prompt"]
-    assert "Looked in ~/Repos" in made[1]["prompt"] and "Imported \"alpha\"" in made[2]["prompt"]
-    picture = json.loads(made[2]["prompt"].rsplit("Current inventory\n", 1)[1].splitlines()[0])["server"]
-    first, = picture["projects"]
+    # Each answer carries what changed in the picture, also after a failure.
+    picture = made["now"]["server"]
+    first, _ = picture["projects"]
     assert first["name"] == "alpha" and first["path"] == "~/Repos/alpha" and first["v1_import"] == "imported"
     assert first["proposed_decisions"] >= 1 and first["machine"] == "Local" and first["mode"] == "solo"
     assert set(picture["connections"]) == {"codex", "claude", "github", "remote_access"}
     assert picture["version"]["running"] and "attention" in picture
-    for call in made:
-        assert str(h.state) not in call["prompt"] and str(repos) not in call["prompt"]
+    assert str(h.state) not in json.dumps(made) and str(repos) not in json.dumps(made)
     assert not relayed(answer), relayed(answer)
     alpha_id = projects()["alpha"]["id"]
     receipt = api(f"projects/{alpha_id}/legacy/report")["receipt"]
@@ -221,9 +201,8 @@ def exercise(h, root):
                "Subfloor's state and credential stores.")
     for prompt in ("Look in the state folder", "Look in the Codex home", "Look in the Claude config",
                    "Look in /usr", "Onboard the escape link", "Add the hidden repo"):
-        refused = ask(prompt, "blocked")
+        refused = ask(prompt, "refused")
         assert refused["answer"] == refusal, (prompt, refused["answer"])
-        assert len(calls(prompt)) == 1
     assert set(projects()) == {"alpha", "beta"}
     print("✓ State, provider homes, credential and hidden folders, paths outside home and a symlink out are refused", flush=True)
 
@@ -237,7 +216,7 @@ def exercise(h, root):
     assert done["answer"].endswith("Onboarded gamma from v1. Their decisions are waiting for you as proposed decisions in each project.")
     assert "Imported \"gamma\"'s v1 knowledge" in done["answer"]
     assert done["context_stats"]["receipt"] < len(done["answer"])
-    assert len(calls("Onboard ~/Repos/gamma")) == 3
+    assert len(calls("Onboard ~/Repos/gamma")[0]["did"]) == 2
     print("✓ A finished onboarding ends with DevOps's own summary after the host receipts", flush=True)
 
     # A later export of the same v1 project adds what is new to it.
@@ -251,14 +230,14 @@ def exercise(h, root):
     print("✓ A second export brings only the newer v1 records into the same project", flush=True)
 
     # The secret check: where and what kind, never the value. The owner decides.
-    flagged = ask("Onboard ~/Repos/delta", "blocked")
+    flagged = ask("Onboard ~/Repos/delta", "refused")
     assert "The secret check flagged 2 places. Values are not shown.\n- decision 3 rationale: API key\n- skill 3 body: API key" in flagged["answer"]
     assert flagged["answer"].endswith('Stopped before importing "delta". The owner decides on what the secret check flagged.')
     assert KEY not in json.dumps(api("ops?conversation_id=" + flagged["conversation_id"]))
-    assert all(KEY not in c["prompt"] for c in calls())
+    assert KEY not in json.dumps(calls())
     delta_id = projects()["delta"]["id"]
     assert api(f"projects/{delta_id}/legacy/report")["receipt"] is None
-    same = ask("Export delta again and import it anyway", "blocked")
+    same = ask("Export delta again and import it anyway", "refused")
     assert "Didn't import \"delta\": the secret check flagged its export." in same["answer"]
     assert api(f"projects/{delta_id}/legacy/report")["receipt"] is None
     later = ask("Import delta anyway")
@@ -268,19 +247,12 @@ def exercise(h, root):
     assert sql(f"SELECT count(*) FROM project_skills WHERE project_id='{delta_id}'") == "0"
     print("✓ Flagged exports wait for the owner: never imported in the request that flagged them", flush=True)
 
-    # The step ceiling bounds one request.
-    bounded = ask("Keep looking in plain", "blocked")
-    assert bounded["answer"].endswith("Stopped after 200 operations, the most one request runs. Ask DevOps to carry on.")
-    assert bounded["answer"].count("Looked in ~/Repos/plain") == 200
-    assert len(calls("Keep looking in plain")) == 200
-    print("✓ One request stops at the 200-step ceiling", flush=True)
-
-    # Cancel mid-goal: the first receipt is visible while the next step runs,
+    # Cancel mid-goal: the first receipt is visible while the turn goes on,
     # and nothing runs after the cancel.
     slow = api("ops/runs", {"prompt": "Slow onboarding", "request_id": str(uuid.uuid4())})
     for _ in range(500):
         row = next(t for t in api("ops?conversation_id=" + slow["conversation_id"])["turns"] if t["id"] == slow["id"])
-        if len(calls("Slow onboarding")) == 1 and row["answer"].startswith("Looked in ~/Repos"):
+        if (h.fixture_home / "onboard-looked").exists() and row["answer"].startswith("Looked in ~/Repos"):
             break
         time.sleep(.04)
     assert row["status"] == "running" and row["context_stats"]["receipt"] == len(row["answer"]), row
@@ -291,5 +263,4 @@ def exercise(h, root):
     (h.fixture_home / "onboard-release").touch()
     time.sleep(1)
     assert set(projects()) == {"alpha", "beta", "gamma", "delta"}
-    assert len(calls("Slow onboarding")) == 1
     print("✓ Cancel mid-goal keeps the saved receipt and runs nothing further", flush=True)

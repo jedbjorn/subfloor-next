@@ -2,7 +2,8 @@
 
 A request that contains NOTE {"note": ..., "wait": seconds, "fail": true} END
 is what the chat remembers for its closing turn, per native session, as the
-real one remembers the conversation. Without one it answers "Nothing."
+real one remembers the conversation. It marks it with `sc position`, and
+without one that nothing was in hand.
 Every closing turn first tries a tool, which the host must refuse.
 "continue" does what a new chat is told: it opens the records in hand."""
 import json
@@ -10,10 +11,13 @@ from pathlib import Path
 import re
 import time
 
+import fixture_marks
+
 TASK = "The person opened a new chat, which starts without this conversation."
-REFUSED = "No tools in this turn. Answer with the note alone."
+REFUSED = "No tools in this turn. Run sc position in the shell, and nothing else."
 KINDS = {"feature": "feature", "spec": "document", "decision": "decision", "flag": "flag",
          "sprint": "work", "quick fix": "work"}
+OPTIONS = {"Sprint": "work", "Quick fix": "work"}
 
 
 START = "\nWhere you are ("
@@ -33,7 +37,7 @@ def remember(request, place, session):
 
 
 def closing(harness, place, session, prompt, call, tools, rules):
-    """The note, or None when this closing turn fails."""
+    """Mark the note. None when this closing turn fails, else its last words."""
     assert prompt.startswith(TASK) and "Current operator request" not in prompt, prompt
     # The host is read-only, whatever the chat may do.
     for path in ("calculator.py", "closing.txt"):
@@ -53,7 +57,14 @@ def closing(harness, place, session, prompt, call, tools, rules):
     with (Path(place) / "fixture-closings").open("a") as log:
         log.write(json.dumps({"harness": harness, "session": session, "tools": tools, "rules": rules}) + "\n")
     time.sleep(known.get("wait", 0))
-    return None if known.get("fail") else known.get("note", "Nothing.")
+    if known.get("fail"):
+        return None
+    note = known.get("note")
+    records = [w for kind, number in re.findall(r"(Feature|Spec|Decision|Flag|Sprint|Quick fix) #(\d+)", note or "")
+               for w in ("--" + OPTIONS.get(kind, kind.lower()), number)]
+    ok, said = fixture_marks.act(*(["position", "save", note, *records] if note else ["position", "nothing"]))
+    assert ok, said
+    return known.get("say", "")
 
 
 def late(request, call):

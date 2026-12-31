@@ -4,9 +4,7 @@
 //! Production devices, VM creation and server packages stay out.
 use super::*;
 use crate::environments::boxes::upkeep;
-use reply::{BoxVerb, CliVerb, UpdateVerb};
-
-const NOT_LISTED: &str = "Choose a target from the current server picture.";
+use command::{BoxVerb, CliVerb, UpdateVerb};
 
 impl Session<'_> {
     /// Handle a machine, box, add-on, update, audit or work operation, or
@@ -21,7 +19,7 @@ impl Session<'_> {
             inventory
                 .iter()
                 .find(|c| c.handle == handle)
-                .ok_or_else(|| bad(NOT_LISTED))
+                .ok_or_else(|| super::server::gone(handle))
         };
         Ok(match action {
             Action::AddDevice { device } => self.add_device(&device, handles).await,
@@ -45,7 +43,7 @@ impl Session<'_> {
                 Ok(c) => self.register_box(c, Some((&vm, &snapshot))).await,
                 Err(e) => Err(e),
             },
-            Action::ListVms {} => self.list_vms().await,
+            Action::ListVms => self.list_vms().await,
             Action::TestBox {
                 target,
                 verb,
@@ -77,12 +75,7 @@ impl Session<'_> {
     /// Register a tailnet device the host listed as a machine. It must carry
     /// tag:sf-test and no production tag, now as well as when it was listed.
     async fn add_device(&mut self, handle: &str, handles: &Handles) -> Api<()> {
-        let device = handles
-            .devices
-            .iter()
-            .find(|(h, _)| h == handle)
-            .map(|(_, d)| d)
-            .ok_or_else(|| bad("Choose a device from the current server picture."))?;
+        let device = super::server::named(&handles.devices, handle)?;
         if device.production {
             return Err(conflict("Production devices stay outside Subfloor."));
         }
@@ -401,12 +394,7 @@ impl Session<'_> {
     }
 
     async fn pin_addon(&mut self, handle: &str, handles: &Handles) -> Api<()> {
-        let addon = handles
-            .addons
-            .iter()
-            .find(|(h, _)| h == handle)
-            .map(|(_, a)| a)
-            .ok_or_else(|| bad("Choose an add-on from the current server picture."))?;
+        let addon = super::server::named(&handles.addons, handle)?;
         let Some(newer) = &addon.newer else {
             return Err(conflict(&format!(
                 "No newer release of {} is listed.",

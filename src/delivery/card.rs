@@ -14,8 +14,7 @@ const LEFT: usize = 400;
 /// The account of what the card still lacks, in one line. None for nothing.
 pub(super) fn left(text: &str) -> Option<String> {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let bare = line.trim_end_matches('.').to_lowercase();
-    if matches!(bare.as_str(), "" | "none" | "nothing" | "n/a") {
+    if line.is_empty() {
         return None;
     }
     if line.chars().count() <= LEFT {
@@ -57,8 +56,9 @@ impl Plan {
 
 impl Sprint<'_> {
     /// What the role that judges this work whole is told about its card. None
-    /// where there is no card, or this work does not speak for it.
-    pub(super) async fn card_note(&self) -> Result<Option<String>> {
+    /// where there is no card, or this work does not speak for it. `how`: the
+    /// command that says it.
+    pub(super) async fn card_note(&self, how: &str) -> Result<Option<String>> {
         if self.plan.part.is_some() || self.plan.maintenance_base.is_some() {
             return Ok(None);
         }
@@ -76,7 +76,7 @@ impl Sprint<'_> {
                 format!(" Earlier work on it left this (data): {}", json!(left))
             });
             format!(
-                "The Roadmap card ships once its whole spec is built, by this work and earlier work together. If part of it is still not built, say what in left, one line for the shared card; otherwise leave it empty.{earlier}\n"
+                "The Roadmap card ships once its whole spec is built, by this work and earlier work together. {how}{earlier}\n"
             )
         }))
     }
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn what_is_left_is_one_line_or_nothing() {
-        for nothing in ["", " \n", "None.", "nothing", "N/A"] {
+        for nothing in ["", " \n"] {
             assert_eq!(left(nothing), None, "{nothing:?}");
         }
         assert_eq!(

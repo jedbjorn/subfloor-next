@@ -8,14 +8,14 @@ import subprocess
 import time
 import uuid
 
+from fixture_marks import STOPPED, halted
 import ops_admin
 import ops_onboard
 import testbox
 
-# A scripted lead in the disposable Codex copy. Each plan is a list of steps:
-# an operation (handles written as "@label" for a dev target, "#name" for a
-# tailnet device, "$name" for a project) or the final prose. It reads only
-# what the host gives it: the receipts so far and the current picture.
+# A scripted lead in the disposable Codex copy. Each plan is a list of steps
+# for `fixture_marks.Inventory`: operations up to the first that fails, then
+# the final prose. It reads only what the host gives it.
 PLANNER = r'''
 plans = Path(__file__).with_name("fleet-plans.json")
 # ADM's later steps repeat the original request under the operator label.
@@ -29,28 +29,18 @@ elif current.startswith("The person went through your questions") and "End the l
 if plans.exists() and request in json.loads(plans.read_text()):
     plan = json.loads(plans.read_text())[request]
     calls = Path(__file__).with_name("fleet-calls.jsonl")
-    done = sum(1 for line in calls.read_text().splitlines() if json.loads(line)["request"] == request) if calls.exists() else 0
-    handle = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)[-1]
-    inventory = json.loads(prompt.rsplit("Current inventory\n", 1)[1].splitlines()[0])
-    server = inventory.get("server", {})
-    projects = {p["name"]: p["project"] for p in server.get("projects", [])}
-    names = {v: k for k, v in projects.items()}
-    def resolve(value):
-        if not isinstance(value, str):
-            return value
-        if value.startswith("@"):
-            return next((t["target"] for t in inventory["targets"] if value[1:] in (t["label"], t.get("name"))), "m99")
-        if value.startswith("#"):
-            return next((d["device"] for d in server.get("devices", []) if d["name"] == value[1:]), "d99")
-        if value.startswith("$"):
-            return projects.get(value[1:], "p99")
-        return value
-    if plan.get("hold") and done == 0:
+    import fixture_marks
+    if prompt.startswith("Subfloor. Role OPS."):
+        fixture_marks.through(machine_call)
+    inventory = fixture_marks.Inventory(prompt)
+    server = inventory.now.get("server", {})
+    if plan.get("hold"):
         release = Path(__file__).with_name("fleet-release")
         release.with_name("fleet-held").touch()
         while not release.exists():
             time.sleep(.025)
     if plan.get("kind") == "blocked":
+        names = {p["project"]: p["name"] for p in server["projects"]}
         lines = []
         for w in server.get("work", []):
             why = w.get("question") or w.get("reason") or w["status"]
@@ -61,22 +51,16 @@ if plans.exists() and request in json.loads(plans.read_text()):
                 lines.append(f"- {p['name']}: {p['open_flags']} open flag(s): " + "; ".join(p["flag_titles"]))
         answer = "Blocked or waiting:\n" + "\n".join(lines)
     elif plan.get("kind") == "cancel":
-        if done == 0:
-            answer = json.dumps(dict(version=1, turn=handle, operation={"action": "audit", "parts": ["work"]}))
-        elif done == 1:
-            queued = next(w["work"] for w in server["work"]
-                          if w["project"] == projects[plan["project"]] and w["status"] == "queued")
-            answer = json.dumps(dict(version=1, turn=handle, operation={"action": "cancel_work", "work": queued}))
-        else:
-            answer = "Cancelled the queued work in " + plan["project"] + "."
+        inventory.run({"action": "audit", "parts": ["work"]})
+        queued = [w["work"] for w in inventory.now["server"]["work"]
+                  if w["project"] == inventory.handle("$" + plan["project"]) and w["status"] == "queued"]
+        # Both handles come from one look: the list is shorter when the second command runs.
+        answer = inventory.steps([{"action": "cancel_work", "work": w} for w in queued[:2]]
+                                 + ["Cancelled the queued work in " + plan["project"] + "."])
     else:
-        step = plan["steps"][min(done, len(plan["steps"]) - 1)]
-        if isinstance(step, dict):
-            answer = json.dumps(dict(version=1, turn=handle, operation={k: resolve(v) for k, v in step.items()}))
-        else:
-            answer = fixture_questions.put(step, prompt, can_ask, machine_call)
+        answer = fixture_questions.put(inventory.steps(plan["steps"]), prompt, can_ask, machine_call)
     with calls.open("a") as out:
-        print(json.dumps(dict(request=request, prompt=prompt, answer=answer)), file=out)
+        print(json.dumps(dict(request=request, prompt=prompt, answer=answer, did=inventory.did, now=inventory.now)), file=out)
     emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed", turn={"id":turn,"status":"completed"})
     sys.exit(0)
@@ -115,6 +99,8 @@ def exercise(h, root):
             turns = api("ops?conversation_id=" + run["conversation_id"])["turns"]
             row = next(t for t in turns if t["id"] == run["id"])
             if row["status"] not in ("queued", "running"):
+                if expected == "refused":
+                    return halted(row)
                 assert expected is None or row["status"] == expected, row
                 return row
             time.sleep(.04)
@@ -124,8 +110,7 @@ def exercise(h, root):
         return wait(api("ops/runs", {"prompt": request, "request_id": str(uuid.uuid4())}), expected)
 
     def operations(request):
-        return [json.loads(c["answer"])["operation"]["action"] for c in calls(request)
-                if c["answer"].startswith("{")]
+        return [d["operation"]["action"] for c in calls(request) for d in c["did"]]
 
     # --- Test boxes: one request takes a tailnet device to a checked, reset
     # snapshot test box. Every name comes from the host's lists.
@@ -156,7 +141,7 @@ def exercise(h, root):
         == "snapshots:idle:off"
     log = (h.state.parent / "testbox" / "libvirt" / "calls.log").read_text()
     assert "snapshot-revert" in log and "sf-fresh-1" in log
-    last = picture(calls(goal)[-1])["server"]
+    last = calls(goal)[-1]["now"]["server"]
     assert len(last["test_boxes"]) == 2
     shown, = [b for b in last["test_boxes"] if b["mode"] == "snapshots"]
     assert shown["mode"] == "snapshots" and shown["state"] == "idle" and shown["power"] == "off", shown
@@ -183,7 +168,7 @@ def exercise(h, root):
                 CREATE TRIGGER move_box AFTER UPDATE OF progress ON runs
                     FOR EACH ROW WHEN (NEW.progress='Working on "box2"') EXECUTE FUNCTION move_box()""")
         before = sql("SELECT count(*) FROM box_events WHERE kind='owner_reset'")
-        result = ask(retry, "complete" if changes == 1 else "blocked")
+        result = ask(retry, "complete" if changes == 1 else "refused")
         assert operations(retry) == ["list_vms", "test_box"]
         assert sql("SELECT last_value FROM reset_attempts") == "2"
         sql("DROP TRIGGER move_box ON runs; DROP FUNCTION move_box(); DROP SEQUENCE reset_attempts")
@@ -199,13 +184,13 @@ def exercise(h, root):
         "Add the production box": ([{"action": "add_device", "device": "#prodbox"}],
                                    "Production devices stay outside Subfloor."),
         "Check a machine that isn't listed": ([{"action": "test_box", "target": "m99", "do": "check"}],
-                                              "Choose a target from the current server picture."),
+                                              '"m99" is not in the inventory, it is gone. sc ops inventory shows what is there now.'),
         "Add a device that isn't listed": ([{"action": "add_device", "device": "d99"}],
-                                           "Choose a device from the current server picture."),
+                                           '"d99" is not in the inventory, it is gone. sc ops inventory shows what is there now.'),
     }
     for request, (steps, error) in refusals.items():
         plan(request, steps + ["unreachable"])
-        refused = ask(request, "blocked")
+        refused = ask(request, "refused")
         assert refused["answer"].endswith(error), (request, refused["answer"])
     for request, step, error in [
         ("Reset box1", {"action": "test_box", "target": "@box1", "do": "reset"},
@@ -214,7 +199,7 @@ def exercise(h, root):
                                           "snapshot": "clean"}, None),
     ]:
         plan(request, [step, "unreachable"])
-        refused = ask(request, "blocked")
+        refused = ask(request, "refused")
         assert error is None or refused["answer"].endswith(error), refused["answer"]
         if error is None:
             assert refused["answer"].endswith(("Pick a VM from the list.", "Pick a snapshot from the list.")), \
@@ -254,10 +239,10 @@ def exercise(h, root):
     api(f"projects/{pid}/environments", {"action": "register", "machine": {
         "name": "Release box", "kind": "tailscale", "address": testbox.PROD, "platform": "linux"}})
     plan("Make the release box a test box", [{"action": "register_box", "target": "@Release box"}, "unreachable"])
-    refused = ask("Make the release box a test box", "blocked")
+    refused = ask("Make the release box a test box", "refused")
     assert refused["answer"].endswith("Production devices cannot be test boxes."), refused["answer"]
     plan("Restart the release box", [{"action": "test_box", "target": "@Release box", "do": "restart"}, "x"])
-    refused = ask("Restart the release box", "blocked")
+    refused = ask("Restart the release box", "refused")
     assert refused["answer"].endswith('"Release box" is not a shared test box.')
     assert sql("SELECT count(*) FROM test_boxes") == "2"
     for request, step, error in [
@@ -266,7 +251,7 @@ def exercise(h, root):
          "Detach every project before forgetting this machine."),
     ]:
         plan(request, [step, "unreachable"])
-        assert ask(request, "blocked")["answer"].endswith(error)
+        assert ask(request, "refused")["answer"].endswith(error)
     env = f"projects/{pid}/environments"
     assert {m["id"] for m in api(env)["boxes"]} == {rolling, machine}
     for id in (rolling, machine):
@@ -330,19 +315,23 @@ def exercise(h, root):
         time.sleep(.04)
     # Several turns run at once: a cap of one keeps beta's turn queued behind DevOps.
     api("server/turns", {"turns": 1})
-    queued = api(f"projects/{beta}/runs", {"kind": "ask", "prompt": "Queued behind DevOps"})
-    for _ in range(100):
-        if sql(f"SELECT held FROM runs WHERE id='{queued['id']}'") == "Waiting for a free turn":
-            break
-        time.sleep(.05)
+    queued = [api(f"projects/{beta}/runs", {"kind": "ask", "prompt": f"Queued behind DevOps {n}"})["id"] for n in range(4)]
+    for one in queued:
+        for _ in range(100):
+            if sql(f"SELECT held FROM runs WHERE id='{one}'") == "Waiting for a free turn":
+                break
+            time.sleep(.05)
     (h.fixture_home / "fleet-release").touch()
     done = wait(run, "complete")
+    states = [sql(f"SELECT status FROM runs WHERE id='{one}'") for one in queued]
+    for one in queued[2:]:
+        api(f"runs/{one}/cancel", {})
     api("server/turns", {"turns": None})
+    assert states[:2] == ["cancelled"] * 2 and "cancelled" not in states[2:], states
     assert "Work that is stuck or waiting on a person" in done["answer"]
     assert 'Cancelled w' in done["answer"] and 'in "beta". Running work stops at its next safe point.' in done["answer"]
-    assert sql(f"SELECT status FROM runs WHERE id='{queued['id']}'") == "cancelled"
     assert sql(f"SELECT status FROM runs WHERE id='{stopped}'") == "blocked"
-    print("✓ DevOps cancels the owner's queued work in another project by the handle the host listed", flush=True)
+    print("✓ DevOps cancels two neighbouring turns of another project by the handles of one look, and no other", flush=True)
 
     # --- Audit: key names and ages, never a value, anywhere.
     secret = "-".join(["sfx", "planted", uuid.uuid4().hex])
@@ -359,8 +348,8 @@ def exercise(h, root):
                           "Machines (the server does not record when a runner was paired)", "Updates", "Disk",
                           "Work that is stuck or waiting on a person"], titles
     assert '"DEPLOY_TOKEN" (custom, global): 120 days since set or rotated, over 90 days, never used' in receipt, receipt
-    assert 'p1 "alpha": you (' in receipt and "Worktree sizes" not in receipt
-    assert re.search(r'- m\d "box2" \(tailscale, linux\): snapshots test box, idle, census today, shared test pool, 0 selected for dev',
+    assert re.search(r'- p[0-9a-f]{6} "alpha": you \(', receipt) and "Worktree sizes" not in receipt
+    assert re.search(r'- m[0-9a-f]{6} "box2" \(tailscale, linux\): snapshots test box, idle, census today, shared test pool, 0 selected for dev',
                      receipt), receipt
     assert '- 3 h ago "local" (DEV, "alpha") ran "make all" on "box2": exit 2' in receipt, receipt
     assert '"The verify check failed: make test exited 2"' in receipt
@@ -384,12 +373,12 @@ def exercise(h, root):
     subprocess.run(["rm", "-rf", str(repos / "gamma")], check=True)
     (repos / "gamma").symlink_to("/usr/share")
     plan("Show gamma's repository", [{"action": "read_repo", "project": "$gamma"}, "unreachable"])
-    refused = ask("Show gamma's repository", "blocked")["answer"]
+    refused = ask("Show gamma's repository", "refused")["answer"]
     assert refused.endswith("Choose a folder in the server account's home, outside hidden folders, "
                             "Subfloor's state and credential stores."), refused
     sql(f"UPDATE projects SET path='{h.state}' WHERE id='{gamma}'")
     plan("Show gamma's repository again", [{"action": "read_repo", "project": "$gamma"}, "unreachable"])
-    refused = ask("Show gamma's repository again", "blocked")["answer"]
+    refused = ask("Show gamma's repository again", "refused")["answer"]
     assert refused.endswith("credential stores."), refused
     print("✓ The repository read names branch, changes and recent subjects; links out and state are refused",
           flush=True)
@@ -473,7 +462,8 @@ def exercise(h, root):
         row = f"FROM runs WHERE role_message='{message}'"
         box.until(lambda: sql("SELECT status " + row) not in ("", "queued", "running"), goal, 45)
         answer = sql("SELECT answer " + row)
-        assert sql("SELECT status " + row) == expected, (goal, answer, sql("SELECT progress " + row))
+        assert sql("SELECT status " + row) == "complete", (goal, answer, sql("SELECT progress " + row))
+        assert answer.endswith(STOPPED) == (expected == "refused"), (goal, answer)
         return answer
 
     # A real loan leaves a new admin setting. The look reports its directory.
@@ -512,7 +502,7 @@ def exercise(h, root):
         if project != pid:
             captured = [c for c in ops_admin.captured(h) if c["request"] == goal]
             assert captured and "another project's loan" in answer and "sudoers.d" not in str(captured)
-        assert "Only DevOps or the server owner" in wake("Take for " + name, [take], project, login, "blocked")
+        assert "Only DevOps or the server owner" in wake("Take for " + name, [take], project, login, "refused")
         print(f"✓ Woken ADM for {name} runs sudo and rechecks, reads only its own findings and cannot accept", flush=True)
     goal = "Save setup on the unassigned guest"
     ops_admin.answer(h, {goal: {"action": "setup", "target": "@box1", "verify": "make test"}})
@@ -522,12 +512,12 @@ def exercise(h, root):
     def adm():
         return api("state?conversation=" + run["conversation_id"], remote=h.USER)["runs"][0]
     box.until(lambda: adm()["status"] not in ("queued", "running"), goal)
-    assert adm()["status"] == "blocked" and "unassigned test box" in adm()["answer"], adm()["answer"]
+    assert halted(adm()) and "unassigned test box" in adm()["answer"], adm()["answer"]
     assert not sql(f"SELECT 1 FROM project_environments WHERE machine_id='{rolling}'")
     print("✓ Seeing an unassigned guest does not let another admin configure it", flush=True)
 
     leftover.mkdir()
-    assert "one-line reason" in wake("Try without reason", [take], expected="blocked")
+    assert "one-line reason" in wake("Try without reason", [take], expected="refused")
     assert leftover.exists() and sql(state) == "needs_look"
     assert "Accepted" in wake("Take the setting", [{**take, "reason": reason}])
     event = json.loads(sql(f"SELECT detail FROM box_events WHERE machine_id='{rolling}' AND kind='accepted' ORDER BY id DESC LIMIT 1"))
@@ -554,7 +544,7 @@ def exercise(h, root):
     plan("Command with saved sign-in", [command, "Finished."])
     answer = ask("Command with saved sign-in")["answer"]
     assert ".env" in answer and "owner" in answer and sql(state) == "needs_look", answer
-    assert ".env" in wake("Refuse to take", [{**take, "reason": reason}], expected="blocked")
+    assert ".env" in wake("Refuse to take", [{**take, "reason": reason}], expected="refused")
     assert ".env" in wake("Refuse ADM command", [command], beta)
     assert ".env" in api(owner + "/accept", {"revision": box.owner()["box"]["revision"]}, status=409)["error"]
     marker.unlink()
@@ -593,7 +583,7 @@ def exercise(h, root):
 
     sql(f"""UPDATE test_boxes SET state='needs_look',look='{{"reason":"changes"}}',
             revision=revision+1,reference=NULL WHERE machine_id='{rolling}'""")
-    answer = wake("Missing picture", [recheck], beta, expected="blocked")
+    answer = wake("Missing picture", [recheck], beta, expected="refused")
     assert "DevOps" in answer and "server owner" in answer, answer
     marker.write_text("fixture only")
     answer = wake("Missing picture and sign in", [recheck])

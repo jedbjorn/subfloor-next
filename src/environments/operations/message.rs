@@ -15,7 +15,12 @@ impl Session<'_> {
         // DevOps of one project writes to that project's ADM only.
         let own = self.project.as_ref().map(|p| p.id).filter(|_| to.is_some());
         let project = match to.as_deref() {
-            Some(_) if own.is_some() => None,
+            Some(to) if own.is_some() => {
+                if !to.eq_ignore_ascii_case("ADM") {
+                    return Err(bad("You can write to ADM of this project only."));
+                }
+                None
+            }
             Some(handle) => Some(handles.project(handle)?),
             None if thread.is_some() => None,
             None => return Err(bad("Name a project from the server picture, or a thread.")),

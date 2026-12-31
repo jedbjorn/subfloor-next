@@ -44,7 +44,7 @@ WITH selected AS MATERIALIZED (
                 ),'[]'::jsonb),'rounds',coalesce((
                     SELECT jsonb_agg(((item-'verification'-'findings') #- '{drive,log}')
                         || jsonb_strip_nulls(jsonb_build_object('evidence',left(item->>'evidence',800),
-                            'gaps',left(item->>'gaps',800))) ORDER BY n)
+                            'gaps',left(objections(item),800))) ORDER BY n)
                     FROM jsonb_array_elements(r.delivery->'rounds') WITH ORDINALITY AS rounds(item,n)
                 ),'[]'::jsonb))
              -- Only new feature snapshots start with the host's URL line.

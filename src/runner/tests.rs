@@ -76,6 +76,7 @@ impl Fixture {
             mixed: None,
             inbox: None,
             background: None,
+            marks: None,
             profile: Some(self.0.path().join("home")),
             repo: self.0.path().join("test repo"),
             worktree: self.0.path().join("worktrees/chat"),
@@ -107,6 +108,7 @@ impl Fixture {
             effort: Some("high".into()),
             timeout: Some(Duration::from_secs(10)),
             test_files: None,
+            schema: None,
         }
     }
 }
@@ -635,24 +637,4 @@ fn earlier_answers_stand_above_the_last() {
     };
     assert_eq!(done.whole().answer, "First.\n\nSecond.\n\nThird.");
     assert_eq!(below("", "Only."), "Only.");
-}
-
-// Nothing in it is acted on: not one block or instruction stays, and a
-// release's live drive reads only the last verdict.
-#[test]
-fn an_earlier_answer_keeps_its_words_alone() {
-    let ask = test_job("ask", "codex", false);
-    let launch = "Agreed.\n```subfloor-launch\n{\"kind\":\"sprint\",\"request\":\"x\"}\n```";
-    assert_eq!(ask.words(launch), "Agreed.");
-    let verdict = |answer: &str| {
-        format!(
-            "Used it.\n```live-drive\n{{\"answer\":\"{answer}\",\"fixes\":[],\"flags\":[]}}\n```"
-        )
-    };
-    let both = below(&ask.words(&verdict("go")), &verdict("go"));
-    assert!(crate::releases::drive::clear(&both));
-    assert!(!crate::releases::drive::clear(&below(
-        &verdict("go"),
-        &verdict("go")
-    )));
 }

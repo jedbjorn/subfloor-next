@@ -19,20 +19,18 @@ test('a mini-sprint has no form', () => {
   assert.deepEqual(formKinds(false), ['quick-fix'])
 })
 
-test('a grant is on only with the person\'s words', () => {
+test('a grant is on when the role set it on the person\'s word', () => {
   assert.equal(proposed(undefined, 'merge'), undefined)
   assert.equal(proposed(fix, 'merge'), undefined)
-  assert.equal(proposed({ ...fix, suggested: ['merge'] }, 'merge'), false)
-  assert.equal(proposed({ ...fix, grants: { merge: 'merge them' } }, 'merge'), true)
+  assert.equal(proposed({ ...fix, grants: { merge: true } }, 'merge'), true)
   // The host never saves a grant under options. Were one there, it still would not count.
   assert.equal(proposed({ ...fix, options: { yolo: true, live_drive: true, repair: false } }, 'yolo'), undefined)
   // Merging is part of a sprint: a role can only leave it as it is or turn it off.
   assert.equal(proposed({ ...fix, options: { merge: false } }, 'merge'), false)
   assert.equal(proposed({ ...fix, options: { live_drive: true, repair: false } }, 'live_drive'), true)
   assert.equal(proposed({ ...fix, options: { live_drive: true, repair: false } }, 'repair'), false)
-  assert.deepEqual(carried({ ...fix, grants: { merge: 'merge them' } }, { merge: true }),
-    [{ key: 'merge', label: 'Merge when verified', said: 'merge them' }])
-  assert.deepEqual(carried({ ...fix, grants: { merge: 'merge them' } }, { merge: false }), [])
+  assert.deepEqual(carried({ ...fix, grants: { merge: true } }, { merge: true }), ['Merge when verified'])
+  assert.deepEqual(carried({ ...fix, grants: { merge: true } }, { merge: false }), [])
 })
 
 test('a switch this build does not know is a plain checkbox, off until the person turns it on', () => {
@@ -43,14 +41,14 @@ test('a switch this build does not know is a plain checkbox, off until the perso
   assert.equal(proposed({ ...fix, kind: 'sprint', options: { yolo: true } }, 'yolo'), undefined)
   assert.deepEqual(switchFields('mini-sprint', { yolo: true }), { yolo: true })
   assert.deepEqual(switchFields('mini-sprint', { yolo: true }, undefined, false), {})
-  const carriedOver: LaunchProposal = { ...fix, kind: 'sprint', suggested: ['no_stops'], grants: { deep_check: 'check it deeply' } }
+  const carriedOver: LaunchProposal = { ...fix, kind: 'sprint', options: { no_stops: true }, grants: { deep_check: true } }
   const rows = otherSwitches('sprint', carriedOver)
   assert.deepEqual(rows.map(row => [row.key, row.label, row.grant]),
-    [['yolo', 'YOLO', true], ['deep_check', 'Deep check', true], ['no_stops', 'No stops', true]])
-  assert.equal(proposed(carriedOver, 'no_stops'), false)
+    [['yolo', 'YOLO', true], ['no_stops', 'No stops', true], ['deep_check', 'Deep check', true]])
+  assert.equal(proposed(carriedOver, 'no_stops'), undefined)
   assert.equal(proposed(carriedOver, 'deep_check'), true)
   assert.deepEqual(switchFields('sprint', { no_stops: false, deep_check: true }, carriedOver), { deep_check: true })
-  assert.deepEqual(switchFields('sprint', { no_stops: true, deep_check: true, other: true }, carriedOver), { deep_check: true, no_stops: true })
+  assert.deepEqual(switchFields('sprint', { no_stops: true, deep_check: true, other: true }, carriedOver), { no_stops: true, deep_check: true })
 })
 
 test('a saved wake option is neither drawn nor sent', () => {

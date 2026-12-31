@@ -9,12 +9,7 @@ const COMMITS: usize = 5;
 
 impl Session<'_> {
     pub(super) async fn cancel_work(&mut self, handle: &str, handles: &Handles) -> Api<()> {
-        let work = handles
-            .work
-            .iter()
-            .find(|(h, _)| h == handle)
-            .map(|(_, w)| w)
-            .ok_or_else(|| bad("Choose work from the current server picture."))?;
+        let work = super::server::named(&handles.work, handle)?;
         if !work.own {
             return Err(conflict(
                 "Only the member who started this work can cancel it. Ask them in the project.",

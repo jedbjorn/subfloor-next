@@ -191,7 +191,7 @@ pub(crate) fn reminder(findings: &[Finding]) -> String {
     if findings.len() > LISTED {
         out += &format!("- and {} more\n", findings.len() - LISTED);
     }
-    out + "Put the stand-ins in. If one has to stay, leave it and answer why, in a sentence or two: a person reads that and decides. Never print the detail.\n"
+    out + "Put the stand-ins in. If one has to stay, leave it and say why with sc work keep \"WHY\", in a sentence or two: a person reads that and decides. Never print the detail.\n"
 }
 
 const UNREAD: &str = "Couldn't run the secret check. Nothing was sent.";
@@ -625,14 +625,14 @@ pub(crate) async fn tidy(db: &PgPool, run: Uuid, root: &FsPath, found: Preflight
     Ok(true)
 }
 
-/// Private details DEV left in after it was told twice, and what it said.
+/// Private details DEV left in after it was told twice, and why.
 #[derive(Serialize, Deserialize)]
 struct Answer {
     findings: Vec<Finding>,
     reason: String,
 }
 
-/// Keep DEV's answer for the person who decides. It loses what it must not
+/// Keep DEV's reason for the person who decides. It loses what it must not
 /// say, like every text on its way out.
 pub(crate) async fn answer(
     db: &PgPool,

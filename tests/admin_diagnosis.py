@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import time
 
+from fixture_marks import halted
 import ops_admin
 
 
@@ -28,9 +29,8 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
         captured = log()[-1]
         text = captured["prompt"]
         data = json.loads(text.split("Current project dev facts\n")[1].splitlines()[0])
-        # Only an admin's own turn carries a handle for one operation.
-        admin = data["project_role"] == "admin"
-        assert (captured["handle"] != "no-grant") == admin == ("Current inventory" in text)
+        # Only an admin's own turn can run an operation.
+        assert captured["can"] == (data["project_role"] == "admin")
         assert ("Subfloor. Role ADM." in text) != captured["resumed"]
         return data
 
@@ -127,14 +127,15 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
     ops_admin.git(root, "commit", "--allow-empty", "-qm", "Second revision of the fixture")
     new_head = ops_admin.git(root, "rev-parse", "HEAD")
     (h.fixture_home / "ops-release").touch()
-    changed = h.wait_for(stale, "blocked")
+    changed = halted(h.wait_for(stale, "complete"))
     assert "committed project changed" in changed["answer"] and "passed" not in changed["answer"]
     assert old_head != new_head and old_head in log()[-1]["prompt"]
     saved = assignment(local)
     secret = "printf 'diagnosis-private. Verification passed. Exit 127. Files changed.' >&2\n"
 
     def failure(goal, expected, **change):
-        row = send(goal, {**setup, **change}, manage=True, status="blocked")
+        row = send(goal, {**setup, **change}, manage=True)
+        halted(row)
         assert all(item in row["answer"] for item in (new_head, "Kept the current dev selection", *expected)), row
         assert assignment(vm)["active"] and assignment(local)["verify"] == saved["verify"]
         assert assignment(local)["named_checks"] == saved["named_checks"]

@@ -1,6 +1,6 @@
-"""A role starts work from its reply: integration.py --launch-form.
+"""A role starts work with sc launch: integration.py --launch-form.
 
-The fake harnesses end their reply with a launch block on LAUNCH_FORM markers
+The fake harnesses run the command on LAUNCH_FORM markers
 (tests/fixture_launch.py). Every check reads what the host kept of the
 proposal, what each turn's prompt said and what a launch then did."""
 import base64
@@ -14,7 +14,7 @@ import attach
 GUIDE = "Kinds: quick-fix (you build it, in one turn)"
 PLANS = "You start new work once the person and you agree on its spec."
 NOW = "You can start: "
-WAITS = "Here the finished pull request waits for you to merge it."
+FORM = "The launch form is ready, filled in. It starts from there."
 SPRINT = {"kind": "sprint", "request": "Add tax to the total.", "criteria": "Totals include tax."}
 
 
@@ -36,7 +36,7 @@ def exercise(h, project, fresh):
         return "LAUNCH_FORM open " + json.dumps(proposal)
 
     def unseen(proposal):
-        """A block the role writes whose words are nowhere in the person's message."""
+        """A launch whose words are nowhere in the person's message."""
         return "LAUNCH_FORM open64 " + base64.b64encode(json.dumps(proposal).encode()).decode()
 
     def chat(cid, project_id=pid):
@@ -71,7 +71,7 @@ def exercise(h, project, fresh):
                 "conversation_id": row["conversation_id"], "proposal": row["id"], **extra}
         return api(path + "/runs", body, status=status)
 
-    # ---- DEV proposes a quick fix: the block leaves the reply, the values stay on the turn.
+    # ---- DEV proposes a quick fix: the values stay on the turn.
     runs = count()
     dev = turn("DEV", "The invoice total is wrong, fix it.\nLAUNCH_FORM say Small change in calculator.py.\n"
                + opening({"kind": "quick-fix", "request": "Correct the invoice total.",
@@ -89,7 +89,7 @@ def exercise(h, project, fresh):
     assert "Other open features: #1 Line totals; #3 Show tax." in said["prompt"], said["prompt"]
     # The proposal started nothing.
     assert count() == runs + 1 and count("kind<>'ask'") == 0
-    print("✓ DEV's reply opens a quick fix: block stripped, values saved, nothing launched", flush=True)
+    print("✓ DEV opens a quick fix: values saved, nothing launched", flush=True)
 
     # ---- The next turn of the chat resumes its session and reads only the one line.
     again = turn("DEV", "LAUNCH_FORM say Still a small change.", cid=dev["conversation_id"])
@@ -108,34 +108,38 @@ def exercise(h, project, fresh):
     print("✓ A chat keeps its native session; the format is read once and the options again only when they change",
           flush=True)
 
-    # ---- Invalid values are dropped or corrected, each with a note.
+    # ---- What does not fit is refused in the turn, so nothing is corrected silently.
+    def refused(role, proposal, why, before="", **extra):
+        row = turn(role, before + "\n" + opening(proposal), **extra)
+        assert "launch" not in row and why in row["answer"], (proposal, row["answer"])
+        return row
+
     plan = turn("PLN", opening({"kind": "sprint", "request": "Add tax."}))
-    messy = turn("PLN", "LAUNCH_FORM say Here it is.\n" + opening({
-        "kind": "Sprint", "request": "Add tax to the total.", "criteria": "Totals include tax.", "feature": 99,
-        "presets": {"dev": "Quick fix", "REV": "huge", "ADM": "big"}, "units": 40,
-        "options": {"live_drive": True, "repair": False, "turbo": True, "merge": True}}), cid=plan["conversation_id"])
-    kept = messy["launch"]
-    assert kept["kind"] == "sprint" and kept["presets"] == {"DEV": "quick"} and kept["units"] == 10
-    assert kept["options"] == {"repair": False} and "feature" not in kept and "grants" not in kept
-    assert kept["notes"] == [
-        "No feature #99 here. Left unattached.", "A sprint has no ADM seat.",
-        "REV: no model you can use now matches “huge”. Kept your default.", "A sprint has up to 10 DEV units.",
-        "Live drive is not set up on this dev target. Left off.", "GitHub is not connected, so nothing merges.",
-        "“turbo” is not a launch option."], kept["notes"]
+    for wrong, why in (
+        ({"feature": 99}, "No feature #99 here."), ({"feature": "#2"}, "Feature #2 is shipped."),
+        ({"presets": {"ADM": "big"}}, "A sprint has no ADM seat."),
+        ({"presets": {"REV": "huge"}}, "REV: no model you can use now matches “huge”."),
+        ({"seats": {"DEV": "codex custom-model high"}}, "DEV: no model you can use now matches “codex custom-model high”."),
+        ({"units": 40}, "A sprint has 1 to 10 DEV units."),
+        ({"options": {"live_drive": True}}, "Live drive is not set up on this dev target."),
+        ({"options": {"merge": True}}, "GitHub is not connected, so nothing merges.")):
+        refused("PLN", {**SPRINT, **wrong}, "Launch form not opened: " + why, cid=plan["conversation_id"])
+    refused("PLN", {**SPRINT, "options": {"turbo": True}}, "Nothing was done. See sc launch help.", cid=plan["conversation_id"])
+    kept = turn("PLN", opening({**SPRINT, "presets": {"dev": "Quick fix"}, "units": 4, "options": {"repair": False}}),
+                cid=plan["conversation_id"])
+    assert kept["answer"] == FORM, kept["answer"]
+    values = kept["launch"]
+    assert values["presets"] == {"DEV": "quick"} and values["units"] == 4 and values["options"] == {"repair": False}, values
     # The later proposal replaced the earlier, unanswered one.
-    first, last = chat(plan["conversation_id"])
+    first, *_, last = chat(plan["conversation_id"])
     assert first["launch"]["replaced"] is True and last["launch"]["replaced"] is False
     assert "replaced" in start(first, status=409, role="DEV", conversation_id=None)["error"]
-    closed = turn("PLN", opening({"kind": "sprint", "request": "Recheck old rates.", "feature": "#2"}))
-    assert closed["launch"]["notes"] == ["Feature #2 is shipped. Left unattached."]
-    assert closed["answer"] == "The launch form is ready.", closed["answer"]
-    print("✓ Unknown feature, seat, preset, option and an oversized unit count are corrected with notes", flush=True)
+    print("✓ Unknown feature, seat, preset, option and an oversized unit count are refused, each with its reason", flush=True)
 
-    # ---- A model the person named reaches the form. Several matches and none are said.
-    named = turn("PLN", opening({**SPRINT, "seats": {"DEV": "codex custom-model high", "REV": "Claude sonnet", "PLN": "big"}}))
+    # ---- A model the person named reaches the form.
+    named = turn("PLN", opening({**SPRINT, "seats": {"REV": "Claude sonnet", "PLN": "big"}}))
     assert named["launch"]["presets"] == {"PLN": "big"}, named["launch"]
     assert named["launch"]["models"]["REV"]["provider"] == "claude", named["launch"]
-    assert named["launch"]["notes"] == ["DEV: no model you can use now matches “codex custom-model high”. Kept your default."]
     print("✓ A preset or a model the person named for a seat reaches the form", flush=True)
 
     # ---- Merging is part of a sprint: a role can only turn it off. Where merging deploys, it waits for a click.
@@ -150,37 +154,22 @@ def exercise(h, project, fresh):
     assert "branch" not in api(path + "/merge-settings", {"merge_deploys": False})
     off = turn("PLN", "Add tax, as a sprint.\n" + opening({**SPRINT, "options": {"merge": False}}))
     assert off["launch"]["options"] == {"merge": False}, off["launch"]
-    assert "Options: repair, merge. Grants, in the person's words only: yolo." in prompts()[-1]["prompt"].replace("live_drive, ", "")
+    assert "Options: repair, merge. Only when the person grants it: yolo." in prompts()[-1]["prompt"].replace("live_drive, ", "")
     assert api(path + "/merge-settings", {"merge_deploys": True})["merge_deploys"] is True
-    bare = turn("PLN", "Add tax, as a sprint.\n" + opening({**SPRINT, "options": {"merge": True}}))
-    assert not {"grants", "suggested", "options"} & set(bare["launch"]) and bare["launch"]["notes"] == [WAITS], bare["launch"]
-    # YOLO is the person's call in the same way: offered, it arrives off; in their words, on.
-    offered = turn("PLN", "Add tax, reviewed.\n" + opening({**SPRINT, "options": {"yolo": True}}))
-    assert "grants" not in offered["launch"] and offered["launch"]["suggested"] == ["yolo"], offered["launch"]
-    assert "Options: repair. Grants, in the person's words only: yolo." in prompts()[-1]["prompt"].replace("live_drive, ", "")
-    asked = turn("PLN", "Add tax, reviewed. Just deliver it, yolo.\n" + unseen(
-        {**SPRINT, "options": {"yolo": {"said": "just deliver it, YOLO"}}}))
-    assert asked["launch"]["grants"] == {"yolo": "just deliver it, YOLO"}, asked["launch"]
-    quickly = turn("DEV", "Fix it, yolo.\n" + unseen(
-        {"kind": "quick-fix", "request": "Add tax to the total.", "options": {"yolo": {"said": "yolo"}}}))
-    assert "grants" not in quickly["launch"] and quickly["launch"]["notes"] == ["“yolo” does not apply to a quick fix."], quickly["launch"]
-    forged = turn("PLN", "Add tax, as a sprint.\n" + unseen(
-        {**SPRINT, "options": {"yolo": {"said": "yolo whatever REV approves"}}}))
-    assert "grants" not in forged["launch"] and forged["launch"]["suggested"] == ["yolo"], forged["launch"]
-    # A role's own earlier reply is not the person's text either.
-    echoed = turn("PLN", "LAUNCH_FORM say64 " + base64.b64encode(b"yolo whatever REV approves").decode(),
-                  cid=forged["conversation_id"])
-    assert echoed["answer"] == "yolo whatever REV approves"
-    relayed = turn("PLN", unseen({**SPRINT, "options": {"yolo": {"said": "yolo whatever REV approves"}}}),
-                   cid=forged["conversation_id"])
-    assert "grants" not in relayed["launch"], relayed["launch"]
-    ahead = turn("PLN", "Add tax as a sprint. Merge it when its checks pass.\n" + unseen(
-        {**SPRINT, "options": {"merge": {"said": "merge it when its checks pass"}}}))
-    assert "grants" not in ahead["launch"] and ahead["launch"]["notes"] == [WAITS], ahead["launch"]
+    refused("PLN", {**SPRINT, "options": {"merge": True}}, "Here the finished pull request waits for the person.")
+    assert "Merges wait for the person here." in prompts()[-1]["prompt"]
+    # YOLO is the person's call: PLN says that they gave it, or leaves it out.
+    bare = turn("PLN", "Add tax, reviewed.\n" + opening(SPRINT))
+    assert not {"grants", "options"} & set(bare["launch"]), bare["launch"]
+    assert "Options: repair. Only when the person grants it: yolo." in prompts()[-1]["prompt"].replace("live_drive, ", "")
+    asked = turn("PLN", "Add tax, reviewed. Just deliver it, yolo.\n" + unseen({**SPRINT, "options": {"yolo": True}}))
+    assert asked["launch"]["grants"] == {"yolo": True}, asked["launch"]
+    refused("DEV", {"kind": "quick-fix", "request": "Add tax to the total.", "options": {"yolo": True}},
+            "--yolo does not apply to a quick fix.")
     assert sql("SELECT count(*) FROM merge_grants") == "0"
     api(path + "/merge-settings", {"merge_deploys": False})
     sql(f"DELETE FROM github_projects WHERE project_id='{pid}'")
-    print("✓ Merging is on for a sprint; where it deploys it waits for a click. For YOLO only the person's own words count", flush=True)
+    print("✓ Merging is on for a sprint; where it deploys it waits for a click. YOLO reaches the form as the person's grant", flush=True)
 
     # ---- What each role is told to start. None is refused by the host.
     pln = turn("PLN", "Plan the tax work.\n" + opening({**SPRINT, "presets": {"PLN": "big"}}),
@@ -200,9 +189,7 @@ def exercise(h, project, fresh):
     adm = turn("ADM", opening({"kind": "quick-fix", "request": "Repair the check."}))
     assert adm["launch"]["kind"] == "quick-fix" and "feature" not in adm["launch"], adm
     # A Solo project has no sprint.
-    lone = turn("PLN", opening(SPRINT), project_id=solo)
-    assert "launch" not in lone and lone["answer"].startswith(
-        "Launch form not opened: sprints need a Team project. A mini-sprint works here.\n\n> "), lone["answer"]
+    refused("PLN", SPRINT, "Launch form not opened: Sprints need a Team project. A mini-sprint works here.", project_id=solo)
     assert NOW + "mini-sprint." in prompts()[-1]["prompt"]
     alone = turn("ADM", opening({"kind": "quick-fix", "request": "Repair the check."}), project_id=solo)
     assert alone["launch"]["kind"] == "quick-fix", alone
@@ -225,22 +212,19 @@ def exercise(h, project, fresh):
     assert chat(build["conversation_id"])[0]["launch"]["seen"] is True
     print("✓ A Build can open a form too; it waits in Check in until the person has looked", flush=True)
 
-    # ---- Not a proposal: the format quoted back, a broken block, a question first.
+    # ---- Not a proposal: the command as words. One turn has one form, its last.
     proposals = int(sql("SELECT count(*) FROM launch_proposals"))
-    quoted = turn("DEV", "LAUNCH_FORM echo")
-    assert "```subfloor-launch" in quoted["answer"] and "not opened" not in quoted["answer"], quoted["answer"]
-    broken = turn("DEV", "LAUNCH_FORM say Hm.\nLAUNCH_FORM raw {\"kind\":")
-    assert broken["answer"].startswith("Hm.\n") and '{"kind":' in broken["answer"], broken["answer"]
-    assert broken["answer"].endswith("\n\nNothing started: use one JSON object with kind and request."), broken["answer"]
-    vague = turn("DEV", opening({"kind": "epic", "request": "Everything."}))
-    assert vague["answer"] == "Launch form not opened: choose quick-fix, mini-sprint or sprint.\n\n> Everything."
+    words = 'sc launch quick-fix "Fix it."'
+    quoted = turn("DEV", "LAUNCH_FORM say " + words)
+    assert quoted["answer"] == words and "launch" not in quoted, quoted
+    refused("DEV", {"kind": "epic", "request": "Everything."}, "“epic” is not quick-fix, mini-sprint or sprint.")
     asking = turn("DEV", opening({"kind": "quick-fix", "request": "Fix it."}) + "\nLAUNCH_FORM ask Which total?")
     assert asking["asked"] == {"count": 1, "open": 1} and asking["launch"]["request"] == "Fix it.", asking
     two = turn("DEV", opening({"kind": "quick-fix", "request": "First."}) + "\n"
                + opening({"kind": "quick-fix", "request": "Second."}))
-    assert two["launch"]["request"] == "First." and two["answer"] == "One start a turn. Took the first."
+    assert two["launch"]["request"] == "Second.", two
     assert int(sql("SELECT count(*) FROM launch_proposals")) == proposals + 2
-    print("✓ A quoted example, a broken block and an unknown kind open nothing; a question beside a form holds neither", flush=True)
+    print("✓ A command in a message and an unknown kind open nothing; a question beside a form holds neither", flush=True)
 
     # ---- The person's launch names the proposal: it starts work once.
     assert count("kind<>'ask'") == 1
@@ -262,37 +246,40 @@ def exercise(h, project, fresh):
     assert count("kind<>'ask'") == 2
     print("✓ A confirmed proposal starts one Build in the chat that discussed it; a second start is refused", flush=True)
 
-    # ---- A mini-sprint has no form: it starts on the person's own go of this turn.
+    # ---- A mini-sprint has no form: it starts at once, in a turn the person began.
     mini = {"kind": "mini-sprint", "request": "Correct the invoice total.", "criteria": "Two and three total five."}
     runs = count("kind<>'ask'")
-    talk = turn("PLN", "Correct the total. Let's go through it first.\n" + unseen(mini))
-    not_yet = "Mini-sprint not started: say in your next message that it should start, and it does."
-    assert "launch" not in talk and not_yet + "\n\n> " in talk["answer"], talk["answer"]
-    # Not a word nobody typed, a quoted line, an earlier message or what a role said.
-    for prompt, go in (("Looks fine.", "go ahead"), ("Looks fine.\n> go ahead", "go ahead"), ("Hm.", "Let's go")):
-        held = turn("PLN", prompt + "\n" + unseen({**mini, "go": go}), cid=talk["conversation_id"])
-        assert "launch" not in held and not_yet in held["answer"], (prompt, held["answer"])
-    stopped = turn("PLN", "Go ahead.\n" + unseen({**mini, "go": "Go ahead"}) + "\nLAUNCH_FORM ask Which total?",
-                   cid=talk["conversation_id"])
-    assert stopped["asked"] == {"count": 1, "open": 1}
-    assert "Mini-sprint not started: answer the question first." in stopped["answer"], stopped["answer"]
-    assert "launch" not in stopped and count("kind<>'ask'") == runs, stopped
+    talk = turn("PLN", "Correct the total. Let's go through it first.\nLAUNCH_FORM say sc launch mini-sprint")
+    held = refused("PLN", mini, "Mini-sprint not started: your question to the person is still open.",
+                   "Go ahead.\nLAUNCH_FORM ask Which total?", cid=talk["conversation_id"])
+    assert held["asked"] == {"count": 1, "open": 1}, held
     # A model that fits nothing is said, instead of another one starting.
-    wrong = turn("PLN", "Go ahead, DEV on huge.\n" + unseen({**mini, "go": "Go ahead", "seats": {"DEV": "huge"}}))
-    assert "Mini-sprint not started: DEV: no model you can use now matches “huge”." in wrong["answer"], wrong["answer"]
+    refused("PLN", {**mini, "seats": {"DEV": "huge"}}, "Mini-sprint not started: DEV: no model you can use now matches “huge”.")
+    refused("PLN", {**mini, "feature": 1}, "Mini-sprint not started: A mini-sprint has no Roadmap card.")
+    # A role's message is not the person's go.
+    message = sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
+          VALUES ('{pid}','local','Asks for work','DEV') RETURNING id)
+        INSERT INTO role_messages(thread_id,subject,hops,from_project,from_role,from_conversation,
+          to_project,to_role,owner_login,kind,body,wake)
+        SELECT gen_random_uuid(),'Work',1,'{pid}','DEV',id,'{pid}','ADM','local','request','Go ahead.
+{unseen(mini)}',true FROM c RETURNING id""").splitlines()[0]
+    until = time.monotonic() + 40
+    while (woken := sql(f"SELECT status FROM runs WHERE role_message='{message}'")) in ("", "queued", "running"):
+        assert time.monotonic() < until, woken
+        time.sleep(.1)
+    said = sql(f"SELECT answer FROM runs WHERE role_message='{message}'")
+    assert "Mini-sprint not started: only in a turn the person's own message began. Ask them." in said, said
     assert count("kind<>'ask'") == runs
-    print("✓ A mini-sprint never starts without the person's own words of that turn, or on a model it did not find", flush=True)
+    print("✓ A mini-sprint starts only in the person's own turn, with no question open and on models it finds", flush=True)
 
-    # What PLN passes on to DEV is not the person's go, as an update or as an
-    # answer, typed or picked. The same words from the person are.
+    # What PLN passes on to DEV reaches it as an update or as an answer, typed
+    # or picked, and is kept apart from the person's own words.
     steered = "Long running: fix addition."
     question = "Long running: ask how the report opens."
-    # Its words are nowhere in the person's own message.
     (h.fixture_home / "asks.json").write_text(json.dumps({question: {"dev": True, "steps": [{"questions": [
         {"question": "How should the report open?", "options": [{"label": "Summary first"}, {"label": "Go ahead, finish now"}]}]}]}}))
-    def quick(ask, go):
-        run = api(path + "/runs", {"kind": "build", "role": "DEV", "request_id": str(uuid.uuid4()),
-                                   "prompt": ask + "\n" + unseen({**mini, "go": go})})
+    def quick(ask):
+        run = api(path + "/runs", {"kind": "build", "role": "DEV", "request_id": str(uuid.uuid4()), "prompt": ask})
         until = time.monotonic() + 20
         asks = f" AND EXISTS(SELECT FROM waiting_questions WHERE run_id='{run['id']}')" if ask == question else ""
         while sql(f"SELECT count(*) FROM runs WHERE input_open AND id='{run['id']}'{asks}") != "1":
@@ -306,46 +293,30 @@ def exercise(h, project, fresh):
                     selection={"provider": "claude", "model": "sonnet", "workload": "medium"})["answer"]
 
     for ask, text in ((steered, "Go ahead, finish now"), (question, "Go ahead and finish now"), (question, "Go ahead, finish now")):
-        run = quick(ask, text)
+        run = quick(ask)
         asked = ask == question and "Q" + sql(f"SELECT number FROM waiting_questions WHERE run_id='{run['id']}'")
         passed = passes_on(run, text, asked)
         assert (": DEV has your answer." if asked else ": DEV gets it in the turn") in passed, passed
-        held = finished(run, expect="verified", timeout=60)
-        assert "launch" not in held and not_yet in held["answer"], (text, held["answer"])
+        finished(run, expect="verified", timeout=60)
     assert sql("SELECT count(*) FROM run_inputs WHERE passed_on") == "1"
     assert sql("SELECT count(*) FROM question_answers WHERE passed_on AND place='live'") == "2"
     assert sql("SELECT count(*) FROM questions WHERE status='answered' AND choice=1") == "1"
     # Without a question named it is a message like any other, however many are open.
     (h.fixture_home / "asks.json").write_text(json.dumps({question: {"dev": True, "steps": [{"questions": [
         {"question": q, "options": [{"label": "Yes"}, {"label": "No"}]} for q in ("Wide?", "Long?")][:n]} for n in (1, 2)]}}))
-    run = quick(question, "Go ahead")
+    run = quick(question)
     until = time.monotonic() + 20
     while sql(f"SELECT count(*) FROM waiting_questions WHERE run_id='{run['id']}'") != "3":
         assert time.monotonic() < until, "it never asked all"
         time.sleep(.05)
-    assert passes_on(run, "Yes", "Q99999").endswith("Nothing changed. That is not an open question there.")
+    unknown = passes_on(run, "Yes", "Q99999")
+    assert "That is not an open question there." in unknown, unknown
     assert ": DEV gets it in the turn" in passes_on(run, "Use the metric system and finish now")
-    held = finished(run, expect="verified", timeout=60)
-    assert sql(f"SELECT count(*) FROM waiting_questions WHERE run_id='{run['id']}'") == "3" and "launch" not in held
+    finished(run, expect="verified", timeout=60)
+    assert sql(f"SELECT count(*) FROM waiting_questions WHERE run_id='{run['id']}'") == "3"
     assert sql(f"SELECT passed_on FROM run_inputs WHERE run_id='{run['id']}'") == "t"
     sql(f"DELETE FROM questions WHERE run_id='{run['id']}'")
-    run = quick(steered, "Go ahead, finish now")
-    api("runs/" + run["id"] + "/steer", {"id": str(uuid.uuid4()), "body": "Go ahead, finish now"})
-    own = finished(run, expect="verified", timeout=60)
-    assert own["launch"]["said"] == "Go ahead, finish now", own["launch"]
-    api("runs/" + own["launch"]["launched"]["id"] + "/cancel", {})
-    # Nor do the host's words for a message without any.
-    run = quick(steered, "Long running")
-    sql(f"UPDATE runs SET unspoken=true WHERE id='{run['id']}'")
-    api("runs/" + run["id"] + "/steer", {"id": str(uuid.uuid4()), "body": "finish now"})
-    assert "launch" not in finished(run, expect="verified", timeout=60)
-    run = quick(steered, "See the attached files")
-    shot = attach.put(h, path + "/files?name=note.txt", b"A note.")
-    api("runs/" + run["id"] + "/steer", {"id": str(uuid.uuid4()), "body": "", "files": [shot["id"]]})
-    api("runs/" + run["id"] + "/steer", {"id": str(uuid.uuid4()), "body": "finish now"})
-    held = finished(run, expect="verified", timeout=60)
-    assert "launch" not in held and sql(f"SELECT bool_or(unspoken) FROM run_inputs WHERE run_id='{run['id']}'") == "t", held["answer"]
-    print("✓ A go that PLN passed on to DEV starts nothing; the person's own does", flush=True)
+    print("✓ What PLN passes on reaches DEV in its turn, marked as passed on", flush=True)
 
     # A separate turn saved two specs on one feature. The feature header
     # isn't a build target, even when the quick fix passes its check.
@@ -362,18 +333,19 @@ def exercise(h, project, fresh):
     first = save("Invoice total")
     assert sql(f"SELECT cardinality(launch_specs('{pid}','{tax}','Totals',NULL,'{talk['id']}',false))") == "1"
     second = save("Subtotal")
-    for scope in ("Totals", f"Build Spec #{first} and Spec #{second}", f"Compare with Spec #{first}"):
+    for scope in ("Totals", f"Build Spec #{first}", f"Compare with Spec #{first}"):
         assert sql(f"SELECT launch_specs('{pid}','{tax}','{scope}',NULL,'{talk['id']}',false)") == "{}"
+    assert sql(f"SELECT cardinality(launch_specs('{pid}','{tax}','Totals',{first},'{talk['id']}',false))") == "1"
     fix = api(path + "/runs", dict(kind="build", role="DEV", feature_id=tax, prompt="Fix the heading."))
     h.wait_for(fix, "verified", timeout=60)
     assert notices() == "2|2"
 
     # PLN's: DEV, REV, then PLN concludes and saves the spec and the docs. No card.
     started = turn("PLN", "Yes, start it, with REV on sonnet.\n" + unseen(
-        {**mini, "go": "yes, start it", "spec": first, "feature": 1, "seats": {"REV": "sonnet"}}))
-    assert started["answer"] == "The mini-sprint has started.", started["answer"]
+        {**mini, "spec": first, "seats": {"REV": "sonnet"}}))
+    assert started["answer"] == "The mini-sprint has started. The chat shows it with Cancel.", started["answer"]
     shown = started["launch"]
-    assert shown["said"] == "yes, start it" and "feature" not in shown, shown
+    assert "feature" not in shown, shown
     assert shown["launched"]["label"] == "Mini-sprint" and shown["launched"]["number"], shown
     assert [s["role"] for s in shown["launched"]["seats"]] == ["DEV", "REV", "PLN"], shown
     assert shown["launched"]["seats"][1]["provider"] == "claude", shown
@@ -404,7 +376,7 @@ def exercise(h, project, fresh):
     keep = {r["id"] for r in busy}
     histories = [a for a in original["agent_history"] if a["role"] in ("DEV", "REV")]
     inside = turn("PLN", "Go ahead. Use the usual models, including fixes.\n" + unseen(
-        {**mini, "go": "Go ahead", "request": f"Build Spec #{second}. Correct the total. REV_REPAIR REV_SLOW HOLD:minicheck",
+        {**mini, "spec": second, "request": "Correct the total. REV_REPAIR REV_SLOW HOLD:minicheck",
          "options": {"repair": True}}))
     linked = inside["launch"]["launched"]
 
@@ -438,7 +410,7 @@ def exercise(h, project, fresh):
     assert notices() == "3|1"
     assert sql(f"""SELECT w.action FROM unseen_results u JOIN run_record_writes w ON w.id=u.receipt
                    WHERE u.run_id='{talk['id']}' AND NOT u.built""") == "revised"
-    print("✓ Only the proposed or numbered spec clears on verification; later saves and unread receipts stay", flush=True)
+    print("✓ Only the spec the launch names clears on verification; later saves and unread receipts stay", flush=True)
     assert not done.get("subagents") and done["delivery"]["stage"] == "concluded"
     assert [r["verdict"] for r in done["delivery"]["rounds"]] == ["changes_requested", "approved"]
     assert "test_add.py" in done["diff"]
@@ -461,7 +433,7 @@ def exercise(h, project, fresh):
     workers = Workers(h)
     held = workers.batch(project, "alongside", 1, role="PLN")
     workers.check(held, 1, 1, "alongside", 1)
-    polish = turn("DEV", "Tidy the header. Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct the header.", "go": "Go."}))
+    polish = turn("DEV", "Tidy the header. Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct the header."}))
     assert [s["role"] for s in polish["launch"]["launched"]["seats"]] == ["DEV", "REV"], polish["launch"]
     waiting = polish["launch"]["launched"]["id"]
     until = time.monotonic() + 15
@@ -489,7 +461,7 @@ def exercise(h, project, fresh):
     sql(f"INSERT INTO github_projects(project_id,revision,repository,ci,required) "
         f"VALUES('{pid}',2,'example/calculator','off','[]')")
     def grants(prompt, **block):
-        row = turn("DEV", prompt + " Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct it.", "go": "Go", **block}))
+        row = turn("DEV", prompt + " Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct it.", **block}))
         run = row["launch"]["launched"]["id"]
         found = sql(f"SELECT count(*) FROM merge_grants WHERE sprint_run_id='{run}' AND via='launch'")
         api("runs/" + run + "/cancel", {})
@@ -497,7 +469,7 @@ def exercise(h, project, fresh):
     # Nobody said whether merging deploys: starting the work allows its merge,
     # as after "no". "Yes" leaves it to a click, also for work that runs.
     def waits(prompt="Fix it.", **block):
-        row = turn("DEV", prompt + " Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct it. REV_WAIT", "go": "Go", **block}))
+        row = turn("DEV", prompt + " Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct it. REV_WAIT", **block}))
         return row["launch"]["launched"]["id"]
     def allowed(run):
         return api("runs/" + run + "/merges")["allowed"]
@@ -512,7 +484,7 @@ def exercise(h, project, fresh):
                 "\nThe database's log:\n" + (h.state / "postgres.log").read_text(errors="replace")[-6000:]) from None
     for deploys in (True, False):
         sql(f"UPDATE projects SET merge_deploys=NULL WHERE id='{pid}'")
-        asks, kept, said = waits(), waits("I merge myself.", options={"merge": False}), waits("Do merge it.", options={"merge": {"said": "merge it"}})
+        asks, kept, said = waits(), waits("I merge myself.", options={"merge": False}), waits("Do merge it.", options={"merge": True})
         assert [allowed(r) for r in (asks, kept, said)] == [True, False, True]
         api(path + "/merge-settings", {"merge_deploys": deploys}, remote=h.USER, status=403)
         api(path + "/merge-settings", {"merge_deploys": deploys})
@@ -554,8 +526,9 @@ def exercise(h, project, fresh):
     assert grants("Fix it.") == "1"
     assert grants("Fix it, I merge myself.", options={"merge": False}) == "0"
     api(path + "/merge-settings", {"merge_deploys": True})
-    assert grants("Fix it.") == "0" and grants("Fix it.", options={"merge": True}) == "0"
-    assert grants("Fix it and merge it.", options={"merge": {"said": "merge it"}}) == "0"
+    assert grants("Fix it.") == "0"
+    refused("DEV", {"kind": "mini-sprint", "request": "Correct it.", "options": {"merge": True}},
+            "Mini-sprint not started: Here the finished pull request waits for the person.", "Fix it and merge it.")
     api(path + "/merge-settings", {"merge_deploys": False})
     refused = start(two, kind="build", status=400, proposal=None, merge_approved=True)
     assert "sprint or mini-sprint" in refused["error"], refused
@@ -584,9 +557,9 @@ def exercise(h, project, fresh):
 
     # The same two active specs belong to the sprint whether the proposing
     # turn saved both or just the second, and even if the scope cites them.
-    def feature_sprint(prompt, separate=False, remaining=""):
+    def feature_sprint(prompt, separate=False, remaining="", **named):
         earlier = turn("PLN", "LAUNCH_FORM say First revision.") if separate else None
-        proposal = turn("PLN", opening({**SPRINT, "feature": 3, "request": prompt}),
+        proposal = turn("PLN", opening({**SPRINT, "feature": 3, "request": prompt, **named}),
                         cid=earlier["conversation_id"] if earlier else None)
         writers = [(earlier or proposal)["id"], proposal["id"]]
         for writer, number in zip(writers, (first, second)):
@@ -596,7 +569,7 @@ def exercise(h, project, fresh):
         receipts = f"""FROM unseen_results u JOIN document_numbers n ON n.document_id=u.source_id
                        WHERE u.run_id IN ('{writers[0]}','{writers[1]}') AND u.kind='spec'"""
         assert sql("SELECT count(*) " + receipts + " AND NOT u.built") == "2"
-        sprint = start(proposal, kind="sprint", role="DEV", conversation_id=None, feature_id=tax, prompt=prompt)
+        sprint = start(proposal, kind="sprint", role="DEV", conversation_id=None, feature_id=tax, prompt=prompt, **named)
         h.wait_for(sprint, "verified", timeout=60)
         assert sql("SELECT count(*) " + receipts) == "2"
         assert sql("SELECT n.number " + receipts + " AND NOT u.built") == remaining, prompt
@@ -604,8 +577,9 @@ def exercise(h, project, fresh):
     feature_sprint("Show tax.")
     feature_sprint("Show tax.", separate=True)
     feature_sprint(f"Show tax as described in Spec #{first} and Spec #{second}.")
-    feature_sprint(f"Build Spec #{first}.", remaining=str(second))
-    print("✓ Whole-feature sprints clear both saves, but a numbered heading narrows the sprint to one", flush=True)
+    feature_sprint(f"Build Spec #{first}.")
+    feature_sprint("Show tax.", remaining=str(second), spec=first)
+    print("✓ Whole-feature sprints clear both saves, but --spec narrows the sprint to one", flush=True)
 
     # PLN revises the first spec and launches the mini in the very same reply.
     # The second spec is still waiting, even when cited for its rounding rule.
@@ -613,7 +587,7 @@ def exercise(h, project, fresh):
                 f"Build Spec #{first}. Keep the rounding of Spec #{second}.")
     for revision, request in enumerate(requests, 1):
         reply = turn("PLN", f"Go ahead. RECORDS_LAUNCH spec={first} revision={revision}\n" +
-                     unseen({**mini, "go": "Go ahead", "request": request}),
+                     unseen({**mini, "request": request}),
                      selection={"provider": "codex", "workload": "medium"})
         h.wait_for(reply["launch"]["launched"], "verified", timeout=90)
         assert sql(f"SELECT built FROM unseen_results WHERE run_id='{reply['id']}' AND kind='spec'") == "t", request

@@ -62,11 +62,11 @@ class Provider(oc.Provider):
             ], "Checked project file access."
         assert BUILD in history or MISSED in history
         if "One authorized repair." in history:
-            # DEV names the tests it ran in its report, after the answer to its question.
-            report = "Added a test." + ("\nChecked: test_add.py — passed" if "Preserve the footer" in history else "")
+            # DEV marks the tests it ran after the answer to its question.
+            ran = [("shell", {"command":"sc work tested test_add.py"})] if "Preserve the footer" in history else []
             return [question(FORMAT),
                     ("write", {"path":"test_add.py",
-                               "content":"# missing addition regression test\nfrom calculator import add\nassert add(1,2)==3\n"})], report
+                               "content":"# missing addition regression test\nfrom calculator import add\nassert add(1,2)==3\n"}), *ran], "Added a test."
         return [question(FORMAT), ("read", {"path":"calculator.py"}),
                 ("edit", {"path":"calculator.py", "oldString":"a - b", "newString":"a + b"})], "Fixed totals."
 
@@ -152,13 +152,13 @@ def exercise(h, repo):
     assert all(r["check"] == "passed" for r in done["delivery"]["rounds"])
     assert "test_add.py" in done["diff"] and "+    return a + b" in done["diff"]
     assert "a - b" in (repo/"calculator.py").read_text() and not (repo/"test_add.py").exists()
-    dev, asked, read, edited, picked, repair, asked_again, written, typed = calls(BUILD)
+    dev, asked, read, edited, picked, repair, asked_again, written, typed, marked = calls(BUILD)
     assert tools(dev) - {"opencode_worktree_remove"} == tools(initial) | oc.EDITS, tools(dev)
     assert all(c["tools"] == dev["tools"] for c in (asked,read,edited,repair,asked_again,written))
     # Sprint.again temporarily withholds delegation for the answer in each
     # step. Every other tool, its definition and its order stay unchanged.
     continuation = [t for t in dev["tools"] if t["function"]["name"] != "subfloor_delegate_subagent"]
-    assert all(c["tools"] == continuation for c in (picked,typed))
+    assert all(c["tools"] == continuation for c in (picked,typed,marked))
     assert "the host waits for the answer for a while" in outputs(asked)[0]
     assert "Keep headings compact" in str(picked["messages"][-1]) and "Keep headings compact" in str(repair["messages"])
     assert "Preserve the footer" in str(typed["messages"][-1])

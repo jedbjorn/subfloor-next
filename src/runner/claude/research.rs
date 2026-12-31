@@ -24,6 +24,8 @@
 //! `mcp::handle` with the client's key. The CLI has no web tool of its own,
 //! so it runs on the host without the network sandbox.
 //!
+//! In both that server also has `source`, which lists what the report cites.
+//!
 //! The CLI reports its tools only after the first message, so the `init`
 //! check comes after the prompt is sent; any tool request before it, or any
 //! tool outside the posture, stops the run. The CLI echoes every
@@ -60,6 +62,7 @@ const SETTINGS: &str = r#"{"disableAllHooks":true,"autoMemoryEnabled":false}"#;
 const NATIVE_SETTINGS: &str = r#"{"disableAllHooks":true,"autoMemoryEnabled":false,"permissions":{"ask":["WebSearch","WebFetch"]}}"#;
 const NATIVE_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
 const CLIENT_TOOLS: [&str; 2] = ["mcp__research__web_search", "mcp__research__web_fetch"];
+const SOURCE_TOOL: &str = "mcp__research__source";
 /// The daemon's tools as an SDK MCP server (`sdk`).
 const SDK_SERVER: &str = "research";
 const MAX_PENDING: usize = 2000;
@@ -90,15 +93,15 @@ pub(super) fn arguments(
     ]
     .map(String::from)
     .to_vec();
-    if native {
-        args.push(NATIVE_TOOLS.join(","));
-    } else {
-        args.extend([
-            String::new(),
-            "--mcp-config".into(),
-            sdk::config(SDK_SERVER),
-        ]);
-    }
+    args.extend([
+        if native {
+            NATIVE_TOOLS.join(",")
+        } else {
+            String::new()
+        },
+        "--mcp-config".into(),
+        sdk::config(SDK_SERVER),
+    ]);
     args.extend(
         [
             "--permission-mode",
@@ -122,20 +125,21 @@ pub(super) fn arguments(
     args
 }
 
+/// The tools of a run: native or the daemon's web tools, and `source`.
+fn tools(native: bool) -> [&'static str; 3] {
+    let [search, fetch] = if native { NATIVE_TOOLS } else { CLIENT_TOOLS };
+    [search, fetch, SOURCE_TOOL]
+}
+
 /// The `init` frame must show exactly the research posture: the expected
-/// working directory, manual permissions, no extra directories, and either
-/// the two native web tools with no MCP server, or exactly the one SDK
-/// server with its two tools.
+/// working directory, manual permissions, no extra directories, the one SDK
+/// server and exactly the run's tools.
 pub(super) fn confirm_init(event: &Value, native: bool, cwd: &str) -> bool {
-    let (tools, servers) = if native {
-        (NATIVE_TOOLS, json!([]))
-    } else {
-        (CLIENT_TOOLS, sdk::listed(SDK_SERVER))
-    };
+    let tools = tools(native);
     event["cwd"] == cwd
         && event["permissionMode"] == "default"
         && event["additional_directories"] == json!([])
-        && event["mcp_servers"] == servers
+        && event["mcp_servers"] == sdk::listed(SDK_SERVER)
         && event["tools"].as_array().is_some_and(|listed| {
             listed.len() == tools.len() && tools.iter().all(|t| listed.iter().any(|v| v == t))
         })
@@ -256,10 +260,10 @@ fn decide(child: &Child, native: bool, request: &Value) -> Result<(Value, Option
     let input = &request["input"];
     let allow = || json!({"behavior":"allow","updatedInput":input});
     let deny = |message: &str| json!({"behavior":"deny","message":message});
-    if !native {
+    if !native || tool == SOURCE_TOOL {
         // The daemon tools check vault values and the budget themselves.
         ensure!(
-            CLIENT_TOOLS.contains(&tool) && request["mcp_server"]["name"] == "research",
+            tools(native).contains(&tool) && request["mcp_server"]["name"] == "research",
             Posture
         );
         return Ok((allow(), None));
@@ -428,16 +432,15 @@ async fn control(
             let body = permission(child, native, calls, request)?;
             if body["behavior"] == "allow" {
                 let tool = request["tool_name"].as_str();
-                let read = matches!(tool, Some("WebFetch" | "mcp__research__web_fetch"));
-                progress.note(if read {
-                    "Reading a web page"
-                } else {
-                    "Searching the web"
+                progress.note(match tool {
+                    Some(SOURCE_TOOL) => "Listing its sources",
+                    Some("WebFetch" | "mcp__research__web_fetch") => "Reading a web page",
+                    _ => "Searching the web",
                 });
             }
             respond(id, body)
         }
-        Some("mcp_message") if !native && request["server_name"] == SDK_SERVER => {
+        Some("mcp_message") if request["server_name"] == SDK_SERVER => {
             sdk::mcp_reply(id, child.mcp(request["message"].clone()).await)
         }
         _ => unsupported(id),
@@ -553,15 +556,14 @@ pub(super) async fn invoke(
     let mut server =
         process::Interactive::spawn(&mut cmd).context("Cannot start Claude Code for research")?;
     let mut calls = Calls::default();
-    // Client mode connects the SDK server before initialize is answered.
+    // The CLI connects the SDK server before it answers initialize.
     let mut early = Handshake {
         child,
         native,
         calls: &mut calls,
         progress,
     };
-    let named = (!native).then_some(SDK_SERVER);
-    sdk::initialize(&mut server, named, &mut early, || Posture.into()).await?;
+    sdk::initialize(&mut server, Some(SDK_SERVER), &mut early, || Posture.into()).await?;
     let message = Uuid::new_v4();
     server
         .send(
@@ -600,12 +602,12 @@ pub(super) async fn invoke(
             }
             Some("assistant") if event["error"].is_null() => {
                 fault = Value::Null;
-                let allowed: &[&str] = if native { &NATIVE_TOOLS } else { &CLIENT_TOOLS };
+                let allowed = tools(native);
                 for part in event["message"]["content"].as_array().into_iter().flatten() {
                     if part["type"] == "tool_use" {
                         let name = part["name"].as_str().unwrap_or_default();
                         ensure!(allowed.contains(&name), Posture);
-                        if native {
+                        if native && name != SOURCE_TOOL {
                             calls.used(part)?;
                         }
                     }
@@ -647,11 +649,12 @@ mod tests {
     fn init(native: bool) -> Value {
         if native {
             json!({"type":"system","subtype":"init","cwd":"/workspace","session_id":Uuid::new_v4(),
-                "tools":["WebFetch","WebSearch"],"mcp_servers":[],"permissionMode":"default",
+                "tools":["WebFetch","WebSearch","mcp__research__source"],
+                "mcp_servers":[{"name":"research","status":"connected","source":"sdk"}],"permissionMode":"default",
                 "additional_directories":[],"agents":["claude","Explore","general-purpose","Plan"]})
         } else {
             json!({"type":"system","subtype":"init","cwd":"/scratch/work-1","session_id":Uuid::new_v4(),
-                "tools":["mcp__research__web_fetch","mcp__research__web_search"],
+                "tools":["mcp__research__web_fetch","mcp__research__web_search","mcp__research__source"],
                 "mcp_servers":[{"name":"research","status":"connected","source":"sdk"}],
                 "permissionMode":"default","additional_directories":[]})
         }
@@ -682,17 +685,12 @@ mod tests {
                 a.as_str(),
                 "--resume" | "--continue" | "--dangerously-skip-permissions" | "--allowedTools"
             )));
-            if native {
-                assert_eq!(tools, "WebSearch,WebFetch");
-                assert!(!args.iter().any(|a| a == "--mcp-config"));
-            } else {
-                assert_eq!(tools, "");
-                let config: Value = serde_json::from_str(after("--mcp-config")).unwrap();
-                assert_eq!(
-                    config,
-                    json!({"mcpServers":{"research":{"type":"sdk","name":"research"}}})
-                );
-            }
+            assert_eq!(tools, if native { "WebSearch,WebFetch" } else { "" });
+            let config: Value = serde_json::from_str(after("--mcp-config")).unwrap();
+            assert_eq!(
+                config,
+                json!({"mcpServers":{"research":{"type":"sdk","name":"research"}}})
+            );
         }
         // An ordinary run never sees these options.
         assert!(!REQUIRED.contains(&"--mcp-config"));
@@ -715,6 +713,10 @@ mod tests {
                 ("permissionMode", json!("bypassPermissions")),
                 ("additional_directories", json!(["/"])),
                 ("tools", json!(["WebFetch", "WebSearch", "Bash"])),
+                (
+                    "tools",
+                    json!(["WebFetch", "WebSearch", "mcp__research__source", "Bash"]),
+                ),
                 ("tools", json!(["WebSearch"])),
                 (
                     "tools",
@@ -779,6 +781,12 @@ mod tests {
             web::Run::new(None, Default::default()).unwrap(),
             Default::default(),
         );
+        let source = json!({"subtype":"can_use_tool","tool_name":SOURCE_TOOL,
+            "mcp_server":{"name":"research","source":"sdk"},"input":{"number":1}});
+        for (run, native) in [(&child, true), (&client, false)] {
+            let (body, watch) = decide(run, native, &source).unwrap();
+            assert!(body["behavior"] == "allow" && watch.is_none());
+        }
         let mcp = json!({"subtype":"can_use_tool","tool_name":"mcp__research__web_search",
             "mcp_server":{"name":"research","source":"sdk"},"input":{"query":"q"}});
         assert_eq!(decide(&client, false, &mcp).unwrap().0["behavior"], "allow");

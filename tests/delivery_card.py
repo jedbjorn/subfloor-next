@@ -173,9 +173,6 @@ def exercise(h, project):
     key = feature("In parts")
     part = wait(mini(key, "Add totals REV_LEFT"), "verified", timeout=120)
     assert part["card"]["state"] == "left" and card(key)["delivered"] == {"left": "Subtraction."}, part["card"]
-    # A quick fix that says nothing of the card changes nothing on it.
-    quiet_run = wait(mini(key, "Add totals REV_MUTE", live_drive=True), "verified", timeout=120)
-    assert "card" not in quiet_run and card(key)["delivered"] == {"left": "Subtraction."}
     assert card(key)["status"] == "in_progress" and set(asked()) == waiting
     whole = wait(mini(key, "Add totals REV_EARLIER", planner=claude), "verified", timeout=120)
     assert whole["card"]["state"] == "asked" and set(asked()) == waiting | {whole["id"]}

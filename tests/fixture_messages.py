@@ -2,19 +2,21 @@
 ROLE_MSG come here. The operator's request or the received message says what
 to do:
 
-- ``ROLE_MSG send {json}``: end the reply with that message block (one per line);
+- ``ROLE_MSG send {json}``: run `sc message` with that (one per line);
 - ``ROLE_MSG say TEXT``: put TEXT in the reply as plain text;
-- ``ROLE_MSG echo``: quote the instructions' message format, example block included;
-- ``ROLE_MSG ops [ops]``: DevOps takes these operations, one per step; a
+- ``ROLE_MSG twice``: run every `sc message` a second time, as after a lost answer;
+- ``ROLE_MSG ops [ops]``: DevOps runs these operations in this turn; a
   ``"to":"@Name"`` names the project by its display name;
 - in a received message: ``ROLE_MSG late`` answers once ``msg-late`` is there, ``ROLE_MSG answer`` answers plainly (the host sends
-  it back as done), ``ROLE_MSG question`` asks the person, ``ROLE_MSG reply``
+  it back as a reply), ``ROLE_MSG done`` marks the task done, ``ROLE_MSG question`` asks the person, ``ROLE_MSG reply``
   tries to wake the sender twice, and ``ROLE_MSG fanout A B``
   (DevOps) writes to the admins of projects A and B.
 Every prompt is logged to msg-prompts.jsonl beside the fixture's home."""
 import json
 import re
 import time
+
+import fixture_marks
 
 LABEL = "Current role message (from a role, not the operator):\n"
 
@@ -24,13 +26,15 @@ def role(prompt):
     return found.group(1) if found else ""
 
 
-def block(message):
-    return "```subfloor-message\n" + json.dumps(message) + "\n```"
+def told(done):
+    """What the host refused, for the reply."""
+    ok, said = done
+    return [] if ok else [said]
 
 
 def handle(prompt, name):
     # The picture's keys are sorted: name, path, project.
-    found = re.findall('"name":' + re.escape(json.dumps(name)) + r',"path":"(?:[^"\\]|\\.)*","project":"(p\d+)"', prompt)
+    found = re.findall('"name":' + re.escape(json.dumps(name)) + r',"path":"(?:[^"\\]|\\.)*","project":"(p[0-9a-f]+)"', prompt)
     return found[-1] if found else "p-unknown"
 
 
@@ -39,9 +43,6 @@ def thread(text):
 
 
 def ops(prompt, text, woken):
-    turn = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)[-1]
-    steps = re.findall(r"step (\d+) of at most", prompt)
-    step = int(steps[-1]) if steps else 1
     plan = []
     for line in text.splitlines():
         if "ROLE_MSG ops " in line:
@@ -55,16 +56,16 @@ def ops(prompt, text, woken):
         body = "The shared runner image changed; rebuild your dev check once.\nROLE_MSG answer"
         plan = [{"action": "message", "to": "@" + name, "kind": "escalation", "body": body}
                 for name in fanout.groups()]
-    if step <= len(plan):
-        op = dict(plan[step - 1])
+    refused = []
+    for op in plan:
         if str(op.get("to", "")).startswith("@"):
             op["to"] = handle(prompt, op["to"][1:])
-        return json.dumps({"version": 1, "turn": turn, "operation": op})
+        refused += told(fixture_marks.ops(op))
     if woken and "ROLE_MSG question" in text:
         return "Question for you: May I pause Builder for both projects?"
     if woken and "ROLE_MSG answer" in text:
         return "Use the shared runner image from yesterday."
-    return "Done."
+    return "\n\n".join(refused) or "Done."
 
 
 def final(prompt, request, home):
@@ -89,7 +90,12 @@ def answer(prompt, request, home):
         text = head.splitlines()[0] + "\n" + body
     if role(prompt) == "OPS":
         return ops(prompt, text, woken)
-    parts = []
+    parts, did = [], []
+
+    def act(done):
+        did.append(done[0])
+        parts.extend(told(done))
+
     if woken and "ROLE_MSG late" in text:
         # Answers while an update of the person is on its way.
         (home / "msg-late.started").touch()
@@ -99,22 +105,24 @@ def answer(prompt, request, home):
     for line in text.splitlines():
         if "ROLE_MSG say " in line:
             parts.append(line.split("ROLE_MSG say ", 1)[1])
-    if "ROLE_MSG echo" in text:
-        # Repeat the instructions' format, example block and all, in prose.
-        start = prompt.index("Role messages. You can write to")
-        end = prompt.index("The host checks who may receive it.", start)
-        parts.append("Here is how a message looks:\n" + prompt[start:end].strip())
     if woken and "ROLE_MSG reply" in text:
-        parts.append(block({"thread": thread(text), "kind": "escalation", "body": "ADM on thread"}))
-        parts.append(block({"to": "DevOps", "kind": "request", "body": "ADM new thread"}))
+        act(fixture_marks.message({"thread": thread(text), "kind": "escalation", "body": "ADM on thread"}))
+        act(fixture_marks.message({"to": "DevOps", "kind": "request", "body": "ADM new thread"}))
     elif woken and "ROLE_MSG question" in text:
         parts.append("Question for you: Which runner image should DEV use?")
     elif woken and "ROLE_MSG answer" in text:
         parts.append("Use the fixture runner image #7.")
+    if woken and "ROLE_MSG done" in text:
+        act(fixture_marks.act("message", "done", "Rebuilt with image #7."))
     for line in text.splitlines():
         if "ROLE_MSG send " in line:
             if "@VAULT_ECHO@" in line:
                 # The exposure suite: a made-up value the test wrote beside the fixture.
                 line = line.replace("@VAULT_ECHO@", (home / "vault-echo").read_text().split()[0])
-            parts.append(block(json.loads(line.split("ROLE_MSG send ", 1)[1])))
-    return "\n\n".join(parts) or "Nothing to send."
+            what = json.loads(line.split("ROLE_MSG send ", 1)[1])
+            act(fixture_marks.message(what))
+            if "ROLE_MSG twice" in text:
+                ok, said = fixture_marks.message(what)
+                assert ok and said.startswith("Not run a second time"), said
+    # What the host did can stand for itself.
+    return "\n\n".join(parts) or ("" if any(did) else "Nothing to send.")

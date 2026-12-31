@@ -89,7 +89,7 @@ export async function launchForm(page, url, data, shot) {
   assert.equal(await focused(), 'Start quick fix')
   assert.equal(await quick.locator('.limits').innerText(), '1 model turn, plus a job follow-up if needed')
   assert.equal(await quick.getByLabel(/Wake .* when jobs finish/).count(), 0)
-  // The block is gone from the reply; the chat reads as prose.
+  // The chat reads as prose; the form stands beside it.
   assert.equal(await log.locator('.markdown').last().innerText(), 'add subtracts where it should sum. One line in calculator.py.')
   assert.equal(await launched(), 0)
   await looks('role-quick-fix', quick)
@@ -123,13 +123,12 @@ export async function launchForm(page, url, data, shot) {
   console.log('✓ Escape leaves a card with Open; Enter on the reopened form starts exactly what it shows')
 
   // ---- Mini-sprint: the person says go and it runs. No form. The chat shows
-  // what started, on which models, on whose word, and how to stop it.
+  // what started, on which models, and how to stop it.
   await open(chats.mini)
   await tell(say.mini)
   await started.waitFor()
   assert.equal(await any.count(), 0, 'a mini-sprint opens no form')
   assert.match(await started.innerText(), /^Started · Mini-sprint #2 · Round invoice totals to cents\./)
-  assert.match(await started.innerText(), /You said “Go”\. Live drive is not set up on this dev target\. Left off\./)
   assert.equal((await started.locator('.seats li').allInnerTexts()).map(t => t.slice(0, 3)).join(' '), 'DEV REV PLN')
   const reviewed = (await work()).mini_sprints.find(run => run.prompt.startsWith('Round invoice totals to cents.'))
   assert(reviewed?.delivery && reviewed.conversation_id !== chats.mini && !reviewed.feature_id, JSON.stringify(reviewed))
@@ -218,8 +217,8 @@ export async function launchForm(page, url, data, shot) {
   console.log('✓ PLN opens a sprint that merges what is approved; a newer proposal replaces it; a draft is not interrupted')
 
   // ---- The person starts it as shown.
-  await open(chats.forged)
-  await tell(say.forged)
+  await open(chats.merging)
+  await tell(say.merging)
   await sprint.waitFor()
   const merge = sprint.getByRole('checkbox', { name: /Merge when verified/ })
   assert(await merge.isChecked())
@@ -261,7 +260,7 @@ export async function launchForm(page, url, data, shot) {
   const launches = []
   const monitor = req => { if (req.method() === 'POST' && req.url().endsWith('/runs')) launches.push(req.url()) }
   page.on('request', monitor)
-  await open(chats.forged)
+  await open(chats.merging)
   const reply = log.locator('article').filter({ has: started })
   const go = reply.getByRole('button', { name: 'Go to sprint' })
   await go.waitFor()

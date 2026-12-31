@@ -5,13 +5,14 @@
 //! a DevOps of that project alone: its chats carry the project, every turn is
 //! bound to the admin's current grant, and it reads and does only what
 //! src/environments/operations gives such a turn.
-use crate::environments::operations::MAX_STEPS;
 use crate::{
     Api, App, api,
     auth::{LOCAL, LocalConnection, Operator},
     bad, conflict, connections, denied,
     environments::operations,
-    history, jobs, missing,
+    history, jobs,
+    marks::Grant,
+    missing,
     models::{self, Fallback, Lead, Policy},
     research,
     runner::{Job, opencode},
@@ -688,7 +689,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             "No operation ran. Connect {} on this server in Settings → Connections, then ask DevOps to continue here.",
             a.lead.provider
         ));
-        return finish(app, id, ledger.receipt()).await;
+        return finish(app, id, ledger.receipt("")).await;
     }
     let (history, mut stats) = history::replay(app, id, a.conversation_id, a.budget).await?;
     // Only the person's own words select public guide excerpts.
@@ -729,182 +730,136 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     .fetch_one(&app.db)
     .await?;
     app.private_changed(login);
-    // DevOps carries the request to its end: after each operation the host
-    // hands its receipt back for the next step, until the model answers, a
-    // step fails, the owner cancels or the step ceiling is reached. No clock
-    // ends it.
-    let mut ledger = operations::Ledger::from_saved(cut.as_ref().and_then(|c| c.receipt.clone()));
+    // DevOps carries the request to its end with `sc ops`, until it answers
+    // or the owner cancels. No clock ends it.
+    let ledger = operations::Ledger::from_saved(cut.as_ref().and_then(|c| c.receipt.clone()));
     let note = cut.map(|c| c.note()).unwrap_or_default();
-    for step in 1..=MAX_STEPS {
-        if step > 1 && !still_running(app, id).await? {
-            break;
-        }
-        // A project's machine can change between two steps, also by this turn.
-        sqlx::query(
-            "UPDATE runs r SET machine_id=p.machine_id,environment_revision=p.environment_revision
-             FROM projects p WHERE r.id=$1 AND p.id=$2",
-        )
-        .bind(id)
-        .bind(a.project)
-        .execute(&app.db)
-        .await?;
-        let context = match operations::snapshot(app, id, ledger.taken).await {
-            Ok(context) => context,
-            // A later step keeps the receipts already saved.
-            Err(e) if ledger.taken => {
-                ledger.stop(&e.to_string());
-                break;
-            }
-            Err(e) => return Err(e),
-        };
-        let progress = if ledger.receipts().is_empty() {
-            String::new()
-        } else {
-            format!(
-                "Done so far for this request (host receipts, step {step} of at most {MAX_STEPS}). Take the next step, or answer when the goal is done or needs a person.\n{}\n",
-                operations::recent(ledger.receipts())
-            )
-        };
-        let prompt = format!(
-            "Subfloor. Role OPS. {who} The host carries out the operations you choose.\n\n{fleet}\n{depth}{guide}{advice}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{note}{label}\n{request}",
-            who = if server {
-                "You are the server owner's DevOps agent."
-            } else {
-                "You are DevOps for one project, in a chat with one of its admins."
-            },
-            fleet = if server {
-                format!(
-                    "manage-fleet\n{}",
-                    skills::body(include_str!("../skills/manage-fleet/SKILL.md"))
-                )
-            } else {
-                PROJECT.to_owned()
-            },
-            depth = jobs::DEPTH,
-            guide = jobs::communication(),
-            advice = jobs::SETUP_ADVICE,
-            research = research::GUIDANCE,
-            question = crate::questions::GUIDANCE,
-            inventory = context.prompt(),
-            note = if step == 1 { note.as_str() } else { "" },
-            request = a.prompt
-        );
-        if step > 1 {
-            sqlx::query(
-                "UPDATE runs SET progress='Choosing the next step'
-                 WHERE id=$1 AND status='running' AND NOT cancel_requested",
-            )
-            .bind(id)
-            .execute(&app.db)
-            .await?;
-            app.private_changed(login);
-        }
-        // Keep DevOps isolated from projects, native sessions, delegation and
-        // steering. Codex, Claude Code and OpenCode can request a public guide
-        // or research from the host.
-        let lead_research = Some(research::tool::Grant::new(
-            app,
-            login,
-            id,
-            a.conversation_id,
-            a.project,
-        ));
-        let opencode = if a.lead.provider == "opencode" {
-            let model = a.lead.model.as_deref();
-            Some(opencode::Launch::new(app, login, a.project, model, None).await?)
-        } else {
-            None
-        };
-        let job = Job {
-            closing: false,
-            bot_pr: false,
-            kind: "ops".into(),
-            prompt,
-            profile: profile.clone(),
-            provider: a.lead.provider.clone(),
-            model: a.lead.model.clone(),
-            effort: a.lead.effort.clone(),
-            codex: app.cfg.codex.clone(),
-            claude: app.cfg.claude.clone(),
-            timeout: None,
-            repo: Default::default(),
-            worktree: Default::default(),
-            session: None,
-            mixed: None,
-            inbox: None,
-            background: None,
-            opencode,
-            remote: None,
-            verify: None,
-            named_checks: None,
-            packs: Vec::new(),
-            research: None,
-            lead_research,
-            records: None,
-            machines: None,
-            verifying: false,
-            browser: None,
-            questions: Some(questions.clone()),
-            commands: Default::default(),
-            scope: Vec::new(),
-            full: None,
-            pictures: Vec::new(),
-            rules: None,
-            author: None,
-            test_files: None,
-        };
-        let result = match jobs::dispatch_operations(app, id, login, &job, &mut stop).await {
-            Ok(result) => result,
-            // Goes on later (src/jobs.rs).
-            Err(e) if crate::resume::stopping() || e.is::<crate::runner::limits::Limited>() => {
-                return Err(e);
-            }
-            // A later step's failure keeps the receipts already saved.
-            Err(e) if ledger.taken => {
-                ledger.stop(&format!("The model stopped before the next step: {e}"));
-                break;
-            }
-            Err(e) => return Err(e),
-        };
-        if let Err(e) = models::record_more(app, id, &result.telemetry).await {
-            eprintln!("Failed to record usage for {id}: {e}");
-        }
-        let next =
-            operations::step(app, context, &result.answer, stop.clone(), &mut ledger).await?;
-        if matches!(next, operations::Next::Stopped) && crate::resume::stopping() {
-            anyhow::bail!("The server stopped during an operation.");
-        }
-        match next {
-            operations::Next::Applied if step == MAX_STEPS => ledger.stop(&format!(
-                "Stopped after {MAX_STEPS} operations, the most one request runs. Ask DevOps to carry on."
-            )),
-            operations::Next::Applied => {}
-            operations::Next::Answered | operations::Next::Stopped => break,
-        }
-    }
-    let receipt = ledger.receipt();
-    // A woken DevOps turn that did not write on its thread answers it.
-    if a.woken && !receipt.blocked && !crate::questions::asking(app, id).await {
-        let written: Vec<Uuid> =
-            sqlx::query_scalar("SELECT thread_id FROM role_messages WHERE from_run=$1")
-                .bind(id)
-                .fetch_all(&app.db)
-                .await?;
-        if let Ok(sender) = crate::messages::Sender::load(&app.db, id).await {
-            crate::messages::reply_done(app, &sender, &receipt.answer, &written).await;
-            crate::messages::wake_soon(app);
-        }
-    }
-    finish(app, id, receipt).await
-}
-
-async fn still_running(app: &App, id: Uuid) -> Result<bool> {
-    Ok(sqlx::query_scalar::<_, bool>(
-        "SELECT status='running' AND NOT cancel_requested FROM runs WHERE id=$1",
+    // A project's machine can change while the request waits.
+    sqlx::query(
+        "UPDATE runs r SET machine_id=p.machine_id,environment_revision=p.environment_revision
+         FROM projects p WHERE r.id=$1 AND p.id=$2",
     )
     .bind(id)
-    .fetch_one(&app.db)
-    .await?)
+    .bind(a.project)
+    .execute(&app.db)
+    .await?;
+    let context = operations::snapshot(app, id, ledger.taken).await?;
+    let progress = if ledger.receipts().is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Done so far for this request (host receipts). Go on, or answer when the goal is done or needs a person.\n{}\n",
+            operations::recent(ledger.receipts())
+        )
+    };
+    let prompt = format!(
+        "Subfloor. Role OPS. {who} The host carries out the operations you run.\n\n{fleet}\n{depth}{guide}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{note}{label}\n{request}",
+        who = if server {
+            "You are the server owner's DevOps agent."
+        } else {
+            "You are DevOps for one project, in a chat with one of its admins."
+        },
+        fleet = if server {
+            format!(
+                "manage-fleet\n{}",
+                skills::body(include_str!("../skills/manage-fleet/SKILL.md"))
+            )
+        } else {
+            PROJECT.to_owned()
+        },
+        depth = jobs::DEPTH,
+        guide = jobs::communication(),
+        research = research::GUIDANCE,
+        question = crate::questions::GUIDANCE,
+        inventory = context.prompt(),
+        request = a.prompt
+    );
+    // Keep DevOps isolated from projects, native sessions, delegation and
+    // steering. Codex, Claude Code and OpenCode can request a public guide
+    // or research from the host.
+    let lead_research = Some(research::tool::Grant::new(
+        app,
+        login,
+        id,
+        a.conversation_id,
+        a.project,
+    ));
+    let opencode = if a.lead.provider == "opencode" {
+        let model = a.lead.model.as_deref();
+        Some(opencode::Launch::new(app, login, a.project, model, None).await?)
+    } else {
+        None
+    };
+    let desk = operations::Desk::new(app, context, ledger, stop.clone());
+    let marks = Grant::new(app, id).can(desk.messages()).can(desk.clone());
+    let job = Job {
+        closing: false,
+        bot_pr: false,
+        kind: "ops".into(),
+        prompt,
+        profile: profile.clone(),
+        provider: a.lead.provider.clone(),
+        model: a.lead.model.clone(),
+        effort: a.lead.effort.clone(),
+        codex: app.cfg.codex.clone(),
+        claude: app.cfg.claude.clone(),
+        timeout: None,
+        repo: Default::default(),
+        worktree: Default::default(),
+        session: None,
+        mixed: None,
+        inbox: None,
+        background: None,
+        marks: Some(marks),
+        opencode,
+        remote: None,
+        verify: None,
+        named_checks: None,
+        packs: Vec::new(),
+        research: None,
+        lead_research,
+        records: None,
+        machines: None,
+        verifying: false,
+        browser: None,
+        questions: Some(questions.clone()),
+        commands: Default::default(),
+        scope: Vec::new(),
+        full: None,
+        pictures: Vec::new(),
+        rules: None,
+        author: None,
+        test_files: None,
+        schema: None,
+    };
+    let phase = crate::runner::Phase::Direct;
+    let result = jobs::dispatch(app, id, login, &job, phase, &mut stop).await;
+    let ledger = desk.ledger().await;
+    let receipt = match result {
+        Ok(result) => {
+            if let Err(e) = models::record_more(app, id, &result.telemetry).await {
+                eprintln!("Failed to record usage for {id}: {e}");
+            }
+            // A woken turn that wrote nothing on its thread answers there.
+            if a.woken && !crate::questions::asking(app, id).await {
+                crate::messages::answered(app, id, &result.answer).await;
+            }
+            ledger.receipt(&result.answer)
+        }
+        // A failure keeps the receipts already saved. A cut goes on later
+        // (src/jobs.rs).
+        Err(e)
+            if ledger.taken
+                && !crate::resume::stopping()
+                && !e.is::<crate::runner::limits::Limited>() =>
+        {
+            let mut ledger = ledger;
+            ledger.stop(&format!("The model stopped before the end: {e}"));
+            ledger.receipt("")
+        }
+        Err(e) => return Err(e),
+    };
+    finish(app, id, receipt).await
 }
 
 async fn finish(app: &App, id: Uuid, receipt: operations::Receipt) -> Result<()> {
