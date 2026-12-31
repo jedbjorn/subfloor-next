@@ -13,7 +13,7 @@ export function chatAssignment(draft: Draft) {
   const expected = build && workload !== 'question' ? ws.data!.delivery_defaults![workload] : null
   const latest = ws.runs.at(-1)
   const card = starterCard(ws.role, project.role === 'admin', draft.starter)
-  const linked = ws.thread ? latest?.feature_id : draft.feature ?? ws.route.context
+  const linked = ws.thread ? ws.previous?.feature_id : draft.feature ?? ws.route.context
   const selection = models.request(ws.role, draft.selection)
   const role = draft.review?.reviewer
   const reviewer = role ? { workload: role.workload, provider: role.provider, model: role.model, effort: role.effort } : { workload }

@@ -103,6 +103,7 @@ pub(crate) fn gone(error: &anyhow::Error) -> bool {
 /// A launch without a report cannot displace it. Cancellation can bypass
 /// delivery::finish: recover a single DEV thread from the steps in that case.
 /// Independent steps and a proven missing session are barriers, not holes.
+/// A release's live drive is REV's own and never the chat's.
 pub(crate) const fn latest() -> &'static str {
     "LEFT JOIN LATERAL (
         SELECT t.id,t.created_at,t.finished_at,t.provider,t.model,t.kind,t.worktree,t.session_parts,
@@ -131,7 +132,7 @@ pub(crate) const fn latest() -> &'static str {
             WHEN c.role='ADM' THEN m.grant_id=t.setup_grant OR split_part(t.session_scope,'/',2)=md5(m.grant_id::text)
             ELSE t.created_at>=m.session_since END
         ) AS ok) access
-        WHERE t.conversation_id=c.id AND (c.role='OPS' OR t.session_id IS NOT NULL OR t.live_session IS NOT NULL
+        WHERE t.conversation_id=c.id AND t.live_drive IS NULL AND (c.role='OPS' OR t.session_id IS NOT NULL OR t.live_session IS NOT NULL
             OR (t.status NOT IN ('running','queued') AND (dev.reported OR t.session_reason='session_gone')))
         ORDER BY t.created_at DESC,t.id DESC LIMIT 1
     ) r ON true"
@@ -155,6 +156,8 @@ struct Prior {
     compaction: Option<Uuid>,
     setup_receipt: Option<String>,
     stopped: Vec<String>,
+    /// A release's live drives, which had their own session.
+    drives: Vec<String>,
     resume: Option<String>,
     route_reason: Option<String>,
 }
@@ -264,11 +267,14 @@ pub(crate) async fn prepare(
                     CASE WHEN s.began OR s.session_id IS NOT NULL OR s.delivery IS NOT NULL AND s.answer<>''
                        THEN '' WHEN s.limited->>'choice'='close' THEN E'\\nPaused request (reference only): '||s.prompt
                        ELSE E'\\nStopped request (reference only): '||s.prompt END FROM runs s
-                WHERE s.conversation_id=c.id AND s.id<>me.id AND (s.created_at,s.id)>=(r.created_at,r.id)
+                WHERE s.conversation_id=c.id AND s.id<>me.id AND (s.created_at,s.id)>=(r.created_at,r.id) AND s.live_drive IS NULL
                   AND (s.status IN ('failed','cancelled') OR (s.status='blocked' AND (s.delivery IS NOT NULL OR s.answer='' OR s.limited->>'choice'='close')))
                   AND (c.role<>'ADM' OR EXISTS(SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=c.owner_login
                     AND (s.setup_grant=m.grant_id OR split_part(s.session_scope,'/',2)=md5(m.grant_id::text))))
-                ORDER BY s.created_at,s.id) AS stopped
+                ORDER BY s.created_at,s.id) AS stopped,
+            ARRAY(SELECT 'REV''s '||s.prompt||' in this chat since then (reference only): '||left(s.answer,8000) FROM runs s
+                WHERE s.conversation_id=c.id AND s.live_drive IS NOT NULL AND s.status='complete'
+                  AND (s.created_at,s.id)>(r.created_at,r.id) ORDER BY s.created_at,s.id) AS drives
          FROM conversations c JOIN runs me ON me.id=$2 AND me.conversation_id=c.id {} WHERE c.id=$1",latest()))
         .bind(conversation).bind(run).fetch_one(&app.db).await?;
     let reason = if gone {
@@ -304,7 +310,7 @@ pub(crate) async fn prepare(
                 )
             })
             .unwrap_or_default();
-        for note in &previous.stopped {
+        for note in previous.stopped.iter().chain(&previous.drives) {
             receipt += note;
             receipt.push('\n');
         }

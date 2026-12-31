@@ -938,13 +938,24 @@ impl Caller {
             .execute(&self.app.db)
             .await?;
         let scratch = self.app.cfg.state.join("runner-scratch");
+        // A release's live drive gets the release, not this chat's checkout.
+        let built = crate::releases::drive::payload(&self.app, self.run).await?;
         let record = self.record(machine, "Send checkout").await?;
-        let put = transport::put(
-            &target,
-            std::path::Path::new(worktree),
-            &scratch,
-            self.project,
-        )
+        let put = async {
+            let Some(built) = &built else {
+                let worktree = std::path::Path::new(worktree);
+                return transport::put(&target, worktree, &scratch, self.project).await;
+            };
+            let bundle = transport::pack(&built.repo, &built.commit, &scratch).await?;
+            let mut put = transport::send(&target, &bundle, self.project).await?;
+            for file in &built.files {
+                if put.outcome != Outcome::Exited(0) {
+                    break;
+                }
+                put.outcome = release::beside(&target, self.project, file).await?;
+            }
+            Ok(put)
+        }
         .await;
         self.receipt(record, put.as_ref().ok().map(|r| &r.outcome))
             .await;

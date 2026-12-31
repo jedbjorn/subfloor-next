@@ -642,7 +642,7 @@ Checks W11 W12 W14
 ## Make a release
 
 1. Ask DEV “Release 1.4.0”, or “release this once it is merged”. The first time DEV writes `.subfloor/release.json`, which says how the project is built, tested and packaged. Review and merge that like any change.
-2. Follow the one line on the chat page. The server builds, tests, looks for secrets, signs, publishes on GitHub and compares what GitHub serves. **Stop** ends it before it is public. After a failure choose **Try again** or **Clean up**.
+2. Follow the one line on the chat page. The server builds, looks for secrets and tests. Then REV installs the result and uses it in the same chat. With its go the server signs, publishes on GitHub and compares what GitHub serves. **Stop** ends it before it is public. After a failure choose **Try again** or **Clean up**.
 3. Open **Settings → Releases** for the log, the files and the signing key’s fingerprint. If publishing deploys to a server in your project, say so there: a finished release then waits for an admin’s **Publish**.
 
 Checks R08

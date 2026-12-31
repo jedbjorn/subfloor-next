@@ -41,7 +41,7 @@ pub(super) async fn last(
         "SELECT c.id FROM conversations c
          JOIN LATERAL (
            SELECT r.created_at FROM runs r WHERE r.conversation_id=c.id
-             AND r.role_message IS NULL AND r.sprint_run IS NULL AND r.job_parent IS NULL
+             AND r.role_message IS NULL AND r.sprint_run IS NULL AND r.job_parent IS NULL AND r.live_drive IS NULL
              AND ($4::uuid IS NULL OR r.created_at < (
                 SELECT created_at FROM runs WHERE conversation_id=$4 ORDER BY created_at,id LIMIT 1))
            ORDER BY r.created_at DESC,r.id DESC LIMIT 1
@@ -60,11 +60,12 @@ pub(super) async fn last(
     .await
 }
 
-/// A chat's latest turn, and the latest one whose session can be resumed.
+/// A chat's latest turn, and the latest one whose session can be resumed. A
+/// live drive is neither: its session is REV's.
 const LATEST: &str = "JOIN LATERAL (
-        SELECT r.id FROM runs r WHERE r.conversation_id=c.id ORDER BY r.created_at DESC,r.id DESC LIMIT 1
+        SELECT r.id FROM runs r WHERE r.conversation_id=c.id AND r.live_drive IS NULL ORDER BY r.created_at DESC,r.id DESC LIMIT 1
     ) r ON true";
-const RESUMABLE: &str = "t.conversation_id=c.id AND t.session_id IS NOT NULL AND t.answer<>''
+const RESUMABLE: &str = "t.conversation_id=c.id AND t.live_drive IS NULL AND t.session_id IS NOT NULL AND t.answer<>''
     AND t.status IN ('complete','verified','blocked','failed') AND t.kind IN ('ask','build','sprint')";
 const BUSY: &str =
     "EXISTS(SELECT FROM runs a WHERE a.conversation_id=c.id AND a.status IN ('queued','running'))";

@@ -208,6 +208,8 @@ class Workspace {
   retainedFiles = $derived(this.data?.retained_files && new Set(this.data.retained_files))
   private older = $state.raw<Run[]>([])
   runs = $derived(this.thread ? [...this.older, ...this.data!.runs] : [])
+  /** The last turn of the chat's own model. A release's live drive is REV's. */
+  previous = $derived(this.runs.filter(r => !r.live_drive).at(-1))
   // Only the selected conversation carries the fields. Board rows can
   // identify the waiting run from the lightweight conversation index.
   question = $derived.by(() => {
@@ -591,7 +593,7 @@ class Workspace {
   // refresh may rename a feature, move a spec or change a stream.
   private submissionLabels(request: Assignment) {
     const labels = []
-    let feature = request.feature_id ?? (request.conversation_id ? this.runs.at(-1)?.feature_id : null)
+    let feature = request.feature_id ?? (request.conversation_id ? this.previous?.feature_id : null)
     if (request.spec_review) {
       const { document_id, revision } = request.spec_review
       const doc = this.plan.docs.find(d => d.id === document_id && d.revision === revision)

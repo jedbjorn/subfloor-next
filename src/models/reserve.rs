@@ -547,7 +547,7 @@ fn passed_over(walk: &Walk, at: i32) -> Option<String> {
 async fn reopening(app: &App, run: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT FROM runs r JOIN LATERAL (
-            SELECT provider,model,limited FROM runs WHERE conversation_id=r.conversation_id
+            SELECT provider,model,limited FROM runs WHERE conversation_id=r.conversation_id AND live_drive IS NULL
               AND (created_at,id)<(r.created_at,r.id) ORDER BY created_at DESC,id DESC LIMIT 1
          ) prior ON prior.provider=r.provider AND prior.model IS NOT DISTINCT FROM r.model
          WHERE r.id=$1 AND r.delivery IS NULL AND prior.limited->>'choice'='close'

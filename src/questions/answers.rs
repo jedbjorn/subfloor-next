@@ -165,7 +165,7 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
         "SELECT r.id,r.kind,r.workload,r.delivery IS NOT NULL AS delivered,
             CASE WHEN r.temporary_mini THEN r.id ELSE r.mini_return END AS mini_return,
             EXISTS(SELECT FROM runs b WHERE b.conversation_id=c.id AND b.status IN ('queued','running')) AS busy
-         FROM conversations c JOIN LATERAL (SELECT * FROM runs WHERE conversation_id=c.id
+         FROM conversations c JOIN LATERAL (SELECT * FROM runs WHERE conversation_id=c.id AND live_drive IS NULL
              ORDER BY created_at DESC,id DESC LIMIT 1) r ON true WHERE c.id=$1 FOR UPDATE OF c",
     )
     .bind(due.conversation_id)

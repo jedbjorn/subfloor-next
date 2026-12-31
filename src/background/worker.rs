@@ -452,6 +452,9 @@ pub async fn continue_chat(app: &App) -> Result<bool> {
             SELECT FROM background_jobs j WHERE j.source_run=r.id AND j.state IN ('running','queued')
                 -- One that stands still may never end: its agent looks.
                 AND (j.state='queued' OR j.trouble IS DISTINCT FROM 'stalled'))
+         -- A release's live drive in this chat goes first. It is not a newer turn.
+         AND NOT EXISTS (SELECT FROM runs d WHERE d.conversation_id=c.id AND d.live_drive IS NOT NULL
+            AND d.status IN ('running','queued'))
          ORDER BY r.created_at LIMIT 1 FOR UPDATE OF p,c,r SKIP LOCKED")
         .fetch_optional(&mut *tx).await? else {return Ok(false)};
     // The agent receives job numbers, labels and states separately as data
